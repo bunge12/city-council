@@ -339,8 +339,18 @@ function Slider({
         () => settle(false, "The command was not sent"),
       );
     };
+    // The thumb let go. A release on the value the drag started from fires no change event, so the drag
+    // ends here too, and the command in flight settles to the sim's value (M4 review, #456). The draft
+    // stays: a change event after this sends it.
+    const onRelease = () => {
+      dragging.current = false;
+    };
     input.addEventListener("change", onChange);
-    return () => input.removeEventListener("change", onChange);
+    for (const type of ["pointerup", "pointercancel", "blur"]) input.addEventListener(type, onRelease);
+    return () => {
+      input.removeEventListener("change", onChange);
+      for (const type of ["pointerup", "pointercancel", "blur"]) input.removeEventListener(type, onRelease);
+    };
   }, []);
   const shown = draft ?? value;
   return (
