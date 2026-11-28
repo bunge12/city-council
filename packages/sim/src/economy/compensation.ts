@@ -22,12 +22,13 @@
 // `removeBuildings` directly and never comes here.
 //
 // A road command pays for the buildings it takes on the tick it applies,
-// but a new road's buildings go only once its cells settle, a few ticks on
-// for a big change and not at all while the game is paused. So each
-// building charged for is marked paid (`BuildingState.paid`), and one paid
-// for and still standing costs nothing to clear again and leaves no second
-// record. A road undone before its buildings go leaves them standing, paid
-// for: undo never refunds compensation.
+// and removes them on that tick too (commands.ts, since the M4 review,
+// #456): left for the cells to settle, which a paused game never does, a
+// road removed meanwhile gave their ground back and they stood, paid for.
+// Each building charged for is still marked paid (`BuildingState.paid`),
+// and one paid for and still standing costs nothing to clear again and
+// leaves no second record. Undo never refunds compensation: an undo of a
+// road command that took buildings is refused (undo.ts).
 //
 // Each occupied building cleared this way leaves an expropriation record
 // in state: the tick, its lot's centre, the people and jobs displaced and

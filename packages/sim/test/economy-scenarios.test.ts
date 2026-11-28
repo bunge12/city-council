@@ -3,8 +3,13 @@
 //
 // 1. A compact grid of density 1 houses with shops and work roughly breaks
 //    even, and the same population spread along cul-de-sacs loses money.
-// 2. A new city started on its grant can build a first town that breaks
-//    even before density 2 unlocks.
+// 2. A new city started on its grant can build a first town whose treasury
+//    never falls below what it had left once the town was laid before
+//    density 2 unlocks, its development charges carrying the weeks it
+//    fills, and whose first full year at density 1 roughly breaks even.
+//    Its recurring money, tax less upkeep and other spending, is short
+//    over the days before the unlock, about $29K, so "breaks even before
+//    density 2" holds only with the charges (M4 review, #456).
 //
 // "Breaks even" is the money that comes back every year: tax less road and
 // building upkeep and the other city spending. Development charges and

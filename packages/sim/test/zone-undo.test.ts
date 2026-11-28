@@ -414,7 +414,7 @@ describe("Undo of a road change over zoned cells", () => {
     expectSound(state);
   });
 
-  it("refuses to undo a road built across houses, before or after they go (M4-09)", () => {
+  it("refuses to undo a road built across houses, paused and once its cells settle (M4-09)", () => {
     const state = street();
     ok(state, paint("residential", 1, 0, 24, 6, "both"));
     const houses = fill(state);
@@ -422,8 +422,8 @@ describe("Undo of a road change over zoned cells", () => {
     ok(state, road([4300, 4500], [4300, 4700]));
     const took = state.undo.at(-1)?.took ?? 0;
     expect(took).toBeGreaterThan(0);
-    // Paused, the houses still stand, already paid for, and undo is refused all the same.
-    expect(liveBuildings(state)).toEqual(houses);
+    // Paused, the houses it paid for went with the command all the same (M4 review, #456), and undo is refused.
+    expect(liveBuildings(state).length).toBe(houses.length - took);
     expect(submit(state, undo())).toEqual({ ok: false, reason: tookReason(took) });
     state.speed = 1;
     while (!cellsSettled(state)) step(state);

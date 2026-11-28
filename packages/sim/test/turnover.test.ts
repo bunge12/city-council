@@ -510,8 +510,9 @@ describe("over game decades", () => {
     expect(late).toBeGreaterThan(1.01 * around);
     // And it settles below where it filled: 0.967 of the fill over four
     // streets (M4-08), 0.985 on the build before. One street's 0.92 in the M3
-    // review was that street's high fill.
-    expect(late).toBeLessThan(filled);
+    // review was that street's high fill. The M4 review (#456) held it to
+    // 0.985, the build before M4-08, from "below the fill".
+    expect(late).toBeLessThan(0.985 * filled);
   }, 180_000);
 
   it("finds a city held at steady demand keeps its population for fifty game years, and each year's counts add up to its change (scenario test)", () => {

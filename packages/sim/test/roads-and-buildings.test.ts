@@ -494,7 +494,7 @@ describe("a big change of roads", () => {
     return { state, payloads };
   }
 
-  it("removes the buildings it blocks on the tick its cells settle by, and a city saved mid-settle does the same", () => {
+  it("removes the buildings it pays for on its own tick, settles its cells over the ticks after, and a city saved mid-settle does the same", () => {
     const { state, payloads } = roadsOverHouses();
     // Each road's preview on the city as it stands; the six cross no lot of another's.
     const cleared = new Set<number>();
@@ -510,28 +510,29 @@ describe("a big change of roads", () => {
     expect(state.log.slice(-payloads.length).map((e) => e.type)).toEqual(payloads.map(() => "BuildRoad"));
     const ready = state.cellsReadyAt;
     expect(ready).toBeGreaterThan(state.tick + 1);
-    // Following the grid did not walk its cells in one step, past the tick budget.
+    // Following the roads did not walk their cells in one step, past the tick budget.
     expect(cellsWalked(state)).toBe(false);
-    // Mid-settle: nothing the grid blocks has gone yet.
+    // The buildings the roads paid for went with the commands, on their tick, not when the cells
+    // settle: a road removed before then would have given their ground back (M4 review, #456).
+    const after = before.filter((id) => !cleared.has(id));
+    expect(live(state)).toEqual(after);
     step(state);
     expect(cellsWalked(state)).toBe(false);
-    expect(live(state)).toEqual(before);
     // One copy saved now and one saved on the last tick before the cells settle.
     const early = deserialize(serialize(state)).state;
     let late: SimState | null = null;
-    let goneAt = -1;
     while (state.tick <= ready) {
       if (state.tick === ready) late = deserialize(serialize(state)).state;
       const tick = state.tick;
       step(state);
       step(early);
       if (late && late.tick === tick) step(late);
-      if (goneAt < 0 && live(state).length < before.length) goneAt = tick;
       expect(hashState(early), `tick ${tick}`).toBe(hashState(state));
       if (late) expect(hashState(late), `tick ${tick}`).toBe(hashState(state));
     }
-    expect(goneAt).toBe(ready);
-    expect(live(state)).toEqual(before.filter((id) => !cleared.has(id)));
+    expect(cellsWalked(state)).toBe(true);
+    // The rehearsal found every one: none is left for the settle to take.
+    expect(live(state)).toEqual(after);
     expectSound(state);
   });
 });
