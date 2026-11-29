@@ -9,8 +9,8 @@ A city can hold named plans of road changes that are not built, saved with the c
 ## Scope
 
 - `SimState` gains plans: each has an id, a name, the player who made it, whether its corridor is reserved (off, used by issue 03), and a list of items. Kept flat, as rule 7 says: plan rows and item rows in typed arrays indexed by id, with names in one string table
-- An item is one proposed change, stored by geometry so it survives the city changing under it: a road (start, end, control point, type, level at each end), an upgrade (the segment named by its ends, as `BulldozeRoad` names one since #94, and the new type), or a removal (a segment by its ends, or a building by its lot)
-- A grid drawn in plan mode is stored as the streets `planRoadGrid` gives, one road item each, so building part of it needs nothing grid-specific
+- An item is one proposed change, stored by geometry so it survives the city changing under it: a road (start, end, control point, type, level at each end), an upgrade (a stretch of road named as `BulldozeRoad`'s `sections` name one, with each segment's ends checked as since #94, and the new type), or a removal (a stretch the same way, or a building by its lot)
+- A grid drawn in plan mode is stored as the streets `planRoadGrid` gives, one road item each, so building part of it needs nothing grid-specific. Each carries a flag that it came from a grid, because a grid never demolishes (M4-09): issue 02 refuses such an item where it would cover a building, as `previewBuildRoadGrid` does, rather than pricing the building's compensation
 - Planned roads join each other and real roads by position, as `BuildRoad` does: a planned end within `mergeDistance` of another planned end or a real node meets it
 - Commands, each carrying the player id: `CreatePlan` (name), `RenamePlan`, `DeletePlan`, `AddPlanItems` (a list, so one grid or one drag is one log entry), `RemovePlanItems`. Each is free, never touches the treasury, and is refused with a reason for an unknown plan, an empty name, a name over 60 characters, or more items than `plans.maxItems` in a new `plans` section of `roads.json`
 - Undo takes back a plan command as it does a road command
@@ -30,7 +30,7 @@ A city can hold named plans of road changes that are not built, saved with the c
 - [ ] A test finds each command refused for each reason above, with the state unchanged
 - [ ] A test finds the treasury unchanged by every plan command
 - [ ] A test undoes each plan command
-- [ ] The migration test loads a version 40 city and finds it unchanged apart from an empty plan list
+- [ ] The migration test loads a city of the version before and finds it unchanged apart from an empty plan list
 - [ ] A replay gives the same state hash, and a city saved with plans resumes to the same hash
 
 ## Notes

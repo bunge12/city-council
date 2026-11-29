@@ -9,7 +9,7 @@ Business tax follows the customers a shop gets and the goods a factory ships, an
 ## Scope
 
 - A shop's sales follow the shopping trips it receives: its share of the city's shopping trips times the residents' spending, in place of jobs filled times `salesPerJob` (M4-06). A shop customers cannot reach gets no trips and pays nothing
-- A factory's output follows its freight: jobs filled times `outputPerJob.industrial`, cut by its freight's delay, the freight's congested time over its free-flow time on its routes, past a threshold in `economy.json`. A factory whose road does not reach outside still pays nothing, as now
+- A factory's output follows its freight: jobs filled times `outputPerJob.industrial`, cut by its freight's delay, the freight's congested time over its free-flow time on its routes, past a threshold in `economy.json`. The job gives each factory's delay in its output, from the freight routes it already searched (issue 13). A factory whose road does not reach outside still pays nothing, as now
 - Offices keep jobs filled times `outputPerJob.office`
 - The rates stay as M4 set them
 - The industrial and commercial bars each gain a `freightDelay` part: the city's freight delay, weighted by freight, less 1, times its weight in `demand.json`

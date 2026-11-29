@@ -1,6 +1,6 @@
 # M5-09: Underground view and the new bulldoze targets
 
-Milestone: M5 Traffic. Spec: [M5.md](../M5.md). Depends on: 06.
+Milestone: M5 Traffic. Spec: [M5.md](../M5.md). Depends on: 07.
 
 ## Goal
 

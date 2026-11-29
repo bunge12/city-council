@@ -13,6 +13,8 @@ A road can change level along its length, and the sim shapes the ramp to its typ
 - Height along a ramp follows its length, not the curve's parameter, replacing M1's placeholder in `heightAlong`. Only the operations rule 6 allows
 - The crossing rule from M1 checks a ramp's height where it meets another road, so a ramp may pass under or over a road once it has the clearance and is refused where it has not
 - A ramp's ends join roads at their level: the lower end on the ground, or a bridge's bank, joins ground roads, and the upper end joins roads at that level
+- A ramp is a segment of the type it is drawn with. One that joins a highway along its length must be a highway segment, as issue 06 says, so the ramps of an interchange are highway segments that land on the street below, where the junction delay of issue 24 applies
+- A road whose two ends are at different levels is a ramp whatever its length, so the ramp rules above apply to any such road and there is no way round them
 - A ramp gets no zoning cells and bounds no block, as M1 already holds for segments that are not at ground at both ends
 - A ramp's price is the raised or buried price for the share of its length above or below ground, from issue 06
 - `planRoad` gives the ramp's start, landing and height profile so the tool can preview it. `SNAPSHOT_VERSION` stays: `segLevelA` and `segLevelB` have been in saves since version 6, as M1 intended
