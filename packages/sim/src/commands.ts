@@ -117,8 +117,8 @@ function recordRoadUndo(state: SimState, command: Command, ops: NetworkOp[], spe
  * A road command that clears buildings charges their compensation too,
  * from the same preview (M4-09), on the tick it applies and before the
  * road changes, while the buildings and their pops are as the preview saw
- * them, though a new road's buildings go only once the cells settle
- * (buildings/upkeep.ts). The record keeps how many buildings it took
+ * them, and removes them before the road changes (`roadCommand`). The
+ * record keeps how many buildings it took
  * (`took`), and undo refuses a command that took any: buildings never come
  * back, so neither does the road that took them.
  */
@@ -153,6 +153,14 @@ function roadCommand<P extends { cost: number }>(preview: PreviewOf<P>, build: (
     if (!p.ok) return p.reason;
     if (p.refusal !== null) return p.refusal;
     chargeClears(state, command.playerId, p.clears);
+    // The buildings it paid for go on the same tick, as a bulldoze's do. Left for the cells to settle,
+    // which a paused game never does, a road removed or changed meanwhile gave their ground back:
+    // they stood, paid for and with their expropriations recorded, and newcomers could move in
+    // (M4 review, #456). Before the road changes, while the cells are laid out for the roads as they
+    // are: removed after, the building index would lay out the new road's cells itself, and the step
+    // would never give the change its ticks to settle. Any the rehearsal did not find still go once
+    // the cells settle (buildings/upkeep.ts).
+    bulldozeBuildings(state, p.clears.ids);
     undoable(state, command, p.plan.cost, p.clears.ids.length, () => build(state, p.plan));
     return null;
   };

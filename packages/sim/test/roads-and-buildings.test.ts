@@ -41,6 +41,8 @@ import {
 import { holdEach } from "./hold-each";
 import { submit, withEnds } from "./seen-ends";
 import { enqueue } from "../src/commands";
+import { buildRoad, planRoad } from "../src/roads/build";
+import { terrainOf } from "../src/terrain/cache";
 import fixtureJson from "./fixtures/replay/roads-and-buildings.json";
 import { expectReplay, runFixture, type ReplayFixture } from "./replay-helper";
 import { BUILDING_ABANDONED, BUILDING_VACANT, addBuilding, checkBuildings } from "../src/buildings/buildings";
@@ -494,7 +496,7 @@ describe("a big change of roads", () => {
     return { state, payloads };
   }
 
-  it("removes the buildings it blocks on the tick its cells settle by, and a city saved mid-settle does the same", () => {
+  it("removes the buildings it pays for on its own tick, settles its cells over the ticks after, and a city saved mid-settle does the same", () => {
     const { state, payloads } = roadsOverHouses();
     // Each road's preview on the city as it stands; the six cross no lot of another's.
     const cleared = new Set<number>();
@@ -510,9 +512,59 @@ describe("a big change of roads", () => {
     expect(state.log.slice(-payloads.length).map((e) => e.type)).toEqual(payloads.map(() => "BuildRoad"));
     const ready = state.cellsReadyAt;
     expect(ready).toBeGreaterThan(state.tick + 1);
-    // Following the grid did not walk its cells in one step, past the tick budget.
+    // Following the roads did not walk their cells in one step, past the tick budget.
     expect(cellsWalked(state)).toBe(false);
-    // Mid-settle: nothing the grid blocks has gone yet.
+    // The buildings the roads paid for went with the commands, on their tick, not when the cells
+    // settle: a road removed before then would have given their ground back (M4 review, #456).
+    const after = before.filter((id) => !cleared.has(id));
+    expect(live(state)).toEqual(after);
+    step(state);
+    expect(cellsWalked(state)).toBe(false);
+    // One copy saved now and one saved on the last tick before the cells settle.
+    const early = deserialize(serialize(state)).state;
+    let late: SimState | null = null;
+    while (state.tick <= ready) {
+      if (state.tick === ready) late = deserialize(serialize(state)).state;
+      const tick = state.tick;
+      step(state);
+      step(early);
+      if (late && late.tick === tick) step(late);
+      expect(hashState(early), `tick ${tick}`).toBe(hashState(state));
+      if (late) expect(hashState(late), `tick ${tick}`).toBe(hashState(state));
+    }
+    expect(cellsWalked(state)).toBe(true);
+    // The rehearsal found every one: none is left for the settle to take.
+    expect(live(state)).toEqual(after);
+    expectSound(state);
+  });
+
+  it("removes a building on a blocked cell that no command paid for on the tick its cells settle by, and a city saved mid-settle does the same", () => {
+    // The same roads laid by the sim's own road code, outside a command, as a change no rehearsal saw:
+    // the buildings on their ground are left for the settle to find (buildings/upkeep.ts). That path
+    // still clears anything a command's rehearsal missed, and is the one a load mid-settle derives.
+    const { state, payloads } = roadsOverHouses();
+    const cleared = new Set<number>();
+    for (const payload of payloads) {
+      const preview = previewBuildRoad(state, payload);
+      if (!preview.ok) throw new Error(preview.reason);
+      for (const id of preview.clears.ids) cleared.add(id);
+    }
+    expect(cleared.size).toBeGreaterThan(0);
+    const before = live(state);
+    // Planned by the road code alone, which reads no cells, so no rehearsal walks the roads laid before.
+    const terrain = terrainOf(state.seed);
+    for (const payload of payloads) {
+      const plan = planRoad(state.roads, terrain, payload);
+      if (!plan.ok) throw new Error(plan.reason);
+      buildRoad(state.roads, terrain, plan.plan);
+    }
+    // A command in the step lays the cells out for the change and gives it its ticks, as one that built them would.
+    expect(submit(state, command("NoOp", {})).ok).toBe(true);
+    step(state);
+    const ready = state.cellsReadyAt;
+    expect(ready).toBeGreaterThan(state.tick + 1);
+    expect(cellsWalked(state)).toBe(false);
+    // Mid-settle: nothing the roads block has gone yet.
     step(state);
     expect(cellsWalked(state)).toBe(false);
     expect(live(state)).toEqual(before);

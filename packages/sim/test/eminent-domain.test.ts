@@ -389,26 +389,31 @@ describe("the commands that clear buildings charge what their plan says", () => 
   });
 });
 
-describe("buildings paid for and not yet gone", () => {
+describe("buildings a road pays for go on its tick", () => {
   /**
    * Streets across the houses and towers, all applied on one paused tick:
-   * too big a change to settle at once, so its buildings stand, paid for,
-   * until the game runs on past the settle. Not a grid, which never
-   * demolishes.
+   * too big a change to settle at once, and a paused game never settles.
+   * Not a grid, which never demolishes.
    */
-  function pausedRoads(): { state: SimState; clears: BuildingsInTheWay } {
+  function pausedRoads(): { state: SimState; clears: BuildingsInTheWay; before: Set<number>; occupiedCount: number } {
     const { state, s } = fresh();
     state.speed = 0;
+    const before = new Set<number>();
+    for (let seg = 0; seg < state.roads.segA.length; seg++) if (isSegment(state.roads, seg)) before.add(seg);
     const payloads = [3.5, 9.5, 16.5, 23.5, 30.5].map((p) => {
       const at = CELL * p;
       return { from: { x: s.x + s.dx * at - s.dz * 90, z: s.z + s.dz * at + s.dx * 90 }, to: { x: s.x + s.dx * at + s.dz * 90, z: s.z + s.dz * at - s.dx * 90 }, type: "street" };
     });
     const ids = new Set<number>();
     let total = 0;
+    let occupiedCount = 0;
     for (const payload of payloads) {
       const preview = previewBuildRoad(state, payload);
       if (!preview.ok) throw new Error(preview.reason);
-      for (const id of preview.clears.ids) ids.add(id);
+      for (const id of preview.clears.ids) {
+        ids.add(id);
+        if (occupied(state, id)) occupiedCount++;
+      }
       total += preview.clears.compensation.total;
       expect(submit(state, command("BuildRoad", payload)).ok).toBe(true);
     }
@@ -416,27 +421,43 @@ describe("buildings paid for and not yet gone", () => {
     expect(cellsSettled(state)).toBe(false);
     const cleared = [...ids].sort((p, q) => p - q);
     expect(cleared.length).toBeGreaterThan(0);
-    for (const id of cleared) expect(isBuilding(state.buildings, id)).toBe(true);
-    for (const id of cleared) expect(state.buildings.paid[id]).toBe(1);
-    return { state, clears: { ids: cleared, residents: 0, compensation: { ...compensationFor(state, [], people(state), filled(state)), total } } };
+    return { state, clears: { ids: cleared, residents: 0, compensation: { ...compensationFor(state, [], people(state), filled(state)), total } }, before, occupiedCount };
   }
 
-  it("charges nothing again for a building a road has paid for, and records it once", () => {
-    const { state, clears } = pausedRoads();
+  it("removes the buildings it paid for on the tick it applies, paused and before its cells settle", () => {
+    const { state, clears, occupiedCount } = pausedRoads();
+    for (const id of clears.ids) expect(isBuilding(state.buildings, id), `building ${id}`).toBe(false);
+    // Each road is charged its own plan as it applies, so pops the first displaced into a house a later
+    // one takes are paid again: the line is at least what the previews made before any applied said.
+    const spent = state.logSpent.slice(-5).reduce((n, x) => n + x, 0);
+    expect(onLine(state, "compensation") + onLine(state, "construction")).toBe(spent);
+    expect(onLine(state, "compensation")).toBeGreaterThanOrEqual(clears.compensation.total);
+    expect(state.expropriations).toHaveLength(occupiedCount);
+  });
+
+  it("leaves nothing paid for standing when the new roads go again before their cells settle (M4 review, #456)", () => {
+    const { state, clears, before } = pausedRoads();
     const charged = onLine(state, "compensation");
-    expect(charged).toBe(clears.compensation.total);
     const records = state.expropriations.length;
-    const payload = { buildings: clears.ids.map((id) => seeBuilding(state.buildings, id)) };
-    const plan = planBulldozeBuildings(state, payload);
-    if (!plan.ok) throw new Error(plan.reason);
-    expect(plan.compensation).toMatchObject({ total: 0, paid: clears.ids.length });
-    ok(state, command("BulldozeBuilding", payload));
-    expect(state.logSpent.at(-1)).toBe(0);
+    const added: number[] = [];
+    for (let seg = 0; seg < state.roads.segA.length; seg++) if (isSegment(state.roads, seg) && !before.has(seg)) added.push(seg);
+    // Only the new streets' own segments, not the pieces of the street they split.
+    const s = town.s;
+    const off = (node: number) => Math.abs(-s.dz * ((state.roads.nodeX[node] ?? 0) - s.x) + s.dx * ((state.roads.nodeZ[node] ?? 0) - s.z));
+    const crossing = added.filter((seg) => off(state.roads.segA[seg] ?? 0) > 1 || off(state.roads.segB[seg] ?? 0) > 1);
+    expect(crossing.length).toBeGreaterThan(0);
+    ok(state, command("BulldozeRoad", { segments: crossing }));
+    state.speed = 1;
+    holdDemand({ residential: 0, commercial: 0, office: 0, industrial: 0 }, () => {
+      for (let i = 0; i < 3 * DAY; i++) step(state);
+    });
+    for (const id of live(state, () => true)) expect(state.buildings.paid[id], `building ${id}`).toBe(0);
+    for (const id of clears.ids) expect(isBuilding(state.buildings, id) && state.buildings.paid[id] === 1).toBe(false);
     expect(onLine(state, "compensation")).toBe(charged);
     expect(state.expropriations).toHaveLength(records);
   });
 
-  it("refuses to undo a road that has paid for buildings, before they go and after", () => {
+  it("refuses to undo a road that has paid for buildings, before its cells settle and after", () => {
     const { state } = pausedRoads();
     const took = state.undo.at(-1)?.took ?? 0;
     expect(took).toBeGreaterThan(0);
@@ -449,7 +470,7 @@ describe("buildings paid for and not yet gone", () => {
     expect(submit(state, command("Undo", {}))).toEqual({ ok: false, reason: tookReason(took) });
   });
 
-  it("starts every new building unpaid, a lot rebuilt on a paid id included", () => {
+  it("starts every new building unpaid, a lot rebuilt on a cleared id included", () => {
     const { state, clears } = pausedRoads();
     state.speed = 1;
     holdDemand({ residential: 80, commercial: 80, office: 80, industrial: 80 }, () => {
