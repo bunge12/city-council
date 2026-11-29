@@ -46,13 +46,16 @@ import { roadTypeIndex, ROAD_TYPES } from "../roads/balance";
 import {
   LEVEL_GROUND,
   NETWORK_ROAD,
+  NODE_ALIVE,
   NODE_FIXED,
   NONE,
+  SEG_ALIVE,
   SEG_FIXED,
   isNode,
   nextSegmentAt,
   nodeIdLimit,
   segmentAtLevel,
+  segmentIdLimit,
   type RoadNetwork,
 } from "../roads/network";
 import type { SimState } from "../state";
@@ -164,10 +167,20 @@ export interface FiledJoinNodes {
 /** Files every node of `net` that can join a zone by the zone it is in. */
 export function fileJoinNodes(net: RoadNetwork): FiledJoinNodes {
   const limit = nodeIdLimit(net);
+  // A node joins when one of its segments lets it (`canJoinTrafficZone`):
+  // one pass over the segments marks them, rather than a walk of every node's list.
+  const joins = new Uint8Array(limit);
+  const segs = segmentIdLimit(net);
+  for (let seg = 0; seg < segs; seg++) {
+    if (((net.segFlags[seg] ?? 0) & (SEG_ALIVE | SEG_FIXED)) !== SEG_ALIVE || net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    if (JOINS[net.segType[seg] ?? 0] !== true || net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND) continue;
+    joins[net.segA[seg] ?? 0] = 1;
+    joins[net.segB[seg] ?? 0] = 1;
+  }
   const nodeZone = new Int32Array(limit).fill(NO_ZONE);
   const inFirst = new Int32Array(TRAFFIC_ZONES + 1);
   for (let node = 0; node < limit; node++) {
-    if (!canJoinTrafficZone(net, node)) continue;
+    if (joins[node] !== 1 || ((net.nodeFlags[node] ?? 0) & (NODE_ALIVE | NODE_FIXED)) !== NODE_ALIVE) continue;
     const zone = trafficZoneAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0);
     nodeZone[node] = zone;
     inFirst[zone + 1] = (inFirst[zone + 1] ?? 0) + 1;
@@ -315,11 +328,6 @@ export function buildTrafficZones(state: SimState): TrafficZones {
   // Weights: each building once, at the nearer end of the segment it
   // fronts that joins its zone, else at its zone's join nearest its lot.
   const { x: lotX, z: lotZ } = lotCentres(state);
-  const d2 = (n: number, x: number, z: number): number => {
-    const dx = (net.nodeX[n] ?? 0) - x;
-    const dz = (net.nodeZ[n] ?? 0) - z;
-    return dx * dx + dz * dz;
-  };
   for (let id = 0; id < buildingZone.length; id++) {
     const zone = buildingZone[id] ?? NO_ZONE;
     if (zone === NO_ZONE || outside[zone] === 1) continue;
@@ -328,18 +336,23 @@ export function buildTrafficZones(state: SimState): TrafficZones {
     const seg = b.firstSeg[id] ?? 0;
     let best = NONE;
     let bestD2 = Infinity;
-    const consider = (n: number): void => {
-      if (n === NONE || (joinAt[n] ?? NONE) === NONE || (nodeZone[n] ?? NO_ZONE) !== zone) return;
-      const d = d2(n, x, z);
+    // The street's two ends, then, where neither joins the zone, every join of the zone.
+    const ends = 2;
+    const lo = inFirst[zone] ?? 0;
+    const hi = inFirst[zone + 1] ?? 0;
+    for (let k = 0; k < ends + hi - lo; k++) {
+      if (k === ends && best !== NONE) break;
+      const n = k === 0 ? (net.segA[seg] ?? NONE) : k === 1 ? (net.segB[seg] ?? NONE) : (inZone[lo + k - ends] ?? NONE);
+      if (n === NONE || (nodeZone[n] ?? NO_ZONE) !== zone) continue;
+      const dx = (net.nodeX[n] ?? 0) - x;
+      const dz = (net.nodeZ[n] ?? 0) - z;
+      const d = dx * dx + dz * dz;
       if (d < bestD2 || (d === bestD2 && n < best)) {
         best = n;
         bestD2 = d;
       }
-    };
-    consider(net.segA[seg] ?? NONE);
-    consider(net.segB[seg] ?? NONE);
-    if (best === NONE) for (let k = inFirst[zone] ?? 0; k < (inFirst[zone + 1] ?? 0); k++) consider(inZone[k] ?? NONE);
-    const k = joinAt[best] ?? NONE;
+    }
+    const k = best === NONE ? NONE : (joinAt[best] ?? NONE);
     if (k !== NONE) weight[k] = (weight[k] ?? 0) + 1;
   }
 

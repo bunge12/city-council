@@ -308,6 +308,9 @@ describe("traffic zones", () => {
     const c = addNode(net, 4520, 4540, net.nodeHeight[a] ?? 0);
     addSegment(net, c, a, { type: roadTypeIndex("street") });
     expect(zoneJoins(buildTrafficZones(state), crossed).map((j) => j.node)).toEqual([a, c].sort((p, q) => p - q));
+    // The filed nodes are exactly the ones that can join.
+    const filed = fileJoinNodes(net);
+    for (let n = 0; n < nodeIdLimit(net); n++) expect(filed.nodeZone[n] !== NO_ZONE, `node ${n}`).toBe(canJoinTrafficZone(net, n));
     // The outside connections' fixed nodes never join.
     for (let n = 0; n < nodeIdLimit(net); n++) {
       if (isNode(net, n) && ((net.nodeFlags[n] ?? 0) & NODE_FIXED) !== 0) expect(canJoinTrafficZone(net, n), `node ${n}`).toBe(false);
