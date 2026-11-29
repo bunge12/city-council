@@ -1661,8 +1661,12 @@ describe("snapshots with a road network", () => {
     const v39b = { ...old, version: 39, balance: "e05a537c97d8b372" } as SimState;
     expect(digest(serialize(v39b))).toBe("22880:a73fe949aba24853");
     expect(digest(serializeDetached(v39b))).toBe("22856:8f566b39737095a9");
-    expect(digest(serialize(current))).toBe("22880:923e73b46e3caf5c");
-    expect(digest(serializeDetached(current))).toBe("22856:200c1d8e5ba9abdd");
+    // M5-10's traffic.json and roads.json's capacity sources moved the stamp: with M4-19's stamp put back, the bytes are main's.
+    const v40 = { ...current, balance: "928c2788239e9195" } as SimState;
+    expect(digest(serialize(v40))).toBe("22880:923e73b46e3caf5c");
+    expect(digest(serializeDetached(v40))).toBe("22856:200c1d8e5ba9abdd");
+    expect(digest(serialize(current))).toBe("22880:9d6124c8582d71fc");
+    expect(digest(serializeDetached(current))).toBe("22856:199850476bebd084");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
