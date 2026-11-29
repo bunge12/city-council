@@ -51,6 +51,7 @@ import { checkPops } from "./pops/pops";
 import { checkStats, recountTotals } from "./stats/stats";
 import { checkBudget } from "./economy/budget";
 import { checkExpropriations } from "./economy/compensation";
+import { checkPlans } from "./plans/plans";
 import { checkMilestones } from "./progression/milestones";
 import { replaysUnderThisBalance } from "./balance-stamp";
 import { checkDemand } from "./demand/demand";
@@ -746,7 +747,7 @@ function isCentre(value: unknown): boolean {
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -794,6 +795,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (expropriationProblem !== null) throw corrupt(`its expropriations are malformed: ${expropriationProblem}`);
   const milestoneProblem = checkMilestones(milestones, tick as number);
   if (milestoneProblem !== null) throw corrupt(`its milestones reached are malformed: ${milestoneProblem}`);
+  const planProblem = checkPlans(plans);
+  if (planProblem !== null) throw corrupt(`its plans are malformed: ${planProblem}`);
 }
 
 /**

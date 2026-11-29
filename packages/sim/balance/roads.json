@@ -23,6 +23,12 @@
     "editMaxSections": 200,
     "gridMinBlockShare": 0.5
   },
+  "plans": {
+    "_about": "Plan mode (M5-01). `maxItems` is the most proposed changes one plan may hold: roads, upgrades and removals, a grid's streets counting one each. `maxPlans` is the most plans a city may hold. Both keep a plan command, its undo record and the delta that carries the plans small; a plan at the cap is about 2,000 rows of 87 bytes. `maxNameLength` is the longest name a plan may have, in characters. Starting values to tune.",
+    "maxItems": 2000,
+    "maxPlans": 100,
+    "maxNameLength": 60
+  },
   "levels": {
     "_about": "Heights of a segment's levels, in metres above the ground under it: a tunnel below, two elevated levels above. A bridge is not here: its deck height comes from the water (`build.bridgeClearance`). `clearance` is the least height, road surface to road surface, at which two roads cross without a junction; closer than that but not level, the road is refused. It is the 16 ft (4.9 m) vertical clearance FHWA sets for Interstates plus 1.6 m of deck structure, which is a placeholder. The heights are placeholders chosen so each level clears the one below it.",
     "tunnel": -10,
