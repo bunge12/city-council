@@ -93,6 +93,9 @@ export interface PlanState {
   strings: string[];
 }
 
+/** What the readers below need: a `PlanState`, or a client's read-only copy of one. */
+export type PlanView = { readonly [K in Exclude<keyof PlanState, "strings">]: PlanState[K] } & { readonly strings: readonly string[] };
+
 export function createPlans(): PlanState {
   return {
     planFlags: new Uint8Array(0),
@@ -113,41 +116,41 @@ export function createPlans(): PlanState {
 }
 
 /** Whether `id` is a live plan. */
-export function isPlan(plans: PlanState, id: number): boolean {
+export function isPlan(plans: PlanView, id: number): boolean {
   return Number.isSafeInteger(id) && id >= 0 && ((plans.planFlags[id] ?? 0) & PLAN_ALIVE) !== 0;
 }
 
 /** Whether `id` is a live item. */
-export function isItem(plans: PlanState, id: number): boolean {
+export function isItem(plans: PlanView, id: number): boolean {
   return Number.isSafeInteger(id) && id >= 0 && id < plans.itemPlan.length && (plans.itemPlan[id] ?? -1) >= 0;
 }
 
 /** Plan `id`'s name. Only for a live plan. */
-export function planName(plans: PlanState, id: number): string {
+export function planName(plans: PlanView, id: number): string {
   return plans.strings[plans.planName[id] ?? -1] ?? "";
 }
 
 /** The id of the player who made plan `id`. Only for a live plan. */
-export function planPlayer(plans: PlanState, id: number): string {
+export function planPlayer(plans: PlanView, id: number): string {
   return plans.strings[plans.planPlayer[id] ?? -1] ?? "";
 }
 
 /** The live plans' ids, ascending. */
-export function planIds(plans: PlanState): number[] {
+export function planIds(plans: PlanView): number[] {
   const out: number[] = [];
   for (let id = 0; id < plans.planFlags.length; id++) if (isPlan(plans, id)) out.push(id);
   return out;
 }
 
 /** The ids of plan `plan`'s items, ascending, which is the order they are built in. */
-export function planItems(plans: PlanState, plan: number): number[] {
+export function planItems(plans: PlanView, plan: number): number[] {
   const out: number[] = [];
   for (let id = 0; id < plans.itemPlan.length; id++) if (plans.itemPlan[id] === plan) out.push(id);
   return out;
 }
 
 /** How many items plan `plan` holds. */
-export function planItemCount(plans: PlanState, plan: number): number {
+export function planItemCount(plans: PlanView, plan: number): number {
   let count = 0;
   for (let id = 0; id < plans.itemPlan.length; id++) if (plans.itemPlan[id] === plan) count++;
   return count;
@@ -172,13 +175,13 @@ export type ItemRow = number[];
 export const FREE_ITEM: readonly number[] = Object.freeze([-1, ...new Array<number>(ITEM_FIELDS - 1).fill(0)]);
 
 /** Plan `id` as a row, or null when it is free. */
-export function readPlan(plans: PlanState, id: number): PlanRow | null {
+export function readPlan(plans: PlanView, id: number): PlanRow | null {
   if (!isPlan(plans, id)) return null;
   return { flags: plans.planFlags[id] ?? 0, name: planName(plans, id), player: planPlayer(plans, id) };
 }
 
 /** Item `id` as a row, the free row when there is none. */
-export function readItem(plans: PlanState, id: number): ItemRow {
+export function readItem(plans: PlanView, id: number): ItemRow {
   if (!isItem(plans, id)) return [...FREE_ITEM];
   const row: number[] = [
     plans.itemPlan[id] ?? -1,

@@ -234,6 +234,7 @@ export {
   type ItemRow,
   type PlanRow,
   type PlanState,
+  type PlanView,
 } from "./plans/plans";
 export {
   PLAN_COMMAND_TYPES,
