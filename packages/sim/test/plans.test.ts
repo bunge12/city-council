@@ -203,6 +203,7 @@ describe("plans", () => {
     const cases: [string, unknown, RegExp][] = [
       ["CreatePlan", { name: "" }, /needs a name/],
       ["CreatePlan", { name: "   " }, /needs a name/],
+      ["CreatePlan", { name: "\t\n" }, /needs a name/],
       ["CreatePlan", {}, /needs a name/],
       ["CreatePlan", { name: long }, /at most 60 characters/],
       ["RenamePlan", { plan: 7, name: "New" }, /no plan 7/],
@@ -221,6 +222,9 @@ describe("plans", () => {
       ["AddPlanItems", { plan: 0, items: [{ kind: "upgrade", segment: 0, ends: [0, 0, 1, 1], seen: "street", type: "avenue", section: [0.5, 0.5] }] }, /stretch/],
       ["AddPlanItems", { plan: 0, items: [{ kind: "removeRoad", segment: 0, ends: [0, 0], seen: "street" }] }, /ends of its segment/],
       ["AddPlanItems", { plan: 0, items: [{ kind: "removeBuilding", id: 1, segment: 0, side: 2, place: 0, builtAt: 0, ends: [0, 0, 1, 1] }] }, /building's id/],
+      ["AddPlanItems", { plan: 0, items: [road(-10, 0, 100, 0)] }, /off the map/],
+      ["AddPlanItems", { plan: 0, items: [road(1e308, 0, 100, 0)] }, /off the map/],
+      ["AddPlanItems", { plan: 0, items: [{ kind: "removeRoad", segment: 2 ** 31, ends: [0, 0, 1, 1], seen: "street" }] }, /id of the segment/],
       ["RemovePlanItems", { plan: 7, items: [0] }, /no plan 7/],
       ["RemovePlanItems", { plan: 0, items: [1] }, /Item 1 is not in plan 0/],
       ["RemovePlanItems", { plan: 0, items: [0, 0] }, /named twice/],

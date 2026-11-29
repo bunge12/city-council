@@ -142,11 +142,21 @@ export function planIds(plans: PlanView): number[] {
   return out;
 }
 
-/** The ids of plan `plan`'s items, ascending, which is the order they are built in. */
+/**
+ * The ids of plan `plan`'s items, ascending. Ids are reused lowest first, so
+ * this is not always the order they were drawn in.
+ */
 export function planItems(plans: PlanView, plan: number): number[] {
   const out: number[] = [];
   for (let id = 0; id < plans.itemPlan.length; id++) if (plans.itemPlan[id] === plan) out.push(id);
   return out;
+}
+
+/** How many items the city's plans hold between them. */
+export function itemCount(plans: PlanView): number {
+  let count = 0;
+  for (let id = 0; id < plans.itemPlan.length; id++) if ((plans.itemPlan[id] ?? -1) >= 0) count++;
+  return count;
 }
 
 /** How many items plan `plan` holds. */
@@ -363,7 +373,8 @@ export function checkPlans(value: unknown): string | null {
     const name = strings[p.planName[id] ?? -1] as unknown;
     const player = strings[p.planPlayer[id] ?? -1] as unknown;
     if (typeof name !== "string" || typeof player !== "string") return `plan ${id} names text the table does not have`;
-    if (nameProblem(name) !== null) return `plan ${id}'s name is not one a plan can have`;
+    // Only what any name must be: the limits in roads.json hold commands back, not saves made under older numbers.
+    if (name === "" || trimName(name) !== name) return `plan ${id}'s name is not one a plan can have`;
     if (player === "") return `plan ${id} has no player`;
     for (const s of [name, player]) {
       if (!seen.has(s)) {
@@ -380,10 +391,6 @@ export function checkPlans(value: unknown): string | null {
     const plan = p.itemPlan[id] ?? -1;
     if (plan >= 0) counts.set(plan, (counts.get(plan) ?? 0) + 1);
   }
-  for (const [plan, count] of counts) {
-    if (count > ROAD_PLANS.maxItems) return `plan ${plan} holds more than ${ROAD_PLANS.maxItems} items`;
-  }
-  if (counts.size > ROAD_PLANS.maxPlans) return `there are more than ${ROAD_PLANS.maxPlans} plans`;
   return null;
 }
 
@@ -430,10 +437,19 @@ function itemProblem(p: PlanState, id: number): string | null {
   return null;
 }
 
+/**
+ * `name` without spaces, tabs and line breaks at either end. Not
+ * `String.prototype.trim`, whose idea of white space follows the engine's
+ * Unicode version, so two hosts could disagree on whether a name is empty.
+ */
+export function trimName(name: string): string {
+  return name.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+}
+
 /** Why `name`, trimmed already, cannot be a plan's name, or null. */
 export function nameProblem(name: string): string | null {
   if (name === "") return "A plan needs a name";
-  if (name.trim() !== name) return "A plan's name cannot start or end with a space";
+  if (trimName(name) !== name) return "A plan's name cannot start or end with a space";
   const length = Array.from(name).length;
   if (length > ROAD_PLANS.maxNameLength) return `A plan's name can be at most ${ROAD_PLANS.maxNameLength} characters, and this is ${length}`;
   return null;

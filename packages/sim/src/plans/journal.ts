@@ -8,6 +8,7 @@
 import { ROAD_PLANS } from "../roads/balance";
 import {
   ITEM_FIELDS,
+  checkPlans,
   isPlan,
   readItem,
   readPlan,
@@ -45,21 +46,21 @@ export interface PlanEdit {
   items: Map<number, readonly number[]>;
 }
 
-/** The journal of `edit` made to `plans`. */
-export function journalOf(plans: PlanState, edit: PlanEdit): PlanJournal {
+/** The journal of `edit` made to `plans`, which gave `after`. */
+export function journalOf(plans: PlanState, edit: PlanEdit, after: PlanState): PlanJournal {
   const planIds = [...edit.plans.keys()].sort((a, b) => a - b);
   const itemIds = [...edit.items.keys()].sort((a, b) => a - b);
   const before = new Float64Array(itemIds.length * ITEM_FIELDS);
-  const after = new Float64Array(itemIds.length * ITEM_FIELDS);
+  const rows = new Float64Array(itemIds.length * ITEM_FIELDS);
   itemIds.forEach((id, i) => {
     before.set(readItem(plans, id), i * ITEM_FIELDS);
-    after.set(edit.items.get(id) ?? [], i * ITEM_FIELDS);
+    rows.set(readItem(after, id), i * ITEM_FIELDS);
   });
   return {
-    plans: planIds.map((id) => ({ id, before: readPlan(plans, id), after: edit.plans.get(id) ?? null })),
+    plans: planIds.map((id) => ({ id, before: readPlan(plans, id), after: readPlan(after, id) })),
     items: Int32Array.from(itemIds),
     before,
-    after,
+    after: rows,
   };
 }
 
@@ -107,7 +108,8 @@ export function planUndoProblem(plans: PlanState, journal: PlanJournal): string 
   let live = 0;
   for (let id = 0; id < back.planFlags.length; id++) if (isPlan(back, id)) live++;
   if (live > ROAD_PLANS.maxPlans) return `Cannot undo: the city would hold more than ${ROAD_PLANS.maxPlans} plans`;
-  return null;
+  // A record from a damaged save could put back rows no plan can hold.
+  return checkPlans(back) === null ? null : CHANGED;
 }
 
 /** `plans` with `journal` taken back. Only after `planUndoProblem` gave null. */
@@ -125,6 +127,13 @@ function isPlanRow(value: unknown): boolean {
   return Number.isSafeInteger(value["flags"]) && typeof value["name"] === "string" && typeof value["player"] === "string";
 }
 
+/**
+ * Ids are handed out lowest first, so no plan or item id reaches this. A
+ * loaded record naming one past it is damaged, and putting it back would
+ * make rows up to it.
+ */
+const MAX_JOURNAL_ID = 1 << 24;
+
 /** Whether `value` is a `PlanJournal`, for a loaded undo history. */
 export function isPlanJournal(value: unknown): boolean {
   if (!isRecord(value)) return false;
@@ -132,12 +141,12 @@ export function isPlanJournal(value: unknown): boolean {
   if (!Array.isArray(plans) || !(items instanceof Int32Array) || !(before instanceof Float64Array) || !(after instanceof Float64Array)) return false;
   if (before.length !== items.length * ITEM_FIELDS || after.length !== items.length * ITEM_FIELDS) return false;
   for (let i = 0; i < items.length; i++) {
-    if ((items[i] ?? -1) < 0 || (i > 0 && (items[i] ?? 0) <= (items[i - 1] ?? 0))) return false;
+    if ((items[i] ?? -1) < 0 || (items[i] ?? 0) >= MAX_JOURNAL_ID || (i > 0 && (items[i] ?? 0) <= (items[i - 1] ?? 0))) return false;
   }
   if (!before.every(Number.isFinite) || !after.every(Number.isFinite)) return false;
   let last = -1;
   for (const change of plans as unknown[]) {
-    if (!isRecord(change) || !Number.isSafeInteger(change["id"]) || (change["id"] as number) <= last) return false;
+    if (!isRecord(change) || !Number.isSafeInteger(change["id"]) || (change["id"] as number) <= last || (change["id"] as number) >= MAX_JOURNAL_ID) return false;
     if (!isPlanRow(change["before"]) || !isPlanRow(change["after"])) return false;
     last = change["id"] as number;
   }

@@ -22,6 +22,8 @@ import { BUILD_LEVELS, LEVELS_SURFACE } from "../roads/levels";
 import { LEVEL_GROUND, NETWORK_ROAD } from "../roads/network";
 import { NETWORKS_ROAD, nearestNode, roadIndexOf } from "../roads/spatial";
 import type { SimState } from "../state";
+import { mapSize } from "../terrain/terrain";
+import { terrainOf } from "../terrain/cache";
 import { recordUndo } from "../undo";
 import { applyEdit, journalOf, type PlanEdit } from "./journal";
 import {
@@ -37,7 +39,9 @@ import {
   freeIds,
   isItem,
   isPlan,
+  itemCount,
   nameProblem,
+  trimName,
   planItemCount,
   planItems,
   readPlan,
@@ -106,13 +110,16 @@ function isPoint(value: unknown): value is BuildPoint {
   return isRecord(value) && Number.isFinite(value["x"]) && Number.isFinite(value["z"]);
 }
 
+/** The largest id or tick an item's refs hold, in an Int32Array. */
+const INT32_MAX = 0x7fffffff;
+
 const isWhole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /** The name in a payload, trimmed, or why it cannot be a plan's. */
 function readName(command: string, payload: Record<string, unknown>): string | { reason: string } {
   const name = payload["name"];
   if (typeof name !== "string") return { reason: `${command} needs a name` };
-  const trimmed = name.trim();
+  const trimmed = trimName(name);
   const problem = nameProblem(trimmed);
   return problem === null ? trimmed : { reason: problem };
 }
@@ -198,9 +205,14 @@ function addItemsEdit(state: SimState, command: Command): PlanEdit | { reason: s
   if (count + list.length > ROAD_PLANS.maxItems) {
     return { reason: `A plan can hold at most ${ROAD_PLANS.maxItems} items, and this one would hold ${count + list.length}` };
   }
+  const total = itemCount(plans);
+  if (total + list.length > ROAD_PLANS.maxCityItems) {
+    return { reason: `The city's plans can hold at most ${ROAD_PLANS.maxCityItems} items between them, and they would hold ${total + list.length}` };
+  }
+  const size = mapSize(terrainOf(state.seed));
   const rows: number[][] = [];
   for (let i = 0; i < list.length; i++) {
-    const row = readItemInput(plan, list[i]);
+    const row = readItemInput(plan, list[i], size);
     if (typeof row === "string") return { reason: list.length === 1 ? row : `Item ${i + 1}: ${row}` };
     rows.push(row);
   }
@@ -229,7 +241,7 @@ function readEnds(value: unknown): SegmentEnds | null {
 }
 
 /** An item row for payload item `value` of plan `plan`, or why it is not one. */
-function readItemInput(plan: number, value: unknown): number[] | string {
+function readItemInput(plan: number, value: unknown, size: number): number[] | string {
   if (!isRecord(value)) return `each item needs a kind, one of ${KINDS}`;
   const network = value["network"];
   if (network !== undefined && network !== "road") return "Plans hold roads only, until rail joins plan mode";
@@ -238,7 +250,7 @@ function readItemInput(plan: number, value: unknown): number[] | string {
   row[3] = NETWORK_ROAD;
   switch (value["kind"]) {
     case "road":
-      return readRoad(value, row);
+      return readRoad(value, row, size);
     case "upgrade":
     case "removeRoad":
       return readStretch(value, row);
@@ -252,10 +264,12 @@ function readItemInput(plan: number, value: unknown): number[] | string {
 const GEOM = 8;
 const REF = 8 + ITEM_GEOM;
 
-function readRoad(value: Record<string, unknown>, row: number[]): number[] | string {
+function readRoad(value: Record<string, unknown>, row: number[], size: number): number[] | string {
   const { from, to, control, type, levels, grid } = value;
   if (!isPoint(from) || !isPoint(to)) return "A planned road needs a start and an end, each with a finite x and z";
   if (control !== undefined && !isPoint(control)) return "A curved road's control point needs a finite x and z";
+  const onMap = (p: BuildPoint) => p.x >= 0 && p.x <= size && p.z >= 0 && p.z <= size;
+  if (!onMap(from) || !onMap(to) || (control !== undefined && !onMap(control))) return "A planned road runs off the map";
   const index = typeIndex(type);
   if (index === null) return `There is no road type "${String(type)}"`;
   let levelA = LEVEL_GROUND;
@@ -290,7 +304,7 @@ function readStretch(value: Record<string, unknown>, row: number[]): number[] | 
   const what = upgrade ? "A planned upgrade" : "A planned removal";
   const { segment, seen, section } = value;
   const ends = readEnds(value["ends"]);
-  if (!isWhole(segment)) return `${what} needs the id of the segment it takes`;
+  if (!isWhole(segment) || segment > INT32_MAX) return `${what} needs the id of the segment it takes`;
   if (ends === null) return `${what} needs the ends of its segment, as [ax, az, bx, bz]`;
   const seenIndex = typeIndex(seen);
   if (seenIndex === null) return `${what} needs the road type its segment had when it was picked`;
@@ -323,7 +337,7 @@ function readBuilding(value: Record<string, unknown>, row: number[]): number[] |
     return "A planned building removal needs the building's id, its lot's segment, side and place, and the tick it was built on";
   }
   if (ends === null) return "A planned building removal needs the ends of its lot's segment, as [ax, az, bx, bz]";
-  if ([id, segment, place, builtAt].some((v) => v > 0x7fffffff)) return "A planned building removal names a building there cannot be";
+  if ([id, segment, place, builtAt].some((v) => v > INT32_MAX)) return "A planned building removal names a building there cannot be";
   row[1] = ITEM_REMOVE_BUILDING;
   [...ends, 0, 0].forEach((v, k) => (row[GEOM + k] = v));
   [id, segment, side, place, builtAt].forEach((v, k) => (row[REF + k] = v));
@@ -444,8 +458,10 @@ function planCommand(edit: EditOf): CommandDef {
   const applyIfValid = (state: SimState, command: Command): string | null => {
     const made = edit(state, command);
     if ("reason" in made) return made.reason;
-    const journal = journalOf(state.plans, made);
-    state.plans = applyEdit(state.plans, made);
+    const after = applyEdit(state.plans, made);
+    // The rows as stored, so the journal and the state can never disagree.
+    const journal = journalOf(state.plans, made, after);
+    state.plans = after;
     recordUndo(state, { playerId: command.playerId, entry: logLength(state), type: command.type, ops: [], zones: new Int32Array(0), spent: 0, took: 0, plan: journal });
     return null;
   };

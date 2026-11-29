@@ -144,6 +144,8 @@ export interface RoadPlanBalance {
   maxItems: number;
   /** Most plans a city may hold. */
   maxPlans: number;
+  /** Most items all the city's plans may hold between them. */
+  maxCityItems: number;
   /** Longest name a plan may have, in characters. */
   maxNameLength: number;
 }
@@ -269,7 +271,7 @@ function checkPlanLimits(plans: unknown, errors: string[]): void {
     errors.push("plans is missing");
     return;
   }
-  for (const field of ["maxItems", "maxPlans", "maxNameLength"] as const) {
+  for (const field of ["maxItems", "maxPlans", "maxCityItems", "maxNameLength"] as const) {
     const value = plans[field];
     if (!Number.isSafeInteger(value) || (value as number) < 1) errors.push(`plans.${field} must be a whole number of at least 1`);
   }

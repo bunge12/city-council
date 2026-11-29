@@ -24,9 +24,10 @@
     "gridMinBlockShare": 0.5
   },
   "plans": {
-    "_about": "Plan mode (M5-01). `maxItems` is the most proposed changes one plan may hold: roads, upgrades and removals, a grid's streets counting one each. `maxPlans` is the most plans a city may hold. Both keep a plan command, its undo record and the delta that carries the plans small; a plan at the cap is about 2,000 rows of 87 bytes. `maxNameLength` is the longest name a plan may have, in characters. Starting values to tune.",
+    "_about": "Plan mode (M5-01). `maxItems` is the most proposed changes one plan may hold: roads, upgrades and removals, a grid's streets counting one each. `maxPlans` is the most plans a city may hold, and `maxCityItems` the most items they may hold between them. A plan command copies every plan row and the delta sends them all again, so these keep that copy under about 1.7 MB: 20,000 rows of 87 bytes. An undo record keeps each row it changed before and after, about 300 bytes a row, so a delete or an add at `maxItems` keeps about 600 KB. They hold commands back and are not checked against a save, so lowering one loses no city. `maxNameLength` is the longest name a plan may have, in characters. Starting values to tune.",
     "maxItems": 2000,
     "maxPlans": 100,
+    "maxCityItems": 20000,
     "maxNameLength": 60
   },
   "levels": {
