@@ -64,7 +64,7 @@ M4, the economy, is done:
 - Money sounds, and money in the activity log beside each command
 - Scale checks of the same three cities with a treasury, tax rates, a loan and City Hall in them
 
-M5, traffic, is next.
+M5, traffic, is in progress: a plan mode that drafts and prices roads before anything is built, highways with ramps, overpasses and tunnels, commutes, shopping trips and freight loaded onto the roads as flows, congestion that feeds back into demand, land value and taxes, a traffic overlay, and cars on screen that each stand for real people. The spec and its issues are in [docs/milestones/M5.md](docs/milestones/M5.md).
 
 ## Roadmap
 
@@ -77,11 +77,11 @@ Twelve milestones, built in order. There are no dates. The full table, with the 
 | M2 | Zoning and buildings | Done |
 | M3 | Demand | Done |
 | M4 | Economy | Done |
-| M5 | Traffic | |
+| M5 | Traffic | In progress |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
 | M8 | Services | |
-| M9 | Utilities | |
+| M9 | Utilities, districts and policies | |
 | M10 | Multiplayer | |
 | M11 | Polish and launch | |
 
@@ -123,8 +123,8 @@ The whole plan rests on one rule. `sim` takes commands and produces state, and i
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestone in progress: [docs/milestones/M4.md](docs/milestones/M4.md)
-- The ones before it: [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
+- The milestone in progress: [docs/milestones/M5.md](docs/milestones/M5.md)
+- The ones before it: [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 MIT licensed.
