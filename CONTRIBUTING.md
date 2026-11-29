@@ -91,7 +91,7 @@ Don't edit the figures in `e2e/projects.json` by hand, except a new spec file's 
 
 ### Running a CI job on your machine
 
-Before every push, run what the `lint-build` and `test` jobs run:
+Before every push, run what the `lint-build` and `test` jobs run. A branch that changes only Markdown files skips this, as those jobs do:
 
 ```bash
 pnpm verify
@@ -158,7 +158,7 @@ E2E_DEV_SERVER_ONLY=1 taskset -c 0-1 xvfb-run -a pnpm e2e --project chromium --w
 
 - One issue per pull request.
 - Tests pass in CI. There is no second reviewer, so the tests are the gate.
-- Run `pnpm verify` before every push. If CI fails, see [Diagnosing CI](#diagnosing-ci).
+- Run `pnpm verify` before every push, unless every file the branch changes against `main` is Markdown, which CI does not test either. If CI fails, see [Diagnosing CI](#diagnosing-ci).
 - If your branch on GitHub has commits your clone lacks, from "Update branch" or another session, fetch it and rebase onto it, test again, then push. Never force-push over it.
 - Your branch does not need to be up to date with `main` to merge. Rebase only when GitHub shows a conflict or you need something that landed since. CI runs again on every commit to `main`, and a failure there opens an issue titled "CI failed on main", labelled `CI Failure`. While one is open, fix `main` before merging anything else.
 - Anything visible to a player comes with a Playwright walkthrough and screenshots.
