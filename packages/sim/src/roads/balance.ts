@@ -25,6 +25,16 @@ export interface BalanceShare {
   note?: string;
 }
 
+/** Where a figure that is not a price comes from. */
+export interface BalanceSource {
+  sourceYear: number;
+  source: string;
+  sourceUrl?: string;
+  /** True when no usable source was found and the number is a stand-in. */
+  placeholder?: boolean;
+  note?: string;
+}
+
 /** One road type as written in the balance file. */
 export interface RoadTypeBalance {
   id: string;
@@ -35,6 +45,8 @@ export interface RoadTypeBalance {
   speedKmh: number;
   /** Vehicles per hour per lane. */
   capacityPerLane: number;
+  /** Where `capacityPerLane` comes from (M5-10). */
+  capacitySource: BalanceSource;
   /** Metres, kerb to kerb. */
   width: number;
   zonable: boolean;
@@ -222,6 +234,19 @@ function checkShare(share: unknown, where: string, toYear: number, errors: strin
   }
 }
 
+function checkSource(source: unknown, where: string, toYear: number, errors: string[]): void {
+  if (!isRecord(source)) {
+    errors.push(`${where} is missing`);
+    return;
+  }
+  if (!isYear(source["sourceYear"])) errors.push(`${where}.sourceYear is missing`);
+  else if ((source["sourceYear"] as number) > toYear) errors.push(`${where}.sourceYear is after ${toYear}`);
+  if (typeof source["source"] !== "string" || source["source"].trim() === "") errors.push(`${where}.source is missing`);
+  if (source["placeholder"] !== undefined && typeof source["placeholder"] !== "boolean") {
+    errors.push(`${where}.placeholder must be true or false`);
+  }
+}
+
 function checkBridge(bridge: unknown, where: string, toYear: number, errors: string[]): void {
   if (!isRecord(bridge)) {
     errors.push(`${where} is missing`);
@@ -324,6 +349,7 @@ export function checkRoadBalance(data: unknown): string[] {
     }
     for (const field of PRICE_FIELDS) checkPrice(type[field], `${where}.${field}`, toYear, errors);
     checkShare(type["upkeepShare"], `${where}.upkeepShare`, toYear, errors);
+    checkSource(type["capacitySource"], `${where}.capacitySource`, toYear, errors);
     checkBridge(type["bridge"], `${where}.bridge`, toYear, errors);
   });
   return errors;

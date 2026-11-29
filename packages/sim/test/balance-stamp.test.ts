@@ -60,7 +60,8 @@ describe("the balance stamp", () => {
     // #388 moved it again: economy.json gained the landmarks, and progression.json the milestones City Hall grows at.
     // #442 moved it again: demand.json gained buildingsPerDayPer100kResidents, so workplace growth scales with the city.
     // #394 moved it again: economy.json priced the other city spending and tuned the tax rates, and roads.json the upkeep shares.
-    expect(BALANCE_STAMP).toBe("928c2788239e9195");
+    // #474 moved it again: traffic.json, the traffic numbers, joined the stamp, and roads.json gained a source for each capacity.
+    expect(BALANCE_STAMP).toBe("46f0478051c98e70");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
