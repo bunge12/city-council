@@ -5,8 +5,8 @@
 // rule 3).
 //
 // The joins are built from state each time they are asked for, once a game
-// day by the assignment job (#477), so this is the cost that job pays at its
-// start.
+// day by the assignment job (#477), in its work off the step (#475), so this
+// is part of that job's cost.
 
 import { expect, test } from "vitest";
 import { collect, hold } from "./budget";

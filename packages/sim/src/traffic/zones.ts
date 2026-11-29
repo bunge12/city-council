@@ -33,9 +33,11 @@
 //
 // Derived data (PRD, "Derived data"): never saved or hashed. It is built
 // from state each time it is asked for, so it is always current with the
-// roads and buildings; only the assignment job asks, once a game day, and
-// the bench (traffic-zones.bench.ts) times the build on the 30,000 segment
-// city.
+// roads and buildings; only the assignment job asks, once a game day. The
+// bench (traffic-zones.bench.ts) times the build: about 4 ms on the 30,000
+// segment city and 14 to 20 ms on the scale town and its 60,000 buildings,
+// too long for the step's 20 ms tick, so the job builds it in its work, from
+// the roads and buildings it copied on its start tick (#475), not in the step.
 //
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products, one division
 // and `Math.sqrt`.
