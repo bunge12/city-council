@@ -99,8 +99,12 @@ export interface JobReport {
   landed: boolean;
 }
 
-/** Whether a host's job worker is running (M5-11). */
-export type JobWorkerStatus = "starting" | "running" | "none";
+/**
+ * Whether a host's job worker is running (M5-11): still starting, running,
+ * none, so jobs run inline, or failed, which stops the city on the next
+ * land tick rather than land a job without its output.
+ */
+export type JobWorkerStatus = "starting" | "running" | "none" | "failed";
 
 /**
  * What changed since the previous delta or snapshot: the tick, the speed,

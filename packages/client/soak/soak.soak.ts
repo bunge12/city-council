@@ -604,6 +604,8 @@ async function soakHour(): Promise<SoakRun> {
       command("RunTestJob", { elements: JOB_ELEMENTS });
     }
     if (host.waitingForJob) await waitForJob();
+    // A save that finished the jobs holds the steps until the task after it.
+    else if (host.finishingJobs) await new Promise((r) => setTimeout(r, 0));
     offset += PUMP_INTERVAL_MS;
     const before = received.length;
     pumpStart = performance.now();

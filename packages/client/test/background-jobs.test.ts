@@ -16,7 +16,7 @@ import {
   type SimState,
 } from "@city-council/sim";
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
-import { HostJobs, serveJobs, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
+import { HostJobs, jobBuffers, ownBuffers, serveJobs, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { bundleJobThread, startJobThread } from "./job-threads";
 
@@ -290,6 +290,10 @@ describe("a save between a job's start and land ticks", () => {
     const waited = await finished;
     expect(waited).toBeGreaterThanOrEqual(0);
     const saved = host.saveBytes(0);
+    // The host takes no step until the task after the jobs finished, so nothing starts before the save is copied.
+    expect(host.finishingJobs).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(host.finishingJobs).toBe(false);
     const loaded = deserialize(saved.bytes).state;
     expect(loaded.jobs.flight[0]?.output).toEqual({ sum: Uint32Array.of((1233 * 1234) / 2) });
     // The live city never holds the output: its host does.
@@ -302,5 +306,34 @@ describe("a save between a job's start and land ticks", () => {
       expect(hashState(loaded)).toBe(hashState(state));
     }
     expect(loaded.jobs.sumLanded).toBe(land);
+  });
+});
+
+describe("a job worker that fails", () => {
+  it("stops the city on the land tick, says why, and refuses to save rather than store no output", async () => {
+    let fail: ((reason: string) => void) | null = null;
+    const port: JobPort = { post: () => undefined, onMessage: (handler) => handler({ type: "ready" }), onError: (handler) => void (fail = handler) };
+    const { state, host, jobs, tickBy } = hostWithJob(port);
+    tickBy(100);
+    host.pump();
+    const land = state.jobs.flight[0]?.land ?? 0;
+    (fail as ((reason: string) => void) | null)?.("out of memory");
+    expect(jobs.workerStatus).toBe("failed");
+    for (let i = 0; i < LAND * 3; i++) {
+      tickBy(100);
+      // No step throws part way through: the host waits on the land tick.
+      expect(() => host.pump()).not.toThrow();
+    }
+    expect(state.tick).toBe(land);
+    await expect(host.finishJobs()).rejects.toThrow(/out of memory/);
+  });
+
+  it("is never sent a view into a larger buffer, which would take the buffer from its owner", () => {
+    const owner = new Int32Array(16).map((_, i) => i);
+    const view = owner.subarray(4, 8);
+    const own = ownBuffers({ values: view, whole: Float64Array.of(1) });
+    expect(own["values"]).toEqual(Int32Array.of(4, 5, 6, 7));
+    expect(own["values"]?.buffer).not.toBe(owner.buffer);
+    expect(jobBuffers(own)).not.toContain(owner.buffer);
   });
 });

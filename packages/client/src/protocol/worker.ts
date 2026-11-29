@@ -61,6 +61,10 @@ function startJobWorker(): JobPort | null {
   return {
     post: (message, transfer) => worker.postMessage(message, transfer),
     onMessage: (handler) => worker.addEventListener("message", (event: MessageEvent<FromJobWorker>) => handler(event.data)),
+    onError: (handler) => {
+      worker.addEventListener("error", (event) => handler(event.message || "the job worker stopped"));
+      worker.addEventListener("messageerror", () => handler("a message from the job worker could not be read"));
+    },
   };
 }
 

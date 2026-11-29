@@ -112,7 +112,9 @@ export const BUILDINGS_SYSTEM = "buildings";
  *
  * Before the systems, on a tick that advances, the background jobs whose
  * land tick this is have their outputs applied, and any that are due start
- * (jobs/jobs.ts, M5-11), so every system of the tick reads what landed.
+ * (jobs/jobs.ts, M5-11), so every system in `SYSTEMS` reads what landed.
+ * The commands, the cells and the travel rebuild come before it and read
+ * the city as the tick before left it.
  * `jobs` is where their work runs; Node tests and replays leave it to
  * `INLINE_JOBS`. A host with a worker must not call `step` on a land tick
  * before it holds the output (`jobsLandingNext`).

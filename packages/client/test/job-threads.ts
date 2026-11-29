@@ -37,6 +37,10 @@ export function startJobThread(file: string): { port: JobPort; stop(): Promise<n
     port: {
       post: (message, transfer) => worker.postMessage(message, transfer),
       onMessage: (handler) => void worker.on("message", (message: FromJobWorker) => handler(message)),
+      onError: (handler) => {
+        worker.on("error", (error) => handler(error.message));
+        worker.on("exit", (code) => handler(`the job worker exited with code ${code}`));
+      },
     },
     stop: () => worker.terminate(),
   };

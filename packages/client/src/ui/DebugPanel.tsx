@@ -114,7 +114,7 @@ function TickTimes() {
 /** Elements the debug panel's test job sums: tens of milliseconds of worker time on a laptop. */
 export const TEST_JOB_ELEMENTS = 20_000_000;
 
-const JOB_WORKER_TEXT = { running: "running", starting: "starting", none: "could not start: jobs run inline" } as const;
+const JOB_WORKER_TEXT = { running: "running", starting: "starting", none: "could not start: jobs run inline", failed: "failed: the city stops on the next land tick" } as const;
 
 /** One background job as the debug panel lists it. */
 export function jobLine(job: JobReport): string {

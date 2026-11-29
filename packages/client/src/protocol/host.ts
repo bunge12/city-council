@@ -166,7 +166,9 @@ export class SimHost {
   /** True after a snapshot: the next delta carries the job reports and the worker's status, whether or not they changed, for the copy the snapshot started. */
   private jobReportsOwed = true;
   /** The steps an `advance` has still to run, held up by a job whose output had not arrived, and who to tell once they have run. */
-  private advancing: { steps: number; done: () => void } | null = null;
+  private advancing: { steps: number; done: (() => void)[] } | null = null;
+  /** Saves waiting in `finishJobs`. While any does, the host takes no step, so no new job starts before the save is copied. */
+  private finishing = 0;
 
   /**
    * `pagedLog` is the entries that have left live state, as a loaded save
@@ -277,16 +279,35 @@ export class SimHost {
    */
   finishJobs(): Promise<number> {
     const started = this.now();
-    return new Promise((resolve) => {
+    // No step until the save is copied: a step could start a job the save
+    // would wait for in turn, without end once jobs overlap.
+    this.finishing++;
+    return new Promise<number>((resolve, reject) => {
       const check = (): void => {
         this.jobs.finishInline(this.state.jobs.flight);
-        if (!this.jobs.allReady(this.state.jobs.flight)) return;
-        stop();
-        resolve(this.now() - started);
+        if (this.jobs.allReady(this.state.jobs.flight)) {
+          stop();
+          resolve(this.now() - started);
+        } else if (this.jobs.failed !== null) {
+          stop();
+          reject(new Error(`the job worker failed: ${this.jobs.failed}`));
+        }
       };
       const stop = this.jobs.onOutput(check);
       check();
+    }).finally(() => {
+      // Steps again on the next task: the caller's continuation, which
+      // copies the city, runs first, as a microtask of this one.
+      setTimeout(() => {
+        this.finishing--;
+        this.resumeAdvance();
+      }, 0);
     });
+  }
+
+  /** Whether the next step must wait: a save is finishing the jobs, or the step would land a job whose output is not here. */
+  private mustWait(): boolean {
+    return this.finishing > 0 || this.jobs.blocked(jobsLandingNext(this.state));
   }
 
   /** For tests: the job worker's outputs are kept back until `releaseJobs`, as if it were slow (jobs.ts). */
@@ -416,7 +437,7 @@ export class SimHost {
       }
       // A step that lands a job waits for its output (M5-11). The time it
       // waits is dropped, as after a stall, so the city does not lurch on.
-      if (this.jobs.blocked(jobsLandingNext(this.state))) {
+      if (this.mustWait()) {
         this.owedMs = 0;
         break;
       }
@@ -457,11 +478,21 @@ export class SimHost {
    * leave the tick where it is, as `step` does.
    */
   advance(steps: number, done: () => void = () => undefined): void {
+    // One that arrives while another waits runs after it.
+    if (this.advancing) {
+      this.advancing = { steps: this.advancing.steps + steps, done: [...this.advancing.done, done] };
+      return;
+    }
+    this.runAdvance(steps, [done]);
+  }
+
+  private runAdvance(steps: number, done: (() => void)[]): void {
     this.advancing = null;
     for (let i = 0; i < steps; i++) {
-      // A step that lands a job waits for its output (M5-11): the rest run
-      // once it is in, and only then is the caller told.
-      if (this.jobs.blocked(jobsLandingNext(this.state))) {
+      // A step that lands a job waits for its output (M5-11), and none runs
+      // while a save finishes the jobs: the rest run once it may go on, and
+      // only then is the caller told.
+      if (this.mustWait()) {
         this.advancing = { steps: steps - i, done };
         this.flushDelta(true);
         return;
@@ -471,18 +502,23 @@ export class SimHost {
     // Whatever is out: the caller is told the steps are done right after
     // this, and their delta must already be on its way (see `serveClock`).
     this.flushDelta(true);
-    done();
+    for (const tell of done) tell();
   }
 
-  /** Runs the rest of an `advance` a late job held up, if its output is in. */
+  /** Runs the rest of an `advance` a late job or a save held up, if it may go on. */
   private resumeAdvance(): void {
     const advancing = this.advancing;
-    if (advancing && !this.jobs.blocked(jobsLandingNext(this.state))) this.advance(advancing.steps, advancing.done);
+    if (advancing && !this.mustWait()) this.runAdvance(advancing.steps, advancing.done);
   }
 
   /** True while the step on a land tick waits for a background job's output (M5-11). */
   get waitingForJob(): boolean {
     return this.jobs.waiting;
+  }
+
+  /** True while a save's `finishJobs` holds the steps, until the task after it resolves. */
+  get finishingJobs(): boolean {
+    return this.finishing > 0;
   }
 
   /** True while an `advance` waits for a job's output. */

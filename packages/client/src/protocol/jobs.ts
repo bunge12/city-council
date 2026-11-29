@@ -21,7 +21,7 @@
 // is ready, and for good if it never does, jobs run inline: their input is
 // kept and `run` runs in the host's thread on the land tick.
 
-import { isJobData, runJob, type JobData, type JobInFlight, type JobReport, type JobRunner, type JobWorkerStatus } from "@city-council/sim";
+import { BACKGROUND_JOB_KINDS, isJobData, runJob, type JobData, type JobInFlight, type JobReport, type JobRunner, type JobWorkerStatus } from "@city-council/sim";
 import type { Clock } from "./host";
 
 /** Host to job worker: run one job. */
@@ -42,12 +42,30 @@ export type FromJobWorker =
 export interface JobPort {
   post(message: RunJobMessage, transfer: ArrayBuffer[]): void;
   onMessage(handler: (message: FromJobWorker) => void): void;
+  /** Calls `handler` if the worker dies, fails to load or a message cannot be read. Optional for a port that cannot fail. */
+  onError?(handler: (reason: string) => void): void;
 }
 
 /** The job worker's end of the channel. */
 export interface JobWorkerPort {
   post(message: FromJobWorker, transfer: ArrayBuffer[]): void;
   onMessage(handler: (message: unknown) => void): void;
+}
+
+/**
+ * `data` with every array its own whole buffer, so moving the buffers moves
+ * nothing else. A kind's `input` copies out of state, but an array that is a
+ * view into a larger buffer, such as a state array's spare capacity or a
+ * `subarray`, would take that buffer, and state with it, to the worker.
+ */
+export function ownBuffers(data: JobData): JobData {
+  let out: JobData | null = null;
+  for (const [key, array] of Object.entries(data)) {
+    if (array.byteOffset === 0 && array.byteLength === array.buffer.byteLength && array.buffer instanceof ArrayBuffer) continue;
+    out ??= { ...data };
+    out[key] = array.slice();
+  }
+  return out ?? data;
 }
 
 /** The distinct buffers behind a job's arrays, to move them. */
@@ -117,6 +135,12 @@ export class HostJobs implements JobRunner {
     this.now = now;
     this.status = port ? "starting" : "none";
     port?.onMessage((message) => this.receive(message));
+    port?.onError?.((reason) => this.fail(reason));
+  }
+
+  /** Why the job worker failed, or null while it has not. */
+  get failed(): string | null {
+    return this.failure;
   }
 
   /** True while a step on a land tick waits for a job's output. */
@@ -139,15 +163,16 @@ export class HostJobs implements JobRunner {
     const report: JobReport = { id: job.id, kind: job.kind, start: job.start, land: job.land, where: inline ? "inline" : "worker", workMs: null, waitMs: 0, waiting: false, landed: false };
     this.tracked.set(job.id, { report, input: inline ? input : null, output: null });
     this.version++;
-    if (!inline) this.port?.post({ type: "run", id: job.id, kind: job.kind, input }, jobBuffers(input));
+    if (inline) return;
+    const own = ownBuffers(input);
+    this.port?.post({ type: "run", id: job.id, kind: job.kind, input: own }, jobBuffers(own));
   }
 
   take(job: Readonly<JobInFlight>): JobData {
-    if (this.failure !== null) throw new Error(`the job worker failed: ${this.failure}`);
     const tracked = this.tracked.get(job.id);
     if (!tracked) throw new Error(`job ${job.id} (${job.kind}) landed on tick ${job.land} but this host never started it`);
     const output = tracked.output ?? this.runInline(job, tracked);
-    if (output === null) throw new Error(`job ${job.id} (${job.kind}) landed on tick ${job.land} before its output arrived`);
+    if (output === null) throw new Error(`job ${job.id} (${job.kind}) landed on tick ${job.land} before its output arrived${this.failure === null ? "" : `: the job worker failed (${this.failure})`}`);
     this.tracked.delete(job.id);
     const report = { ...tracked.report, landed: true, waiting: false };
     if (this.waitingOn?.id === job.id) {
@@ -165,8 +190,9 @@ export class HostJobs implements JobRunner {
    * when its wait starts.
    */
   blocked(landing: readonly Readonly<JobInFlight>[]): boolean {
-    // A worker that failed never sends the output: the step goes on, and `take` says why it cannot.
-    if (this.failure !== null) return false;
+    // A worker that failed never sends the output: the host waits for good,
+    // with the failure on the debug panel, rather than take a step that
+    // would throw part way through.
     for (const job of landing) {
       if (this.ready(job)) continue;
       if (this.waitingOn?.id !== job.id) {
@@ -257,8 +283,7 @@ export class HostJobs implements JobRunner {
         this.version++;
         return;
       case "failed":
-        this.failure = message.error;
-        this.version++;
+        this.fail(`job ${message.id} threw: ${message.error}`);
         return;
       case "done":
         if (this.holding) this.held.set(message.id, { output: message.output, ms: message.ms });
@@ -266,9 +291,24 @@ export class HostJobs implements JobRunner {
     }
   }
 
+  /** The worker failed: no output it still owes will come. Jobs from here on run inline. */
+  private fail(reason: string): void {
+    if (this.failure !== null) return;
+    this.failure = reason;
+    this.status = "failed";
+    this.version++;
+    for (const listener of [...this.listeners]) listener();
+  }
+
   private arrived(id: number, output: JobData, ms: number): void {
     const tracked = this.tracked.get(id);
     if (!tracked) return;
+    const kind = BACKGROUND_JOB_KINDS[tracked.report.kind];
+    const problem = kind ? kind.checkOutput(output) : "its kind is unknown";
+    if (problem !== null) {
+      this.fail(`job ${id} came back with a malformed output: ${problem}`);
+      return;
+    }
     tracked.output = output;
     tracked.report = { ...tracked.report, workMs: ms };
     this.version++;

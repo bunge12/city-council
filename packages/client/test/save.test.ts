@@ -357,6 +357,29 @@ describe("saving a city with a background job in flight (M5-11)", () => {
   });
 });
 
+describe("switching city with a background job in flight (M5-11)", () => {
+  it("writes the running city's save before the switch, though the save waits for the job worker", async () => {
+    const store = await openStore();
+    const worker = heldJobWorker();
+    const first = await hostCity(store, { now: 1_000 }, new HostJobs(worker.port, () => 0));
+    first.command(1, "RunTestJob", { elements: 500 });
+    first.run(200);
+    expect(first.host.jobsRunning).toBe(true);
+    const order: string[] = [];
+    first.saves.page.onMessage((m) => {
+      if (m.type === "status" && m.status.lastSave?.reason === "switching city") order.push("saved");
+      if (m.type === "switched") order.push("switched");
+    });
+    const switching = first.saver.newCity("Next", 77, 9);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(order).toEqual([]);
+    worker.answer();
+    await switching;
+    expect(order[0]).toBe("saved");
+    expect(order).toContain("switched");
+  });
+});
+
 describe("saving and loading a hosted city", () => {
   it("resumes at the saved tick with the activity log intact", async () => {
     const store = await openStore();
