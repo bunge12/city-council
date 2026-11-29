@@ -183,11 +183,11 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M2 ✓ | Zoning and buildings | M1 | Paint R, C, I, O, and M on cells along roads. Buildings appear on zoned cells at a fixed rate and disappear when the road is removed. Each zone can have a level 1-3 which indicates density & impact. Three graphics presets exist, and buildings set the default look. |
 | M3 ✓ | Demand | M2 | Growth follows four demand bars for residential, commercial, office and industrial. Pops move in, take jobs, and leave when there are none. An all-residential city stalls. Each cell builds at the density it is zoned for. A first land value orders which lots fill. Population shows in the top bar and its history is graphed. Pops turn over at a steady yearly rate. The tools make sounds. |
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
-| M5 | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. |
+| M5 | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Each changes a number the player can see, such as health, education level or the share of parents who work. |
-| M9 | Utilities | M8 | Power, water and sewage plants are placed on the map and add capacity, with no grid to draw. A shortage lowers demand across the city. Pollution from plants feeds land value and satisfaction. |
+| M9 | Utilities, districts and policies | M8 | Power, water and sewage plants are placed on the map and add capacity, with no grid to draw. A shortage lowers demand across the city. Pollution from plants feeds land value and satisfaction. Districts can be painted and named, each has its own statistics, and policies set on them change taxes, traffic and satisfaction. |
 | M10 | Multiplayer | M4 minimum | Two browsers edit one city through a server. Roles work. A third player joins mid-game and sees the same city. The project owner moves a local city online. No accounts or payments yet. |
 | M11 | Polish and launch | all | Tutorial, music and the final sound mix, the remaining six landmarks, a performance pass against the targets above at 500,000 residents, public link. |
 
@@ -1364,7 +1364,7 @@ The M4 walkthrough (`e2e/m4-walkthrough.spec.ts`) runs the fifteen exit test ste
 
 The save and resume test (`packages/sim/test/m4-save-resume.test.ts`) runs a new city on its grant through its streets and zoning, a tax rate and a charge moved, a loan, its first milestone and grant, and an occupied home expropriated, 130 game days in all, once straight through and again saved and loaded half way, at ten other points and every ten game days through the autosave's path. Every run ends on the straight run's hash, and its log replays to it from the seed. The two scenario tests the exit test names are in `packages/sim/test/economy-scenarios.test.ts`.
 
-M5's spec, `docs/milestones/M5.md`, and its issues are the next task. They are not written yet.
+M5's spec, `docs/milestones/M5.md`, and its issues were written in #457.
 
 ## Module specs: traffic, buses and rail
 
@@ -1401,6 +1401,42 @@ Three things keep this inside the budget at full size.
 - Long trips route on a coarse graph of arterials and highways, then on local streets only at each end.
 
 Intersections add a fixed delay by type. Signals cost more than a priority junction, and a roundabout or a grade-separated ramp costs less. That is what makes junction design matter without lane simulation.
+
+#### Plan mode
+
+The road tool has three modes. Build lays a road now. Upgrade changes a road that exists. Plan draws changes without building them, so the whole cost is known before any money is spent.
+
+Plan mode is the first work in M5. It comes before the highway tools so that ramps, overpasses and tunnels can be planned from the day they exist. It depends on M4 for the treasury, the credit limit and eminent domain prices.
+
+**Drawing a plan.** Everything the road tool can do works in plan mode: straight and curved roads, the angle and spacing guides, the grid tool, upgrades to existing roads, and marking roads or buildings for removal. Planned roads connect to each other and to real roads. They are drawn as dashed outlines and cost nothing to draw or change. Zoning is not part of a plan. A plan covers roads, upgrades and removals, and zoning is painted once the roads are built.
+
+**The cost panel.** A plan keeps a running total while it is drawn.
+
+| Line | What it shows |
+| --- | --- |
+| Construction | The build cost of every planned segment, by road type and level |
+| Eminent domain | Compensation for each occupied building in the way, with the buildings highlighted on the map |
+| Grants | The share a cost-sharing program would cover |
+| Net cost | What the city pays, set against the treasury and the credit still available |
+| Upkeep | The change in yearly upkeep once built |
+
+**A plan stays live.** The city keeps changing after a plan is drawn. The plan is checked against the current city all the time, so its cost rises if buildings grow in its path, and anything that can no longer be built is flagged.
+
+**Reserving the corridor.** A plan can reserve its land, and does so only when the player switches that on. It is off by default. No new building grows on reserved ground, which keeps a future avenue or rail line cheap. Reserving is free, but the reserved cells pay no tax while they wait. This is the planning tool the eminent domain rules were missing.
+
+**Building a plan.** The player builds the whole plan, or selects part of it and builds that. With honest prices, building in phases as money allows is the normal case. Each build is one command, checked as a whole, charged once, and removed by one undo.
+
+**Several plans.** A city can hold more than one plan. Each has a name and can be shown or hidden, so two routes for the same highway can be drawn and their costs compared.
+
+How it is built:
+
+- **Plans are sim state.** A plan is a named list of proposed changes, stored in the city and saved with it. Drawing in plan mode sends commands like any other tool.
+- **Plans are shared.** In a shared city every player sees every plan and who drew it. Any editor can add to a plan or build it, and the activity log records both.
+- **The grid tool's preview becomes a small plan.** Both use the same checking and costing code.
+
+Rail track joins plan mode in M7, where a subway line can be drawn end to end and priced before a single station is dug. Planned tunnels show in the underground view.
+
+Two things are left out of the first version. A plan cannot yet show the traffic it would cause, which would need a trial run of the assignment on a copy of the city. And a plan holds no vote. If council votes arrive after v1, approving a plan is the natural thing to vote on.
 
 #### Overpasses, underpasses and tunnels
 
@@ -1633,7 +1669,7 @@ What it drives:
 
 The city-wide average is shown as an approval rating in the top bar. It is only a summary of the pops and has no logic of its own. If council votes arrive after v1, they can read from it.
 
-### M9 Utilities
+### M9 Utilities, districts and policies
 
 **Bulldozer.** M9 registers power, water and sewage plants as bulldoze targets. See "Removing things".
 
@@ -1652,6 +1688,36 @@ Each plant adds to a city-wide supply. Each building adds to city-wide demand ac
 So the decisions left to the player are how much capacity to buy, which type, and where to put it. Placement still matters because of pollution, noise and the land the plant takes up.
 
 A shortage is city-wide and shows as a warning with the size of the gap. It lowers demand and land value everywhere until capacity catches up. At 500,000 residents the player will have built many plants, and larger plant types unlock with milestones so the count stays manageable.
+
+#### Districts and policies
+
+A district is a named set of blocks. The player paints blocks into it with a brush, and a block belongs to at most one district. Blocks left unpainted belong to none.
+
+A district does two things on its own, before any policy exists.
+
+- **It has a name on the map**, shown at district and city zoom.
+- **It has its own line in the statistics panel**, with population, jobs, satisfaction, net income and average commute. The player can compare districts and see which ones pay for which.
+
+If a road is added or removed, blocks change shape. A new block inside a district stays in it, and a block that merges across a district's edge joins the district that held more of its area.
+
+**Policies.** A policy is switched on for one district or for the whole city. Each one plugs into a system that already exists, so none needs new simulation.
+
+| Policy | Plugs into | Effect |
+| --- | --- | --- |
+| Tax adjustment | Tax sliders, M4 | A district rate above or below the city's |
+| Development charge adjustment | Development charges, M4 | Waive it to attract building, or raise it where demand is strong |
+| Heritage protection | Rezoning, M2 | Existing buildings never redevelop. Land value rises and growth is frozen. |
+| Paid parking | Mode choice, M6 | Driving there costs more. Brings revenue and pushes trips to transit. |
+| Congestion charge | Traffic, M5 | A toll to drive in. Revenue and less through traffic, at some cost in satisfaction. |
+| Low-speed streets | Traffic, M5 | Slower travel, less noise, more comfortable cycling |
+| Truck ban | Freight, M5 | Freight routes around the district. Quieter streets, but industry and shops inside suffer. |
+| Fare-free transit | Fares, M6 | More riders, and no fare income from trips that start there |
+
+Every policy costs or earns money and moves satisfaction one way or the other, so none is a free win. The policy panel shows both effects before it is switched on, and the district's statistics line shows them afterwards.
+
+Policies are unlocked by milestones, a few at a time. A district policy overrides the city-wide setting inside that district.
+
+In a shared city any editor can create a district or set a policy, and the activity log records it. Council votes on policies wait until after v1.
 
 ### Land value and progression
 
@@ -1687,7 +1753,7 @@ No state changed shape, so the snapshot version stays at 25. The replay fixtures
 
 #### Progression
 
-The milestone system is built in M4, where its first jobs are the starting grant and unlocking density 2. Each later module registers its own unlocks. Population milestones unlock road types, densities, rail modes, services, larger plants, landmarks and bigger loans. Each one also pays a grant from a higher level of government, and the later ones open cost-sharing programs for rail, freeways and hospitals. They pace the tutorial and stop the build menu overwhelming a new player. With a 500,000 ceiling there is room for about ten milestones, with density 3 and subways arriving in the middle of the curve.
+The milestone system is built in M4, where its first jobs are the starting grant and unlocking density 2. Each later module registers its own unlocks. Population milestones unlock road types, densities, rail modes, services, larger plants, landmarks, policies and bigger loans. Each one also pays a grant from a higher level of government, and the later ones open cost-sharing programs for rail, freeways and hospitals. They pace the tutorial and stop the build menu overwhelming a new player. With a 500,000 ceiling there is room for about ten milestones, with density 3 and subways arriving in the middle of the curve.
 
 The milestones, their grants and what each opens are in `progression.json` (M4-12). A milestone is reached the first time the highest population the city has had passes it, and is never lost when the population falls. Each unlock is an id in one registry in the sim, opened by exactly one milestone; what is open is derived from the milestones reached, which is all the save holds. A lock on a density stops new painting at it and never stops growth on cells already zoned at it. A city saved before the milestones is credited with every one its highest population passed, without their grants.
 
@@ -1785,7 +1851,7 @@ How it is built:
 
 ### After v1
 
-Policies and districts fit the name. A council vote on a tax change or a large spend would be a good multiplayer feature once the base game holds up. Also on the list are construction that takes time and is paid in stages, a visible day and night cycle, a European building theme, subscriptions and billing, garbage collection, terraforming, freight rail, ferries and airports, a region of several cities, and real-world maps.
+Districts and policies arrive in M9. A council vote on a policy, a plan, a tax change or a large spend would be a good multiplayer feature once the base game holds up. Also on the list are construction that takes time and is paid in stages, a visible day and night cycle, a European building theme, subscriptions and billing, garbage collection, terraforming, freight rail, ferries and airports, a region of several cities, and real-world maps.
 
 ## Multiplayer (M10)
 
