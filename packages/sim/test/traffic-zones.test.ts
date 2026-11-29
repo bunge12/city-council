@@ -34,7 +34,25 @@ import { credited } from "./credited";
 
 // M5-10: the traffic balance file and the traffic zones.
 
-const copy = (): Record<string, any> => JSON.parse(JSON.stringify(trafficJson)) as Record<string, any>;
+type Bag = Record<string, unknown>;
+const copy = (): Bag => JSON.parse(JSON.stringify(trafficJson)) as Bag;
+
+/** The object at dotted `path` in `data`. */
+function at(data: Bag, path: string): Bag {
+  let v: unknown = data;
+  for (const key of path.split(".")) v = (v as Bag)[key];
+  return v as Bag;
+}
+
+/** `data` with the field at dotted `path` set to `value`, or taken out when `value` is undefined. */
+function edit(data: Bag, path: string, value?: unknown): Bag {
+  const keys = path.split(".");
+  const last = keys.pop() ?? "";
+  const parent = keys.length === 0 ? data : at(data, keys.join("."));
+  if (value === undefined) Reflect.deleteProperty(parent, last);
+  else parent[last] = value;
+  return data;
+}
 
 describe("the traffic balance", () => {
   it("loads, and every figure has a source", () => {
@@ -45,76 +63,51 @@ describe("the traffic balance", () => {
   });
 
   it("fails on a period share that does not add to one", () => {
-    const bad = copy();
-    bad["periods"].share.shopping.midday = 0.5;
-    expect(checkTrafficBalance(bad).join()).toContain("periods.share.shopping must add to 1");
+    expect(checkTrafficBalance(edit(copy(), "periods.share.shopping.midday", 0.5)).join()).toContain("periods.share.shopping must add to 1");
     for (const kind of TRIP_KINDS) {
-      const missing = copy();
-      delete missing["periods"].share[kind].night;
-      expect(checkTrafficBalance(missing).join(), kind).toContain(`periods.share.${kind}.night is missing`);
+      expect(checkTrafficBalance(edit(copy(), `periods.share.${kind}.night`)).join(), kind).toContain(`periods.share.${kind}.night is missing`);
     }
   });
 
   it("fails on hours that do not add to a day", () => {
-    const bad = copy();
-    bad["periods"].hours.night = 10;
-    expect(checkTrafficBalance(bad).join()).toContain("periods.hours must add to 24");
+    expect(checkTrafficBalance(edit(copy(), "periods.hours.night", 10)).join()).toContain("periods.hours must add to 24");
   });
 
   it("fails on a negative rate", () => {
-    const rates: [string, (d: Record<string, any>) => void, string][] = [
-      ["commutes", (d) => (d["trips"].commutesPerWorker.value = -1), "trips.commutesPerWorker.value"],
-      ["shopping", (d) => (d["trips"].shoppingPerHousehold.values.low = -0.5), "trips.shoppingPerHousehold.values.low"],
-      ["freight", (d) => (d["trips"].freightPerJob.values.office = -0.01), "trips.freightPerJob.values.office"],
-      ["alpha", (d) => (d["congestion"].alpha = -0.15), "congestion.alpha"],
-    ];
-    for (const [name, change, where] of rates) {
-      const bad = copy();
-      change(bad);
-      expect(checkTrafficBalance(bad).join(), name).toContain(`${where} must be a number at least 0`);
+    for (const where of ["trips.commutesPerWorker.value", "trips.shoppingPerHousehold.values.low", "trips.freightPerJob.values.office", "congestion.alpha"]) {
+      expect(checkTrafficBalance(edit(copy(), where, -0.5)).join(), where).toContain(`${where} must be a number at least 0`);
     }
-    const empty = copy();
-    empty["trips"].peoplePerCar.values.commute = 0.5;
-    expect(checkTrafficBalance(empty).join()).toContain("trips.peoplePerCar.values.commute must be a number at least 1");
+    expect(checkTrafficBalance(edit(copy(), "trips.peoplePerCar.values.commute", 0.5)).join()).toContain("trips.peoplePerCar.values.commute must be a number at least 1");
   });
 
   it("fails on a missing source or source year", () => {
-    const figures: [string, (d: Record<string, any>) => Record<string, unknown>][] = [
-      ["periods", (d) => d["periods"]],
-      ["congestion", (d) => d["congestion"]],
-      ["trips.commutesPerWorker", (d) => d["trips"].commutesPerWorker],
-      ["trips.shoppingPerHousehold", (d) => d["trips"].shoppingPerHousehold],
-      ["trips.freightPerJob", (d) => d["trips"].freightPerJob],
-      ["trips.peoplePerCar", (d) => d["trips"].peoplePerCar],
-      ["assignment.blendShare", (d) => d["assignment"].blendShare],
-      ["assignment.startTick", (d) => d["assignment"].startTick],
-      ["assignment.landAfterTicks", (d) => d["assignment"].landAfterTicks],
-      ["sparse.longestDriveSeconds", (d) => d["sparse"].longestDriveSeconds],
-      ["sparse.destinationsPerOrigin", (d) => d["sparse"].destinationsPerOrigin],
-      ["zones.sizeMetres", (d) => d["zones"].sizeMetres],
+    const figures = [
+      "periods",
+      "congestion",
+      "trips.commutesPerWorker",
+      "trips.shoppingPerHousehold",
+      "trips.freightPerJob",
+      "trips.peoplePerCar",
+      "assignment.blendShare",
+      "assignment.startTick",
+      "assignment.landAfterTicks",
+      "sparse.longestDriveSeconds",
+      "sparse.destinationsPerOrigin",
+      "zones.sizeMetres",
     ];
-    for (const [where, figure] of figures) {
+    for (const where of figures) {
       for (const field of ["source", "sourceYear"]) {
-        const bad = copy();
-        delete figure(bad)[field];
-        expect(checkTrafficBalance(bad).join(), `${where}.${field}`).toContain(`${where}.${field} is missing`);
+        expect(checkTrafficBalance(edit(copy(), `${where}.${field}`)).join(), `${where}.${field}`).toContain(`${where}.${field} is missing`);
       }
     }
   });
 
   it("fails on a power other than 4, a zone size that does not divide the map, and a road type nothing fronts", () => {
-    const power = copy();
-    power["congestion"].beta = 3;
-    expect(checkTrafficBalance(power).join()).toContain("congestion.beta must be 4");
-    const size = copy();
-    size["zones"].sizeMetres.value = 700;
-    expect(checkTrafficBalance(size).join()).toContain("zones.sizeMetres must divide the map");
-    const highway = copy();
-    highway["zones"].joinRoadTypes = ["street", "highway"];
-    expect(checkTrafficBalance(highway).join()).toContain('zones.joinRoadTypes[1] "highway" cannot be zoned');
-    const unknown = copy();
-    unknown["trips"].bikesPerHousehold = { value: 1, source: "x", sourceYear: 2026 };
-    expect(checkTrafficBalance(unknown).join()).toContain('trips has an unknown field "bikesPerHousehold"');
+    expect(checkTrafficBalance(edit(copy(), "congestion.beta", 3)).join()).toContain("congestion.beta must be 4");
+    expect(checkTrafficBalance(edit(copy(), "zones.sizeMetres.value", 700)).join()).toContain("zones.sizeMetres must divide the map");
+    expect(checkTrafficBalance(edit(copy(), "zones.joinRoadTypes", ["street", "highway"])).join()).toContain('zones.joinRoadTypes[1] "highway" cannot be zoned');
+    const bikes = { value: 1, source: "x", sourceYear: 2026 };
+    expect(checkTrafficBalance(edit(copy(), "trips.bikesPerHousehold", bikes)).join()).toContain('trips has an unknown field "bikesPerHousehold"');
   });
 
   it("has the four periods in order", () => {
@@ -129,7 +122,7 @@ describe("the traffic balance", () => {
     }
     for (const field of ["source", "sourceYear"]) {
       const bad = JSON.parse(JSON.stringify(roadsJson)) as { types: { capacitySource: Record<string, unknown> }[] };
-      delete bad.types[1]?.capacitySource[field];
+      Reflect.deleteProperty(bad.types[1]?.capacitySource ?? {}, field);
       expect(checkRoadBalance(bad).join()).toContain(`types[1].capacitySource.${field} is missing`);
     }
   });
