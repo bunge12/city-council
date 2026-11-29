@@ -16,7 +16,7 @@ import {
 import { addBuilding } from "../src/buildings/buildings";
 import { lotCentres } from "../src/buildings/where";
 import { ROAD_TYPES, checkRoadBalance, roadTypeIndex } from "../src/roads/balance";
-import { NODE_FIXED, addNode, addSegment, isNode, nodeIdLimit, segmentsAt } from "../src/roads/network";
+import { NODE_FIXED, addNode, addSegment, createRoadNetwork, isNode, nodeIdLimit, segmentsAt } from "../src/roads/network";
 import { PERIODS, TRAFFIC_BALANCE, TRIP_KINDS, checkTrafficBalance } from "../src/traffic/balance";
 import {
   NO_ZONE,
@@ -26,6 +26,8 @@ import {
   buildTrafficZones,
   buildingTrafficZone,
   canJoinTrafficZone,
+  fileJoinNodes,
+  nearestJoinNode,
   trafficZoneAt,
   zoneJoins,
   type TrafficZones,
@@ -71,6 +73,8 @@ describe("the traffic balance", () => {
 
   it("fails on hours that do not add to a day", () => {
     expect(checkTrafficBalance(edit(copy(), "periods.hours.night", 10)).join()).toContain("periods.hours must add to 24");
+    // Even beside another problem with the periods.
+    expect(checkTrafficBalance(edit(edit(copy(), "periods.hours.night", 10), "periods.source")).join()).toContain("periods.hours must add to 24");
   });
 
   it("fails on a negative rate", () => {
@@ -99,6 +103,7 @@ describe("the traffic balance", () => {
       for (const field of ["source", "sourceYear"]) {
         expect(checkTrafficBalance(edit(copy(), `${where}.${field}`)).join(), `${where}.${field}`).toContain(`${where}.${field} is missing`);
       }
+      expect(checkTrafficBalance(edit(copy(), `${where}.sourceYear`, 2031)).join(), where).toContain(`${where}.sourceYear must be a year from 1900 to 2026`);
     }
   });
 
@@ -205,6 +210,8 @@ function checkJoins(state: SimState, zones: TrafficZones): void {
       if (zones.outside[zone] === 0) expect(trafficZoneAt(state.roads.nodeX[join.node] ?? 0, state.roads.nodeZ[join.node] ?? 0)).toBe(zone);
     }
     expect(joins.map((j) => j.node)).toEqual([...joins.map((j) => j.node)].sort((a, b) => a - b));
+    // A zone's weights add up to its buildings, wherever they load.
+    if (joins.length > 0) expect(joins.reduce((sum, j) => sum + j.weight, 0), `zone ${zone}`).toBe(zones.buildings[zone]);
   }
 }
 
@@ -245,8 +252,10 @@ describe("traffic zones", () => {
     const joins = zoneJoins(zones, STREET_ZONE);
     expect(joins.map((j) => j.node)).toEqual([west, east].sort((a, b) => a - b));
     expect(zones.outside[STREET_ZONE]).toBe(0);
-    // Each south house fronts the street, so counts at both its ends.
-    for (const join of joins) expect(join.weight).toBe(south.length);
+    // Each south house counts once, at the street's end nearer it: they are all on the west half.
+    const weights = new Map(joins.map((j) => [j.node, j.weight]));
+    expect(weights.get(west)).toBe(south.length);
+    expect(weights.get(east)).toBe(0);
     // The centre is the middle of the zone's houses.
     const { x, z } = lotCentres(state);
     const cx = south.reduce((s, id) => s + (x[id] ?? 0), 0) / south.length;
@@ -281,6 +290,7 @@ describe("traffic zones", () => {
     // Zone (18, 18): a highway and an elevated street across it, and a
     // ground street that ends on the highway's west node.
     ok(state, "BuildRoad", { from: { x: 4520, z: 4700 }, to: { x: 4690, z: 4700 }, type: "street", level: "elevated1" });
+    ok(state, "BuildRoad", { from: { x: 4520, z: 4730 }, to: { x: 4690, z: 4730 }, type: "street", level: "tunnel" });
     const net = state.roads;
     const hw = roadTypeIndex("highway");
     const a = addNode(net, 4520, 4600, net.nodeHeight[nodeAt(state, 4520, 4700)] ?? 0);
@@ -290,7 +300,9 @@ describe("traffic zones", () => {
     checkJoins(state, zones);
     const crossed = zoneOf(18, 18);
     expect(zoneJoins(zones, crossed)).toEqual([]);
-    for (const node of [a, b, nodeAt(state, 4520, 4700), nodeAt(state, 4690, 4700)]) expect(canJoinTrafficZone(net, node)).toBe(false);
+    for (const node of [a, b, nodeAt(state, 4520, 4700), nodeAt(state, 4690, 4700), nodeAt(state, 4520, 4730), nodeAt(state, 4690, 4730)]) {
+      expect(canJoinTrafficZone(net, node), `node ${node}`).toBe(false);
+    }
     // A ground street onto the highway's end joins at both its nodes: the
     // node it shares with the highway is a node of a ground street too.
     const c = addNode(net, 4520, 4540, net.nodeHeight[a] ?? 0);
@@ -301,6 +313,58 @@ describe("traffic zones", () => {
       if (isNode(net, n) && ((net.nodeFlags[n] ?? 0) & NODE_FIXED) !== 0) expect(canJoinTrafficZone(net, n), `node ${n}`).toBe(false);
     }
     expect(segmentsAt(net, a).length).toBe(2);
+  });
+
+  it("join a zone with houses that a highway crosses at a street node, never the highway's", () => {
+    const { state, north } = town();
+    const net = state.roads;
+    // Across the north zone, between the houses and the street's west node, nearer the houses than the node is.
+    const h = net.nodeHeight[nodeAt(state, WEST, STREET_Z)] ?? 0;
+    const a = addNode(net, 4255, 4470, h);
+    const b = addNode(net, 4495, 4260, h);
+    addSegment(net, a, b, { type: roadTypeIndex("highway") });
+    const zones = buildTrafficZones(state);
+    checkJoins(state, zones);
+    expect(trafficZoneAt(4255, 4470)).toBe(NORTH_ZONE);
+    expect(trafficZoneAt(4495, 4260)).toBe(NORTH_ZONE);
+    expect(zones.outside[NORTH_ZONE]).toBe(1);
+    expect(zoneJoins(zones, NORTH_ZONE)).toEqual([expect.objectContaining({ node: nodeAt(state, WEST, STREET_Z), weight: north.length })]);
+  });
+
+  it("find the nearest node in rings, the lower id on a tie, from any zone", () => {
+    const net = createRoadNetwork();
+    const street = roadTypeIndex("street");
+    const pair = (x: number, z: number, x2: number, z2: number): [number, number] => {
+      const p = addNode(net, x, z, 0);
+      const q = addNode(net, x2, z2, 0);
+      addSegment(net, p, q, { type: street });
+      return [p, q];
+    };
+    // From (5, 125) in the corner zone: a node in ring 1 at (499, 499), 627 m
+    // off, and one in ring 2 at (500, 125), 495 m off, which wins.
+    const [far] = pair(499, 499, 499, 470);
+    const [near] = pair(500, 125, 520, 125);
+    const filed = fileJoinNodes(net);
+    expect(nearestJoinNode(net, filed, 5, 125)).toBe(near);
+    expect(far).toBeLessThan(near);
+    // Two at the same distance, 1 km either side and four rings out: the lower id.
+    const tie2 = createRoadNetwork();
+    const u1 = addNode(tie2, 1000, 6000, 0);
+    const u2 = addNode(tie2, 3000, 6000, 0);
+    addSegment(tie2, u2, u1, { type: street });
+    expect(nearestJoinNode(tie2, fileJoinNodes(tie2), 2000, 6000)).toBe(Math.min(u1, u2));
+    // Many rings away, from the far corner and from off the map.
+    const lone = createRoadNetwork();
+    const [l1] = (() => {
+      const p = addNode(lone, 100, 100, 0);
+      const q = addNode(lone, 130, 100, 0);
+      addSegment(lone, p, q, { type: street });
+      return [p, q];
+    })();
+    expect(nearestJoinNode(lone, fileJoinNodes(lone), 11_990, 11_990)).toBe(l1 + 1);
+    expect(nearestJoinNode(lone, fileJoinNodes(lone), -50, 100)).toBe(l1);
+    // None at all.
+    expect(nearestJoinNode(createRoadNetwork(), fileJoinNodes(createRoadNetwork()), 6000, 6000)).toBe(-1);
   });
 
   it("follow a change of roads", () => {
@@ -314,8 +378,9 @@ describe("traffic zones", () => {
     const inside = [nodeAt(state, 4330, 4405), nodeAt(state, 4430, 4405)].sort((a, b) => a - b);
     expect(after.outside[NORTH_ZONE]).toBe(0);
     expect(zoneJoins(after, NORTH_ZONE).map((j) => j.node)).toEqual(inside);
-    // The houses front the street in the zone below, so neither node has a weight.
-    expect(zoneJoins(after, NORTH_ZONE).map((j) => j.weight)).toEqual([0, 0]);
+    // The houses front the street in the zone below, so each loads at the
+    // north zone's node nearest its lot: all are west of x 4380.
+    expect(zoneJoins(after, NORTH_ZONE).map((j) => j.weight)).toEqual([north.length, 0]);
     expect(after.buildings[NORTH_ZONE]).toBe(north.length);
     // Undo takes the street away, and the zone joins at the nearest node again.
     ok(state, "Undo", {});

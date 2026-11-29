@@ -17,11 +17,14 @@
 // joins nowhere, and its buildings put no trips on the network (#476 says
 // what happens to them).
 //
-// Each joining node has a weight, the zone's buildings that front its
-// segments: a building fronts the segment of its lot's first cell, and on
-// a through-lot the back lot's too, and counts once at each end of it that
-// is one of its zone's joining nodes. A zone that joins at its nearest node
-// gives that node all its buildings. And each joining node has a start
+// Each joining node has a weight, the zone's buildings that load onto the
+// network there, so a zone's weights add up to its buildings. A building
+// counts once: at the end of the segment its lot's first cell fronts that
+// is one of its zone's joining nodes, the nearer to its lot's centre if
+// both are, the lower id on a tie. Where neither end is, as for a lot whose
+// centre is across a zone edge from its street's nodes, it counts at its
+// zone's joining node nearest its lot's centre. A zone that joins at its
+// nearest node outside gives that node all its buildings. And each joining node has a start
 // time, the drive from the zone's centre to it in a straight line at street
 // speed. The centre is the middle of the zone's buildings' lot centres, or
 // in a zone with none, of its joining nodes. Assignment (#477) starts one
@@ -69,7 +72,7 @@ export const TRAFFIC_ZONES = TRAFFIC_ZONES_PER_SIDE * TRAFFIC_ZONES_PER_SIDE;
 export const NO_ZONE = -1;
 
 /** Seconds a metre takes at street speed: 3.6 over its km/h. */
-const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")]?.speedKmh ?? 1);
+const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
 
 /** By road type index, whether its nodes may join a zone. */
 const JOINS: readonly boolean[] = ROAD_TYPES.map((t) => TRAFFIC_BALANCE.zones.joinRoadTypes.includes(t.id));
@@ -118,7 +121,7 @@ export interface TrafficZones {
   first: Int32Array;
   /** By join: the node. */
   node: Int32Array;
-  /** By join: the zone's buildings that front the node's segments. */
+  /** By join: how many of the zone's buildings load onto the network at the node. A zone's weights add up to its `buildings`. */
   weight: Int32Array;
   /** By join: seconds from the zone's centre to the node at street speed. */
   startSeconds: Float64Array;
@@ -149,14 +152,46 @@ export function buildingTrafficZone(state: SimState, id: number): number {
   return trafficZoneAt(x[id] ?? 0, z[id] ?? 0);
 }
 
+/** The nodes that can join a zone, filed by the zone they are in. */
+export interface FiledJoinNodes {
+  /** By node id: the zone it is in, or NO_ZONE where it cannot join. */
+  nodeZone: Int32Array;
+  /** Zone `z`'s nodes are `inZone[inFirst[z]]` up to `inZone[inFirst[z + 1]]`, ascending id. */
+  inFirst: Int32Array;
+  inZone: Int32Array;
+}
+
+/** Files every node of `net` that can join a zone by the zone it is in. */
+export function fileJoinNodes(net: RoadNetwork): FiledJoinNodes {
+  const limit = nodeIdLimit(net);
+  const nodeZone = new Int32Array(limit).fill(NO_ZONE);
+  const inFirst = new Int32Array(TRAFFIC_ZONES + 1);
+  for (let node = 0; node < limit; node++) {
+    if (!canJoinTrafficZone(net, node)) continue;
+    const zone = trafficZoneAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0);
+    nodeZone[node] = zone;
+    inFirst[zone + 1] = (inFirst[zone + 1] ?? 0) + 1;
+  }
+  for (let zone = 0; zone < TRAFFIC_ZONES; zone++) inFirst[zone + 1] = (inFirst[zone] ?? 0) + (inFirst[zone + 1] ?? 0);
+  const inZone = new Int32Array(inFirst[TRAFFIC_ZONES] ?? 0);
+  const fill = inFirst.slice(0, TRAFFIC_ZONES);
+  for (let node = 0; node < limit; node++) {
+    const zone = nodeZone[node] ?? NO_ZONE;
+    if (zone === NO_ZONE) continue;
+    inZone[fill[zone] ?? 0] = node;
+    fill[zone] = (fill[zone] ?? 0) + 1;
+  }
+  return { nodeZone, inFirst, inZone };
+}
+
 /**
  * The nearest node to (x, z) that can join a zone, the lower id on a tie,
  * or NONE: a search of the zones in rings outward from the point's own, over
- * the joining nodes filed by zone (`inZone`, `inFirst`). A node in ring r is
- * at least (r - 1) zone sides away, so the search stops once that is past
- * the best found.
+ * the nodes `filed` by zone. A node in ring r is at least (r - 1) zone sides
+ * away, so the search stops once that is past the best found.
  */
-function nearestJoin(net: RoadNetwork, inFirst: Int32Array, inZone: Int32Array, x: number, z: number): number {
+export function nearestJoinNode(net: RoadNetwork, filed: FiledJoinNodes, x: number, z: number): number {
+  const { inFirst, inZone } = filed;
   const n = TRAFFIC_ZONES_PER_SIDE;
   const ci = zoneIndex(x);
   const cj = zoneIndex(z);
@@ -198,24 +233,8 @@ export function buildTrafficZones(state: SimState): TrafficZones {
 
   // The nodes that can join, filed by the zone they are in, ascending id.
   const limit = nodeIdLimit(net);
-  const nodeZone = new Int32Array(limit).fill(NO_ZONE);
-  const inCount = new Int32Array(TRAFFIC_ZONES + 1);
-  for (let node = 0; node < limit; node++) {
-    if (!canJoinTrafficZone(net, node)) continue;
-    const zone = trafficZoneAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0);
-    nodeZone[node] = zone;
-    inCount[zone + 1] = (inCount[zone + 1] ?? 0) + 1;
-  }
-  const inFirst = new Int32Array(TRAFFIC_ZONES + 1);
-  for (let zone = 0; zone < TRAFFIC_ZONES; zone++) inFirst[zone + 1] = (inFirst[zone] ?? 0) + (inCount[zone + 1] ?? 0);
-  const inZone = new Int32Array(inFirst[TRAFFIC_ZONES] ?? 0);
-  const fill = inFirst.slice(0, TRAFFIC_ZONES);
-  for (let node = 0; node < limit; node++) {
-    const zone = nodeZone[node] ?? NO_ZONE;
-    if (zone === NO_ZONE) continue;
-    inZone[fill[zone] ?? 0] = node;
-    fill[zone] = (fill[zone] ?? 0) + 1;
-  }
+  const filed = fileJoinNodes(net);
+  const { nodeZone, inFirst, inZone } = filed;
 
   // Each building's zone, and each zone's buildings and the sum of their centres, in id order.
   const buildingZone = new Int32Array(b.flags.length).fill(NO_ZONE);
@@ -256,7 +275,7 @@ export function buildTrafficZones(state: SimState): TrafficZones {
     }
     let joins = hi - lo;
     if (joins === 0 && count > 0) {
-      const node = nearestJoin(net, inFirst, inZone, centreX[zone] ?? 0, centreZ[zone] ?? 0);
+      const node = nearestJoinNode(net, filed, centreX[zone] ?? 0, centreZ[zone] ?? 0);
       if (node !== NONE) {
         nearest[zone] = node;
         outside[zone] = 1;
@@ -293,19 +312,35 @@ export function buildTrafficZones(state: SimState): TrafficZones {
     }
   }
 
-  // Weights: each building at each end of the segments it fronts that is a joining node of its own zone.
-  const front = (zone: number, seg: number): void => {
-    for (const end of [net.segA[seg] ?? NONE, net.segB[seg] ?? NONE]) {
-      if (end === NONE || (nodeZone[end] ?? NO_ZONE) !== zone) continue;
-      const k = joinAt[end] ?? NONE;
-      if (k !== NONE) weight[k] = (weight[k] ?? 0) + 1;
-    }
+  // Weights: each building once, at the nearer end of the segment it
+  // fronts that joins its zone, else at its zone's join nearest its lot.
+  const { x: lotX, z: lotZ } = lotCentres(state);
+  const d2 = (n: number, x: number, z: number): number => {
+    const dx = (net.nodeX[n] ?? 0) - x;
+    const dz = (net.nodeZ[n] ?? 0) - z;
+    return dx * dx + dz * dz;
   };
   for (let id = 0; id < buildingZone.length; id++) {
     const zone = buildingZone[id] ?? NO_ZONE;
     if (zone === NO_ZONE || outside[zone] === 1) continue;
-    front(zone, b.firstSeg[id] ?? 0);
-    if ((b.backDepth[id] ?? 0) > 0) front(zone, b.backSeg[id] ?? 0);
+    const x = lotX[id] ?? 0;
+    const z = lotZ[id] ?? 0;
+    const seg = b.firstSeg[id] ?? 0;
+    let best = NONE;
+    let bestD2 = Infinity;
+    const consider = (n: number): void => {
+      if (n === NONE || (joinAt[n] ?? NONE) === NONE || (nodeZone[n] ?? NO_ZONE) !== zone) return;
+      const d = d2(n, x, z);
+      if (d < bestD2 || (d === bestD2 && n < best)) {
+        best = n;
+        bestD2 = d;
+      }
+    };
+    consider(net.segA[seg] ?? NONE);
+    consider(net.segB[seg] ?? NONE);
+    if (best === NONE) for (let k = inFirst[zone] ?? 0; k < (inFirst[zone + 1] ?? 0); k++) consider(inZone[k] ?? NONE);
+    const k = joinAt[best] ?? NONE;
+    if (k !== NONE) weight[k] = (weight[k] ?? 0) + 1;
   }
 
   return { buildingZone, buildings, centreX, centreZ, outside, first, node, weight, startSeconds };

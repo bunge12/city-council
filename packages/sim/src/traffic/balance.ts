@@ -5,7 +5,6 @@
 import balance from "../../balance/traffic.json" with { type: "json" };
 import time from "../../balance/time.json" with { type: "json" };
 import { isRecord, numberProblem, shareProblems, unknownKeys, type NumberRule } from "../balance-fields";
-import { EDUCATION_LEVELS } from "../buildings/balance";
 import { ROAD_TYPES } from "../roads/balance";
 import { TERRAIN_BALANCE, mapSize } from "../terrain/terrain";
 
@@ -16,6 +15,10 @@ export type Period = (typeof PERIODS)[number];
 /** The kinds of trip a period has a share of. */
 export const TRIP_KINDS = ["commuteOut", "commuteHome", "shopping", "freight"] as const;
 export type TripKind = (typeof TRIP_KINDS)[number];
+
+/** A pop's wealth levels, as `pops.wealth` stores them: 0 low, 1 medium, 2 high (pops/pops.ts). */
+export const WEALTH_LEVELS = ["low", "medium", "high"] as const;
+export type WealthLevel = (typeof WEALTH_LEVELS)[number];
 
 /** Where a figure comes from. */
 export interface Sourced {
@@ -47,7 +50,7 @@ export interface TrafficBalance {
   };
   trips: {
     commutesPerWorker: SourcedValue;
-    shoppingPerHousehold: SourcedValues<(typeof EDUCATION_LEVELS)[number]>;
+    shoppingPerHousehold: SourcedValues<WealthLevel>;
     freightPerJob: SourcedValues<"factory" | "office">;
     peoplePerCar: SourcedValues<"commute" | "shopping">;
   };
@@ -72,15 +75,19 @@ export interface TrafficBalance {
 /** The keys a figure's source may carry beside its numbers. */
 const SOURCE_KEYS = ["source", "sourceYear", "sourceUrl", "placeholder", "note"] as const;
 
+/** The year the balance's prices and figures are brought to (roads.json's escalation). No source may be later. */
+const LATEST_YEAR = 2026;
+
 function isYear(value: unknown): boolean {
-  return Number.isInteger(value) && (value as number) >= 1900 && (value as number) <= 2100;
+  return Number.isInteger(value) && (value as number) >= 1900 && (value as number) <= LATEST_YEAR;
 }
 
 /** Problems with where the figure `value` says it comes from. */
 function sourceProblems(value: Record<string, unknown>, where: string): string[] {
   const errors: string[] = [];
   if (typeof value["source"] !== "string" || value["source"].trim() === "") errors.push(`${where}.source is missing`);
-  if (!isYear(value["sourceYear"])) errors.push(`${where}.sourceYear is missing`);
+  if (!("sourceYear" in value)) errors.push(`${where}.sourceYear is missing`);
+  else if (!isYear(value["sourceYear"])) errors.push(`${where}.sourceYear must be a year from 1900 to ${LATEST_YEAR}`);
   if (value["placeholder"] !== undefined && typeof value["placeholder"] !== "boolean") errors.push(`${where}.placeholder must be true or false`);
   for (const key of ["sourceUrl", "note"]) {
     if (value[key] !== undefined && typeof value[key] !== "string") errors.push(`${where}.${key} must be text`);
@@ -129,13 +136,15 @@ function periodProblems(p: Record<string, unknown>): string[] {
   if (!isRecord(hours)) errors.push("periods.hours is missing");
   else {
     let sum = 0;
+    const hourErrors: string[] = [];
     for (const period of PERIODS) {
       const problem = numberProblem(hours, period, { min: 0, max: 24, aboveMin: true }, "periods.hours");
-      if (problem) errors.push(problem);
+      if (problem) hourErrors.push(problem);
       else sum += hours[period] as number;
     }
-    errors.push(...unknownKeys(hours, PERIODS, "periods.hours"));
-    if (errors.length === 0 && sum !== 24) errors.push(`periods.hours must add to 24, not ${sum}`);
+    hourErrors.push(...unknownKeys(hours, PERIODS, "periods.hours"));
+    if (hourErrors.length === 0 && sum !== 24) hourErrors.push(`periods.hours must add to 24, not ${sum}`);
+    errors.push(...hourErrors);
   }
   const share = p["share"];
   if (!isRecord(share)) errors.push("periods.share is missing");
@@ -153,7 +162,7 @@ function periodProblems(p: Record<string, unknown>): string[] {
 function tripProblems(t: Record<string, unknown>): string[] {
   return [
     ...valueProblems(t["commutesPerWorker"], RATE, "trips.commutesPerWorker"),
-    ...valuesProblems(t["shoppingPerHousehold"], EDUCATION_LEVELS, RATE, "trips.shoppingPerHousehold"),
+    ...valuesProblems(t["shoppingPerHousehold"], WEALTH_LEVELS, RATE, "trips.shoppingPerHousehold"),
     ...valuesProblems(t["freightPerJob"], ["factory", "office"], RATE, "trips.freightPerJob"),
     // A car carries at least its driver.
     ...valuesProblems(t["peoplePerCar"], ["commute", "shopping"], { min: 1 }, "trips.peoplePerCar"),
@@ -194,6 +203,8 @@ function zoneProblems(z: Record<string, unknown>, width: number): string[] {
   const size = (z["sizeMetres"] as { value?: unknown } | undefined)?.value;
   if (errors.length === 0 && width % (size as number) !== 0) errors.push(`zones.sizeMetres must divide the map's ${width} m`);
   const types = z["joinRoadTypes"];
+  // Start times are worked out at street speed.
+  if (!ROAD_TYPES.some((t) => t.id === "street")) errors.push('zones need a road type "street" for the drive to a joining node');
   if (!Array.isArray(types) || types.length === 0) errors.push("zones.joinRoadTypes must list at least one road type");
   else {
     types.forEach((id: unknown, i) => {
