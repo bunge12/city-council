@@ -47,7 +47,13 @@ import {
   type UndoRecord,
   copyBudget,
   copyDemand,
+  hashableJobs,
+  jobsLandingNext,
+  withJobOutputs,
+  type JobsState,
+  type JobWorkerStatus,
 } from "@city-council/sim";
+import { HostJobs } from "./jobs";
 import type { HostTransport } from "./transport";
 
 /** How the history went from `sent` to `now`, with the new records copied out of state. */
@@ -151,6 +157,16 @@ export class SimHost {
   private lastPump: number;
   /** While true, `pump` steps nothing and only `advance` moves the sim (see `hold`). */
   private held = false;
+  /** Where the background jobs' work runs (jobs.ts, M5-11). */
+  private readonly jobs: HostJobs;
+  /** The jobs as the last delta or snapshot left them, the state's own: they are replaced, never changed in place. */
+  private sentJobs: JobsState;
+  private sentJobReports: number;
+  private sentJobWorker: JobWorkerStatus;
+  /** True after a snapshot: the next delta carries the job reports and the worker's status, whether or not they changed, for the copy the snapshot started. */
+  private jobReportsOwed = true;
+  /** The steps an `advance` has still to run, held up by a job whose output had not arrived, and who to tell once they have run. */
+  private advancing: { steps: number; done: () => void } | null = null;
 
   /**
    * `pagedLog` is the entries that have left live state, as a loaded save
@@ -162,6 +178,10 @@ export class SimHost {
    * commands in another player's name. Null trusts the message, which is
    * only for tests that play several players over one transport. A host
    * with more than one connection must stamp each connection's own id.
+   *
+   * `jobs` runs the background jobs' work, in a job worker where it has
+   * one. Left out, every job runs inline in this thread, as where no worker
+   * can start.
    */
   constructor(
     state: SimState,
@@ -169,6 +189,7 @@ export class SimHost {
     now: Clock,
     pagedLog: readonly LogEntry[] = [],
     playerId: string | null = null,
+    jobs: HostJobs | null = null,
   ) {
     if (pagedLog.length !== state.logOffset) {
       throw new RangeError(`pagedLog has ${pagedLog.length} entries but ${state.logOffset} have left live state`);
@@ -197,6 +218,12 @@ export class SimHost {
     this.sentMilestones = state.milestones.slice();
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
+    this.jobs = jobs ?? new HostJobs(null, now);
+    this.sentJobs = state.jobs;
+    this.sentJobReports = this.jobs.reportVersion;
+    this.sentJobWorker = this.jobs.workerStatus;
+    // An `advance` a late job held up goes on once the output is in.
+    this.jobs.onOutput(() => this.resumeAdvance());
     transport.onMessage((raw) => this.receive(raw));
   }
 
@@ -216,7 +243,60 @@ export class SimHost {
    * the length of the log, so this is for a download, not for every save.
    */
   snapshotBytes(): Uint8Array {
-    return serialize(this.state, this.fullLog.slice(0, this.state.logOffset));
+    return serialize(this.withOutputs(), this.fullLog.slice(0, this.state.logOffset));
+  }
+
+  /**
+   * The state with the output of every job in flight, as a save stores it
+   * (M5-11). Throws while a job's output is still in the worker: a save
+   * waits for `finishJobs` first.
+   */
+  private withOutputs(): SimState {
+    return withJobOutputs(this.state, (job) => this.jobs.outputOf(job));
+  }
+
+  /** Whether a background job is in flight whose output is not in state: a save finishes it first (`finishJobs`). */
+  get jobsInFlight(): boolean {
+    return this.state.jobs.flight.some((job) => job.output === null);
+  }
+
+  /**
+   * Whether a save now would have to wait for a background job: one in
+   * flight whose output the worker has not sent back yet (M5-11).
+   */
+  get jobsRunning(): boolean {
+    return !this.jobs.allReady(this.state.jobs.flight);
+  }
+
+  /**
+   * Resolves once every job in flight has its output here, from the worker
+   * or run inline, so a save can store the outputs (M5-11, M5.md "Where the
+   * assignment runs"), with the milliseconds that took. The sim steps on
+   * meanwhile. A save taken straight after, before the next step, finds
+   * every output.
+   */
+  finishJobs(): Promise<number> {
+    const started = this.now();
+    return new Promise((resolve) => {
+      const check = (): void => {
+        this.jobs.finishInline(this.state.jobs.flight);
+        if (!this.jobs.allReady(this.state.jobs.flight)) return;
+        stop();
+        resolve(this.now() - started);
+      };
+      const stop = this.jobs.onOutput(check);
+      check();
+    });
+  }
+
+  /** For tests: the job worker's outputs are kept back until `releaseJobs`, as if it were slow (jobs.ts). */
+  holdJobs(): void {
+    this.jobs.hold();
+  }
+
+  /** Hands over the outputs `holdJobs` kept back. */
+  releaseJobs(): void {
+    this.jobs.release();
   }
 
   /**
@@ -231,7 +311,7 @@ export class SimHost {
     // fails for a city that came from a file someone edited. Keep its log
     // inside the snapshot, as before.
     if (this.state.logOffset % LOG_PAGE_SIZE !== 0) return { bytes: this.snapshotBytes(), pages: [], pageCount: 0 };
-    return { bytes: serializeDetached(this.state), ...this.logPages(pagesStored) };
+    return { bytes: serializeDetached(this.withOutputs()), ...this.logPages(pagesStored) };
   }
 
   /**
@@ -258,7 +338,7 @@ export class SimHost {
         }
       : () => undefined;
     if (keep) this.saveBuffersHeld = true;
-    const state = captureState(this.state, keep ? this.captureBuffers : undefined);
+    const state = captureState(this.withOutputs(), keep ? this.captureBuffers : undefined);
     const { logOffset } = state;
     if (logOffset % LOG_PAGE_SIZE !== 0) {
       return { steps: serializeSteps(state, this.fullLog.slice(0, logOffset)), pages: [], pageCount: 0, release };
@@ -334,6 +414,12 @@ export class SimHost {
         this.owedMs = 0;
         break;
       }
+      // A step that lands a job waits for its output (M5-11). The time it
+      // waits is dropped, as after a stall, so the city does not lurch on.
+      if (this.jobs.blocked(jobsLandingNext(this.state))) {
+        this.owedMs = 0;
+        break;
+      }
       // Speed can change inside a step, so read the interval before it.
       this.owedMs -= stepIntervalMs(this.state.speed);
       this.stepOnce();
@@ -370,11 +456,38 @@ export class SimHost {
    * speed but paused each step is one tick; paused steps apply commands and
    * leave the tick where it is, as `step` does.
    */
-  advance(steps: number): void {
-    for (let i = 0; i < steps; i++) this.stepOnce();
+  advance(steps: number, done: () => void = () => undefined): void {
+    this.advancing = null;
+    for (let i = 0; i < steps; i++) {
+      // A step that lands a job waits for its output (M5-11): the rest run
+      // once it is in, and only then is the caller told.
+      if (this.jobs.blocked(jobsLandingNext(this.state))) {
+        this.advancing = { steps: steps - i, done };
+        this.flushDelta(true);
+        return;
+      }
+      this.stepOnce();
+    }
     // Whatever is out: the caller is told the steps are done right after
     // this, and their delta must already be on its way (see `serveClock`).
     this.flushDelta(true);
+    done();
+  }
+
+  /** Runs the rest of an `advance` a late job held up, if its output is in. */
+  private resumeAdvance(): void {
+    const advancing = this.advancing;
+    if (advancing && !this.jobs.blocked(jobsLandingNext(this.state))) this.advance(advancing.steps, advancing.done);
+  }
+
+  /** True while the step on a land tick waits for a background job's output (M5-11). */
+  get waitingForJob(): boolean {
+    return this.jobs.waiting;
+  }
+
+  /** True while an `advance` waits for a job's output. */
+  get advanceWaiting(): boolean {
+    return this.advancing !== null;
   }
 
   private stepOnce(): void {
@@ -384,7 +497,7 @@ export class SimHost {
       start: (system) => void starts.set(system, this.now()),
       end: (system) => timings.push({ system, ms: this.now() - (starts.get(system) ?? 0) }),
     };
-    for (const dropped of step(this.state, timer)) this.unsentDropped.push(dropped);
+    for (const dropped of step(this.state, timer, this.jobs)) this.unsentDropped.push(dropped);
     this.lastTimings = timings;
     this.stepsSinceDelta++;
     // Read after every step so no entry pages out of live state unread.
@@ -423,7 +536,17 @@ export class SimHost {
     const milestones = sameMilestones(this.state.milestones, this.sentMilestones) ? undefined : this.state.milestones.slice();
     // The list is replaced whenever it changes, never changed in place.
     const expropriations = this.state.expropriations !== this.sentExpropriations ? expropriationDelta(this.sentExpropriations, this.state.expropriations) : undefined;
+    // The jobs are replaced whenever they change. No output goes: the client never reads one.
+    const jobs = this.state.jobs !== this.sentJobs ? hashableJobs(this.state.jobs) : undefined;
+    const reportsChanged = this.jobs.reportVersion !== this.sentJobReports;
+    const workerChanged = this.jobs.workerStatus !== this.sentJobWorker;
+    // Owed after a snapshot, they go with the next delta but do not call for one.
+    const jobReports = reportsChanged || this.jobReportsOwed ? this.jobs.reports() : undefined;
+    const jobWorker = workerChanged || this.jobReportsOwed ? this.jobs.workerStatus : undefined;
     const changed =
+      jobs !== undefined ||
+      reportsChanged ||
+      workerChanged ||
       budget !== undefined ||
       expropriations !== undefined ||
       milestones !== undefined ||
@@ -478,8 +601,11 @@ export class SimHost {
       ...(expropriations ? { expropriations } : {}),
       ...(milestones ? { milestones } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
+      ...(jobs ? { jobs } : {}),
       steps: this.stepsSinceDelta,
       timings: this.lastTimings,
+      ...(jobReports ? { jobReports } : {}),
+      ...(jobWorker ? { jobWorker } : {}),
     };
     this.deltaSeq++;
     this.unsent = [];
@@ -495,6 +621,10 @@ export class SimHost {
     if (budget) this.sentBudget = copyBudget(budget);
     this.sentExpropriations = this.state.expropriations;
     if (milestones) this.sentMilestones = milestones.slice();
+    this.sentJobs = this.state.jobs;
+    this.sentJobReports = this.jobs.reportVersion;
+    this.sentJobWorker = this.jobs.workerStatus;
+    this.jobReportsOwed = false;
     this.sentLogFrom += log.length;
     this.stepsSinceDelta = 0;
     // Sent last, once the host has noted what it sent: over a transport
@@ -511,7 +641,8 @@ export class SimHost {
     // The worker keeps stepping its own state, so the snapshot is a copy.
     // The copy's buffers are then moved to the client rather than copied a
     // second time by postMessage.
-    const state = structuredClone(this.state);
+    // No job's output: the client never reads one, and the assignment's is large.
+    const state = structuredClone({ ...this.state, jobs: hashableJobs(this.state.jobs) });
     this.transport.send(
       { v: PROTOCOL_VERSION, type: "snapshot", state, logFrom: this.logCursor, deltaSeq: this.deltaSeq },
       typedArrayBuffers(state),
@@ -519,6 +650,7 @@ export class SimHost {
     // The client's copy is whole from here, so the next delta need not wait
     // for the ones before the snapshot.
     this.ackedSeq = this.deltaSeq;
+    this.jobReportsOwed = true;
   }
 
   private send(message: FromSimMessage): void {

@@ -112,12 +112,14 @@ export class Saver {
    * this is called. A download still works when local saves do not, since
    * then it is the only copy the player can keep.
    */
-  exportCity(requestId: number): Promise<void> {
+  exportCity(requestId: number, jobsFinished = false): Promise<void> {
     const { host, city } = this.options;
     if (!host) {
       this.reply({ channel: SAVES_CHANNEL, type: "exported", requestId, result: { ok: false, error: `"${city.name}" is open in another tab. Download it from there.` } });
       return Promise.resolve();
     }
+    // A file stores each background job's output, so the jobs in flight finish first (M5-11).
+    if (!jobsFinished && host.jobsInFlight) return host.finishJobs().then(() => this.exportCity(requestId, true));
     const tick = host.tick;
     let bytes: Uint8Array;
     try {
@@ -276,10 +278,16 @@ export class Saver {
    * the live part of the log only; entries that have left live state go
    * out as pages, each written once.
    */
-  save(reason: SaveReason, requestId: number | null = null): Promise<void> {
+  save(reason: SaveReason, requestId: number | null = null, jobWaitMs: number | null = null): Promise<void> {
     const { host } = this.options;
     // Nothing is running here, so there is nothing to save and nothing wrong.
     if (!host) return this.enqueue(() => Promise.resolve(this.send(requestId)));
+    // A save stores each background job's output, not its input (M5-11, M5.md
+    // "Where the assignment runs"), so a job whose output is still in the
+    // worker, or that runs inline and has not run, is finished first. The
+    // city is copied straight after, before the next step can start another.
+    if (jobWaitMs === null && host.jobsInFlight) return host.finishJobs().then((ms) => this.save(reason, requestId, ms));
+    const waited = jobWaitMs ?? 0;
     const { seed } = host;
     const tick = host.tick;
     if (reason === "autosave") {
@@ -300,7 +308,7 @@ export class Saver {
           snapshotError = String(error);
         }
         try {
-          await this.write(reason, seed, tick, save, snapshotError, requestId);
+          await this.write(reason, seed, tick, save, snapshotError, requestId, waited);
         } finally {
           // The store has its own copy of the bytes now (store.ts), so the host may write the next save over them.
           pending?.release();
@@ -319,7 +327,7 @@ export class Saver {
     }
     this.urgent++;
     this.wake?.();
-    return this.enqueue(() => this.write(reason, seed, tick, save, snapshotError, requestId)).finally(() => this.urgent--);
+    return this.enqueue(() => this.write(reason, seed, tick, save, snapshotError, requestId, waited)).finally(() => this.urgent--);
   }
 
   /** Runs `steps` to the end, with time for the host to pump between parts unless a save is waiting that cannot. */
@@ -343,6 +351,7 @@ export class Saver {
     save: LocalSave | null,
     snapshotError: string | null,
     requestId: number | null,
+    jobWaitMs: number,
   ): Promise<void> {
     const { store, storeError, city, wallClock } = this.options;
     try {
@@ -353,7 +362,7 @@ export class Saver {
       // Only now are the pages known to be stored. A save queued before this
       // one finished carries the same pages again, which is harmless.
       this.logPagesStored = Math.max(this.logPagesStored, save.pageCount);
-      this.status = { ...this.status, lastSave: { tick, savedAt, reason }, saveError: null };
+      this.status = { ...this.status, lastSave: { tick, savedAt, reason, jobWaitMs }, saveError: null };
       await this.refreshList();
     } catch (error) {
       this.status = { ...this.status, saveError: `Saving failed: ${error instanceof Error ? error.message : String(error)}` };

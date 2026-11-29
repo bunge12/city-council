@@ -4,10 +4,15 @@
 // helper takes them out too, through `withoutMilestones`, since a state
 // from before any earlier version is from before this one.
 
+// It takes out version 41's jobs as well.
+
+import { withoutJobs } from "./before-jobs";
+
 type Loose = Record<string, unknown>;
 
 /** `state` with the fields version 38 added taken out. Leaves a state that has none as it is. */
 export function withoutLoans<T extends object>(state: T): T {
+  state = withoutJobs(state);
   const budget = (state as Loose)["budget"];
   if (!budget || typeof budget !== "object" || !("loans" in budget)) return state;
   const rest: Loose = { ...(budget as Loose) };

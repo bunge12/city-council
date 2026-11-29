@@ -6,10 +6,16 @@ import type { SimTransport } from "./transport";
 
 export const CLOCK_CHANNEL = "clock";
 
-/** Page to worker. `hold` stops the clock stepping the sim, `advance` runs steps, `release` hands back to the clock. */
+/**
+ * Page to worker. `hold` stops the clock stepping the sim, `advance` runs
+ * steps, `release` hands back to the clock. `holdJobs` keeps the job
+ * worker's outputs back, as if it were slow, until `releaseJobs` (M5-11).
+ */
 export type ToClock =
   | { channel: typeof CLOCK_CHANNEL; type: "hold"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "release"; requestId: number }
+  | { channel: typeof CLOCK_CHANNEL; type: "holdJobs"; requestId: number }
+  | { channel: typeof CLOCK_CHANNEL; type: "releaseJobs"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "advance"; steps: number; requestId: number };
 
 /**
@@ -41,6 +47,10 @@ export function parseClockRequest(raw: unknown): ToClock | null {
       return { channel: CLOCK_CHANNEL, type: "hold", requestId };
     case "release":
       return { channel: CLOCK_CHANNEL, type: "release", requestId };
+    case "holdJobs":
+      return { channel: CLOCK_CHANNEL, type: "holdJobs", requestId };
+    case "releaseJobs":
+      return { channel: CLOCK_CHANNEL, type: "releaseJobs", requestId };
     case "advance": {
       const steps = message["steps"];
       if (typeof steps !== "number" || !Number.isInteger(steps) || steps < 0) return null;
@@ -56,12 +66,25 @@ export function serveClock(host: SimHost | null, transport: SimTransport<FromClo
   transport.onMessage((raw) => {
     const request = parseClockRequest(raw);
     if (!request) return;
-    if (host) {
-      if (request.type === "hold") host.hold();
-      else if (request.type === "release") host.release();
-      else host.advance(request.steps);
+    const done = (): void => transport.send({ channel: CLOCK_CHANNEL, type: "done", requestId: request.requestId, ok: host !== null, tick: host?.tick ?? -1 });
+    if (!host) return done();
+    switch (request.type) {
+      case "hold":
+        host.hold();
+        return done();
+      case "release":
+        host.release();
+        return done();
+      case "holdJobs":
+        host.holdJobs();
+        return done();
+      case "releaseJobs":
+        host.releaseJobs();
+        return done();
+      case "advance":
+        // Told once every step has run, after any wait for a job's output (M5-11).
+        host.advance(request.steps, done);
     }
-    transport.send({ channel: CLOCK_CHANNEL, type: "done", requestId: request.requestId, ok: host !== null, tick: host?.tick ?? -1 });
   });
 }
 
@@ -102,12 +125,22 @@ export class ClockClient {
     return this.request({ type: "release" });
   }
 
+  /** Keeps the job worker's outputs back, so a step on a land tick waits (M5-11). */
+  holdJobs(): Promise<number> {
+    return this.request({ type: "holdJobs" });
+  }
+
+  /** Hands the job worker's outputs over again. */
+  releaseJobs(): Promise<number> {
+    return this.request({ type: "releaseJobs" });
+  }
+
   /** Runs `steps` steps and resolves once their delta is in the page's copy. */
   advance(steps: number): Promise<number> {
     return this.request({ type: "advance", steps });
   }
 
-  private request(body: { type: "hold" } | { type: "release" } | { type: "advance"; steps: number }): Promise<number> {
+  private request(body: { type: "hold" | "release" | "holdJobs" | "releaseJobs" } | { type: "advance"; steps: number }): Promise<number> {
     const requestId = this.nextRequest++;
     return new Promise((resolve, reject) => {
       this.waiting.set(requestId, (message) => (message.ok ? resolve(message.tick) : reject(new Error("this tab hosts no city"))));

@@ -198,8 +198,9 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     run(1000);
     expect(received.length).toBe(before);
     const delta = received.filter((m) => m.type === "delta").at(-1);
+    // The first delta after the snapshot also carries the host's job reports and its job worker's status (M5-11).
     expect(delta && Object.keys(delta).sort()).toEqual(
-      ["cellReads", "centre", "log", "logFrom", "logSpent", "rng", "seq", "speed", "stats", "steps", "tick", "demand", "redevelopedToday", "timings", "travelReadyAt", "type", "v"].sort(),
+      ["cellReads", "centre", "log", "logFrom", "logSpent", "rng", "seq", "speed", "stats", "steps", "tick", "demand", "redevelopedToday", "timings", "travelReadyAt", "type", "v", "jobReports", "jobWorker"].sort(),
     );
     // No month began since the last delta, so it carries no sample.
     expect(delta?.type === "delta" && delta.stats.samples.length).toBe(0);
@@ -208,7 +209,7 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
   it("reports per-system timings from the host", () => {
     const { mirror, run } = setup();
     run(100);
-    expect(mirror.stats.timings.map((t) => t.system)).toEqual(["buildings", "commands", "cells", "travel", "stats", "upkeep", "tax", "demand", "pops", "displaced", "arrivals", "turnover", "jobs", "satisfaction", "vacancy", "landValue", "redevelop", "grower", "progression", "budget"]);
+    expect(mirror.stats.timings.map((t) => t.system)).toEqual(["buildings", "commands", "cells", "travel", "background jobs", "stats", "upkeep", "tax", "demand", "pops", "displaced", "arrivals", "turnover", "jobs", "satisfaction", "vacancy", "landValue", "redevelop", "grower", "progression", "budget"]);
     expect(mirror.stats.timings[0]?.ms).toBeGreaterThanOrEqual(0);
   });
 

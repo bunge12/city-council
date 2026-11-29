@@ -58,6 +58,16 @@
 // the closes filed, and the hour must never reach the overdraft, where the
 // sim would refuse the soak's commands.
 //
+// Since M5-11 it asks for the test background job every couple of game
+// days, and runs its work in a job worker in a worker thread of its own
+// (test/job-thread.ts), as the page runs it in a Web Worker. So the step
+// times hold only the copy of the job's input and the apply of its output,
+// not the work. A step on a land tick whose output has not arrived waits
+// for it, as the page's does, and the report counts every wait and how
+// long it was. A save finishes the job in flight first and the report
+// counts that too. The replay at the end runs the jobs inline, so it also
+// proves a worker and an inline run give the same city.
+//
 // At the end a replay of the hour's log onto the city as it began must give
 // the same state hash as the live city. Its buildings and pops were placed
 // by the generator, not by commands, so a replay from the seed gives only
@@ -114,6 +124,8 @@ import type { HostTransport } from "../src/protocol/transport";
 import type { FromMirror, MirrorQuestion, ToMirror } from "./mirror-worker";
 import { AUTOSAVE_INTERVAL_MS } from "../src/save/config";
 import { recordBudgetRow } from "../test/budget";
+import { bundleJobThread, startJobThread } from "../test/job-threads";
+import { HostJobs } from "../src/protocol/jobs";
 
 const SPEED = 4;
 /** One hour of game time. */
@@ -129,6 +141,11 @@ const ZONE_EVERY = 40;
 const ZONE_OFFSET = 30;
 const ZONE_CYCLE = ["ZoneCells", "ZoneCells", "BulldozeBuilding"] as const;
 const ZONES = ZONING_BALANCE.zones.map((z) => z.id);
+/** A test background job every this many ticks, two game days, on ticks of their own (M5-11). */
+const JOB_EVERY = 200;
+const JOB_OFFSET = 13;
+/** Elements each test job sums: a few milliseconds of the job worker's time, none of the step's. */
+const JOB_ELEMENTS = 5_000_000;
 /**
  * Buildings one BulldozeBuilding of the soak names: 1,500 over the hour, about
  * 5% of the city of 200,000. It was 50, which cleared about 15,000, half the
@@ -322,6 +339,8 @@ interface SoakRun {
   };
   /** The treasury as the hour began, at its lowest sample and at the end, and what the months that closed in the hour filed (M4-20). */
   money: Money;
+  /** The test background jobs the hour started and landed (M5-11). */
+  jobs: { started: number; landed: number };
   /** Pops at the start and end of the hour, and who arrived, left, was born and died in it. */
   people: {
     start: { population: number; pops: number; buildings: number };
@@ -368,6 +387,8 @@ function heapUsed(): number {
 
 async function soakHour(): Promise<SoakRun> {
   const page = pageInWorker(await bundleMirrorWorker());
+  const jobThread = startJobThread(await bundleJobThread());
+  const jobs = new HostJobs(jobThread.port, () => performance.now());
   let offset = 0;
   let pumpStart = 0;
   let paced = false;
@@ -395,7 +416,7 @@ async function soakHour(): Promise<SoakRun> {
   /** The city as the hour begins, which the replay at the end starts from. */
   const startBytes = serialize(scale.state);
   const startPeople = { population: scale.totals.population, pops: scale.totals.pops, buildings: scale.totals.buildings };
-  const host = new SimHost(scale.state, transport, clock);
+  const host = new SimHost(scale.state, transport, clock, [], null, jobs);
   const startLogLength = host.fullLog.length;
   const money: Money = { loan: economy.loan, start: scale.state.budget.treasury, lowest: scale.state.budget.treasury, end: 0, closes: 0, tax: 0, charges: 0, construction: 0, compensation: 0, upkeep: 0, otherSpending: 0, repayments: 0, repaidCloses: 0 };
   let moneyMonth = monthKey(scale.state.tick);
@@ -406,6 +427,29 @@ async function soakHour(): Promise<SoakRun> {
     if (!ready) await new Promise((r) => setTimeout(r, 10));
   }
   if (!ready) throw new Error("the page never had its snapshot");
+  for (let k = 0; k < 1000 && jobs.workerStatus !== "running"; k++) await new Promise((r) => setTimeout(r, 10));
+  if (jobs.workerStatus !== "running") throw new Error("the job worker never started");
+  /** Every wait of a step on a land tick for a job's output, and every wait of a save for the jobs in flight, in real milliseconds. */
+  const jobWaits: number[] = [];
+  const saveJobWaits: number[] = [];
+  let lastJobTick = -1;
+  /** Real time the loop waited for job outputs, which the hour's wall time leaves out. */
+  let waitedMs = 0;
+  /** Waits until the job worker's output for the step on this land tick is in. */
+  const waitForJob = async (): Promise<void> => {
+    const t0 = performance.now();
+    while (host.waitingForJob && host.jobsRunning) await new Promise((r) => setImmediate(r));
+    const waited = performance.now() - t0;
+    jobWaits.push(waited);
+    waitedMs += waited;
+  };
+  /** Finishes the jobs in flight before a save, as the saver does, and counts the wait. */
+  const finishJobs = async (): Promise<void> => {
+    if (!host.jobsInFlight) return;
+    const waited = await host.finishJobs();
+    saveJobWaits.push(waited);
+    waitedMs += waited;
+  };
 
   let seq = 0;
   const command = (type: string, payload: unknown = {}, playerId = "soak"): void =>
@@ -555,6 +599,11 @@ async function soakHour(): Promise<SoakRun> {
         command(zoning[0], zoning[1], ZONING_PLAYER);
       }
     }
+    if (tick % JOB_EVERY === JOB_OFFSET && tick !== lastJobTick) {
+      lastJobTick = tick;
+      command("RunTestJob", { elements: JOB_ELEMENTS });
+    }
+    if (host.waitingForJob) await waitForJob();
     offset += PUMP_INTERVAL_MS;
     const before = received.length;
     pumpStart = performance.now();
@@ -611,6 +660,7 @@ async function soakHour(): Promise<SoakRun> {
       // between parts, so each part holds the sim up on its own; here they
       // run back to back and are timed one by one. Pages are counted as
       // stored, as they are after the first save that has them.
+      await finishJobs();
       let t0 = performance.now();
       const save = host.startSave(pagesStored);
       const parts = [performance.now() - t0];
@@ -652,7 +702,8 @@ async function soakHour(): Promise<SoakRun> {
       }
     }
   }
-  const wallMs = performance.now() - wallStart;
+  const wallMs = performance.now() - wallStart - waitedMs;
+  await finishJobs();
   takeCollections({ getEntries: () => gcObserver.takeRecords() });
   gcObserver.disconnect();
   /** The collections that ran during a pump, as "major 7.1 ms": the step's, or the delta's sent after it in the same pump. */
@@ -669,6 +720,7 @@ async function soakHour(): Promise<SoakRun> {
   const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick);
   const pageHashes = await ask<{ roads: string; cells: string; buildings: string; room: number | null } | null>({ q: "hashes" });
   await page.stop();
+  await jobThread.stop();
 
   const sorted = stepMs.slice(0, steps).sort();
   const over = sorted.filter((t) => t > BUDGET_MS).length;
@@ -742,6 +794,21 @@ async function soakHour(): Promise<SoakRun> {
       return n;
     })(),
     roadCommands: commandSteps,
+    // The test background job (M5-11): how many started and landed, the job worker's time on each, and every wait for one.
+    backgroundJobs: (() => {
+      const landed = live.state.jobs.next - live.state.jobs.flight.length;
+      const waits = ascending(jobWaits);
+      return {
+        started: live.state.jobs.next,
+        landed,
+        landWaits: waits.length,
+        landWaitMaxMs: ms(waits.at(-1) ?? 0),
+        landWaitTotalMs: ms(jobWaits.reduce((a, b) => a + b, 0)),
+        saveWaits: saveJobWaits.length,
+        saveWaitMaxMs: ms(Math.max(0, ...saveJobWaits)),
+        lastReports: jobs.reports(),
+      };
+    })(),
     speed: SPEED,
     gameMinutes: GAME_MS / 60_000,
     ticks: host.tick,
@@ -838,6 +905,7 @@ async function soakHour(): Promise<SoakRun> {
     },
     money,
     people,
+    jobs: { started: live.state.jobs.next, landed: live.state.jobs.next - live.state.jobs.flight.length },
   };
 }
 
@@ -861,6 +929,12 @@ describe("soak: one hour of game time at 4x", () => {
     // The room behind the top bar's population, kept from the deltas, never strayed from a count from scratch, and ends on the live city's.
     expect(h.roomMismatches, "samples where the room counter strayed").toBe(0);
     expect(h.page?.room, "the page's room").toBe(h.room);
+  });
+
+  test("the test job runs in its worker thread and lands all hour", () => {
+    // One every two game days of the hour's 360: the replay above landed each inline on the same tick.
+    expect(run.jobs.started, "test jobs started").toBeGreaterThan(15);
+    expect(run.jobs.landed, "test jobs landed").toBeGreaterThanOrEqual(run.jobs.started - 1);
   });
 
   test("pops arrive, work, leave and turn over all hour", () => {

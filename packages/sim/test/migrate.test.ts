@@ -15,6 +15,7 @@ import { withoutMilestones } from "./before-milestones";
 import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
+import { createJobs } from "../src/jobs/jobs";
 import { MONEY_SERIES, STAT_TOTALS, createStats, emptyMoney, recountTotals, sampleCount, statsFor } from "../src/stats/stats";
 import { CHARGE_ZONES, ECONOMY } from "../src/economy/balance";
 import { dailyShare, emptyBudget } from "../src/economy/budget";
@@ -96,6 +97,7 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 20) gone.push("demand");
   if (version < 26) gone.push("redevelopedToday");
   if (version < 27) gone.push("travelLast");
+  if (version < 41) gone.push("jobs");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
@@ -292,7 +294,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(40);
+    expect(SNAPSHOT_VERSION).toBe(41);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -318,6 +320,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      jobs: createJobs(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -348,6 +351,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      jobs: createJobs(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -737,7 +741,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0) });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), jobs: createJobs() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 

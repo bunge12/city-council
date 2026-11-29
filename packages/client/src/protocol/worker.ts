@@ -11,6 +11,7 @@ import { CityStore } from "../save/store";
 import { serveClock, isClockMessage, type FromClock } from "./clock";
 import { holdDemandBars } from "./held-demand";
 import { PUMP_INTERVAL_MS, SimHost } from "./host";
+import { HostJobs, type FromJobWorker, type JobPort } from "./jobs";
 import { LOCAL_PLAYER_ID } from "./player";
 import { bufferUntilListening, isSimMessage, portTransport, type MessagePortLike } from "./transport";
 
@@ -43,6 +44,25 @@ const loadFile: Promise<LoadFileMessage> | null = asked.loadsFile
       port.addEventListener("message", listener);
     })
   : null;
+
+/**
+ * The job worker (job-worker.ts, M5-11), started beside this one, or null
+ * where this browser cannot start a worker from a worker. Jobs then run
+ * inline, and do until it says it is ready (jobs.ts).
+ */
+function startJobWorker(): JobPort | null {
+  if (typeof Worker === "undefined") return null;
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL("./job-worker.ts", import.meta.url), { type: "module", name: "city-council jobs" });
+  } catch {
+    return null;
+  }
+  return {
+    post: (message, transfer) => worker.postMessage(message, transfer),
+    onMessage: (handler) => worker.addEventListener("message", (event: MessageEvent<FromJobWorker>) => handler(event.data)),
+  };
+}
 
 async function start(): Promise<void> {
   let store: CityStore | null = null;
@@ -79,7 +99,8 @@ async function start(): Promise<void> {
   // named to the page as it starts, for the loading screen (#327), and the
   // host's own call then finds it all built.
   if (mine) prepareDerived(city.state, (stage) => saveTransport.send({ channel: SAVES_CHANNEL, type: "loading", stage, requestId: null }));
-  const host = mine ? new SimHost(city.state, simTransport, () => performance.now(), city.pagedLog, LOCAL_PLAYER_ID) : null;
+  const now = (): number => performance.now();
+  const host = mine ? new SimHost(city.state, simTransport, now, city.pagedLog, LOCAL_PLAYER_ID, new HostJobs(startJobWorker(), now)) : null;
   const saver = new Saver({
     store,
     ...(storeError === undefined ? {} : { storeError }),
