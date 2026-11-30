@@ -10,7 +10,7 @@ import { buildChunk, surfaceHeightAt } from "../src/render/terrain-chunks";
 import { modelExtent } from "../src/render/building-lod";
 import { FACADE, SURFACE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
-import { tower } from "../src/theme/north-american/generators";
+import { BASE_DEPTH, tower } from "../src/theme/north-american/generators";
 
 const theme = NORTH_AMERICAN;
 /** The looks of ids 0, 1, 2, 3 and 123456. */
@@ -302,6 +302,8 @@ describe("the R1 types' models", () => {
           for (const s of trunks) {
             const [x, z] = [(s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2];
             expect(drives.some((d) => x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ), `${label}: a trunk on the drive`).toBe(false);
+            // Down as far as the base, so a tree on a lot that slopes away from its highest corner meets the ground.
+            expect(s.minY, `${label}: a trunk short of the ground`).toBeLessThanOrEqual(-BASE_DEPTH + 1e-6);
           }
         }
       }

@@ -615,6 +615,12 @@ interface Model {
   arrays: ModelArrays;
   simple: ModelArrays;
   extent: Extent;
+  /**
+   * The model's highest point, its yard trees included (issue #503). A
+   * building rising out of the ground sinks by this, so no tree top shows
+   * over a bare lot before the house comes up.
+   */
+  top: number;
   /** Null while no building near the camera uses the model. */
   mesh: InstancedMesh | null;
   tints: InstancedBufferAttribute | null;
@@ -1011,7 +1017,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     let m = models.get(key);
     if (m) return m;
     const arrays = theme.model(typeId, model, info.width, theme.modelDepth(typeId));
-    m = { key, arrays, simple: simplify(arrays, BUILDINGS.simplify), extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    m = { key, arrays, simple: simplify(arrays, BUILDINGS.simplify), extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), top: modelExtent(arrays.positions, arrays.surfaces, [SURFACE.paving]).maxY, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1094,7 +1100,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use);
     m.scales.setXY(p.slot, p.sx, p.sz);
     m.fades.setX(p.slot, chunkAt(p.chunk).fullFade);
-    m.builts.setXYZ(p.slot, p.builtAt, m.extent.maxY, m.extent.minY);
+    m.builts.setXYZ(p.slot, p.builtAt, m.top, m.extent.minY);
     touched(m, p.slot);
     if (p.scaffold >= 0) writeScaffold(p);
   }
@@ -1459,7 +1465,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         look: p.look,
         flat: p.flat,
         built: p.builtAt,
-        height: p.model.extent.maxY,
+        height: p.model.top,
         use: p.use,
       });
       if (ids) ids.push(id);

@@ -98,17 +98,19 @@ type Rect = readonly [number, number, number, number];
 /**
  * A yard tree (issue #503): a trunk under a broadleaf crown of radius `r`,
  * round as the decorative trees are, or under a cone. Each crown is closed
- * all round; the trunk's ends are in the crown and under the ground.
+ * all round. The trunk reaches from the crown down as far as the base does,
+ * so on a lot that slopes away from its highest corner it still meets the
+ * ground.
  */
 function tree(b: ModelBuilder, x: number, z: number, r: number, conifer: boolean): void {
   if (conifer) {
     const low = 1.3;
-    b.prism(x, z, 0.16, -0.2, low + 0.5, 5, BARK, null);
+    b.prism(x, z, 0.16, -BASE_DEPTH, low + 0.5, 5, BARK, null);
     b.dome(x, z, r, low, -0.35, 7, 1, LEAVES);
     b.dome(x, z, r, low, r * 2.3, 7, 1, LEAVES);
   } else {
     const waist = 2 + r * 0.6;
-    b.prism(x, z, 0.2, -0.2, waist, 5, BARK, null);
+    b.prism(x, z, 0.2, -BASE_DEPTH, waist, 5, BARK, null);
     b.dome(x, z, r, waist, -r * 0.6, 7, 2, LEAVES);
     b.dome(x, z, r, waist, r * 1.1, 7, 2, LEAVES);
   }
