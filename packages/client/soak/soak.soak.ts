@@ -222,17 +222,9 @@ function pageInWorker(file: string): {
   const received: FromSimMessage[] = [];
   const waiting = new Map<number, (answer: unknown) => void>();
   let asked = 0;
-  // What the page sends before the host listens: its first request for a
-  // snapshot, sent as it starts. A port holds such messages until a
-  // listener comes, so this does too. Dropped, the page never had a
-  // snapshot whenever the host was built after the page started, as it is
-  // since the job thread is bundled in between (M5-11, issue #497).
-  const early: unknown[] = [];
   worker.on("message", (data: FromMirror) => {
-    if (data.kind === "send") {
-      if (handler) handler(data.message);
-      else early.push(data.message);
-    } else {
+    if (data.kind === "send") handler?.(data.message);
+    else {
       waiting.get(data.id)?.(data.answer);
       waiting.delete(data.id);
     }
@@ -252,7 +244,6 @@ function pageInWorker(file: string): {
       },
       onMessage: (h) => {
         handler = h;
-        for (const message of early.splice(0)) h(message);
         return () => (handler = null);
       },
     },
