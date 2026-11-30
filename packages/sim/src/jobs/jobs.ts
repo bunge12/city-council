@@ -1,0 +1,230 @@
+// Background jobs on a fixed tick (M5-11, CLAUDE.md rule 5, PRD "Slow
+// systems run off the tick").
+//
+// A job kind is three pure functions. `input` runs in the step on the start
+// tick and copies what the job reads out of state into a plain object of
+// typed arrays, and does nothing else. `run` does the work on that copy and
+// gives an output of typed arrays; it is what a worker runs. `apply` runs in
+// the step on the land tick and writes the output into state. The land tick
+// is chosen on the start tick from `landAfterTicks` in jobs.json, never from
+// the machine, so the city is the same however fast the worker was.
+//
+// State records each job in flight: its kind, its start tick and its land
+// tick. Where its work happens is the host's business, through a
+// `JobRunner`. The step hands the runner the input on the start tick and
+// asks it for the output on the land tick, and a host that has not got the
+// output yet does not take that step: it waits (protocol/host.ts in the
+// client). Nothing reads a job's output before its land tick.
+//
+// A job's `output` field in state is null while the output is the runner's.
+// A save finishes every job in flight first and stores its output there,
+// not its input, which is far smaller for the assignment (M5.md, "Where the
+// assignment runs"). A city loaded from that save lands the stored output.
+// `INLINE_JOBS`, the runner Node tests and replays use, runs the work on the
+// start tick and keeps the output there too. The output is a pure function
+// of the input, which is a pure function of state on the start tick, so it
+// is left out of the state hash: a city that holds it and one whose worker
+// does are the same city.
+
+import type { SimState } from "../state";
+import { JOBS_BALANCE } from "./balance";
+import { SUM_JOB } from "./sum";
+
+/** The typed arrays a job's input and output may hold. Any of them moves to a worker without a copy. */
+export type JobArray = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array | Float64Array;
+
+/** A job's input or output: a plain object of typed arrays, nothing else, so it moves to a worker by transfer. */
+export type JobData = Record<string, JobArray>;
+
+/** One job in flight. */
+export interface JobInFlight {
+  /** Counts jobs from 0 in the order they started, so a host can tell outputs apart. */
+  id: number;
+  /** The kind's name, a key of `BACKGROUND_JOB_KINDS`. */
+  kind: string;
+  /** The tick whose step started it and took its input. */
+  start: number;
+  /** The tick whose step applies its output: `start` plus the kind's `landAfterTicks`. */
+  land: number;
+  /**
+   * The output, once whoever holds it put it here: a save, which finishes
+   * the job first, or `INLINE_JOBS`. Null while a worker has it. Left out
+   * of the state hash (`hashableJobs`).
+   */
+  output: JobData | null;
+}
+
+/** The jobs part of state. Replaced, never changed in place, so a host can tell at a glance whether it changed. */
+export interface JobsState {
+  /** The id the next job takes. */
+  next: number;
+  /** Every job in flight, oldest first. */
+  flight: JobInFlight[];
+  /** Elements the last `RunTestJob` asked the test job to sum, until the job starts; 0 when none is asked for. */
+  sumAsked: number;
+  /** What the last test job to land gave, 0 before any. */
+  sumResult: number;
+  /** The tick the last test job landed on, -1 before any. */
+  sumLanded: number;
+}
+
+/** A kind of background job. Every function is pure and uses only what rule 6 allows. */
+export interface BackgroundJobKind {
+  /** Whether a job of this kind starts on this tick. Reads state only. */
+  due(state: SimState): boolean;
+  /** Copies what the job reads out of state into fresh typed arrays. Writes nothing. */
+  input(state: SimState): JobData;
+  /** Called on the start tick after `input`, for the kind to note that its job started. */
+  started(state: SimState): void;
+  /** The work. Reads only `input`, which it may not change, and gives the output. */
+  run(input: JobData): JobData;
+  /** Writes `output` into state on the land tick. */
+  apply(state: SimState, output: JobData): void;
+  /** Null when `output` is an output this kind gives, or what is wrong with it. For a save, which can come from anyone. */
+  checkOutput(output: unknown): string | null;
+  /** Ticks from start to land. */
+  landAfterTicks: number;
+}
+
+/** Every job kind, in the order the step starts them on one tick. Only the test job until the assignment (M5-13). */
+export const BACKGROUND_JOB_KINDS: Readonly<Record<string, BackgroundJobKind>> = Object.freeze({
+  sum: { ...SUM_JOB, landAfterTicks: JOBS_BALANCE.sum.landAfterTicks },
+});
+
+/** Where a job's work happens. A host supplies one to `step`. */
+export interface JobRunner {
+  /** Called on the start tick with the job's input, which is a copy the runner now owns and may move. */
+  start(job: Readonly<JobInFlight>, input: JobData): void;
+  /** Called on the land tick of a job whose `output` is null, for its output. A host never steps a land tick before it has one. */
+  take(job: Readonly<JobInFlight>): JobData;
+}
+
+/**
+ * The runner for Node tests, replays and anything else with no worker: the
+ * work runs in the step on the start tick and the output waits in state
+ * for the land tick. It lands on the same tick, and gives the same city, as
+ * a worker does.
+ */
+export const INLINE_JOBS: JobRunner = {
+  start: (job, input) => {
+    // The job is the step's own record in state, so the output waits with it.
+    (job as JobInFlight).output = runJob(job.kind, input);
+  },
+  take: (job) => {
+    throw new Error(`job ${job.id} (${job.kind}) landed on tick ${job.land} with no output`);
+  },
+};
+
+/** No jobs in flight and no test job asked for: a new city's jobs. */
+export function createJobs(): JobsState {
+  return { next: 0, flight: [], sumAsked: 0, sumResult: 0, sumLanded: -1 };
+}
+
+/** The kind named `name`, or throws: a job of an unknown kind is never started and a save that has one is refused. */
+function kindOf(name: string): BackgroundJobKind {
+  const kind = Object.hasOwn(BACKGROUND_JOB_KINDS, name) ? BACKGROUND_JOB_KINDS[name] : undefined;
+  if (!kind) throw new Error(`unknown job kind "${name}"`);
+  return kind;
+}
+
+/** A job's work: what a worker runs on the input it was sent. */
+export function runJob(kind: string, input: JobData): JobData {
+  return kindOf(kind).run(input);
+}
+
+/**
+ * The step's part for jobs, on a tick that advances: first every job whose
+ * land tick this is has its output applied, oldest first, then every kind
+ * that is due starts one. Landing first lets a kind start its next job on
+ * the tick its last one landed, from the state that job left.
+ */
+export function stepJobs(state: SimState, runner: JobRunner): void {
+  const tick = state.tick;
+  if (state.jobs.flight.some((job) => job.land === tick)) {
+    const landing = state.jobs.flight.filter((job) => job.land === tick);
+    state.jobs = { ...state.jobs, flight: state.jobs.flight.filter((job) => job.land !== tick) };
+    for (const job of landing) kindOf(job.kind).apply(state, job.output ?? runner.take(job));
+  }
+  for (const [name, kind] of Object.entries(BACKGROUND_JOB_KINDS)) {
+    if (!kind.due(state)) continue;
+    const input = kind.input(state);
+    const { jobs } = state;
+    const job: JobInFlight = { id: jobs.next, kind: name, start: tick, land: tick + kind.landAfterTicks, output: null };
+    state.jobs = { ...jobs, next: jobs.next + 1, flight: [...jobs.flight, job] };
+    kind.started(state);
+    runner.start(job, input);
+  }
+}
+
+/**
+ * The jobs in flight whose output lands on the next step that advances the
+ * tick and is not in state. A host steps on only once it holds the output
+ * of each: before then that step waits. Paused steps land nothing, but a
+ * step can unpause the game before its systems run, so a host waits on a
+ * land tick whatever the speed.
+ */
+export function jobsLandingNext(state: Readonly<SimState>): readonly Readonly<JobInFlight>[] {
+  return state.jobs.flight.filter((job) => job.land === state.tick && job.output === null);
+}
+
+/** `jobs` with every output left out: what the state hash and the client's copy see. */
+export function hashableJobs(jobs: Readonly<JobsState>): JobsState {
+  return { ...jobs, flight: jobs.flight.map((job) => ({ ...job, output: null })) };
+}
+
+/**
+ * `state` with the output of every job in flight from `outputOf`, where state
+ * has none: what a save writes, so a city loaded from it lands each job on
+ * its tick without the worker that had it. Shallow, so it costs a few
+ * objects; the outputs are shared, not copied. Throws for a job whose output
+ * `outputOf` does not have: finish the job first.
+ */
+export function withJobOutputs<S extends SimState>(state: S, outputOf: (job: Readonly<JobInFlight>) => JobData | null): S {
+  if (state.jobs.flight.every((job) => job.output !== null)) return state;
+  const flight = state.jobs.flight.map((job) => {
+    if (job.output !== null) return job;
+    const output = outputOf(job);
+    if (output === null) throw new Error(`job ${job.id} (${job.kind}) is still running: finish it before saving`);
+    return { ...job, output };
+  });
+  // The spread keeps the keys in the order `state` has them, which is the order a snapshot writes them in.
+  return { ...state, jobs: { ...state.jobs, flight } };
+}
+
+const ARRAY_TYPES = [Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array];
+
+/** Whether `value` is `JobData`: a plain object whose every value is one of the typed arrays a job may hold. */
+export function isJobData(value: unknown): value is JobData {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((array) => ARRAY_TYPES.some((type) => array instanceof type));
+}
+
+/** Null when `value` is a `JobsState` a city at `tick` can hold, or what is wrong with it. */
+export function checkBackgroundJobs(value: unknown, tick: number): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "it is not an object";
+  const { next, flight, sumAsked, sumResult, sumLanded } = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(next) || (next as number) < 0) return "the next job id is not a whole number";
+  if (!Number.isSafeInteger(sumAsked) || (sumAsked as number) < 0 || (sumAsked as number) > JOBS_BALANCE.sum.maxElements) return "the test job's elements asked for are not a whole number in range";
+  if (!Number.isSafeInteger(sumResult) || (sumResult as number) < 0 || (sumResult as number) > 0xffffffff) return "the test job's result is not a 32-bit whole number";
+  // A job lands in the step of its land tick, which then advances the tick past it.
+  if (sumLanded !== -1 && (!Number.isSafeInteger(sumLanded) || (sumLanded as number) < 0 || (sumLanded as number) >= tick)) return "the tick the test job last landed on is not one before this";
+  if (!Array.isArray(flight)) return "the jobs in flight are not a list";
+  let lastId = -1;
+  for (const [i, job] of flight.entries()) {
+    const where = `job in flight ${i}`;
+    if (typeof job !== "object" || job === null) return `${where} is not an object`;
+    const { id, kind, start, land, output } = job as Record<string, unknown>;
+    if (!Number.isSafeInteger(id) || (id as number) <= lastId || (id as number) >= (next as number)) return `${where} has an id out of order`;
+    lastId = id as number;
+    if (typeof kind !== "string" || !Object.hasOwn(BACKGROUND_JOB_KINDS, kind)) return `${where} is of an unknown kind`;
+    const k = BACKGROUND_JOB_KINDS[kind] as BackgroundJobKind;
+    if (!Number.isSafeInteger(start) || (start as number) < 0 || (start as number) >= tick) return `${where} did not start before this tick`;
+    if (land !== (start as number) + k.landAfterTicks) return `${where} does not land ${k.landAfterTicks} ticks after it started`;
+    // A job lands in the step of its land tick, so one still in flight lands on this tick or later.
+    if ((land as number) < tick) return `${where} should have landed already`;
+    if (output === null) return `${where} has no output: a save finishes every job first`;
+    const problem = k.checkOutput(output);
+    if (problem !== null) return `${where} has a malformed output: ${problem}`;
+  }
+  return null;
+}

@@ -1,0 +1,8 @@
+{
+  "_about": "Background jobs (M5-11, PRD 'Slow systems run off the tick'). A job starts on a tick, its work runs in a worker, and its output lands on the tick landAfterTicks later, waiting if the worker is late (CLAUDE.md rule 5). The land tick comes from these numbers alone, never from the machine. No prices here, so no source years.",
+  "sum": {
+    "_about": "The test job: a sum over a large array, which proves the plumbing before the assignment (M5-13) uses it. Started only by the RunTestJob command, from the debug panel or a test. 20 ticks is 2 s at 1x and 0.5 s at 4x.",
+    "landAfterTicks": 20,
+    "maxElements": 200000000
+  }
+}

@@ -18,6 +18,7 @@ import { LAND_VALUE } from "./landvalue/land-value";
 import { PROGRESSION } from "./progression/milestones";
 import { applyPending, type DroppedCommand } from "./commands";
 import { catchUpDerived } from "./derived";
+import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
 import { endTravelStep, stepTravel } from "./travel-times";
 import { settleCells } from "./zoning/cell-index";
@@ -94,6 +95,9 @@ function timed(timer: SystemTimer | undefined, name: string, run: () => void): v
  */
 export const TRAVEL_SYSTEM = "travel";
 
+/** Name the timer hook reports for landing and starting background jobs (jobs/jobs.ts, M5-11). */
+export const BACKGROUND_SYSTEM = "background jobs";
+
 /** Name the timer hook reports for removing buildings whose cells a change of roads blocked. */
 export const BUILDINGS_SYSTEM = "buildings";
 
@@ -106,6 +110,15 @@ export const BUILDINGS_SYSTEM = "buildings";
  * system, advances exactly one tick and, when the new tick is a month's
  * first, closes the month (economy/budget.ts).
  *
+ * Before the systems, on a tick that advances, the background jobs whose
+ * land tick this is have their outputs applied, and any that are due start
+ * (jobs/jobs.ts, M5-11), so every system in `SYSTEMS` reads what landed.
+ * The commands, the cells and the travel rebuild come before it and read
+ * the city as the tick before left it.
+ * `jobs` is where their work runs; Node tests and replays leave it to
+ * `INLINE_JOBS`. A host with a worker must not call `step` on a land tick
+ * before it holds the output (`jobsLandingNext`).
+ *
  * Returns the queued commands it dropped, with why, for the host to pass
  * on to their senders. Replay has no one to tell and ignores them.
  *
@@ -113,7 +126,7 @@ export const BUILDINGS_SYSTEM = "buildings";
  * calling at the 1x rate so commands, including the one that unpauses, still
  * apply. Those calls leave the tick where it is.
  */
-export function step(state: SimState, timer?: SystemTimer): DroppedCommand[] {
+export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INLINE_JOBS): DroppedCommand[] {
   let dropped: DroppedCommand[] = [];
   // First, paused or not, so the tick a change of roads settles by is the
   // tick its buildings go, whatever the step before it did.
@@ -127,6 +140,7 @@ export function step(state: SimState, timer?: SystemTimer): DroppedCommand[] {
   // Paused or not, like the cells: a change made while paused still rebuilds.
   timed(timer, TRAVEL_SYSTEM, () => stepTravel(state));
   if (state.speed === 0) return dropped;
+  timed(timer, BACKGROUND_SYSTEM, () => stepJobs(state, jobs));
   for (const system of SYSTEMS) {
     timed(timer, system.name, () => system.run(state));
   }

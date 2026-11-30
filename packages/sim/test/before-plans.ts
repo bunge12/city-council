@@ -4,10 +4,15 @@
 // takes them out too, through `withoutLoans`, since a state from before any
 // earlier version is from before this one.
 
+// It takes out version 42's jobs as well.
+
+import { withoutJobs } from "./before-jobs";
+
 type Loose = Record<string, unknown>;
 
 /** `state` with the field version 41 added taken out. Leaves a state that has none as it is. */
-export function withoutPlans<T extends object>(state: T): T {
+export function withoutPlans<T extends object>(input: T): T {
+  const state = withoutJobs(input);
   if (!("plans" in state)) return state;
   const out: Loose = { ...(state as Loose) };
   delete out["plans"];

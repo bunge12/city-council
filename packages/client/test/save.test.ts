@@ -13,10 +13,12 @@ import {
   deserialize,
   hashState,
   replay,
+  runJob,
   serialize,
   type FromSimMessage,
 } from "@city-council/sim";
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
+import { HostJobs, type FromJobWorker, type JobPort } from "../src/protocol/jobs";
 import { bufferUntilListening, memoryTransportPair, type SimTransport } from "../src/protocol/transport";
 import { SAVES_CHANNEL, parseLoadFile, parseSaveRequest, type FromSaver, type LoadFileMessage, type SaveStatus } from "../src/save/channel";
 import { cityFileName, cityNameFromFile, uniqueCityName, wantsExportReminder } from "../src/save/city-file";
@@ -256,12 +258,12 @@ describe("SaveClient", () => {
 });
 
 /** A host and saver wired as the worker wires them, with a fake clock. */
-async function hostCity(store: CityStore, wall = { now: 1_000 }) {
+async function hostCity(store: CityStore, wall = { now: 1_000 }, jobs: HostJobs | null = null) {
   const city = await openLatestCity(store, nextId);
   const sim = memoryTransportPair();
   const saves = pair<FromSaver>();
   let now = 0;
-  const host = new SimHost(city.state, sim.host, () => now, city.pagedLog);
+  const host = new SimHost(city.state, sim.host, () => now, city.pagedLog, null, jobs);
   const statuses: SaveStatus[] = [];
   saves.page.onMessage((m) => m.type === "status" && statuses.push(m.status));
   const saver = new Saver({
@@ -304,6 +306,80 @@ function pair<FromWorker>() {
   return { page, worker };
 }
 
+/** A job worker that answers only when the test says: `answer` runs every job sent so far and posts their outputs. */
+function heldJobWorker(): { port: JobPort; answer(): void } {
+  let toHost: ((message: FromJobWorker) => void) | null = null;
+  const sent: { id: number; kind: string; input: Parameters<typeof runJob>[1] }[] = [];
+  return {
+    port: {
+      post: (message) => void sent.push(structuredClone(message)),
+      onMessage: (handler) => {
+        toHost = handler;
+        handler({ type: "ready" });
+      },
+    },
+    answer: () => {
+      for (const job of sent.splice(0)) toHost?.({ type: "done", id: job.id, output: runJob(job.kind, job.input), ms: 1 });
+    },
+  };
+}
+
+describe("saving a city with a background job in flight (M5-11)", () => {
+  it("waits for the job worker, then stores the job's output, and the city loaded from it lands the job on its tick", async () => {
+    const store = await openStore();
+    const worker = heldJobWorker();
+    const wall = { now: 1_000 };
+    const first = await hostCity(store, wall, new HostJobs(worker.port, () => wall.now));
+    first.command(1, "RunTestJob", { elements: 500 });
+    first.run(200);
+    const job = first.city.state.jobs.flight[0];
+    expect(job).toBeDefined();
+    expect(first.host.jobsRunning).toBe(true);
+    let saved = false;
+    const saving = first.saver.save("manual").then(() => (saved = true));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Still waiting for the worker: nothing is written.
+    expect(saved).toBe(false);
+    worker.answer();
+    await saving;
+    const last = first.statuses.at(-1)?.lastSave;
+    // Timed by the host's clock, which this test does not move.
+    expect(last?.jobWaitMs).toBe(0);
+    expect(last?.tick).toBe(first.host.tick);
+
+    const second = await hostCity(store);
+    const loaded = second.city.state;
+    expect(loaded.jobs.flight[0]?.output).toEqual({ sum: Uint32Array.of((499 * 500) / 2) });
+    // The worker the second host has never ran the job: the stored output lands it.
+    second.run(100 * 40);
+    expect(loaded.jobs.sumLanded).toBe(job?.land);
+    expect(loaded.jobs.sumResult).toBe((499 * 500) / 2);
+  });
+});
+
+describe("switching city with a background job in flight (M5-11)", () => {
+  it("writes the running city's save before the switch, though the save waits for the job worker", async () => {
+    const store = await openStore();
+    const worker = heldJobWorker();
+    const first = await hostCity(store, { now: 1_000 }, new HostJobs(worker.port, () => 0));
+    first.command(1, "RunTestJob", { elements: 500 });
+    first.run(200);
+    expect(first.host.jobsRunning).toBe(true);
+    const order: string[] = [];
+    first.saves.page.onMessage((m) => {
+      if (m.type === "status" && m.status.lastSave?.reason === "switching city") order.push("saved");
+      if (m.type === "switched") order.push("switched");
+    });
+    const switching = first.saver.newCity("Next", 77, 9);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(order).toEqual([]);
+    worker.answer();
+    await switching;
+    expect(order[0]).toBe("saved");
+    expect(order).toContain("switched");
+  });
+});
+
 describe("saving and loading a hosted city", () => {
   it("resumes at the saved tick with the activity log intact", async () => {
     const store = await openStore();
@@ -317,7 +393,7 @@ describe("saving and loading a hosted city", () => {
     const savedLog = structuredClone(first.host.fullLog);
     expect(savedTick).toBe(29);
     expect(savedLog.map((e) => e.type)).toEqual(["NoOp", "SetSpeed"]);
-    expect(first.statuses.at(-1)?.lastSave).toEqual({ tick: savedTick, savedAt: 1_000, reason: "manual" });
+    expect(first.statuses.at(-1)?.lastSave).toEqual({ tick: savedTick, savedAt: 1_000, reason: "manual", jobWaitMs: 0 });
 
     const second = await hostCity(store);
     expect(second.city.from).toBe("latest save");

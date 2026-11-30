@@ -57,6 +57,8 @@ import {
   type Occupancy,
   type SimState,
   type SystemTiming,
+  type JobReport,
+  type JobWorkerStatus,
   checkBudget,
   checkMilestones,
   checkPlans,
@@ -101,6 +103,10 @@ export type ReadonlyDeep<T> = T extends (infer E)[]
 export interface HostStats {
   /** Per-system time of the host's most recent step. */
   timings: readonly SystemTiming[];
+  /** The background jobs in flight and the last few to land, as the host saw them (M5-11). */
+  jobs: readonly JobReport[];
+  /** Whether the host's job worker runs, is starting, or could not start; null before the host said. */
+  jobWorker: JobWorkerStatus | null;
 }
 
 /**
@@ -180,7 +186,7 @@ export class SimMirror {
   /** Seqs of commands the host has queued and not yet applied or dropped. */
   private readonly queued = new Set<number>();
   private readonly listeners = new Set<Listener>();
-  private hostStats: HostStats = { timings: [] };
+  private hostStats: HostStats = { timings: [], jobs: [], jobWorker: null };
   private awaitingSnapshot = false;
   private roomTally: number | null = null;
   /** Every building's people and jobs filled, counted from the last snapshot's pops and moved by each delta. */
@@ -826,6 +832,7 @@ export class SimMirror {
     const grew = delta.milestones !== undefined && delta.milestones.length !== state.milestones.length;
     if (delta.milestones) state.milestones = delta.milestones.slice();
     if (delta.plans) state.plans = delta.plans;
+    if (delta.jobs) state.jobs = structuredClone(delta.jobs);
     if (undo) state.undo = undo;
     state.rng.set(delta.rng);
     state.centre = { ...delta.centre };
@@ -839,7 +846,7 @@ export class SimMirror {
       state.logSpent.splice(0, LOG_PAGE_SIZE);
       state.logOffset += LOG_PAGE_SIZE;
     }
-    this.hostStats = { timings: delta.timings };
+    this.hostStats = { timings: delta.timings, jobs: delta.jobReports ?? this.hostStats.jobs, jobWorker: delta.jobWorker ?? this.hostStats.jobWorker };
     // The copy now holds what these commands did, so their senders can look.
     delta.log.forEach((entry, i) => {
       if (entry.playerId === this.playerId) this.settle(entry.seq, { ok: true, spent: delta.logSpent[i] ?? 0 });

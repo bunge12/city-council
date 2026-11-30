@@ -10,6 +10,7 @@ import {
   type RoadPreview,
 } from "./buildings/bulldoze";
 import { moveMoney } from "./economy/budget";
+import { JOBS_BALANCE } from "./jobs/balance";
 import { chargePayload, setDevelopmentCharge } from "./economy/charges";
 import { setTaxRate, taxRatePayload } from "./economy/tax-rates";
 import { checkRepayLoan, checkTakeLoan, repayLoan, takeLoan, takeLoanPayload } from "./economy/loans";
@@ -93,6 +94,26 @@ const SetSpeed: CommandDef = {
   apply: (state, command) => {
     const speed = speedOf(command.payload);
     if (speed !== null) state.speed = speed;
+  },
+};
+
+/**
+ * Asks the test background job (jobs/sum.ts, M5-11) to sum
+ * `payload.elements` elements, a whole number from 1 to `maxElements` in
+ * jobs.json. The next tick that advances starts it, and it lands
+ * `landAfterTicks` later. One at a time: refused while one is asked for or
+ * in flight. For the debug panel and the tests of the job plumbing.
+ */
+const RunTestJob: CommandDef = {
+  validate: (state, command) => {
+    const elements = (command.payload as { elements?: unknown } | null)?.elements;
+    const max = JOBS_BALANCE.sum.maxElements;
+    if (!Number.isSafeInteger(elements) || (elements as number) < 1 || (elements as number) > max) return `RunTestJob payload.elements must be a whole number from 1 to ${max}`;
+    if (state.jobs.sumAsked > 0 || state.jobs.flight.some((job) => job.kind === "sum")) return "A test job is already running";
+    return null;
+  },
+  apply: (state, command) => {
+    state.jobs = { ...state.jobs, sumAsked: (command.payload as { elements: number }).elements };
   },
 };
 
@@ -437,6 +458,7 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   DeletePlan,
   AddPlanItems,
   RemovePlanItems,
+  RunTestJob,
 });
 
 /** Checks a command against the current state without changing anything. */
