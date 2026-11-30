@@ -267,6 +267,7 @@ export {
   ITEM_NEEDS_RAMP,
   ITEM_ROAD_GONE,
   previewBuildRoadGrid,
+  buildingsMatter,
   previewPlan,
   pricePlan,
   rehearsePlan,

@@ -26,7 +26,9 @@ import {
   planItems,
   previewBuildRoad,
   previewBulldozeRoad,
+  buildingsMatter,
   previewPlan,
+  rehearsePlan,
   previewUpgradeRoad,
   roadTypeIndex,
   roadUpkeepPerYear,
@@ -403,10 +405,54 @@ describe("previewPlan", () => {
     expect(p.construction.total).toBe(p.items[1]?.cost);
   });
 
+  it("does not flag a grid street for the buildings a road of the same plan takes where the street crosses it", () => {
+    const { state, s } = fresh();
+    const road = across(s, 6.5);
+    // Square to that road and clear of the lots, 75 m off the town's street, crossing the road on open ground.
+    const off = 75;
+    const at = (place: number) => ({ x: s.x + s.dx * CELL * place - s.dz * off, z: s.z + s.dz * CELL * place + s.dx * off });
+    const id = plan(state, [
+      { kind: "road", ...road, type: "street" },
+      { kind: "road", from: at(2), to: at(11), type: "street", grid: true },
+    ]);
+    const p = preview(state, id);
+    expect(p.items[0]?.buildings.length).toBeGreaterThan(0);
+    expect(p.items.map((i) => i.reason)).toEqual([null, null]);
+  });
+
+  it("leaves a running city exactly as it would be without any rehearsal", () => {
+    const { state: a, s } = fresh();
+    const id = plan(a, [{ kind: "road", ...across(s, 6.5), type: "avenue" }, upgradeOf(a, s.seg, "avenue", [0.5, 0.75])]);
+    a.speed = 1;
+    const b = cloneState(a);
+    for (let i = 0; i < 3 * DAY; i++) {
+      if (i % 7 === 0) expect(rehearsePlan(a, id).ok).toBe(true);
+      step(a);
+      step(b);
+    }
+    expect(hashState(a)).toBe(hashState(b));
+  });
+
+  it("says which buildings that came or went could change a rehearsal", () => {
+    const { state, s } = fresh();
+    const id = plan(state, [{ kind: "road", ...across(s, 6.5), type: "street" }]);
+    const r = rehearsePlan(state, id);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.boxes).toHaveLength(4);
+    expect(buildingsMatter(state, r, [])).toBe(false);
+    expect(buildingsMatter(state, r, [r.buildings[0] ?? -1])).toBe(true);
+    // A house at the far end of the street, 200 m along it, is out of reach.
+    let far = -1;
+    const lot = (b: number) => state.buildings.firstPlace[b] ?? 0;
+    for (let b = 0; b < state.buildings.flags.length; b++) if (isBuilding(state.buildings, b) && state.buildings.firstSeg[b] === s.seg && lot(b) > 25) far = b;
+    expect(far).toBeGreaterThanOrEqual(0);
+    expect(buildingsMatter(state, r, [far])).toBe(false);
+  });
+
   it("is empty for a plan with no items", () => {
     const state = paused();
     const p = preview(state, plan(state, []));
-    expect(p).toMatchObject({ items: [], construction: { lines: [], total: 0 }, netCost: 0, upkeepChange: 0, covered: true, chunks: [] });
+    expect(p).toMatchObject({ items: [], construction: { lines: [], total: 0 }, netCost: 0, upkeepChange: 0, covered: true, chunks: [], boxes: [] });
   });
 });
 

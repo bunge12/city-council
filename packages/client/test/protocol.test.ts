@@ -28,6 +28,7 @@ import {
   createDemand,
   sampleCount,
   deserialize,
+  serialize,
   hashMirrored,
   hashState,
   nextFloat,
@@ -461,7 +462,8 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
       if (!p?.preview.ok) throw new Error(p ? p.preview.ok ? "" : p.preview.reason : "no answer yet");
       return { ...p, preview: p.preview };
     };
-    const sim = (plan = 0) => previewPlan(state, plan, undefined, (id) => mirror.buildingPeople(id), (id) => mirror.jobsFilled(id));
+    // On a copy: a rehearsal on the host's own roads, outside the host, would be heard by its road recorder.
+    const sim = (plan = 0) => previewPlan(deserialize(serialize(state)).state, plan, undefined, (id) => mirror.buildingPeople(id), (id) => mirror.jobsFilled(id));
     // Asked, and no answer until the sim gives one.
     expect(mirror.planPreview(0)).toBeNull();
     answer();
@@ -509,6 +511,8 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     // A street across the plan's first avenue: not current, asked again, and the avenue now crosses it.
     expect(await mirror.sendCommand("BuildRoad", { from: { x: 4300, z: 4200 }, to: { x: 4300, z: 4400 }, type: "street" })).toEqual({ ok: true });
     for (let i = 0; i < 20 && (mirror.state?.roads.segFlags.length ?? 0) < 3; i++) pump();
+    // And its cells and frontage settle over the next ticks.
+    pump(20);
     expect(mirror.planPreview(0)?.current).toBe(false);
     expect(asked()).toBe(before + 2);
     answer();
@@ -516,6 +520,15 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(again.current).toBe(true);
     expect(again.preview.items).not.toBe(first.preview.items);
     expect(again.preview).toEqual(sim());
+    // Now joined to the roads, its rehearsal on the sim's roads sends no rows of its own in the deltas after it,
+    // so the answer stays current and nothing is asked again.
+    let roadDeltas = 0;
+    const stop = mirror.subscribe((u) => void (u.kind === "delta" && u.roadSegs.length > 0 && roadDeltas++));
+    pump(20);
+    stop();
+    expect(roadDeltas).toBe(0);
+    expect(shown().current).toBe(true);
+    expect(asked()).toBe(before + 2);
   });
 
   it("keeps the host's full log after live state pages entries out", () => {

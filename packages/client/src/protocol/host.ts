@@ -407,10 +407,17 @@ export class SimHost {
       case "requestSnapshot":
         this.sendSnapshot();
         return;
-      case "rehearsePlan":
+      case "rehearsePlan": {
         // Between two pumps, on the sim's own state, so the answer is as of a tick the client has or will have.
-        this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result: rehearsePlan(this.state, message.plan, message.items) });
+        // The rehearsal builds on the roads and takes everything back, leaving them byte for byte as they were,
+        // but the road recorder hears each change: what it heard before is kept for the next delta, and what
+        // the rehearsal made it hear is dropped, so no delta carries rows that did not change.
+        this.unsentRoads = mergeRoadChanges(this.unsentRoads, drainRoadChanges(this.state.roads));
+        const result = rehearsePlan(this.state, message.plan, message.items);
+        drainRoadChanges(this.state.roads);
+        this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result });
         return;
+      }
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,
         // changes nothing. Taking one takes those before it, so a delta that

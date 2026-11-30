@@ -44,7 +44,7 @@ import {
   type RoadPreview,
 } from "../buildings/bulldoze";
 import { isBuilding } from "../buildings/buildings";
-import { buildingChunk, buildingsOnCellsBefore } from "../buildings/where";
+import { buildingChunk, buildingsOnCellsBefore, lotCentres } from "../buildings/where";
 import { compensationFor, type Compensation } from "../economy/compensation";
 import { creditLeft } from "../economy/loans";
 import { available, spendingRefusal } from "../economy/spend";
@@ -166,6 +166,13 @@ export interface PlanRehearsal {
    * touches none of them.
    */
   chunks: number[];
+  /**
+   * Each item's own ground, four numbers an item, `[minX, minZ, maxX, maxZ]`
+   * metres, its geometry widened by how far the rehearsal reads around it.
+   * A building that grows or goes outside all of them cannot change the
+   * rehearsal (`buildingsMatter`).
+   */
+  boxes: number[];
 }
 
 /** A building a plan takes, and what clearing it costs on its own. */
@@ -319,6 +326,7 @@ interface Entry {
 
 /** What one rehearsal of entries found. `stopped` is the place in `entries` of the first flagged item when `whole`, or -1. */
 interface Rehearsed {
+  boxes: number[];
   checks: Map<number, PlanItemCheck>;
   stopped: number;
   construction: ConstructionLine[];
@@ -360,10 +368,14 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
     } else lines.set(key, { kind, type, level, length, cost });
   };
 
+  const boxes: number[] = [];
   for (const e of entries) {
     const row = e.row;
-    if (at(row, 1) === ITEM_ROAD) addBox(chunks, [at(row, GEOM), at(row, GEOM + 2), at(row, GEOM + 4)], [at(row, GEOM + 1), at(row, GEOM + 3), at(row, GEOM + 5)], READ_MARGIN);
-    else addBox(chunks, [at(row, GEOM), at(row, GEOM + 2)], [at(row, GEOM + 1), at(row, GEOM + 3)], READ_MARGIN);
+    const road = at(row, 1) === ITEM_ROAD;
+    const xs = road ? [at(row, GEOM), at(row, GEOM + 2), at(row, GEOM + 4)] : [at(row, GEOM), at(row, GEOM + 2)];
+    const zs = road ? [at(row, GEOM + 1), at(row, GEOM + 3), at(row, GEOM + 5)] : [at(row, GEOM + 1), at(row, GEOM + 3)];
+    addBox(chunks, xs, zs, READ_MARGIN);
+    boxes.push(Math.min(...xs) - READ_MARGIN, Math.min(...zs) - READ_MARGIN, Math.max(...xs) + READ_MARGIN, Math.max(...zs) + READ_MARGIN);
     if (STRETCH(row)) addSegment(chunks, net, at(row, REF));
   }
 
@@ -387,7 +399,8 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
     if (planned.ok) removalClears.set(e.id, bulldozeClearIds(state, planned.plan));
   }
   const buildingsOn = buildingsOnCellsBefore(state);
-  const upkeepBefore = roadUpkeepPerYear(net);
+  // The grid tool asks on every move and needs neither the upkeep nor the chunks.
+  const upkeepBefore = whole ? 0 : roadUpkeepPerYear(net);
 
   // Stretches first, then roads, each kind in the order given.
   const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
@@ -456,7 +469,9 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
             if (!grid) for (let o = firstOrder; o < net.segOrderNext; o++) owner.set(o, e.id);
             else if (!whole) {
               // Looked under now, while its own segments are whole: a grid street that would take a building is left out.
-              mine = buildingsOn(openCellsUnder(index, net, segmentsAdded(journalSince(net, mark))), CELL_KEY_STRIDE);
+              // Only its own: the pieces of a road it splits, which this plan may have drawn or widened over a building, are not its doing.
+              const own = segmentsAdded(journalSince(net, mark)).filter((seg) => net.segOrder[seg] === gridAge.order);
+              mine = buildingsOn(openCellsUnder(index, net, own), CELL_KEY_STRIDE);
               const blocking = mine.filter((id) => !taken.has(id));
               if (blocking.length > 0) {
                 rewindJournal(net, mark);
@@ -512,26 +527,53 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
         }
         covered = [...all];
       }
-      for (const seg of added) addSegment(chunks, net, seg);
-      addRemoved(chunks, all);
-      upkeepAfter = roadUpkeepPerYear(net);
+      if (!whole) {
+        for (const seg of added) addSegment(chunks, net, seg);
+        addRemoved(chunks, all);
+        upkeepAfter = roadUpkeepPerYear(net);
+      }
     }
   } finally {
     reverseOps(net, endJournal(net));
   }
 
   const buildings = stopped >= 0 ? [] : [...new Set([...covered, ...taken])].sort((p, q) => p - q);
-  for (const id of buildings) {
+  for (const id of whole ? [] : buildings) {
     const chunk = buildingChunk(state, id);
     if (chunk >= 0) chunks.add(chunk);
   }
   const construction = [...lines.values()].sort((p, q) => kindOrder(p.kind) - kindOrder(q.kind) || p.type - q.type || p.level - q.level);
-  return { checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
+  return { boxes, checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
 }
 
 const kindOrder = (kind: ConstructionLine["kind"]) => (kind === "road" ? 0 : kind === "upgrade" ? 1 : 2);
 
 // ---- The public functions ----
+
+/**
+ * Whether a building in `ids`, which came or went since `rehearsal` was
+ * made, could change it: one the rehearsal found in the way, or one whose
+ * lot's centre is within an item's box. A client asks the
+ * sim again only then, so growth elsewhere in a chunk the plan reads does
+ * not. A building no longer standing counts only if it was in the way.
+ */
+export function buildingsMatter(state: SimState, rehearsal: PlanRehearsal, ids: readonly number[]): boolean {
+  if (ids.length === 0) return false;
+  const inWay = new Set(rehearsal.buildings);
+  const centres = lotCentres(state);
+  const boxes = rehearsal.boxes;
+  for (const id of ids) {
+    if (inWay.has(id)) return true;
+    if (!isBuilding(state.buildings, id)) continue;
+    const x = centres.x[id] ?? NaN;
+    const z = centres.z[id] ?? NaN;
+    // The boxes are widened by a lot's depth and more already (READ_MARGIN), so a lot that reaches a covered cell has its centre inside one.
+    for (let k = 0; k < boxes.length; k += 4) {
+      if (x >= (boxes[k] ?? 0) && z >= (boxes[k + 1] ?? 0) && x <= (boxes[k + 2] ?? 0) && z <= (boxes[k + 3] ?? 0)) return true;
+    }
+  }
+  return false;
+}
 
 /** The items of plan `plan` a preview asks about: `items` when given, checked, or every item. */
 function entriesOf(state: SimState, plan: number, items?: readonly number[]): Entry[] | string {
@@ -568,6 +610,7 @@ export function rehearsePlan(state: SimState, plan: number, items?: readonly num
     buildings: found.buildings,
     upkeepChange: found.upkeepChange,
     chunks: found.chunks,
+    boxes: found.boxes,
   };
 }
 
