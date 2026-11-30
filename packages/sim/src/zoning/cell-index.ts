@@ -1857,6 +1857,27 @@ export function cellsInBox(state: SimState, minX: number, minZ: number, maxX: nu
   return keys.map((key) => infoOf(index, state.cells, key));
 }
 
+/**
+ * How far past a bucket's own ground `WholeBuckets.covers` is asked about,
+ * metres. A centre in the bucket is then at least this far inside whatever
+ * the grown ground is inside, so a test that passes on the grown corners
+ * passes on the centre too, with room to spare for rounding.
+ */
+export const WHOLE_MARGIN = 1;
+
+/** A bucket the caller can answer for whole: see `forOpenCellsInBoxes`. */
+export interface WholeBuckets {
+  /**
+   * True if every point of the box from (minX, minZ) to (maxX, maxZ) is one
+   * `visit` would take, given the first `n` of `boxes`, the boxes that
+   * touch the bucket. False whenever unsure: the cells are then visited one
+   * by one.
+   */
+  covers(minX: number, minZ: number, maxX: number, maxZ: number, boxes: Int32Array, n: number): boolean;
+  /** Takes the open cell at `slot`, as `visit` would have. */
+  take(slot: number): void;
+}
+
 // Scratch for `forOpenCellsInBoxes`, kept between calls. Not state.
 let boxRanges = new Int32Array(64);
 let boxHits = new Int32Array(16);
@@ -1875,6 +1896,14 @@ let bucketCall = 0;
  * its own rectangles cover. A cell `skip` picks costs no geometry. Does not
  * bring the index up to date: the caller has called `syncCells`. For a
  * ZoneCells stroke of many rectangles (zone.ts).
+ *
+ * `whole`, when given, is asked about each bucket away from the map's edge
+ * that holds open cells, with the bucket's ground grown by `WHOLE_MARGIN`
+ * metres each way and the boxes that touch it. When it answers true, every
+ * centre in the bucket is one `visit` would take, so each open cell filed
+ * there as its home, and not picked by `skip`, goes to `whole.take` without
+ * its corners being worked out (issue #496). A stroke at the cap covers
+ * thousands of buckets, nearly all of them whole.
  */
 export function forOpenCellsInBoxes(
   index: CellIndex,
@@ -1883,8 +1912,10 @@ export function forOpenCellsInBoxes(
   count: number,
   skip: (slot: number) => boolean,
   visit: (slot: number, x: number, z: number, hits: Int32Array, hitCount: number) => void,
+  whole?: WholeBuckets,
 ): void {
   if (count === 0) return;
+  const edge = index.perSide - 1;
   if (boxRanges.length < count * 4) boxRanges = new Int32Array(count * 4);
   if (boxHits.length < count) boxHits = new Int32Array(count);
   if (bucketBoxes.length < count) bucketBoxes = new Int32Array(count);
@@ -1926,6 +1957,18 @@ export function forOpenCellsInBoxes(
           if (i >= (ranges[4 * b] ?? 0) && j >= (ranges[4 * b + 1] ?? 0) && i <= (ranges[4 * b + 2] ?? 0) && j <= (ranges[4 * b + 3] ?? 0)) here[n++] = b;
         }
         if (n === 0) continue;
+        // A bucket on the map's edge also homes centres past it (`bucketOf` clamps), so it is never whole.
+        if (whole && i > 0 && j > 0 && i < edge && j < edge && whole.covers(i * BUCKET - WHOLE_MARGIN, j * BUCKET - WHOLE_MARGIN, (i + 1) * BUCKET + WHOLE_MARGIN, (j + 1) * BUCKET + WHOLE_MARGIN, here, n)) {
+          for (let e = head; e >= 0; e = list.next[e] ?? -1) {
+            if (list.home[e] !== 1) continue;
+            const key = list.keys[e] ?? 0;
+            const seg = segOfKey(key);
+            if (!index.segs[seg]) continue;
+            const slot = (cells.offset[seg] ?? 0) + key - seg * KEY_STRIDE;
+            if (!skip(slot)) whole.take(slot);
+          }
+          continue;
+        }
         for (let e = head; e >= 0; e = list.next[e] ?? -1) {
           // A cell is filed in every bucket it touches: it is taken in the one its centre is in.
           if (list.home[e] !== 1) continue;
@@ -2616,3 +2659,4 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
   }
   return Float64Array.from(opened.quads);
 }
+

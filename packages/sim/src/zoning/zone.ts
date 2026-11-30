@@ -177,6 +177,14 @@ function gather(state: SimState, parsed: Parsed): number {
     boxes[4 * r + 3] = (dz < 0 ? fz : fz + dz) + padZ;
   }
   let n = 0;
+  const take = (slot: number): void => {
+    if (n === found.length) {
+      const grown = new Int32Array(found.length * 2);
+      grown.set(found);
+      found = grown;
+    }
+    found[n++] = slot;
+  };
   // A landmark's cells are out of the zoning while it stands (M4-13).
   const landmark = landmarkSlots(state);
   forOpenCellsInBoxes(
@@ -189,28 +197,42 @@ function gather(state: SimState, parsed: Parsed): number {
       : (slot) => (cells.zone[slot] === zone && cells.density[slot] === density) || landmark.has(slot),
     (slot, x, z, hits, hitCount) => {
       for (let k = 0; k < hitCount; k++) {
-        const at = (hits[k] ?? 0) * RECT_FLOATS;
-        const px = x - (rects[at] ?? 0);
-        const pz = z - (rects[at + 1] ?? 0);
-        const dx = rects[at + 2] ?? 0;
-        const dz = rects[at + 3] ?? 0;
-        const half = rects[at + 4] ?? 0;
-        const length2 = dx * dx + dz * dz;
-        const along = px * dx + pz * dz;
-        if (along < 0 || along > length2) continue;
-        const across = px * dz - pz * dx;
-        if (across * across > half * half * length2) continue;
-        if (n === found.length) {
-          const grown = new Int32Array(found.length * 2);
-          grown.set(found);
-          found = grown;
-        }
-        found[n++] = slot;
+        if (!inRect(rects, (hits[k] ?? 0) * RECT_FLOATS, x, z)) continue;
+        take(slot);
         return;
       }
     },
+    {
+      // A bucket wholly inside one rectangle: every centre in it is, so none needs its corners (issue #496).
+      covers: (minX, minZ, maxX, maxZ, hits, hitCount) => {
+        for (let k = 0; k < hitCount; k++) {
+          const at = (hits[k] ?? 0) * RECT_FLOATS;
+          if (inRect(rects, at, minX, minZ) && inRect(rects, at, maxX, minZ) && inRect(rects, at, minX, maxZ) && inRect(rects, at, maxX, maxZ)) return true;
+        }
+        return false;
+      },
+      take,
+    },
   );
   return n;
+}
+
+/**
+ * Whether point (x, z) is inside the rectangle at `at` in `rects`, by the
+ * test `gather` puts each cell's centre to. The rectangle is convex, so a
+ * box whose four corners pass holds only points that pass.
+ */
+function inRect(rects: Float64Array, at: number, x: number, z: number): boolean {
+  const px = x - (rects[at] ?? 0);
+  const pz = z - (rects[at + 1] ?? 0);
+  const dx = rects[at + 2] ?? 0;
+  const dz = rects[at + 3] ?? 0;
+  const half = rects[at + 4] ?? 0;
+  const length2 = dx * dx + dz * dz;
+  const along = px * dx + pz * dz;
+  if (along < 0 || along > length2) return false;
+  const across = px * dz - pz * dx;
+  return across * across <= half * half * length2;
 }
 
 /** The cells `gather` found, ascending, as a view on its scratch: read it before the next `gather`. */

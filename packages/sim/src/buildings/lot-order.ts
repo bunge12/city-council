@@ -115,6 +115,14 @@ interface SegColumns {
   s: Int16Array;
   x: Float64Array;
   z: Float64Array;
+  /**
+   * 1 once `s`, `x` and `z` have been worked out. They follow from the
+   * segment's cells and the terrain alone, which hold until the segment is
+   * laid out again and `resetSegment` starts it afresh, so a column rezoned
+   * from one zone to another is filed again without working them out again
+   * (issue #496).
+   */
+  placed: Uint8Array;
 }
 
 /** A set-aside cell whose try looked across the block: the box round what it read there (lots.ts, `LotReads`), which a change inside brings it back for. */
@@ -191,6 +199,7 @@ export function resetSegment(order: LotOrder, seg: number, columns: number): voi
     s: new Int16Array(columns),
     x: new Float64Array(columns),
     z: new Float64Array(columns),
+    placed: new Uint8Array(columns),
   };
 }
 
@@ -235,7 +244,8 @@ export function fileWaiting(order: LotOrder, state: SimState, index: CellIndex):
     const col = key - seg * CELL_KEY_STRIDE;
     const cols = order.segs[seg];
     if (!cols || (cols.zone[col] ?? 0) === 0 || cols.tile[col] !== NO_TILE || cols.aside[col] === 1) continue;
-    place(order, state, index, seg, col);
+    if (cols.placed[col] === 1) file(order, seg, col);
+    else place(order, state, index, seg, col);
   }
 }
 
@@ -250,6 +260,7 @@ function place(order: LotOrder, state: SimState, index: CellIndex, seg: number, 
   cols.s[col] = staticPoints(state, x, z, state.roads.segType[seg] ?? 0);
   cols.x[col] = x;
   cols.z[col] = z;
+  cols.placed[col] = 1;
   file(order, seg, col);
 }
 
@@ -379,6 +390,38 @@ function bringBack(order: LotOrder, seg: number, col: number): void {
 /** Scratch for `bringBackNear`'s walks. */
 const walkCol: Column = { seg: 0, side: 0, place: 0, dir: 0 };
 
+/**
+ * Scratch for `sortedBatch`. Not state. A stroke at the cap notes tens of
+ * thousands of columns, and their keys are past 2^31: a set of them boxed
+ * every key, megabytes of garbage a stroke on the scale city (issue #496).
+ */
+let batchScratch = new Float64Array(1024);
+
+/** `keys` sorted, each once, as a view on scratch that the next call writes over. */
+function sortedBatch(keys: readonly number[]): Float64Array {
+  if (batchScratch.length < keys.length) batchScratch = new Float64Array(Math.max(keys.length, 2 * batchScratch.length));
+  const sorted = batchScratch.subarray(0, keys.length);
+  for (let i = 0; i < keys.length; i++) sorted[i] = keys[i] as number;
+  sorted.sort();
+  let n = 0;
+  for (let i = 0; i < sorted.length; i++) if (n === 0 || sorted[i] !== sorted[n - 1]) sorted[n++] = sorted[i] as number;
+  return sorted.subarray(0, n);
+}
+
+/** Whether sorted `batch` holds `key`. */
+function inBatch(batch: Float64Array, key: number): boolean {
+  let lo = 0;
+  let hi = batch.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const at = batch[mid] as number;
+    if (at === key) return true;
+    if (at < key) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return false;
+}
+
 /** How far a walk reaches from a change: a try reads one column past its own walk to tell an open run from an end. */
 const WALK_REACH = FRONTAGE_REACH + 2;
 
@@ -396,9 +439,10 @@ const WALK_REACH = FRONTAGE_REACH + 2;
  */
 export function bringBackNear(order: LotOrder, index: CellIndex, net: RoadNetwork, keys: readonly number[], added: boolean): void {
   if (order.asideCount === 0 || keys.length === 0) return;
-  const batch = new Set(keys);
+  const batch = sortedBatch(keys);
   if (!added && order.asideThrough.length > 0) bringBackThroughNear(order, net, batch);
-  for (const key of batch) {
+  for (let i = 0; i < batch.length; i++) {
+    const key = batch[i] as number;
     const seg = Math.floor(key / CELL_KEY_STRIDE);
     const col = key - seg * CELL_KEY_STRIDE;
     bringBack(order, seg, col);
@@ -410,7 +454,7 @@ export function bringBackNear(order: LotOrder, index: CellIndex, net: RoadNetwor
       for (let left = WALK_REACH; left > 0 && nextColumnInto(index, walkCol, walkCol); left--) {
         const at = walkCol.place * 2 + walkCol.side;
         const cols = order.segs[walkCol.seg];
-        if (!cols || (cols.zone[at] ?? 0) === 0 || batch.has(walkCol.seg * CELL_KEY_STRIDE + at)) break;
+        if (!cols || (cols.zone[at] ?? 0) === 0 || inBatch(batch, walkCol.seg * CELL_KEY_STRIDE + at)) break;
         bringBack(order, walkCol.seg, at);
       }
     }
@@ -436,7 +480,7 @@ const changeTile = (v: number): number => Math.min(CHANGE_SIDE - 1, Math.max(0, 
  * on a grid of squares and each box looks at the squares it covers, so
  * changes far apart cost no more than changes together.
  */
-function bringBackThroughNear(order: LotOrder, net: RoadNetwork, keys: ReadonlySet<number>): void {
+function bringBackThroughNear(order: LotOrder, net: RoadNetwork, keys: Float64Array): void {
   changedMark++;
   if (changedMark === 0x7fffffff) {
     changedTiles.fill(0);
@@ -444,8 +488,8 @@ function bringBackThroughNear(order: LotOrder, net: RoadNetwork, keys: ReadonlyS
   }
   const mark = changedMark;
   let last = -1;
-  for (const key of keys) {
-    const seg = Math.floor(key / CELL_KEY_STRIDE);
+  for (let i = 0; i < keys.length; i++) {
+    const seg = Math.floor((keys[i] as number) / CELL_KEY_STRIDE);
     if (seg === last) continue;
     last = seg;
     const a = net.segA[seg] ?? -1;
