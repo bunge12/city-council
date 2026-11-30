@@ -386,8 +386,14 @@ function heapUsed(): number {
 }
 
 async function soakHour(): Promise<SoakRun> {
-  const page = pageInWorker(await bundleMirrorWorker());
-  const jobThread = startJobThread(await bundleJobThread());
+  // Both bundles before either thread starts: the page sends its hello as
+  // it starts, and the host only listens once it is made below. An await
+  // between the two, such as a bundle's build, drops the hello and the page
+  // never has its snapshot (issue #497).
+  const mirrorFile = await bundleMirrorWorker();
+  const jobFile = await bundleJobThread();
+  const page = pageInWorker(mirrorFile);
+  const jobThread = startJobThread(jobFile);
   const jobs = new HostJobs(jobThread.port, () => performance.now());
   let offset = 0;
   let pumpStart = 0;
@@ -438,7 +444,11 @@ async function soakHour(): Promise<SoakRun> {
   /** Waits until the job worker's output for the step on this land tick is in. */
   const waitForJob = async (): Promise<void> => {
     const t0 = performance.now();
-    while (host.waitingForJob && host.jobsRunning) await new Promise((r) => setImmediate(r));
+    while (host.waitingForJob && host.jobsRunning) {
+      // A failed worker never sends the output it owes: fail the soak, not spin until the job's time limit.
+      if (jobs.failed !== null) throw new Error(`the job worker failed: ${jobs.failed}`);
+      await new Promise((r) => setImmediate(r));
+    }
     const waited = performance.now() - t0;
     jobWaits.push(waited);
     waitedMs += waited;
