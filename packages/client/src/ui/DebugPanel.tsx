@@ -1,10 +1,10 @@
-import { BUILD_LEVELS, simInfo } from "@city-council/sim";
+import { BUILD_LEVELS, simInfo, type JobReport } from "@city-council/sim";
 import { useEffect, useState } from "react";
 import { blocksReadout } from "../tools/block-overlay";
 import { routeReadout } from "../tools/route-tool";
 import { TICK_BUDGET_MS } from "./config";
 import { formatSpeed } from "./format";
-import { useServices, useSim } from "./hooks";
+import { useSaveStatus, useServices, useSim } from "./hooks";
 import { TickRateMeter } from "./rate";
 import { CAMERA_KEYS, SHORTCUTS } from "./shortcuts";
 import { presetLabel } from "../render/presets";
@@ -107,6 +107,61 @@ function TickTimes() {
           </span>
         </>
       )}
+    </div>
+  );
+}
+
+/** Elements the debug panel's test job sums: tens of milliseconds of worker time on a laptop. */
+export const TEST_JOB_ELEMENTS = 20_000_000;
+
+const JOB_WORKER_TEXT = { running: "running", starting: "starting", none: "could not start: jobs run inline", failed: "failed: the city stops on the next land tick" } as const;
+
+/** One background job as the debug panel lists it. */
+export function jobLine(job: JobReport): string {
+  const work = job.workMs === null ? (job.where === "inline" ? "runs inline on its land tick" : "running in the worker") : `${job.where === "inline" ? "inline" : "worker"} ${job.workMs.toFixed(1)} ms`;
+  const wait = job.waiting ? ", the step is waiting for it" : job.waitMs > 0 ? `, the step waited ${job.waitMs.toFixed(1)} ms` : "";
+  return `#${job.id} ${job.kind}: ticks ${job.start} to ${job.land}, ${work}${wait}${job.landed ? ", landed" : ""}`;
+}
+
+/**
+ * The background jobs (M5-11): whether the job worker runs, each job in
+ * flight with its start and land ticks, how long its work took and any
+ * wait on its land tick, the last few to land, and a button that starts the
+ * test job.
+ */
+function BackgroundJobs() {
+  const { mirror, sendCommand } = useServices();
+  // The reports arrive with the deltas.
+  useSim((s) => s?.tick);
+  const test = useSim((s) => (s ? `${s.jobs.sumResult} on tick ${s.jobs.sumLanded}` : null));
+  const asked = useSim((s) => (s ? s.jobs.sumAsked > 0 || s.jobs.flight.some((job) => job.kind === "sum") : false));
+  const saveWait = useSaveStatus()?.lastSave?.jobWaitMs;
+  const { jobs, jobWorker } = mirror.stats;
+  return (
+    <div id="background-jobs" className="timings">
+      <span id="job-worker" data-status={jobWorker ?? ""}>
+        Job worker {jobWorker === null ? "-" : JOB_WORKER_TEXT[jobWorker]}
+      </span>
+      <ul id="job-list">
+        {jobs.map((job) => (
+          <li key={job.id} data-waiting={String(job.waiting)} data-landed={String(job.landed)}>
+            {jobLine(job)}
+          </li>
+        ))}
+      </ul>
+      <div className="route-tool">
+        <button
+          id="test-job"
+          type="button"
+          disabled={asked}
+          title="Starts the test job, a sum over a large array, in the job worker. It lands a set number of ticks later, and the step waits for it if the worker is late."
+          onClick={() => void sendCommand("RunTestJob", { elements: TEST_JOB_ELEMENTS })}
+        >
+          Run test job
+        </button>
+        <span id="test-job-result">{test === null || test.endsWith("tick -1") ? "not run yet" : `sum ${test}`}</span>
+      </div>
+      {saveWait !== undefined && <span id="save-job-wait">Last save waited {saveWait.toFixed(1)} ms for jobs</span>}
     </div>
   );
 }
@@ -218,6 +273,10 @@ export function DebugPanel() {
         <dt>Tick time</dt>
         <dd>
           <TickTimes />
+        </dd>
+        <dt>Background jobs</dt>
+        <dd>
+          <BackgroundJobs />
         </dd>
         <dt>Log entries</dt>
         <dd id="sim-log-length">{logLength}</dd>

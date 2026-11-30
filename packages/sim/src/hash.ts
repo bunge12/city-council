@@ -166,8 +166,22 @@ function feed(h: Fnv64, value: unknown, path: string): void {
  */
 export function hashState(value: unknown): string {
   const h = new Fnv64();
-  feed(h, value, "state");
+  feed(h, withoutJobOutputs(value), "state");
   return h.hex();
+}
+
+/**
+ * `value` with the output of every job in flight left out, when it is a
+ * state (jobs/jobs.ts, M5-11). The output is a pure function of the state on
+ * the job's start tick, and it is in state only where a save or the inline
+ * runner put it: a host whose worker holds it has the same city.
+ */
+function withoutJobOutputs(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || !("jobs" in value)) return value;
+  const jobs = (value as { jobs: unknown }).jobs;
+  if (typeof jobs !== "object" || jobs === null || !Array.isArray((jobs as { flight?: unknown }).flight)) return value;
+  const flight = (jobs as { flight: unknown[] }).flight;
+  return { ...value, jobs: { ...jobs, flight: flight.map((job) => (typeof job === "object" && job !== null ? { ...job, output: null } : job)) } };
 }
 
 /**

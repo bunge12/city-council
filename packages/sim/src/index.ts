@@ -14,7 +14,20 @@ export type { CaptureBuffers } from "./state";
 export type { SimState, Speed } from "./state";
 export { COMMANDS, MAX_PENDING_COMMANDS, submit, validateCommand } from "./commands";
 export type { Command, CommandDef, CommandResult, DroppedCommand } from "./commands";
-export { BUILDINGS_SYSTEM, CELLS_SYSTEM, COMMANDS_SYSTEM, SYSTEMS, TRAVEL_SYSTEM, step } from "./step";
+export { BACKGROUND_SYSTEM, BUILDINGS_SYSTEM, CELLS_SYSTEM, COMMANDS_SYSTEM, SYSTEMS, TRAVEL_SYSTEM, step } from "./step";
+export {
+  BACKGROUND_JOB_KINDS,
+  INLINE_JOBS,
+  createJobs,
+  hashableJobs,
+  isJobData,
+  jobsLandingNext,
+  runJob,
+  withJobOutputs,
+} from "./jobs/jobs";
+export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobRunner, JobsState } from "./jobs/jobs";
+export { JOBS_BALANCE } from "./jobs/balance";
+export type { JobsBalance } from "./jobs/balance";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
@@ -53,6 +66,8 @@ export type {
   CommandResultMessage,
   DeltaMessage,
   FromSimMessage,
+  JobReport,
+  JobWorkerStatus,
   RequestSnapshotMessage,
   SnapshotMessage,
   SystemTiming,

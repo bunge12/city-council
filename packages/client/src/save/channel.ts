@@ -27,8 +27,12 @@ export interface SaveStatus {
   loadedFrom: LoadedFrom;
   /** Tick the city resumed at. */
   loadedTick: number;
-  /** The most recent save that was written, if any. */
-  lastSave: { tick: number; savedAt: number; reason: SaveReason } | null;
+  /**
+   * The most recent save that was written, if any, with how many
+   * milliseconds it waited for the background jobs in flight to finish
+   * first, so it could store their outputs (M5-11).
+   */
+  lastSave: { tick: number; savedAt: number; reason: SaveReason; jobWaitMs: number } | null;
   /**
    * Something the player should know about loading, such as a damaged or
    * too-new save that was left alone. Null when all went well.

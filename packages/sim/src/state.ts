@@ -8,6 +8,7 @@ import { createBudget, type BudgetState } from "./economy/budget";
 import type { LogEntry } from "./log";
 import { createPlans, type PlanState } from "./plans/plans";
 import { createPops, type PopState } from "./pops/pops";
+import { createJobs, type JobsState } from "./jobs/jobs";
 import { createMilestones } from "./progression/milestones";
 import { createStats, type StatsState } from "./stats/stats";
 import { seedRng } from "./rng";
@@ -22,7 +23,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 41;
+export const SNAPSHOT_VERSION = 42;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -174,6 +175,12 @@ export interface SimState {
    * replaced, never changed in place.
    */
   plans: PlanState;
+  /**
+   * The background jobs in flight, each with its start and land tick, and
+   * the test job's request and last result (jobs/jobs.ts, M5-11). Replaced,
+   * never changed in place.
+   */
+  jobs: JobsState;
 }
 
 /**
@@ -238,6 +245,8 @@ export function createBareState(seed: number): SimState {
     milestones: createMilestones(),
     // After them, where the version 41 migration puts them.
     plans: createPlans(),
+    // Last, where the version 42 migration puts it.
+    jobs: createJobs(),
   };
 }
 

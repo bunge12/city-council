@@ -1706,6 +1706,10 @@ declare global {
       advance: (steps: number) => Promise<number>;
       /** Hands stepping back to the worker's clock. */
       releaseClock: () => Promise<number>;
+      /** Keeps the job worker's outputs back, as if it were slow, so a step on a land tick waits (M5-11). */
+      holdJobs: () => Promise<number>;
+      /** Hands the job worker's outputs over again. */
+      releaseJobs: () => Promise<number>;
       /** The cues the sound engine was asked to play, oldest first, and what became of each (issue M3-02). */
       sound: {
         cues: () => CueRecord[];
@@ -1735,5 +1739,7 @@ window.cityCouncil = {
   holdClock: () => simClock.hold(),
   advance: (steps) => simClock.advance(steps).then((tick) => untilMirrorAt(tick)),
   releaseClock: () => simClock.release(),
+  holdJobs: () => simClock.holdJobs(),
+  releaseJobs: () => simClock.releaseJobs(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report() },
 };
