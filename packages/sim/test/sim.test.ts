@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKGROUND_SYSTEM,
   CELLS_SYSTEM,
   TRAVEL_SYSTEM,
   BUILDINGS_SYSTEM,
@@ -93,6 +94,8 @@ describe("step", () => {
       `end ${CELLS_SYSTEM}`,
       `start ${TRAVEL_SYSTEM}`,
       `end ${TRAVEL_SYSTEM}`,
+      `start ${BACKGROUND_SYSTEM}`,
+      `end ${BACKGROUND_SYSTEM}`,
       `start ${STATS_SYSTEM}`,
       `end ${STATS_SYSTEM}`,
       `start ${UPKEEP_SYSTEM}`,

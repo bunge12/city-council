@@ -43,6 +43,7 @@
   },
   "seconds": {
     "ambience.spec.ts": 47,
+    "background-jobs.spec.ts": 25,
     "blocks.spec.ts": 23,
     "bridges.spec.ts": 37,
     "budget-overlay.spec.ts": 90,

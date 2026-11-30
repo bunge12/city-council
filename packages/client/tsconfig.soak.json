@@ -7,6 +7,6 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  "include": ["soak", "vitest.soak.config.ts", "test/budget.ts"],
+  "include": ["soak", "vitest.soak.config.ts", "test/budget.ts", "test/job-thread.ts", "test/job-threads.ts"],
   "references": [{ "path": "." }]
 }

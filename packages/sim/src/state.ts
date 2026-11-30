@@ -6,7 +6,9 @@ import { createCentre, type CentreState } from "./landvalue/centre";
 import { createDemand, type DemandState } from "./demand/demand";
 import { createBudget, type BudgetState } from "./economy/budget";
 import type { LogEntry } from "./log";
+import { createPlans, type PlanState } from "./plans/plans";
 import { createPops, type PopState } from "./pops/pops";
+import { createJobs, type JobsState } from "./jobs/jobs";
 import { createMilestones } from "./progression/milestones";
 import { createStats, type StatsState } from "./stats/stats";
 import { seedRng } from "./rng";
@@ -21,7 +23,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 40;
+export const SNAPSHOT_VERSION = 42;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -167,6 +169,18 @@ export interface SimState {
    * derived. Replaced, never changed in place.
    */
   milestones: Int32Array;
+  /**
+   * Every plan of road changes not yet built, and its items, in flat rows
+   * by id (plans/plans.ts, M5-01). Changed only by the plan commands, and
+   * replaced, never changed in place.
+   */
+  plans: PlanState;
+  /**
+   * The background jobs in flight, each with its start and land tick, and
+   * the test job's request and last result (jobs/jobs.ts, M5-11). Replaced,
+   * never changed in place.
+   */
+  jobs: JobsState;
 }
 
 /**
@@ -229,6 +243,10 @@ export function createBareState(seed: number): SimState {
     // After it, where the version 34 migration puts it.
     expropriations: [],
     milestones: createMilestones(),
+    // After them, where the version 41 migration puts them.
+    plans: createPlans(),
+    // Last, where the version 42 migration puts it.
+    jobs: createJobs(),
   };
 }
 
@@ -244,13 +262,14 @@ export function cloneState(state: SimState): SimState {
  * A copy of `state` to write a save from while the sim steps on, for the
  * cost of copying the typed arrays. Log entries, undo records and the
  * expropriation list are shared with `state`, not copied: each is made once
- * and never changed (log.ts, undo.ts, economy/compensation.ts). Everything else is copied as `cloneState` copies it.
+ * and never changed (log.ts, undo.ts, economy/compensation.ts). So are the
+ * plans, which are replaced whenever they change (plans/plans.ts). Everything else is copied as `cloneState` copies it.
  */
 export function captureState(state: SimState, keep?: CaptureBuffers): SimState {
   // The spread keeps the keys in the order `state` has them, which is the
   // order a snapshot writes them in.
-  const rest = cloneValue({ ...state, log: [], undo: [], logSpent: [], expropriations: [] }, "", keep) as SimState;
-  return { ...rest, log: state.log.slice(), undo: state.undo, logSpent: state.logSpent.slice(), expropriations: state.expropriations };
+  const rest = cloneValue({ ...state, log: [], undo: [], logSpent: [], expropriations: [], plans: null }, "", keep) as SimState;
+  return { ...rest, log: state.log.slice(), undo: state.undo, logSpent: state.logSpent.slice(), expropriations: state.expropriations, plans: state.plans };
 }
 
 /**

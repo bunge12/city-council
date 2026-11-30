@@ -9,7 +9,9 @@ import type { CentreState } from "./landvalue/centre";
 import type { DemandState } from "./demand/demand";
 import type { BudgetState } from "./economy/budget";
 import type { ExpropriationDelta } from "./economy/compensation";
+import type { JobsState } from "./jobs/jobs";
 import type { LogEntry } from "./log";
+import type { PlanState } from "./plans/plans";
 import type { PopDelta } from "./pops/delta";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
@@ -18,7 +20,7 @@ import type { UndoDelta } from "./undo";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 34;
 
 // ---- Client to sim ----
 
@@ -75,6 +77,35 @@ export interface SystemTiming {
   system: string;
   ms: number;
 }
+
+/**
+ * What the host knows of a background job, for the debug panel (M5-11).
+ * Host measurement, not game state: the start and land ticks are the
+ * city's, the times are this host's.
+ */
+export interface JobReport {
+  id: number;
+  kind: string;
+  start: number;
+  land: number;
+  /** Where its work ran: in the job worker, or inline in the host's thread because no worker could start. */
+  where: "worker" | "inline";
+  /** Milliseconds of work, as whoever ran it measured them; null while it runs. */
+  workMs: number | null;
+  /** Milliseconds the step on the land tick waited for the output; 0 when it was there in time. */
+  waitMs: number;
+  /** True while the step on its land tick is waiting for it. */
+  waiting: boolean;
+  /** True once its output has landed. */
+  landed: boolean;
+}
+
+/**
+ * Whether a host's job worker is running (M5-11): still starting, running,
+ * none, so jobs run inline, or failed, which stops the city on the next
+ * land tick rather than land a job without its output.
+ */
+export type JobWorkerStatus = "starting" | "running" | "none" | "failed";
 
 /**
  * What changed since the previous delta or snapshot: the tick, the speed,
@@ -191,15 +222,41 @@ export interface DeltaMessage {
    */
   milestones?: Int32Array;
   /**
+   * Every plan and its items, a copy, when a plan command or an undo
+   * changed them since the last delta (M5-01, protocol version 33). Left
+   * out otherwise. The sim replaces its plans on every change, so the host
+   * tells by reference.
+   */
+  plans?: PlanState;
+  /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a
    * stroke can wait through many deltas.
    */
   pending?: Command[];
+  /**
+   * The background jobs in flight and the test job's figures, a copy
+   * without any job's output, which the client never needs (M5-11, protocol
+   * version 34). Sent when they changed since the last delta. Left out
+   * otherwise.
+   */
+  jobs?: JobsState;
   /** Steps the host ran since the previous delta, paused steps included. */
   steps: number;
   /** Per-system time of the most recent step, in `step` order. */
   timings: SystemTiming[];
+  /**
+   * The host's account of the jobs in flight and the last few to land,
+   * oldest first, when it changed since the last delta (M5-11). Left out
+   * otherwise.
+   */
+  jobReports?: JobReport[];
+  /**
+   * Whether the host's job worker is running, still starting, or could not
+   * start, so jobs run inline (M5-11). Sent with the first delta and when it
+   * changes. Left out otherwise.
+   */
+  jobWorker?: JobWorkerStatus;
 }
 
 /**

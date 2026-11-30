@@ -150,9 +150,22 @@ export interface RoadLevelBalance {
   placeholder?: boolean;
 }
 
+/** Plan mode's limits (M5-01). */
+export interface RoadPlanBalance {
+  /** Most items one plan may hold. */
+  maxItems: number;
+  /** Most plans a city may hold. */
+  maxPlans: number;
+  /** Most items all the city's plans may hold between them. */
+  maxCityItems: number;
+  /** Longest name a plan may have, in characters. */
+  maxNameLength: number;
+}
+
 export interface RoadBalance {
   escalation: { toYear: number; annualFactor: number; source: string; sourceUrl?: string; sourceYear: number };
   build: RoadBuildBalance;
+  plans: RoadPlanBalance;
   levels: RoadLevelBalance;
   types: RoadTypeBalance[];
 }
@@ -277,6 +290,18 @@ function checkLevels(levels: unknown, errors: string[]): void {
   if (typeof levels["source"] !== "string" || levels["source"] === "") errors.push("levels.source is missing");
 }
 
+/** Adds every problem with plan mode's limits to `errors`. */
+function checkPlanLimits(plans: unknown, errors: string[]): void {
+  if (!isRecord(plans)) {
+    errors.push("plans is missing");
+    return;
+  }
+  for (const field of ["maxItems", "maxPlans", "maxCityItems", "maxNameLength"] as const) {
+    const value = plans[field];
+    if (!Number.isSafeInteger(value) || (value as number) < 1) errors.push(`plans.${field} must be a whole number of at least 1`);
+  }
+}
+
 /**
  * Every problem with a road balance file, or none. A type missing a field,
  * or a price with no source or source year, is a problem.
@@ -325,6 +350,7 @@ export function checkRoadBalance(data: unknown): string[] {
     if (isPositive(step) && !isPowerOfTwo(1 / step)) errors.push("build.gridStep must be 1 over a power of two");
   }
   checkLevels(data["levels"], errors);
+  checkPlanLimits(data["plans"], errors);
   const types = data["types"];
   if (!Array.isArray(types) || types.length === 0) return [...errors, "types must be a non-empty list"];
   if (types.length > MAX_TYPES) errors.push(`there are more than ${MAX_TYPES} road types`);
@@ -395,6 +421,9 @@ export function roadTypeIndex(id: string): number {
 
 /** How the sim checks a road before it builds one. Checked with the types above. */
 export const ROAD_BUILD: RoadBuildBalance = ROAD_BALANCE.build;
+
+/** Plan mode's limits (M5-01). Checked with the types above. */
+export const ROAD_PLANS: RoadPlanBalance = ROAD_BALANCE.plans;
 
 /** Level heights and the crossing clearance. Checked with the types above. */
 export const ROAD_LEVELS: RoadLevelBalance = ROAD_BALANCE.levels;

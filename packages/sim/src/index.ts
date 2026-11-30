@@ -14,7 +14,20 @@ export type { CaptureBuffers } from "./state";
 export type { SimState, Speed } from "./state";
 export { COMMANDS, MAX_PENDING_COMMANDS, submit, validateCommand } from "./commands";
 export type { Command, CommandDef, CommandResult, DroppedCommand } from "./commands";
-export { BUILDINGS_SYSTEM, CELLS_SYSTEM, COMMANDS_SYSTEM, SYSTEMS, TRAVEL_SYSTEM, step } from "./step";
+export { BACKGROUND_SYSTEM, BUILDINGS_SYSTEM, CELLS_SYSTEM, COMMANDS_SYSTEM, SYSTEMS, TRAVEL_SYSTEM, step } from "./step";
+export {
+  BACKGROUND_JOB_KINDS,
+  INLINE_JOBS,
+  createJobs,
+  hashableJobs,
+  isJobData,
+  jobsLandingNext,
+  runJob,
+  withJobOutputs,
+} from "./jobs/jobs";
+export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobRunner, JobsState } from "./jobs/jobs";
+export { JOBS_BALANCE } from "./jobs/balance";
+export type { JobsBalance } from "./jobs/balance";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
@@ -53,6 +66,8 @@ export type {
   CommandResultMessage,
   DeltaMessage,
   FromSimMessage,
+  JobReport,
+  JobWorkerStatus,
   RequestSnapshotMessage,
   SnapshotMessage,
   SystemTiming,
@@ -206,6 +221,46 @@ export {
   type BudgetState,
   type LedgerLine,
 } from "./economy/budget";
+export {
+  FREE_ITEM,
+  ITEM_CURVED,
+  ITEM_FIELDS,
+  ITEM_GEOM,
+  ITEM_GRID,
+  ITEM_NONE,
+  ITEM_REF,
+  ITEM_REMOVE_BUILDING,
+  ITEM_REMOVE_ROAD,
+  ITEM_ROAD,
+  ITEM_UPGRADE,
+  PLAN_ALIVE,
+  PLAN_RESERVED,
+  checkPlans,
+  createPlans,
+  isItem,
+  isPlan,
+  planIds,
+  planItemCount,
+  planItems,
+  planName,
+  planPlayer,
+  readItem,
+  readPlan,
+  type ItemRow,
+  type PlanRow,
+  type PlanState,
+  type PlanView,
+} from "./plans/plans";
+export {
+  PLAN_COMMAND_TYPES,
+  type PlanItemInput,
+  type PlanRemoveBuildingInput,
+  type PlanRemoveRoadInput,
+  type PlanRoadInput,
+  type PlanUpgradeInput,
+} from "./plans/commands";
+export type { PlanChange, PlanJournal } from "./plans/journal";
+export { ROAD_PLANS, type RoadPlanBalance } from "./roads/balance";
 export { DENSITY_UNLOCKS, MILESTONES, UNLOCKS, checkProgressionBalance, unlockMilestone, type Milestone, type Unlock } from "./progression/balance";
 export {
   CREDITED,
