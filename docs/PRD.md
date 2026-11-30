@@ -1431,7 +1431,8 @@ Plan mode is the first work in M5. It comes before the highway tools so that ram
 How it is built:
 
 - **Plans are sim state.** A plan is a named list of proposed changes, stored in the city and saved with it. Drawing in plan mode sends commands like any other tool.
-- **Plans are shared.** In a shared city every player sees every plan and who drew it. Any editor can add to a plan or build it, and the activity log records both.
+- **Plans are shared.** In a shared city every player sees every plan and who drew it. Any editor can add to a plan or build it, and the activity log records both. Whether a plan is shown is each viewer's own choice and lives in the client, so one player hiding a plan does not hide it for another.
+- **A plan is stored by geometry (M5-01).** Its rows are flat, by id: each plan's name, its player and whether its corridor is reserved, and each item, a road (its ends, control point, type and level at each end), an upgrade or removal of a stretch of road (the segment as the player saw it, its ends and the stretch), or a building's removal (the building and its lot). So an item means the same thing however the city changes under it, and checking it is done against the city as it is. A grid drawn as a plan is its streets, each marked as from a grid, since a grid never demolishes. A planned road's end joins an end of another road in the same plan, or a road node, within the merge distance, as `BuildRoad` joins. Two plans never join each other: they are alternatives. Drawing, renaming, deleting and taking items out are free commands that undo takes back like road commands. The limits, items a plan, plans a city and a name's length, are in `roads.json`.
 - **The grid tool's preview becomes a small plan.** Both use the same checking and costing code.
 
 Rail track joins plan mode in M7, where a subway line can be drawn end to end and priced before a single station is dug. Planned tunnels show in the underground view.

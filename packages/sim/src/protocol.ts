@@ -10,6 +10,7 @@ import type { DemandState } from "./demand/demand";
 import type { BudgetState } from "./economy/budget";
 import type { ExpropriationDelta } from "./economy/compensation";
 import type { LogEntry } from "./log";
+import type { PlanState } from "./plans/plans";
 import type { PopDelta } from "./pops/delta";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
@@ -18,7 +19,7 @@ import type { UndoDelta } from "./undo";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 33;
 
 // ---- Client to sim ----
 
@@ -190,6 +191,13 @@ export interface DeltaMessage {
    * client finds what a new one opens from `MILESTONES`.
    */
   milestones?: Int32Array;
+  /**
+   * Every plan and its items, a copy, when a plan command or an undo
+   * changed them since the last delta (M5-01, protocol version 33). Left
+   * out otherwise. The sim replaces its plans on every change, so the host
+   * tells by reference.
+   */
+  plans?: PlanState;
   /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a

@@ -16,6 +16,7 @@ import { checkRepayLoan, checkTakeLoan, repayLoan, takeLoan, takeLoanPayload } f
 import { keepBuildings } from "./buildings/upkeep";
 import { placeLandmark, planPlaceLandmark } from "./buildings/landmarks";
 import { LOG_PAGE_SIZE, logLength, recordEntry } from "./log";
+import { AddPlanItems, CreatePlan, DeletePlan, RemovePlanItems, RenamePlan } from "./plans/commands";
 import { buildRoad } from "./roads/build";
 import { gridProblemReason, planRoadGrid } from "./roads/grid";
 import { spendingRefusal } from "./economy/spend";
@@ -241,8 +242,8 @@ const BulldozeRoad = roadCommand(previewBulldozeRoad, (state, plan) => bulldozeR
 const UpgradeRoad = roadCommand(previewUpgradeRoad, (state, plan) => upgradeRoad(state.roads, terrainOf(state.seed), plan));
 
 /**
- * Takes back the sender's newest road or zoning command that has not been
- * undone, and the money it moved. It carries no target, so the payload is
+ * Takes back the sender's newest road, zoning or plan command that has not
+ * been undone, and the money it moved. It carries no target, so the payload is
  * ignored. See undo.ts.
  */
 const Undo: CommandDef = {
@@ -431,6 +432,11 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   TakeLoan,
   RepayLoan,
   PlaceLandmark,
+  CreatePlan,
+  RenamePlan,
+  DeletePlan,
+  AddPlanItems,
+  RemovePlanItems,
 });
 
 /** Checks a command against the current state without changing anything. */

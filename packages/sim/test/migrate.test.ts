@@ -6,6 +6,7 @@ import { BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, 
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
+import { createPlans } from "../src/plans/plans";
 import { checkUndoHistory } from "../src/undo";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "../src/demand/demand";
 import { WAITING_PART, demandPull } from "../src/demand/pull";
@@ -292,7 +293,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(40);
+    expect(SNAPSHOT_VERSION).toBe(41);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -318,6 +319,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      plans: createPlans(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -348,6 +350,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      plans: createPlans(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -737,7 +740,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0) });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 

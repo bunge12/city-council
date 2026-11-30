@@ -136,6 +136,8 @@ export class SimHost {
   private sentExpropriations: readonly Expropriation[];
   /** The milestones reached as the last delta or snapshot left them, a copy (M4-12). */
   private sentMilestones: Int32Array;
+  /** The plans the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M5-01). */
+  private sentPlans: SimState["plans"];
   private stepsSinceDelta = 0;
   /**
    * What an autosave copies the city into and writes it out to, kept from
@@ -195,6 +197,7 @@ export class SimHost {
     this.sentBudget = copyBudget(state.budget);
     this.sentExpropriations = state.expropriations;
     this.sentMilestones = state.milestones.slice();
+    this.sentPlans = state.plans;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
     transport.onMessage((raw) => this.receive(raw));
@@ -423,7 +426,10 @@ export class SimHost {
     const milestones = sameMilestones(this.state.milestones, this.sentMilestones) ? undefined : this.state.milestones.slice();
     // The list is replaced whenever it changes, never changed in place.
     const expropriations = this.state.expropriations !== this.sentExpropriations ? expropriationDelta(this.sentExpropriations, this.state.expropriations) : undefined;
+    // A copy, so the worker can move its buffers.
+    const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
     const changed =
+      plans !== undefined ||
       budget !== undefined ||
       expropriations !== undefined ||
       milestones !== undefined ||
@@ -477,6 +483,7 @@ export class SimHost {
       ...(budget ? { budget } : {}),
       ...(expropriations ? { expropriations } : {}),
       ...(milestones ? { milestones } : {}),
+      ...(plans ? { plans } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       steps: this.stepsSinceDelta,
       timings: this.lastTimings,
@@ -495,13 +502,14 @@ export class SimHost {
     if (budget) this.sentBudget = copyBudget(budget);
     this.sentExpropriations = this.state.expropriations;
     if (milestones) this.sentMilestones = milestones.slice();
+    this.sentPlans = this.state.plans;
     this.sentLogFrom += log.length;
     this.stepsSinceDelta = 0;
     // Sent last, once the host has noted what it sent: over a transport
     // that delivers at once, the client can ask for a snapshot from inside
     // this call, and the snapshot must follow this delta, not repeat it.
     // The rows and the undo delta are fresh arrays, so a worker can move them.
-    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones }));
+    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones, plans }));
   }
 
   private sendSnapshot(): void {

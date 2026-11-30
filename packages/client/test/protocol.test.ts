@@ -2,6 +2,8 @@
 // fake clock: the same SimHost the worker runs, with no worker.
 import { describe, expect, it } from "vitest";
 import {
+  planName,
+  planPlayer,
   CHUNKS_PER_SIDE,
   CHUNK_SIZE,
   CHARGE_ZONES,
@@ -383,6 +385,42 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(mirror.state?.milestones.length).toBe(1);
     for (let i = 0; i < 10; i++) pump();
     expect(deltas().slice(before).filter((d) => d.milestones !== undefined)).toHaveLength(1);
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
+  });
+
+  it("sends the plans in the next delta when a plan command or an undo changes them, and only then (M5-01)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    const received: FromSimMessage[] = [];
+    client.onMessage((m) => received.push(m));
+    let now = 0;
+    const state = createBareState(7);
+    const host = new SimHost(state, hostEnd, () => now);
+    const mirror = new SimMirror(client, "p1");
+    const pump = () => {
+      now += PUMP_INTERVAL_MS;
+      host.pump();
+    };
+    for (let i = 0; i < 5; i++) pump();
+    const deltas = () => received.filter((m): m is Extract<FromSimMessage, { type: "delta" }> => m.type === "delta");
+    expect(deltas().every((d) => d.plans === undefined)).toBe(true);
+    const before = deltas().length;
+    await mirror.sendCommand("CreatePlan", { name: "Bypass" });
+    await mirror.sendCommand("AddPlanItems", { plan: 0, items: [{ kind: "road", from: { x: 100, z: 100 }, to: { x: 300, z: 100 }, type: "avenue" }] });
+    for (let i = 0; i < 20 && mirror.state?.plans.itemPlan.length !== 1; i++) pump();
+    expect(mirror.state && planName(mirror.state.plans, 0)).toBe("Bypass");
+    expect(mirror.state && planPlayer(mirror.state.plans, 0)).toBe("p1");
+    expect(mirror.state?.plans).toEqual(state.plans);
+    // A copy: the host's own rows stay with the sim.
+    expect(mirror.state?.plans).not.toBe(state.plans);
+    for (let i = 0; i < 10; i++) pump();
+    const sent = deltas().slice(before).filter((d) => d.plans !== undefined).length;
+    expect(sent).toBeGreaterThanOrEqual(1);
+    expect(sent).toBeLessThanOrEqual(2);
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
+    await mirror.sendCommand("Undo");
+    for (let i = 0; i < 20 && mirror.state?.plans.itemPlan.length !== 0; i++) pump();
+    expect(mirror.state?.plans).toEqual(state.plans);
+    for (let i = 0; i < 10; i++) pump();
     expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
   });
 
@@ -1086,6 +1124,8 @@ describe("snapshot transfer", () => {
       ...budgetBuffers,
       // The milestones reached (M4-12).
       state.milestones.buffer,
+      // The plan and item rows (M5-01).
+      ...Object.values(state.plans).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     // Twenty-one building arrays, the mark of a building paid for (M4-09) among them.
