@@ -23,7 +23,11 @@ import {
   planRoad,
   planRoadGrid,
   planZoneCells,
+  pricePlan,
   prepareDerived,
+  previewPlan,
+  rehearsePlan,
+  segmentEnds,
   roadEffects,
   routingGraphOf,
   serialize,
@@ -33,13 +37,14 @@ import {
   type BuildRoadPayload,
   type BuildRoadGridPayload,
   type Command,
+  type PlanItemInput,
   type ZoneCellsPayload,
 } from "../src/index";
 import { loadScaleCity } from "./scale-fixture";
 import { blockById, blockIndexOf, buildBlockIndex, listBlocks } from "../src/roads/blocks";
 import { buildRoad, type RoadPlan } from "../src/roads/build";
 import { buildRoadGrid, checkRoadGrid } from "../src/roads/grid";
-import { endJournal, reverseOps, segmentCount, startJournal, type NetworkOp, type RoadNetwork } from "../src/roads/network";
+import { endJournal, isSegment, reverseOps, segmentCount, startJournal, type NetworkOp, type RoadNetwork } from "../src/roads/network";
 import { roadIndexOf } from "../src/roads/spatial";
 import { ROAD_BUILD } from "../src/roads/balance";
 import { terrainOf } from "../src/terrain/cache";
@@ -384,4 +389,83 @@ test("the M1 scale network", async ({ bench, annotate }) => {
   // (issue #83). The whole save is reported above, for comparison: it no
   // longer runs in one go, so it is not held to the budget.
   for (const name of Object.keys(hooked)) hold(partNames.includes(name) ? "scale.autosave-part" : "scale.step", name, { mean: meanMs[name] });
+}, 600_000);
+
+/**
+ * A plan of 200 items over the city's grids (M5-02): 160 avenues through
+ * the middle of the blocks, each across three or four streets, in pairs
+ * that meet end to end, and 20 upgrades and 20 removals of whole streets
+ * spread over the city. Each road is one `planRoad` accepts on the city as
+ * it is; the rehearsal may still flag some, where avenues cross each other
+ * too close to a junction.
+ */
+function bigPlan(): PlanItemInput[] {
+  const roads: PlanItemInput[] = [];
+  const offer = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+    const payload = { from, to, type: "avenue" };
+    if (roads.length < 160 && planRoad(net, terrain, payload).ok) roads.push({ kind: "road", ...payload });
+  };
+  for (const g of grids) {
+    // Mid-block, along each row and down each column, in two halves that meet end to end.
+    for (let k = 0; k < 6; k++) {
+      const z = g.z + k * LINE + 48;
+      offer({ x: g.x - 24, z }, { x: g.x + 3 * LINE + 48, z });
+      offer({ x: g.x + 3 * LINE + 48, z }, { x: g.x + SPAN + 24, z });
+      const x = g.x + k * LINE + 48;
+      offer({ x, z: g.z - 24 }, { x, z: g.z + 3 * LINE + 48 });
+      offer({ x, z: g.z + 3 * LINE + 48 }, { x, z: g.z + SPAN + 24 });
+    }
+    if (roads.length >= 160) break;
+  }
+  const stretches: PlanItemInput[] = [];
+  const used = new Set<number>();
+  for (let seg = 0; seg < net.segFlags.length && stretches.length < 40; seg += 97) {
+    if (!isSegment(net, seg) || net.segType[seg] !== 0 || used.has(seg)) continue;
+    used.add(seg);
+    const ends = segmentEnds(net, seg);
+    stretches.push(stretches.length % 2 === 0 ? { kind: "upgrade", segment: seg, ends, seen: "street", type: "avenue" } : { kind: "removeRoad", segment: seg, ends, seen: "street" });
+  }
+  if (roads.length < 160 || stretches.length < 40) throw new Error(`only ${roads.length} roads and ${stretches.length} stretches for the plan`);
+  return [...roads, ...stretches];
+}
+
+test("previewPlan on a plan of 200 items", async ({ bench, annotate }) => {
+  const items = bigPlan();
+  const send = (type: string, payload: unknown) => {
+    const reason = COMMANDS[type]?.applyIfValid?.(state, { seq: 0, playerId: "bench", type, payload });
+    if (reason !== null) throw new Error(`${type}: ${String(reason)}`);
+  };
+  send("CreatePlan", { name: "Bench" });
+  const plan = state.plans.planFlags.length - 1;
+  send("AddPlanItems", { plan, items });
+  const segments = segmentCount(net);
+  const once = previewPlan(state, plan);
+  if (!once.ok) throw new Error(once.reason);
+  const rehearsal = rehearsePlan(state, plan);
+  if (!rehearsal.ok) throw new Error(rehearsal.reason);
+  const cases: Record<string, () => void> = {
+    "previewPlan on a plan of 200 items: the rehearsal and the price": () => void previewPlan(state, plan),
+    "pricePlan alone on the same plan, as a client prices it again when only the treasury changed": () => void pricePlan(state, rehearsal),
+  };
+  const meanMs: Record<string, number> = {};
+  const worstMs: Record<string, number> = {};
+  for (const [name, fn] of Object.entries(cases)) {
+    collect();
+    const result = await bench(name, { writeResult: `bench-results/scale-${name.replace(/[^a-z0-9]+/gi, "-")}.json`, async: false }, fn).run({ iterations: 30, time: 0, warmupIterations: 2, warmupTime: 0 });
+    meanMs[name] = result.latency.mean;
+    worstMs[name] = result.latency.max;
+  }
+  expect(segmentCount(net)).toBe(segments);
+  const report = {
+    items: items.length,
+    buildable: once.items.filter((i) => i.reason === null).length,
+    flagged: [...new Set(once.items.flatMap((i) => (i.reason === null ? [] : [i.reason])))],
+    constructionLines: once.construction.lines.length,
+    buildings: once.eminentDomain.buildings.length,
+    chunks: once.chunks.length,
+    meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])),
+    worstMs: Object.fromEntries(Object.entries(worstMs).map(([k, v]) => [k, round(v)])),
+  };
+  await annotate(JSON.stringify(report, null, 2), "M5-02 plan preview");
+  hold("plans.preview", "previewPlan on a plan of 200 items: the rehearsal and the price", { mean: meanMs["previewPlan on a plan of 200 items: the rehearsal and the price"] });
 }, 600_000);

@@ -27,6 +27,7 @@ import {
   serializeSteps,
   step,
   submit,
+  rehearsePlan,
   type DroppedCommand,
   type FromSimMessage,
   type LogEntry,
@@ -405,6 +406,10 @@ export class SimHost {
       }
       case "requestSnapshot":
         this.sendSnapshot();
+        return;
+      case "rehearsePlan":
+        // Between two pumps, on the sim's own state, so the answer is as of a tick the client has or will have.
+        this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result: rehearsePlan(this.state, message.plan, message.items) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,

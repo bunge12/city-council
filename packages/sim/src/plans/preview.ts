@@ -1,0 +1,688 @@
+// Checking and pricing a plan (M5-02, PRD "Plan mode": "The cost panel"
+// and "A plan stays live").
+//
+// `previewPlan` says, for the city as it is now, what a plan or a chosen
+// set of its items would cost and which items can still be built. The cost
+// panel (#469), the command that builds a plan (#467) and the grid tool all
+// read it, so the figure shown is the figure charged.
+//
+// It rehearses the items on the city's own network with a journal open and
+// takes everything back, as the road tools' previews do for one road
+// (buildings/bulldoze.ts). The upgrades and road removals go first, since
+// they name stretches of roads that exist now, then the roads in the order
+// of their ids, so planned roads join each other and the city as they would
+// if built. Each item is checked with the function its own command is
+// checked with (`planRoad`, `planUpgrade`, `planBulldoze`) on the network
+// the items before it have changed, and priced as that command prices it.
+// An item the sim would refuse now, or whose road or building is gone, is
+// flagged with the reason, taken back and adds nothing to the totals.
+//
+// Money is checked for the items as a whole, never per item: a plan short
+// of money has no item flagged for it, and says how far short it is.
+//
+// Rehearsing a plan of 200 items on a big city takes a good part of a
+// second, far more than a frame, so `rehearsePlan`, what depends on the
+// ground, is kept apart from `pricePlan`, which adds the money and takes
+// microseconds. A client asks the sim to rehearse (the `rehearsePlan`
+// message), keeps the answer with the 500 m chunks it read, and prices it
+// on its copy whenever it is shown; it asks again only when a later delta
+// changes the plans or one of those chunks (the mirror's `planPreview`).
+// Nothing here changes state.
+
+import {
+  bulldozeClearIds,
+  filledOf,
+  gridClearsReason,
+  inTheWay,
+  peopleOf,
+  roadPrice,
+  segmentsAdded,
+  type BuildingsInTheWay,
+  type FilledIn,
+  type PeopleIn,
+  type Refusal,
+  type RoadPreview,
+} from "../buildings/bulldoze";
+import { isBuilding } from "../buildings/buildings";
+import { buildingChunk, buildingsOnCellsBefore } from "../buildings/where";
+import { compensationFor, type Compensation } from "../economy/compensation";
+import { creditLeft } from "../economy/loans";
+import { available, spendingRefusal } from "../economy/spend";
+import { roadUpkeepPerYear } from "../economy/upkeep";
+import { isUnlocked } from "../progression/milestones";
+import { COST_SHARING } from "../progression/balance";
+import { ROAD_BUILD, ROAD_TYPES } from "../roads/balance";
+import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
+import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planUpgrade, upgradeRoad, type BulldozeRoadPayload, type UpgradeRoadPayload } from "../roads/edit";
+import { assignTiers } from "../roads/frontage";
+import { GRID_BRIDGE, planRoadGrid, type GridPlan, type GridProblem } from "../roads/grid";
+import { BUILD_LEVELS } from "../roads/levels";
+import {
+  LEVEL_GROUND,
+  endJournal,
+  isSegment,
+  journalMark,
+  journalSince,
+  reverseOps,
+  rewindJournal,
+  segmentIdLimit,
+  startJournal,
+  type NetworkOp,
+  type RoadNetwork,
+} from "../roads/network";
+import type { SimState } from "../state";
+import { terrainOf } from "../terrain/cache";
+import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
+import { openCellsUnder, syncCells } from "../zoning/cell-index";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
+import { ZONING_BALANCE } from "../zoning/balance";
+import {
+  ITEM_CURVED,
+  ITEM_GRID,
+  ITEM_REMOVE_BUILDING,
+  ITEM_REMOVE_ROAD,
+  ITEM_ROAD,
+  ITEM_UPGRADE,
+  isItem,
+  isPlan,
+  planItems,
+  readItem,
+} from "./plans";
+
+/** Where an `ItemRow`'s geometry and refs start. */
+const GEOM = 8;
+const REF = 8 + 6;
+
+/** What an item is, as words for a reader. */
+export type PlanItemKind = "road" | "upgrade" | "removeRoad" | "removeBuilding";
+
+const KIND_NAMES: Readonly<Record<number, PlanItemKind>> = Object.freeze({
+  [ITEM_ROAD]: "road",
+  [ITEM_UPGRADE]: "upgrade",
+  [ITEM_REMOVE_ROAD]: "removeRoad",
+  [ITEM_REMOVE_BUILDING]: "removeBuilding",
+});
+
+/** Why an upgrade or road removal is flagged when its stretch is gone or has changed. */
+export const ITEM_ROAD_GONE = "The road this changes has been removed or changed since it was planned";
+/** Why a building removal is flagged when its building is gone. */
+export const ITEM_BUILDING_GONE = "The building this removes has gone, or another stands in its place";
+/** Why a road that changes level is flagged until ramps can be built (issue #471). */
+export const ITEM_NEEDS_RAMP = "A road that changes level needs a ramp, and ramps cannot be built yet";
+
+/** One item of a plan as the city is now: buildable, or flagged with the reason. */
+export interface PlanItemCheck {
+  /** The item's id. */
+  id: number;
+  kind: PlanItemKind;
+  /** Null when it can be built now; why not when it is flagged. A flagged item adds nothing to the totals. */
+  reason: string | null;
+  /**
+   * Whole dollars its own command charges besides compensation: a road's or
+   * upgrade's construction, a removal's demolition less its refund. 0 for a
+   * building removal, whose price is its compensation, and for a flagged item.
+   */
+  cost: number;
+  /** Plan length it builds, changes or removes, metres. 0 for a building removal and a flagged item. */
+  length: number;
+  /** The buildings it would take, ascending. A building can be in the way of more than one item. */
+  buildings: number[];
+}
+
+/** One line of the construction total: the items of one kind, road type and level. */
+export interface ConstructionLine {
+  kind: "road" | "upgrade" | "removeRoad";
+  /** Index into ROAD_TYPES: the type built, the type an upgrade makes, or the type removed. */
+  type: number;
+  /** LEVEL_GROUND and the rest: the level a road was drawn at, or the level of the road changed or removed. */
+  level: number;
+  /** Metres. */
+  length: number;
+  /** Whole dollars. A removal's is its demolition less its refund, which is below zero when the refund is larger. */
+  cost: number;
+}
+
+/** What the ground says about a plan: everything `pricePlan` needs but the money. */
+export interface PlanRehearsal {
+  ok: true;
+  /** The plan's id. */
+  plan: number;
+  /** Each item asked about, by ascending id. */
+  items: PlanItemCheck[];
+  /** By kind, road type and level, in that order. */
+  construction: ConstructionLine[];
+  /** Every building the buildable items take, ascending. */
+  buildings: number[];
+  /**
+   * Whole dollars a year: the upkeep of the roads the buildable items add
+   * less that of the roads they remove or replace, as `segmentUpkeepPerYear`
+   * prices each road.
+   */
+  upkeepChange: number;
+  /**
+   * The 500 m chunks, ascending, whose roads, cells or buildings the
+   * rehearsal read: around every item and every road it changed, and where
+   * each building it takes stands. The rehearsal holds while a change
+   * touches none of them.
+   */
+  chunks: number[];
+}
+
+/** A building a plan takes, and what clearing it costs on its own. */
+export interface PlanBuilding {
+  id: number;
+  /** Whole dollars, `compensationFor` this building alone. */
+  compensation: number;
+  /** The people living there, who would be displaced. */
+  residents: number;
+  /** The jobs filled there. */
+  jobs: number;
+}
+
+/** What one cost-sharing program would pay. */
+export interface GrantLine {
+  /** The program's id in progression.json. */
+  program: string;
+  name: string;
+  share: number;
+  /** The construction it shares, whole dollars. */
+  shared: number;
+  /** What it pays, whole dollars. */
+  amount: number;
+}
+
+/** The PRD's cost panel for a plan or some of its items, against the city as it is now. */
+export interface PlanPreview extends Omit<PlanRehearsal, "construction" | "buildings"> {
+  construction: { lines: ConstructionLine[]; total: number };
+  /** The buildings in the way, each with its own compensation, and what clearing them all costs. */
+  eminentDomain: { buildings: PlanBuilding[]; compensation: Compensation };
+  /** What open cost-sharing programs pay. $0 with none open. */
+  grants: { lines: GrantLine[]; total: number };
+  /** Whole dollars the city pays: construction plus eminent domain less grants. */
+  netCost: number;
+  /** The treasury now. */
+  treasury: number;
+  /** What the treasury can pay, down to the overdraft. */
+  available: number;
+  /** What the city can still borrow: its credit limit less what its open loans owe (M4-11). */
+  credit: number;
+  /** Whether the treasury, down to the overdraft, covers the net cost. */
+  covered: boolean;
+  /** How far short it falls, whole dollars. 0 when covered. */
+  shortBy: number;
+  /** The words a build of these items would be refused with for money, or null. */
+  refusal: Refusal;
+}
+
+// ---- Items as the commands their kinds are ----
+
+type Row = readonly number[];
+
+const at = (row: Row, k: number): number => row[k] ?? 0;
+
+/** The key of BUILD_LEVELS for `level`, or null. */
+function levelKey(level: number): string | null {
+  for (const [key, value] of Object.entries(BUILD_LEVELS)) if (value === level) return key;
+  return null;
+}
+
+/** The `BuildRoad` payload a road item stands for. */
+function roadPayload(row: Row): BuildRoadPayload {
+  const payload: BuildRoadPayload = {
+    from: { x: at(row, GEOM), z: at(row, GEOM + 1) },
+    to: { x: at(row, GEOM + 4), z: at(row, GEOM + 5) },
+    type: ROAD_TYPES[at(row, 4)]?.id ?? "",
+  };
+  if ((at(row, 2) & ITEM_CURVED) !== 0) payload.control = { x: at(row, GEOM + 2), z: at(row, GEOM + 3) };
+  const level = at(row, 6);
+  if (level !== LEVEL_GROUND) payload.level = levelKey(level) ?? "";
+  return payload;
+}
+
+/** The `BulldozeRoad` payload a road removal stands for, or what an upgrade names besides its new type. */
+function stretchPayload(row: Row): BulldozeRoadPayload {
+  const from = at(row, GEOM + 4);
+  const to = at(row, GEOM + 5);
+  const payload: BulldozeRoadPayload = {
+    segments: [at(row, REF)],
+    ends: [[at(row, GEOM), at(row, GEOM + 1), at(row, GEOM + 2), at(row, GEOM + 3)]],
+    types: [ROAD_TYPES[at(row, 5)]?.id ?? ""],
+  };
+  if (from !== 0 || to !== 1) payload.sections = [[from, to]];
+  return payload;
+}
+
+function upgradePayload(row: Row): UpgradeRoadPayload {
+  return { ...stretchPayload(row), type: ROAD_TYPES[at(row, 4)]?.id ?? "" };
+}
+
+/** A refusal of an upgrade or removal as a plan item reads it: the stretch it names is gone or changed. */
+function stretchReason(reason: string): string {
+  return reason === SEGMENT_CHANGED || /^Segment \d+ does not exist$/.test(reason) ? ITEM_ROAD_GONE : reason;
+}
+
+/** Whether the building a building removal names still stands as it was named. */
+function buildingStands(state: SimState, row: Row): boolean {
+  const b = state.buildings;
+  const id = at(row, REF);
+  return (
+    isBuilding(b, id) &&
+    b.firstSeg[id] === at(row, REF + 1) &&
+    b.firstSide[id] === at(row, REF + 2) &&
+    b.firstPlace[id] === at(row, REF + 3) &&
+    b.builtAt[id] === at(row, REF + 4)
+  );
+}
+
+// ---- Chunks ----
+
+/**
+ * How far around an item's geometry the rehearsal can read, metres: the
+ * widest road's half width, the merge distance a planned end joins within,
+ * the shortest road a junction must leave, and a lot's depth, since a
+ * building whose cells the road covers can stand that far back.
+ */
+const READ_MARGIN = Math.max(...ROAD_TYPES.map((t) => t.width)) + ROAD_BUILD.mergeDistance + ROAD_BUILD.minLength + ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize;
+
+function addBox(chunks: Set<number>, xs: readonly number[], zs: readonly number[], margin: number): void {
+  const cell = (v: number) => Math.min(CHUNKS_PER_SIDE - 1, Math.max(0, Math.floor(v / CHUNK_SIZE)));
+  const i0 = cell(Math.min(...xs) - margin);
+  const i1 = cell(Math.max(...xs) + margin);
+  const j0 = cell(Math.min(...zs) - margin);
+  const j1 = cell(Math.max(...zs) + margin);
+  for (let cj = j0; cj <= j1; cj++) for (let ci = i0; ci <= i1; ci++) chunks.add(cj * CHUNKS_PER_SIDE + ci);
+}
+
+/** The chunks around segment `seg` of `net` as it stands. */
+function addSegment(chunks: Set<number>, net: RoadNetwork, seg: number): void {
+  if (!isSegment(net, seg)) return;
+  const a = net.segA[seg] ?? 0;
+  const b = net.segB[seg] ?? 0;
+  addBox(chunks, [net.nodeX[a] ?? 0, net.segCX[seg] ?? 0, net.nodeX[b] ?? 0], [net.nodeZ[a] ?? 0, net.segCZ[seg] ?? 0, net.nodeZ[b] ?? 0], READ_MARGIN);
+}
+
+/** The chunks around every segment `ops` removed, where it stood. */
+function addRemoved(chunks: Set<number>, ops: readonly NetworkOp[]): void {
+  for (const op of ops) {
+    if (op.op !== "removeSeg") continue;
+    addBox(chunks, [op.ax, op.row.cx, op.bx], [op.az, op.row.cz, op.bz], READ_MARGIN);
+  }
+}
+
+// ---- The rehearsal ----
+
+/** An item to rehearse: its id and its row as `readItem` gives it. */
+interface Entry {
+  id: number;
+  row: Row;
+}
+
+/** What one rehearsal of entries found. `stopped` is the place in `entries` of the first flagged item when `whole`, or -1. */
+interface Rehearsed {
+  checks: Map<number, PlanItemCheck>;
+  stopped: number;
+  construction: ConstructionLine[];
+  buildings: number[];
+  upkeepChange: number;
+  chunks: number[];
+}
+
+const STRETCH = (row: Row) => at(row, 1) === ITEM_UPGRADE || at(row, 1) === ITEM_REMOVE_ROAD;
+
+/**
+ * Rehearses `entries` on the network of `state` and takes them back.
+ *
+ * With `whole`, the entries are one command's, a grid's streets: the first
+ * one refused stops the rehearsal, nothing after it is tried, and nothing is
+ * cleared; and a grid item is not held back for a building in its way here,
+ * since the grid is refused whole for that (`previewBuildRoadGrid`).
+ * Without it, each entry stands or falls alone, and a grid item whose own
+ * surface would take a building the plan does not remove is flagged
+ * (M4-09: a grid never demolishes).
+ */
+function rehearseEntries(state: SimState, entries: readonly Entry[], whole: boolean): Rehearsed {
+  const terrain = terrainOf(state.seed);
+  const net = state.roads;
+  const checks = new Map<number, PlanItemCheck>();
+  const chunks = new Set<number>();
+  const check = (e: Entry, reason: string | null): PlanItemCheck => {
+    const made: PlanItemCheck = { id: e.id, kind: KIND_NAMES[at(e.row, 1)] ?? "road", reason, cost: 0, length: 0, buildings: [] };
+    checks.set(e.id, made);
+    return made;
+  };
+  const lines = new Map<string, ConstructionLine>();
+  const line = (kind: ConstructionLine["kind"], type: number, level: number, length: number, cost: number) => {
+    const key = `${kind}:${type}:${level}`;
+    const found = lines.get(key);
+    if (found) {
+      found.length += length;
+      found.cost += cost;
+    } else lines.set(key, { kind, type, level, length, cost });
+  };
+
+  for (const e of entries) {
+    const row = e.row;
+    if (at(row, 1) === ITEM_ROAD) addBox(chunks, [at(row, GEOM), at(row, GEOM + 2), at(row, GEOM + 4)], [at(row, GEOM + 1), at(row, GEOM + 3), at(row, GEOM + 5)], READ_MARGIN);
+    else addBox(chunks, [at(row, GEOM), at(row, GEOM + 2)], [at(row, GEOM + 1), at(row, GEOM + 3)], READ_MARGIN);
+    if (STRETCH(row)) addSegment(chunks, net, at(row, REF));
+  }
+
+  // Everything that reads the building index first, before the network
+  // changes under it: the buildings each removal names, and those on each
+  // road a removal takes up, as `BulldozeRoad` finds them now.
+  const index = syncCells(state);
+  const taken = new Set<number>();
+  for (const e of entries) {
+    if (at(e.row, 1) !== ITEM_REMOVE_BUILDING) continue;
+    const made = check(e, buildingStands(state, e.row) ? null : ITEM_BUILDING_GONE);
+    if (made.reason === null) {
+      made.buildings = [at(e.row, REF)];
+      taken.add(at(e.row, REF));
+    }
+  }
+  const removalClears = new Map<number, number[]>();
+  for (const e of entries) {
+    if (at(e.row, 1) !== ITEM_REMOVE_ROAD) continue;
+    const planned = planBulldoze(net, stretchPayload(e.row));
+    if (planned.ok) removalClears.set(e.id, bulldozeClearIds(state, planned.plan));
+  }
+  const buildingsOn = buildingsOnCellsBefore(state);
+  const upkeepBefore = roadUpkeepPerYear(net);
+
+  // Stretches first, then roads, each kind in the order given.
+  const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
+  const gridAge: { order?: number } = {};
+  // By build order, the item whose surface a segment is: a road's new
+  // segments each take a fresh order, and the pieces of a road an upgrade
+  // restyled keep that road's. A grid's items share one order, GRID. A
+  // piece of any other road the items split covers only the ground the
+  // road covered, which holds no open cell, so it is not looked under.
+  const GRID = -1;
+  const owner = new Map<number, number>();
+  let stopped = -1;
+  let covered: number[] = [];
+  let upkeepAfter = upkeepBefore;
+  startJournal(net);
+  try {
+    for (const e of order) {
+      const row = e.row;
+      const kind = at(row, 1);
+      const mark = journalMark(net);
+      let reason: string | null = null;
+      let cost = 0;
+      let length = 0;
+      let mine: number[] = [];
+      if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
+        const seg = at(row, REF);
+        const level = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+        const seen = at(row, 5);
+        if (kind === ITEM_UPGRADE) {
+          const planned = planUpgrade(net, terrain, upgradePayload(row));
+          if (!planned.ok) reason = stretchReason(planned.reason);
+          else {
+            upgradeRoad(net, terrain, planned.plan);
+            ({ cost, length } = planned.plan);
+            line("upgrade", planned.plan.type.index, level, length, cost);
+            for (const op of journalSince(net, mark)) {
+              const o = op.op === "restyle" ? (net.segOrder[op.id] ?? -1) : -1;
+              if (o >= 0 && !owner.has(o)) owner.set(o, e.id);
+            }
+          }
+        } else {
+          const planned = planBulldoze(net, stretchPayload(row));
+          if (!planned.ok) reason = stretchReason(planned.reason);
+          else {
+            bulldozeRoad(net, terrain, planned.plan);
+            ({ cost, length } = planned.plan);
+            line("removeRoad", seen, level, length, cost);
+            // Planned the same before the rehearsal: an earlier item that changed its stretch would have it refused here.
+            mine = removalClears.get(e.id) ?? [];
+            for (const id of mine) taken.add(id);
+          }
+        }
+      } else {
+        const levelA = at(row, 6);
+        const grid = (at(row, 2) & ITEM_GRID) !== 0;
+        if (levelA !== at(row, 7)) reason = ITEM_NEEDS_RAMP;
+        else {
+          const planned = planRoad(net, terrain, roadPayload(row));
+          if (!planned.ok) reason = planned.reason;
+          // The links of a grid are dry where they were sampled, but a piece past a junction is sampled elsewhere (roads/grid.ts).
+          else if (grid && planned.plan.levels.some((l) => l !== LEVEL_GROUND)) reason = GRID_BRIDGE;
+          else {
+            const firstOrder = net.segOrderNext;
+            const gridOrder = gridAge.order;
+            buildRoad(net, terrain, planned.plan, grid ? gridAge : undefined);
+            if (!grid) for (let o = firstOrder; o < net.segOrderNext; o++) owner.set(o, e.id);
+            else if (!whole) {
+              // Looked under now, while its own segments are whole: a grid street that would take a building is left out.
+              mine = buildingsOn(openCellsUnder(index, net, segmentsAdded(journalSince(net, mark))), CELL_KEY_STRIDE);
+              const blocking = mine.filter((id) => !taken.has(id));
+              if (blocking.length > 0) {
+                rewindJournal(net, mark);
+                // Its order number goes back with it, and the next road may take it.
+                if (gridOrder === undefined) delete gridAge.order;
+                else gridAge.order = gridOrder;
+                reason = gridClearsReason(blocking.length);
+                mine = [];
+              } else if (gridAge.order !== undefined) owner.set(gridAge.order, GRID);
+            }
+            if (reason === null) {
+              ({ cost, length } = planned.plan);
+              line("road", planned.plan.type.index, planned.plan.level, length, cost);
+            }
+          }
+        }
+      }
+      const made = check(e, reason);
+      if (reason === null) {
+        made.cost = cost;
+        made.length = length;
+        made.buildings = mine;
+      } else if (whole) {
+        stopped = entries.indexOf(e);
+        break;
+      }
+    }
+    if (stopped < 0) {
+      // A grid's segments take their strips' tiers from the blocks it makes, as `buildRoadGrid` gives them.
+      if (gridAge.order !== undefined) {
+        const ours: number[] = [];
+        for (let seg = 0; seg < segmentIdLimit(net); seg++) if (isSegment(net, seg) && net.segOrder[seg] === gridAge.order) ours.push(seg);
+        assignTiers(net, ours);
+      }
+      const all = journalSince(net, 0);
+      const added = segmentsAdded(all);
+      if (whole) covered = buildingsOn(openCellsUnder(index, net, added), CELL_KEY_STRIDE);
+      else {
+        const groups = new Map<number, number[]>();
+        for (const seg of added) {
+          const item = owner.get(net.segOrder[seg] ?? -1);
+          if (item === undefined) continue;
+          const list = groups.get(item);
+          if (list) list.push(seg);
+          else groups.set(item, [seg]);
+        }
+        const all = new Set<number>();
+        for (const [item, segs] of groups) {
+          const ids = buildingsOn(openCellsUnder(index, net, segs), CELL_KEY_STRIDE);
+          for (const id of ids) all.add(id);
+          const made = checks.get(item);
+          if (item !== GRID && made) made.buildings = ids;
+        }
+        covered = [...all];
+      }
+      for (const seg of added) addSegment(chunks, net, seg);
+      addRemoved(chunks, all);
+      upkeepAfter = roadUpkeepPerYear(net);
+    }
+  } finally {
+    reverseOps(net, endJournal(net));
+  }
+
+  const buildings = stopped >= 0 ? [] : [...new Set([...covered, ...taken])].sort((p, q) => p - q);
+  for (const id of buildings) {
+    const chunk = buildingChunk(state, id);
+    if (chunk >= 0) chunks.add(chunk);
+  }
+  const construction = [...lines.values()].sort((p, q) => kindOrder(p.kind) - kindOrder(q.kind) || p.type - q.type || p.level - q.level);
+  return { checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
+}
+
+const kindOrder = (kind: ConstructionLine["kind"]) => (kind === "road" ? 0 : kind === "upgrade" ? 1 : 2);
+
+// ---- The public functions ----
+
+/** The items of plan `plan` a preview asks about: `items` when given, checked, or every item. */
+function entriesOf(state: SimState, plan: number, items?: readonly number[]): Entry[] | string {
+  if (!isPlan(state.plans, plan)) return `There is no plan ${plan}`;
+  let ids: number[];
+  if (items === undefined) ids = planItems(state.plans, plan);
+  else {
+    const seen = new Set<number>();
+    for (const id of items) {
+      if (!isItem(state.plans, id) || state.plans.itemPlan[id] !== plan) return `Item ${id} is not in plan ${plan}`;
+      if (seen.has(id)) return `Item ${id} is named twice`;
+      seen.add(id);
+    }
+    ids = [...seen].sort((p, q) => p - q);
+  }
+  return ids.map((id) => ({ id, row: readItem(state.plans, id) }));
+}
+
+/**
+ * What the ground says about plan `plan`, or the items `items` of it: each
+ * item buildable or flagged, construction by kind, road type and level, the
+ * buildings in the way, the change in yearly upkeep and the chunks read.
+ * Or why the plan or an item cannot be asked about. Changes nothing.
+ */
+export function rehearsePlan(state: SimState, plan: number, items?: readonly number[]): PlanRehearsal | { ok: false; reason: string } {
+  const entries = entriesOf(state, plan, items);
+  if (typeof entries === "string") return { ok: false, reason: entries };
+  const found = rehearseEntries(state, entries, false);
+  return {
+    ok: true,
+    plan,
+    items: entries.map((e) => found.checks.get(e.id) as PlanItemCheck),
+    construction: found.construction,
+    buildings: found.buildings,
+    upkeepChange: found.upkeepChange,
+    chunks: found.chunks,
+  };
+}
+
+/**
+ * A rehearsal priced against the treasury, the credit and the cost-sharing
+ * programs of `state` as they are now: each building in the way with its
+ * compensation, the grants, the net cost, and whether the treasury down to
+ * the overdraft covers it. `people` and `filled` give each building's
+ * residents and jobs filled, the sim's own pops unless a client's copy
+ * passes the counts its mirror keeps. Cheap: no rehearsal.
+ */
+export function pricePlan(state: SimState, rehearsal: PlanRehearsal, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): PlanPreview {
+  const { construction: lines, buildings: ids, ...rest } = rehearsal;
+  const construction = lines.reduce((sum, l) => sum + l.cost, 0);
+  const compensation = compensationFor(state, ids, people, filled);
+  const buildings = ids.map((id) => {
+    const alone = compensationFor(state, [id], people, filled);
+    return { id, compensation: alone.total, residents: alone.residents, jobs: alone.jobs };
+  });
+  const grants = grantLines(state, lines);
+  const grantTotal = grants.reduce((sum, g) => sum + g.amount, 0);
+  const netCost = construction + compensation.total - grantTotal;
+  const left = available(state);
+  const refusal = spendingRefusal(state, netCost);
+  return {
+    ...rest,
+    construction: { lines, total: construction },
+    eminentDomain: { buildings, compensation },
+    grants: { lines: grants, total: grantTotal },
+    netCost,
+    treasury: state.budget.treasury,
+    available: left,
+    credit: creditLeft(state),
+    covered: refusal === null,
+    shortBy: refusal === null ? 0 : netCost - left,
+    refusal,
+  };
+}
+
+/**
+ * The share of construction each open cost-sharing program pays: for each
+ * line it covers, built or upgraded, its share of the line's cost, floored.
+ * A line two programs cover takes the larger share. None open, none.
+ */
+function grantLines(state: SimState, lines: readonly ConstructionLine[]): GrantLine[] {
+  const open = COST_SHARING.filter((p) => isUnlocked(state, p.unlock));
+  if (open.length === 0) return [];
+  const out = new Map<string, GrantLine>();
+  for (const l of lines) {
+    if (l.kind === "removeRoad" || l.cost <= 0) continue;
+    let best: (typeof open)[number] | null = null;
+    for (const p of open) if (p.roadTypes.includes(l.type) && (best === null || p.share > best.share)) best = p;
+    if (best === null) continue;
+    const g = out.get(best.id) ?? { program: best.id, name: best.name, share: best.share, shared: 0, amount: 0 };
+    g.shared += l.cost;
+    g.amount += Math.floor(l.cost * best.share);
+    out.set(best.id, g);
+  }
+  return [...out.values()];
+}
+
+/**
+ * What plan `plan`, or the items `items` of it, would cost against the
+ * city as it is now, and which items can still be built: `rehearsePlan`
+ * then `pricePlan`. For the cost panel, and what the command that builds a
+ * plan checks and charges (#467). Changes nothing.
+ */
+export function previewPlan(
+  state: SimState,
+  plan: number,
+  items?: readonly number[],
+  people: PeopleIn = peopleOf(state),
+  filled: FilledIn = filledOf(state),
+): PlanPreview | { ok: false; reason: string } {
+  const rehearsal = rehearsePlan(state, plan, items);
+  return rehearsal.ok ? pricePlan(state, rehearsal, people, filled) : rehearsal;
+}
+
+// ---- The grid tool's preview, as a small plan ----
+
+/**
+ * `planRoadGrid` on `state`, with the buildings it would clear, for the
+ * grid tool's preview and `BuildRoadGrid`'s check. The grid's links are
+ * rehearsed as plan items marked as from a grid, by the code that checks a
+ * plan (PRD, "The grid tool's preview becomes a small plan"), and the grid
+ * is built whole or refused whole: a link refused stops it, `problem` says
+ * which street it was on, and it clears nothing. A grid never demolishes,
+ * so one that would clear a building is refused (`gridClearsReason`), and
+ * `price` is the grid's cost alone.
+ */
+export function previewBuildRoadGrid(
+  state: SimState,
+  payload: unknown,
+  people: PeopleIn = peopleOf(state),
+  filled: FilledIn = filledOf(state),
+): (RoadPreview<GridPlan> & { problem: GridProblem | null }) | { ok: false; reason: string } {
+  const result = planRoadGrid(state.roads, terrainOf(state.seed), payload);
+  if (!result.ok) return result;
+  const plan = result.plan;
+  const entries: Entry[] = [];
+  const streetOf: number[] = [];
+  plan.streets.forEach((street, s) => {
+    for (let k = 1; k < street.points.length; k++) {
+      const a = street.points[k - 1] ?? { x: 0, z: 0 };
+      const b = street.points[k] ?? { x: 0, z: 0 };
+      entries.push({ id: entries.length, row: [-1, ITEM_ROAD, ITEM_GRID, 0, plan.type.index, 0, LEVEL_GROUND, LEVEL_GROUND, a.x, a.z, (a.x + b.x) / 2, (a.z + b.z) / 2, b.x, b.z, 0, 0, 0, 0, 0] });
+      streetOf.push(s);
+    }
+  });
+  const found = rehearseEntries(state, entries, true);
+  const stopped = found.stopped >= 0 ? (entries[found.stopped] as Entry) : null;
+  const problem: GridProblem | null = stopped ? { street: streetOf[stopped.id] ?? 0, reason: found.checks.get(stopped.id)?.reason ?? "" } : null;
+  const clears: BuildingsInTheWay = inTheWay(state, found.buildings, people, filled);
+  // A grid never demolishes, so it is priced with no clears: one that would take a building is refused for that instead.
+  const { price, refusal: money } = roadPrice(state, plan.cost, null);
+  const refusal = clears.ids.length > 0 ? gridClearsReason(clears.ids.length) : money;
+  return { ok: true, plan, clears, price, refusal, problem };
+}

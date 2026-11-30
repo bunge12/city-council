@@ -280,6 +280,14 @@
       "mode": "blocks",
       "source": "issue 88"
     },
+    "plans.preview": {
+      "name": "previewPlan on a plan of 200 items on the 30,000 segment city, inside a 60 fps frame",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 16,
+      "mode": "reports",
+      "source": "issue #466: a client prices a plan again only when a delta touches its chunks, so this runs on the main thread on such a frame"
+    },
     "travel.query": {
       "name": "one travel time between two zones, read from the table",
       "unit": "ms",

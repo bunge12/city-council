@@ -3,8 +3,9 @@
 // they open.
 
 import balance from "../../balance/progression.json" with { type: "json" };
-import { isRecord, unknownKeys } from "../balance-fields";
+import { isRecord, isShare, unknownKeys } from "../balance-fields";
 import { ECONOMY, PRICE_YEAR, priceNow, priceProblems, type EconomyPrice } from "../economy/balance";
+import { ROAD_TYPES } from "../roads/balance";
 
 /**
  * Every unlock the sim knows: a thing a player cannot use until a milestone
@@ -54,7 +55,7 @@ const MILESTONE_KEYS = ["population", "name", "grant", "unlocks", "grows"];
  */
 export function checkProgressionBalance(data: unknown): string[] {
   if (!isRecord(data)) return ["the progression balance is not an object"];
-  const errors: string[] = [...unknownKeys(data, ["milestones"], "the file")];
+  const errors: string[] = [...unknownKeys(data, ["milestones", "costSharing"], "the file"), ...costSharingProblems(data["costSharing"])];
   const list = data["milestones"];
   if (!Array.isArray(list) || list.length === 0) return [...errors, "milestones must be a non-empty list"];
   const opened = new Map<string, number>();
@@ -126,3 +127,84 @@ const OPENED_BY: Readonly<Record<Unlock, number>> = Object.freeze(
 export function unlockMilestone(unlock: Unlock): number {
   return OPENED_BY[unlock];
 }
+
+// ---- Cost-sharing programs (M5-02, PRD "Plan mode", "The cost panel") ----
+
+/**
+ * One cost-sharing program as progression.json writes one: a share of the
+ * construction of the road types it names, paid by a higher government
+ * once the milestone that opens `unlock` is reached. The plan's cost panel
+ * shows it on the grants line (plans/preview.ts). The list is left out of
+ * the file while there is none: M5 registers a freeway program if issue
+ * #470 adds one, and rail and the rest come with M7 and later.
+ */
+export interface CostSharingFile {
+  id: string;
+  name: string;
+  /** Road type ids from roads.json whose construction it shares. */
+  roadTypes: string[];
+  /** The share of their construction it pays, from 0 to 1. */
+  share: number;
+  /** The unlock that opens it, one of `UNLOCKS`. */
+  unlock: string;
+  source: string;
+}
+
+/** One cost-sharing program, its road types as indexes into ROAD_TYPES. */
+export interface CostSharing {
+  id: string;
+  name: string;
+  roadTypes: readonly number[];
+  share: number;
+  unlock: Unlock;
+}
+
+const COST_SHARING_KEYS = ["id", "name", "roadTypes", "share", "unlock", "source", "placeholder"];
+
+/** Every problem with a `costSharing` list, or none. Left out is no program. */
+export function costSharingProblems(list: unknown): string[] {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) return ["costSharing must be a list"];
+  const errors: string[] = [];
+  const ids = new Set<string>();
+  list.forEach((entry: unknown, i) => {
+    const at = `costSharing[${i}]`;
+    if (!isRecord(entry)) return void errors.push(`${at} is not an object`);
+    const { id, name, roadTypes, share, unlock, source } = entry;
+    if (typeof id !== "string" || id === "") errors.push(`${at}.id is missing`);
+    else if (ids.has(id)) errors.push(`${at}.id "${id}" is used twice`);
+    else ids.add(id);
+    if (typeof name !== "string" || name.trim() === "") errors.push(`${at}.name is missing`);
+    if (!Array.isArray(roadTypes) || roadTypes.length === 0) errors.push(`${at}.roadTypes must be a non-empty list`);
+    else {
+      for (const type of roadTypes) {
+        if (!ROAD_TYPES.some((t) => t.id === type)) errors.push(`${at}.roadTypes names ${JSON.stringify(type)}, which is not a road type in roads.json`);
+      }
+    }
+    if (!isShare(share)) errors.push(`${at}.share must be a share from 0 to 1`);
+    if (!(UNLOCKS as readonly unknown[]).includes(unlock)) errors.push(`${at}.unlock names ${JSON.stringify(unlock)}, which is not one of ${UNLOCKS.join(", ")}`);
+    if (typeof source !== "string" || source.trim() === "") errors.push(`${at}.source is missing`);
+    errors.push(...unknownKeys(entry, COST_SHARING_KEYS, at));
+  });
+  return errors;
+}
+
+/** The programs in `data`, which `checkProgressionBalance` has passed. */
+export function resolveCostSharing(data: unknown): readonly CostSharing[] {
+  const list = isRecord(data) ? data["costSharing"] : undefined;
+  if (!Array.isArray(list)) return Object.freeze([]);
+  return Object.freeze(
+    (list as CostSharingFile[]).map((p) =>
+      Object.freeze({
+        id: p.id,
+        name: p.name,
+        roadTypes: Object.freeze(p.roadTypes.map((t) => ROAD_TYPES.findIndex((r) => r.id === t))),
+        share: p.share,
+        unlock: p.unlock as Unlock,
+      }),
+    ),
+  );
+}
+
+/** Every cost-sharing program the balance registers, frozen. None until a module adds one. */
+export const COST_SHARING: readonly CostSharing[] = resolveCostSharing(balance);

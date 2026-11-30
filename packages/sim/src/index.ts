@@ -68,6 +68,8 @@ export type {
   FromSimMessage,
   JobReport,
   JobWorkerStatus,
+  PlanRehearsalMessage,
+  RehearsePlanMessage,
   RequestSnapshotMessage,
   SnapshotMessage,
   SystemTiming,
@@ -260,8 +262,24 @@ export {
   type PlanUpgradeInput,
 } from "./plans/commands";
 export type { PlanChange, PlanJournal } from "./plans/journal";
+export {
+  ITEM_BUILDING_GONE,
+  ITEM_NEEDS_RAMP,
+  ITEM_ROAD_GONE,
+  previewBuildRoadGrid,
+  previewPlan,
+  pricePlan,
+  rehearsePlan,
+  type ConstructionLine,
+  type GrantLine,
+  type PlanBuilding,
+  type PlanItemCheck,
+  type PlanItemKind,
+  type PlanPreview,
+  type PlanRehearsal,
+} from "./plans/preview";
 export { ROAD_PLANS, type RoadPlanBalance } from "./roads/balance";
-export { DENSITY_UNLOCKS, MILESTONES, UNLOCKS, checkProgressionBalance, unlockMilestone, type Milestone, type Unlock } from "./progression/balance";
+export { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, UNLOCKS, checkProgressionBalance, unlockMilestone, type CostSharing, type Milestone, type Unlock } from "./progression/balance";
 export {
   CREDITED,
   PROGRESSION,
@@ -347,7 +365,6 @@ export {
   gridRehearsal,
   planBulldozeBuildings,
   previewBuildRoad,
-  previewBuildRoadGrid,
   previewBulldozeRoad,
   previewUpgradeRoad,
   roadEffects,

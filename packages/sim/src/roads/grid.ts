@@ -539,7 +539,7 @@ export function buildRoadGrid(net: RoadNetwork, terrain: Terrain, plan: GridPlan
       // The links are dry where they were sampled, but a piece between a
       // junction with an existing road and the next is sampled elsewhere.
       if (result.plan.levels.some((level) => level !== LEVEL_GROUND)) {
-        return { street: s, reason: "The street would need a bridge, and a grid never builds one" };
+        return { street: s, reason: GRID_BRIDGE };
       }
       buildRoad(net, terrain, result.plan, age);
     }
@@ -551,6 +551,9 @@ export function buildRoadGrid(net: RoadNetwork, terrain: Terrain, plan: GridPlan
   assignTiers(net, ours);
   return null;
 }
+
+/** Why a street of a grid is refused where it would need a bridge. */
+export const GRID_BRIDGE = "The street would need a bridge, and a grid never builds one";
 
 /** A refusal as a player reads it: which street, then why. */
 export function gridProblemReason(plan: GridPlan, problem: GridProblem): string {
