@@ -51,13 +51,13 @@ describe("the stages of construction", () => {
 describe("a merged chunk under construction", () => {
   const model = NORTH_AMERICAN.model("single-family-home", 0, 2, NORTH_AMERICAN.modelDepth("single-family-home"));
   const simple = simplify(model, { minSpan: 1.5, minSize: 3, keepHeight: 6 });
-  const extent = modelExtent(model.positions, model.surfaces, SURFACE.paving);
+  const extent = modelExtent(model.positions, model.surfaces, [SURFACE.paving, SURFACE.leaves, SURFACE.bark]);
   const item = (x: number, y: number, built: number): MergedItem => ({ model: simple, extent, x, y, z: 100, angle: 0.4, sx: 1, sz: 1, wall: 0, roof: 0, trim: 0, flat: 0, built, height: extent.maxY });
   const items = [item(10, 20, 5), item(40, 30, 900)];
 
   it("gives every vertex its building's built tick and height, and its own height above the bottom of its building's foundations", () => {
     for (const [form, arrays] of [
-      ["simple", mergeModels(items, { glass: 0, paving: 0 })],
+      ["simple", mergeModels(items, { glass: 0, paving: 0, leaves: 0, bark: 0 })],
       ["box", mergeBoxes(items)],
       ["flat", mergeFlats(items)],
     ] as const) {

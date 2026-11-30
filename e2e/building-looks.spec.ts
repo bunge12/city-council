@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { BUILDING_TYPES, buildingInfo } from "../packages/sim/src/index";
-import { builtFixtureCity, downtownFixtureCity } from "./building-fixtures";
+import { builtFixtureCity, downtownFixtureCity, r1FixtureCity } from "./building-fixtures";
 import { groundAt } from "./road-fixtures";
 import { buildingsDrawn, canvasShot, openCity, settle } from "./helpers";
 
@@ -106,6 +106,24 @@ test("every type up close: closed roofs, no trees through walls, light glass", a
   await openBuilt(page, "Built", city);
   for (const { type, id } of firstOf(city.state, ["single-family-home", "townhomes", "apartments", "shop-row", "small-factory"])) {
     const v = frame(city.state, id);
+    await shoot(page, testInfo, `close up, ${type}`, v.position, v.target);
+  }
+});
+
+test("an R1 neighbourhood reads as houses: plexes built as houses, trees in the yards", async ({ page }, testInfo) => {
+  // Issue #503.
+  const city = r1FixtureCity();
+  await openBuilt(page, "R1", city);
+  const houses = city.counts[BUILDING_TYPES.findIndex((t) => t.id === "single-family-home")] ?? 0;
+  const plexes = city.counts[BUILDING_TYPES.findIndex((t) => t.id === "plex")] ?? 0;
+  expect(houses).toBeGreaterThan(0);
+  expect(plexes).toBeGreaterThan(0);
+  testInfo.annotations.push({ type: "R1", description: `${houses} houses and ${plexes} plexes` });
+  const ground = groundAt(4250, 4600);
+  await shoot(page, testInfo, "R1, over the grid", [4250 - 60, ground + 210, 4600 + 230], [4250 + 20, ground, 4600 + 10]);
+  await shoot(page, testInfo, "R1, low over the grid", [4250 + 40, ground + 70, 4600 + 130], [4250 + 10, ground + 5, 4600 + 40]);
+  for (const { type, id } of firstOf(city.state, ["single-family-home", "plex"])) {
+    const v = frame(city.state, id, 2.2);
     await shoot(page, testInfo, `close up, ${type}`, v.position, v.target);
   }
 });

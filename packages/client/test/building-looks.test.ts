@@ -7,7 +7,8 @@ import { BUILDING_TYPES, generateTerrain, heightAt } from "@city-council/sim";
 import { LOOKS, STYLES, lookFor } from "../src/render/building-tint";
 import { placeLot } from "../src/render/building-place";
 import { buildChunk, surfaceHeightAt } from "../src/render/terrain-chunks";
-import { SURFACE, type ModelArrays } from "../src/theme/model";
+import { modelExtent } from "../src/render/building-lod";
+import { FACADE, SURFACE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { tower } from "../src/theme/north-american/generators";
 
@@ -190,6 +191,129 @@ describe("the North American theme's models", () => {
       }
       expect(shapes.size, id).toBe(theme.modelCount(id));
     }
+  });
+});
+
+// Issue #503: R1 reads as R1. A plex is built as one large house, houses come
+// in more shapes, and both have trees in their yards.
+describe("the R1 types' models", () => {
+  interface Part {
+    surface: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }
+
+  /** The box round each part of a model, as the ranges of vertices `parts` gives, with its first vertex's surface. */
+  function partsOf(m: ModelArrays): Part[] {
+    const starts = m.parts ?? Uint32Array.of(0);
+    const total = m.surfaces.length;
+    const out: Part[] = [];
+    for (let p = 0; p < starts.length; p++) {
+      const from = starts[p] ?? 0;
+      const to = p + 1 < starts.length ? (starts[p + 1] ?? total) : total;
+      const e: Part = { surface: m.surfaces[from] ?? 0, minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      for (let v = from; v < to; v++) {
+        const [x, y, z] = [m.positions[v * 3] ?? 0, m.positions[v * 3 + 1] ?? 0, m.positions[v * 3 + 2] ?? 0];
+        [e.minX, e.maxX, e.minY, e.maxY, e.minZ, e.maxZ] = [Math.min(e.minX, x), Math.max(e.maxX, x), Math.min(e.minY, y), Math.max(e.maxY, y), Math.min(e.minZ, z), Math.max(e.maxZ, z)];
+      }
+      out.push(e);
+    }
+    return out;
+  }
+
+  const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+
+  it("builds a plex as one house: two floors at most under a pitched roof, no taller than a house", () => {
+    const t = BUILDING_TYPES.find((b) => b.id === "plex");
+    for (let k = 0; k < theme.modelCount("plex"); k++) {
+      const label = `plex model ${k}`;
+      const m = theme.model("plex", k, t?.width[1] ?? 3, theme.modelDepth("plex"));
+      let top = 0;
+      let pitched = false;
+      for (let v = 0; v < m.surfaces.length; v++) {
+        if (OUTSIDE.includes(m.surfaces[v] ?? 0)) continue;
+        top = Math.max(top, m.positions[v * 3 + 1] ?? 0);
+        const ny = m.normals[v * 3 + 1] ?? 0;
+        if (m.surfaces[v] === SURFACE.roof && ny > 0.3 && ny < 0.95) pitched = true;
+        // No window above the second floor.
+        if ((m.facades[v * 4 + 3] ?? 0) > 0) expect(m.facades[v * 4 + 1] ?? 0, label).toBeLessThanOrEqual(2 + 1e-6);
+      }
+      expect(top, label).toBeLessThan(12);
+      expect(pitched, label).toBe(true);
+    }
+    // In a house's colours, not the brick of a row of townhomes.
+    expect(theme.palette("plex")).toBe(theme.palette("single-family-home"));
+  });
+
+  it("gives the single family home twelve models, no two alike, with the garage on either side", () => {
+    expect(theme.modelCount("single-family-home")).toBeGreaterThanOrEqual(12);
+    const shapes = new Set<string>();
+    const garageSides = new Set<number>();
+    for (let k = 0; k < theme.modelCount("single-family-home"); k++) {
+      const m = theme.model("single-family-home", k, 2, theme.modelDepth("single-family-home"));
+      shapes.add([...m.positions].map((x) => x.toFixed(2)).join());
+      for (let v = 0; v < m.surfaces.length; v++) if (m.facades[v * 4 + 3] === FACADE.doors) garageSides.add(Math.sign(m.positions[v * 3] ?? 0));
+    }
+    expect(shapes.size).toBe(theme.modelCount("single-family-home"));
+    expect(garageSides).toEqual(new Set([-1, 1]));
+  });
+
+  it("winds every face of a house turned over left to right so its normal points out", () => {
+    for (let k = 0; k < theme.modelCount("single-family-home"); k++) {
+      const m = theme.model("single-family-home", k, 2, theme.modelDepth("single-family-home"));
+      const at = (v: number): V3 => [m.positions[v * 3] ?? 0, m.positions[v * 3 + 1] ?? 0, m.positions[v * 3 + 2] ?? 0];
+      for (let i = 0; i < m.indices.length; i += 3) {
+        const [a, b, c] = [at(m.indices[i] ?? 0), at(m.indices[i + 1] ?? 0), at(m.indices[i + 2] ?? 0)];
+        const v = m.indices[i] ?? 0;
+        const normal: V3 = [m.normals[v * 3] ?? 0, m.normals[v * 3 + 1] ?? 0, m.normals[v * 3 + 2] ?? 0];
+        const n = cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        expect(dot(n, normal), `model ${k}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("puts trees in most yards, each clear of the building and off the drive, at every width", () => {
+    for (const id of ["single-family-home", "plex"]) {
+      const t = BUILDING_TYPES.find((b) => b.id === id);
+      let treed = 0;
+      let models = 0;
+      for (let k = 0; k < theme.modelCount(id); k++) {
+        for (let w = t?.width[0] ?? 1; w <= (t?.width[1] ?? 1); w++) {
+          const label = `${id} model ${k} width ${w}`;
+          const parts = partsOf(theme.model(id, k, w, theme.modelDepth(id)));
+          const body = parts.filter((p) => !OUTSIDE.includes(p.surface) && p.maxY > 0.31);
+          const drives = parts.filter((p) => p.surface === SURFACE.paving);
+          const crowns = parts.filter((p) => p.surface === SURFACE.leaves);
+          const trunks = parts.filter((p) => p.surface === SURFACE.bark);
+          models++;
+          if (crowns.length > 0) treed++;
+          // A crown is two parts, its top and its underside.
+          expect(trunks.length * 2, label).toBe(crowns.length);
+          for (const c of crowns) {
+            for (const b of body) {
+              const apart = c.maxX <= b.minX || c.minX >= b.maxX || c.maxZ <= b.minZ || c.minZ >= b.maxZ;
+              expect(apart, `${label}: a crown at ${c.minX.toFixed(1)}..${c.maxX.toFixed(1)}, ${c.minZ.toFixed(1)}..${c.maxZ.toFixed(1)} reaches the building`).toBe(true);
+            }
+          }
+          for (const s of trunks) {
+            const [x, z] = [(s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2];
+            expect(drives.some((d) => x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ), `${label}: a trunk on the drive`).toBe(false);
+          }
+        }
+      }
+      expect(treed / models, id).toBeGreaterThan(0.8);
+    }
+  });
+
+  it("leaves the trees out of the extent the box form, the scaffolding and picking take", () => {
+    const m = theme.model("single-family-home", 1, 2, theme.modelDepth("single-family-home"));
+    const all = modelExtent(m.positions, m.surfaces, [SURFACE.paving]);
+    const building = modelExtent(m.positions, m.surfaces, OUTSIDE);
+    expect(building.maxZ - building.minZ).toBeLessThan(all.maxZ - all.minZ);
   });
 });
 

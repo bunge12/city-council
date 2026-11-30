@@ -185,11 +185,11 @@ export interface Extent {
  * `skip`: the theme's paving, so a flat block is the building and not its car park.
  * A model with nothing else gets the box round everything.
  */
-export function modelExtent(positions: ArrayLike<number>, surfaces: ArrayLike<number>, skip: number): Extent {
+export function modelExtent(positions: ArrayLike<number>, surfaces: ArrayLike<number>, skip: readonly number[]): Extent {
   const e: Extent = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
   const take = (all: boolean) => {
     for (let v = 0; v < surfaces.length; v++) {
-      if (!all && surfaces[v] === skip) continue;
+      if (!all && skip.includes(surfaces[v] ?? -1)) continue;
       const x = positions[v * 3] ?? 0;
       const y = positions[v * 3 + 1] ?? 0;
       const z = positions[v * 3 + 2] ?? 0;
@@ -273,6 +273,8 @@ export function splitFacadeUse(up: number): { up: number; use: number } {
 export interface FixedColours {
   glass: number;
   paving: number;
+  leaves: number;
+  bark: number;
 }
 
 /**
@@ -366,7 +368,7 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
     const m = item.model;
     const c = Math.cos(item.angle);
     const s = Math.sin(item.angle);
-    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving)];
+    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark)];
     const n = m.surfaces.length;
     for (let k = 0; k < n; k++) {
       place(item, m.positions[k * 3] ?? 0, m.positions[k * 3 + 1] ?? 0, m.positions[k * 3 + 2] ?? 0, at, 0);

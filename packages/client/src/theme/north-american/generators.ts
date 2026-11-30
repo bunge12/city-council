@@ -6,8 +6,9 @@
 // for now; a generator can be replaced by a better one, or by an authored
 // model, without touching the sim or the renderer.
 //
-// The kits below are the shapes the generators share: a house, a row of
-// units, a block, a tower on a podium, a shed and a tank farm.
+// The kits below are the shapes the generators share: a house, a plex built
+// as one large house, a row of units, a block, a tower on a podium, a shed
+// and a tank farm. A house or a plex has trees in its yard (issue #503).
 
 import { FACADE, ModelBuilder, SURFACE, type Facade, type FacadeKind, type ModelArrays } from "../model";
 import { landmarkTypeId } from "../theme";
@@ -28,7 +29,7 @@ export const BASE_DEPTH = 13;
 /** Height of the base above the ground at its highest corner. */
 const BASE_TOP = 0.3;
 
-const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING } = SURFACE;
+const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING, leaves: LEAVES, bark: BARK } = SURFACE;
 
 function facade(kind: FacadeKind, spacing: number, floor: number): Facade {
   return { kind, spacing, floor };
@@ -63,8 +64,12 @@ function plantRoom(b: ModelBuilder, x0: number, x1: number, z0: number, z1: numb
 
 // The kits.
 
+/** Which yard trees a house or plex has (issue #503). */
+export type YardTrees = "none" | "back" | "both";
+
 export interface HouseVariant {
   floors: 1 | 2;
+  /** `gable` has its ridge along the road, `side-gable` a gable end to the road. */
   roof: "gable" | "hip" | "side-gable";
   porch: boolean;
   garage: boolean;
@@ -72,44 +77,275 @@ export interface HouseVariant {
   front: number;
   /** Metres between windows. */
   spacing: number;
+  /** Share of the width beside the garage the house takes on a lot two cells wide; the rest is a side yard. */
+  cover: number;
+  /** Most metres the house reaches back from its front wall. */
+  deep: number;
+  /** Garage and drive on the left, not the right. */
+  mirror: boolean;
+  /** A gabled wing a step forward of the front wall, at the end away from the garage. Ridge along the road only. */
+  wing: boolean;
+  chimney: boolean;
+  /** A tree behind the house, or one behind and one in front. */
+  trees: YardTrees;
+  /** Its trees are conifers. */
+  conifer: boolean;
 }
 
-/** A detached house with a yard, a porch and a garage on a drive. */
+/** A rectangle in a model's frame: x0, x1, z0, z1. */
+type Rect = readonly [number, number, number, number];
+
+/**
+ * A yard tree (issue #503): a trunk under a broadleaf crown of radius `r`,
+ * round as the decorative trees are, or under a cone. Each crown is closed
+ * all round; the trunk's ends are in the crown and under the ground.
+ */
+function tree(b: ModelBuilder, x: number, z: number, r: number, conifer: boolean): void {
+  if (conifer) {
+    const low = 1.3;
+    b.prism(x, z, 0.16, -0.2, low + 0.5, 5, BARK, null);
+    b.dome(x, z, r, low, -0.35, 7, 1, LEAVES);
+    b.dome(x, z, r, low, r * 2.3, 7, 1, LEAVES);
+  } else {
+    const waist = 2 + r * 0.6;
+    b.prism(x, z, 0.2, -0.2, waist, 5, BARK, null);
+    b.dome(x, z, r, waist, -r * 0.6, 7, 2, LEAVES);
+    b.dome(x, z, r, waist, r * 1.1, 7, 2, LEAVES);
+  }
+}
+
+/**
+ * Plants a tree of radius `r` at (x, z) if its crown clears `body`, the
+ * building with its eaves, porch and garage, by 0.3 m and its trunk stands
+ * off every drive. Returns whether it did.
+ */
+function plant(b: ModelBuilder, body: Rect, drives: readonly Rect[], x: number, z: number, r: number, conifer: boolean): boolean {
+  const [x0, x1, z0, z1] = body;
+  const clear = x + r <= x0 - 0.3 || x - r >= x1 + 0.3 || z + r <= z0 - 0.3 || z - r >= z1 + 0.3;
+  const onDrive = drives.some(([a, c, e, f]) => x >= a - 0.5 && x <= c + 0.5 && z >= e - 0.5 && z <= f + 0.5);
+  if (!clear || onDrive) return false;
+  tree(b, x, z, r, conifer);
+  return true;
+}
+
+/**
+ * The yard trees of a lot: behind the building, at the side `side` (-1 or
+ * 1) and, on a lot wide enough, at the other side too; and with `both`, in
+ * front at the side away from the drive where the front yard has room. Each
+ * stays inside the lot.
+ */
+function yardTrees(b: ModelBuilder, lot: Lot, body: Rect, drives: readonly Rect[], trees: YardTrees, conifer: boolean, side: -1 | 1): void {
+  if (trees === "none") return;
+  const back = body[2] + lot.d / 2;
+  const r = Math.min(2.6, (back - 1.2) / 2, lot.w / 2 - 0.6);
+  if (r >= 1.4) {
+    const z = -lot.d / 2 + 0.4 + r;
+    const x = lot.w / 2 - 0.4 - r;
+    plant(b, body, drives, side * x, z, r, conifer);
+    if (lot.w >= 20) plant(b, body, drives, -side * x, z, r * 0.85, !conifer);
+  }
+  if (trees !== "both") return;
+  const f = Math.min(1.8, lot.w / 2 - 0.6);
+  const z = lot.d / 2 - 0.4 - f;
+  plant(b, body, drives, side * (lot.w / 2 - 0.4 - f), z, f, conifer);
+}
+
+/** A porch across x0..x1 in front of a wall at z1: a deck, a roof on two posts. */
+function porch(b: ModelBuilder, x0: number, x1: number, z1: number): void {
+  b.box(x0, x1, -BASE_DEPTH, BASE_TOP + 0.15, z1, z1 + 1.8, TRIM, TRIM);
+  b.box(x0, x1, 2.6, 2.85, z1, z1 + 1.9, TRIM, ROOF);
+  b.box(x0, x0 + 0.2, BASE_TOP, 2.6, z1 + 1.6, z1 + 1.8, TRIM, null);
+  b.box(x1 - 0.2, x1, BASE_TOP, 2.6, z1 + 1.6, z1 + 1.8, TRIM, null);
+}
+
+/** A garage over x0..x1 with its front at z1, and its drive to the road at `road`. Returns the drive. */
+function garage(b: ModelBuilder, x0: number, x1: number, z1: number, road: number): Rect {
+  const z0 = z1 - 6.5;
+  base(b, x0, x1, z0, z1);
+  b.box(x0, x1, BASE_TOP, 3, z0, z1, WALL, null, facade(FACADE.doors, 3.6, 3));
+  b.gable(x0, x1, z0, z1, 3, 1.2, false, ROOF, WALL, 0.25);
+  return drive(b, x0 + 0.3, x1 - 0.3, z1, road);
+}
+
+/** A drive or a path over x0..x1 from z0 to the road at z1. */
+function drive(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): Rect {
+  paving(b, x0, x1, z0, z1);
+  return [x0, x1, z0, z1];
+}
+
+/** A chimney of brick in the trim colour, at (x, z), from inside the walls to above the ridge at `ridge`. */
+function chimney(b: ModelBuilder, x: number, z: number, wallTop: number, ridge: number): void {
+  b.box(x - 0.45, x + 0.45, wallTop - 0.5, ridge + 0.7, z - 0.45, z + 0.45, TRIM, TRIM);
+}
+
+/** Where a chimney stands on a roof over x0..x1, z0..z1: on the ridge, near the end away from a house's wing. */
+function chimneyAt(roof: HouseVariant["roof"], x0: number, x1: number, z0: number, z1: number): [number, number] {
+  if (roof === "gable") return [x1 - 1.1, (z0 + z1) / 2];
+  if (roof === "side-gable") return [(x0 + x1) / 2, z0 + 1.1];
+  return [(x0 + x1) / 2, (z0 + z1) / 2];
+}
+
+/** The walls and roof of a house-sized block over x0..x1, z0..z1, `floors` high, its ridge `pitch` metres up per metre of its narrower side. Returns the top of its walls and of its ridge. */
+function houseBlock(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, floors: number, roof: HouseVariant["roof"], pitch: number, spacing: number): { top: number; ridge: number } {
+  const storey = 2.9;
+  const top = BASE_TOP + floors * storey;
+  base(b, x0, x1, z0, z1);
+  b.box(x0, x1, BASE_TOP, top, z0, z1, WALL, null, facade(FACADE.windows, spacing, storey));
+  const rise = Math.min(x1 - x0, z1 - z0) * pitch;
+  if (roof === "hip") b.hip(x0, x1, z0, z1, top, rise, ROOF);
+  else b.gable(x0, x1, z0, z1, top, rise, roof === "gable", ROOF, WALL);
+  return { top, ridge: top + rise };
+}
+
+/**
+ * A gabled wing over x0..x1 stepping forward of a front wall at z1 to
+ * `front`, reaching back to the middle of the block at `zm` under a ridge
+ * lower than the block's, so it meets the block's roof.
+ */
+function wing(b: ModelBuilder, x0: number, x1: number, zm: number, front: number, top: number, ridge: number, spacing: number): void {
+  base(b, x0, x1, zm, front);
+  b.box(x0, x1, BASE_TOP, top, zm, front, WALL, null, facade(FACADE.windows, spacing, 2.9));
+  b.gable(x0, x1, zm, front, top, Math.min((x1 - x0) * 0.5, (ridge - top) * 0.85), false, ROOF, WALL, 0.3);
+}
+
+/** A model turned over left to right: x negated, and each triangle wound the other way so it still faces out. */
+function mirrored(m: ModelArrays): ModelArrays {
+  const positions = m.positions.slice();
+  const normals = m.normals.slice();
+  for (let v = 0; v < positions.length; v += 3) {
+    positions[v] = -(positions[v] ?? 0);
+    normals[v] = -(normals[v] ?? 0);
+  }
+  const indices = m.indices.slice();
+  for (let k = 0; k + 2 < indices.length; k += 3) {
+    const t = indices[k + 1] ?? 0;
+    indices[k + 1] = indices[k + 2] ?? 0;
+    indices[k + 2] = t;
+  }
+  return { ...m, positions, normals, indices };
+}
+
+/** A detached house with a yard, often a porch, a garage on a drive and trees. */
 export function house(lot: Lot, v: HouseVariant): ModelArrays {
   const b = new ModelBuilder();
-  const garage = v.garage && lot.w >= 12;
+  const hasGarage = v.garage && lot.w >= 12;
   const side = Math.min(1.5, lot.w * 0.1);
   const x0 = -lot.w / 2 + side;
-  const x1 = lot.w / 2 - side - (garage ? 4 : 0);
+  const room = lot.w / 2 - side - (hasGarage ? 4 : 0);
+  const x1 = x0 + (room - x0) * (lot.w >= 12 ? v.cover : 1);
   const z1 = lot.d / 2 - Math.min(v.front, lot.d * 0.3);
-  const z0 = Math.max(-lot.d / 2 + Math.max(2, lot.d * 0.2), z1 - 11);
-  const storey = 2.9;
-  const top = BASE_TOP + v.floors * storey;
-  base(b, x0, x1, z0, z1);
-  b.box(x0, x1, BASE_TOP, top, z0, z1, WALL, null, facade(FACADE.windows, v.spacing, storey));
-  const rise = Math.min(x1 - x0, z1 - z0) * 0.38;
-  if (v.roof === "hip") b.hip(x0, x1, z0, z1, top, rise, ROOF);
-  else b.gable(x0, x1, z0, z1, top, rise, v.roof === "gable", ROOF, WALL);
-  if (v.porch) {
-    const p0 = x0 + 0.6;
-    const p1 = Math.min(x1 - 0.6, p0 + Math.max(3, (x1 - x0) * 0.45));
-    b.box(p0, p1, -BASE_DEPTH, BASE_TOP + 0.15, z1, z1 + 1.8, TRIM, TRIM);
-    b.box(p0, p1, 2.6, 2.85, z1, z1 + 1.9, TRIM, ROOF);
-    b.box(p0, p0 + 0.2, BASE_TOP, 2.6, z1 + 1.6, z1 + 1.8, TRIM, null);
-    b.box(p1 - 0.2, p1, BASE_TOP, 2.6, z1 + 1.6, z1 + 1.8, TRIM, null);
+  const z0 = Math.max(-lot.d / 2 + Math.max(2, lot.d * 0.2), z1 - v.deep);
+  const { top, ridge } = houseBlock(b, x0, x1, z0, z1, v.floors, v.roof, 0.38, v.spacing);
+  // The frontmost wall, eave or porch, and the far end of anything built.
+  let front = z1 + 0.4;
+  let right = x1 + 0.4;
+  let p0 = x0 + 0.6;
+  if (v.wing && v.roof === "gable" && x1 - x0 >= 8) {
+    const w1 = x0 + 0.6 + Math.min(5, (x1 - x0) * 0.42);
+    wing(b, x0 + 0.6, w1, (z0 + z1) / 2, z1 + 2.2, top, ridge, v.spacing);
+    p0 = w1 + 0.3;
+    front = z1 + 2.5;
   }
-  if (garage) {
+  const p1 = Math.min(x1 - 0.6, p0 + Math.max(3, (x1 - x0) * 0.45));
+  const porched = v.porch && p1 - p0 >= 2;
+  if (porched) {
+    porch(b, p0, p1, z1);
+    front = Math.max(front, z1 + 1.9);
+  }
+  if (v.chimney) {
+    const [cx, cz] = chimneyAt(v.roof, x0, x1, z0, z1);
+    chimney(b, cx, cz, top, ridge);
+  }
+  const drives: Rect[] = [];
+  if (hasGarage) {
     // Clear of the house by more than the garage's eave, so its gable end does not lie on the house's wall.
     const g0 = x1 + 0.3;
-    const g1 = g0 + 3.6;
-    const gz0 = z1 - 6.5;
-    base(b, g0, g1, gz0, z1);
-    b.box(g0, g1, BASE_TOP, 3, gz0, z1, WALL, null, facade(FACADE.doors, 3.6, 3));
-    b.gable(g0, g1, gz0, z1, 3, 1.2, false, ROOF, WALL, 0.25);
-    paving(b, g0 + 0.3, g1 - 0.3, z1, lot.d / 2);
+    drives.push(garage(b, g0, g0 + 3.6, z1, lot.d / 2));
+    right = g0 + 3.85;
+  } else if (room - x1 >= 2.6) {
+    drives.push(drive(b, x1 + 0.6, x1 + 2.6, z1 - 3, lot.d / 2));
   } else {
-    paving(b, x0 + 0.6, x0 + 1.8, z1 + (v.porch ? 1.8 : 0), lot.d / 2);
+    drives.push(drive(b, x0 + 0.6, x0 + 1.8, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
   }
+  yardTrees(b, lot, [x0 - 0.4, right, z0 - 0.4, front], drives, v.trees, v.conifer, -1);
+  const m = b.build();
+  return v.mirror ? mirrored(m) : m;
+}
+
+export interface PlexVariant {
+  floors: 1 | 2;
+  /** Most metres of road front the block takes. */
+  width: number;
+  /** Most metres it reaches back from its front wall. */
+  deep: number;
+  roof: HouseVariant["roof"];
+  /** Metres the ridge rises per metre of the block's narrower side: about 0.5 makes an attic floor. */
+  pitch: number;
+  /** A porch at each end, one in the middle, or one across the whole front. */
+  entries: "ends" | "middle" | "full";
+  /** A garage at each end on its own drive. */
+  garages: boolean;
+  /** A gabled wing a step forward at each end. Ridge along the road only. */
+  wings: boolean;
+  front: number;
+  spacing: number;
+  chimney: boolean;
+  trees: YardTrees;
+  conifer: boolean;
+}
+
+/**
+ * A duplex, triplex or fourplex built as one large house (issue #503): one
+ * block of at most two floors under a pitched roof, with its units' doors
+ * on porches and their drives beside it, as R1 zones that allow plexes ask.
+ */
+export function plex(lot: Lot, v: PlexVariant): ModelArrays {
+  const b = new ModelBuilder();
+  const side = Math.min(1.5, lot.w * 0.1);
+  // Room at each end for a garage, a drive at each end for two front doors, or one drive.
+  const ends = v.garages ? 4.2 : v.entries === "ends" ? 2.9 : 0;
+  const one = !v.garages && v.entries !== "ends";
+  const w = Math.min(v.width, lot.w - 2 * (side + ends) - (one ? 2.9 : 0));
+  const x0 = -w / 2 + (one ? 1.45 : 0);
+  const x1 = x0 + w;
+  const z1 = lot.d / 2 - Math.min(v.front, lot.d * 0.3);
+  const z0 = Math.max(-lot.d / 2 + Math.max(2, lot.d * 0.2), z1 - v.deep);
+  const { top, ridge } = houseBlock(b, x0, x1, z0, z1, v.floors, v.roof, v.pitch, v.spacing);
+  let front = z1 + 0.4;
+  let left = x0 - 0.4;
+  let right = x1 + 0.4;
+  let p0 = x0 + 0.6;
+  let p1 = x1 - 0.6;
+  if (v.wings && v.roof === "gable" && w >= 12) {
+    const ww = Math.min(4.5, w * 0.28);
+    wing(b, x0 + 0.6, x0 + 0.6 + ww, (z0 + z1) / 2, z1 + 2.2, top, ridge, v.spacing);
+    wing(b, x1 - 0.6 - ww, x1 - 0.6, (z0 + z1) / 2, z1 + 2.2, top, ridge, v.spacing);
+    p0 += ww + 0.3;
+    p1 -= ww + 0.3;
+    front = z1 + 2.5;
+  }
+  if (v.entries === "full") porch(b, p0, p1, z1);
+  else if (v.entries === "middle") porch(b, -2 + (x0 + x1) / 2, 2 + (x0 + x1) / 2, z1);
+  else {
+    const each = Math.min(3.2, (p1 - p0) / 2 - 0.5);
+    porch(b, p0, p0 + each, z1);
+    porch(b, p1 - each, p1, z1);
+  }
+  front = Math.max(front, z1 + 1.9);
+  if (v.chimney) {
+    const [cx, cz] = chimneyAt(v.roof, x0, x1, z0, z1);
+    chimney(b, v.roof === "gable" ? (x0 + x1) / 2 : cx, cz, top, ridge);
+  }
+  const drives: Rect[] = [];
+  if (v.garages) {
+    drives.push(garage(b, x0 - 3.9, x0 - 0.3, z1, lot.d / 2), garage(b, x1 + 0.3, x1 + 3.9, z1, lot.d / 2));
+    left = x0 - 4.15;
+    right = x1 + 4.15;
+  } else {
+    drives.push(drive(b, x0 - 2.6, x0 - 0.6, z1 - 4, lot.d / 2));
+    if (!one) drives.push(drive(b, x1 + 0.6, x1 + 2.6, z1 - 4, lot.d / 2));
+  }
+  yardTrees(b, lot, [left, right, z0 - 0.4, front], drives, v.trees, v.conifer, 1);
   return b.build();
 }
 
@@ -126,7 +362,7 @@ export interface RowVariant {
   spacing: number;
 }
 
-/** A row of units side by side: plexes, townhomes, shops with flats over them. */
+/** A row of units side by side: townhomes, shops with flats over them. */
 export function row(lot: Lot, v: RowVariant): ModelArrays {
   const b = new ModelBuilder();
   const side = lot.w >= 16 ? 0.8 : 0.4;
@@ -460,13 +696,37 @@ function of<V>(kit: (lot: Lot, v: V) => ModelArrays, variants: readonly V[]): { 
   return { generate: (lot, k) => kit(lot, variants[k % variants.length] as V), models: variants.length };
 }
 
-const H = (floors: 1 | 2, roof: HouseVariant["roof"], porch: boolean, garage: boolean, front = 6, spacing = 3.2): HouseVariant => ({
+const H = (floors: 1 | 2, roof: HouseVariant["roof"], porch: boolean, garage: boolean, more: Partial<HouseVariant> = {}): HouseVariant => ({
   floors,
   roof,
   porch,
   garage,
-  front,
-  spacing,
+  front: 6,
+  spacing: 3.2,
+  cover: 1,
+  deep: 11,
+  mirror: false,
+  wing: false,
+  chimney: false,
+  trees: "back",
+  conifer: false,
+  ...more,
+});
+const P = (width: number, roof: PlexVariant["roof"], entries: PlexVariant["entries"], more: Partial<PlexVariant> = {}): PlexVariant => ({
+  floors: 2,
+  width,
+  deep: 11,
+  roof,
+  pitch: 0.38,
+  entries,
+  garages: false,
+  wings: false,
+  front: 6.5,
+  spacing: 3,
+  chimney: false,
+  trees: "back",
+  conifer: false,
+  ...more,
 });
 const R = (floors: number, unit: number, roof: RowVariant["roof"], stagger: boolean, shops = false, front = 4, spacing = 2.8): RowVariant => ({
   floors,
@@ -511,15 +771,33 @@ const S = (height: number, roof: ShedVariant["roof"], front: ShedVariant["front"
 /** Every type's generator, by the type's id in `buildings.json`. */
 export const GENERATORS: Readonly<Record<string, { generate: Generator; models: number }>> = {
   // Residential.
+  // Twelve houses (issue #503): set back from 5 to 7 m, filling more or less
+  // of the lot's width, the garage on either side, some with a front wing,
+  // a chimney, a tree in front as well as behind, or conifers.
   "single-family-home": of(house, [
-    H(2, "gable", true, true),
-    H(1, "hip", false, true, 7),
-    H(2, "side-gable", true, false, 5),
-    H(1, "gable", true, false, 6, 2.6),
-    H(2, "hip", true, true, 6, 3.6),
-    H(1, "side-gable", false, true, 8, 2.8),
+    H(2, "gable", true, true, { wing: true, chimney: true }),
+    H(1, "hip", false, true, { front: 7, cover: 0.9, mirror: true, trees: "both" }),
+    H(2, "side-gable", true, false, { front: 5, cover: 0.8, deep: 10, conifer: true }),
+    H(1, "gable", true, false, { spacing: 2.6, wing: true, mirror: true }),
+    H(2, "hip", true, true, { spacing: 3.6, chimney: true, deep: 10 }),
+    H(1, "side-gable", false, true, { front: 7, spacing: 2.8, mirror: true, trees: "both" }),
+    H(2, "gable", false, true, { front: 5, cover: 0.85, mirror: true, chimney: true, conifer: true }),
+    H(1, "hip", true, false, { front: 6.5, cover: 0.75, deep: 9.5, trees: "both" }),
+    H(2, "side-gable", false, true, { front: 6.5, deep: 9, chimney: true }),
+    H(1, "gable", false, true, { front: 7, cover: 0.95, deep: 12, wing: true, mirror: true }),
+    H(2, "hip", false, false, { front: 5.5, cover: 0.8, mirror: true, trees: "both", conifer: true }),
+    H(1, "side-gable", true, true, { spacing: 3, chimney: true }),
   ]),
-  plex: of(row, [R(2, 8, "gable", false), R(3, 12, "flat", false, false, 5, 3), R(2, 12, "gable", true, false, 5), R(2, 10, "gable", true, false, 6, 3.4)]),
+  // Plexes built as one large house (issue #503): a side by side duplex
+  // with a wing at each end, a duplex between two garages, an up-down
+  // triplex under a steep gable, a hipped fourplex and a one-floor duplex.
+  plex: of(plex, [
+    P(17, "gable", "ends", { wings: true, chimney: true }),
+    P(12, "hip", "ends", { garages: true }),
+    P(10, "side-gable", "full", { deep: 14, pitch: 0.5, trees: "both" }),
+    P(14, "hip", "middle", { deep: 13, chimney: true, trees: "both", conifer: true }),
+    P(16, "gable", "ends", { floors: 1, deep: 10, spacing: 2.8, chimney: true }),
+  ]),
   townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 4, 2.6), R(3, 5.5, "flat", false, false, 3, 2.4)]),
   apartments: of(block, [
     B(4, "windows", "flat", { front: 5, cover: 0.7 }),
@@ -577,7 +855,12 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   "shopping-centre": of(shed, [S(14, "flat", "storefront", "front"), S(12, "flat", "curtain", "front"), S(16, "saw", "storefront", "front")]),
 
   // Office.
-  "converted-house-office": of(house, [H(2, "gable", true, false, 7), H(2, "hip", true, true, 6), H(2, "side-gable", false, false, 5), H(2, "gable", false, true, 6, 2.8)]),
+  "converted-house-office": of(house, [
+    H(2, "gable", true, false, { front: 7, trees: "none" }),
+    H(2, "hip", true, true, { trees: "none" }),
+    H(2, "side-gable", false, false, { front: 5, trees: "none" }),
+    H(2, "gable", false, true, { spacing: 2.8, trees: "none" }),
+  ]),
   "low-office-block": of(block, [
     B(2, "lobby", "flat", { front: 6, forecourt: true, storey: 3.8 }),
     B(3, "windows", "flat", { front: 5, storey: 3.8, spacing: 3.5 }),
