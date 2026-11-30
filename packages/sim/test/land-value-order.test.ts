@@ -291,6 +291,9 @@ describe("the grower's order", () => {
             ok(state, "BulldozeBuilding", { buildings: [seeBuilding(state.buildings, home)] });
           }
           if (day === 14) ok(state, "BuildRoad", { from: { x: l.xs - CELL * 20, z: l.zs - CELL * 8 }, to: { x: l.xs + CELL * 20, z: l.zs - CELL * 8 }, type: "street" });
+          // Candidates already filed, rezoned and back: filed again where they were worked out before (#496).
+          if (day === 18) zoneRect(state, "commercial", 1, { x: l.x0 + CELL * 70 + 2, z: l.z0 + 5 + 24 }, { x: l.x0 + CELL * 94 - 2, z: l.z0 + 5 + 24 }, 44);
+          if (day === 20) zoneFactoryStrip(l);
         }
       }),
     );

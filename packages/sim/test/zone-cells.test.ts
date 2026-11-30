@@ -247,6 +247,9 @@ describe("ZoneCells", () => {
       [rect([4160, 4470], [4400, 4470], 40), rect([4620, 4470], [4620, 4700], 40), rect([4620, 4700], [4620, 4930], 40), rect([4160, 4930], [4400, 4930], 30)],
       // Along a diagonal, at an angle.
       Array.from({ length: 6 }, (_, k) => rect([4170 + 80 * k, 4470 + 80 * k], [4230 + 80 * k, 4530 + 80 * k], 50)),
+      // Big enough to hold whole buckets, which are taken without each cell's corners (#496): square on, side by side, and turned.
+      [rect([4150, 4580], [4406, 4580], 256), rect([4406, 4580], [4662, 4580], 256), rect([4150, 4836], [4406, 4836], 200)],
+      [rect([4200, 4500], [4380, 4680], 240), rect([4600, 4500], [4420, 4680], 180)],
     ];
     for (const rects of strokes) {
       const plan = planZoneCells(state, zone("commercial", 2, rects).payload);
