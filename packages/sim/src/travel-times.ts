@@ -17,7 +17,9 @@
 // roads gives it the tick by which the table is rebuilt, from the size of
 // the work: zones with a source times road nodes, over
 // `rebuildSettlesPerTick`. Small cities rebuild at once. A big one
-// compacts the road graph on the next step, then settles up to
+// starts over three steps (`START_STEPS`): it leaves the step after the
+// change to the zoning cells, finds each zone's source on the next and
+// compacts the road graph on the one after. Then it settles up to
 // `rebuildSettlesPerTick` nodes a step over that many ticks, stopping a
 // row's search part way when the share runs out and carrying it on in the
 // next step, and the step whose tick is last before the ready tick
@@ -125,11 +127,17 @@ interface TravelTimes {
   sources: Int32Array | null;
   rebuild: Rebuild | null;
   /**
-   * A rebuild due to start on the next step: the step that applied the
-   * change spent its time on it. The roads stay as they were: a change
-   * before then starts it again.
+   * Steps still to go before a rebuild that is due builds its first row,
+   * `START_STEPS` down to 1, or 0 when none is due. The roads stay as they
+   * were: a change before then starts it again.
    */
-  waiting: boolean;
+  waiting: number;
+  /** The sources the start found, for the step that compacts the graph. Null until then. */
+  found: Int32Array | null;
+  /** Segments that came or went, counted from the network's events, as it stood when `found` was taken. */
+  foundAt: number;
+  /** Segments that came or went since the network was first watched. */
+  events: number;
   /**
    * How many live road segments end at each node, kept from the network's
    * events, so the step that applies a change of roads knows the size of
@@ -173,7 +181,10 @@ function watched(net: RoadNetwork): TravelTimes {
       table: null,
       sources: null,
       rebuild: null,
-      waiting: false,
+      waiting: 0,
+      found: null,
+      foundAt: 0,
+      events: 0,
       roadDegree: new Int32Array(0),
       zoneRoadNodes: new Int32Array(TRAVEL_ZONES),
       roadNodes: 0,
@@ -196,10 +207,12 @@ function watched(net: RoadNetwork): TravelTimes {
       nodeRemoving: () => undefined,
       segmentAdded: (seg) => {
         made.touched = true;
+        made.events++;
         countSegment(made, seg, 1);
       },
       segmentRemoving: (seg) => {
         made.touched = true;
+        made.events++;
         countSegment(made, seg, -1);
       },
     });
@@ -399,9 +412,42 @@ function compact(tt: TravelTimes, sources: Int32Array): { graph: CompactGraph; c
   return { graph: { size: n, first, to, time, zoneOf }, compactSources };
 }
 
-/** Finds the sources and compacts the graph for a rebuild from the roads as they are now, and starts it with no rows built. */
+/**
+ * The steps a rebuild too big for one step takes before its first row
+ * (#496). The functions that start one run only on a change of roads, and
+ * an engine drops the compiled code of a function that has not run for a
+ * few collections, so after a quiet spell they run several times slower:
+ * on the city of 200,000 residents, about 5 ms to find the sources and 9 ms
+ * to compact the graph, against 0.7 ms and 1 ms. Together, in the step
+ * after the change, they landed on the slice of zoning cells the new road
+ * sent round, and that step passed the tick. So:
+ *
+ * 1. the step after the change builds nothing, and is left to the cells;
+ * 2. the next finds each zone's source;
+ * 3. the next compacts the graph.
+ *
+ * Not balance: no machine may tell them apart, and the ready tick counts
+ * them in.
+ */
+const START_STEPS = 3;
+
+/** The first half of starting a rebuild: each zone's source, and the road nodes marked for `compact`. */
+function findStart(tt: TravelTimes): void {
+  tt.found = findSources(tt).sources;
+  tt.foundAt = tt.events;
+}
+
+/**
+ * Finds the sources, unless `findStart` has for the roads as they are, and
+ * compacts the graph for a rebuild from the roads as they are now, and
+ * starts it with no rows built. A segment that came and went since the
+ * sources were found, as a command's check may build and take back, finds
+ * them again: the marks `compact` reads are theirs.
+ */
 function startRebuild(tt: TravelTimes): void {
-  const { sources } = findSources(tt);
+  if (tt.found === null || tt.foundAt !== tt.events) findStart(tt);
+  const sources = tt.found as Int32Array;
+  tt.found = null;
   const { graph, compactSources } = compact(tt, sources);
   const rows: number[] = [];
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((compactSources[zone] ?? -1) >= 0) rows.push(zone);
@@ -552,7 +598,8 @@ function advance(tt: TravelTimes, budget: number): void {
 /** Rebuilds the whole table now, from the roads as they are. */
 function rebuildNow(tt: TravelTimes): void {
   tt.changed = false;
-  tt.waiting = false;
+  tt.waiting = 0;
+  tt.found = null;
   startRebuild(tt);
   advance(tt, Infinity);
 }
@@ -597,8 +644,8 @@ export function markRoadsChanged(state: SimState): void {
 /**
  * Once a step, paused or not, after the commands. If the roads changed,
  * gives `state.travelReadyAt` the tick the table is rebuilt by: a small
- * rebuild is done at once, and a bigger one compacts the road graph on the
- * next step and builds rows from the one after. Otherwise settles one
+ * rebuild is done at once, and a bigger one starts over the next
+ * `START_STEPS` steps and builds rows from the one after. Otherwise settles one
  * share of the nodes of a rebuild under way, or all that is left on the
  * step before the ready tick. The table is kept current only once
  * something has built it: a city that never asked has nothing to keep.
@@ -629,7 +676,8 @@ export function stepTravel(state: SimState): void {
     }
     const ticks = rebuildTicks(tt);
     tt.rebuild = null;
-    tt.waiting = false;
+    tt.waiting = 0;
+    tt.found = null;
     if (ticks <= 1) {
       // Rebuilt in this step, so readable now, even while an earlier rebuild
       // was due later. Set outright, from the roads as they end the step
@@ -642,18 +690,24 @@ export function stepTravel(state: SimState): void {
       }
       return;
     }
-    // This step and the next, which compacts the graph, build no rows, so
-    // the rows get `ticks` steps of their own after them.
-    state.travelReadyAt = state.tick + ticks + 2;
-    tt.waiting = kept;
+    // This step and the `START_STEPS` after it build no rows, so the rows
+    // get `ticks` steps of their own after them.
+    state.travelReadyAt = state.tick + ticks + 1 + START_STEPS;
+    tt.waiting = kept ? START_STEPS : 0;
     return;
   }
   const ticksLeft = state.travelReadyAt - state.tick;
-  if (tt.waiting) {
+  if (tt.waiting > 0) {
+    if (ticksLeft > 1) {
+      // One part of the start is this step's share (`START_STEPS`).
+      const part = tt.waiting--;
+      if (part === 2) findStart(tt);
+      else if (part === 1) startRebuild(tt);
+      return;
+    }
+    // The last step before the ready tick, as after a load part way: all of it now.
+    tt.waiting = 0;
     startRebuild(tt);
-    tt.waiting = false;
-    // Compacting the graph is this step's share, unless it is the last.
-    if (ticksLeft > 1) return;
   }
   const r = tt.rebuild;
   if (!r) return;

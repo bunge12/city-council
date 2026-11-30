@@ -267,7 +267,8 @@ describe("keeping the table current", () => {
       step(state);
       const { nodes, zones } = travelRebuildSize(state);
       expect(nodes).toBe(176);
-      expect(state.travelReadyAt - state.tick).toBe(Math.ceil((zones * nodes) / 40) + 1);
+      // The rows' ticks, after the three steps a rebuild takes to start (#496).
+      expect(state.travelReadyAt - state.tick).toBe(Math.ceil((zones * nodes) / 40) + 3);
       // No step settles more than its share, the last one included, which
       // finishes what is left: the ticks were given for every row at a share a tick.
       const settled: number[] = [];
@@ -312,10 +313,18 @@ describe("keeping the table current", () => {
       markRoadsChanged(state);
       step(state);
       // Zones with a road times road nodes over the nodes a tick: 12 * 176 / 2000,
-      // 2 ticks of rows after the step of the change and the step that compacts the graph.
-      expect(state.travelReadyAt).toBe(state.tick - 1 + 2 + 2);
+      // 2 ticks of rows after the step of the change and the three steps the rebuild takes to
+      // start: one left to the cells, one that finds the sources, one that compacts the graph (#496).
+      expect(state.travelReadyAt).toBe(state.tick - 1 + 2 + 4);
       expect(() => zoneTravelTime(state, 0, 0)).toThrow(/still being rebuilt/);
-      for (let i = 0; i < 3; i++) step(state);
+      for (let i = 0; i < 4; i++) {
+        step(state);
+        // No row is built in the three steps of the start, and nothing reads the table before it is whole.
+        if (i < 3) expect(travelStepSettled(state)).toBe(0);
+        expect(travelTimesReady(state)).toBe(false);
+      }
+      expect(travelStepSettled(state)).toBeGreaterThan(0);
+      step(state);
       expect(travelTimesReady(state)).toBe(true);
       expect(zoneTravelTime(state, 2 * CHUNKS_PER_SIDE + 2, 4 * CHUNKS_PER_SIDE + 5)).toBeGreaterThan(0);
     });
