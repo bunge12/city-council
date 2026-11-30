@@ -1,0 +1,219 @@
+{
+  "description": "Plans on seed 2026 (M5-01). p1 builds a street and draws a plan on it: a new road, an upgrade of part of the street, its removal and a building's, then a road that ends on the street's east end and a curve that starts at that road's start. p2 draws a plan of two grid streets. p1 renames its plan and takes two items out, p2 deletes its plan, and each undoes its last command. The city runs through it all and the treasury moves only for the street.",
+  "seed": 2026,
+  "untilTick": 40,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4200,
+          "z": 4450
+        },
+        "to": {
+          "x": 4500,
+          "z": 4450
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Avenue"
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "AddPlanItems",
+      "payload": {
+        "plan": 0,
+        "items": [
+          {
+            "kind": "road",
+            "from": {
+              "x": 4300,
+              "z": 4300
+            },
+            "to": {
+              "x": 4300,
+              "z": 4200
+            },
+            "type": "avenue"
+          },
+          {
+            "kind": "upgrade",
+            "segment": 2,
+            "ends": [
+              4200,
+              4450,
+              4500,
+              4450
+            ],
+            "seen": "street",
+            "type": "avenue",
+            "section": [
+              0.25,
+              0.75
+            ]
+          },
+          {
+            "kind": "removeRoad",
+            "segment": 2,
+            "ends": [
+              4200,
+              4450,
+              4500,
+              4450
+            ],
+            "seen": "street"
+          },
+          {
+            "kind": "removeBuilding",
+            "id": 3,
+            "segment": 2,
+            "side": 1,
+            "place": 2,
+            "builtAt": 40,
+            "ends": [
+              4200,
+              4450,
+              4500,
+              4450
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4498,
+              "z": 4300
+            },
+            "to": {
+              "x": 4501,
+              "z": 4451
+            },
+            "type": "avenue"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4499,
+              "z": 4301
+            },
+            "to": {
+              "x": 4400,
+              "z": 4100
+            },
+            "type": "avenue",
+            "control": {
+              "x": 4500,
+              "z": 4200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 4,
+      "playerId": "p2",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Grid"
+      }
+    },
+    {
+      "tick": 11,
+      "seq": 5,
+      "playerId": "p2",
+      "type": "AddPlanItems",
+      "payload": {
+        "plan": 1,
+        "items": [
+          {
+            "kind": "road",
+            "from": {
+              "x": 3000,
+              "z": 3000
+            },
+            "to": {
+              "x": 3300,
+              "z": 3000
+            },
+            "type": "street",
+            "grid": true
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 3000,
+              "z": 3100
+            },
+            "to": {
+              "x": 3300,
+              "z": 3100
+            },
+            "type": "street",
+            "grid": true
+          }
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "RenamePlan",
+      "payload": {
+        "plan": 0,
+        "name": "Avenue, east route"
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "RemovePlanItems",
+      "payload": {
+        "plan": 0,
+        "items": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "tick": 21,
+      "seq": 8,
+      "playerId": "p2",
+      "type": "DeletePlan",
+      "payload": {
+        "plan": 1
+      }
+    },
+    {
+      "tick": 30,
+      "seq": 9,
+      "playerId": "p2",
+      "type": "Undo",
+      "payload": {}
+    },
+    {
+      "tick": 31,
+      "seq": 10,
+      "playerId": "p1",
+      "type": "Undo",
+      "payload": {}
+    }
+  ],
+  "balance": "13cd9fe518487229",
+  "hash": "d722a1d971ea66a6"
+}

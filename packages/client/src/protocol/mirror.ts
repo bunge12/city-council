@@ -61,6 +61,7 @@ import {
   type JobWorkerStatus,
   checkBudget,
   checkMilestones,
+  checkPlans,
   creditLeft,
   creditLimit,
   loanRefusal,
@@ -760,6 +761,11 @@ export class SimMirror {
       this.outOfStep();
       return;
     }
+    // And the plans, when they came (M5-01).
+    if (delta.plans && checkPlans(delta.plans) !== null) {
+      this.outOfStep();
+      return;
+    }
     // Roads first: a delta whose rows do not fit the copy changes nothing.
     let roadChunks: readonly number[] = [];
     let roadNodes: readonly number[] = [];
@@ -825,6 +831,7 @@ export class SimMirror {
     if (expropriations) state.expropriations = expropriations;
     const grew = delta.milestones !== undefined && delta.milestones.length !== state.milestones.length;
     if (delta.milestones) state.milestones = delta.milestones.slice();
+    if (delta.plans) state.plans = delta.plans;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
     if (undo) state.undo = undo;
     state.rng.set(delta.rng);

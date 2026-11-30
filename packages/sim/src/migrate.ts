@@ -6,6 +6,7 @@ import { ECONOMY, ECONOMY_SLIDERS } from "./economy/balance";
 import { chargesAtDefaults, noLoans } from "./economy/budget";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "./demand/demand";
 import { createJobs } from "./jobs/jobs";
+import { createPlans } from "./plans/plans";
 import { creditedFor } from "./progression/milestones";
 import { placeConnections } from "./roads/connections";
 import { NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
@@ -214,9 +215,11 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // as they set it. The shape does not change; the bump marks which saves
   // have been moved, so a save is moved once.
   39: (old) => ({ ...old, version: 40, budget: budgetAtTunedRates(old["budget"]) }),
-  // Version 41 adds the background jobs in flight (M5-11), none of them, and
+  // Version 41 adds the plans (M5-01). A city saved before them has none.
+  40: (old) => ({ ...old, version: 41, plans: createPlans() }),
+  // Version 42 adds the background jobs in flight (M5-11), none of them, and
   // the test job never asked for. Nothing ran in the background before it.
-  40: (old) => ({ ...old, version: 41, jobs: createJobs() }),
+  41: (old) => ({ ...old, version: 42, jobs: createJobs() }),
 };
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */

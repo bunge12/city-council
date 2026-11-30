@@ -51,6 +51,7 @@ import { checkPops } from "./pops/pops";
 import { checkStats, recountTotals } from "./stats/stats";
 import { checkBudget } from "./economy/budget";
 import { checkExpropriations } from "./economy/compensation";
+import { checkPlans } from "./plans/plans";
 import { checkMilestones } from "./progression/milestones";
 import { checkBackgroundJobs } from "./jobs/jobs";
 import { replaysUnderThisBalance } from "./balance-stamp";
@@ -517,7 +518,7 @@ function* write(
   // A save stores each job's output, not its input (jobs/jobs.ts): a job
   // still running has to be finished first, or the city loaded from this
   // could not land it.
-  // A state from before version 41, as a migration test writes one, has none.
+  // A state from before version 42, as a migration test writes one, has none.
   for (const job of (state as Partial<SimState>).jobs?.flight ?? []) {
     if (job.output === null) throw new RangeError(`serialize: job ${job.id} (${job.kind}) is still running; finish it first (withJobOutputs)`);
   }
@@ -754,7 +755,7 @@ function isCentre(value: unknown): boolean {
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, jobs } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -802,6 +803,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (expropriationProblem !== null) throw corrupt(`its expropriations are malformed: ${expropriationProblem}`);
   const milestoneProblem = checkMilestones(milestones, tick as number);
   if (milestoneProblem !== null) throw corrupt(`its milestones reached are malformed: ${milestoneProblem}`);
+  const planProblem = checkPlans(plans);
+  if (planProblem !== null) throw corrupt(`its plans are malformed: ${planProblem}`);
   const jobProblem = checkBackgroundJobs(jobs, tick as number);
   if (jobProblem !== null) throw corrupt(`its background jobs are malformed: ${jobProblem}`);
 }

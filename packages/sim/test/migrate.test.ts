@@ -6,6 +6,7 @@ import { BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, 
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
+import { createPlans } from "../src/plans/plans";
 import { checkUndoHistory } from "../src/undo";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "../src/demand/demand";
 import { WAITING_PART, demandPull } from "../src/demand/pull";
@@ -97,7 +98,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 20) gone.push("demand");
   if (version < 26) gone.push("redevelopedToday");
   if (version < 27) gone.push("travelLast");
-  if (version < 41) gone.push("jobs");
+  if (version < 42) gone.push("jobs");
+  if (version < 41) gone.push("plans");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
@@ -294,7 +296,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(41);
+    expect(SNAPSHOT_VERSION).toBe(42);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -320,6 +322,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      plans: createPlans(),
       jobs: createJobs(),
     });
     expect(() => hashState(state)).not.toThrow();
@@ -351,6 +354,7 @@ describe("migrateState", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      plans: createPlans(),
       jobs: createJobs(),
     });
     expect(() => hashState(state)).not.toThrow();
@@ -741,7 +745,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), jobs: createJobs() });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { syncCells } from "../src/zoning/cell-index";
 import {
+  createPlans,
   BALANCE_STAMP,
   DEMAND_BARS,
   DEMAND_PARTS,
@@ -79,6 +80,7 @@ import v38Fixture from "./fixtures/snapshots/v38.json";
 import v39Fixture from "./fixtures/snapshots/v39.json";
 import v40Fixture from "./fixtures/snapshots/v40.json";
 import v41Fixture from "./fixtures/snapshots/v41.json";
+import v42Fixture from "./fixtures/snapshots/v42.json";
 import { withoutJobs } from "./before-jobs";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
@@ -96,6 +98,7 @@ import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
 import { withoutMilestones } from "./before-milestones";
 import { withoutLoans } from "./before-loans";
+import { withoutPlans } from "./before-plans";
 import { serializeStepsOf, snapshotChecksum, type SnapshotSteps } from "../src/snapshot";
 import { Fnv64 } from "../src/hash";
 import { checkConnections } from "../src/roads/connections";
@@ -483,6 +486,7 @@ describe("committed snapshots", () => {
       logSpent: [],
       expropriations: [],
       milestones: new Int32Array(0),
+      plans: createPlans(),
       jobs: createJobs(),
     });
   });
@@ -491,10 +495,11 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v2Fixture.hex));
     expect(header.stateVersion).toBe(2);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    const { roads, undo, connections, balance, cells, cellsReadyAt, buildings, cellReads, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, jobs, ...rest } = state;
+    const { roads, undo, connections, balance, cells, cellsReadyAt, buildings, cellReads, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, ...rest } = state;
     expect(logSpent).toEqual(state.log.map(() => 0));
     expect(expropriations).toEqual([]);
     expect(milestones).toEqual(new Int32Array(0));
+    expect(plans).toEqual(createPlans());
     expect(jobs).toEqual(createJobs());
     const fresh = createState(state.seed);
     expect(budget).toEqual(emptyBudget(ECONOMY.startingGrant));
@@ -582,19 +587,21 @@ describe("committed snapshots", () => {
     // 80b10c3f9f0522ed before version 38 added the loans (M4-11).
     expect(hashState(atRatesBeforeM419(withoutLoans({ ...state, version: 37 })))).toBe("80b10c3f9f0522ed");
     // adeb1b6e652dc143 before version 39 let a building row be a landmark (M4-13).
-    expect(hashState(atRatesBeforeM419(withoutJobs({ ...state, version: 38 })))).toBe("adeb1b6e652dc143");
+    expect(hashState(atRatesBeforeM419(withoutPlans({ ...state, version: 38 })))).toBe("adeb1b6e652dc143");
     // 592d9b6bf12e6bc3 before version 40 moved its tax rates, at the defaults before M4-19, to M4-19's (#394).
-    expect(hashState(atRatesBeforeM419(withoutJobs({ ...state, version: 39 })))).toBe("592d9b6bf12e6bc3");
-    // 78e3bcb248921455 before version 41 added the background jobs (M5-11).
-    expect(hashState(withoutJobs({ ...state, version: 40 }))).toBe("78e3bcb248921455");
-    expect(hashState(state)).toBe("ba804e43e260f85c");
+    expect(hashState(atRatesBeforeM419(withoutPlans({ ...state, version: 39 })))).toBe("592d9b6bf12e6bc3");
+    // 78e3bcb248921455 before version 41 added the plans (M5-01).
+    expect(hashState(withoutPlans({ ...state, version: 40 }))).toBe("78e3bcb248921455");
+    // 511be145d4d11052 before version 42 added the background jobs (M5-11).
+    expect(hashState(withoutJobs({ ...state, version: 41 }))).toBe("511be145d4d11052");
+    expect(hashState(state)).toBe("9d99967ec6382746");
   });
 
   it("loads the version 4 fixture to its recorded hash, with the ids its undo history holds", () => {
     const { state, header } = deserialize(fromHex(v4Fixture.hex));
     expect(header.stateVersion).toBe(4);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(Array.from(state.connections)).toEqual(v5Fixture.connections);
     expect(state.undo.map((r) => [r.playerId, r.type])).toEqual([
       ["p1", "BuildRoad"],
@@ -610,8 +617,8 @@ describe("committed snapshots", () => {
   it("loads the version 5 fixture with each segment's level at both its ends", () => {
     const { state, header } = deserialize(fromHex(v5Fixture.hex));
     expect(header.stateVersion).toBe(5);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v5Fixture.held);
     expect(Array.from(state.connections)).toEqual(v5Fixture.connections);
     expect(Array.from(state.roads.segLevelB)).toEqual(Array.from(state.roads.segLevelA));
@@ -631,8 +638,8 @@ describe("committed snapshots", () => {
   it("loads the version 6 fixture with every undo op saying which road it means", () => {
     const { state, header } = deserialize(fromHex(v6Fixture.hex));
     expect(header.stateVersion).toBe(6);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v6Fixture.held);
     expect(Array.from(state.connections)).toEqual(v6Fixture.connections);
     let filled = 0;
@@ -659,8 +666,8 @@ describe("committed snapshots", () => {
     expect(header.stateVersion).toBe(7);
     expect(state.balance).toBe("");
     expect(replaysUnderThisBalance(state)).toBe(false);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v7Fixture.held);
     expect(Array.from(state.connections)).toEqual(v7Fixture.connections);
   });
@@ -669,8 +676,8 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v8Fixture.hex));
     expect(header.stateVersion).toBe(8);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v8Fixture.held);
     expect(Array.from(state.connections)).toEqual(v8Fixture.connections);
     const net = state.roads;
@@ -697,8 +704,8 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v9Fixture.hex));
     expect(header.stateVersion).toBe(9);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.cells.zone).toHaveLength(v10Fixture.cells);
     expect(state.cells.zone.every((z) => z === 0) && state.cells.density.every((d) => d === 0)).toBe(true);
     expect(state.cells.offset).toHaveLength(state.roads.segFlags.length + 1);
@@ -709,8 +716,8 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v10Fixture.hex));
     expect(header.stateVersion).toBe(10);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.buildings).toEqual(createBareState(0).buildings);
     expect(heldIds(state.undo)).toEqual(v10Fixture.held);
     expect(Array.from(state.connections)).toEqual(v10Fixture.connections);
@@ -720,8 +727,8 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v11Fixture.hex));
     expect(header.stateVersion).toBe(11);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.buildings).toEqual(createBareState(0).buildings);
     expect(heldIds(state.undo)).toEqual(v11Fixture.held);
     expect(Array.from(state.connections)).toEqual(v11Fixture.connections);
@@ -731,8 +738,8 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v12Fixture.hex));
     expect(header.stateVersion).toBe(12);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    // Migrated, it is the version 41 fixture.
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    // Migrated, it is the version 42 fixture.
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v12Fixture.held);
     expect(Array.from(state.connections)).toEqual(v12Fixture.connections);
   });
@@ -740,7 +747,7 @@ describe("committed snapshots", () => {
   it("loads the version 13 fixture with an empty zone journal on every undo record", () => {
     const { state, header } = deserialize(fromHex(v13Fixture.hex));
     expect(header.stateVersion).toBe(13);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.undo.map((r) => [r.playerId, r.type])).toEqual(v14Fixture.undo);
     for (const record of state.undo) expect(record.zones).toEqual(new Int32Array(0));
     expect(heldIds(state.undo)).toEqual(v13Fixture.held);
@@ -754,7 +761,7 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v14Fixture.hex));
     expect(header.stateVersion).toBe(14);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { cellReads, pops, centre, stats, travelReadyAt, demand, ...before } = state;
     expect(stats).toEqual(createStats());
     expect(cellReads).toBe(0);
@@ -772,7 +779,7 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v15Fixture.hex));
     expect(header.stateVersion).toBe(15);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { pops, centre, stats, travelReadyAt, demand, ...before } = state;
     expect(stats).toEqual(createStats());
     expect(centre).toEqual({ x: 0, z: 0, weight: 0, due: state.tick });
@@ -789,7 +796,7 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v16Fixture.hex));
     expect(header.stateVersion).toBe(16);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { centre, stats, travelReadyAt, demand, ...before } = state;
     expect(stats).toEqual(createStats());
     expect(centre).toEqual({ x: 0, z: 0, weight: 0, due: state.tick });
@@ -804,7 +811,7 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v17Fixture.hex));
     expect(header.stateVersion).toBe(17);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { stats, travelReadyAt, demand, ...before } = state;
     // No buildings and no pops, so every total is 0.
     expect(stats).toEqual(createStats());
@@ -819,7 +826,7 @@ describe("committed snapshots", () => {
     const { state, header } = deserialize(fromHex(v18Fixture.hex));
     expect(header.stateVersion).toBe(18);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { travelReadyAt, demand, ...before } = state;
     expect(travelReadyAt).toBe(0);
     expect(demand).toEqual(createDemand());
@@ -828,11 +835,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v18Fixture.connections);
   });
 
-  it("loads the version 19 fixture and migrates it to version 41, adding only the version and the demand bars, all at 0, dropping the grower's plan and adding the plan of arrivals", () => {
+  it("loads the version 19 fixture and migrates it to version 42, adding only the version and the demand bars, all at 0, dropping the grower's plan and adding the plan of arrivals", () => {
     const { state, header } = deserialize(fromHex(v19Fixture.hex));
     expect(header.stateVersion).toBe(19);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     const { demand, ...before } = state;
     expect(demand).toEqual(createDemand());
     expect(hashState(withPlan(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...before, version: 19 }))))))).toBe(v19Fixture.hash);
@@ -840,33 +847,33 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v19Fixture.connections);
   });
 
-  it("loads the version 20 fixture and migrates it to version 41, dropping only the grower's plan and adding the plan of arrivals", () => {
+  it("loads the version 20 fixture and migrates it to version 42, dropping only the grower's plan and adding the plan of arrivals", () => {
     const { state, header } = deserialize(fromHex(v20Fixture.hex));
     expect(header.stateVersion).toBe(20);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect("growth" in state).toBe(false);
     expect(hashState(withPlan(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 20 }))))))).toBe(v20Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v20Fixture.held);
     expect(Array.from(state.connections)).toEqual(v20Fixture.connections);
   });
 
-  it("loads the version 21 fixture and migrates it to version 41, adding only the plan of arrivals, at 0", () => {
+  it("loads the version 21 fixture and migrates it to version 42, adding only the plan of arrivals, at 0", () => {
     const { state, header } = deserialize(fromHex(v21Fixture.hex));
     expect(header.stateVersion).toBe(21);
-    expect(state.version).toBe(41);
+    expect(state.version).toBe(42);
     expect(state.pops.owed).toBe(0);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(hashState(withoutOwed(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 21 }))))))).toBe(v21Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v21Fixture.held);
     expect(Array.from(state.connections)).toEqual(v21Fixture.connections);
   });
 
-  it("loads the version 22 fixture and migrates it to version 41, adding only the days low, no plan of departures, the residents' summed satisfaction and the bar's satisfaction part", () => {
+  it("loads the version 22 fixture and migrates it to version 42, adding only the days low, no plan of departures, the residents' summed satisfaction and the bar's satisfaction part", () => {
     const { state, header } = deserialize(fromHex(v22Fixture.hex));
     expect(header.stateVersion).toBe(22);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.pops.leaveScore).toBe(NO_LEAVING);
     expect(state.pops.leaveAtScore).toBe(0);
     expect(state.stats.totals["residentSatisfaction"]).toBe(0);
@@ -877,55 +884,55 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v22Fixture.connections);
   });
 
-  it("loads the version 23 fixture and migrates it to version 41, adding only the tick each building became what it is", () => {
+  it("loads the version 23 fixture and migrates it to version 42, adding only the tick each building became what it is", () => {
     const { state, header } = deserialize(fromHex(v23Fixture.hex));
     expect(header.stateVersion).toBe(23);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.buildings.statusSince).toEqual(new Float64Array(0));
     expect(hashState(withoutVacancy(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 23 }))))))).toBe(v23Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v23Fixture.held);
     expect(Array.from(state.connections)).toEqual(v23Fixture.connections);
   });
 
-  it("loads the version 24 fixture and migrates it to version 41, adding only an empty queue of displaced pops", () => {
+  it("loads the version 24 fixture and migrates it to version 42, adding only an empty queue of displaced pops", () => {
     const { state, header } = deserialize(fromHex(v24Fixture.hex));
     expect(header.stateVersion).toBe(24);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.pops.displaced).toEqual(new Int32Array(0));
     expect(hashState(withoutDisplaced(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 24 }))))))).toBe(v24Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v24Fixture.held);
     expect(Array.from(state.connections)).toEqual(v24Fixture.connections);
   });
 
-  it("loads the version 25 fixture and migrates it to version 41, adding only no buildings redeveloped today", () => {
+  it("loads the version 25 fixture and migrates it to version 42, adding only no buildings redeveloped today", () => {
     const { state, header } = deserialize(fromHex(v25Fixture.hex));
     expect(header.stateVersion).toBe(25);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.redevelopedToday).toBe(0);
     expect(hashState(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 25 })))))).toBe(v25Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v25Fixture.held);
     expect(Array.from(state.connections)).toEqual(v25Fixture.connections);
   });
 
-  it("loads the version 26 fixture and migrates it to version 41, adding only no last travel-time table", () => {
+  it("loads the version 26 fixture and migrates it to version 42, adding only no last travel-time table", () => {
     const { state, header } = deserialize(fromHex(v26Fixture.hex));
     expect(header.stateVersion).toBe(26);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.travelLast).toBeNull();
     expect(hashState(withoutTravelLast(withoutGrace(withoutTiers({ ...state, version: 26 }))))).toBe(v26Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v26Fixture.held);
     expect(Array.from(state.connections)).toEqual(v26Fixture.connections);
   });
 
-  it("loads the version 27 fixture and migrates it to version 41, adding only strip tiers that front no block, and no days of grace", () => {
+  it("loads the version 27 fixture and migrates it to version 42, adding only strip tiers that front no block, and no days of grace", () => {
     const { state, header } = deserialize(fromHex(v27Fixture.hex));
     expect(header.stateVersion).toBe(27);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     for (let seg = 0; seg < state.roads.segFlags.length; seg++) {
       const want = isSegment(state.roads, seg) ? NO_TIER : 0;
       expect([state.roads.segTierL[seg], state.roads.segTierR[seg]]).toEqual([want, want]);
@@ -935,11 +942,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v27Fixture.connections);
   });
 
-  it("loads the version 28 fixture and migrates it to version 41, adding only no days of grace and no unemployed newcomers", () => {
+  it("loads the version 28 fixture and migrates it to version 42, adding only no days of grace and no unemployed newcomers", () => {
     const { state, header } = deserialize(fromHex(v28Fixture.hex));
     expect(header.stateVersion).toBe(28);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(Array.from(state.pops.graceDays).every((d) => d === 0)).toBe(true);
     expect(state.pops.graceDays.length).toBe(state.pops.flags.length);
     expect(state.stats.totals["workersUnemployedNew"]).toBe(0);
@@ -950,11 +957,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v28Fixture.connections);
   });
 
-  it("loads the version 29 fixture and migrates it to version 41, adding only the starting grant, an empty ledger and money series of zeros", () => {
+  it("loads the version 29 fixture and migrates it to version 42, adding only the starting grant, an empty ledger and money series of zeros", () => {
     const { state, header } = deserialize(fromHex(v29Fixture.hex));
     expect(header.stateVersion).toBe(29);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.budget.treasury).toBe(ECONOMY.startingGrant);
     expect(state.budget.opening).toBe(ECONOMY.startingGrant);
     expect(Array.from(state.budget.month).every((n) => n === 0)).toBe(true);
@@ -968,11 +975,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v29Fixture.connections);
   });
 
-  it("loads the version 30 fixture and migrates it to version 41, adding only no money moved by its log entries and undo records", () => {
+  it("loads the version 30 fixture and migrates it to version 42, adding only no money moved by its log entries and undo records", () => {
     const { state, header } = deserialize(fromHex(v30Fixture.hex));
     expect(header.stateVersion).toBe(30);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.logSpent).toEqual(state.log.map(() => 0));
     expect(state.undo.length).toBeGreaterThan(0);
     for (const record of state.undo) expect(record.spent).toBe(0);
@@ -981,22 +988,22 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v30Fixture.connections);
   });
 
-  it("loads the version 31 fixture and migrates it to version 41, adding only each demand bar's waiting part, at 0, and the development charges", () => {
+  it("loads the version 31 fixture and migrates it to version 42, adding only each demand bar's waiting part, at 0, and the development charges", () => {
     const { state, header } = deserialize(fromHex(v31Fixture.hex));
     expect(header.stateVersion).toBe(31);
     expect(state.version).toBe(SNAPSHOT_VERSION);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     for (const bar of DEMAND_BARS) expect(state.demand[bar].parts[WAITING_PART[bar]]).toBe(0);
     expect(hashState(atRatesBeforeM419(withoutWaiting({ ...state, version: 31 })))).toBe(v31Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v31Fixture.held);
     expect(Array.from(state.connections)).toEqual(v31Fixture.connections);
   });
 
-  it("loads the version 32 fixture and migrates it to version 41, adding only the development charges at their defaults and an empty mixed charge line", () => {
+  it("loads the version 32 fixture and migrates it to version 42, adding only the development charges at their defaults and an empty mixed charge line", () => {
     const { state, header } = deserialize(fromHex(v32Fixture.hex));
     expect(header.stateVersion).toBe(32);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(Array.from(state.budget.chargeRates)).toEqual(CHARGE_ZONES.map((zone) => ECONOMY.developmentCharges[zone].default));
     expect(state.budget.month[LINE.chargeMixed]).toBe(0);
     expect(state.budget.lastMonth[LINE.chargeMixed]).toBe(0);
@@ -1005,11 +1012,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v32Fixture.connections);
   });
 
-  it("loads the version 33 fixture and migrates it to version 41, adding only no expropriations, no building paid for and undo records that took none", () => {
+  it("loads the version 33 fixture and migrates it to version 42, adding only no expropriations, no building paid for and undo records that took none", () => {
     const { state, header } = deserialize(fromHex(v33Fixture.hex));
     expect(header.stateVersion).toBe(33);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.expropriations).toEqual([]);
     expect(state.buildings.paid.every((p) => p === 0)).toBe(true);
     for (const record of state.undo) expect(record.took).toBe(0);
@@ -1018,11 +1025,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v33Fixture.connections);
   });
 
-  it("loads the version 34 fixture and migrates it to version 41, adding only each demand bar's tax part, at 0", () => {
+  it("loads the version 34 fixture and migrates it to version 42, adding only each demand bar's tax part, at 0", () => {
     const { state, header } = deserialize(fromHex(v34Fixture.hex));
     expect(header.stateVersion).toBe(34);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     for (const bar of DEMAND_BARS) expect(state.demand[bar].parts["tax"]).toBe(0);
     for (const bar of DEMAND_BARS) expect(Object.keys(state.demand[bar].parts)).toEqual([...DEMAND_PARTS[bar]]);
     expect(hashState(atRatesBeforeM419(withoutTax({ ...state, version: 34 })))).toBe(v34Fixture.hash);
@@ -1030,11 +1037,11 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v34Fixture.connections);
   });
 
-  it("loads the version 35 fixture and migrates it to version 41, adding only pops with no displacement mark and no milestones", () => {
+  it("loads the version 35 fixture and migrates it to version 42, adding only pops with no displacement mark and no milestones", () => {
     const { state, header } = deserialize(fromHex(v35Fixture.hex));
     expect(header.stateVersion).toBe(35);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.pops.displacedBy).toEqual(new Uint8Array(state.pops.flags.length));
     expect(state.pops.displacedTick).toEqual(new Int32Array(state.pops.flags.length));
     expect(state.pops.displacedWith).toEqual(new Uint16Array(state.pops.flags.length));
@@ -1043,22 +1050,22 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v35Fixture.connections);
   });
 
-  it("loads the version 36 fixture and migrates it to version 41, adding only the milestones its highest population passed, none", () => {
+  it("loads the version 36 fixture and migrates it to version 42, adding only the milestones its highest population passed, none", () => {
     const { state, header } = deserialize(fromHex(v36Fixture.hex));
     expect(header.stateVersion).toBe(36);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.milestones).toEqual(new Int32Array(0));
     expect(hashState(atRatesBeforeM419(withoutMilestones({ ...state, version: 36 })))).toBe(v36Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v36Fixture.held);
     expect(Array.from(state.connections)).toEqual(v36Fixture.connections);
   });
 
-  it("loads the version 37 fixture and migrates it to version 41, adding only no loans", () => {
+  it("loads the version 37 fixture and migrates it to version 42, adding only no loans", () => {
     const { state, header } = deserialize(fromHex(v37Fixture.hex));
     expect(header.stateVersion).toBe(37);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
     expect(state.budget.loans).toEqual(new Float64Array(0));
     expect(state.budget.nextLoan).toBe(0);
     expect(hashState(atRatesBeforeM419(withoutLoans({ ...state, version: 37 })))).toBe(v37Fixture.hash);
@@ -1066,22 +1073,22 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v37Fixture.connections);
   });
 
-  it("loads the version 38 fixture and migrates it to version 41, changing only the version and its tax rates", () => {
+  it("loads the version 38 fixture and migrates it to version 42, changing only the version and its tax rates", () => {
     const { state, header } = deserialize(fromHex(v38Fixture.hex));
     expect(header.stateVersion).toBe(38);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
-    expect(hashState(atRatesBeforeM419(withoutJobs({ ...state, version: 38 })))).toBe(v38Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
+    expect(hashState(atRatesBeforeM419(withoutPlans({ ...state, version: 38 })))).toBe(v38Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v38Fixture.held);
     expect(Array.from(state.connections)).toEqual(v38Fixture.connections);
   });
 
-  it("loads the version 39 fixture and migrates it to version 41, moving only its tax rates at the defaults before M4-19 to M4-19's", () => {
+  it("loads the version 39 fixture and migrates it to version 42, moving only its tax rates at the defaults before M4-19 to M4-19's", () => {
     const { state, header } = deserialize(fromHex(v39Fixture.hex));
     expect(header.stateVersion).toBe(39);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
-    expect(hashState(atRatesBeforeM419(withoutJobs({ ...state, version: 39 })))).toBe(v39Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
+    expect(hashState(atRatesBeforeM419(withoutPlans({ ...state, version: 39 })))).toBe(v39Fixture.hash);
     // The rates it moves to are today's defaults, so an old city and a new one start the same.
     expect(Array.from(state.budget.taxRates)).toEqual(ECONOMY_SLIDERS.map((slider) => ECONOMY.taxRates[slider].default));
     expect(heldIds(state.undo)).toEqual(v39Fixture.held);
@@ -1095,25 +1102,37 @@ describe("committed snapshots", () => {
     expect(Array.from(migrated.budget.taxRates)).toEqual([0.0165, 0.03, 0.005, 0.018]);
   });
 
-  it("loads the version 40 fixture and migrates it to version 41, adding only the version and no background jobs", () => {
+  it("loads the version 40 fixture and migrates it to version 42, adding only an empty plan list", () => {
     const { state, header } = deserialize(fromHex(v40Fixture.hex));
     expect(header.stateVersion).toBe(40);
-    expect(state.version).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
-    expect(hashState(withoutJobs({ ...state, version: 40 }))).toBe(v40Fixture.hash);
-    // No job in flight, and the test job never asked for.
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
+    expect(state.plans).toEqual(createPlans());
+    expect(hashState(withoutPlans({ ...state, version: 40 }))).toBe(v40Fixture.hash);
     expect(state.jobs).toEqual(createJobs());
-    expect(Object.keys(state).at(-1)).toBe("jobs");
     expect(heldIds(state.undo)).toEqual(v40Fixture.held);
     expect(Array.from(state.connections)).toEqual(v40Fixture.connections);
   });
 
-  it("loads the version 41 fixture to its recorded hash", () => {
+  it("loads the version 41 fixture and migrates it to version 42, adding only the version and no background jobs", () => {
     const { state, header } = deserialize(fromHex(v41Fixture.hex));
     expect(header.stateVersion).toBe(41);
-    expect(hashState(state)).toBe(v41Fixture.hash);
+    expect(state.version).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
+    expect(hashState(withoutJobs({ ...state, version: 41 }))).toBe(v41Fixture.hash);
+    // No job in flight, and the test job never asked for.
+    expect(state.jobs).toEqual(createJobs());
+    expect(Object.keys(state).at(-1)).toBe("jobs");
     expect(heldIds(state.undo)).toEqual(v41Fixture.held);
     expect(Array.from(state.connections)).toEqual(v41Fixture.connections);
+  });
+
+  it("loads the version 42 fixture to its recorded hash", () => {
+    const { state, header } = deserialize(fromHex(v42Fixture.hex));
+    expect(header.stateVersion).toBe(42);
+    expect(hashState(state)).toBe(v42Fixture.hash);
+    expect(heldIds(state.undo)).toEqual(v42Fixture.held);
+    expect(Array.from(state.connections)).toEqual(v42Fixture.connections);
   });
 
   it("refuses a save whose loans are not whole loans, owing whole dollars within their terms", () => {
@@ -1298,11 +1317,11 @@ describe("committed snapshots", () => {
     expect(hashState(back)).toBe(hashState(state));
   });
 
-  it("still writes the version 41 fixture byte for byte", () => {
+  it("still writes the version 42 fixture byte for byte", () => {
     // If this fails the byte layout changed: bump SNAPSHOT_FORMAT_VERSION and
     // keep reading the old layout, or explain in the pull request why not.
-    const { state } = deserialize(fromHex(v41Fixture.hex));
-    expect(toHex(serialize(state))).toBe(v41Fixture.hex);
+    const { state } = deserialize(fromHex(v42Fixture.hex));
+    expect(toHex(serialize(state))).toBe(v42Fixture.hex);
   });
 
   it("refuses a save whose count of buildings redeveloped today is not a whole number of 0 or more", () => {
@@ -1578,8 +1597,8 @@ describe("snapshots with a road network", () => {
     };
     const current = withValue(DEMAND_BALANCE, "dailyShare", 0.2, withRoads);
     // M4-19's tax rate defaults are in the budget: with the ones before put back, the bytes below are main's.
-    // M5-11's jobs, version 41, are taken out too: the lines with `old` are main's from before them.
-    const old = withoutJobs(atRatesBeforeM419(current));
+    // M5-01's plans, version 41, are taken out too.
+    const old = withoutPlans(atRatesBeforeM419(current));
     const { stats, travelReadyAt, demand, ...rest } = withoutSatisfaction(withoutRedevelopment(withoutTravelLast(withoutGrace(withoutTiers(old)))));
     const before = withPlan(rest, { quota: 1, day: 0, deadline: 30, free: 0, used: 0 });
     // The stamp main had, before M3-23's balance numbers.
@@ -1682,12 +1701,16 @@ describe("snapshots with a road network", () => {
     const v39b = { ...old, version: 39, balance: "e05a537c97d8b372" } as SimState;
     expect(digest(serialize(v39b))).toBe("22880:a73fe949aba24853");
     expect(digest(serializeDetached(v39b))).toBe("22856:8f566b39737095a9");
-    // M5-11's jobs, version 41, and jobs.json in the stamp moved them again: with the jobs taken out and the version and M4-19's stamp set back, the bytes are main's.
-    const v40 = { ...withoutJobs(current), version: 40, balance: "928c2788239e9195" } as SimState;
+    // M5-01's plans, version 41, and the plan limits in roads.json moved them again: taken out, with the version and M4-19's stamp set back, the bytes are main's.
+    const v40 = { ...withoutPlans(current), version: 40, balance: "928c2788239e9195" } as SimState;
     expect(digest(serialize(v40))).toBe("22880:923e73b46e3caf5c");
     expect(digest(serializeDetached(v40))).toBe("22856:200c1d8e5ba9abdd");
-    expect(digest(serialize(current))).toBe("23024:c5eb96e3013e7e9f");
-    expect(digest(serializeDetached(current))).toBe("23000:99e7640a24ab2f03");
+    // M5-11's jobs, version 42, and jobs.json in the stamp moved them again: with the jobs taken out and the version and M5-01's stamp set back, the bytes are main's.
+    const v41 = { ...withoutJobs(current), version: 41, balance: "11b6726afbc1a5f3" } as SimState;
+    expect(digest(serialize(v41))).toBe("24608:99b300c42983df62");
+    expect(digest(serializeDetached(v41))).toBe("24584:a31628595184009e");
+    expect(digest(serialize(current))).toBe("24752:64a9c714105da474");
+    expect(digest(serializeDetached(current))).toBe("24728:8c1b1f0c9b30871c");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

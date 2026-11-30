@@ -11,6 +11,7 @@ import type { BudgetState } from "./economy/budget";
 import type { ExpropriationDelta } from "./economy/compensation";
 import type { JobsState } from "./jobs/jobs";
 import type { LogEntry } from "./log";
+import type { PlanState } from "./plans/plans";
 import type { PopDelta } from "./pops/delta";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
@@ -19,7 +20,7 @@ import type { UndoDelta } from "./undo";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 33;
+export const PROTOCOL_VERSION = 34;
 
 // ---- Client to sim ----
 
@@ -221,6 +222,13 @@ export interface DeltaMessage {
    */
   milestones?: Int32Array;
   /**
+   * Every plan and its items, a copy, when a plan command or an undo
+   * changed them since the last delta (M5-01, protocol version 33). Left
+   * out otherwise. The sim replaces its plans on every change, so the host
+   * tells by reference.
+   */
+  plans?: PlanState;
+  /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a
    * stroke can wait through many deltas.
@@ -229,7 +237,7 @@ export interface DeltaMessage {
   /**
    * The background jobs in flight and the test job's figures, a copy
    * without any job's output, which the client never needs (M5-11, protocol
-   * version 33). Sent when they changed since the last delta. Left out
+   * version 34). Sent when they changed since the last delta. Left out
    * otherwise.
    */
   jobs?: JobsState;

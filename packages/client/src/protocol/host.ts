@@ -142,6 +142,8 @@ export class SimHost {
   private sentExpropriations: readonly Expropriation[];
   /** The milestones reached as the last delta or snapshot left them, a copy (M4-12). */
   private sentMilestones: Int32Array;
+  /** The plans the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M5-01). */
+  private sentPlans: SimState["plans"];
   private stepsSinceDelta = 0;
   /**
    * What an autosave copies the city into and writes it out to, kept from
@@ -218,6 +220,7 @@ export class SimHost {
     this.sentBudget = copyBudget(state.budget);
     this.sentExpropriations = state.expropriations;
     this.sentMilestones = state.milestones.slice();
+    this.sentPlans = state.plans;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
     this.jobs = jobs ?? new HostJobs(null, now);
@@ -572,6 +575,8 @@ export class SimHost {
     const milestones = sameMilestones(this.state.milestones, this.sentMilestones) ? undefined : this.state.milestones.slice();
     // The list is replaced whenever it changes, never changed in place.
     const expropriations = this.state.expropriations !== this.sentExpropriations ? expropriationDelta(this.sentExpropriations, this.state.expropriations) : undefined;
+    // A copy, so the worker can move its buffers.
+    const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
     const jobs = this.state.jobs !== this.sentJobs ? hashableJobs(this.state.jobs) : undefined;
     const reportsChanged = this.jobs.reportVersion !== this.sentJobReports;
@@ -580,6 +585,7 @@ export class SimHost {
     const jobReports = reportsChanged || this.jobReportsOwed ? this.jobs.reports() : undefined;
     const jobWorker = workerChanged || this.jobReportsOwed ? this.jobs.workerStatus : undefined;
     const changed =
+      plans !== undefined ||
       jobs !== undefined ||
       reportsChanged ||
       workerChanged ||
@@ -636,6 +642,7 @@ export class SimHost {
       ...(budget ? { budget } : {}),
       ...(expropriations ? { expropriations } : {}),
       ...(milestones ? { milestones } : {}),
+      ...(plans ? { plans } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       ...(jobs ? { jobs } : {}),
       steps: this.stepsSinceDelta,
@@ -657,6 +664,7 @@ export class SimHost {
     if (budget) this.sentBudget = copyBudget(budget);
     this.sentExpropriations = this.state.expropriations;
     if (milestones) this.sentMilestones = milestones.slice();
+    this.sentPlans = this.state.plans;
     this.sentJobs = this.state.jobs;
     this.sentJobReports = this.jobs.reportVersion;
     this.sentJobWorker = this.jobs.workerStatus;
@@ -667,7 +675,7 @@ export class SimHost {
     // that delivers at once, the client can ask for a snapshot from inside
     // this call, and the snapshot must follow this delta, not repeat it.
     // The rows and the undo delta are fresh arrays, so a worker can move them.
-    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones }));
+    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones, plans }));
   }
 
   private sendSnapshot(): void {

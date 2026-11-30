@@ -208,7 +208,7 @@ describe("a save between a job's start and land ticks", () => {
   });
 });
 
-describe("a city before version 41", () => {
+describe("a city before version 42", () => {
   it("has no jobs in flight and has never asked for the test job", () => {
     expect(createJobs()).toEqual({ next: 0, flight: [], sumAsked: 0, sumResult: 0, sumLanded: -1 });
   });
