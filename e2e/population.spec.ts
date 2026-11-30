@@ -226,12 +226,12 @@ test("the city status card shows the population rising with its arrow up, and th
     expect(c.residential.value).toBeGreaterThan(0);
     await expect(page.locator("#population")).toHaveAttribute("data-tip", new RegExp(`^${c.population.toLocaleString("en-US")} residents in homes with room for ${c.room.toLocaleString("en-US")}\\. Up over the last game month\\.$`));
     // The bar's tooltip says what lifts it, in plain words.
-    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", /^Residential demand \+\d+\. .*(Newcomers from outside|Open jobs) \+\d+/);
+    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", /(Newcomers from outside|Open jobs) \+\d+\n(?:.*\n)*Residential demand \+\d+(\n|$)/);
     // Pointing at a bar shows its tooltip at once, beside the card.
     await page.locator("#demand-residential").hover();
     const tip = page.locator("#demand-residential [role=tooltip]");
     await expect(tip).toBeVisible();
-    await expect(tip).toHaveText(/^Residential demand \+\d+\./);
+    await expect(tip).toContainText(/Residential demand \+\d+/);
     await attach(page, testInfo, "the residential bar's tooltip", true);
     await page.mouse.move(640, 300);
     await expect(tip).toHaveCount(0);
@@ -442,7 +442,7 @@ test("a high residential tax rate shows in the bar's tooltip pulling it down, an
     high = c.residential.value;
     const tax = Math.round(c.residential.parts["tax"] ?? 0);
     expect(tax).toBeLessThan(0);
-    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", new RegExp(`Residential tax rate ${tax}(,|$)`));
+    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", new RegExp(`Residential tax rate ${tax}(\\n|$)`));
     await page.locator("#demand-residential").hover();
     const tip = page.locator("#demand-residential [role=tooltip]");
     await expect(tip).toBeVisible();
@@ -459,7 +459,7 @@ test("a high residential tax rate shows in the bar's tooltip pulling it down, an
     const c = await copy(page);
     expect(c.residential.value).toBeGreaterThan(high);
     const tax = Math.round(c.residential.parts["tax"] ?? 0);
-    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", new RegExp(`Residential tax rate \\+${tax}(,|$)`));
+    await expect(page.locator("#demand-residential")).toHaveAttribute("data-tip", new RegExp(`Residential tax rate \\+${tax}(\\n|$)`));
     await page.locator("#demand-residential").hover();
     await expect(page.locator("#demand-residential [role=tooltip]")).toContainText(`Residential tax rate +${tax}`);
     await attach(page, testInfo, "the residential bar's tooltip with a rate of zero pushing it up", true);

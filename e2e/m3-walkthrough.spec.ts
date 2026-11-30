@@ -570,7 +570,7 @@ for (const variant of [
       // The tooltip names unemployment as what holds the bar down.
       await page.locator("#demand-residential").hover();
       const tip = page.locator("#demand-residential [role=tooltip]");
-      await expect(tip).toHaveText(/^Residential demand -\d+\./);
+      await expect(tip).toContainText(/Residential demand -\d+/);
       await expect(tip).toContainText("Unemployment -");
       await shot(page, info, dir, "2-stalled-tooltip");
       await away(page);
