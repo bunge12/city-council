@@ -23,6 +23,7 @@ import roads from "../balance/roads.json" with { type: "json" };
 import routing from "../balance/routing.json" with { type: "json" };
 import terrain from "../balance/terrain.json" with { type: "json" };
 import time from "../balance/time.json" with { type: "json" };
+import traffic from "../balance/traffic.json" with { type: "json" };
 import zoning from "../balance/zoning.json" with { type: "json" };
 import { hashState } from "./hash";
 
@@ -45,7 +46,7 @@ export function balanceStampOf(files: Readonly<Record<string, unknown>>): string
 }
 
 /** Every balance file the sim reads, by name: what the stamp covers. */
-export const BALANCE_FILES: Readonly<Record<string, unknown>> = { buildings, connections, demand, economy, jobs, landvalue, pops, progression, roads, routing, terrain, time, zoning };
+export const BALANCE_FILES: Readonly<Record<string, unknown>> = { buildings, connections, demand, economy, jobs, landvalue, pops, progression, roads, routing, terrain, time, traffic, zoning };
 
 /** The stamp of the balance this build of the sim runs. */
 export const BALANCE_STAMP = balanceStampOf(BALANCE_FILES);
