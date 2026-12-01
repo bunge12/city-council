@@ -62,8 +62,9 @@ describe("the balance stamp", () => {
     // #394 moved it again: economy.json priced the other city spending and tuned the tax rates, and roads.json the upkeep shares.
     // #465 moved it again: roads.json gained plan mode's limits.
     // #475 moved it again: jobs.json, the background jobs' land ticks, joined the stamp.
+    // #496 moved it again: zoning.json's maxRectsPerCommand went from 64 to 32.
     // #474 moved it again: traffic.json, the traffic numbers, joined the stamp, and roads.json gained a source for each capacity.
-    expect(BALANCE_STAMP).toBe("662a568822150bdc");
+    expect(BALANCE_STAMP).toBe("f0bc76e517a7028c");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

@@ -15,6 +15,7 @@
 import {
   BUILDING_TYPES,
   ZONE_CLEAR,
+  ZONING_BALANCE,
   buildingIdLimit,
   isBuilding,
   isUnlocked,
@@ -229,10 +230,11 @@ function blocksOf(map: readonly string[], letters: string): [number, number][] {
   return out;
 }
 
-/** Zones `blocks` as `zone` at `density`, or clears them for ZONE_CLEAR, a command per 64 blocks. */
+/** Zones `blocks` as `zone` at `density`, or clears them for ZONE_CLEAR, as many blocks a command as one takes (`maxRectsPerCommand`). */
 function zoneBlocks(player: Player, blocks: readonly [number, number][], zone: string, density?: number): void {
-  for (let k = 0; k < blocks.length; k += 64) {
-    const rects = blocks.slice(k, k + 64).map(([col, row]) => blockRect(col, row));
+  const most = ZONING_BALANCE.maxRectsPerCommand;
+  for (let k = 0; k < blocks.length; k += most) {
+    const rects = blocks.slice(k, k + most).map(([col, row]) => blockRect(col, row));
     player.send("ZoneCells", density === undefined ? { zone, rects } : { zone, density, rects });
   }
 }
