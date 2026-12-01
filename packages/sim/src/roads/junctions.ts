@@ -1,0 +1,156 @@
+// Junction types and the congested routing graph (#488, PRD "Assignment":
+// "Intersections add a fixed delay by type").
+//
+// A node's junction type follows from the road segments that meet there:
+// how many, of which types, and on which level. The lists of types and the
+// delay of each junction type are in `balance/traffic.json` under
+// `junctions`. The client draws its traffic lights and yield signs from
+// `junctionTypeOf` as well, so what is on screen and what the sim charges
+// never disagree.
+//
+// The congested graph is a routing graph like M1's (routing.ts), searched
+// the same way, whose edges also pay the delay of the junction they enter.
+// It is apart from M1's free-flow graph, which M3's travel table,
+// `nearestOutside` and the route tool go on reading. Until assignment
+// (#477) puts congested times in state, its segment times are free-flow.
+//
+// An edge's time here depends on the other segments at the node it enters,
+// so adding, removing or restyling a segment refreshes every edge at its
+// two nodes, and a graph kept current equals one built afresh. It is
+// derived data, never saved (PRD, "Derived data").
+//
+// Only add and compare (CLAUDE.md rule 6).
+
+import { ROAD_TYPES } from "./balance";
+import { LEVEL_GROUND, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
+import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
+import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
+
+/** Fewest road segments at a node that make it a junction. Two make a bend or a joint. */
+export const JUNCTION_MIN_ROADS = 3;
+
+/** For each road type by index, whether it is in each junction list. */
+const inList = (key: "signalTypes" | "priorityTypes" | "mergeTypes"): boolean[] =>
+  ROAD_TYPES.map((t) => TRAFFIC_BALANCE.junctions[key].includes(t.id));
+const SIGNAL = inList("signalTypes");
+const PRIORITY = inList("priorityTypes");
+const MERGE = inList("mergeTypes");
+
+/**
+ * What kind of junction node `node` is, from the road segments there:
+ *
+ * - fewer than three: none. A bend, a curve joint, a grid's split or a
+ *   road's end has no junction;
+ * - every one of a `mergeTypes` type: merge, on any level;
+ * - any not on the ground at this node: none;
+ * - any of a `signalTypes` type: signals;
+ * - every one of a `priorityTypes` type: priority;
+ * - otherwise none.
+ *
+ * Rail and path segments are not roads and do not count. A node that does
+ * not exist is none.
+ */
+export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
+  if (!isNode(net, node)) return "none";
+  let roads = 0;
+  let allMerge = true;
+  let ground = true;
+  let anySignal = false;
+  let allPriority = true;
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    roads++;
+    const type = net.segType[seg] ?? 0;
+    allMerge &&= MERGE[type] ?? false;
+    anySignal ||= SIGNAL[type] ?? false;
+    allPriority &&= PRIORITY[type] ?? false;
+    const level = net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg];
+    ground &&= level === LEVEL_GROUND;
+  }
+  if (roads < JUNCTION_MIN_ROADS) return "none";
+  if (allMerge) return "merge";
+  if (!ground) return "none";
+  if (anySignal) return "signals";
+  if (allPriority) return "priority";
+  return "none";
+}
+
+/** Seconds a car loses entering a junction of type `type`. None costs nothing. */
+export function junctionDelaySeconds(type: JunctionType): number {
+  return type === "none" ? 0 : TRAFFIC_BALANCE.junctions.delaySeconds[type].value;
+}
+
+/**
+ * The congested edge cost: the segment's time, free-flow until #477, plus
+ * the delay of the junction the edge enters. Only a road pays a junction.
+ */
+export const congestedTime: EdgeCost = (net, seg, forward) => {
+  const base = freeFlowTime(net, seg, forward);
+  if (net.segNetwork[seg] !== NETWORK_ROAD) return base;
+  const entered = (forward ? net.segB[seg] : net.segA[seg]) ?? NONE;
+  return base + junctionDelaySeconds(junctionTypeOf(net, entered));
+};
+
+/**
+ * A new congested routing graph over `net` as it is now. It does not follow
+ * later changes; for that, use `congestedGraphOf`.
+ */
+export function buildCongestedGraph(net: RoadNetwork): RoutingGraph {
+  return buildRoutingGraph(net, congestedTime);
+}
+
+/** Works out again both edges of every segment at `node`, whose junction may have changed. */
+export function refreshCongestedNode(graph: RoutingGraph, node: number): void {
+  const { net } = graph;
+  if (!isNode(net, node)) return;
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) refreshRoutingSegment(graph, seg);
+}
+
+// Live graphs by network object, as with the free-flow graph.
+const live = new WeakMap<RoadNetwork, RoutingGraph>();
+
+/**
+ * The congested routing graph of `net`, kept current through every change
+ * made with the functions in network.ts. Built on first use.
+ *
+ * For routes between nodes (`findRoute`). A delay is charged on the edge
+ * into a junction, so a route pays for the junction it ends at and not the
+ * one it starts at. `findRouteBetween` prices part of a segment as that
+ * share of its edge, delay included, so on this graph it would spread a
+ * junction's delay along the segment before it: nothing routes between
+ * points on it yet.
+ */
+export function congestedGraphOf(net: RoadNetwork): RoutingGraph {
+  let graph = live.get(net);
+  if (!graph) {
+    const built = buildCongestedGraph(net);
+    // A segment changes the junction at both its nodes, and with it every
+    // edge into them. A removed segment is out of its nodes' lists by the
+    // time the observers hear, except in a restyle, which reports it added
+    // again straight after.
+    const touch = (id: number): void => {
+      refreshCongestedNode(built, net.segA[id] ?? NONE);
+      refreshCongestedNode(built, net.segB[id] ?? NONE);
+    };
+    observeNetwork(net, {
+      nodeAdded: () => undefined,
+      nodeRemoving: () => undefined,
+      segmentAdded: touch,
+      segmentRemoving: (id) => {
+        touch(id);
+        if (2 * id + 1 < built.edgeTime.length) {
+          built.edgeTime[2 * id] = NO_EDGE;
+          built.edgeTime[2 * id + 1] = NO_EDGE;
+        }
+      },
+    });
+    live.set(net, built);
+    graph = built;
+  }
+  return graph;
+}
+
+/** The congested graph of `net` if one has been built, or null. For `applyRoadDelta`. */
+export function existingCongestedGraph(net: RoadNetwork): RoutingGraph | null {
+  return live.get(net) ?? null;
+}

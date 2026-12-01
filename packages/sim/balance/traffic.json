@@ -110,5 +110,34 @@
       "source": "The PRD, \"Traffic zones\": about 250 m across, about 2,300 zones on the 12 km map. A design figure."
     },
     "joinRoadTypes": ["street", "avenue", "oneWay"]
+  },
+  "junctions": {
+    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. A junction where every road is of a `mergeTypes` type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is of a `signalTypes` type, priority (yield signs) when every road is of a `priorityTypes` type, and none otherwise. A junction off the ground is none. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn; a junction of none costs nothing. The congested routing graph adds it to every edge into the junction's node; M1's free-flow graph has none.",
+    "signalTypes": ["avenue"],
+    "priorityTypes": ["street", "oneWay"],
+    "mergeTypes": ["highway"],
+    "delaySeconds": {
+      "signals": {
+        "value": 15,
+        "sourceYear": 2022,
+        "source": "Placeholder in the Highway Capacity Manual's level of service B for a signalized intersection, an average control delay over 10 s and up to 20 s a vehicle (HCM, 7th edition, Transportation Research Board, 2022, chapter 19). Junctions in a city with traffic moving freely, before congestion adds its own time.",
+        "placeholder": true,
+        "note": "One figure for every signal, from the middle of a band. The tuning pass, issue #486, may move it."
+      },
+      "priority": {
+        "value": 5,
+        "sourceYear": 2022,
+        "source": "Placeholder under the Highway Capacity Manual's level of service A for two-way stop control, up to 10 s of control delay a vehicle on the minor approach (HCM, 7th edition, Transportation Research Board, 2022, chapter 20). Traffic on the main road loses almost nothing, so one figure for every way into a yield junction sits under the minor road's.",
+        "placeholder": true,
+        "note": "The tuning pass, issue #486, may move it."
+      },
+      "merge": {
+        "value": 2,
+        "sourceYear": 2026,
+        "source": "Placeholder. A highway merge has no control, so the Highway Capacity Manual gives no control delay for it; a couple of seconds for the slowing where traffic joins.",
+        "placeholder": true,
+        "note": "The tuning pass, issue #486, may move it."
+      }
+    }
   }
 }

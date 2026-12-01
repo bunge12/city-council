@@ -15,6 +15,7 @@ import {
   drainRoadChanges,
   encodeRoadDelta,
   generateTerrain,
+  junctionTypeOf,
   nextFloat,
   nextInt,
   recordRoadChanges,
@@ -823,6 +824,49 @@ describe("crossings and props (issue 87)", () => {
       [[4250, 4550], [4250, 4450], "oneWay"],
     ]);
     expect(propsOf(into, "yields")).toHaveLength(3);
+  });
+});
+
+describe("lights and signs from the sim's junction types (#488)", () => {
+  it("stand round each junction the sim gives signals or priority, and nowhere else", () => {
+    const net = city([
+      [[4150, 4450], [4650, 4450], "street"],
+      [[4300, 4420], [4300, 4700], "avenue"],
+      [[4520, 4400], [4520, 4600], "oneWay"],
+      [[4150, 4550], [4600, 4550], "street"],
+      [[4400, 4450], [4400, 4300], "street"],
+      [[4150, 4650], [4250, 4650], "street"],
+    ]);
+    const nodes: number[] = [];
+    for (let n = 0; n < net.nodeFlags.length; n++) if (net.nodeFlags[n]) nodes.push(n);
+    /** The live node nearest (x, z). */
+    const nearest = (x: number, z: number): number => {
+      let best = -1;
+      let bestD = Infinity;
+      for (const n of nodes) {
+        const d = Math.hypot((net.nodeX[n] ?? 0) - x, (net.nodeZ[n] ?? 0) - z);
+        if (d < bestD) [best, bestD] = [n, d];
+      }
+      return best;
+    };
+    const at = new Map<number, Set<string>>();
+    for (const g of allChunks(net).values()) {
+      for (const kind of ["signals", "yields"] as const) {
+        const d = g[kind];
+        for (let k = 0; k < d.length; k += PROP_STRIDE) {
+          const node = nearest(d[k] ?? 0, d[k + 2] ?? 0);
+          at.set(node, (at.get(node) ?? new Set()).add(kind === "signals" ? "signals" : "priority"));
+        }
+      }
+    }
+    const types = new Set<string>();
+    for (const n of nodes) {
+      const type = junctionTypeOf(net, n);
+      types.add(type);
+      const drawn = [...(at.get(n) ?? [])];
+      expect(drawn, `node ${n}, ${type}`).toEqual(type === "signals" || type === "priority" ? [type] : []);
+    }
+    expect([...types].sort()).toEqual(["none", "priority", "signals"]);
   });
 });
 

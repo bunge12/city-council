@@ -246,16 +246,14 @@ export const ROADS = {
     types: ["street", "avenue", "oneWay"] as readonly string[],
   },
   /**
-   * Signals and signs at junctions of three or more roads (issue 87). Drawn
-   * in the street band only. A junction with an avenue gets a traffic light
-   * on each road that brings traffic in, and one of streets and one-ways
-   * gets a yield sign on each. They stand `kerbGap` metres outside the
-   * kerb on the right of the incoming traffic, `setback` metres back from
-   * the crossing. Decoration only: the sim has no signals.
+   * Signals and signs at junctions (issue 87). Drawn in the street band
+   * only. The sim's `junctionTypeOf` says which junctions get them (#488,
+   * from `junctions` in the sim's traffic.json): a traffic light on each
+   * road that brings traffic in at signals, and a yield sign on each at
+   * priority. They stand `kerbGap` metres outside the kerb on the right of
+   * the incoming traffic, `setback` metres back from the crossing.
    */
   props: {
-    signalTypes: ["avenue"] as readonly string[],
-    yieldTypes: ["street", "oneWay"] as readonly string[],
     kerbGap: 1,
     setback: 1.5,
     signal: { poleHeight: 6.2, mast: 5.5, pole: 0x5d6168, head: 0x2b2d30, housing: 0xd2a72a, red: 0xe03a2c, amber: 0xf2a33a, green: 0x39c46a },

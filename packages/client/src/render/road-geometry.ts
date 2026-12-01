@@ -58,6 +58,7 @@ import {
   bridgeRamps,
   heightAt,
   isStraight,
+  junctionTypeOf,
   levelOffset,
   minRadius,
   quadPoint,
@@ -1995,11 +1996,11 @@ function cornerSidewalk(
 
 /**
  * The traffic lights or yield signs at junction `j`, pushed onto `signals`
- * or `yields`. A junction of three or more roads on the ground gets lights
- * when one of its roads is of a `ROADS.props.signalTypes` type, and yield
- * signs when all are of `yieldTypes`. Each road that brings traffic in gets
- * one, outside the kerb on that traffic's right, just back from the
- * crossing, turned to face it. A spot on another road is left empty.
+ * or `yields`. The sim decides which, by `junctionTypeOf` (#488): lights at
+ * signals and yield signs at priority, so what is drawn is what the sim's
+ * routes are charged for. Each road that brings traffic in gets one,
+ * outside the kerb on that traffic's right, just back from the crossing,
+ * turned to face it. A spot on another road is left empty.
  */
 function props(
   net: RoadNet,
@@ -2009,13 +2010,11 @@ function props(
   signals: number[],
   yields: number[],
 ): void {
-  if (j.segs.length < 3 || nodeLift(net, j.node) !== 0) return;
-  const P = ROADS.props;
-  const types = j.segs.map((s) => roadTypeOf(net, s).id);
-  const into = types.some((t) => P.signalTypes.includes(t)) ? signals : types.every((t) => P.yieldTypes.includes(t)) ? yields : null;
+  const type = junctionTypeOf(net as RoadNetwork, j.node);
+  const into = type === "signals" ? signals : type === "priority" ? yields : null;
   if (!into) return;
+  const P = ROADS.props;
   const paths = j.segs.map((s) => segPath(net, s));
-  if (j.segs.some((s) => isRaised(net, s) || net.segLevelA[s] === LEVEL_BRIDGE)) return;
   const arms = j.segs.map((s, i) => {
     const f = paths[i] as SegPath;
     const fromA = net.segA[s] === j.node;
