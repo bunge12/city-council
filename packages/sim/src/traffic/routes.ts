@@ -1,0 +1,436 @@
+// Asking the sim about the trips the last assignment routed (M5-25, #489):
+// which route a pair of zones was given, which pairs cross a road segment,
+// and which pops are on a pair. For the traffic overlay's panel (#482) and
+// the cars on screen (#483): cars are drawn from routes the sim has already
+// assigned (CLAUDE.md rule 8).
+//
+// No route is kept for any pair: storing one for every pair of about 2,300
+// zones would be far too large. State keeps instead the times the last pass
+// routed on (`TrafficState.routed`), and every answer here searches again,
+// with the pass's own search and edge prices (assign.ts), on those times.
+// What it cannot keep is everything else the pass read on its start tick:
+// the answers read the zones and the junctions as they are now. So an
+// answer gives back the route the pass loaded while the city is as it was
+// then, and drifts from it as the city changes before the next job lands:
+//
+// - A segment a command touched since reads its free-flow time, as the
+//   next job will start from.
+// - A zone's centre is the middle of its buildings, which grow and go with
+//   no command, so its joins' start times move, and with them, at a near
+//   tie, the join a route leaves or arrives at. The test town, growing,
+//   shows none of this between a job's start and the next landing
+//   (assigned-trips.test.ts).
+// - A node's junction type follows its roads, so a road built at a node
+//   reprices the edges into it.
+// - `segmentTrips` and `tripPops` build the trips from the pops as they are
+//   now, so their cars drift from the pass's as pops move in, out and
+//   between jobs.
+//
+// - `assignedRoute` reads only the roads, the buildings' lots and the
+//   traffic, which a client's copy holds exactly, so it runs on the mirror
+//   too and the client can route a car itself. `AssignedRoutes` answers
+//   many pairs from one build of the zones and the junction delays.
+// - `segmentTrips` and `tripPops` read the pops, which only the sim has
+//   (a delta carries no pop rows, pops/delta.ts), so a client asks the sim
+//   worker (protocol.ts). Both build the trip table from the pops as they
+//   are now. `segmentTrips` routes every origin again, about one pass of
+//   searches. `tripPops` picks by a hash of the pop and the tick, never the
+//   sim's generator.
+//
+// None of them writes state: asking never changes the state hash.
+
+import { BUILDING_TYPES } from "../buildings/balance";
+import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
+import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
+import { NONE, segmentIdLimit } from "../roads/network";
+import type { SimState } from "../state";
+import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { arrivalNode, assignmentInput, congestedEdges, junctionDelays, prepareAssignment, routeEdges, routeOrigins, ZoneSearch, type AssignmentInput, type RouteGraph } from "./assign";
+import { TRAFFIC_PERIODS, isRoadSegment, trafficRoutedTime } from "./traffic";
+import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips } from "./trips";
+import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
+
+const P = TRAFFIC_PERIODS;
+
+/** A question the sim cannot answer, and why. */
+export interface TripQueryRefusal {
+  ok: false;
+  reason: string;
+}
+
+// ---- Checking a question ----
+
+function whole(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v);
+}
+
+/** Null when `period` is a period's index, or what is wrong with it. */
+function checkPeriod(period: unknown): string | null {
+  return whole(period) && period >= 0 && period < P ? null : `the period must be a whole number from 0 to ${P - 1}`;
+}
+
+/**
+ * Null when `origin` to `destination` in `period` is a pair of zones `state`
+ * can be asked about, or what is wrong with it. An origin is a traffic zone;
+ * a destination a zone or `OUTSIDE_DESTINATION + k` for outside connection k.
+ */
+export function checkZonePair(state: Readonly<SimState>, origin: unknown, destination: unknown, period: unknown): string | null {
+  if (!whole(origin) || origin < 0 || origin >= TRAFFIC_ZONES) return `the origin must be a traffic zone from 0 to ${TRAFFIC_ZONES - 1}`;
+  const most = OUTSIDE_DESTINATION + state.connections.length;
+  if (!whole(destination) || destination < 0 || destination >= most) return `the destination must be a traffic zone or an outside connection, from 0 to ${most - 1}`;
+  return checkPeriod(period);
+}
+
+// ---- The routes ----
+
+/** The route the last pass gave a pair: its nodes from the origin's start join to where it reaches the destination, the segment between each two, and the seconds to there from the origin zone's centre. */
+export interface AssignedRoute {
+  nodes: Int32Array;
+  segments: Int32Array;
+  seconds: number;
+}
+
+/** By segment and period, the seconds the last pass routed on, for every segment id of `state`'s network. */
+function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
+  const time = new Float64Array(segs * P);
+  for (let seg = 0; seg < segs; seg++) {
+    if (!isRoadSegment(state.roads, seg)) continue;
+    for (let p = 0; p < P; p++) time[seg * P + p] = trafficRoutedTime(state, seg, p);
+  }
+  return time;
+}
+
+/**
+ * The routes the last pass gave, for any number of pairs of zones, from one
+ * build of the zones and the junction delays: for a client that routes
+ * many cars. It reads `state` when it is made and when a period is first
+ * asked for; make a new one after the roads, the buildings or the traffic
+ * change. Not state.
+ */
+export class AssignedRoutes {
+  private readonly graph: RouteGraph;
+  private readonly zones: TrafficZones;
+  private readonly delay: Float64Array;
+  private readonly time: Float64Array;
+  private readonly edges: (Float64Array | null)[] = PERIODS.map(() => null);
+  private readonly search: ZoneSearch;
+  private readonly landed: boolean;
+
+  constructor(private readonly state: Readonly<SimState>) {
+    const net = state.roads;
+    this.graph = {
+      nodeFlags: net.nodeFlags,
+      segA: net.segA,
+      segB: net.segB,
+      segType: net.segType,
+      segNetwork: net.segNetwork,
+      segFlags: net.segFlags,
+      nodeFirstSeg: net.nodeFirstSeg,
+      segNextA: net.segNextA,
+      segNextB: net.segNextB,
+      connections: state.connections,
+    };
+    this.zones = buildTrafficZones(state as SimState);
+    this.delay = junctionDelays(net);
+    this.time = routedTimes(state, net.segFlags.length);
+    this.search = new ZoneSearch(net.nodeFlags.length);
+    this.landed = state.traffic.from >= 0;
+  }
+
+  /**
+   * The route the last pass gave `origin` to `destination` in `period`, or
+   * null where it gave none: before any assignment landed, for a trip
+   * inside one zone, which the pass shares over the zone's own streets, and
+   * for a pair no road joins. Throws on a pair `checkZonePair` refuses.
+   */
+  route(origin: number, destination: number, period: number): AssignedRoute | null {
+    const problem = checkZonePair(this.state, origin, destination, period);
+    if (problem !== null) throw new RangeError(problem);
+    if (!this.landed || origin === destination) return null;
+    let edge = this.edges[period] ?? null;
+    if (edge === null) {
+      edge = routeEdges(this.graph, this.time, this.delay, period);
+      this.edges[period] = edge;
+    }
+    this.search.run(this.graph, edge, this.zones, origin, [destination]);
+    const node = arrivalNode(this.search, this.zones, this.graph, destination);
+    if (node === NONE) return null;
+    return { ...this.search.routeTo(this.graph, node), seconds: this.search.timeTo(node) };
+  }
+}
+
+/**
+ * The route the last assignment's pass gave `origin` to `destination` in
+ * `period`, from the times it routed on and its search; see
+ * `AssignedRoutes.route`. Runs on a client's copy as on the sim's state.
+ */
+export function assignedRoute(state: Readonly<SimState>, origin: number, destination: number, period: number): AssignedRoute | null {
+  return new AssignedRoutes(state).route(origin, destination, period);
+}
+
+// ---- The pairs on a segment ----
+
+/** The pairs whose route in the last pass crosses a segment, by origin then destination ascending, with their cars and the freight part of them. */
+export interface SegmentTrips {
+  ok: true;
+  origin: Int32Array;
+  destination: Int32Array;
+  cars: Float64Array;
+  freight: Float64Array;
+}
+
+/** The assignment's input as it would be now, with the times the last pass routed on in place of the congested ones. */
+function routedInput(state: SimState): AssignmentInput {
+  const input = assignmentInput(state);
+  input.time = routedTimes(state, segmentIdLimit(state.roads));
+  return input;
+}
+
+/**
+ * The pairs of zones whose route in `period` crosses road segment
+ * `segment`, with their cars: every origin with trips routed again on the
+ * times the last pass routed on, with its search. A trip inside one zone is
+ * on the segment when it is one of the zone's own streets, with its share
+ * of them by length, as the pass loads it. So while the pops and the city
+ * are as the pass found them, the cars add up to the segment's volume in
+ * that pass, before the blend: not the blended volume the city has. The
+ * trips are the pops' as they are now (see the top of the file). About one
+ * pass of searches, run where it is asked, which on the sim worker holds up
+ * the steps. Changes nothing.
+ */
+export function segmentTrips(state: SimState, segment: number, period: number): SegmentTrips | TripQueryRefusal {
+  if (!whole(segment) || !isRoadSegment(state.roads, segment)) return { ok: false, reason: "the segment is not a road" };
+  const problem = checkPeriod(period);
+  if (problem !== null) return { ok: false, reason: problem };
+  if (state.traffic.from < 0) return { ok: false, reason: "no assignment has landed yet" };
+  const input = routedInput(state);
+  const work = prepareAssignment(input);
+  const crossing = new Uint8Array(input.nodeFlags.length);
+  const origin: number[] = [];
+  const destination: number[] = [];
+  const cars: number[] = [];
+  const freight: number[] = [];
+  const add = (o: number, d: number, c: number, f: number): void => {
+    origin.push(o);
+    destination.push(d);
+    cars.push(c / CAR_UNITS);
+    freight.push(f / CAR_UNITS);
+  };
+  routeOrigins(work, period, congestedEdges(work, period), (o, all, cargo, dests) => {
+    if (dests !== null) work.search.crossings(input, segment, crossing);
+    for (const d of dests ?? [o]) {
+      const c = all.get(d) ?? 0;
+      const f = cargo.get(d) ?? 0;
+      if (d === o) {
+        for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
+          if (work.ownSeg[k] !== segment) continue;
+          const share = work.ownShare[k] ?? 0;
+          if (share > 0) add(o, d, c * share, f * share);
+        }
+        continue;
+      }
+      const node = arrivalNode(work.search, work.zones, input, d);
+      if (node !== NONE && crossing[node] === 1) add(o, d, c, f);
+    }
+  });
+  return { ok: true, origin: Int32Array.from(origin), destination: Int32Array.from(destination), cars: Float64Array.from(cars), freight: Float64Array.from(freight) };
+}
+
+// ---- The pops on a pair ----
+
+/** The most pops one `tripPops` question may ask for. A limit on the question, not a balance figure. */
+export const TRIP_POPS_LIMIT = 100;
+
+/** A pop's trip on a pair: from home to work, from work home, or from home to the shops. */
+export const TRIP_TO_WORK = 0;
+export const TRIP_HOME = 1;
+export const TRIP_SHOPPING = 2;
+
+/** No building, for a shopping trip to a zone whose shops have closed since. */
+export const NO_PLACE = -1;
+
+/**
+ * Pops on a pair in a period, the most likely first, with the pair's cars
+ * then: all of them, and the freight part, which no pop drives. By pop: its
+ * id, its trip (`TRIP_TO_WORK`, `TRIP_HOME` or `TRIP_SHOPPING`), its size,
+ * its home building, and its workplace or the shop it goes to.
+ */
+export interface TripPops {
+  ok: true;
+  cars: number;
+  freight: number;
+  pop: Int32Array;
+  trip: Uint8Array;
+  size: Uint8Array;
+  home: Int32Array;
+  place: Int32Array;
+}
+
+/** By building type: 1 for a commercial or mixed building, which shoppers go to (trips.ts). */
+const SHOP = Uint8Array.from(BUILDING_TYPES, (t) => (t.zone === "commercial" || t.zone === "mixed" ? 1 : 0));
+const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
+
+/** Cars in thousandths on `origin` to `destination` in `period` in a class's table. */
+function pairCars(trips: ClassTrips, origin: number, destination: number, period: number): number {
+  for (let i = trips.first[origin] ?? 0; i < (trips.first[origin + 1] ?? 0); i++) if (trips.to[i] === destination) return trips.cars[i * P + period] ?? 0;
+  return 0;
+}
+
+/** Cars in thousandths on all of `origin`'s row in `period`. */
+function rowCars(trips: ClassTrips, origin: number, period: number): number {
+  let sum = 0;
+  for (let i = trips.first[origin] ?? 0; i < (trips.first[origin + 1] ?? 0); i++) sum += trips.cars[i * P + period] ?? 0;
+  return sum;
+}
+
+/** Spreads the bits of a 32-bit word (murmur3's finaliser): integer operations only. */
+function mix(h: number): number {
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/** A number in (0, 1] from `a`, `b`, the tick and a salt alone: the same on every host, and nothing drawn from the sim's generator. */
+function draw(a: number, b: number, tick: number, salt: number): number {
+  let h = mix((a ^ Math.imul(salt, 0x9e3779b9)) >>> 0);
+  h = mix((h ^ b) >>> 0);
+  h = mix((h ^ tick) >>> 0);
+  h = mix((h ^ Math.floor(tick / 4294967296)) >>> 0);
+  return (h + 1) / 4294967296;
+}
+
+const SALT_POP = 1;
+const SALT_SHOP = 2;
+
+/**
+ * Up to `count` pops whose trip in `period` is on `origin` to
+ * `destination`, picked in proportion to the cars each puts on the pair
+ * with priority sampling: each candidate's cars over a draw in (0, 1] from
+ * its id, its trip and the tick, the highest first, the lower id on a tie.
+ * A pop on the pair two ways, to work and to the shops, counts once, by
+ * whichever of its trips draws the higher priority. A pop commutes on the pair when its home and its workplace
+ * are in the pair's zones, either way round, and the trip table has the
+ * pair's commutes; it shops on the pair when its home is in the origin and
+ * the table sends the origin's shoppers to the destination, its share the
+ * pair's part of the origin's shopping cars. A shopper's shop is one of the
+ * destination's shops with people working, picked by their number the same
+ * way. The trips are the pops' as they are now. Changes nothing.
+ */
+export function tripPops(state: SimState, origin: number, destination: number, period: number, count: number): TripPops | TripQueryRefusal {
+  const problem = checkZonePair(state, origin, destination, period);
+  if (problem !== null) return { ok: false, reason: problem };
+  if (!whole(count) || count < 1 || count > TRIP_POPS_LIMIT) return { ok: false, reason: `the count must be a whole number from 1 to ${TRIP_POPS_LIMIT}` };
+  const input = tripsInput(state);
+  const zones = tripZonesOf(input);
+  const table = tripsOf(input, zones);
+  const commuteCars = pairCars(table.commute, origin, destination, period);
+  const shoppingCars = pairCars(table.shopping, origin, destination, period);
+  const freightCars = pairCars(table.freight, origin, destination, period);
+  const answer: TripPops = {
+    ok: true,
+    cars: (commuteCars + shoppingCars + freightCars) / CAR_UNITS,
+    freight: freightCars / CAR_UNITS,
+    pop: new Int32Array(0),
+    trip: new Uint8Array(0),
+    size: new Uint8Array(0),
+    home: new Int32Array(0),
+    place: new Int32Array(0),
+  };
+  if (commuteCars === 0 && shoppingCars === 0) return answer;
+
+  const B = TRAFFIC_BALANCE;
+  const zoneOf = zones.buildingZone;
+  const { flags, home, work, size, children, wealth } = state.pops;
+  const perCommute = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
+  const periodName = PERIODS[period] as (typeof PERIODS)[number];
+  const outShare = B.periods.share.commuteOut[periodName] * perCommute;
+  const homeShare = B.periods.share.commuteHome[periodName] * perCommute;
+  const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
+  const perHousehold = B.trips.peoplePerHousehold.value;
+  const shopRow = rowCars(table.shopping, origin, period);
+  const shopShare = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
+  const buildingType = state.buildings.type;
+  const tick = state.tick;
+
+  // Every candidate trip, with its priority.
+  const candPop: number[] = [];
+  const candTrip: number[] = [];
+  const candPriority: number[] = [];
+  const offer = (p: number, trip: number, cars: number): void => {
+    if (!(cars > 0)) return;
+    candPop.push(p);
+    candTrip.push(trip);
+    candPriority.push(cars / draw(p, trip, tick, SALT_POP));
+  };
+  for (let p = 0; p < flags.length; p++) {
+    if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const h = home[p] ?? NO_HOME;
+    if (h === NO_HOME) continue;
+    const hz = zoneOf[h] ?? NO_ZONE;
+    const w = work[p] ?? NO_WORK;
+    if (commuteCars > 0 && w !== NO_WORK) {
+      const wz = zoneOf[w] ?? NO_ZONE;
+      const workers = workersFor(size[p] ?? 0, children[p] ?? 0);
+      if (hz === origin && wz === destination) offer(p, TRIP_TO_WORK, workers * outShare);
+      if (hz === destination && wz === origin) offer(p, TRIP_HOME, workers * homeShare);
+    }
+    if (shopShare > 0 && hz === origin) {
+      const s = size[p] ?? 0;
+      const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
+      offer(p, TRIP_SHOPPING, households * (shoppingRate[wealth[p] ?? 0] ?? 0) * shopShare);
+    }
+  }
+  const order = candPop.map((_, i) => i);
+  order.sort((a, b) => (candPriority[b] ?? 0) - (candPriority[a] ?? 0) || (candPop[a] ?? 0) - (candPop[b] ?? 0) || (candTrip[a] ?? 0) - (candTrip[b] ?? 0));
+  const picked: number[] = [];
+  const taken = new Set<number>();
+  for (const i of order) {
+    if (picked.length === count) break;
+    const p = candPop[i] ?? 0;
+    if (taken.has(p)) continue;
+    taken.add(p);
+    picked.push(i);
+  }
+
+  // The destination's shops and the people working at each, for the shoppers.
+  let shops: { id: number; working: number }[] = [];
+  if (picked.some((i) => candTrip[i] === TRIP_SHOPPING)) {
+    const working = new Map<number, number>();
+    for (let p = 0; p < flags.length; p++) {
+      if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
+      const w = work[p] ?? NO_WORK;
+      if (w === NO_WORK || zoneOf[w] !== destination) continue;
+      working.set(w, (working.get(w) ?? 0) + workersFor(size[p] ?? 0, children[p] ?? 0));
+    }
+    const bf = state.buildings.flags;
+    shops = [...working]
+      .filter(([id, n]) => n > 0 && ((bf[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) === BUILDING_ALIVE && SHOP[buildingType[id] ?? 0] === 1)
+      .map(([id, n]) => ({ id, working: n }))
+      .sort((a, b) => a.id - b.id);
+  }
+  const shopFor = (p: number): number => {
+    let best = NO_PLACE;
+    let most = -1;
+    for (const { id, working } of shops) {
+      const priority = working / draw(p, id, tick, SALT_SHOP);
+      if (priority > most) {
+        best = id;
+        most = priority;
+      }
+    }
+    return best;
+  };
+
+  answer.pop = Int32Array.from(picked, (i) => candPop[i] ?? 0);
+  answer.trip = Uint8Array.from(picked, (i) => candTrip[i] ?? 0);
+  answer.size = Uint8Array.from(answer.pop, (p) => size[p] ?? 0);
+  answer.home = Int32Array.from(answer.pop, (p) => home[p] ?? NO_HOME);
+  answer.place = Int32Array.from(picked, (i) => {
+    const p = candPop[i] ?? 0;
+    return candTrip[i] === TRIP_SHOPPING ? shopFor(p) : (work[p] ?? NO_WORK);
+  });
+  return answer;
+}

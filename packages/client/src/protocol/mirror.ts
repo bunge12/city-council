@@ -49,6 +49,9 @@ import {
   buildingsMatter,
   type PlanPreview,
   type PlanRehearsal,
+  type SegmentTrips,
+  type TripPops,
+  type TripQueryRefusal,
   upgradeClears,
   buildingTaxPerYear,
   type BuildingGround,
@@ -193,6 +196,9 @@ export class SimMirror {
   private nextSeq = 1;
   /** Commands sent and not yet answered, by seq: the host's answer, queued or refused. */
   private readonly answers = new Map<number, (result: CommandResult) => void>();
+  /** The trip questions out (M5-25), by id, with what to call with the answer. */
+  private readonly tripQuestions = new Map<number, (answer: unknown) => void>();
+  private nextTripQuestion = 1;
   /** Commands sent and not yet applied or refused, by seq. */
   private readonly outcomes = new Map<number, (result: SettledResult) => void>();
   /** Seqs of commands the host has queued and not yet applied or dropped. */
@@ -740,6 +746,33 @@ export class SimMirror {
     return { preview: rehearsal.ok ? pricePlan(state, rehearsal, this.peopleIn, this.filledIn) : rehearsal, current: kept.current };
   }
 
+  /**
+   * The pairs of zones whose route in the last assignment crosses road
+   * segment `segment` in period `period`, with their cars: the sim's
+   * `segmentTrips`, asked of the sim, which has the pops the trips are
+   * built from (M5-25). Resolves with the answer and the tick it is as of.
+   */
+  segmentTrips(segment: number, period: number): Promise<{ tick: number; result: SegmentTrips | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id, segment, period }));
+  }
+
+  /**
+   * Up to `count` pops whose trip in period `period` is on zone `origin` to
+   * `destination`: the sim's `tripPops`, asked of the sim (M5-25). Resolves
+   * with the answer and the tick it is as of.
+   */
+  tripPops(origin: number, destination: number, period: number, count: number): Promise<{ tick: number; result: TripPops | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askTripPops", id, origin, destination, period, count }));
+  }
+
+  private askTrips<T>(send: (id: number) => void): Promise<T> {
+    const id = this.nextTripQuestion++;
+    return new Promise<T>((resolve) => {
+      this.tripQuestions.set(id, resolve as (answer: unknown) => void);
+      send(id);
+    });
+  }
+
   /** Calls `listener` whenever the sim answers a plan's rehearsal, so a panel showing `planPreview` can ask again. Returns an unsubscribe. */
   subscribePlans(listener: () => void): () => void {
     this.planListeners.add(listener);
@@ -826,6 +859,9 @@ export class SimMirror {
           kept.asked = null;
         }
         this.asked.clear();
+        // So may a trip question (M5-25): it is answered with a refusal, for its asker to ask again.
+        for (const answer of this.tripQuestions.values()) answer({ tick: message.state.tick, result: { ok: false, reason: "the sim sent a new snapshot before it answered: ask again" } });
+        this.tripQuestions.clear();
         this.settleFromSnapshot(message.state);
         this.skipSeqs(message.state);
         this.current = message.state;
@@ -855,6 +891,14 @@ export class SimMirror {
       case "planRehearsal":
         this.receiveRehearsal(message);
         return;
+      case "segmentTrips":
+      case "tripPops": {
+        const answer = this.tripQuestions.get(message.id);
+        if (!answer) return;
+        this.tripQuestions.delete(message.id);
+        answer({ tick: message.tick, result: message.result });
+        return;
+      }
       case "commandResult": {
         if (message.playerId !== this.playerId) return;
         const answer = this.answers.get(message.seq);

@@ -1,121 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
-import { createState, deserialize, hashState, serialize, step, submit, type SimState } from "../src/index";
-import { TIME_BALANCE } from "../src/index";
-import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
+import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
+import { isSegment } from "../src/roads/network";
 import { freeFlowTime } from "../src/roads/routing";
-import { INLINE_JOBS, runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
-import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, runAssignment } from "../src/traffic/assign";
 import { replayFrom } from "../src/replay";
-import { TRAFFIC_PERIODS, isRoadSegment, trafficStamp, trafficTime, trafficVolume } from "../src/traffic/traffic";
+import { trafficStamp, trafficTime, trafficVolume } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
-import { credited } from "./credited";
-import { FULL_DEMAND, holdDemand } from "./demand-helper";
+import { BEND, DAY, GATE, LAND, MORNING, P, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded } from "./assignment-quarter";
 
 // M5-13 (#477): assignment in a town that runs. A small town grown on seed
 // 2026 south of its north outside connection, as the trips' (trips.test.ts):
 // a street in from the connection's stub and a quarter of 4 by 4 street
 // blocks of homes, shops, offices and factories, grown for a month with
-// every bar held full.
-
-const DAY = TIME_BALANCE.ticksPerDay;
-const START = TRAFFIC_BALANCE.assignment.startTick.value;
-const LAND = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
-const MORNING = 0;
-const P = TRAFFIC_PERIODS;
-const STUB = { x: 5592, z: 200 };
-const GATE = { x: 5592, z: 960 };
-const SPACING = 96;
-const QUARTER = ["rcri", "rorr", "rrcr", "orri"];
-const LETTER: Readonly<Record<string, string>> = { r: "residential", c: "commercial", o: "office", i: "industrial" };
-
-let seq = 0;
-function send(state: SimState, type: string, payload: unknown): void {
-  const command = { seq: ++seq, playerId: "p1", type, payload };
-  const result = submit(state, command);
-  if (!result.ok) throw new Error(`${type} refused: ${result.reason}`);
-  step(state);
-  while (state.pending.length > 0) step(state);
-  expect(state.log.at(-1)?.seq, `${type} should apply`).toBe(command.seq);
-}
-
-/** Queues a command for the next step, which applies it before that tick's jobs. */
-function queue(state: SimState, type: string, payload: unknown): void {
-  const result = submit(state, { seq: ++seq, playerId: "p1", type, payload });
-  if (!result.ok) throw new Error(`${type} refused: ${result.reason}`);
-}
-
-/** The dog-leg the detour town is reached by instead of the straight street. */
-const BEND = { x: 6200, z: 580 };
-
-/** The town, reached from the stub by the straight street, or by a dog-leg east of it. */
-function grownTown(access: "direct" | "detour" = "direct"): SimState {
-  const state = credited(createState(2026));
-  if (access === "direct") send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
-  else {
-    send(state, "BuildRoad", { from: STUB, to: BEND, type: "street" });
-    send(state, "BuildRoad", { from: BEND, to: GATE, type: "street" });
-  }
-  const x = GATE.x - 2 * SPACING;
-  const z = GATE.z;
-  send(state, "BuildRoadGrid", {
-    origin: { x, z },
-    along: { x: x + 4 * SPACING, z },
-    across: { x, z: z + 4 * SPACING },
-    depth: SPACING - 10,
-    width: SPACING - 10,
-    type: "street",
-  });
-  QUARTER.forEach((line, row) =>
-    [...line].forEach((letter, col) => {
-      const bx = x + col * SPACING;
-      const mid = z + row * SPACING + SPACING / 2;
-      send(state, "ZoneCells", { zone: LETTER[letter], density: 1, rects: [{ from: { x: bx + 3, z: mid }, to: { x: bx + SPACING - 3, z: mid }, width: SPACING - 6 }] });
-    }),
-  );
-  holdDemand(FULL_DEMAND, () => {
-    for (let k = 0; k < 30 * DAY; k++) step(state);
-  });
-  return state;
-}
-
-/** Steps until the step that lands the next assignment has run. */
-function untilLanded(state: SimState, runner: JobRunner = INLINE_JOBS): void {
-  const from = state.traffic.from;
-  for (let k = 0; k < 2 * DAY && state.traffic.from === from; k++) step(state, undefined, runner);
-  expect(state.traffic.from).not.toBe(from);
-}
-
-/** Steps to the tick a job starts on, without running it: the next step starts it. */
-function toStartTick(state: SimState): void {
-  while (state.tick % DAY !== START) step(state);
-}
-
-/** Every live road segment's morning volume. */
-function morning(state: SimState): Float64Array {
-  return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficVolume(state, seg, MORNING) : 0));
-}
-
-/** The live segment whose ends are nearest `a` and `b`. */
-function segmentNear(state: SimState, a: { x: number; z: number }, b: { x: number; z: number }): number {
-  const r = state.roads;
-  let best = NONE;
-  let bestD = Infinity;
-  for (let seg = 0; seg < segmentIdLimit(r); seg++) {
-    if (!isSegment(r, seg)) continue;
-    const na = r.segA[seg] ?? 0;
-    const nb = r.segB[seg] ?? 0;
-    const d1 = Math.hypot((r.nodeX[na] ?? 0) - a.x, (r.nodeZ[na] ?? 0) - a.z) + Math.hypot((r.nodeX[nb] ?? 0) - b.x, (r.nodeZ[nb] ?? 0) - b.z);
-    const d2 = Math.hypot((r.nodeX[nb] ?? 0) - a.x, (r.nodeZ[nb] ?? 0) - a.z) + Math.hypot((r.nodeX[na] ?? 0) - b.x, (r.nodeZ[na] ?? 0) - b.z);
-    const d = Math.min(d1, d2);
-    if (d < bestD) {
-      best = seg;
-      bestD = d;
-    }
-  }
-  return best;
-}
+// every bar held full (assignment-quarter.ts).
 
 // The daily job ships off until #478; every test here runs it.
 let restore: () => void = () => undefined;
