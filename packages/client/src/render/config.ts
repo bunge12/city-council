@@ -342,7 +342,27 @@ export const ROAD_PREVIEW = {
     route: 0x2ee06f,
     /** The outline of a block the debug panel's block overlay shows (issue M1-18). */
     block: 0xff4fd8,
+    /** The marks across a ramp where it starts and lands (M5-08). */
+    ramp: 0x3ee6c4,
+    /** A tunnel's mouth, where the road meets the ground (M5-08). */
+    mouth: 0xffa23a,
   },
+  /**
+   * The pillars under a road drawn above the ground (M5-08), at most a pier
+   * spacing apart as the built road's: none where the deck is less than
+   * `minHeight` metres up; `widthShare` of the road's half width across,
+   * `thickness` metres along it, and the deck's colour times `shade`.
+   */
+  pillar: { minHeight: 1.5, widthShare: 0.7, thickness: 1.6, shade: 0.45 },
+  /**
+   * A road drawn below the ground (M5-08): its edges as dashes `dash` metres
+   * long with `gap` between, each `edge` wide, and its mouth an upright
+   * frame `scale` times the road's half width across, `height` metres tall
+   * with posts and lintel `post` metres thick.
+   */
+  tunnel: { dash: 6, gap: 4, edge: 1.5, mouth: { height: 6, post: 1.2, scale: 1.25 } },
+  /** The marks across a ramp where it starts and lands (M5-08): `depth` metres along it, `widthScale` times the road's width, `lift` metres over it. */
+  rampMark: { depth: 3, widthScale: 1.5, lift: 0.15 },
   /** The bridge strip: width as a share of the road's, and extra height over the strip. */
   bridgeScale: 0.6,
   bridgeLift: 0.05,

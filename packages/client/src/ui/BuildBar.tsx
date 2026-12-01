@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ROAD_TYPE_UNLOCKS, ZONING_BALANCE, type Unlock } from "@city-council/sim";
 import { GUIDES } from "../tools/config";
 import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
-import { DRAW_MODES, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
+import { DRAW_MODES, LEVEL_LABELS, ROAD_LEVELS_ORDER, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
 import { ZONE_DEPTHS, ZONE_MODES, type ZoneMode } from "../tools/zone-tool";
 import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
@@ -99,6 +99,7 @@ export function BuildBar() {
   const tool = useUi((s) => s.tool);
   const roadType = useUi((s) => s.roadType);
   const roadMode = useUi((s) => s.roadMode);
+  const roadLevel = useUi((s) => s.roadLevel);
   const drawing = useUi((s) => s.roadStart !== null);
   const curving = useUi((s) => s.roadControl !== null);
   // What a click with the Plan switch on sent builds nothing, so it is counted apart.
@@ -237,6 +238,31 @@ export function BuildBar() {
                   </button>
                 </MenuGroup>
               )}
+              {active && (
+                <MenuGroup label="Level" id="road-levels">
+                  <button
+                    type="button"
+                    id="road-level-down"
+                    disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
+                    title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel. Part way through a road it makes a ramp from the start."
+                    onClick={() => roadTool.stepLevel(-1)}
+                  >
+                    Lower <kbd>4</kbd>
+                  </button>
+                  <span className="road-level" id="road-level" data-level={roadLevel}>
+                    {LEVEL_LABELS[roadLevel] ?? roadLevel}
+                  </span>
+                  <button
+                    type="button"
+                    id="road-level-up"
+                    disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
+                    title="Raise (5): the road being drawn goes up a level, to elevated level 1 and then 2. Part way through a road it makes a ramp from the start."
+                    onClick={() => roadTool.stepLevel(1)}
+                  >
+                    Raise <kbd>5</kbd>
+                  </button>
+                </MenuGroup>
+              )}
               {gridding && <GridPanel />}
               {active && (
                 <MenuGroup label="Snapping" id="guides">
@@ -263,7 +289,7 @@ export function BuildBar() {
             aria-expanded={roadMenu}
             aria-controls={roadMenu ? "road-menu" : undefined}
             disabled={!ready}
-            title="Road tool (R): click to start a road and again to end it. Alt draws free-hand. Esc or a right-click drops it."
+            title="Road tool (R): click to start a road and again to end it. 5 raises it a level and 4 lowers it, down to a tunnel and up to elevated level 2; a step while drawing makes a ramp from the start. Alt draws free-hand. Esc or a right-click drops it."
             onClick={() => roadTool.toggle()}
           >
             Road <kbd>R</kbd>

@@ -16,6 +16,11 @@
 // is what the second click of a double click is, and at a segment the
 // preview or the sim refuses, keeping the segments built before it.
 //
+// Two keys step the level the road is drawn at (M5-08): tunnel, ground,
+// elevated 1 and elevated 2. The start takes the level it was clicked at,
+// and the end the level when it is placed, so stepping part way through a
+// road makes it a ramp, which the sim starts where the road does.
+//
 // The preview is checked with `planRoad`, the same function the sim
 // validates `BuildRoad` with, run against the mirror's read-only copy of the
 // roads, and priced with the sim's `roadPrice` on the copy: the road's cost
@@ -43,8 +48,11 @@
 // there.
 
 import {
+  BUILD_LEVELS,
   LEVEL_BRIDGE,
+  LEVEL_GROUND,
   NONE,
+  levelOffset,
   ROAD_BUILD,
   ROAD_TYPES,
   curveLength,
@@ -56,12 +64,14 @@ import {
   type BuildingsInTheWay,
   type CommandResult,
   type Quad,
+  type RampPlan,
   type RoadNetwork,
   type RoadPlan,
   type RoadType,
   type Terrain,
 } from "@city-council/sim";
 import { liveNode, type RoadNet } from "../render/road-geometry";
+import type { PreviewShape } from "../render/road-preview-geometry";
 import { DEFAULT_GUIDES, type GuideId, type GuideToggles } from "./config";
 import type { CellLookup } from "./cell-snap";
 import { roadItem, type PlanSink } from "./plan-mode";
@@ -74,6 +84,36 @@ export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 /** The drawing modes, in toolbar order. */
 export const DRAW_MODES = ["straight", "curved", "continuous"] as const;
 export type DrawMode = (typeof DRAW_MODES)[number];
+
+/** The levels a road can be drawn at, lowest first: the order the level keys step through (M5-08). Keys of the sim's BUILD_LEVELS. */
+export const ROAD_LEVELS_ORDER = ["tunnel", "ground", "elevated1", "elevated2"] as const;
+
+/** The level `by` steps up (1) or down (-1) from `level`, held to the lowest and highest. */
+export function steppedLevel(level: string, by: number): string {
+  const at = ROAD_LEVELS_ORDER.indexOf(level as (typeof ROAD_LEVELS_ORDER)[number]);
+  const from = at < 0 ? ROAD_LEVELS_ORDER.indexOf("ground") : at;
+  const to = Math.min(ROAD_LEVELS_ORDER.length - 1, Math.max(0, from + Math.sign(by)));
+  return ROAD_LEVELS_ORDER[to] ?? "ground";
+}
+
+/** What the road menu and the readout call each level. */
+export const LEVEL_LABELS: Readonly<Record<string, string>> = {
+  tunnel: "Tunnel",
+  ground: "Ground",
+  elevated1: "Elevated 1",
+  elevated2: "Elevated 2",
+};
+
+/** The sim's number for a level key, the ground for one it does not know. */
+export function levelValue(level: string): number {
+  return BUILD_LEVELS[level] ?? LEVEL_GROUND;
+}
+
+/** A piece of a previewed road between two of its stops, with the level at each end: the same at both but on a ramp (M5-08). */
+export interface PreviewPiece extends PreviewSpan {
+  levelA: number;
+  levelB: number;
+}
 
 /** How a road would be built, or why it would be refused. */
 export interface RoadPreview {
@@ -104,6 +144,16 @@ export interface RoadPreview {
   bridges: PreviewSpan[];
   /** Metres of `length` that would be bridge. */
   bridgeLength: number;
+  /** The level at the start and at the end, the sim's numbers. They differ on a ramp (M5-08). */
+  level: number;
+  levelTo: number;
+  /**
+   * The road piece by piece, from stop to stop, with each piece's levels, as
+   * the sim would build it. A refused road is one piece from end to end.
+   */
+  pieces: PreviewPiece[];
+  /** The ramp from `planRoad`: where it starts and lands and its height along it. Null with both ends at one level, or when refused. */
+  ramp: RampPlan | null;
   /**
    * The buildings the road would clear and their residents, from the sim's
    * `roadClears` on the mirror (issue M2-15). Null when refused, or when
@@ -151,12 +201,13 @@ function onGrid(p: BuildPoint): BuildPoint {
 }
 
 /**
- * A BuildRoad payload. The level is left out on the ground, which is all a
- * player builds in M1; the debug panel can pick another (issue 22).
+ * A BuildRoad payload. The start's level is left out on the ground, and the
+ * end's unless it differs from the start's, when the road is a ramp (M5-08).
  */
-export function roadPayload(from: BuildPoint, to: BuildPoint, type: string, control: BuildPoint | null, level: string): BuildRoadPayload {
+export function roadPayload(from: BuildPoint, to: BuildPoint, type: string, control: BuildPoint | null, level: string, toLevel: string = level): BuildRoadPayload {
   const payload: BuildRoadPayload = control ? { from, to, type, control } : { from, to, type };
   if (level !== "ground") payload.level = level;
+  if (toLevel !== level) payload.toLevel = toLevel;
   return payload;
 }
 
@@ -172,12 +223,13 @@ export function previewRoad(
   typeId: string,
   control: BuildPoint | null = null,
   level: string = "ground",
+  toLevel: string = level,
   clearsOf: RoadClears | null = null,
   cellsOf: RoadCells | null = null,
   priceOf: RoadPricer | null = null,
 ): RoadPreview {
   const type = typeById(typeId);
-  const payload = roadPayload(from, to, typeId, control, level);
+  const payload = roadPayload(from, to, typeId, control, level, toLevel);
   // The planner only reads the network. It takes the mutable type because
   // the sim calls it on live state; the copy here is never written.
   const result = planRoad(net as unknown as RoadNetwork, terrain, payload);
@@ -186,22 +238,49 @@ export function previewRoad(
     const b = onGrid(to);
     const c = control ? onGrid(control) : null;
     const length = c ? curveLength(a.x, a.z, c.x, c.z, b.x, b.z) : Math.hypot(b.x - a.x, b.z - a.z);
-    return { from: a, to: b, control: c, type, ok: false, reason: result.reason, length, cost: 0, price: 0, refusal: null, junctions: [], bridges: [], bridgeLength: 0, clears: null, newCells: null };
+    const levelA = levelValue(level);
+    const levelB = levelValue(toLevel);
+    return {
+      from: a,
+      to: b,
+      control: c,
+      type,
+      ok: false,
+      reason: result.reason,
+      length,
+      cost: 0,
+      price: 0,
+      refusal: null,
+      junctions: [],
+      bridges: [],
+      bridgeLength: 0,
+      level: levelA,
+      levelTo: levelB,
+      pieces: [{ from: a, to: b, control: c, levelA, levelB }],
+      ramp: null,
+      clears: null,
+      newCells: null,
+    };
   }
-  const { stops, length, cost, levels, bridgeLength } = result.plan;
+  const { stops, length, cost, levels, bridgeLength, ramp } = result.plan;
   const first = stops[0];
   const last = stops[stops.length - 1];
   if (!first || !last) throw new Error("a road plan has at least two stops");
   const junctions = stops.filter((s) => s.node !== NONE || s.splits.length > 0).map((s) => ({ x: s.x, z: s.z }));
   const bridges: PreviewSpan[] = [];
+  const pieces: PreviewPiece[] = [];
   const planned = result.plan.control;
-  levels.forEach((level, i) => {
+  levels.forEach((pieceLevel, i) => {
     const a = stops[i];
     const b = stops[i + 1];
-    if (level !== LEVEL_BRIDGE || !a || !b) return;
+    if (!a || !b) return;
     // A piece of a curve takes the control point of its part of the curve, as the sim builds it.
     const c = planned ? subControl(roadQuad(first, last, planned), a.t, b.t) : null;
-    bridges.push({ from: { x: a.x, z: a.z }, to: { x: b.x, z: b.z }, control: c });
+    const span = { from: { x: a.x, z: a.z }, to: { x: b.x, z: b.z }, control: c };
+    // The ramp's piece runs from the start's level to the end's.
+    const levelB = ramp && ramp.piece === i ? result.plan.levelTo : pieceLevel;
+    pieces.push({ ...span, levelA: pieceLevel, levelB });
+    if (pieceLevel === LEVEL_BRIDGE) bridges.push(span);
   });
   const clears = clearsOf ? clearsOf(result.plan) : null;
   const { price, refusal } = priceOf ? priceOf(cost, clears, type.index) : { price: cost, refusal: null };
@@ -219,9 +298,62 @@ export function previewRoad(
     junctions,
     bridges,
     bridgeLength,
+    level: result.plan.level,
+    levelTo: result.plan.levelTo,
+    pieces,
+    ramp,
     clears,
     newCells: cellsOf ? cellsOf(result.plan) : null,
   };
+}
+
+/**
+ * The shapes the preview of `p` is drawn with (M5-08). A road on the ground
+ * is one strip, its bridges on top. Off the ground each piece is drawn at
+ * its level: raised with pillars, below the ground as a dashed outline, and
+ * a ramp along the surface heights `planRoad` gave, with a mark where it
+ * starts and lands. Each junction goes on the piece it ends, so its marker
+ * sits at that piece's height.
+ */
+export function previewShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] {
+  const refused = look === "refused";
+  const span = (s: PreviewSpan): Pick<PreviewShape, "ax" | "az" | "bx" | "bz" | "control"> => ({ ax: s.from.x, az: s.from.z, bx: s.to.x, bz: s.to.z, control: s.control });
+  const onGround = p.pieces.every((piece) => piece.levelA === piece.levelB && (piece.levelA === LEVEL_GROUND || piece.levelA === LEVEL_BRIDGE));
+  if (onGround) {
+    return [
+      {
+        ...span(p),
+        width: p.type.width,
+        look,
+        junctions: refused ? [] : p.junctions,
+        bridges: refused ? [] : p.bridges.map((b) => span(b)),
+      },
+    ];
+  }
+  const out: PreviewShape[] = [];
+  const left = refused ? [] : [...p.junctions];
+  p.pieces.forEach((piece, i) => {
+    const bridge = piece.levelA === LEVEL_BRIDGE;
+    const a = bridge ? 0 : levelOffset(piece.levelA);
+    const b = bridge ? 0 : levelOffset(piece.levelB);
+    const isRamp = piece.levelA !== piece.levelB;
+    // A junction at either end of this piece is drawn on it; the start's on the first piece.
+    const mine = left.filter((j) => (j.x === piece.to.x && j.z === piece.to.z) || (i === 0 && j.x === piece.from.x && j.z === piece.from.z));
+    for (const j of mine) left.splice(left.indexOf(j), 1);
+    const shape: PreviewShape = { ...span(piece), width: p.type.width, look, junctions: mine, bridges: bridge && !refused ? [span(piece)] : [] };
+    if (a !== 0 || b !== 0) {
+      const profile = isRamp && p.ramp && p.ramp.piece === i ? p.ramp.profile : null;
+      if (profile) shape.profile = profile.map((q) => ({ s: q.s, height: q.height }));
+      else shape.raise = { a, b };
+      if (a > 0 || b > 0) shape.pillars = true;
+      if (a < 0 || b < 0) shape.buried = true;
+    }
+    if (isRamp && !refused) shape.rampMarks = true;
+    out.push(shape);
+  });
+  // Any junction on no piece's end, which should not happen, still shows on the first.
+  if (left.length > 0 && out[0]) out[0].junctions = [...out[0].junctions, ...left];
+  return out;
 }
 
 function roadQuad(a: BuildPoint, b: BuildPoint, c: BuildPoint): Quad {
@@ -271,10 +403,13 @@ export interface RoadToolState {
   /** Which snapping guides are on. Kept for the page's life. */
   guides: GuideToggles;
   /**
-   * The level roads are built at, a key of the sim's BUILD_LEVELS. Only the
-   * debug panel changes it from "ground"; no player tool sets a level in M1.
+   * The level the end being placed is drawn at, a key of the sim's
+   * BUILD_LEVELS. The level keys step it (M5-08), and it stays for the next
+   * road.
    */
   roadLevel: string;
+  /** The level the road being drawn starts at: `roadLevel` when its start was set. Read only while `roadStart` is set. */
+  roadStartLevel: string;
 }
 
 export const INITIAL_ROAD_TOOL: RoadToolState = {
@@ -288,6 +423,7 @@ export const INITIAL_ROAD_TOOL: RoadToolState = {
   roadNote: null,
   guides: DEFAULT_GUIDES,
   roadLevel: "ground",
+  roadStartLevel: "ground",
 };
 
 /** Nothing being drawn. */
@@ -384,6 +520,22 @@ export class RoadToolController {
   }
 
   /**
+   * A level key: steps the level up (1) or down (-1) through tunnel, ground,
+   * elevated 1 and elevated 2, and turns the road tool on (M5-08). While a
+   * road is being drawn it sets the level of the end being placed, so the
+   * road becomes a ramp from its start's level.
+   */
+  stepLevel(by: number): void {
+    const s = this.host.get();
+    const roadLevel = steppedLevel(s.roadLevel, by);
+    if (s.tool === "road") {
+      this.host.set({ roadLevel, roadNote: null });
+      return;
+    }
+    this.host.set({ tool: "road", roadLevel, roadNote: null, ...IDLE });
+  }
+
+  /**
    * The Plan switch was flipped. A continuous road being drawn carries on
    * from where it got to as a new chain, so its next segment never waits
    * on one that went to the other side of the switch (M5-04).
@@ -452,8 +604,10 @@ export class RoadToolController {
       free: view.free,
       gridStep: world.terrain.spacing,
       roadWidth: typeById(s.roadType).width,
-      cells: world.cells ?? null,
+      // Zoned cells line ground roads, so their guides would mislead a road drawn off the ground.
+      cells: s.roadLevel === "ground" ? (world.cells ?? null) : null,
       planEnds: this.host.plan?.planning() ? (this.host.planEnds?.() ?? null) : null,
+      level: levelValue(s.roadLevel),
     };
     if (s.roadControl) {
       // A curve's end. The angle and length guides measure a straight road
@@ -469,7 +623,7 @@ export class RoadToolController {
       });
     }
     const start = s.roadStart;
-    const source = start ? startSource(world.net, start) : null;
+    const source = start ? startSource(world.net, start, levelValue(s.roadStartLevel)) : null;
     if (start && s.roadMode === "curved" && !view.free) {
       const end = roadEnd(world.net, source);
       if (end) return tangentSnap(cursor, end, source);
@@ -486,7 +640,19 @@ export class RoadToolController {
     const world = this.host.world();
     if (s.tool !== "road" || !s.roadStart || !cursor || !world) return null;
     if (s.roadMode === "curved" && !s.roadControl) return null;
-    return previewRoad(world.net, world.terrain, s.roadStart, cursor, s.roadType, s.roadControl, s.roadLevel, world.clears ?? null, world.newCells ?? null, world.price ?? null);
+    return previewRoad(
+      world.net,
+      world.terrain,
+      s.roadStart,
+      cursor,
+      s.roadType,
+      s.roadControl,
+      s.roadStartLevel,
+      s.roadLevel,
+      world.clears ?? null,
+      world.newCells ?? null,
+      world.price ?? null,
+    );
   }
 
   /**
@@ -503,7 +669,7 @@ export class RoadToolController {
     const point = onGrid(hit);
     if (!s.roadStart) {
       const roadChain = s.roadMode === "continuous" ? this.nextChain++ : 0;
-      this.host.set({ roadStart: point, roadControl: null, roadChain, roadNote: null });
+      this.host.set({ roadStart: point, roadStartLevel: s.roadLevel, roadControl: null, roadChain, roadNote: null });
       return;
     }
     if (s.roadMode === "curved" && !s.roadControl) {
@@ -525,7 +691,7 @@ export class RoadToolController {
       this.host.set(continuous ? { roadNote: preview.reason, ...IDLE } : { roadNote: preview.reason });
       return;
     }
-    const payload = roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadLevel);
+    const payload = roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel);
     // With the Plan switch on the road goes to a plan, which builds nothing,
     // so the next segment of a continuous road has nothing to wait for: the
     // sim joins planned ends by position.
@@ -535,8 +701,8 @@ export class RoadToolController {
     const chain = s.roadChain;
     const waits = !plan && chain !== 0 && s.roadPending.some((p) => p.chain === chain && !p.plan);
     const pending: PendingRoad = { id: this.nextId++, preview, payload, chain, status: waits ? "queued" : "sending", ...(plan ? { plan } : {}) };
-    // A continuous road carries on from where this segment ends, at the node it joins if it joins one.
-    const next = continuous ? { roadStart: preview.to, roadControl: null } : IDLE;
+    // A continuous road carries on from where this segment ends, at the node it joins if it joins one, and at its level.
+    const next = continuous ? { roadStart: preview.to, roadStartLevel: s.roadLevel, roadControl: null } : IDLE;
     this.host.set({ ...next, roadNote: null, roadPending: [...s.roadPending, pending] });
     if (!waits) this.sendPending(pending);
   }
@@ -592,12 +758,12 @@ export class RoadToolController {
       const mine = pending.filter((p) => p.chain === chain);
       const next = mine[0];
       if (!next || next.status !== "queued") continue;
-      const { from, to, type, control, level } = next.payload;
+      const { from, to, type, control, level, toLevel } = next.payload;
       pending = this.host.get().roadPending;
       // The segment before it was built, but something since, such as an
       // undo in the same step, may have taken it away again.
       const preview = nodeAt(world.net, from)
-        ? previewRoad(world.net, world.terrain, from, to, type, control ?? null, level)
+        ? previewRoad(world.net, world.terrain, from, to, type, control ?? null, level, toLevel ?? level)
         : null;
       if (!preview?.ok) {
         this.stopChain(

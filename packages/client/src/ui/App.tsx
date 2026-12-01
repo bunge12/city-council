@@ -126,6 +126,9 @@ function useShortcuts(): void {
         case "drawMode":
           roadTool.pickMode(action.mode);
           return;
+        case "roadLevel":
+          roadTool.stepLevel(action.by);
+          return;
         case "escape": {
           // The window opened last closes first: a panel, an overlay, or the tool on top with what it holds (issue #332).
           const top = escapeTarget(useUi.getState().windows);

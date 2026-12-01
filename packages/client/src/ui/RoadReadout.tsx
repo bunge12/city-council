@@ -1,4 +1,6 @@
+import { levelOffset } from "@city-council/sim";
 import { SNAP } from "../tools/config";
+import { LEVEL_LABELS, levelValue } from "../tools/road-tool";
 import type { Snap } from "../tools/snap";
 import { formatClears, formatMoneyShort } from "./format";
 import { useRoadHover } from "./store";
@@ -20,6 +22,20 @@ export function formatOffset(cells: number): string {
   return `${formatCells(cells * SNAP.cellSize)} beside the road, edge to edge`;
 }
 
+/** The height of a road drawn at `level` above the ground under it, metres: below it when negative (M5-08). */
+export function levelHeight(level: string): number {
+  return levelOffset(levelValue(level));
+}
+
+/** What the readout says of the height a road is drawn at, as the level and metres from the ground under it. */
+export function formatLevelHeight(level: string): string {
+  const h = levelHeight(level);
+  const name = LEVEL_LABELS[level] ?? level;
+  if (h === 0) return `${name}, on the ground`;
+  const metres = Number.isInteger(Math.abs(h)) ? String(Math.abs(h)) : Math.abs(h).toFixed(1);
+  return `${name}, ${metres} m ${h > 0 ? "above" : "below"} the ground`;
+}
+
 /** Offset of the readout from the pointer, CSS pixels. */
 const OFFSET = 18;
 
@@ -36,19 +52,35 @@ export function RoadReadout() {
   const cells = offsetCells(hover?.snap);
   if (!hover) return null;
   const { preview, snap } = hover;
+  const level = hover.level ?? "ground";
+  // The height at the cursor: the end being placed is at the level drawn (M5-08).
+  const height = (
+    <div className="level" id="road-height" data-level={level} data-height={String(levelHeight(level))}>
+      {formatLevelHeight(level)}
+    </div>
+  );
   const offset = cells !== null && (
     <div className="offset" id="road-offset">
       {formatOffset(cells)}
     </div>
   );
   if (!preview) {
-    if (cells === null) return null;
+    if (cells === null && level === "ground") return null;
     return (
-      <div className="road-readout" id="road-readout" role="status" data-snap={snap?.kind ?? "none"} data-offset-cells={String(cells)} style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}>
+      <div
+        className="road-readout"
+        id="road-readout"
+        role="status"
+        data-snap={snap?.kind ?? "none"}
+        data-offset-cells={cells === null ? "" : String(cells)}
+        style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
+      >
+        {level !== "ground" && height}
         {offset}
       </div>
     );
   }
+  const ramp = preview.ok ? preview.ramp : null;
   const length = `${preview.length.toFixed(0)} m`;
   const angle = snap?.angle ?? null;
   const clears = preview.ok ? formatClears(preview.clears) : null;
@@ -73,12 +105,22 @@ export function RoadReadout() {
       data-offset-cells={cells === null ? "" : String(cells)}
       data-clears={String(preview.clears?.ids.length ?? 0)}
       data-residents={String(preview.clears?.residents ?? 0)}
+      data-level-from={String(preview.level)}
+      data-level-to={String(preview.levelTo)}
+      data-ramp-length={ramp ? String(ramp.length) : ""}
+      data-ramp-grade={ramp ? String(ramp.grade) : ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
         {preview.type.name}, {length} · <span id="road-cells">{formatCells(preview.length)}</span>
         {preview.ok && <> · <span id="road-cost">{formatMoneyShort(preview.price)}</span></>}
       </div>
+      {(level !== "ground" || preview.level !== preview.levelTo) && height}
+      {ramp && (
+        <div className="ramp" id="road-ramp">
+          Ramp {ramp.length.toFixed(0)} m at {Math.round(ramp.grade * 100)}%
+        </div>
+      )}
       {angle !== null && (
         <div className="angle" id="road-angle">
           {Math.round(angle)}° to the road{snap?.square ? ", square" : ""}

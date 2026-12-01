@@ -223,6 +223,8 @@ export interface RoadHover {
   preview: RoadPreview | null;
   /** Where the cursor snapped, for the angle in the readout. */
   snap?: Snap | null;
+  /** The level the road tool draws the end at, a key of the sim's BUILD_LEVELS (M5-08). Left out, the ground. */
+  level?: string;
 }
 
 export const useRoadHover = create<{ hover: RoadHover | null }>(() => ({ hover: null }));
@@ -230,7 +232,7 @@ export const useRoadHover = create<{ hover: RoadHover | null }>(() => ({ hover: 
 export function setRoadHover(hover: RoadHover | null): void {
   const current = useRoadHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview && sameSnap(current.snap, hover.snap)) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview && current.level === hover.level && sameSnap(current.snap, hover.snap)) return;
   useRoadHover.setState({ hover });
 }
 

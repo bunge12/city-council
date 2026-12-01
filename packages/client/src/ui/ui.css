@@ -935,6 +935,14 @@ kbd {
   padding-inline: 6px;
 }
 
+/* The level the road is drawn at, between its two keys (M5-08). */
+.build-bar .road-level {
+  align-self: center;
+  min-width: 6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 #ui .build-bar .guides button {
   font-size: 12px;
 }

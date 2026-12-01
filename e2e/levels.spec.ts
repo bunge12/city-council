@@ -5,9 +5,9 @@ import { SEED, buildRoads, groundAt } from "./road-fixtures";
 import { MENU_SHIFT } from "./dock";
 import { frames, openCity } from "./helpers";
 
-// Issue M1-22: roads on different levels cross without a junction. No player
-// tool sets a level in M1, so the debug panel's road level picker builds an
-// elevated road over a ground street. The preview shows no junction, the
+// Issue M1-22: roads on different levels cross without a junction. The road
+// tool's raise key (M5-08; the debug panel's level picker until then) builds
+// an elevated road over a ground street. The preview shows no junction, the
 // built road stands on piers over the street with no node between them, and
 // a second elevated road crossing the first joins it at its own level.
 
@@ -98,7 +98,7 @@ async function attach(page: Page, testInfo: TestInfo, name: string): Promise<voi
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
-test("an elevated road built from the debug panel passes over a ground street with no junction, and joins another at its own level", async ({ page }, testInfo) => {
+test("an elevated road built with the raise key passes over a ground street with no junction, and joins another at its own level", async ({ page }, testInfo) => {
   const state = createState(SEED);
   buildRoads(state, [[[STREET.x0, STREET.z], [STREET.x1, STREET.z], "street"]]);
   await openCity(page, state, { name: "Levels" });
@@ -106,18 +106,20 @@ test("an elevated road built from the debug panel passes over a ground street wi
   expect(before.levels).toEqual([[0, 0]]);
   const logged = await logLength(page);
 
-  // The debug panel's road level picker: the only way to build off the ground in M1.
+  // The debug panel's level picker is gone: the road tool raises a road itself (M5-08).
   await page.keyboard.press("Backquote");
-  const picker = page.locator("#road-level");
-  await expect(picker).toBeVisible();
-  await expect(picker).toHaveValue("ground");
-  await expect(picker.locator("option")).toHaveText(["Ground", "Tunnel", "Elevated 1", "Elevated 2"]);
-  await picker.selectOption("elevated1");
+  await expect(page.locator("#debug-panel")).toBeVisible();
+  await expect(page.locator("select#road-level")).toHaveCount(0);
   await page.keyboard.press("Backquote");
 
   await look(page, OVER.x, STREET.z, 320);
   await page.keyboard.press("KeyR");
   await page.keyboard.press("KeyX");
+  const level = page.locator("#road-level");
+  await expect(level).toHaveAttribute("data-level", "ground");
+  await page.keyboard.press("Digit5");
+  await expect(level).toHaveAttribute("data-level", "elevated1");
+  await expect(level).toHaveText("Elevated 1");
   await click(page, OVER.x, OVER.z0);
   await hover(page, OVER.x, OVER.z1);
   const readout = page.locator("#road-readout");
