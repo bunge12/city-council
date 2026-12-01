@@ -462,6 +462,39 @@ export function heldByOps(ops: readonly NetworkOp[]): HeldIds {
   return { nodes: removed(nodes), segs: removed(segs) };
 }
 
+/**
+ * Where the journal open on `net` has got to: how many changes it holds.
+ * For a rehearsal that builds several things under one journal and needs
+ * to know which changes each made (plans/preview.ts). 0 with none open.
+ */
+export function journalMark(net: RoadNetwork): number {
+  return journals.get(net)?.length ?? 0;
+}
+
+/** The changes the journal open on `net` wrote since `journalMark` gave `mark`, oldest first. Empty with none open. */
+export function journalSince(net: RoadNetwork, mark: number): readonly NetworkOp[] {
+  return journals.get(net)?.slice(mark) ?? [];
+}
+
+/**
+ * Takes back every change the journal open on `net` wrote since `mark`,
+ * newest first, and drops them from it, so the network and the journal
+ * are as they were at the mark. For a rehearsal that leaves one thing out
+ * and goes on with the next.
+ */
+export function rewindJournal(net: RoadNetwork, mark: number): void {
+  const ops = journals.get(net);
+  if (!ops || ops.length <= mark) return;
+  const undone = ops.splice(mark);
+  // Closed while the changes are taken back: a restyle's reverse is a restyle, which would write itself down.
+  journals.delete(net);
+  try {
+    reverseOps(net, undone);
+  } finally {
+    journals.set(net, ops);
+  }
+}
+
 function journal(net: RoadNetwork, op: NetworkOp): void {
   journals.get(net)?.push(op);
 }

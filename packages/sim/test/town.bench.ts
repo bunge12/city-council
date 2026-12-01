@@ -158,9 +158,9 @@ const building = (): number => liveBuildings[(nextBuilding = (nextBuilding + 791
 
 /**
  * A ZoneCells at the cap over the grid square with the most open cells
- * under it: 64 rectangles of 256 m, laid side by side. Each run paints it
- * the other zone of the two, so every open cell under it changes, on
- * ground the grower has built on.
+ * under it: as many rectangles of 256 m as one command takes, laid side by
+ * side. Each run paints it the other zone of the two, so every open cell
+ * under it changes, on ground the grower has built on.
  */
 function zoningAtCap(): ZoneCellsPayload {
   const side = ZONING_BALANCE.maxRectSide;

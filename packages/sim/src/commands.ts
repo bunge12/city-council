@@ -4,11 +4,11 @@ import {
   chargeClears,
   planBulldozeBuildings,
   previewBuildRoad,
-  previewBuildRoadGrid,
   previewBulldozeRoad,
   previewUpgradeRoad,
   type RoadPreview,
 } from "./buildings/bulldoze";
+import { previewBuildRoadGrid } from "./plans/preview";
 import { moveMoney } from "./economy/budget";
 import { JOBS_BALANCE } from "./jobs/balance";
 import { chargePayload, setDevelopmentCharge } from "./economy/charges";

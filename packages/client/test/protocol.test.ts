@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   planName,
   planPlayer,
+  previewPlan,
   CHUNKS_PER_SIDE,
   CHUNK_SIZE,
   CHARGE_ZONES,
@@ -27,6 +28,7 @@ import {
   createDemand,
   sampleCount,
   deserialize,
+  serialize,
   hashMirrored,
   hashState,
   nextFloat,
@@ -423,6 +425,110 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(mirror.state?.plans).toEqual(state.plans);
     for (let i = 0; i < 10; i++) pump();
     expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
+  });
+
+  it("prices a plan from the sim's rehearsal, asked for again only when a later delta touches a chunk it read (M5-02)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    // Questions about plans wait here until `answer`, so the test sees the copy between asking and hearing.
+    const held: Parameters<ClientTransport["send"]>[0][] = [];
+    let questions = 0;
+    const asked = () => questions;
+    const counted: ClientTransport = {
+      send: (m) => {
+        if (m.type !== "rehearsePlan") return client.send(m);
+        questions++;
+        held.push(m);
+      },
+      onMessage: (h) => client.onMessage(h),
+    };
+    const answer = () => {
+      for (const m of held.splice(0)) client.send(m);
+    };
+    let now = 0;
+    const state = createBareState(2026);
+    const host = new SimHost(state, hostEnd, () => now);
+    const mirror = new SimMirror(counted, "p1");
+    let heard = 0;
+    mirror.subscribePlans(() => heard++);
+    const pump = (times = 1) => {
+      for (let i = 0; i < times; i++) {
+        now += PUMP_INTERVAL_MS;
+        host.pump();
+      }
+    };
+    pump(5);
+    const shown = (plan = 0, items?: number[]) => {
+      const p = mirror.planPreview(plan, items);
+      if (!p?.preview.ok) throw new Error(p ? p.preview.ok ? "" : p.preview.reason : "no answer yet");
+      return { ...p, preview: p.preview };
+    };
+    // On a copy: a rehearsal on the host's own roads, outside the host, would be heard by its road recorder.
+    const sim = (plan = 0) => previewPlan(deserialize(serialize(state)).state, plan, undefined, (id) => mirror.buildingPeople(id), (id) => mirror.jobsFilled(id));
+    // Asked, and no answer until the sim gives one.
+    expect(mirror.planPreview(0)).toBeNull();
+    answer();
+    expect(mirror.planPreview(0)).toEqual({ preview: { ok: false, reason: "There is no plan 0" }, current: true });
+    expect(heard).toBe(1);
+    expect(await mirror.sendCommand("CreatePlan", { name: "Bypass" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.planFlags.length !== 1; i++) pump();
+    const added = await mirror.sendCommand("AddPlanItems", {
+      plan: 0,
+      items: [
+        { kind: "road", from: { x: 4200, z: 4300 }, to: { x: 4400, z: 4300 }, type: "avenue" },
+        { kind: "road", from: { x: 4400, z: 4300 }, to: { x: 4400, z: 4450 }, type: "avenue" },
+      ],
+    });
+    expect(added).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.itemPlan.length !== 2; i++) pump();
+    pump(5);
+    // The plans changed after that answer: the old one, not current, while it is asked for again.
+    expect(mirror.planPreview(0)?.current).toBe(false);
+    answer();
+    const first = shown();
+    expect(first.current).toBe(true);
+    expect(first.preview).toEqual(sim());
+    expect(first.preview.items.map((i) => i.reason)).toEqual([null, null]);
+    expect(first.preview.construction.total).toBeGreaterThan(0);
+    // Asked about once for the plan, not on every look.
+    const before = asked();
+    expect(shown().preview.items).toBe(first.preview.items);
+    expect(asked()).toBe(before);
+    // Some of its items are a question of their own.
+    expect(mirror.planPreview(0, [1])).toBeNull();
+    answer();
+    expect(shown(0, [1]).preview.items).toEqual([first.preview.items[1]]);
+    // A road far off, in a chunk the plan never read: still current.
+    const far = { from: { x: 4200, z: 5400 }, to: { x: 4392, z: 5400 }, type: "street" };
+    expect(first.preview.chunks).not.toContain(Math.floor(5400 / CHUNK_SIZE) * CHUNKS_PER_SIDE + Math.floor(4300 / CHUNK_SIZE));
+    expect(await mirror.sendCommand("BuildRoad", far)).toEqual({ ok: true });
+    for (let i = 0; i < 20 && (mirror.state?.roads.segFlags.length ?? 0) < 1; i++) pump();
+    expect(mirror.state?.roads.segFlags.length).toBe(1);
+    expect(shown().current).toBe(true);
+    expect(asked()).toBe(before + 1);
+    // The treasury fell by the road's price, and the money is priced again on the copy at once.
+    expect(shown().preview.treasury).toBe(mirror.state?.budget.treasury);
+    expect(shown().preview).toEqual(sim());
+    // A street across the plan's first avenue: not current, asked again, and the avenue now crosses it.
+    expect(await mirror.sendCommand("BuildRoad", { from: { x: 4300, z: 4200 }, to: { x: 4300, z: 4400 }, type: "street" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && (mirror.state?.roads.segFlags.length ?? 0) < 3; i++) pump();
+    // And its cells and frontage settle over the next ticks.
+    pump(20);
+    expect(mirror.planPreview(0)?.current).toBe(false);
+    expect(asked()).toBe(before + 2);
+    answer();
+    const again = shown();
+    expect(again.current).toBe(true);
+    expect(again.preview.items).not.toBe(first.preview.items);
+    expect(again.preview).toEqual(sim());
+    // Now joined to the roads, its rehearsal on the sim's roads sends no rows of its own in the deltas after it,
+    // so the answer stays current and nothing is asked again.
+    let roadDeltas = 0;
+    const stop = mirror.subscribe((u) => void (u.kind === "delta" && u.roadSegs.length > 0 && roadDeltas++));
+    pump(20);
+    stop();
+    expect(roadDeltas).toBe(0);
+    expect(shown().current).toBe(true);
+    expect(asked()).toBe(before + 2);
   });
 
   it("keeps the host's full log after live state pages entries out", () => {
