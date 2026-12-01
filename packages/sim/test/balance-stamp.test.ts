@@ -65,7 +65,8 @@ describe("the balance stamp", () => {
     // #496 moved it again: zoning.json's maxRectsPerCommand went from 64 to 32.
     // #474 moved it again: traffic.json, the traffic numbers, joined the stamp, and roads.json gained a source for each capacity.
     // #476 moved it again: traffic.json gained peoplePerHousehold and freightOutsideShare for the trips.
-    expect(BALANCE_STAMP).toBe("02de3c908e4f74dc");
+    // #470 moved it again: roads.json priced elevated roads and tunnels and made the highway buildable, and progression.json gained the highway unlock.
+    expect(BALANCE_STAMP).toBe("ce8c779db5d1d80b");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

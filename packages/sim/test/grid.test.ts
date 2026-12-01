@@ -397,7 +397,7 @@ describe("BuildRoadGrid", () => {
       "BuildRoadGrid needs three corners, each with a finite x and z",
     );
     expect(refusal(state, grid({ ...squareGrid([4200, 4500], 2, 2), type: "boulevard" }))).toBe('There is no road type "boulevard"');
-    expect(refusal(state, grid({ ...squareGrid([4200, 4500], 2, 2), type: "highway" }))).toBe("Highways cannot be built yet");
+    expect(refusal(state, grid({ ...squareGrid([4200, 4500], 2, 2), type: "highway" }))).toBe("The highway is locked until the Small city milestone, at 10,000 residents");
     expect(refusal(state, grid({ ...squareGrid([4200, 4500], 2, 2), depth: 5 }))).toBe("Blocks must be at least 10 m deep and wide");
     expect(refusal(state, grid(gridPayload([4200, 4500], [4250, 4500], [4200, 4700])))).toBe(
       "The grid must be at least one block deep and one block wide",

@@ -20,6 +20,7 @@
 
 import { chargeCompensation, compensationFor, type Compensation } from "../economy/compensation";
 import { spendingRefusal } from "../economy/spend";
+import { grantFor, payloadTypeLock } from "../progression/milestones";
 import { planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
 import { buildRoad, planRoad, type RoadPlan } from "../roads/build";
 import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } from "../roads/grid";
@@ -325,24 +326,33 @@ export interface RoadPreview<P> {
   ok: true;
   plan: P;
   clears: BuildingsInTheWay;
-  /** Whole dollars the command charges: the plan's `cost` plus the compensation for the buildings it clears. */
+  /**
+   * Whole dollars the command charges: the plan's `cost` less `grant`, plus
+   * the compensation for the buildings it clears.
+   */
   price: number;
+  /** Whole dollars of the plan's `cost` an open cost-sharing program pays (M5-06, `grantFor`). 0 with none. */
+  grant: number;
   refusal: Refusal;
 }
 
 /**
  * What a road command whose plan costs `cost` charges, when it clears
  * `clears` (none for a grid), and why the treasury of `state` cannot pay
- * it, or null. Every preview here prices with this, and so do the tools
- * on a client's copy (M4-16), so the price shown is the price charged.
+ * it, or null. With `type`, the road type it builds or upgrades to as an
+ * index into ROAD_TYPES, an open cost-sharing program pays its share of
+ * `cost` (`grantFor`), which comes off the price. Every preview here prices
+ * with this, and so do the tools on a client's copy (M4-16), so the price
+ * shown is the price charged.
  */
-export function roadPrice(state: SimState, cost: number, clears: Pick<BuildingsInTheWay, "compensation"> | null): { price: number; refusal: Refusal } {
-  const price = cost + (clears?.compensation.total ?? 0);
-  return { price, refusal: spendingRefusal(state, price) };
+export function roadPrice(state: SimState, cost: number, clears: Pick<BuildingsInTheWay, "compensation"> | null, type = -1): { price: number; grant: number; refusal: Refusal } {
+  const grant = grantFor(state, type, cost);
+  const price = cost - grant + (clears?.compensation.total ?? 0);
+  return { price, grant, refusal: spendingRefusal(state, price) };
 }
 
-function priced<P extends { cost: number }>(state: SimState, plan: P, clears: BuildingsInTheWay): RoadPreview<P> {
-  return { ok: true, plan, clears, ...roadPrice(state, plan.cost, clears) };
+function priced<P extends { cost: number }>(state: SimState, plan: P, clears: BuildingsInTheWay, type = -1): RoadPreview<P> {
+  return { ok: true, plan, clears, ...roadPrice(state, plan.cost, clears, type) };
 }
 
 /**
@@ -351,8 +361,11 @@ function priced<P extends { cost: number }>(state: SimState, plan: P, clears: Bu
  * For the road tool's preview, and what `BuildRoad` checks and charges.
  */
 export function previewBuildRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<RoadPlan> | { ok: false; reason: string } {
+  const lock = payloadTypeLock(state, payload);
+  if (lock !== null) return { ok: false, reason: lock };
   const result = planRoad(state.roads, terrainOf(state.seed), payload);
-  return result.ok ? priced(state, result.plan, roadClears(state, result.plan, people, filled)) : result;
+  if (!result.ok) return result;
+  return priced(state, result.plan, roadClears(state, result.plan, people, filled), result.plan.type.index);
 }
 
 /**
@@ -403,6 +416,9 @@ export function previewBulldozeRoad(state: SimState, payload: unknown, people: P
 
 /** `planUpgrade` on `state`, priced with the buildings a wider road clears. For the upgrade tool's preview. */
 export function previewUpgradeRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<UpgradePlan> | { ok: false; reason: string } {
+  const lock = payloadTypeLock(state, payload);
+  if (lock !== null) return { ok: false, reason: lock };
   const result = planUpgrade(state.roads, terrainOf(state.seed), payload);
-  return result.ok ? priced(state, result.plan, upgradeClears(state, result.plan, people, filled)) : result;
+  if (!result.ok) return result;
+  return priced(state, result.plan, upgradeClears(state, result.plan, people, filled), result.plan.type.index);
 }

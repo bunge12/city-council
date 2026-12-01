@@ -12,14 +12,21 @@ import { ROAD_TYPES } from "../roads/balance";
  * opens it. M4 registers the two higher densities and City Hall (M4-12), and the
  * larger credit limit (M4-11);
  * each later module adds its own ids here and names the milestone that
- * opens each in progression.json. The order is not the shape of a save:
+ * opens each in progression.json. M5 adds the highway (M5-06). The order is not the shape of a save:
  * state keeps the milestones reached, and what is open is derived from them.
  */
-export const UNLOCKS = ["density2", "density3", "cityHall", "largerLoans"] as const;
+export const UNLOCKS = ["density2", "density3", "cityHall", "largerLoans", "highways"] as const;
 export type Unlock = (typeof UNLOCKS)[number];
 
 /** The unlock that lets the zone tool paint each density above 1, by level. */
 export const DENSITY_UNLOCKS: Readonly<Record<number, Unlock>> = Object.freeze({ 2: "density2", 3: "density3" });
+
+/**
+ * The unlock each road type waits for, by road type id (M5-06). A type not
+ * named here is open from the start. The road tools refuse a locked type
+ * (`roadTypeLock`), and the tool shows it locked.
+ */
+export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways" });
 
 /** One milestone as progression.json writes it. */
 export interface MilestoneFile {
@@ -46,6 +53,7 @@ export interface Milestone {
 }
 
 const MILESTONE_KEYS = ["population", "name", "grant", "unlocks", "grows"];
+const COST_SHARING_KEYS = ["id", "name", "roadTypes", "share", "unlock", "source", "sourceUrl", "placeholder"];
 
 /**
  * Every problem with a progression balance file, or none: milestones in
@@ -134,9 +142,11 @@ export function unlockMilestone(unlock: Unlock): number {
  * One cost-sharing program as progression.json writes one: a share of the
  * construction of the road types it names, paid by a higher government
  * once the milestone that opens `unlock` is reached. The plan's cost panel
- * shows it on the grants line (plans/preview.ts). The list is left out of
- * the file while there is none: M5 registers a freeway program if issue
- * #470 adds one, and rail and the rest come with M7 and later.
+ * shows it on the grants line (plans/preview.ts), and a road command takes
+ * it off what it charges (`grantFor`). The list is left out of the file
+ * while there is none: the milestone grants stand for the help of higher
+ * governments with highways, so M5 registers none (#470), and rail and the
+ * rest come with M7 and later.
  */
 export interface CostSharingFile {
   id: string;
@@ -148,6 +158,8 @@ export interface CostSharingFile {
   /** The unlock that opens it, one of `UNLOCKS`. */
   unlock: string;
   source: string;
+  sourceUrl?: string;
+  placeholder?: boolean;
 }
 
 /** One cost-sharing program, its road types as indexes into ROAD_TYPES. */
@@ -159,7 +171,6 @@ export interface CostSharing {
   unlock: Unlock;
 }
 
-const COST_SHARING_KEYS = ["id", "name", "roadTypes", "share", "unlock", "source", "placeholder"];
 
 /** Every problem with a `costSharing` list, or none. Left out is no program. */
 export function costSharingProblems(list: unknown): string[] {
@@ -206,5 +217,5 @@ export function resolveCostSharing(data: unknown): readonly CostSharing[] {
   );
 }
 
-/** Every cost-sharing program the balance registers, frozen. None until a module adds one. */
+/** Every cost-sharing program the balance registers, frozen. */
 export const COST_SHARING: readonly CostSharing[] = resolveCostSharing(balance);

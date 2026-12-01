@@ -12,6 +12,7 @@ import {
   planRoad,
   planUpgrade,
   SEGMENT_CHANGED,
+  UPGRADE_KEEPS_LEVEL,
   segmentEnds,
   segmentTypeId,
   serialize,
@@ -469,7 +470,8 @@ describe("UpgradeRoad", () => {
     const before = cloneState(state).roads;
     expect(rejection(state, upgrade("avenue", [west, 999, east]))).toBe("Segment 999 does not exist");
     expect(rejection(state, upgrade("street", [west]))).toBe(`Segment ${west} is already a street`);
-    expect(rejection(state, upgrade("highway", [west]))).toBe("Highways cannot be built yet");
+    expect(rejection(state, upgrade("highway", [west]))).toBe("The highway is locked until the Small city milestone, at 10,000 residents");
+    expect(rejection(state, { ...upgrade("avenue", [west]), payload: { ...(upgrade("avenue", [west]).payload as object), level: "elevated1" } })).toBe(UPGRADE_KEEPS_LEVEL);
     expect(rejection(state, upgrade("lane", [west]))).toBe('There is no road type "lane"');
     expect(rejection(state, upgrade("avenue", [west], [0]))).toBe("Only an upgrade to a one-way takes a direction");
     expect(rejection(state, upgrade("oneWay", [west, east], [0]))).toMatch(/one starting node for each segment/);

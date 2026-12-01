@@ -79,6 +79,7 @@
     "grower.spec.ts": 33,
     "guides-scale.spec.ts": 287,
     "guides.spec.ts": 42,
+    "highways.spec.ts": 40,
     "land-value-order.spec.ts": 60,
     "land-value-scale.spec.ts": 180,
     "land-value.spec.ts": 60,

@@ -22,6 +22,7 @@ import { BuildPlan } from "./plans/build";
 import { buildRoad } from "./roads/build";
 import { gridProblemReason, planRoadGrid } from "./roads/grid";
 import { spendingRefusal } from "./economy/spend";
+import { grantFor, payloadTypeLock } from "./progression/milestones";
 import { bulldozeRoad, upgradeRoad } from "./roads/edit";
 import { endJournal, startJournal, type NetworkOp } from "./roads/network";
 import { SPEEDS, type SimState, type Speed } from "./state";
@@ -184,7 +185,8 @@ function roadCommand<P extends { cost: number }>(preview: PreviewOf<P>, build: (
     // would never give the change its ticks to settle. Any the rehearsal did not find still go once
     // the cells settle (buildings/upkeep.ts).
     bulldozeBuildings(state, p.clears.ids);
-    undoable(state, command, p.plan.cost, p.clears.ids.length, () => build(state, p.plan));
+    // An open cost-sharing program's share never reaches the treasury: the construction line carries the city's part (M5-06).
+    undoable(state, command, p.plan.cost - p.grant, p.clears.ids.length, () => build(state, p.plan));
     return null;
   };
   return {
@@ -234,9 +236,11 @@ const BuildRoadGrid: CommandDef = {
 
 /** Checks, builds and charges a `BuildRoadGrid` in one build: null once applied, or the reason, with the network as it was. */
 function buildGrid(state: SimState, command: Command): string | null {
+  const lock = payloadTypeLock(state, command.payload);
+  if (lock !== null) return lock;
   const result = planRoadGrid(state.roads, terrainOf(state.seed), command.payload);
   if (!result.ok) return result.reason;
-  const price = result.plan.cost;
+  const price = result.plan.cost - grantFor(state, result.plan.type.index, result.plan.cost);
   const refusal = spendingRefusal(state, price);
   if (refusal !== null) return refusal;
   const built = buildGridOnOpenGround(state, result.plan);

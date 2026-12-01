@@ -8,8 +8,11 @@
 //   - its centre or any corner is water,
 //   - the ground at its centre is steeper than `maxSlope` in zoning.json,
 //   - it folds over itself on the inside of a bend too tight for it,
-//   - the surface of another segment on the ground or a bridge covers it,
-//     whatever its network: road, rail or path,
+//   - the surface of another segment on the ground, a bridge or an
+//     elevated level covers it, whatever its network: road, rail or path.
+//     An elevated deck needs the ground under it clear of buildings (M5-06),
+//     so its cells grow nothing while it stands and a new one takes the
+//     buildings there. A tunnel covers nothing,
 //   - it overlaps a cell that claimed the ground first, by more than the
 //     sliver two strips facing across a block may share (`cellsOverlap`,
 //     shape.ts), since snapping road ends to the build grid can leave such a
@@ -59,8 +62,7 @@
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
 import { ROAD_TYPES } from "../roads/balance";
 import {
-  LEVEL_BRIDGE,
-  LEVEL_GROUND,
+  LEVEL_TUNNEL,
   NONE,
   NETWORK_ROAD,
   NO_TIER,
@@ -174,8 +176,8 @@ interface SegShape {
    */
   data: Float64Array | null;
   /**
-   * Surface pieces, when its surface covers cells: ground or bridge at
-   * either end. A straight segment's pieces are STRAIGHT_PIECE station gaps
+   * Surface pieces, when its surface covers cells: anything but a tunnel
+   * at either end (M5-06). A straight segment's pieces are STRAIGHT_PIECE station gaps
    * long, a curve's one, so each piece's box is small and a long road is
    * not tested whole.
    */
@@ -446,7 +448,8 @@ function shapeOfRow(row: SegmentRow, ax: number, az: number, bx: number, bz: num
     from = span.from;
     reversed = span.reversed;
   }
-  const onSurface = (level: number) => level === LEVEL_GROUND || level === LEVEL_BRIDGE;
+  // Everything but a tunnel covers the ground under it (M5-06).
+  const onSurface = (level: number) => level !== LEVEL_TUNNEL;
   const covers = onSurface(levelA) || onSurface(levelB);
   // The surface's stations go in a buffer kept between shapes: only the
   // pieces made from them are kept, and a grid at the cap lays out

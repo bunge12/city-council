@@ -15,7 +15,7 @@
 //
 // Feeds command validation, so only exact arithmetic (CLAUDE.md rule 6).
 
-import { ROAD_LEVELS, ROAD_TYPES } from "./balance";
+import { ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, type RoadType } from "./balance";
 import { bridgeDeckHeight, bridgeDeckLevel } from "./bridge";
 import { isStraight, segmentQuad, subQuad, type Quad } from "./curve";
 import {
@@ -64,6 +64,37 @@ export function levelOffset(level: number): number {
     default:
       return ROAD_LEVELS.ground;
   }
+}
+
+/**
+ * How many times a metre of `type` on the ground a metre of it at `level`
+ * costs to build, to take up and so to keep (M5-06): a bridge's type's own
+ * multiplier, `levelCosts` in roads.json for the elevated levels and a
+ * tunnel, and 1 on the ground.
+ */
+export function levelCostMultiplier(level: number, type: Pick<RoadType, "bridge">): number {
+  switch (level) {
+    case LEVEL_BRIDGE:
+      return type.bridge.costMultiplier;
+    case LEVEL_TUNNEL:
+      return ROAD_LEVEL_COSTS.tunnel.multiplier;
+    case LEVEL_ELEVATED_1:
+    case LEVEL_ELEVATED_2:
+      return ROAD_LEVEL_COSTS.elevated.multiplier;
+    default:
+      return 1;
+  }
+}
+
+/**
+ * `levelCostMultiplier` for a segment with ends at `levelA` and `levelB`.
+ * A ramp (issue #471) costs as its dearer end until ramps are priced.
+ */
+export function segmentCostMultiplier(levelA: number, levelB: number, type: Pick<RoadType, "bridge">): number {
+  const a = levelCostMultiplier(levelA, type);
+  if (levelA === levelB) return a;
+  const b = levelCostMultiplier(levelB, type);
+  return a > b ? a : b;
 }
 
 /** The level filter bits a segment matches: one for each of its ends' levels. */

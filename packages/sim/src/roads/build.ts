@@ -33,14 +33,21 @@
 // A BuildRoad payload may name a level other than the ground; no player tool
 // does in M1, but tests and the debug panel build raised roads that way. A
 // road at any level but the ground makes no bridges, so it may not cross
-// water.
+// water. Off a bridge, a metre of road at a level costs its type's price
+// times that level's multiplier in `levelCosts` (M5-06, levels.ts).
+//
+// A highway may end on a node of any road and meet another highway
+// anywhere, but along its length only highways join it (M5-06): a street,
+// avenue or one-way that would cross one at grade or end on its side is
+// refused, and so is a highway that would cross one of them at grade. Each
+// stop is counted as it will be once built (`highwayJoinProblem`).
 //
 // Checks feed command validation, so only exact arithmetic (CLAUDE.md
 // rule 6). Lint enforces it in this folder.
 
 import { ROAD_BUILD, ROAD_LEVELS, ROAD_TYPES, type RoadType } from "./balance";
 import { bridgeDeckLevel } from "./bridge";
-import { BUILD_LEVELS, LEVELS_ALL, LEVELS_SURFACE, clearanceReason, heightAlong, segmentShape, type LevelledShape } from "./levels";
+import { BUILD_LEVELS, LEVELS_ALL, LEVELS_SURFACE, clearanceReason, heightAlong, levelCostMultiplier, segmentShape, type LevelledShape } from "./levels";
 import {
   LEVEL_BRIDGE,
   LEVEL_GROUND,
@@ -256,6 +263,60 @@ const AT_CONNECTION = "The highway at an outside connection cannot be joined or 
 const SHARP = `The angle with the road it joins is too sharp: it must be at least ${ROAD_BUILD.minAngleDegrees} degrees`;
 const SHALLOW = `The road crosses another road at too shallow an angle: it must be at least ${ROAD_BUILD.minAngleDegrees} degrees`;
 const TANGLED = "The road passes too close to another junction to join it cleanly";
+
+/** The index of the highway type, or -1 in a balance with none. */
+const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
+
+/**
+ * Why a road may not join a highway where it would (M5-06, M5.md "Where a
+ * highway may meet another road"): a junction where a highway passes
+ * through, two highway segments or more, holds no other road.
+ */
+export const HIGHWAY_SIDE =
+  "Only a highway may join a highway along its length: raise or lower one of the two roads to cross it, or join them with a ramp";
+
+/**
+ * Whether a junction of `highways` highway segments and `others` segments
+ * of other road types breaks the highway rule: a highway may end on a node
+ * of any road, as an outside connection's stub does, and meet another
+ * highway anywhere, but along its length only highways join it.
+ */
+export function highwayJunctionBroken(highways: number, others: number): boolean {
+  return highways >= 2 && others > 0;
+}
+
+/** Whether road type index `type` is the highway. */
+export function isHighwayType(type: number): boolean {
+  return type === HIGHWAY;
+}
+
+/**
+ * Why a new road of type `type` through `stops` breaks the highway rule at
+ * one of them, or null. Each stop is counted as it will be once built: the
+ * road segments at its existing node, two pieces of each segment it
+ * splits, and one piece of the new road at an end or two between.
+ */
+function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[]): string | null {
+  if (HIGHWAY < 0) return null;
+  for (let i = 0; i < stops.length; i++) {
+    const stop = stops[i] as PlanStop;
+    let highways = 0;
+    let others = 0;
+    const count = (t: number, n: number) => {
+      if (t === HIGHWAY) highways += n;
+      else others += n;
+    };
+    if (stop.node !== NONE) {
+      for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {
+        if (net.segNetwork[seg] === NETWORK_ROAD) count(net.segType[seg] ?? 0, 1);
+      }
+    }
+    for (const seg of stop.splits) count(net.segType[seg] ?? 0, 2);
+    count(type.index, i === 0 || i === stops.length - 1 ? 1 : 2);
+    if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
+  }
+  return null;
+}
 
 /**
  * Whether a segment is on the layer the new road is built on, `level` at both
@@ -1123,6 +1184,9 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
     }
   }
 
+  const highwayJoin = highwayJoinProblem(net, type, stops);
+  if (highwayJoin !== null) return { ok: false, reason: highwayJoin };
+
   const pieces: PlannedSegment[] = [];
   const planned: PlannedSegment[] = [];
   const crossingKeys: number[] = [];
@@ -1174,8 +1238,9 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
     const ground = groundProblem(terrain, type, plannedQuad(pieces[i] as PlannedSegment));
     if (ground !== null) return { ok: false, reason: ground };
   }
+  // Off the bridges the road is at its own level, priced at that level's multiple of the ground (M5-06).
   const price = type.buildCostPerMetre;
-  const cost = Math.round(groundLength * price + bridgeLength * price * type.bridge.costMultiplier);
+  const cost = Math.round(groundLength * price * levelCostMultiplier(level, type) + bridgeLength * price * type.bridge.costMultiplier);
   return { ok: true, plan: { type, control, stops, levels, level, length, bridgeLength, cost } };
 }
 

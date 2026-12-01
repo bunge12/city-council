@@ -17,6 +17,7 @@ import {
   fundCity,
   creditMilestones,
   replayFrom,
+  roadTypeLock,
   snapToGrid,
   terrainOf,
   TIME_BALANCE,
@@ -453,9 +454,10 @@ const roadTool = new RoadToolController({
   set: (patch) => useUi.setState(patch),
   world: () =>
     mirror.state && shownTerrain
-      ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.roadClears(plan), newCells: (plan) => mirror.roadCells(plan), price: (cost, clears) => mirror.price(cost, clears) }
+      ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.roadClears(plan), newCells: (plan) => mirror.roadCells(plan), price: (cost, clears, type) => mirror.price(cost, clears, type) }
       : null,
   send: (payload) => sendCommand("BuildRoad", payload),
+  lock: (type) => (mirror.state ? roadTypeLock(mirror.state, type) : null),
   plan: planMode,
   planEnds: targetPlanEnds,
 });
@@ -465,7 +467,7 @@ const gridTool = new GridToolController({
   set: (patch) => useUi.setState(patch),
   world: () =>
     mirror.state && shownTerrain
-      ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.gridClears(plan), newCells: (plan) => mirror.gridCells(plan), price: (cost, clears) => mirror.price(cost, clears) }
+      ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.gridClears(plan), newCells: (plan) => mirror.gridCells(plan), price: (cost, clears, type) => mirror.price(cost, clears, type) }
       : null,
   send: (payload) => sendCommand("BuildRoadGrid", payload),
   plan: planMode,
@@ -477,7 +479,7 @@ const editTool = new EditToolController({
   set: (patch) => useUi.setState(patch),
   world: () =>
     mirror.state && shownTerrain
-      ? { net: mirror.state.roads, terrain: shownTerrain, money: { clears: (plan) => mirror.upgradeClears(plan), price: (cost, clears) => mirror.price(cost, clears) } }
+      ? { net: mirror.state.roads, terrain: shownTerrain, money: { clears: (plan) => mirror.upgradeClears(plan), price: (cost, clears, type) => mirror.price(cost, clears, type) } }
       : null,
   send: (type, payload) => sendCommand(type, payload),
   plan: planMode,
@@ -1250,7 +1252,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // The treasury moves nearly every tick, so the price is checked against it outside the cache,
     // and a new object made only when the refusal changes, so the marks are not built again (M4-16).
     if (!preview?.ok) return preview;
-    const money = mirror.price(preview.cost, preview.clears);
+    const money = mirror.price(preview.cost, preview.clears, preview.type.index);
     if (money.price === preview.price && money.refusal === preview.refusal) return preview;
     if (pricedPreviewFrom !== preview || pricedPreview?.price !== money.price || pricedPreview.refusal !== money.refusal) {
       pricedPreview = { ...preview, ...money };

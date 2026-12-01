@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ZONING_BALANCE, isPlan, planItemCount, planName, type Unlock } from "@city-council/sim";
+import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ROAD_TYPE_UNLOCKS, ZONING_BALANCE, isPlan, planItemCount, planName, type Unlock } from "@city-council/sim";
 import { GUIDES } from "../tools/config";
 import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
 import { DRAW_MODES, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
@@ -13,6 +13,7 @@ const TYPE_KEYS: Record<string, string> = {
   street: "Z",
   avenue: "X",
   oneWay: "C",
+  highway: "J",
 };
 
 const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
@@ -171,12 +172,19 @@ export function BuildBar() {
     if (gridding) roadTool.toggle();
   };
 
+  // A type the city has not opened cannot stay picked: a new or loaded city goes back to streets (M5-06).
+  const typeLocked = useLockNote(ROAD_TYPE_UNLOCKS[roadType]) !== null;
+  useEffect(() => {
+    if (typeLocked) roadTool.dropLockedType();
+  }, [typeLocked, roadTool]);
+
   const roadTypes = (
     <MenuGroup label="Road type" id="road-types">
+      {/* Greyed with the population that opens it until its milestone does (M5-06), as a locked density is. */}
       {TOOL_ROAD_TYPES.map((id) => (
-        <button
+        <UnlockButton
           key={id}
-          type="button"
+          unlock={ROAD_TYPE_UNLOCKS[id]}
           id={`road-type-${id}`}
           aria-pressed={roadType === id}
           disabled={!ready}
@@ -184,7 +192,7 @@ export function BuildBar() {
           onClick={() => roadTool.pickType(id)}
         >
           {typeName(id)} <kbd>{TYPE_KEYS[id]}</kbd>
-        </button>
+        </UnlockButton>
       ))}
     </MenuGroup>
   );
@@ -206,7 +214,7 @@ export function BuildBar() {
                   id="upgrade-tool"
                   aria-pressed={tool === "upgrade"}
                   disabled={!ready}
-                  title="Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way."
+                  title="Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way. An upgrade keeps a road at its level: to raise or lower one, bulldoze it and build it again."
                   onClick={upgrade}
                 >
                   Upgrade <kbd>V</kbd>

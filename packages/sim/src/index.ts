@@ -284,13 +284,16 @@ export {
   type PlanRehearsal,
 } from "./plans/preview";
 export { ROAD_PLANS, type RoadPlanBalance } from "./roads/balance";
-export { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, UNLOCKS, checkProgressionBalance, unlockMilestone, type CostSharing, type Milestone, type Unlock } from "./progression/balance";
+export { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, ROAD_TYPE_UNLOCKS, UNLOCKS, checkProgressionBalance, unlockMilestone, type CostSharing, type Milestone, type Unlock } from "./progression/balance";
 export {
   CREDITED,
   PROGRESSION,
   checkMilestones,
   creditMilestones,
+  grantFor,
   isUnlocked,
+  programFor,
+  roadTypeLock,
   lockNote,
   milestoneLabel,
   unlocksAt,
@@ -384,9 +387,9 @@ export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from ".
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";
 export type { BuildingDelta } from "./buildings/delta";
 export type { ZoneCellsPayload, ZonePlan, ZonePlanResult, ZonePoint, ZoneRect } from "./zoning/zone";
-export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_TYPES, roadTypeIndex } from "./roads/balance";
+export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, roadTypeIndex } from "./roads/balance";
 export type { BalancePrice, BridgeBalance, RoadBalance, RoadBuildBalance, RoadType, RoadTypeBalance } from "./roads/balance";
-export { planRoad, snapToGrid } from "./roads/build";
+export { HIGHWAY_SIDE, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
 export type { Box, Quad, QuadNearest } from "./roads/curve";
@@ -396,6 +399,7 @@ export type { BuildRoadGridPayload, GridPlan, GridPlanResult, GridProblem, GridS
 export {
   SEGMENT_CHANGED,
   SHORT_SECTION,
+  UPGRADE_KEEPS_LEVEL,
   WHOLE_ONLY,
   WHOLE_REVERSE,
   planBulldoze,
@@ -448,7 +452,9 @@ export {
   LEVELS_TUNNEL,
   clearanceReason,
   heightAlong,
+  levelCostMultiplier,
   levelOffset,
+  segmentCostMultiplier,
   segmentShape,
 } from "./roads/levels";
 export type { LevelledShape } from "./roads/levels";
