@@ -5,6 +5,7 @@ test-results/
 playwright-report/
 .DS_Store
 soak-report*.json
+soak-progress*.log
 walkthrough-screenshots/
 bench-results/
 budget-rows/
