@@ -17,7 +17,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE, addPop, setPopWork, workersFor } from "../
 import { TIME_BALANCE } from "../src/index";
 import trafficJson from "../balance/traffic.json";
 import { PERIODS, TRAFFIC_BALANCE, checkTrafficBalance, type Period } from "../src/traffic/balance";
-import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZonesFrom } from "../src/traffic/zones";
+import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, buildTrafficZonesFrom } from "../src/traffic/zones";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableData, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "../src/traffic/trips";
 import { credited } from "./credited";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
@@ -102,7 +102,8 @@ function expected(state: SimState): { commute: number[]; shopping: number[]; fre
   for (let id = 0; id < p.flags.length; id++) {
     if (((p.flags[id] ?? 0) & POP_ALIVE) === 0 || p.home[id] === NO_HOME) continue;
     const size = p.size[id] ?? 0;
-    const h = size > t.peoplePerHousehold.value ? size / t.peoplePerHousehold.value : 1;
+    const density = BUILDING_TYPES[state.buildings.type[p.home[id] ?? 0] ?? 0]?.density ?? 1;
+    const h = density <= 1 || size <= t.peoplePerHousehold.value ? 1 : size / t.peoplePerHousehold.value;
     households += h;
     shopTrips += h * (rate[p.wealth[id] ?? 0] ?? 0);
     const work = p.work[id] ?? NO_WORK;
@@ -190,6 +191,7 @@ describe("trips", () => {
     for (const c of TRIP_CLASSES) expect(table[c].to.length, c).toBeGreaterThan(0);
     // The town is joined up and reaches outside, so nothing is dropped.
     expect([...table.droppedCars]).toEqual([0, 0, 0]);
+    expect([...table.unservedCars]).toEqual([0, 0, 0]);
   });
 
   it("count commutes, shopping and freight in each period at the rates in traffic.json times the pops and jobs", () => {
@@ -280,6 +282,7 @@ describe("trips", () => {
     blind.travelSources = new Int32Array(0);
     const t = tripsOf(blind);
     expect([...t.droppedCars]).toEqual([0, 0, 0]);
+    expect([...t.unservedCars]).toEqual([0, 0, 0]);
     for (const c of TRIP_CLASSES) {
       const a = totals(t[c]).cars.reduce((x, y) => x + y, 0);
       const b = totals(table[c]).cars.reduce((x, y) => x + y, 0);
@@ -287,6 +290,80 @@ describe("trips", () => {
     }
     // The outside connection is still reached.
     expect([...t.freight.to].some((d) => d >= OUTSIDE_DESTINATION)).toBe(true);
+  });
+
+  it("count a pop in flats or a tower as its people over the people in a household, and one in a house as one", () => {
+    const shoppingCars = (t: TripTable): number => totals(t.shopping).cars.reduce((a, b) => a + b, 0);
+    const copy = tripsInput(town);
+    // A pop alone in its home, so the change of type touches no other.
+    const living = new Map<number, number>();
+    for (let p = 0; p < copy.popFlags.length; p++) {
+      if (((copy.popFlags[p] ?? 0) & POP_ALIVE) !== 0 && copy.popHome[p] !== NO_HOME) living.set(copy.popHome[p] ?? 0, (living.get(copy.popHome[p] ?? 0) ?? 0) + 1);
+    }
+    let pop = -1;
+    for (let p = 0; p < copy.popFlags.length && pop < 0; p++) {
+      if (((copy.popFlags[p] ?? 0) & POP_ALIVE) !== 0 && copy.popHome[p] !== NO_HOME && living.get(copy.popHome[p] ?? 0) === 1) pop = p;
+    }
+    expect(pop).toBeGreaterThanOrEqual(0);
+    const home = copy.popHome[pop] ?? 0;
+    copy.popSize[pop] = 20;
+    copy.popWealth[pop] = 1;
+    const asHouse = shoppingCars(tripsOf(copy));
+    // The same pop in a density 2 block of flats.
+    const flats = BUILDING_TYPES.findIndex((b) => b.id === "apartments");
+    expect(BUILDING_TYPES[flats]?.density).toBe(2);
+    copy.buildingType[home] = flats;
+    const asFlats = shoppingCars(tripsOf(copy));
+    const t = TRAFFIC_BALANCE.trips;
+    const more = (20 / t.peoplePerHousehold.value - 1) * (t.shoppingPerHousehold.values.medium / t.peoplePerCar.values.shopping) * CAR_UNITS;
+    expect(Math.abs(asFlats - asHouse - more)).toBeLessThanOrEqual(table.shopping.to.length);
+  });
+
+  it("keep only each origin's nearest shop zones, and count shopping with no shop in reach as unserved", () => {
+    const sparse = TRAFFIC_BALANCE.sparse;
+    const wasKeep = sparse.destinationsPerOrigin.value;
+    const wasLongest = sparse.longestDriveSeconds.values.shopping;
+    try {
+      sparse.destinationsPerOrigin.value = 1;
+      const one = tripsOf(input);
+      for (let o = 0; o < TRAFFIC_ZONES; o++) {
+        const row = [...one.shopping.to.subarray(one.shopping.first[o] ?? 0, one.shopping.first[o + 1] ?? 0)];
+        expect(row.length).toBeLessThanOrEqual(1);
+        // The one kept is among those the full count keeps.
+        const full = [...table.shopping.to.subarray(table.shopping.first[o] ?? 0, table.shopping.first[o + 1] ?? 0)];
+        for (const d of row) expect(full).toContain(d);
+      }
+      expect(totals(one.shopping).pairs).toBeLessThan(totals(table.shopping).pairs);
+      // Nothing is in reach under a drive shorter than the time inside one zone.
+      sparse.destinationsPerOrigin.value = wasKeep;
+      sparse.longestDriveSeconds.values.shopping = 1;
+      const none = tripsOf(input);
+      expect(none.shopping.to.length).toBe(0);
+      const perDay = expected(town).shopping.reduce((a, b) => a + b, 0);
+      expect(Math.abs((none.unservedCars[1] ?? 0) - perDay)).toBeLessThanOrEqual(1);
+      expect(none.droppedCars[1]).toBe(0);
+    } finally {
+      sparse.destinationsPerOrigin.value = wasKeep;
+      sparse.longestDriveSeconds.values.shopping = wasLongest;
+    }
+  });
+
+  it("drop the outside share of freight from a town whose roads reach no outside connection, and keep the shops' share", () => {
+    const shut = tripsInput(town);
+    shut.connections = new Int32Array(0);
+    const t = tripsOf(shut);
+    expect([...t.freight.to].some((d) => d >= OUTSIDE_DESTINATION)).toBe(false);
+    const perDay = expected(town).freight.reduce((a, b) => a + b, 0);
+    const share = TRAFFIC_BALANCE.trips.freightOutsideShare.value;
+    expect(Math.abs((t.droppedCars[2] ?? 0) - perDay * share)).toBeLessThanOrEqual(1);
+    const shipped = totals(t.freight).cars.reduce((a, b) => a + b, 0);
+    expect(Math.abs(shipped - perDay * (1 - share))).toBeLessThanOrEqual(t.freight.to.length);
+  });
+
+  it("build the same zones from the copy as from state", () => {
+    const fromState = buildTrafficZones(town);
+    const fromCopy = buildTrafficZonesFrom(input, { placed: input.lotPlaced, x: input.lotX, z: input.lotZ, firstSeg: input.lotFirstSeg });
+    expect(fromCopy).toEqual(fromState);
   });
 
   it("drop and count every trip from a city whose zones no road joins", () => {
@@ -331,7 +408,9 @@ describe("trips", () => {
     const after = tripsOf(tripsInput(state));
     const t = TRAFFIC_BALANCE.trips;
     expect((after.droppedCars[0] ?? 0) - (before.droppedCars[0] ?? 0)).toBe(Math.floor((2 * t.commutesPerWorker.value * CAR_UNITS) / t.peoplePerCar.values.commute + 0.5));
-    expect((after.droppedCars[1] ?? 0) - (before.droppedCars[1] ?? 0)).toBeCloseTo((t.shoppingPerHousehold.values.medium / t.peoplePerCar.values.shopping) * CAR_UNITS, -1);
+    // Its street joins no shop: its shopping has nowhere to go, counted apart from trips with no route.
+    expect(after.droppedCars[1]).toBe(before.droppedCars[1]);
+    expect((after.unservedCars[1] ?? 0) - (before.unservedCars[1] ?? 0)).toBeCloseTo((t.shoppingPerHousehold.values.medium / t.peoplePerCar.values.shopping) * CAR_UNITS, -1);
     // The rest of the town's commutes are as they were.
     expect(after.commute.to).toEqual(before.commute.to);
     expect(after.commute.cars).toEqual(before.commute.cars);

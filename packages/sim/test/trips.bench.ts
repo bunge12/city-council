@@ -61,6 +61,7 @@ test("the trip table on the scale city of 500,000 residents", async ({ bench, an
     freightOutsidePairs,
     carsByPeriod: { periods: PERIODS, ...cars },
     droppedCarsPerDay: [...table.droppedCars].map((v) => Math.round(v / 1000)),
+    unservedCarsPerDay: [...table.unservedCars].map((v) => Math.round(v / 1000)),
     tableBytes: tripTableBytes(table),
     inputBytes,
     meanMs,

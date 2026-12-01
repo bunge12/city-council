@@ -308,9 +308,9 @@
       "name": "copying what the trips read out of state, in the step",
       "unit": "ms",
       "statistic": "mean",
-      "budget": 8,
+      "budget": 10,
       "mode": "blocks",
-      "source": "issue #476: about 2 to 2.5 ms on the scale city of 500,000 residents on the development container, 3.7 MB of roads, lots, pops and the travel table. It runs in the step on one tick a game day, the assignment job's start tick (#477)"
+      "source": "issue #476: 2 to 4.6 ms on the scale city of 500,000 residents on two development containers, 3.7 MB of roads, lots, pops and the travel table, so a runner twice as slow stays inside. It runs in the step on one tick a game day, the assignment job's start tick (#477)"
     },
     "traffic.trips": {
       "name": "building the trip table from the copy, in the job's work",
@@ -318,7 +318,7 @@
       "statistic": "mean",
       "budget": 300,
       "mode": "blocks",
-      "source": "issue #476: about 85 to 95 ms on the scale city of 500,000 residents on the development container, the traffic zones' joins among it. It runs in the assignment job's work, off the step (#475), once a game day, which is 2.5 s at 4x"
+      "source": "issue #476: 85 to 141 ms on the scale city of 500,000 residents on two development containers, the traffic zones' joins among it. It runs in the assignment job's work, off the step (#475), once a game day, which is 2.5 s at 4x"
     }
   }
 }

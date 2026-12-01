@@ -18,9 +18,10 @@
 //   evening peak's turned round, in a different amount. Cars are workers
 //   over `peoplePerCar.commute`.
 // - Shopping. Each household makes `shoppingPerHousehold` trips a day by its
-//   wealth. A pop of up to `peoplePerHousehold` people is one household, and
-//   a larger one, a block of flats' or a tower's, shops as its people over
-//   that many households. The trips go to the shop zones, those with people
+//   wealth. A pop in a density 1 home, a house's, a plex's or a corner
+//   walk-up's, is one household, as its newcomers are drawn at 1 to 4
+//   people. A pop in a denser home is a block of people, and shops as its
+//   people over `peoplePerHousehold` households, at least one. The trips go to the shop zones, those with people
 //   working in commercial or mixed buildings, within
 //   `sparse.longestDriveSeconds.shopping` of free-flow drive, the nearest
 //   `sparse.destinationsPerOrigin` of them. Each takes a share by its shop
@@ -32,9 +33,11 @@
 //   person working there, and each office `freightPerJob.office`, almost
 //   none. `freightOutsideShare` of them go to the outside connections, split
 //   by the weight of the drive to each, and the rest to the shop zones,
-//   split as shopping is with freight's own longest drive. Where only one of
-//   the two can be reached, it takes all of them. A freight trip is one
-//   vehicle, spread over the periods by `periods.share.freight`.
+//   split as shopping is with freight's own longest drive. Each part goes
+//   where it goes or is counted, so a factory whose road reaches no outside
+//   connection ships only its shops' part (M4 made such a factory produce
+//   nothing; #480 reads its freight). A freight trip is one vehicle, spread
+//   over the periods by `periods.share.freight`.
 //
 // Jobs here are people working, not the jobs a building offers: a shop or a
 // factory nobody works at is closed, draws no shoppers and ships nothing.
@@ -52,7 +55,10 @@
 // (one-ways joining both ways, as in roads/outside.ts) holds a join of each
 // zone that buildings load onto (zones.ts). A trip with none, from a zone no
 // road joins or between pieces of road that do not meet, is dropped and
-// counted, by class, in cars a day. A trip inside one zone stays on the
+// counted, by class, in cars a day (`droppedCars`). Shopping and freight
+// for shops from a zone a road joins, with no shop zone within the longest
+// drive on its road, has nowhere to go: it is counted apart
+// (`unservedCars`), so a new town with no shops yet does not read as cut off. A trip inside one zone stays on the
 // zone's own row, for assignment to load onto the local streets.
 //
 // The table: for each class, rows by origin zone, each row's destinations
@@ -137,6 +143,8 @@ export interface TripTable {
   freight: ClassTrips;
   /** By class in `TRIP_CLASSES` order: cars a day, in thousandths, with no route. */
   droppedCars: Float64Array;
+  /** By class: cars a day, in thousandths, from a zone a road joins with no shop zone within the longest drive. A commute always has its workplace. */
+  unservedCars: Float64Array;
 }
 
 /** Copies what `tripsOf` reads out of `state` as it is now. Fresh arrays; writes nothing. */
@@ -185,6 +193,9 @@ const BUILDING_ZONE: readonly string[] = BUILDING_TYPES.map((t) => t.zone);
 
 /** By building type: 1 for a commercial or mixed building, whose workers draw shoppers and freight. */
 const SHOP = Uint8Array.from(BUILDING_ZONE, (z) => (z === "commercial" || z === "mixed" ? 1 : 0));
+
+/** By building type: its density. */
+const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
 
 /** By building type: freight trips a day for each person working there. */
 function freightRates(): Float64Array {
@@ -663,7 +674,8 @@ export function tripsOf(input: TripsInput): TripTable {
     if (home === NO_HOME) continue;
     const zone = zoneOf[home] ?? NO_ZONE;
     const size = popSize[p] ?? 0;
-    const households = size > perHousehold ? size / perHousehold : 1;
+    // A pop in a density 1 home is a household; a larger block of people in flats or a tower is several.
+    const households = (DENSITY[buildingType[home] ?? 0] ?? 1) <= 1 || size <= perHousehold ? 1 : size / perHousehold;
     const trips = households * (shoppingRate[popWealth[p] ?? 0] ?? 0);
     if (zone === NO_ZONE) droppedShopTrips += trips;
     else shopTrips[zone] = (shopTrips[zone] ?? 0) + trips;
@@ -711,22 +723,25 @@ export function tripsOf(input: TripsInput): TripTable {
 
   const shopNear = nearest(longest.shopping, keep);
   const cargoNear = nearest(longest.freight, keep);
+  const unserved = new Float64Array(TRIP_CLASSES.length);
   for (let o = 0; o < TRAFFIC_ZONES; o++) {
     const trips = shopTrips[o] ?? 0;
     const vehicles = freightTrips[o] ?? 0;
     if (trips <= 0 && vehicles <= 0) continue;
+    // A zone no road joins has no route anywhere; one with a road and no shop in reach has nowhere to go.
+    const roaded = (zp.first[o + 1] ?? 0) > (zp.first[o] ?? 0);
     findShops(input, zones, zp, travelOf, o, shopZones, trips > 0 ? shopNear : null, vehicles > 0 ? cargoNear : null);
     if (trips > 0) {
       const cars = trips / B.trips.peoplePerCar.values.shopping;
       const { dest, weight } = weighed(shopNear, shopWorkers);
       if (weight.some((w) => w > 0)) addSplit(row, dest, weight, cars, shoppingShare);
+      else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
       emit(shopping, o);
     }
 
     if (vehicles > 0) {
       const shops = weighed(cargoNear, shopWorkers);
-      const toShops = shops.weight.some((w) => w > 0);
       const outDest: number[] = [];
       const outWeight: number[] = [];
       const from = travelOf[o] ?? 0;
@@ -739,32 +754,34 @@ export function tripsOf(input: TripsInput): TripTable {
         outDest.push(OUTSIDE_DESTINATION + k);
         outWeight.push(jobWeight(seconds));
       }
-      const toOutside = outWeight.length > 0;
-      if (!toShops && !toOutside) dropped[2] = (dropped[2] ?? 0) + vehicles;
-      else {
-        const outside = !toShops ? vehicles : !toOutside ? 0 : vehicles * outsideShare;
-        if (toShops) addSplit(row, shops.dest, shops.weight, vehicles - outside, freightShare);
-        if (toOutside) addSplit(row, outDest, outWeight, outside, freightShare);
-      }
+      // Each part goes where it goes or is counted: a factory cut off from outside loses its outside share.
+      const outside = vehicles * outsideShare;
+      const toShop = vehicles - outside;
+      if (shops.weight.some((w) => w > 0)) addSplit(row, shops.dest, shops.weight, toShop, freightShare);
+      else if (roaded) unserved[2] = (unserved[2] ?? 0) + toShop;
+      else dropped[2] = (dropped[2] ?? 0) + toShop;
+      if (outWeight.length > 0) addSplit(row, outDest, outWeight, outside, freightShare);
+      else dropped[2] = (dropped[2] ?? 0) + outside;
       emit(freight, o);
     }
   }
 
   dropped[1] = round((dropped[1] ?? 0) * CAR_UNITS);
   dropped[2] = round((dropped[2] ?? 0) * CAR_UNITS);
-  return { commute: commutes.done(), shopping: shopping.done(), freight: freight.done(), droppedCars: dropped };
+  for (let c = 0; c < unserved.length; c++) unserved[c] = round((unserved[c] ?? 0) * CAR_UNITS);
+  return { commute: commutes.done(), shopping: shopping.done(), freight: freight.done(), droppedCars: dropped, unservedCars: unserved };
 }
 
 /** Bytes the table's arrays hold. */
 export function tripTableBytes(table: TripTable): number {
-  let bytes = table.droppedCars.byteLength;
+  let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength;
   for (const c of TRIP_CLASSES) bytes += table[c].first.byteLength + table[c].to.byteLength + table[c].cars.byteLength;
   return bytes;
 }
 
 /** The table's arrays as one flat object, for a job's output or a byte comparison. */
 export function tripTableData(table: TripTable): JobData {
-  const data: JobData = { droppedCars: table.droppedCars };
+  const data: JobData = { droppedCars: table.droppedCars, unservedCars: table.unservedCars };
   for (const c of TRIP_CLASSES) {
     data[`${c}First`] = table[c].first;
     data[`${c}To`] = table[c].to;
