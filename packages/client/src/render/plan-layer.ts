@@ -45,6 +45,8 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer
   group.name = "plans";
   scene.add(group);
   const chunks = new Map<number, ChunkMeshes>();
+  /** The list shown last: the page hands the same one back while nothing under it changed. */
+  let shown: readonly PlanOutline[] | null = null;
 
   const drop = (chunk: number) => {
     const m = chunks.get(chunk);
@@ -57,6 +59,8 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer
 
   return {
     show(outlines) {
+      if (outlines === shown) return;
+      shown = outlines;
       const byChunk = outlinesByChunk(outlines);
       for (const chunk of [...chunks.keys()]) if (!byChunk.has(chunk)) drop(chunk);
       for (const [chunk, list] of byChunk) {
@@ -87,6 +91,7 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer
       return chunks.size;
     },
     dispose() {
+      shown = null;
       for (const chunk of [...chunks.keys()]) drop(chunk);
       scene.remove(group);
       lineMaterial.dispose();

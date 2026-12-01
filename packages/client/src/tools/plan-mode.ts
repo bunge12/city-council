@@ -192,6 +192,15 @@ export class PlanDrafter implements PlanSink {
     this.host.set({ planOn: !this.host.get().planOn, planNote: null });
   }
 
+  /**
+   * Lets go of a plan being made. A snapshot settles no command still
+   * waiting for the host, so a `CreatePlan` lost that way would otherwise
+   * hold every later click. Clicks already waiting on it stay waiting.
+   */
+  reset(): void {
+    this.making = null;
+  }
+
   /** The plan clicks go to now, or null when the next click makes one. */
   target(): number | null {
     const chosen = this.host.get().planChosen;
@@ -225,7 +234,7 @@ export class PlanDrafter implements PlanSink {
     if (this.making) return this.making;
     const name = nextPlanName(this.host.plans());
     const making = this.host.send("CreatePlan", { name }).then((result): number | { reason: string } => {
-      this.making = null;
+      if (this.making === making) this.making = null;
       if (!result.ok) return { reason: result.reason };
       const id = findPlan(this.host.plans(), name, this.host.player());
       if (id === null) return { reason: PLAN_NOT_FOUND };

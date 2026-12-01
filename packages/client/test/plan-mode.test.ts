@@ -401,6 +401,45 @@ describe("a click with the Plan switch on sends AddPlanItems with what it would 
   });
 });
 
+describe("flipping the switch part way", () => {
+  it("carries a continuous road on as a new chain, so a built segment never waits on a planned one", async () => {
+    const t = setup();
+    await t.apply();
+    t.set({ tool: "road", roadMode: "continuous" });
+    t.road.click({ x: 4440, z: 4700 });
+    t.road.click({ x: 4520, z: 4700 });
+    const built = t.ui().roadChain;
+    t.drafter.toggle();
+    t.road.planSwitched();
+    expect(t.ui().roadChain).not.toBe(built);
+    t.road.click({ x: 4600, z: 4700 });
+    t.drafter.toggle();
+    t.road.planSwitched();
+    // The pending planned segment is in another chain, so this one is sent at once rather than queued.
+    t.road.click({ x: 4680, z: 4700 });
+    expect(t.ui().roadPending.every((p) => p.status === "sending")).toBe(true);
+    await t.apply();
+    expect(t.built.map((c) => c.type)).toEqual(["BuildRoad", "BuildRoad"]);
+    expect(t.drafts).toHaveLength(1);
+  });
+
+  it("lets go of a plan being made, so a lost CreatePlan does not hold later clicks", async () => {
+    const t = setup();
+    await t.apply();
+    t.drafter.toggle();
+    t.set({ tool: "road" });
+    t.road.click({ x: 4440, z: 4700 });
+    t.road.click({ x: 4560, z: 4700 });
+    t.drafter.reset();
+    t.road.click({ x: 4440, z: 4760 });
+    t.road.click({ x: 4560, z: 4760 });
+    await t.apply();
+    // Each click made its own plan once the first was let go; neither is lost.
+    expect(t.planCommands.filter((c) => c.type === "CreatePlan")).toHaveLength(2);
+    expect(t.ui().roadPending).toEqual([]);
+  });
+});
+
 describe("plan names", () => {
   it("names a new plan with the lowest number free, and finds it by name and player", () => {
     const state = createState(SEED);

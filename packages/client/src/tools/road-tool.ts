@@ -367,6 +367,16 @@ export class RoadToolController {
   }
 
   /**
+   * The Plan switch was flipped. A continuous road being drawn carries on
+   * from where it got to as a new chain, so its next segment never waits
+   * on one that went to the other side of the switch (M5-04).
+   */
+  planSwitched(): void {
+    const s = this.host.get();
+    if (s.roadChain !== 0) this.host.set({ roadChain: this.nextChain++ });
+  }
+
+  /**
    * Escape: drops the road being drawn, or leaves the tool when nothing is
    * being drawn. Returns whether it did anything. In continuous mode the
    * segments already clicked stay; only the one at the cursor goes.

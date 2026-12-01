@@ -111,12 +111,14 @@ export function BuildBar() {
   const roadMode = useUi((s) => s.roadMode);
   const drawing = useUi((s) => s.roadStart !== null);
   const curving = useUi((s) => s.roadControl !== null);
-  const pending = useUi((s) => s.roadPending.length);
+  // What a click with the Plan switch on sent builds nothing, so it is counted apart.
+  const pending = useUi((s) => s.roadPending.filter((p) => !p.plan).length);
+  const drafting = useUi((s) => s.roadPending.filter((p) => p.plan).length + s.gridPending.filter((p) => p.plan).length + s.editPending.filter((p) => p.plan).length + s.bulldozePending.filter((p) => p.plan).length);
   const note = useUi((s) => s.roadNote);
   const guides = useUi((s) => s.guides);
-  const editPending = useUi((s) => s.editPending.length);
+  const editPending = useUi((s) => s.editPending.filter((p) => !p.plan).length);
   const editNote = useUi((s) => s.editNote);
-  const gridPending = useUi((s) => s.gridPending.length);
+  const gridPending = useUi((s) => s.gridPending.filter((p) => !p.plan).length);
   const gridNote = useUi((s) => s.gridNote);
   const zonePick = useUi((s) => s.zonePick);
   const zoneDensity = useUi((s) => s.zoneDensity);
@@ -125,7 +127,7 @@ export function BuildBar() {
   const zoneDepth = useUi((s) => s.zoneDepth);
   const zonePending = useUi((s) => s.zonePending.length);
   const zoneNote = useUi((s) => s.zoneNote);
-  const bulldozePending = useUi((s) => s.bulldozePending.length);
+  const bulldozePending = useUi((s) => s.bulldozePending.filter((p) => !p.plan).length);
   const bulldozeNote = useUi((s) => s.bulldozeNote);
   const filters = useUi((s) => s.bulldozeFilters);
   const landmarkPick = useUi((s) => s.landmarkPick);
@@ -146,7 +148,7 @@ export function BuildBar() {
   const roadMenu = active || editing || gridding;
 
   const anyPending =
-    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending > 0;
+    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + drafting > 0;
   const shownNote = placing
     ? landmarkNote
     : editing
@@ -462,6 +464,12 @@ export function BuildBar() {
             <span id="road-pending">
               {" "}
               Building {pending === 1 ? "1 road" : `${pending} roads`}…
+            </span>
+          )}
+          {drafting > 0 && (
+            <span id="plan-pending">
+              {" "}
+              Adding {drafting === 1 ? "1 change" : `${drafting} changes`} to the plan…
             </span>
           )}
           {gridPending > 0 && (
