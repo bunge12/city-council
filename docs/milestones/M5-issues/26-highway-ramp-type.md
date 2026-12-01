@@ -14,6 +14,7 @@ On- and off-ramps get a road type of their own. It has one lane, runs one way, i
   - The grade is the street's, 0.16, and the curve radius is the street's, 12 m. A ramp to elevated level 1 is then 47 m long and a loop fits. Design standards let a ramp be steeper and tighter than the road it serves
 - The ramp unlocks with the highway at the Small city milestone. Before then every road command refuses it with the same lock note
 - The highway rule changes. A junction where two or more highway segments meet may hold highway ramps and no other road. A ramp may leave or join a highway anywhere along it, and a street, avenue or one-way still may not. `BuildRoad`, `UpgradeRoad` and `Undo` all count by this rule. The refusal's reason names the ramp type
+- A ramp may end on a highway but not cross one at grade. `BuildRoad` refuses a ramp that would pass through a junction a highway passes through, and a highway that would pass through a ramp's length. One ramp drawn across a highway on the ground would otherwise split it at a merge, a cheaper crossing than any junction
 - Any road whose two ends differ in level is still a ramp, of whatever type it is drawn with. The new type is what a player draws for on- and off-ramps, at a level change or on the ground
 - `traffic.json` puts the highway ramp in `mergeTypes` and `priorityTypes`. Where it meets a highway the junction is a merge. Where it lands on a street or one-way the junction is priority, with yield signs. Where it lands on an avenue the junction has signals
 - The ramp stays out of the traffic zones' `joinRoadTypes`, so no trip starts on one
@@ -32,6 +33,7 @@ On- and off-ramps get a road type of their own. It has one lane, runs one way, i
 
 - [ ] A test builds a highway ramp from the ground to elevated level 1 and finds it 47 m long and one way from its start
 - [ ] Tests let a highway ramp join a highway along its length, on the ground and at a level, and still refuse a street, avenue and one-way there, through `BuildRoad`, `UpgradeRoad` and `Undo`
+- [ ] A test refuses a ramp across a highway at grade and a highway across a ramp, and builds the ramp raised over it
 - [ ] A test finds a ramp refused before the highway milestone and built after it
 - [ ] Tests give the junction types: a ramp joining a highway is a merge, a ramp on a street is priority, a ramp on an avenue is signals
 - [ ] A test prices a highway ramp at the highway's price per lane-metre, raised and on the ground
@@ -41,4 +43,4 @@ On- and off-ramps get a road type of their own. It has one lane, runs one way, i
 
 ## Notes
 
-The routing graph has one node where a ramp meets a highway. An off-ramp and an on-ramp at the same node let a car cross the highway through it. The diamond already allowed this with highway ramps and the merge delay applies, so I'm leaving it.
+The routing graph has one node where a ramp meets a highway, with no carriageways. An off-ramp and an on-ramp ending at the same node let a car pass from one to the other, paying two merge delays. The diamond already allowed this with highway ramps. Stopping it needs direction-aware turns at a node, which v1 doesn't model, so I'm leaving it.

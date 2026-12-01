@@ -8,6 +8,7 @@ import {
   LEVEL_ELEVATED_1,
   LEVEL_GROUND,
   MILESTONES,
+  RAMP_ACROSS,
   ROAD_LEVEL_COSTS,
   ROAD_TYPES,
   createBareState,
@@ -149,6 +150,18 @@ describe("the highway rule with ramps", () => {
     // The ramp's own length at its 16% limit, then the rest on the ground.
     expect(segmentsOfType(state, RAMP)).toHaveLength(2);
     expect(refused(state, "BuildRoad", road([4400, 4200], [4400, 4500], "street", "ground", "elevated1"))).toBe(HIGHWAY_SIDE);
+  });
+
+  it("refuses a ramp across a highway at grade, and a highway across a ramp's length, but lets a ramp end on one", () => {
+    const state = withHighway();
+    // One stroke across the highway would let a car cross it at grade through a merge.
+    expect(refused(state, "BuildRoad", road([4300, 4200], [4300, 4800], "highwayRamp"))).toBe(RAMP_ACROSS);
+    // A highway across a ramp that is already there, the same.
+    ok(state, "BuildRoad", road([3800, 4200], [3800, 4800], "highwayRamp"));
+    expect(refused(state, "BuildRoad", road([3600, 4500], [4000, 4500], "highway"))).toBe(RAMP_ACROSS);
+    // Raised over it, the ramp crosses with no junction.
+    ok(state, "BuildRoad", road([4300, 4200], [4300, 4800], "highwayRamp", "elevated1"));
+    expect(segmentsOfType(state, HIGHWAY)).toHaveLength(1);
   });
 
   it("refuses an upgrade of a ramp on a highway's length to a street, and allows one to a highway", () => {
