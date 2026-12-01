@@ -10,6 +10,7 @@ export const CUE_FOR_COMMAND: Readonly<Record<string, Cue>> = {
   BuildRoad: "road",
   BuildRoadGrid: "road",
   UpgradeRoad: "road",
+  BuildPlan: "road",
   ZoneCells: "zone",
   BulldozeRoad: "bulldoze",
   BulldozeBuilding: "bulldoze",

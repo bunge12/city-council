@@ -337,6 +337,8 @@ export interface BuildingHover {
   ground: BuildingGround | null;
   /** A landmark's stage (M4-17), or null for any other building. */
   stage: Stage | null;
+  /** The plan the plan panel prices that would take it, and its compensation (M5-05), or null. */
+  plan?: { name: string; compensation: number } | null;
 }
 
 export const useBuildingHover = create<{ hover: BuildingHover | null }>(() => ({ hover: null }));
@@ -344,7 +346,7 @@ export const useBuildingHover = create<{ hover: BuildingHover | null }>(() => ({
 export function setBuildingHover(hover: BuildingHover | null): void {
   const current = useBuildingHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.building === hover.building && current.occupants === hover.occupants && current.ground === hover.ground && current.stage === hover.stage) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.building === hover.building && current.occupants === hover.occupants && current.ground === hover.ground && current.stage === hover.stage && current.plan?.name === hover.plan?.name && current.plan?.compensation === hover.plan?.compensation) return;
   useBuildingHover.setState({ hover });
 }
 
