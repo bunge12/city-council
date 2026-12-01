@@ -1,6 +1,7 @@
 // The plan commands (M5-01): CreatePlan, RenamePlan, DeletePlan,
-// AddPlanItems and RemovePlanItems. Each is free and never touches the
-// treasury: drawing a plan costs nothing (PRD, "Plan mode"). Each leaves an
+// AddPlanItems and RemovePlanItems, and SetPlanReserved (M5-03). Each is
+// free and never touches the treasury: drawing a plan costs nothing (PRD,
+// "Plan mode"). BuildPlan, which does, is in build.ts. Each leaves an
 // undo record with the rows it changed (journal.ts), so one undo takes it
 // back as it would a road command.
 //
@@ -36,6 +37,7 @@ import {
   ITEM_ROAD,
   ITEM_UPGRADE,
   PLAN_ALIVE,
+  PLAN_RESERVED,
   freeIds,
   isItem,
   isPlan,
@@ -100,7 +102,7 @@ export interface PlanRemoveBuildingInput {
 export type PlanItemInput = PlanRoadInput | PlanUpgradeInput | PlanRemoveRoadInput | PlanRemoveBuildingInput;
 
 /** The plan commands, by name. */
-export const PLAN_COMMAND_TYPES: ReadonlySet<string> = new Set(["CreatePlan", "RenamePlan", "DeletePlan", "AddPlanItems", "RemovePlanItems"]);
+export const PLAN_COMMAND_TYPES: ReadonlySet<string> = new Set(["CreatePlan", "RenamePlan", "DeletePlan", "AddPlanItems", "RemovePlanItems", "SetPlanReserved"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -173,6 +175,19 @@ function deleteEdit(state: SimState, command: Command): PlanEdit | { reason: str
   const items = new Map<number, readonly number[]>();
   for (const id of planItems(state.plans, plan)) items.set(id, FREE_ITEM);
   return { plans: new Map([[plan, null]]), items };
+}
+
+function reserveEdit(state: SimState, command: Command): PlanEdit | { reason: string } {
+  const payload = payloadOf(command);
+  if (payload === null) return { reason: "SetPlanReserved needs the id of a plan and whether to reserve its corridor" };
+  const plan = readPlanId("SetPlanReserved", state.plans, payload);
+  if (typeof plan !== "number") return plan;
+  const reserved = payload["reserved"];
+  if (typeof reserved !== "boolean") return { reason: "SetPlanReserved needs reserved to be true or false" };
+  const row = readPlan(state.plans, plan);
+  if (row === null) return { reason: `There is no plan ${plan}` };
+  if (((row.flags & PLAN_RESERVED) !== 0) === reserved) return { reason: reserved ? `Plan ${plan}'s corridor is reserved already` : `Plan ${plan}'s corridor is not reserved` };
+  return { plans: new Map([[plan, { ...row, flags: reserved ? row.flags | PLAN_RESERVED : row.flags & ~PLAN_RESERVED }]]), items: new Map() };
 }
 
 function removeItemsEdit(state: SimState, command: Command): PlanEdit | { reason: string } {
@@ -485,3 +500,10 @@ export const DeletePlan = planCommand(deleteEdit);
 export const AddPlanItems = planCommand(addItemsEdit);
 /** Takes the items whose ids are in `payload.items` out of plan `payload.plan`. */
 export const RemovePlanItems = planCommand(removeItemsEdit);
+/**
+ * Reserves plan `payload.plan`'s corridor when `payload.reserved` is true, so
+ * nothing new grows on the ground its roads would take, and stops reserving
+ * it when false (M5-03, plans/reserve.ts). Free, as reserving is. Refused when
+ * the plan is already as asked, so an undo always has something to take back.
+ */
+export const SetPlanReserved = planCommand(reserveEdit);

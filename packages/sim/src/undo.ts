@@ -31,7 +31,11 @@
 //
 // A plan command (M5-01) leaves a record too, with the plan and item rows it
 // changed and no network changes (plans/journal.ts). Its undo puts the rows
-// back, and is refused when one is no longer as the command left it.
+// back, and is refused when one is no longer as the command left it. A
+// BuildPlan (M5-03) leaves a road command's record with the items it took
+// out of its plan (plans/build.ts): its undo takes the roads back, refunds
+// each line it charged, and puts the items back in the plan, made again if
+// it is gone.
 //
 // Each player keeps at most `undoSteps` records. Past that the oldest is
 // forgotten and the ids it held go on the free list.
@@ -85,6 +89,7 @@ import {
 import { NETWORKS_ALL, roadIndexOf, segmentsInBox } from "./roads/spatial";
 import { landmarkSlots } from "./buildings/landmarks";
 import { isPlanJournal, planUndoProblem, undoPlanJournal, type PlanJournal } from "./plans/journal";
+import { builtUndoProblem, isPlanBuilt, undoBuilt, type PlanBuilt } from "./plans/build";
 
 /** What one applied road command needs to be taken back. Plain data. */
 export interface UndoRecord {
@@ -129,13 +134,23 @@ export interface UndoRecord {
    * are empty.
    */
   plan?: PlanJournal;
+  /**
+   * For a BuildPlan only (M5-03): the items it took out of its plan, the
+   * plan's row, and what it charged on the construction and demolition
+   * lines, which add up to `spent` (plans/build.ts). Its undo puts the
+   * items back.
+   */
+  built?: PlanBuilt;
 }
+
+/** The command type whose records hold a plan's built items. */
+const BUILD_PLAN = "BuildPlan";
 
 /** The command type whose records hold a paint, not road changes. */
 const ZONE_CELLS = "ZoneCells";
 
 /** The command types whose records hold plan rows (plans/commands.ts), named here so a loaded record is checked without the commands. */
-const PLAN_TYPES: ReadonlySet<string> = new Set(["CreatePlan", "RenamePlan", "DeletePlan", "AddPlanItems", "RemovePlanItems"]);
+const PLAN_TYPES: ReadonlySet<string> = new Set(["CreatePlan", "RenamePlan", "DeletePlan", "AddPlanItems", "RemovePlanItems", "SetPlanReserved"]);
 
 /** The ledger line a record of command type `type` moved its money on: demolition for a bulldoze, construction for the rest. */
 export function undoLine(type: string): LedgerLine {
@@ -301,7 +316,11 @@ export function planUndo(state: SimState, playerId: string): UndoPlanResult {
   if (record.type !== ZONE_CELLS) {
     if (record.took > 0) return { ok: false, reason: tookReason(record.took) };
     const reason =
-      rehearse(state.roads, record.ops) ?? clearsBuildings(state, record.ops) ?? takesBuiltGround(state, record.ops) ?? spendingRefusal(state, undoPrice(state, indices));
+      rehearse(state.roads, record.ops) ??
+      clearsBuildings(state, record.ops) ??
+      takesBuiltGround(state, record.ops) ??
+      (record.built ? builtUndoProblem(state.plans, record.built) : null) ??
+      spendingRefusal(state, undoPrice(state, indices));
     return reason === null ? { ok: true, index, indices } : { ok: false, reason };
   }
   // The parts are taken back one after another, so they must not share a
@@ -330,7 +349,11 @@ export function applyUndo(state: SimState, indices: readonly number[]): void {
   for (const index of indices) {
     const record = state.undo[index];
     if (!record) continue;
-    if (record.spent !== 0) moveMoney(state, undoLine(record.type), -record.spent);
+    if (record.built) {
+      // Back on each line it was charged on (plans/build.ts).
+      if (record.built.construction !== 0) moveMoney(state, "construction", -record.built.construction);
+      if (record.built.demolition !== 0) moveMoney(state, "demolition", -record.built.demolition);
+    } else if (record.spent !== 0) moveMoney(state, undoLine(record.type), -record.spent);
     if (record.plan !== undefined) state.plans = undoPlanJournal(state.plans, record.plan);
     else if (record.type === ZONE_CELLS) unpaint(state, record);
     else {
@@ -340,6 +363,7 @@ export function applyUndo(state: SimState, indices: readonly number[]): void {
       if (zones) readyCells(state);
       reverseOps(state.roads, record.ops);
       if (zones) restoreZones(state, record.zones);
+      if (record.built) state.plans = undoBuilt(state.plans, record.built);
     }
   }
   const gone = new Set(indices);
@@ -712,6 +736,9 @@ function isRecordZones(record: Record<string, unknown>): boolean {
     return isPlanJournal(plan) && record["spent"] === 0 && took === 0 && record["painted"] === undefined && record["stroke"] === undefined && (record["ops"] as unknown[]).length === 0 && zones instanceof Int32Array && zones.length === 0;
   }
   if (plan !== undefined) return false;
+  const built = record["built"];
+  if ((record["type"] === BUILD_PLAN) !== (built !== undefined)) return false;
+  if (built !== undefined && !isPlanBuilt(built, record["spent"])) return false;
   if (record["type"] !== ZONE_CELLS) return record["painted"] === undefined && record["stroke"] === undefined && checkJournals(zones, false);
   const painted = record["painted"];
   if (!isRecord(painted) || !isZoneValue(painted["zone"], painted["density"])) return false;

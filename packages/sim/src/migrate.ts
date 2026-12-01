@@ -220,6 +220,12 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 42 adds the background jobs in flight (M5-11), none of them, and
   // the test job never asked for. Nothing ran in the background before it.
   41: (old) => ({ ...old, version: 42, jobs: createJobs() }),
+  // Version 43 lets an undo record carry what a BuildPlan took out of its
+  // plan and charged (M5-03, `built`). No command could build a plan
+  // before it, so no record has one and nothing changes but the version.
+  // The bump keeps a save holding such a record from an older build, which
+  // would read it as a road command's and refund it on the wrong line.
+  42: (old) => ({ ...old, version: 43 }),
 };
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */
