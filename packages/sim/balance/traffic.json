@@ -15,7 +15,7 @@
     "note": "The 2022 NHTS Summary of Travel Trends has the share of trips starting by time of day. M5-10 could not reach it from the development container. The tuning pass, issue #486, takes the shares from it."
   },
   "trips": {
-    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in a factory and in an office: offices ship almost none (M5.md). `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
+    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in a factory and in an office: offices ship almost none (M5.md). `peoplePerHousehold` turns a pop of more people than that into households for the shopping rate. `freightOutsideShare` is the share of the freight that goes to the outside connections, the rest going to shops. `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
     "commutesPerWorker": {
       "value": 1,
       "sourceYear": 2026,
@@ -30,12 +30,25 @@
       "placeholder": true,
       "note": "The 2017 NHTS Summary of Travel Trends gives annual person trips per household by purpose, and the 2022 one the same after the pandemic, when person trips per household were 37 percent lower than in 2017. M5-10 could not read the tables from the development container; the tuning pass, issue #486, takes the figures from them."
     },
+    "peoplePerHousehold": {
+      "value": 2.53,
+      "sourceYear": 2024,
+      "source": "US Census Bureau QuickFacts: 2.53 persons per household in the United States over 2020 to 2024, from the American Community Survey. A pop is a block of people who share a home (PRD, \"Grouped pops\"): one of up to this many people is one household, and a larger one, as in apartments and towers, shops as its people over this many households (#476).",
+      "sourceUrl": "https://www.census.gov/quickfacts/fact/table/US/HSD310217"
+    },
     "freightPerJob": {
       "values": { "factory": 0.3, "office": 0.02 },
       "sourceYear": 2026,
       "source": "Placeholder. About one truck trip a day for every three factory jobs, and almost none for an office, as M5.md asks.",
       "placeholder": true,
       "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the tuning pass, issue #486, checks these against it."
+    },
+    "freightOutsideShare": {
+      "value": 0.5,
+      "sourceYear": 2026,
+      "source": "Placeholder. Half of a workplace's freight leaves the city through the outside connections and half goes to its shops (#476).",
+      "placeholder": true,
+      "note": "The FHWA Freight Analysis Framework splits truck tonnage into flows within a region and flows into and out of it; the tuning pass, issue #486, sets the share from it."
     },
     "peoplePerCar": {
       "values": { "commute": 1.1, "shopping": 1.8 },
