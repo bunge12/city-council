@@ -67,8 +67,8 @@ import type { CellLookup } from "./cell-snap";
 import { roadItem, type PlanSink } from "./plan-mode";
 import { roadEnd, snapPoint, startSource, type Snap } from "./snap";
 
-/** The road types the tool offers, in toolbar order. Highway waits for M5. */
-export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "highway"] as const;
+/** The road types the tool offers, in toolbar order. The highway and its ramp open at a milestone (M5-06, M5-26). */
+export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "highway", "highwayRamp"] as const;
 export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 
 /** The drawing modes, in toolbar order. */

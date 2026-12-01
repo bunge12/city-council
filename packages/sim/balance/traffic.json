@@ -118,10 +118,10 @@
     "joinRoadTypes": ["street", "avenue", "oneWay"]
   },
   "junctions": {
-    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. A junction where every road is of a `mergeTypes` type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is of a `signalTypes` type, priority (yield signs) when every road is of a `priorityTypes` type, and none otherwise. A junction off the ground is none. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn; a junction of none costs nothing. The congested routing graph adds it to every edge into the junction's node; M1's free-flow graph has none.",
+    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. A junction where every road is of a `mergeTypes` type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is of a `signalTypes` type, priority (yield signs) when every road is of a `priorityTypes` type, and none otherwise. A junction off the ground is none. A type is in at most one of `signalTypes` and `priorityTypes`, and may be in `mergeTypes` as well, which is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn; a junction of none costs nothing. The congested routing graph adds it to every edge into the junction's node; M1's free-flow graph has none.",
     "signalTypes": ["avenue"],
-    "priorityTypes": ["street", "oneWay"],
-    "mergeTypes": ["highway"],
+    "priorityTypes": ["street", "oneWay", "highwayRamp"],
+    "mergeTypes": ["highway", "highwayRamp"],
     "delaySeconds": {
       "signals": {
         "value": 15,

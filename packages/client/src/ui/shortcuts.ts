@@ -60,6 +60,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyX"], label: "X", description: "draw avenues, or upgrade to one", action: { kind: "roadType", type: "avenue" } },
   { codes: ["KeyC"], label: "C", description: "draw one-way roads, or upgrade to one", action: { kind: "roadType", type: "oneWay" } },
   { codes: ["KeyJ"], label: "J", description: "draw highways, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highway" } },
+  { codes: ["KeyI"], label: "I", description: "draw highway ramps, the one-lane, one-way roads on and off a highway, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayRamp" } },
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },

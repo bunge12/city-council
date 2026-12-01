@@ -328,6 +328,8 @@ const TANGLED = "The road passes too close to another junction to join it cleanl
 
 /** The index of the highway type, or -1 in a balance with none. */
 const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
+/** The index of the highway ramp type, or -1 in a balance with none (M5-26). */
+const HIGHWAY_RAMP = ROAD_TYPES.findIndex((t) => t.id === "highwayRamp");
 
 /**
  * Why a road may not join a highway where it would (M5-06, M5.md "Where a
@@ -335,13 +337,14 @@ const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
  * through, two highway segments or more, holds no other road.
  */
 export const HIGHWAY_SIDE =
-  "Only a highway may join a highway along its length: raise or lower one of the two roads to cross it, or join them with a ramp";
+  "Only a highway or a highway ramp may join a highway along its length: raise or lower one of the two roads to cross it, or join them with a highway ramp";
 
 /**
  * Whether a junction of `highways` highway segments and `others` segments
  * of other road types breaks the highway rule: a highway may end on a node
  * of any road, as an outside connection's stub does, and meet another
- * highway anywhere, but along its length only highways join it.
+ * highway anywhere, but along its length only highways and highway ramps
+ * join it. Highway ramps are counted in neither (M5-26).
  */
 export function highwayJunctionBroken(highways: number, others: number): boolean {
   return highways >= 2 && others > 0;
@@ -350,6 +353,11 @@ export function highwayJunctionBroken(highways: number, others: number): boolean
 /** Whether road type index `type` is the highway. */
 export function isHighwayType(type: number): boolean {
   return type === HIGHWAY;
+}
+
+/** Whether road type index `type` is the highway ramp, which the highway rule lets join a highway anywhere (M5-26). */
+export function isHighwayRampType(type: number): boolean {
+  return type === HIGHWAY_RAMP;
 }
 
 /**
@@ -366,7 +374,7 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     let others = 0;
     const count = (t: number, n: number) => {
       if (t === HIGHWAY) highways += n;
-      else others += n;
+      else if (t !== HIGHWAY_RAMP) others += n;
     };
     if (stop.node !== NONE) {
       for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {

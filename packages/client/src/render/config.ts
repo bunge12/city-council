@@ -140,6 +140,7 @@ export const ROADS = {
     avenue: 0x4f5156,
     oneWay: 0x657284,
     highway: 0x45474b,
+    highwayRamp: 0x4a4c50,
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
@@ -173,7 +174,7 @@ export const ROADS = {
    * camera; a line is never thinner than the road.
    */
   cityLines: {
-    colours: { avenue: 0x5c5e63, highway: 0xe0563a } as Readonly<Record<string, number>>,
+    colours: { avenue: 0x5c5e63, highway: 0xe0563a, highwayRamp: 0xe0563a } as Readonly<Record<string, number>>,
     perMetre: 0.0013,
     /**
      * Most metres between two points along a line. Coarser than the surface:
@@ -217,7 +218,7 @@ export const ROADS = {
    * The arc is drawn as `steps` straight pieces.
    */
   corners: {
-    radius: { street: 6, avenue: 9, oneWay: 6, highway: 12 } as Readonly<Record<string, number>>,
+    radius: { street: 6, avenue: 9, oneWay: 6, highway: 12, highwayRamp: 9 } as Readonly<Record<string, number>>,
     radiusDefault: 6,
     maxCut: 14,
     steps: 6,
@@ -307,7 +308,7 @@ export const ROADS = {
    * lit.
    */
   lamps: {
-    spacing: { street: 34, avenue: 30, oneWay: 34, highway: 50 } as Readonly<Record<string, number>>,
+    spacing: { street: 34, avenue: 30, oneWay: 34, highway: 50, highwayRamp: 50 } as Readonly<Record<string, number>>,
     bothSides: ["avenue", "highway"] as readonly string[],
     inset: 0.45,
     shoulder: 1.2,

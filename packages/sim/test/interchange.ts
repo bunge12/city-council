@@ -8,18 +8,24 @@
 // A north-south street runs through the centre on the ground. The highway
 // runs east-west over it at elevated level 1: it climbs from the ground 700 m
 // west, passes over the street, and comes down to the ground 700 m east.
-// Four highway ramps join it to the street, two each side. Each leaves the
-// highway at a junction 300 m from the street, at elevated level 1, and
-// lands on the street at a T-junction of its own: a junction that holds two
-// highway segments may hold no other road (M5-06), so the two ramps on one
-// side of the highway cannot share a junction with the street.
+// Four highway ramps (M5-26), one lane and one way each, join it to the
+// street. Each leaves or joins the highway at a junction 300 m from the
+// street, at elevated level 1, and two ramps land on the street at one
+// junction on each side of the highway, 200 m from it: a junction that
+// holds two highway segments may hold highway ramps but no other road, and
+// a junction of a street and two ramps holds no highway.
 //
-//                    street
-//                      |
-//        R2 ________   |   ________ R4          z - 150 and z - 250
-//   H1 ___/________\___|___/________\___ H3     z, elevated over the street
-//        \_ R1 ____/   |   \____ R3 _/          z + 150 and z + 250
-//                      |
+//                      street
+//                        |
+//          R2 ---------- + ---------- R4        z - 200
+//            /           |           \
+//   H1 --- + ===================== + --- H3     z, elevated over the street
+//            \           |           /
+//          R1 ---------- + ---------- R3        z + 200
+//                        |
+//
+// R1 and R4 leave the highway and come down to the street; R2 and R3 climb
+// from the street onto it. Each is drawn in the direction its traffic goes.
 
 import type { BuildRoadPayload } from "../src/index";
 
@@ -36,19 +42,17 @@ export const DIAMOND = Object.freeze({
   street: 400,
   /** The highway starts and ends on the ground this far west and east. */
   highway: 700,
-  /** The junctions where the ramps leave the highway, west and east. */
+  /** The junctions where the ramps leave and join the highway, west and east. */
   ramps: 300,
-  /** Where the west ramps land on the street, north and south. */
-  westLanding: 150,
-  /** Where the east ramps land on the street, north and south. */
-  eastLanding: 250,
+  /** Where the ramps land on the street, north and south of the highway. */
+  landing: 200,
 });
 
 const at = (x: number, z: number) => ({ x, z });
 
 /** The roads of a diamond interchange centred on (x, z), in the order to build them. */
 export function diamondInterchange(x: number, z: number): InterchangeRoad[] {
-  const { street, highway, ramps, westLanding, eastLanding } = DIAMOND;
+  const { street, highway, ramps, landing } = DIAMOND;
   const road = (name: string, from: [number, number], to: [number, number], type: string, level?: string, toLevel?: string): InterchangeRoad => {
     const payload: BuildRoadPayload = { from: at(from[0], from[1]), to: at(to[0], to[1]), type };
     if (level !== undefined) payload.level = level;
@@ -60,9 +64,9 @@ export function diamondInterchange(x: number, z: number): InterchangeRoad[] {
     road("the highway's climb from the west", [x - highway, z], [x - ramps, z], "highway", "ground", "elevated1"),
     road("the overpass", [x - ramps, z], [x + ramps, z], "highway", "elevated1"),
     road("the highway's descent to the east", [x + ramps, z], [x + highway, z], "highway", "elevated1", "ground"),
-    road("the north-west ramp, down to the street", [x - ramps, z], [x, z + westLanding], "highway", "elevated1", "ground"),
-    road("the south-west ramp, up from the street", [x, z - westLanding], [x - ramps, z], "highway", "ground", "elevated1"),
-    road("the north-east ramp, up from the street", [x, z + eastLanding], [x + ramps, z], "highway", "ground", "elevated1"),
-    road("the south-east ramp, down to the street", [x + ramps, z], [x, z - eastLanding], "highway", "elevated1", "ground"),
+    road("the north-west ramp, off the highway down to the street", [x - ramps, z], [x, z + landing], "highwayRamp", "elevated1", "ground"),
+    road("the south-west ramp, up from the street onto the highway", [x, z - landing], [x - ramps, z], "highwayRamp", "ground", "elevated1"),
+    road("the north-east ramp, up from the street onto the highway", [x, z + landing], [x + ramps, z], "highwayRamp", "ground", "elevated1"),
+    road("the south-east ramp, off the highway down to the street", [x + ramps, z], [x, z - landing], "highwayRamp", "elevated1", "ground"),
   ];
 }

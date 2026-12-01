@@ -1,5 +1,5 @@
 {
-  "description": "A small diamond interchange on seed 2026 (issue #471): a ground street, a highway that climbs to elevated level 1, passes over the street and comes back down, and four highway ramps from its two junctions down to their own T-junctions on the street. Built by test/interchange.ts.",
+  "description": "A small diamond interchange on seed 2026 (issues #471 and #527): a ground street, a highway that climbs to elevated level 1, passes over the street and comes back down, and four one-way highway ramps from its two junctions down to the street, two landing at one junction on each side of the highway. Built by test/interchange.ts.",
   "seed": 2026,
   "untilTick": 3,
   "treasury": 500000000,
@@ -90,9 +90,9 @@
         },
         "to": {
           "x": 5500,
-          "z": 1650
+          "z": 1700
         },
-        "type": "highway",
+        "type": "highwayRamp",
         "level": "elevated1",
         "toLevel": "ground"
       }
@@ -105,13 +105,13 @@
       "payload": {
         "from": {
           "x": 5500,
-          "z": 1350
+          "z": 1300
         },
         "to": {
           "x": 5200,
           "z": 1500
         },
-        "type": "highway",
+        "type": "highwayRamp",
         "level": "ground",
         "toLevel": "elevated1"
       }
@@ -124,13 +124,13 @@
       "payload": {
         "from": {
           "x": 5500,
-          "z": 1750
+          "z": 1700
         },
         "to": {
           "x": 5800,
           "z": 1500
         },
-        "type": "highway",
+        "type": "highwayRamp",
         "level": "ground",
         "toLevel": "elevated1"
       }
@@ -147,14 +147,14 @@
         },
         "to": {
           "x": 5500,
-          "z": 1250
+          "z": 1300
         },
-        "type": "highway",
+        "type": "highwayRamp",
         "level": "elevated1",
         "toLevel": "ground"
       }
     }
   ],
-  "balance": "c2e7c64e123ed1c4",
-  "hash": "9b3ac731978e0460"
+  "balance": "d1f8ccf183224754",
+  "hash": "745c49ac1d0e3f19"
 }

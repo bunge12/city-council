@@ -14,6 +14,7 @@ const TYPE_KEYS: Record<string, string> = {
   avenue: "X",
   oneWay: "C",
   highway: "J",
+  highwayRamp: "I",
 };
 
 const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
