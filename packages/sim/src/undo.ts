@@ -64,7 +64,7 @@ import {
   type ZoneValue,
 } from "./zoning/zone-undo";
 import { ROAD_BUILD, ROAD_TYPES } from "./roads/balance";
-import { highwayJunctionBroken, isHighwayType } from "./roads/build";
+import { highwayJunctionBroken, isHighwayRampType, isHighwayType } from "./roads/build";
 import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
   LEVEL_COUNT,
@@ -182,7 +182,7 @@ const CHANGED = "Cannot undo: someone has changed or removed that road since";
 const JOINED = "Cannot undo: another road now joins one of its junctions";
 const IN_THE_WAY = "Cannot undo: a road built since is in the way";
 /** An undo that would put a highway back through a junction another road now joins (M5-06, roads/build.ts `HIGHWAY_SIDE`). */
-const HIGHWAY_JOINED = "Cannot undo: a road now joins the highway this would put back, and only a highway may join a highway along its length";
+const HIGHWAY_JOINED = "Cannot undo: a road now joins the highway this would put back, and only a highway or a highway ramp may join a highway along its length";
 const ROAD_GONE = "Cannot undo: someone has changed or removed a road those cells are on";
 const REZONED = "Cannot undo: someone has rezoned those cells since";
 const BUILT_ON = "Cannot undo: buildings now stand on ground that road would take back";
@@ -670,7 +670,7 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
         if (seen.has(id) || r === null || (r.a !== node && r.b !== node) || r.network !== NETWORK_ROAD) return;
         seen.add(id);
         if (isHighwayType(r.type)) highways++;
-        else others++;
+        else if (!isHighwayRampType(r.type)) others++;
       };
       // The network's own list only for a node that stands now: a node this undo puts back has none, and its
       // stale first link could lead into another node's list. Its roads are all in `segs`.

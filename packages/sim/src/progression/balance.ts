@@ -23,10 +23,11 @@ export const DENSITY_UNLOCKS: Readonly<Record<number, Unlock>> = Object.freeze({
 
 /**
  * The unlock each road type waits for, by road type id (M5-06). A type not
- * named here is open from the start. The road tools refuse a locked type
+ * named here is open from the start. The highway ramp opens with the
+ * highway (M5-26). The road tools refuse a locked type
  * (`roadTypeLock`), and the tool shows it locked.
  */
-export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways" });
+export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways", highwayRamp: "highways" });
 
 /** One milestone as progression.json writes it. */
 export interface MilestoneFile {

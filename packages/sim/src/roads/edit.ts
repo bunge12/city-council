@@ -52,7 +52,7 @@
 
 import { ROAD_BUILD, ROAD_TYPES, type RoadType } from "./balance";
 import { bridgeDeckLevel } from "./bridge";
-import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
+import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
@@ -669,8 +669,9 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
   });
   const touched = new Set<number>();
   for (const ends of reaches.values()) for (const node of ends) touched.add(node);
-  if (!isHighwayType(type.index) && ![...reaches.keys()].some((seg) => isHighwayType(net.segType[seg] ?? 0))) {
-    // Neither to nor from a highway: the counts the rule reads do not change.
+  const counted = (t: number) => isHighwayType(t) || isHighwayRampType(t);
+  if (!counted(type.index) && ![...reaches.keys()].some((seg) => counted(net.segType[seg] ?? 0))) {
+    // Neither to nor from a highway or a highway ramp: the counts the rule reads do not change.
     return false;
   }
   for (const node of touched) {
@@ -680,7 +681,7 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
       if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
       const t = reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0);
       if (isHighwayType(t)) highways++;
-      else others++;
+      else if (!isHighwayRampType(t)) others++;
     }
     if (highwayJunctionBroken(highways, others)) return true;
   }

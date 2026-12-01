@@ -15,11 +15,13 @@ import {
   deserialize,
   hashState,
   heightAlong,
+  junctionTypeOf,
   levelOffset,
   planRoad,
   planUpgrade,
   rampLength,
   rampTooShort,
+  roadTypeIndex,
   segmentCostMultiplier,
   segmentEnds,
   segmentShape,
@@ -446,23 +448,24 @@ describe("a diamond interchange", () => {
     expect(overpass).not.toBe(NONE);
     expect([net.segLevelA[overpass], net.segLevelB[overpass]]).toEqual([LEVEL_ELEVATED_1, LEVEL_ELEVATED_1]);
     const highway = HIGHWAY.index;
+    const ramp = roadTypeIndex("highwayRamp");
     for (const node of [west, east]) {
       const here = segmentsAt(net, node);
       expect(here).toHaveLength(4);
-      for (const seg of here) {
-        expect(net.segType[seg]).toBe(highway);
-        expect(levelAt(net, seg, node)).toBe(LEVEL_ELEVATED_1);
-      }
+      expect(here.map((seg) => net.segType[seg]).sort()).toEqual([highway, highway, ramp, ramp].sort());
+      for (const seg of here) expect(levelAt(net, seg, node)).toBe(LEVEL_ELEVATED_1);
+      expect(junctionTypeOf(net, node)).toBe("merge");
     }
 
-    // Each ramp lands on the ground at a T-junction of the street of its own.
-    for (const dz of [-DIAMOND.westLanding, DIAMOND.westLanding, -DIAMOND.eastLanding, DIAMOND.eastLanding]) {
+    // Two ramps land on the ground at one junction of the street each side of the highway (M5-26).
+    for (const dz of [-DIAMOND.landing, DIAMOND.landing]) {
       const foot = nodeAt(net, X, Z + dz);
       expect(foot, `the street at ${dz}`).not.toBe(NONE);
       const here = segmentsAt(net, foot);
-      expect(here).toHaveLength(3);
-      expect(here.filter((seg) => net.segType[seg] === highway)).toHaveLength(1);
+      expect(here).toHaveLength(4);
+      expect(here.filter((seg) => net.segType[seg] === ramp)).toHaveLength(2);
       for (const seg of here) expect(levelAt(net, seg, foot)).toBe(LEVEL_GROUND);
+      expect(junctionTypeOf(net, foot)).toBe("priority");
     }
 
     // A ramp has no cells and bounds no block.
@@ -473,9 +476,12 @@ describe("a diamond interchange", () => {
 
     // The street reaches both ends of the highway by the ramps.
     const graph = routingGraphOf(net);
-    const north = nodeAt(net, X, Z + DIAMOND.street);
-    for (const end of [nodeAt(net, X - DIAMOND.highway, Z), nodeAt(net, X + DIAMOND.highway, Z)]) {
-      expect(findRoute(graph, north, end).ok).toBe(true);
+    for (const side of [DIAMOND.street, -DIAMOND.street]) {
+      const street = nodeAt(net, X, Z + side);
+      for (const end of [nodeAt(net, X - DIAMOND.highway, Z), nodeAt(net, X + DIAMOND.highway, Z)]) {
+        expect(findRoute(graph, street, end).ok, `from the street at ${side}`).toBe(true);
+        expect(findRoute(graph, end, street).ok, `to the street at ${side}`).toBe(true);
+      }
     }
   });
 

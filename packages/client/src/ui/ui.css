@@ -935,6 +935,15 @@ kbd {
   padding-inline: 6px;
 }
 
+/* Five road types since the highway ramp (M5-26) make the widest row; on a
+   narrower screen the ramp wraps under them, so the menu stays as wide as
+   it was with four and clears the population card at 1024 px. */
+@media (max-width: 1200px) {
+  .build-bar .road-types .menu-buttons {
+    max-width: 26rem;
+  }
+}
+
 /* The level controls beside Upgrade (M5-08), set apart from it by a rule. */
 .build-bar .road-levels {
   display: inline-flex;

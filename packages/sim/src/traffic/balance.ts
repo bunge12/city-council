@@ -266,8 +266,12 @@ const JUNCTION_LISTS = ["signalTypes", "priorityTypes", "mergeTypes"] as const;
 
 function junctionProblems(j: Record<string, unknown>): string[] {
   const errors: string[] = [];
+  // A type is in at most one of the ground lists, signals and priority. The
+  // merge list is read first (`junctionTypeOf`), so a type may be in it as
+  // well: a highway ramp merges onto a highway and yields at a street (M5-26).
   const listed = new Map<string, string>();
   for (const key of JUNCTION_LISTS) {
+    if (key === "mergeTypes") listed.clear();
     const types = j[key];
     if (!Array.isArray(types)) {
       errors.push(`junctions.${key} must be a list of road types`);

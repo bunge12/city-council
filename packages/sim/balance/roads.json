@@ -1,5 +1,5 @@
 {
-  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, with where each capacity comes from in `capacitySource` (M5-10), slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water. Issue #523 gave the highway the avenue's grade and curve radius, so a highway fits wherever an avenue does.",
+  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, with where each capacity comes from in `capacitySource` (M5-10), slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water. Issue #523 gave the highway the avenue's grade and curve radius, so a highway fits wherever an avenue does. M5-26 added the highway ramp, the one-lane, one-way road for an interchange's on- and off-ramps, with the street's grade and curve radius since design standards let a ramp be steeper and tighter than the road it serves.",
   "escalation": {
     "toYear": 2026,
     "annualFactor": 1.1085,
@@ -255,6 +255,56 @@
         "source": "Arkansas DOT, Bridge Cost 2023: $339.54 per square foot of deck ($3,655 per square metre) for off-NHS bridges let in the 2023 federal fiscal year. Deck width is the road width plus 2 m of barriers; the multiplier is that cost per metre over the road's own price per metre.",
         "sourceUrl": "https://media.ark.org/ardot/Bridge-Cost-2023.pdf",
         "note": "32 m of deck is $116,960 a metre in 2023, about $159,000 in 2026, over the highway's $18,000."
+      }
+    },
+    {
+      "id": "highwayRamp",
+      "buildable": true,
+      "name": "Highway ramp",
+      "lanes": 1,
+      "oneWay": true,
+      "speedKmh": 60,
+      "capacityPerLane": 1800,
+      "capacitySource": {
+        "sourceYear": 2022,
+        "source": "Highway Capacity Manual, 7th edition (2022), capacity of ramp roadways: 2,000 passenger cars per hour on a single-lane ramp at a free-flow speed of 30 to 40 mph, which takes the 60 km/h (37 mph) ramp. Counting trucks as vehicles as the highway's figure does, at 10 percent heavy vehicles and a passenger car equivalent of 1.5, that is 2,000 / 1.05 = 1,900 vehicles, rounded down to 1,800 for the merge at its end (M5-26).",
+        "sourceUrl": "https://www.txdot.gov/manuals/des/tsp/chapter-3-traffic-volume-and-forecasting-/3-2-existing-traffic-volumes/3-2-8-validation.html",
+        "placeholder": true,
+        "note": "Read from TxDOT's Traffic Safety Program manual, which reproduces the table, not from the manual itself; the tuning pass, issue #486, checks it against the manual."
+      },
+      "width": 8,
+      "zonable": false,
+      "maxSlope": 0.16,
+      "minCurveRadius": 12,
+      "buildCostPerMetre": {
+        "amount": 3000,
+        "sourceYear": 2026,
+        "source": "The Pricer: $3M to $12M per lane-km. The low end, for one lane, as the highway's six lanes are priced. Undated and not a primary source, low confidence; taken as current, so not escalated.",
+        "sourceUrl": "https://www.thepricer.org/how-much-does-a-lane-of-highway-cost/"
+      },
+      "upkeepShare": {
+        "share": 0.05,
+        "sourceYear": 2026,
+        "sourceUrl": "https://www.toronto.ca/wp-content/uploads/2026/03/95f7-2026-Public-Book-TS-V1.pdf",
+        "source": "Placeholder. Five percent of the build cost a year (M4-19). City of Toronto Transportation Services' 2026 gross operating budget of C$516.0 million over the 5,760 km of road the city keeps is C$89.6 a metre a year, 4.7% of the 2026 street price; rounded up, since resurfacing and rebuilding come out of the capital budget on top. One city's figure, for every road type alike.",
+        "placeholder": true,
+        "note": "M4-01 looked for a source and found none it could read. The Municipal Benchmarking Network Canada reported Montreal's paved road cost at $11,883 a lane-km in 2015, the highest of its cities, by way of the Montreal Gazette (8 November 2018); that is about $12 a lane-metre a year, $24 a metre of two-lane street or about 1.2 percent of its 2026 build cost, but it is a newspaper's figure and its definition is unclear."
+      },
+      "demolitionCostPerMetre": {
+        "amount": 240,
+        "sourceYear": 2026,
+        "source": "Placeholder. $30 per square metre of pavement removed, times the 8 m width, until M4 prices demolition.",
+        "placeholder": true,
+        "note": "M4-01 checked state DOT bid averages for removing pavement: Louisiana DOTD lists removal of pavement structure at about $12.69 a square yard ($15 a square metre) and Mississippi DOT removal of asphalt pavement at about $40.79 ($49), both over the last four quarters with no year given. $30 sits between them, and stays a placeholder until a dated figure is found."
+      },
+      "bridge": {
+        "maxLength": 38400,
+        "maxLengthSource": "The longest continuous bridge over water, the Lake Pontchartrain Causeway in Louisiana, is 38.4 km (Guinness World Records, 2011). Longer than the 12 km map, so in practice any water a road can reach it can bridge (issue 47).",
+        "costMultiplier": 17,
+        "sourceYear": 2023,
+        "source": "Arkansas DOT, Bridge Cost 2023: $339.54 per square foot of deck ($3,655 per square metre) for off-NHS bridges let in the 2023 federal fiscal year. Deck width is the road width plus 2 m of barriers; the multiplier is that cost per metre over the road's own price per metre.",
+        "sourceUrl": "https://media.ark.org/ardot/Bridge-Cost-2023.pdf",
+        "note": "10 m of deck is $36,550 a metre in 2023, about $49,800 in 2026, over the ramp's $3,000."
       }
     }
   ]

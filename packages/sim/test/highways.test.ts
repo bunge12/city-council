@@ -177,7 +177,7 @@ describe("the highway", () => {
     ok(state, "BulldozeRoad", { segments: [east] });
     // With the east half gone the highway ends at x 4600, and another player's street may join it there.
     ok(state, "BuildRoad", road([4600, 4500], [4600, 4300]), "p2");
-    expect(refused(state, "Undo", {})).toBe("Cannot undo: a road now joins the highway this would put back, and only a highway may join a highway along its length");
+    expect(refused(state, "Undo", {})).toBe("Cannot undo: a road now joins the highway this would put back, and only a highway or a highway ramp may join a highway along its length");
   });
 
   it("has no zoning cells, and nor do an elevated road and a tunnel, which bound no block either", () => {

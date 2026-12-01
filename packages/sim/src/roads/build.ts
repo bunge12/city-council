@@ -328,6 +328,8 @@ const TANGLED = "The road passes too close to another junction to join it cleanl
 
 /** The index of the highway type, or -1 in a balance with none. */
 const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
+/** The index of the highway ramp type, or -1 in a balance with none (M5-26). */
+const HIGHWAY_RAMP = ROAD_TYPES.findIndex((t) => t.id === "highwayRamp");
 
 /**
  * Why a road may not join a highway where it would (M5-06, M5.md "Where a
@@ -335,13 +337,14 @@ const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
  * through, two highway segments or more, holds no other road.
  */
 export const HIGHWAY_SIDE =
-  "Only a highway may join a highway along its length: raise or lower one of the two roads to cross it, or join them with a ramp";
+  "Only a highway or a highway ramp may join a highway along its length: raise or lower one of the two roads to cross it, or join them with a highway ramp";
 
 /**
  * Whether a junction of `highways` highway segments and `others` segments
  * of other road types breaks the highway rule: a highway may end on a node
  * of any road, as an outside connection's stub does, and meet another
- * highway anywhere, but along its length only highways join it.
+ * highway anywhere, but along its length only highways and highway ramps
+ * join it. Highway ramps are counted in neither (M5-26).
  */
 export function highwayJunctionBroken(highways: number, others: number): boolean {
   return highways >= 2 && others > 0;
@@ -350,6 +353,18 @@ export function highwayJunctionBroken(highways: number, others: number): boolean
 /** Whether road type index `type` is the highway. */
 export function isHighwayType(type: number): boolean {
   return type === HIGHWAY;
+}
+
+/**
+ * Why a highway ramp may not pass through a junction a highway passes
+ * through, nor a highway through a ramp's length (M5-26): that is a crossing
+ * at grade, which a street may not make either. A ramp ends on a highway.
+ */
+export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
+
+/** Whether road type index `type` is the highway ramp, which the highway rule lets join a highway anywhere (M5-26). */
+export function isHighwayRampType(type: number): boolean {
+  return type === HIGHWAY_RAMP;
 }
 
 /**
@@ -366,16 +381,19 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     let others = 0;
     const count = (t: number, n: number) => {
       if (t === HIGHWAY) highways += n;
-      else others += n;
+      else if (t !== HIGHWAY_RAMP) others += n;
     };
     if (stop.node !== NONE) {
       for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {
         if (net.segNetwork[seg] === NETWORK_ROAD) count(net.segType[seg] ?? 0, 1);
       }
     }
+    const through = i !== 0 && i !== stops.length - 1;
     for (const seg of stop.splits) count(net.segType[seg] ?? 0, 2);
-    count(type.index, i === 0 || i === stops.length - 1 ? 1 : 2);
+    count(type.index, through ? 2 : 1);
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
+    // A crossing at grade between a ramp and a highway, each passing through (M5-26).
+    if (highways >= 2 && ((type.index === HIGHWAY_RAMP && through) || stop.splits.some((seg) => net.segType[seg] === HIGHWAY_RAMP))) return RAMP_ACROSS;
   }
   return null;
 }
