@@ -5,8 +5,10 @@
 // segment, from `levels` in roads.json, so an elevated road follows the
 // ground at a set height. A bridge keeps its own level: its deck height
 // comes from the water and its bank nodes (bridge.ts). Where a segment's two
-// ends differ, as on a ramp M5 will build, its height above the ground runs
-// evenly from one end's level to the other's along the curve's parameter.
+// ends differ it is a ramp (issue #471), and its height above the ground
+// runs evenly from one end's level to the other's along its length. A ramp
+// is at least as long as its type's slope limit needs for that change of
+// height (`rampLength`).
 //
 // Two segments on the same network that cross are compared by their heights
 // at the crossing. With at least `levels.clearance` between the surfaces they
@@ -88,13 +90,70 @@ export function levelCostMultiplier(level: number, type: Pick<RoadType, "bridge"
 
 /**
  * `levelCostMultiplier` for a segment with ends at `levelA` and `levelB`.
- * A ramp (issue #471) costs as its dearer end until ramps are priced.
+ * A ramp (issue #471) is priced by the share of its length above the ground
+ * at the elevated multiplier and the share below it at the tunnel's, and
+ * the rest at the ground's. Its height runs evenly along its length, so the
+ * shares are those of the heights at its two ends: a ramp from the ground
+ * up to either elevated level is raised over all its length, one down to a
+ * tunnel is buried over all of it, and one from a tunnel to an elevated
+ * level is buried for the part below the ground and raised for the rest.
  */
 export function segmentCostMultiplier(levelA: number, levelB: number, type: Pick<RoadType, "bridge">): number {
-  const a = levelCostMultiplier(levelA, type);
-  if (levelA === levelB) return a;
-  const b = levelCostMultiplier(levelB, type);
-  return a > b ? a : b;
+  if (levelA === levelB || levelA === LEVEL_BRIDGE || levelB === LEVEL_BRIDGE) return levelCostMultiplier(levelA, type);
+  const a = levelOffset(levelA);
+  const b = levelOffset(levelB);
+  const low = a < b ? a : b;
+  const high = a < b ? b : a;
+  const span = high - low;
+  if (span <= 0) return levelCostMultiplier(levelA, type);
+  const raised = high > 0 ? (high - (low > 0 ? low : 0)) / span : 0;
+  const buried = low < 0 ? ((high < 0 ? high : 0) - low) / span : 0;
+  const ground = 1 - raised - buried;
+  return raised * ROAD_LEVEL_COSTS.elevated.multiplier + buried * ROAD_LEVEL_COSTS.tunnel.multiplier + (ground > 0 ? ground : 0);
+}
+
+/**
+ * The shortest ramp of `type` between `levelA` and `levelB`, metres along
+ * it: the change of height between the two levels at the type's slope
+ * limit (issue #471). 0 when the two are the same. Not for a bridge.
+ */
+export function rampLength(levelA: number, levelB: number, type: Pick<RoadType, "maxSlope">): number {
+  const rise = levelOffset(levelB) - levelOffset(levelA);
+  return (rise < 0 ? -rise : rise) / type.maxSlope;
+}
+
+/** How far a ramp may fall short of `rampLength` and still pass, metres: float rounding in placing its landing. */
+const RAMP_SLACK = 1e-6;
+
+/** The words a player reads for a level a road can be built at. */
+export function levelName(level: number): string {
+  switch (level) {
+    case LEVEL_TUNNEL:
+      return "a tunnel";
+    case LEVEL_ELEVATED_1:
+      return "elevated level 1";
+    case LEVEL_ELEVATED_2:
+      return "elevated level 2";
+    case LEVEL_BRIDGE:
+      return "a bridge";
+    default:
+      return "the ground";
+  }
+}
+
+/**
+ * Why a ramp of `type` from `levelA` to `levelB` may not be `length` metres
+ * long, or null: shorter than `rampLength`, it would be steeper than the
+ * type's slope limit. The reason names the shortest length that would do.
+ */
+export function rampTooShort(type: Pick<RoadType, "maxSlope" | "name">, levelA: number, levelB: number, length: number): string | null {
+  const need = rampLength(levelA, levelB, type);
+  if (length + RAMP_SLACK >= need) return null;
+  const limit = `${Math.round(type.maxSlope * 100)}%`;
+  return (
+    `Too short for its ramp: ${/^[aeiou]/i.test(type.name) ? "an" : "a"} ${type.name.toLowerCase()} needs at least ${Math.ceil(need)} m to go from ${levelName(levelA)} to ` +
+    `${levelName(levelB)} at its ${limit} limit, and this one is ${Math.floor(length)} m`
+  );
 }
 
 /** The level filter bits a segment matches: one for each of its ends' levels. */
@@ -138,16 +197,19 @@ export function segmentShape(net: RoadNetwork, seg: number): LevelledShape {
  * The height of the road surface at parameter `u` along a segment, in
  * metres. On a bridge, the deck `bridgeDeckHeight` gives at that distance
  * along it; elsewhere the ground under that point plus the level's height,
- * which on a ramp runs evenly from one end's level to the other's.
+ * which on a ramp runs evenly from one end's level to the other's by the
+ * distance along it, not by the curve's parameter (issue #471).
  */
 export function heightAlong(terrain: Terrain, shape: LevelledShape, u: number): number {
   const { q } = shape;
-  if (shape.levelA === LEVEL_BRIDGE) {
-    let s = shape.length * u;
-    if (!isStraight(q) && u > 0) {
-      const part = subQuad(q, 0, u);
-      s = curveLength(part.ax, part.az, part.cx, part.cz, part.bx, part.bz);
-    }
+  const bridge = shape.levelA === LEVEL_BRIDGE;
+  const ramp = !bridge && shape.levelA !== shape.levelB;
+  let s = shape.length * u;
+  if ((bridge || (ramp && u < 1)) && !isStraight(q) && u > 0) {
+    const part = subQuad(q, 0, u);
+    s = curveLength(part.ax, part.az, part.cx, part.cz, part.bx, part.bz);
+  }
+  if (bridge) {
     const grade = ROAD_TYPES[shape.type]?.maxSlope ?? 1;
     return bridgeDeckHeight(shape.hA, shape.hB, shape.length, s, bridgeDeckLevel(terrain.waterLevel), grade);
   }
@@ -155,8 +217,11 @@ export function heightAlong(terrain: Terrain, shape: LevelledShape, u: number): 
   const x = v * v * q.ax + 2 * v * u * q.cx + u * u * q.bx;
   const z = v * v * q.az + 2 * v * u * q.cz + u * u * q.bz;
   const offsetA = levelOffset(shape.levelA);
+  if (!ramp) return heightAt(terrain, x, z) + offsetA;
   const offsetB = levelOffset(shape.levelB);
-  return heightAt(terrain, x, z) + offsetA + (offsetB - offsetA) * u;
+  // The share of its length behind this point, held to 0 to 1 where a curve's measured length rounds.
+  const share = u >= 1 || shape.length <= 0 ? 1 : s >= shape.length ? 1 : s / shape.length;
+  return heightAt(terrain, x, z) + offsetA + (offsetB - offsetA) * share;
 }
 
 /** A short description of a segment with these end levels, for a reason a player reads. */

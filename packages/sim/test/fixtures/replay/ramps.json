@@ -1,0 +1,160 @@
+{
+  "description": "A small diamond interchange on seed 2026 (issue #471): a ground street, a highway that climbs to elevated level 1, passes over the street and comes back down, and four highway ramps from its two junctions down to their own T-junctions on the street. Built by test/interchange.ts.",
+  "seed": 2026,
+  "untilTick": 3,
+  "treasury": 500000000,
+  "credited": true,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5500,
+          "z": 1100
+        },
+        "to": {
+          "x": 5500,
+          "z": 1900
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4800,
+          "z": 1500
+        },
+        "to": {
+          "x": 5200,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "ground",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5200,
+          "z": 1500
+        },
+        "to": {
+          "x": 5800,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5800,
+          "z": 1500
+        },
+        "to": {
+          "x": 6200,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "ground"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5200,
+          "z": 1500
+        },
+        "to": {
+          "x": 5500,
+          "z": 1650
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "ground"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5500,
+          "z": 1350
+        },
+        "to": {
+          "x": 5200,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "ground",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5500,
+          "z": 1750
+        },
+        "to": {
+          "x": 5800,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "ground",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 0,
+      "seq": 8,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5800,
+          "z": 1500
+        },
+        "to": {
+          "x": 5500,
+          "z": 1250
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "ground"
+      }
+    }
+  ],
+  "balance": "a76854b83b9a7d91",
+  "hash": "2363688791e09e5c"
+}
