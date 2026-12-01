@@ -672,7 +672,11 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
         if (isHighwayType(r.type)) highways++;
         else others++;
       };
-      for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) count(seg);
+      // The network's own list only for a node that stands now: a node this undo puts back has none, and its
+      // stale first link could lead into another node's list. Its roads are all in `segs`.
+      if (isNode(net, node)) {
+        for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE && (net.segA[seg] === node || net.segB[seg] === node); seg = nextSegmentAt(net, seg, node)) count(seg);
+      }
       for (const id of segs.keys()) count(id);
       if (highwayJunctionBroken(highways, others)) return HIGHWAY_JOINED;
     }
