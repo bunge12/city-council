@@ -210,7 +210,8 @@ test("plan mode: every road tool draws into a plan, dashed, for nothing, and a h
       const b = window.cityCouncil.mirror.state?.buildings;
       return b ? Array.from(b.flags.keys()).filter((id) => ((b.flags[id] ?? 0) & 1) !== 0) : [];
     });
-    const house = houses[3] ?? -1;
+    // One east of the middle, clear of the plan panel along the left edge (M5-05).
+    const house = houses[8] ?? -1;
     const top = await page.evaluate(async (id) => (await window.cityCouncil.view).buildingTop(id), house);
     if (!top) throw new Error(`house ${house} is not drawn`);
     const p = await screenAt(page, top.x, top.z, top.y - 1);

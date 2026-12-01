@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ZONING_BALANCE, isPlan, planItemCount, planName, type Unlock } from "@city-council/sim";
+import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ZONING_BALANCE, type Unlock } from "@city-council/sim";
 import { GUIDES } from "../tools/config";
 import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
 import { DRAW_MODES, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
@@ -93,17 +93,6 @@ export function BuildBar() {
     useServices();
   const planOn = useUi((s) => s.planOn);
   const planNote = useUi((s) => s.planNote);
-  const planHidden = useUi((s) => s.planHidden);
-  const planChosen = useUi((s) => s.planChosen);
-  // The plan the next click draws into, its name and how many items it holds, or null to make one.
-  const drawingInto = useSim((s) =>
-    s && planChosen !== null && isPlan(s.plans, planChosen)
-      ? `${planChosen}|${planName(s.plans, planChosen)}|${planItemCount(s.plans, planChosen)}`
-      : null,
-  );
-  const [intoId, intoName, intoItems] = drawingInto?.split("|") ?? [];
-  const planTarget = intoId === undefined ? null : Number(intoId);
-  const planShown = planTarget === null || !planHidden.includes(planTarget);
   const ready = useSim((s) => s !== null);
   const undoNote = useUi((s) => s.undoNote);
   const tool = useUi((s) => s.tool);
@@ -400,43 +389,12 @@ export function BuildBar() {
           </button>
         </div>
         <div className="dock-slot">
-          {planOn && (
-            <div
-              className="panel tool-menu"
-              id="plan-menu"
-              aria-label="Plan options"
-              data-plan={planTarget ?? ""}
-            >
-              <MenuGroup label="Drawing into" id="plan-target">
-                {planTarget === null ? (
-                  <span className="hint" id="plan-target-name">
-                    A new plan, made on the next click
-                  </span>
-                ) : (
-                  <>
-                    <span id="plan-target-name">
-                      {intoName} · {intoItems === "1" ? "1 item" : `${intoItems ?? 0} items`}
-                    </span>
-                    <button
-                      type="button"
-                      id="plan-shown"
-                      aria-pressed={planShown}
-                      title="Show or hide this plan on your map. Other players choose for themselves."
-                      onClick={() => planMode.setShown(planTarget, !planShown)}
-                    >
-                      {planShown ? "Shown" : "Hidden"}
-                    </button>
-                  </>
-                )}
-              </MenuGroup>
-            </div>
-          )}
           <button
             type="button"
             id="plan-switch"
             aria-pressed={planOn}
             aria-expanded={planOn}
-            aria-controls={planOn ? "plan-menu" : undefined}
+            aria-controls={planOn ? "plan-panel" : undefined}
             disabled={!ready}
             title="Plan (F): the road, grid, upgrade and bulldoze tools draw into a plan instead of building. Nothing is built or charged."
             onClick={() => planMode.toggle()}

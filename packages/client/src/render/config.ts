@@ -372,6 +372,8 @@ export const PLAN_OUTLINES = {
     road: 0xbff4ff,
     /** A road or building a plan removes: the bulldozer's orange. */
     remove: 0xff8a1f,
+    /** An item picked in the plan panel for a build of part of the plan (M5-05). */
+    selected: 0xffe14d,
   },
   /** Each dash and the gap after it, along the outline. */
   dash: 7,
@@ -384,6 +386,8 @@ export const PLAN_OUTLINES = {
   fillOpacity: 0.22,
   /** The outline follows a curve in pieces no longer than this. */
   sampleStep: 4,
+  /** How far outside an item, in CSS pixels, a click or drag still picks it in the plan panel (M5-05). */
+  pickPixels: 6,
 } as const;
 
 /** The road tool's snap markers. Sizes are CSS pixels on screen, turned into metres at the cursor. */
@@ -578,6 +582,8 @@ export const CELLS = {
    * `stripeShare` of that wide. None in the city band, where the cells have no lines.
    */
   noLot: { colour: 0x1f2a16, stripeMetres: 3, stripeShare: 0.4 },
+  /** Ground a plan's reserved corridor keeps (M5-05): the other diagonal, in a deep shade of the plan colour, on zoned and unzoned cells alike. */
+  reserved: { colour: 0x1d6f8a, stripeMetres: 2.5, stripeShare: 0.5 },
   /**
    * Height over the ground, as the roads have it (`ROADS.lift`) but lower at
    * every distance, so a cell lies over the terrain without flicker and

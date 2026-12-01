@@ -166,6 +166,19 @@ export function reservedCells(state: SimState): number[] {
   return pieces.length === 0 ? [] : openCellsUnderPieces(syncCells(state), pieces);
 }
 
+/**
+ * The open cells under ground `state`'s plans reserve now, as their slots
+ * in `state.cells`, ascending: `reservedCells` as the client's zoning
+ * overlay indexes cells (M5-05). Settles the cells.
+ */
+export function reservedSlots(state: SimState): number[] {
+  const offset = state.cells.offset;
+  return reservedCells(state).map((key) => {
+    const seg = Math.floor(key / CELL_KEY_STRIDE);
+    return (offset[seg] ?? 0) + key - seg * CELL_KEY_STRIDE;
+  });
+}
+
 /** By the buildings object the grower's candidates are kept by: the plans the grower last looked at. Not state. */
 const lastSeen = new WeakMap<BuildingState, PlanView>();
 

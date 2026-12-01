@@ -9,7 +9,11 @@ import {
   hashTerrain,
   heightAt,
   isPlan,
+  planName,
+  reservedPieces,
   BUILD_LEVELS,
+  CHUNKS_PER_SIDE,
+  CHUNK_SIZE,
   ITEM_GEOM,
   ITEM_REF,
   ITEM_REMOVE_BUILDING,
@@ -53,14 +57,14 @@ import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
 import { choosePreset, loadPreset, presetForBenchmark, savePreset, type Preset } from "./render/presets";
 import { createRoadPreviewLayer } from "./render/road-preview";
 import { createPlanLayer } from "./render/plan-layer";
-import { planOutlines, type PlanOutline } from "./render/plan-geometry";
+import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geometry";
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
 import type { RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, LANDMARK_PREVIEW, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -85,6 +89,7 @@ import type { Occupants, Stage } from "./ui/BuildingReadout";
 import { setBlockLabels, setBudgetHover, setBuildingHover, setBulldozeHover, setEditHover, setLandValueHover, setLandmarkHover, setPanel, setRoadHover, setViewReadout, setZoneHover, useGraphics, useSound, useUi, type BlockLabel } from "./ui/store";
 import { colouringOf, overlayAfterTool } from "./ui/overlays";
 import { createLoadingScreen } from "./ui/loading-screen";
+import { HiddenPlans } from "./ui/hidden-plans";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 
@@ -440,7 +445,29 @@ mirror.subscribe((update) => {
   const ui = useUi.getState();
   const hidden = ui.planHidden.filter((id) => isPlan(plans, id));
   const chosen = ui.planChosen !== null && isPlan(plans, ui.planChosen) ? ui.planChosen : null;
-  if (hidden.length !== ui.planHidden.length || chosen !== ui.planChosen) useUi.setState({ planHidden: hidden, planChosen: chosen });
+  const compare = ui.planCompare !== null && isPlan(plans, ui.planCompare) && ui.planCompare !== chosen ? ui.planCompare : null;
+  // Items built leave their plan, and a plan gone takes its items: what was picked holds only items still in the chosen plan.
+  const selected = chosen === null ? [] : ui.planSelected.filter((id) => plans.itemPlan[id] === chosen);
+  if (hidden.length !== ui.planHidden.length || chosen !== ui.planChosen || compare !== ui.planCompare || selected.length !== ui.planSelected.length) {
+    useUi.setState({ planHidden: hidden, planChosen: chosen, planCompare: compare, planSelected: selected });
+  }
+});
+// Picking items on the map is for the map with no tool on: picking a tool, or turning the switch off, ends it.
+useUi.subscribe((now, before) => {
+  if (now.tool !== before.tool && now.tool !== null && now.planSelecting) useUi.setState({ planSelecting: false });
+});
+// Which plans this viewer hides is kept in this browser, by city (M5-05), never in sim state.
+const hiddenPlans = new HiddenPlans(localStore());
+saves.subscribe((status) => {
+  if (!status || status.openElsewhere) return;
+  hiddenPlans.open(status.city.id, (ids) => {
+    const plans = mirror.state?.plans;
+    // Before the first snapshot every id is taken as it was kept; the plans' first change drops those gone.
+    useUi.setState({ planHidden: plans ? ids.filter((id) => isPlan(plans, id)) : ids });
+  });
+});
+useUi.subscribe((now, before) => {
+  if (now.planHidden !== before.planHidden) hiddenPlans.keep(now.planHidden);
 });
 // Flipping the switch part way through a continuous road starts a new chain from where it got to, so a
 // segment never waits on one that went the other way.
@@ -809,6 +836,56 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       });
     }
   };
+  // The cells a reserved corridor covers (M5-05), as slots, worked out again only when the plans, roads or cells change.
+  let reservedFor: unknown = null;
+  let reservedWorld = 0;
+  let reservedSeen = -1;
+  let reservedSet: ReadonlySet<number> = new Set();
+  /** Each reserved road item's surface, as text, by the plans it came from: to see which chunks to draw again when it changes. */
+  let reservedPiecesShown: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  const reservedSlotsNow = (): ReadonlySet<number> => {
+    const state = mirror.state;
+    if (!state) return reservedSet;
+    if (reservedFor === state.plans && reservedSeen === reservedWorld) return reservedSet;
+    reservedFor = state.plans;
+    reservedSeen = reservedWorld;
+    reservedSet = new Set(mirror.reservedSlots());
+    return reservedSet;
+  };
+  /** The 500 m chunks the surface pieces `pieces`, eight numbers each, touch. */
+  const piecesChunks = (pieces: Float64Array<ArrayBufferLike>): number[] => {
+    const out = new Set<number>();
+    const at = (v: number) => Math.min(CHUNKS_PER_SIDE - 1, Math.max(0, Math.floor(v / CHUNK_SIZE)));
+    for (let p = 0; p < pieces.length; p += 8) {
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      for (let k = 0; k < 8; k += 2) {
+        minX = Math.min(minX, pieces[p + k] ?? 0);
+        maxX = Math.max(maxX, pieces[p + k] ?? 0);
+        minZ = Math.min(minZ, pieces[p + k + 1] ?? 0);
+        maxZ = Math.max(maxZ, pieces[p + k + 1] ?? 0);
+      }
+      for (let j = at(minZ); j <= at(maxZ); j++) for (let i = at(minX); i <= at(maxX); i++) out.add(j * CHUNKS_PER_SIDE + i);
+    }
+    return [...out];
+  };
+  mirror.subscribe((update) => {
+    if (update.kind === "snapshot" || update.roadSegs.length > 0 || update.cellChunks.length > 0) reservedWorld++;
+    const plans = mirror.state?.plans;
+    if (!plans || update.kind === "snapshot") {
+      reservedPiecesShown = plans ? reservedPieces(plans) : new Float64Array(0);
+      return;
+    }
+    // A reservation switched on or off, or a reserved plan's roads changed: the chunks under the old and new ground are drawn again.
+    const pieces = reservedPieces(plans);
+    if (pieces === reservedPiecesShown) return;
+    const same = pieces.length === reservedPiecesShown.length && pieces.every((v, i) => v === reservedPiecesShown[i]);
+    const before = reservedPiecesShown;
+    reservedPiecesShown = pieces;
+    if (!same) view.updateCells([...new Set([...piecesChunks(before), ...piecesChunks(pieces)])]);
+  });
   // The zoning overlay reads cells from the mirror alone: a snapshot redraws
   // every chunk, a delta the chunks the mirror says it changed. A chunk that
   // changes while the overlay is off is redrawn when it comes back on.
@@ -816,8 +893,14 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     shapes: (chunk) => mirror.cellShapesInChunk(chunk),
     cells: () => mirror.state?.cells ?? null,
     built: (shapes) => mirror.buildingsOnSlots(shapes.slots),
-    // Free zoned ground where no building type fits, hatched (issue M2-15).
-    marks: (chunk, shapes) => mirror.lotMarksInChunk(chunk, shapes),
+    // Free zoned ground where no building type fits, hatched (issue M2-15), and ground a plan's corridor reserves, hatched in the plan colour (M5-05).
+    marks: (chunk, shapes) => {
+      const marks = mirror.lotMarksInChunk(chunk, shapes);
+      const reserved = reservedSlotsNow();
+      if (!marks || reserved.size === 0) return marks;
+      for (let k = 0; k < shapes.slots.length; k++) if (reserved.has(shapes.slots[k] ?? -1)) marks[k] = 2;
+      return marks;
+    },
     // Each cell's land value, worked out from the copy by the sim's own code (issue M3-18).
     values: (shapes) => mirror.landValuesOfShapes(shapes),
     // Each cell's block's or open ground's net income a year, from the figures last worked out (issue M4-18).
@@ -855,6 +938,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     document.body.dataset["zoningOverlay"] = String((cells?.visible ?? false) && cells?.colouring === "zoning");
     document.body.dataset["overlay"] = cells?.visible ? (useUi.getState().overlay ?? "") : "";
     document.body.dataset["cellsPending"] = String(cells?.pending ?? 0);
+    document.body.dataset["cellsReserved"] = String(cells?.reserved ?? 0);
     if (!cells || cells.totalRebuilt === 0) return;
     setViewReadout({
       cells: `${cells.zoned} zoned and ${cells.unzoned} unzoned in ${cells.chunks} chunks`,
@@ -1097,6 +1181,12 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       landmarkTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
       return;
     }
+    // Picking the plan's items for a build of part of it (M5-05): a click picks the item under it, or lets it go.
+    if (planPicking()) {
+      const item = planItemUnder(hit);
+      if (item >= 0) planMode.toggleSelected(item);
+      return;
+    }
     // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives.
     if (useUi.getState().tool === null) {
       const pointer = controls.pointer();
@@ -1133,19 +1223,39 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const snap = gridTool.snap(hit, { metresPerPixel: metresPerPixel(hit), free: controls.altHeld() });
     return snap ? { x: snap.x, z: snap.z } : hit;
   };
+  /** Whether clicks and drags on the map pick the chosen plan's items (M5-05): the Plan switch on, picking on, and no tool. */
+  const planPicking = (): boolean => {
+    const ui = useUi.getState();
+    return ui.planOn && ui.planSelecting && ui.tool === null && planMode.target() !== null;
+  };
+  /** The item of the chosen plan drawn under ground point `hit`, or -1, within a few pixels. */
+  const planItemUnder = (hit: { x: number; z: number } | null): number => {
+    const plan = planMode.target();
+    if (!hit || plan === null) return -1;
+    return planItemAt(outlinesNow(), plan, hit.x, hit.z, metresPerPixel({ x: hit.x, y: heightAt(hooks.terrain, hit.x, hit.z), z: hit.z, distance: 0 }) * PLAN_OUTLINES.pickPixels);
+  };
   /** A grid drag has started and its first move, which carries the press point, has not come yet. */
   let gridDragStarting = false;
   controls.setToolDrag({
-    active: () => editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing(),
+    active: () => editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing() || planPicking(),
     // Shift takes whole roads with these two (issue 86), and ground under buildings with the zone tool (#417), so a Shift drag is theirs; the right drag orbits.
     takesShift: () => editTool.active() !== null || bulldozeTool.active() || zoneTool.active(),
     start: () => {
+      if (planPicking()) return;
       if (gridTool.active()) gridDragStarting = true;
       else if (zoneTool.brushing()) zoneTool.dragStart();
       else if (bulldozeTool.active()) bulldozeTool.dragStart();
       else editTool.dragStart();
     },
     move: (from, to) => {
+      if (planPicking()) {
+        // A drag picks every item it passes over, sampled along the path so a fast one skips none.
+        for (const p of dragSamples(from, to)) {
+          const item = planItemUnder(rig.pickGround(p.x, p.y));
+          if (item >= 0) planMode.addSelected(item);
+        }
+        return;
+      }
       if (gridTool.active()) {
         if (gridDragStarting) {
           gridDragStarting = false;
@@ -1176,6 +1286,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     },
     end: () => {
       gridDragStarting = false;
+      if (planPicking()) return;
       if (gridTool.active()) gridTool.dragEnd();
       else if (zoneTool.active()) zoneTool.dragEnd();
       else if (bulldozeTool.active()) bulldozeTool.dragEnd();
@@ -1183,6 +1294,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     },
     cancel: () => {
       gridDragStarting = false;
+      if (planPicking()) return;
       if (gridTool.active()) gridTool.dragCancel();
       else if (zoneTool.active()) zoneTool.dragCancel();
       else if (bulldozeTool.active()) bulldozeTool.dragCancel();
@@ -1497,7 +1609,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return id;
   };
   /** The plans' outlines, worked out again only when the plans, the hidden ones, or the roads and buildings under them change. */
-  let planOutlinesKey: { plans: unknown; hidden: readonly number[]; world: number } | null = null;
+  let planOutlinesKey: { plans: unknown; hidden: readonly number[]; selected: readonly number[]; world: number } | null = null;
   // The outlines follow the plans, the roads under them, and the buildings removals name: not every building that grows.
   let planWorld = 0;
   let namedFor: unknown = null;
@@ -1523,18 +1635,48 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const outlinesNow = (): PlanOutline[] => {
     const state = mirror.state;
     const hidden = useUi.getState().planHidden;
+    const selected = useUi.getState().planSelected;
     if (!state) return [];
-    if (planOutlinesKey?.plans === state.plans && planOutlinesKey.hidden === hidden && planOutlinesKey.world === planWorld) return shownOutlines;
-    planOutlinesKey = { plans: state.plans, hidden, world: planWorld };
-    shownOutlines = planOutlines(state.plans, state.roads, hidden, (id, builtAt) => {
-      const b = mirror.building(id);
-      return b && b.builtAt === builtAt ? b.corners : null;
-    });
+    if (planOutlinesKey?.plans === state.plans && planOutlinesKey.hidden === hidden && planOutlinesKey.selected === selected && planOutlinesKey.world === planWorld) return shownOutlines;
+    planOutlinesKey = { plans: state.plans, hidden, selected, world: planWorld };
+    shownOutlines = planOutlines(
+      state.plans,
+      state.roads,
+      hidden,
+      (id, builtAt) => {
+        const b = mirror.building(id);
+        return b && b.builtAt === builtAt ? b.corners : null;
+      },
+      selected,
+    );
     // What is drawn, by kind, for tests.
     const kinds: Record<string, number> = { road: 0, upgrade: 0, removeRoad: 0, removeBuilding: 0 };
     for (const o of shownOutlines) kinds[o.kind] = (kinds[o.kind] ?? 0) + 1;
     document.body.dataset["planDrawn"] = Object.entries(kinds).map(([k, n]) => `${k}:${n}`).join(",");
     return shownOutlines;
+  };
+  // The buildings the plans the panel prices would take (M5-05), highlighted on the map while the panel is open,
+  // each with its own compensation for the readout over it. Priced again only when the copy or an answer changes.
+  let planAnswers = 0;
+  mirror.subscribePlans(() => planAnswers++);
+  let planTakesKey = "";
+  let planTakes: { ids: number[]; by: Map<number, { plan: number; compensation: number }> } = { ids: [], by: new Map() };
+  const planTakesNow = () => {
+    const ui = useUi.getState();
+    const target = ui.planOn ? planMode.target() : null;
+    const shown = [target, ui.planOn ? ui.planCompare : null].filter((id): id is number => id !== null && !ui.planHidden.includes(id));
+    const key = shown.length === 0 ? "" : `${shown.join(",")}|${mirrorVersion}|${planAnswers}`;
+    if (key === planTakesKey) return planTakes;
+    planTakesKey = key;
+    const by = new Map<number, { plan: number; compensation: number }>();
+    for (const plan of shown) {
+      const p = mirror.planPreview(plan)?.preview;
+      if (!p?.ok) continue;
+      for (const b of p.eminentDomain.buildings) if (!by.has(b.id)) by.set(b.id, { plan, compensation: b.compensation });
+    }
+    planTakes = { ids: [...by.keys()], by };
+    document.body.dataset["planTakes"] = planTakes.ids.join(",");
+    return planTakes;
   };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
@@ -1647,17 +1789,21 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     setBudgetHover(budgetNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, area: budgetNow.area, budget: budgetNow.budget } : null);
     document.body.dataset["budgetHover"] = budgetNow ? String(budgetNow.budget.net) : "";
     const under = land || budgetNow ? null : buildingUnder(cursor);
-    setBuildingHover(under && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: under, occupants: occupantsOf(under.id), ground: hoverGround, stage: hoverStage } : null);
+    const takes = planTakesNow();
+    const taken = under ? takes.by.get(under.id) : undefined;
+    const plansNow = mirror.state?.plans;
+    const planTake = taken && plansNow ? { name: planName(plansNow, taken.plan), compensation: taken.compensation } : null;
+    setBuildingHover(under && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: under, occupants: occupantsOf(under.id), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = under ? String(under.id) : "";
     document.body.dataset["buildingsToClear"] = String((liveClears?.clears?.ids.length ?? 0) + (gridClearsNow?.clears?.ids.length ?? 0));
     buildingMarks.show(
       () => ({
-        clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? [])]),
+        clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? []), ...takes.ids]),
         pending: sent.flatMap(lotsWhenSent),
         hover: under?.corners ?? null,
         bulldoze: lotsOf(razeShown?.buildings ?? []),
       }),
-      `${previewId(liveClears)},${previewId(gridClearsNow)}|${sent.map(previewId).join(",")}|${under?.id ?? "-"}|${previewId(razeShown)}|${worldVersion}`,
+      `${previewId(liveClears)},${previewId(gridClearsNow)}|${sent.map(previewId).join(",")}|${under?.id ?? "-"}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
     );
     // The debug route tool's route, under nothing else the tools draw.
     const route = useUi.getState().routeResult;
