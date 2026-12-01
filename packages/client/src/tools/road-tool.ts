@@ -64,10 +64,11 @@ import {
 import { liveNode, type RoadNet } from "../render/road-geometry";
 import { DEFAULT_GUIDES, type GuideId, type GuideToggles } from "./config";
 import type { CellLookup } from "./cell-snap";
+import { roadItem, type PlanSink } from "./plan-mode";
 import { roadEnd, snapPoint, startSource, type Snap } from "./snap";
 
 /** The road types the tool offers, in toolbar order. Highway waits for M5. */
-export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay"] as const;
+export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "highway"] as const;
 export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 
 /** The drawing modes, in toolbar order. */
@@ -124,8 +125,13 @@ export type RoadClears = (plan: RoadPlan) => BuildingsInTheWay;
 /** Finds the cells a planned road would open: the sim's `roadEffects` on the mirror. */
 export type RoadCells = (plan: RoadPlan) => Float64Array;
 
-/** Prices a planned road command: the sim's `roadPrice` on the mirror. The grid and upgrade tools use it too. */
-export type RoadPricer = (cost: number, clears: BuildingsInTheWay | null) => { price: number; refusal: string | null };
+/**
+ * Prices a planned road command: the sim's `roadPrice` on the mirror. The
+ * grid and upgrade tools use it too. `type`, the road type built or
+ * upgraded to as an index into ROAD_TYPES, lets an open cost-sharing
+ * program take its share off (M5-06).
+ */
+export type RoadPricer = (cost: number, clears: BuildingsInTheWay | null, type?: number) => { price: number; refusal: string | null };
 
 /** A part of a previewed road between two of its stops. */
 export interface PreviewSpan {
@@ -198,7 +204,7 @@ export function previewRoad(
     bridges.push({ from: { x: a.x, z: a.z }, to: { x: b.x, z: b.z }, control: c });
   });
   const clears = clearsOf ? clearsOf(result.plan) : null;
-  const { price, refusal } = priceOf ? priceOf(cost, clears) : { price: cost, refusal: null };
+  const { price, refusal } = priceOf ? priceOf(cost, clears, type.index) : { price: cost, refusal: null };
   return {
     from: { x: first.x, z: first.z },
     to: { x: last.x, z: last.z },
@@ -235,6 +241,8 @@ export interface PendingRoad {
    * to be built; "sending" until the sim has built or refused it.
    */
   status: "queued" | "sending";
+  /** Drawn with the Plan switch on: it goes to a plan as `AddPlanItems`, and nothing waits for it to be built (M5-04). */
+  plan?: boolean;
 }
 
 /** The tools: the road tool here, the grid tool in grid-tool.ts, bulldoze and upgrade in edit-tool.ts, the zone tool in zone-tool.ts, and the debug route tool in route-tool.ts. */
@@ -305,6 +313,15 @@ export interface RoadToolHost {
   world(): { net: RoadNet; terrain: Terrain; cells?: CellLookup; clears?: RoadClears; newCells?: RoadCells; price?: RoadPricer } | null;
   /** Sends `BuildRoad` and resolves once the sim has built it, or with why it did not. */
   send(payload: BuildRoadPayload): Promise<CommandResult>;
+  /**
+   * Why road type `type` cannot be built yet, the sim's `roadTypeLock` on
+   * the copy (M5-06), or null. Left out, every type is open.
+   */
+  lock?(type: string): string | null;
+  /** The Plan switch (M5-04). Left out, every road is built. */
+  plan?: PlanSink;
+  /** The ends of the roads in the plans shown, which the cursor catches as it does a road's end while the Plan switch is on. */
+  planEnds?(): readonly BuildPoint[];
 }
 
 /** The nearest a curve's control point may sit to its start, metres. */
@@ -332,9 +349,16 @@ export class RoadToolController {
    * streets in it. A road being drawn keeps going in the new type.
    */
   pickType(type: ToolRoadType): void {
+    // A type locked until its milestone cannot be picked (M5-06), as a locked density cannot (zone-tool.ts).
+    if (this.host.lock?.(type)) return;
     const current = this.host.get().tool;
     const tool = current === "upgrade" || current === "grid" ? current : "road";
     this.host.set({ tool, roadType: type, roadNote: null });
+  }
+
+  /** Goes back to streets when the type picked is locked: a new or loaded city that has not reached its milestone. */
+  dropLockedType(): void {
+    if (this.host.lock?.(this.host.get().roadType)) this.host.set({ roadType: "street" });
   }
 
   /**
@@ -357,6 +381,16 @@ export class RoadToolController {
 
   leave(): void {
     this.host.set({ tool: null, roadNote: null, ...IDLE });
+  }
+
+  /**
+   * The Plan switch was flipped. A continuous road being drawn carries on
+   * from where it got to as a new chain, so its next segment never waits
+   * on one that went to the other side of the switch (M5-04).
+   */
+  planSwitched(): void {
+    const s = this.host.get();
+    if (s.roadChain !== 0) this.host.set({ roadChain: this.nextChain++ });
   }
 
   /**
@@ -419,6 +453,7 @@ export class RoadToolController {
       gridStep: world.terrain.spacing,
       roadWidth: typeById(s.roadType).width,
       cells: world.cells ?? null,
+      planEnds: this.host.plan?.planning() ? (this.host.planEnds?.() ?? null) : null,
     };
     if (s.roadControl) {
       // A curve's end. The angle and length guides measure a straight road
@@ -491,11 +526,15 @@ export class RoadToolController {
       return;
     }
     const payload = roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadLevel);
+    // With the Plan switch on the road goes to a plan, which builds nothing,
+    // so the next segment of a continuous road has nothing to wait for: the
+    // sim joins planned ends by position.
+    const plan = this.host.plan?.planning() ?? false;
     // A continuous road's segment, or a road switched out of continuous
-    // mode part way, waits for the one before it.
+    // mode part way, waits for the one before it to be built.
     const chain = s.roadChain;
-    const waits = chain !== 0 && s.roadPending.some((p) => p.chain === chain);
-    const pending: PendingRoad = { id: this.nextId++, preview, payload, chain, status: waits ? "queued" : "sending" };
+    const waits = !plan && chain !== 0 && s.roadPending.some((p) => p.chain === chain && !p.plan);
+    const pending: PendingRoad = { id: this.nextId++, preview, payload, chain, status: waits ? "queued" : "sending", ...(plan ? { plan } : {}) };
     // A continuous road carries on from where this segment ends, at the node it joins if it joins one.
     const next = continuous ? { roadStart: preview.to, roadControl: null } : IDLE;
     this.host.set({ ...next, roadNote: null, roadPending: [...s.roadPending, pending] });
@@ -503,7 +542,9 @@ export class RoadToolController {
   }
 
   private sendPending(pending: PendingRoad): void {
-    void this.host.send(pending.payload).then((result) => this.answered(pending.id, result));
+    const sink = this.host.plan;
+    const answer = pending.plan && sink ? sink.draft([roadItem(pending.payload)]) : this.host.send(pending.payload);
+    void answer.then((result) => this.answered(pending.id, result));
   }
 
   /**

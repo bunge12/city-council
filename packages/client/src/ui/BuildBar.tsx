@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ZONING_BALANCE, type Unlock } from "@city-council/sim";
+import { DENSITY_UNLOCKS, LANDMARKS, ROAD_TYPES, ROAD_TYPE_UNLOCKS, ZONING_BALANCE, isPlan, planItemCount, planName, type Unlock } from "@city-council/sim";
 import { GUIDES } from "../tools/config";
 import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
 import { DRAW_MODES, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
@@ -13,6 +13,7 @@ const TYPE_KEYS: Record<string, string> = {
   street: "Z",
   avenue: "X",
   oneWay: "C",
+  highway: "J",
 };
 
 const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
@@ -89,8 +90,21 @@ function MenuGroup({
  * button: it is Ctrl+Z or Cmd+Z.
  */
 export function BuildBar() {
-  const { roadTool, gridTool, editTool, bulldozeTool, zoneTool, landmarkTool } =
+  const { roadTool, gridTool, editTool, bulldozeTool, zoneTool, landmarkTool, planMode } =
     useServices();
+  const planOn = useUi((s) => s.planOn);
+  const planNote = useUi((s) => s.planNote);
+  const planHidden = useUi((s) => s.planHidden);
+  const planChosen = useUi((s) => s.planChosen);
+  // The plan the next click draws into, its name and how many items it holds, or null to make one.
+  const drawingInto = useSim((s) =>
+    s && planChosen !== null && isPlan(s.plans, planChosen)
+      ? `${planChosen}|${planName(s.plans, planChosen)}|${planItemCount(s.plans, planChosen)}`
+      : null,
+  );
+  const [intoId, intoName, intoItems] = drawingInto?.split("|") ?? [];
+  const planTarget = intoId === undefined ? null : Number(intoId);
+  const planShown = planTarget === null || !planHidden.includes(planTarget);
   const ready = useSim((s) => s !== null);
   const undoNote = useUi((s) => s.undoNote);
   const tool = useUi((s) => s.tool);
@@ -98,12 +112,14 @@ export function BuildBar() {
   const roadMode = useUi((s) => s.roadMode);
   const drawing = useUi((s) => s.roadStart !== null);
   const curving = useUi((s) => s.roadControl !== null);
-  const pending = useUi((s) => s.roadPending.length);
+  // What a click with the Plan switch on sent builds nothing, so it is counted apart.
+  const pending = useUi((s) => s.roadPending.filter((p) => !p.plan).length);
+  const drafting = useUi((s) => s.roadPending.filter((p) => p.plan).length + s.gridPending.filter((p) => p.plan).length + s.editPending.filter((p) => p.plan).length + s.bulldozePending.filter((p) => p.plan).length);
   const note = useUi((s) => s.roadNote);
   const guides = useUi((s) => s.guides);
-  const editPending = useUi((s) => s.editPending.length);
+  const editPending = useUi((s) => s.editPending.filter((p) => !p.plan).length);
   const editNote = useUi((s) => s.editNote);
-  const gridPending = useUi((s) => s.gridPending.length);
+  const gridPending = useUi((s) => s.gridPending.filter((p) => !p.plan).length);
   const gridNote = useUi((s) => s.gridNote);
   const zonePick = useUi((s) => s.zonePick);
   const zoneDensity = useUi((s) => s.zoneDensity);
@@ -112,7 +128,7 @@ export function BuildBar() {
   const zoneDepth = useUi((s) => s.zoneDepth);
   const zonePending = useUi((s) => s.zonePending.length);
   const zoneNote = useUi((s) => s.zoneNote);
-  const bulldozePending = useUi((s) => s.bulldozePending.length);
+  const bulldozePending = useUi((s) => s.bulldozePending.filter((p) => !p.plan).length);
   const bulldozeNote = useUi((s) => s.bulldozeNote);
   const filters = useUi((s) => s.bulldozeFilters);
   const landmarkPick = useUi((s) => s.landmarkPick);
@@ -133,7 +149,7 @@ export function BuildBar() {
   const roadMenu = active || editing || gridding;
 
   const anyPending =
-    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending > 0;
+    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + drafting > 0;
   const shownNote = placing
     ? landmarkNote
     : editing
@@ -156,12 +172,19 @@ export function BuildBar() {
     if (gridding) roadTool.toggle();
   };
 
+  // A type the city has not opened cannot stay picked: a new or loaded city goes back to streets (M5-06).
+  const typeLocked = useLockNote(ROAD_TYPE_UNLOCKS[roadType]) !== null;
+  useEffect(() => {
+    if (typeLocked) roadTool.dropLockedType();
+  }, [typeLocked, roadTool]);
+
   const roadTypes = (
     <MenuGroup label="Road type" id="road-types">
+      {/* Greyed with the population that opens it until its milestone does (M5-06), as a locked density is. */}
       {TOOL_ROAD_TYPES.map((id) => (
-        <button
+        <UnlockButton
           key={id}
-          type="button"
+          unlock={ROAD_TYPE_UNLOCKS[id]}
           id={`road-type-${id}`}
           aria-pressed={roadType === id}
           disabled={!ready}
@@ -169,7 +192,7 @@ export function BuildBar() {
           onClick={() => roadTool.pickType(id)}
         >
           {typeName(id)} <kbd>{TYPE_KEYS[id]}</kbd>
-        </button>
+        </UnlockButton>
       ))}
     </MenuGroup>
   );
@@ -191,7 +214,7 @@ export function BuildBar() {
                   id="upgrade-tool"
                   aria-pressed={tool === "upgrade"}
                   disabled={!ready}
-                  title="Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way."
+                  title="Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way. An upgrade keeps a road at its level: to raise or lower one, bulldoze it and build it again."
                   onClick={upgrade}
                 >
                   Upgrade <kbd>V</kbd>
@@ -385,6 +408,51 @@ export function BuildBar() {
           </button>
         </div>
         <div className="dock-slot">
+          {planOn && (
+            <div
+              className="panel tool-menu"
+              id="plan-menu"
+              aria-label="Plan options"
+              data-plan={planTarget ?? ""}
+            >
+              <MenuGroup label="Drawing into" id="plan-target">
+                {planTarget === null ? (
+                  <span className="hint" id="plan-target-name">
+                    A new plan, made on the next click
+                  </span>
+                ) : (
+                  <>
+                    <span id="plan-target-name">
+                      {intoName} · {intoItems === "1" ? "1 item" : `${intoItems ?? 0} items`}
+                    </span>
+                    <button
+                      type="button"
+                      id="plan-shown"
+                      aria-pressed={planShown}
+                      title="Show or hide this plan on your map. Other players choose for themselves."
+                      onClick={() => planMode.setShown(planTarget, !planShown)}
+                    >
+                      {planShown ? "Shown" : "Hidden"}
+                    </button>
+                  </>
+                )}
+              </MenuGroup>
+            </div>
+          )}
+          <button
+            type="button"
+            id="plan-switch"
+            aria-pressed={planOn}
+            aria-expanded={planOn}
+            aria-controls={planOn ? "plan-menu" : undefined}
+            disabled={!ready}
+            title="Plan (F): the road, grid, upgrade and bulldoze tools draw into a plan instead of building. Nothing is built or charged."
+            onClick={() => planMode.toggle()}
+          >
+            Plan <kbd>F</kbd>
+          </button>
+        </div>
+        <div className="dock-slot">
           {/* Greyed with the population that opens it until the milestone does (M4-12, M4-16). */}
           <UnlockButton
             unlock={landmark?.unlock as Unlock | undefined}
@@ -404,6 +472,12 @@ export function BuildBar() {
             <span id="road-pending">
               {" "}
               Building {pending === 1 ? "1 road" : `${pending} roads`}…
+            </span>
+          )}
+          {drafting > 0 && (
+            <span id="plan-pending">
+              {" "}
+              Adding {drafting === 1 ? "1 change" : `${drafting} changes`} to the plan…
             </span>
           )}
           {gridPending > 0 && (
@@ -439,6 +513,11 @@ export function BuildBar() {
               …
             </span>
           )}
+        </p>
+      )}
+      {planOn && planNote && (
+        <p className="road-note" id="plan-note" role="status">
+          {planNote}
         </p>
       )}
       {undoNote && (

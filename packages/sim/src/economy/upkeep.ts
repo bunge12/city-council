@@ -23,7 +23,8 @@
 
 import { TIME_BALANCE, yearDays } from "../calendar";
 import { ROAD_TYPES, type RoadType } from "../roads/balance";
-import { LEVEL_BRIDGE, NETWORK_ROAD, SEG_ALIVE, SEG_FIXED, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { segmentCostMultiplier } from "../roads/levels";
+import { NETWORK_ROAD, SEG_ALIVE, SEG_FIXED, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import type { SimState } from "../state";
 import type { System } from "../step";
 import { dailyShare, moveMoney } from "./budget";
@@ -32,7 +33,8 @@ import { ECONOMY } from "./balance";
 
 /**
  * What segment `seg` costs a year to keep, in whole dollars: its build cost,
- * with the bridge multiplier on a bridge, times its type's upkeep share. 0
+ * with its level's cost multiplier off the ground (a bridge's, an elevated
+ * road's or a tunnel's, `segmentCostMultiplier`), times its type's upkeep share. 0
  * for an outside connection's fixed stub, rail, a path or a removed id. For
  * the road readout and the budget overlay (M4-18).
  *
@@ -43,7 +45,7 @@ export function segmentUpkeepPerYear(net: RoadNetwork, seg: number): number {
   const flags = net.segFlags[seg] ?? 0;
   if ((flags & SEG_ALIVE) === 0 || (flags & SEG_FIXED) !== 0 || net.segNetwork[seg] !== NETWORK_ROAD) return 0;
   const type = ROAD_TYPES[net.segType[seg] ?? 0] as RoadType;
-  const perMetre = net.segLevelA[seg] === LEVEL_BRIDGE ? type.buildCostPerMetre * type.bridge.costMultiplier : type.buildCostPerMetre;
+  const perMetre = type.buildCostPerMetre * segmentCostMultiplier(net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0, type);
   return Math.round((net.segLength[seg] ?? 0) * perMetre * type.upkeepShare);
 }
 

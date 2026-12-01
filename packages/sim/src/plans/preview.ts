@@ -49,8 +49,7 @@ import { compensationFor, type Compensation } from "../economy/compensation";
 import { creditLeft } from "../economy/loans";
 import { available, spendingRefusal } from "../economy/spend";
 import { roadUpkeepPerYear } from "../economy/upkeep";
-import { isUnlocked } from "../progression/milestones";
-import { COST_SHARING } from "../progression/balance";
+import { grantFor, payloadTypeLock, programFor, roadTypeLock } from "../progression/milestones";
 import { ROAD_BUILD, ROAD_TYPES } from "../roads/balance";
 import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
 import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planUpgrade, upgradeRoad, type BulldozeRoadPayload, type UpgradeRoadPayload } from "../roads/edit";
@@ -436,7 +435,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
       let mine: number[] = [];
       const firstOrder = net.segOrderNext;
       const gridOrder = gridAge.order;
-      const stepped = stepItem(net, terrain, row, gridAge);
+      const stepped = stepItem(net, terrain, row, gridAge, (type) => roadTypeLock(state, type));
       if (stepped.reason !== null) reason = stepped.reason;
       else {
         ({ cost, length } = stepped);
@@ -543,7 +542,7 @@ type Stepped = { reason: string } | { reason: null; kind: ConstructionLine["kind
  * build order as a grid's do. The one place a plan item is turned into a
  * change of roads, so a rehearsal and a build cannot part.
  */
-function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order?: number }): Stepped {
+function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order?: number }, lock: (type: string) => string | null): Stepped {
   const kind = at(row, 1);
   if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
     const seg = at(row, REF);
@@ -551,6 +550,9 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
     if (kind === ITEM_UPGRADE) {
       const planned = planUpgrade(net, terrain, upgradePayload(row));
       if (!planned.ok) return { reason: stretchReason(planned.reason) };
+      // A type locked until its milestone (M5-06).
+      const locked = lock(planned.plan.type.id);
+      if (locked !== null) return { reason: locked };
       upgradeRoad(net, terrain, planned.plan);
       return { reason: null, kind: "upgrade", type: planned.plan.type.index, level, cost: planned.plan.cost, length: planned.plan.length };
     }
@@ -563,6 +565,8 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
   const grid = (at(row, 2) & ITEM_GRID) !== 0;
   const planned = planRoad(net, terrain, roadPayload(row));
   if (!planned.ok) return { reason: planned.reason };
+  const locked = lock(planned.plan.type.id);
+  if (locked !== null) return { reason: locked };
   // The links of a grid are dry where they were sampled, but a piece past a junction is sampled elsewhere (roads/grid.ts).
   if (grid && planned.plan.levels.some((l) => l !== LEVEL_GROUND)) return { reason: GRID_BRIDGE };
   buildRoad(net, terrain, planned.plan, grid ? gridAge : undefined);
@@ -591,7 +595,7 @@ export function buildEntries(state: SimState, ids: readonly number[]): PlanCharg
   const gridAge: { order?: number } = {};
   const charges: PlanCharges = { construction: 0, demolition: 0 };
   for (const e of order) {
-    const stepped = stepItem(net, terrain, e.row, gridAge);
+    const stepped = stepItem(net, terrain, e.row, gridAge, (type) => roadTypeLock(state, type));
     // The rehearsal on this same network took it: a refusal now is a bug, not a player's mistake.
     if (stepped.reason !== null) throw new Error(`Plan item ${e.id} was buildable in the rehearsal and is refused now: ${stepped.reason}`);
     if (stepped.kind === "removeRoad") charges.demolition += stepped.cost;
@@ -753,17 +757,14 @@ export function pricePlan(state: SimState, rehearsal: PlanRehearsal, people: Peo
  * A line two programs cover takes the larger share. None open, none.
  */
 function grantLines(state: SimState, lines: readonly ConstructionLine[]): GrantLine[] {
-  const open = COST_SHARING.filter((p) => isUnlocked(state, p.unlock));
-  if (open.length === 0) return [];
   const out = new Map<string, GrantLine>();
   for (const l of lines) {
     if (l.kind === "removeRoad" || l.cost <= 0) continue;
-    let best: (typeof open)[number] | null = null;
-    for (const p of open) if (p.roadTypes.includes(l.type) && (best === null || p.share > best.share)) best = p;
+    const best = programFor(state, l.type);
     if (best === null) continue;
     const g = out.get(best.id) ?? { program: best.id, name: best.name, share: best.share, shared: 0, amount: 0 };
     g.shared += l.cost;
-    g.amount += Math.floor(l.cost * best.share);
+    g.amount += grantFor(state, l.type, l.cost);
     out.set(best.id, g);
   }
   return [...out.values()];
@@ -804,6 +805,8 @@ export function previewBuildRoadGrid(
   people: PeopleIn = peopleOf(state),
   filled: FilledIn = filledOf(state),
 ): (RoadPreview<GridPlan> & { problem: GridProblem | null }) | { ok: false; reason: string } {
+  const lock = payloadTypeLock(state, payload);
+  if (lock !== null) return { ok: false, reason: lock };
   const result = planRoadGrid(state.roads, terrainOf(state.seed), payload);
   if (!result.ok) return result;
   const plan = result.plan;
@@ -822,7 +825,7 @@ export function previewBuildRoadGrid(
   const problem: GridProblem | null = stopped ? { street: streetOf[stopped.id] ?? 0, reason: found.checks.get(stopped.id)?.reason ?? "" } : null;
   const clears: BuildingsInTheWay = inTheWay(state, found.buildings, people, filled);
   // A grid never demolishes, so it is priced with no clears: one that would take a building is refused for that instead.
-  const { price, refusal: money } = roadPrice(state, plan.cost, null);
+  const { price, grant, refusal: money } = roadPrice(state, plan.cost, null, plan.type.index);
   const refusal = clears.ids.length > 0 ? gridClearsReason(clears.ids.length) : money;
-  return { ok: true, plan, clears, price, refusal, problem };
+  return { ok: true, plan, clears, price, grant, refusal, problem };
 }

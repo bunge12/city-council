@@ -103,14 +103,14 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("KeyL"))).toEqual({ kind: "toggleLog" });
   });
 
-  it("maps B to the road tool, Z X C to the road types and Escape to cancel", () => {
+  it("maps B to the road tool, Z X C J to the road types and Escape to cancel", () => {
     expect(shortcutFor(press("KeyR"))).toEqual({ kind: "roadTool" });
     expect(shortcutFor(press("KeyB"))).toEqual({ kind: "bulldozeTool" });
     expect(shortcutFor(press("KeyN"))).toEqual({ kind: "overlay", id: "budget" });
-    expect(shortcutFor(press("KeyJ"))).toBeNull();
     expect(shortcutFor(press("KeyZ"))).toEqual({ kind: "roadType", type: "street" });
     expect(shortcutFor(press("KeyX"))).toEqual({ kind: "roadType", type: "avenue" });
     expect(shortcutFor(press("KeyC"))).toEqual({ kind: "roadType", type: "oneWay" });
+    expect(shortcutFor(press("KeyJ"))).toEqual({ kind: "roadType", type: "highway" });
     expect(shortcutFor(press("Escape"))).toEqual({ kind: "escape" });
     // From a field Escape still closes the window the field is in (issue #332); other keys stay the field's.
     expect(shortcutFor(press("Escape", { targetTag: "INPUT" }))).toEqual({ kind: "escape" });

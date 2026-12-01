@@ -61,6 +61,67 @@ function watchErrors(page: Page): void {
     if (message.type() === "error") keep(`console: ${message.text()}`);
   });
   page.on("crash", () => keep("the page crashed"));
+  watchWorkers(page);
+}
+
+/** What became of each page's worker scripts: asked for, loaded, started, failed or closed, by ms since `since` (#517). */
+const workerNotes = new WeakMap<Page, { notes: string[]; since: number }>();
+
+/** Clears `page`'s worker notes and times new ones from now. Called right before a `goto`, so they describe the page that stalls. */
+function restartWorkerNotes(page: Page): void {
+  const kept = workerNotes.get(page);
+  if (!kept) return;
+  kept.notes.length = 0;
+  kept.since = Date.now();
+}
+
+/** A worker bundle: `worker-<hash>.js` and `job-worker-<hash>.js` in a build, `worker.ts` and `job-worker.ts` under Vite's dev server. */
+const workerScript = /(^|[/-])(job-)?worker[-.][^/]*$/;
+
+/**
+ * Starts keeping what happened to `page`'s worker scripts, for
+ * `loadReport`: Playwright's requests for each, and the workers it saw
+ * start and close. A load that stalls before the worker's first message
+ * (#517) then says whether the script was never fetched, was fetched but
+ * never ran, or ran and its message was lost.
+ */
+function watchWorkers(page: Page): void {
+  const kept = { notes: [] as string[], since: Date.now() };
+  workerNotes.set(page, kept);
+  const note = (what: string) => {
+    kept.notes.push(`${what} at ${Date.now() - kept.since} ms`);
+    if (kept.notes.length > 20) kept.notes.shift();
+  };
+  const name = (url: string) => new URL(url).pathname.split("/").pop() ?? url;
+  const isWorkerScript = (url: string) => workerScript.test(new URL(url).pathname);
+  page.on("request", (request) => {
+    if (isWorkerScript(request.url())) note(`${name(request.url())} asked for`);
+  });
+  page.on("requestfinished", (request) => {
+    if (isWorkerScript(request.url())) note(`${name(request.url())} loaded`);
+  });
+  page.on("requestfailed", (request) => {
+    if (isWorkerScript(request.url())) note(`${name(request.url())} failed (${request.failure()?.errorText ?? "no reason"})`);
+  });
+  page.on("worker", (worker) => {
+    note(`${name(worker.url())} started`);
+    worker.on("close", () => note(`${name(worker.url())} closed`));
+  });
+}
+
+/** Whether each of the page's workers answers a question within a few seconds, so a stuck worker thread shows (#517). */
+async function workersAnswer(page: Page): Promise<string[]> {
+  return Promise.all(
+    page.workers().map(async (worker) => {
+      const url = new URL(worker.url()).pathname.split("/").pop() ?? worker.url();
+      const answered = worker.evaluate(() => "answers").catch((error: unknown) => `could not be asked (${error instanceof Error ? error.message : String(error)})`);
+      const stuck = new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve("did not answer within 5 s"), 5_000);
+        void answered.finally(() => clearTimeout(timer));
+      });
+      return `${url} ${await Promise.race([answered, stuck])}`;
+    }),
+  );
 }
 
 /**
@@ -68,6 +129,7 @@ function watchErrors(page: Page): void {
  * stages it passed, whether the worker reported on saves, whether the city
  * is open in another tab, buildings pending), the save status, the mirror's
  * tick, the steps of reading the save, whether the fixture was served,
+ * what became of its worker scripts and whether each worker answers now,
  * and the errors it had. For a `ready` that timed out, so the CI log
  * shows where the load stopped without the trace, which the artifact store
  * may not let a session download (issues #432 and #447). A page whose main
@@ -93,8 +155,9 @@ export async function loadReport(page: Page): Promise<string> {
     const timer = setTimeout(() => resolve("the page did not answer within 10 s, so its main thread is stuck"), 10_000);
     void asked.finally(() => clearTimeout(timer));
   });
-  const found = await Promise.race([asked, stuck]);
-  return `${found}; errors: ${errors.length > 0 ? errors.join(" | ") : "none"}`;
+  const [found, answers] = await Promise.all([Promise.race([asked, stuck]), workersAnswer(page)]);
+  const workers = JSON.stringify({ seen: workerNotes.get(page)?.notes ?? null, now: answers });
+  return `${found}; workers: ${workers}; errors: ${errors.length > 0 ? errors.join(" | ") : "none"}`;
 }
 
 /** Waits until the page has drawn its first frame with terrain. A timeout says where the load stopped (`loadReport`). */
@@ -136,6 +199,7 @@ export async function renderStatus(page: Page): Promise<RenderStatus> {
 /** Goes to `url` and waits until the page is `ready`, then returns its render status. */
 export async function openPage(page: Page, url = "./", timeout = 60_000): Promise<RenderStatus> {
   watchErrors(page);
+  restartWorkerNotes(page);
   await page.goto(withFlush(url));
   await ready(page, timeout);
   return renderStatus(page);
@@ -190,6 +254,7 @@ export async function openCity(page: Page, city: SimState | Uint8Array, options:
   );
   const flags = query.replace(/^\/?\??/, "");
   watchErrors(page);
+  restartWorkerNotes(page);
   await page.goto(withFlush(`./?${flags ? `${flags}&` : ""}load=${encodeURIComponent(address)}`));
   await ready(page, timeout);
   // A file that could not be had opens the tab's usual city with a note, so check it was this one.

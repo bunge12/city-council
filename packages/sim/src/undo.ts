@@ -64,6 +64,7 @@ import {
   type ZoneValue,
 } from "./zoning/zone-undo";
 import { ROAD_BUILD, ROAD_TYPES } from "./roads/balance";
+import { highwayJunctionBroken, isHighwayType } from "./roads/build";
 import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
   LEVEL_COUNT,
@@ -180,6 +181,8 @@ const NOTHING = "Nothing to undo";
 const CHANGED = "Cannot undo: someone has changed or removed that road since";
 const JOINED = "Cannot undo: another road now joins one of its junctions";
 const IN_THE_WAY = "Cannot undo: a road built since is in the way";
+/** An undo that would put a highway back through a junction another road now joins (M5-06, roads/build.ts `HIGHWAY_SIDE`). */
+const HIGHWAY_JOINED = "Cannot undo: a road now joins the highway this would put back, and only a highway may join a highway along its length";
 const ROAD_GONE = "Cannot undo: someone has changed or removed a road those cells are on";
 const REZONED = "Cannot undo: someone has rezoned those cells since";
 const BUILT_ON = "Cannot undo: buildings now stand on ground that road would take back";
@@ -641,6 +644,41 @@ function rehearse(net: RoadNetwork, ops: readonly NetworkOp[]): string | null {
         segs.set(op.id, back);
         break;
       }
+    }
+  }
+  return highwayProblem(net, segs, segAt);
+}
+
+/**
+ * Why the roads a rehearsed undo puts back or restyles, `segs`, would break
+ * the highway rule at one of their ends, or null (M5-06). Another player may
+ * have joined a street to a highway's end since; putting the highway's next
+ * segment back would then carry that street on its length.
+ */
+function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow | null>, segAt: (id: number) => SegmentRow | null): string | null {
+  const checked = new Set<number>();
+  for (const row of segs.values()) {
+    if (row === null) continue;
+    for (const node of [row.a, row.b]) {
+      if (checked.has(node)) continue;
+      checked.add(node);
+      let highways = 0;
+      let others = 0;
+      const seen = new Set<number>();
+      const count = (id: number) => {
+        const r = segAt(id);
+        if (seen.has(id) || r === null || (r.a !== node && r.b !== node) || r.network !== NETWORK_ROAD) return;
+        seen.add(id);
+        if (isHighwayType(r.type)) highways++;
+        else others++;
+      };
+      // The network's own list only for a node that stands now: a node this undo puts back has none, and its
+      // stale first link could lead into another node's list. Its roads are all in `segs`.
+      if (isNode(net, node)) {
+        for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE && (net.segA[seg] === node || net.segB[seg] === node); seg = nextSegmentAt(net, seg, node)) count(seg);
+      }
+      for (const id of segs.keys()) count(id);
+      if (highwayJunctionBroken(highways, others)) return HIGHWAY_JOINED;
     }
   }
   return null;

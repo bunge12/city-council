@@ -357,6 +357,33 @@ export const ROAD_PREVIEW = {
   junctionLift: 0.1,
 } as const;
 
+/**
+ * How the plans are drawn (M5-04): each planned road, upgrade and removal
+ * as a dashed outline at the width it would have, over a faint fill so a
+ * plan still reads at district zoom, where a dash is under a pixel wide.
+ * Planned roads and upgrades take a colour of their own; removals the
+ * bulldoze orange. Colours are sRGB hex. Lengths are metres.
+ */
+export const PLAN_OUTLINES = {
+  colours: {
+    /** A planned road, or the road an upgrade would make. */
+    road: 0xbff4ff,
+    /** A road or building a plan removes: the bulldozer's orange. */
+    remove: 0xff8a1f,
+  },
+  /** Each dash and the gap after it, along the outline. */
+  dash: 7,
+  gap: 4,
+  /** How wide a dash is drawn. */
+  lineWidth: 1.4,
+  /** Over the ground, under the road preview's strips, so a road being drawn over a plan reads on top. */
+  lift: 0.5,
+  lineOpacity: 0.95,
+  fillOpacity: 0.22,
+  /** The outline follows a curve in pieces no longer than this. */
+  sampleStep: 4,
+} as const;
+
 /** The road tool's snap markers. Sizes are CSS pixels on screen, turned into metres at the cursor. */
 export const SNAP_MARKS = {
   colours: {

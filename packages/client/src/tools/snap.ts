@@ -140,6 +140,13 @@ export interface SnapContext {
   roadWidth: number;
   /** The mirror's zoned cells near a point, for the cell sources (issue M2-08). Absent, they catch nothing. */
   cells?: CellLookup | null;
+  /**
+   * The ends of the planned roads shown, while the Plan switch is on
+   * (M5-04): the cursor catches them as it does a road node, since the sim
+   * joins a planned road's end to another's within the merge distance.
+   * Absent, they catch nothing.
+   */
+  planEnds?: readonly BuildPoint[] | null;
 }
 
 /** A snap source: catches the cursor or returns null. */
@@ -283,6 +290,30 @@ export const nodeSource: SnapSource = {
     const node = nearestRoadNode(ctx.net, x, z, reach(ctx, SNAP.nodePx), skip);
     if (node === NONE) return null;
     return { kind: "node", x: ctx.net.nodeX[node] ?? 0, z: ctx.net.nodeZ[node] ?? 0, node };
+  },
+};
+
+/**
+ * The end of a planned road (M5-04), caught as a node is. A node, being a
+ * road that is there, wins over a planned end in the same spot. The end the
+ * road starts from is skipped, so a road cannot end where it began.
+ */
+export const planEndSource: SnapSource = {
+  id: "plan-end",
+  find(x, z, ctx) {
+    const ends = ctx.planEnds;
+    if (!ends || ends.length === 0) return null;
+    const r = reach(ctx, SNAP.nodePx);
+    let best: BuildPoint | null = null;
+    let bestD2 = r * r;
+    for (const end of ends) {
+      if (ctx.start && end.x === ctx.start.x && end.z === ctx.start.z) continue;
+      const d2 = (end.x - x) * (end.x - x) + (end.z - z) * (end.z - z);
+      if (d2 > bestD2) continue;
+      best = end;
+      bestD2 = d2;
+    }
+    return best ? { kind: "node", x: best.x, z: best.z } : null;
   },
 };
 
@@ -599,6 +630,7 @@ export const gridSource: SnapSource = {
 /** Every source, in priority order. */
 export const SNAP_SOURCES: readonly SnapSource[] = [
   nodeSource,
+  planEndSource,
   cellCornerSource,
   segmentSource,
   crossingSource,

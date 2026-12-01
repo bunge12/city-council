@@ -16,6 +16,7 @@ import { INITIAL_BULLDOZE_TOOL, type BulldozePreview, type BulldozeToolState } f
 import { INITIAL_EDIT_TOOL, type EditPreview, type EditToolState } from "../tools/edit-tool";
 import { INITIAL_GRID_TOOL, type GridToolState } from "../tools/grid-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
+import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadPreview, type RoadToolState } from "../tools/road-tool";
 import { INITIAL_ROUTE_TOOL, type RouteToolState } from "../tools/route-tool";
 import type { Snap } from "../tools/snap";
@@ -23,7 +24,7 @@ import { INITIAL_ZONE_TOOL, type ZonePreview, type ZoneToolState } from "../tool
 import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -88,6 +89,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_BLOCK_OVERLAY,
   ...INITIAL_ZONE_TOOL,
   ...INITIAL_LANDMARK_TOOL,
+  ...INITIAL_PLAN_MODE,
 }));
 
 /** Which flag in the store says each panel is open. */
