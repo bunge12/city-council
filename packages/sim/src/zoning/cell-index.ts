@@ -62,7 +62,9 @@ import {
   LEVEL_BRIDGE,
   LEVEL_GROUND,
   NONE,
+  NETWORK_ROAD,
   NO_TIER,
+  SEG_ALIVE,
   isNode,
   isSegment,
   nextSegmentAt,
@@ -2390,6 +2392,72 @@ export function openCellsUnder(index: CellIndex, net: RoadNetwork, segs: readonl
         (key, seg) => out.has(key) || (index.segs[seg] ? anchorKeyOf(index.segs[seg] as SegShape) === anchor : true),
       );
     }
+  }
+  return [...out].sort((p, q) => p - q);
+}
+
+/**
+ * The surface pieces a road not yet built would lay: from (ax, az) through
+ * (cx, cz) to (bx, bz), of road type `type`, at `levelA` and `levelB`.
+ * Eight floats a piece, as `openCellsUnder` tests a segment's, so a planned
+ * road covers the cells its segment would once built. Empty when its
+ * surface covers no cells, as a tunnel's or a raised road's does not. For
+ * a plan's reserved corridor (plans/reserve.ts, M5-03).
+ */
+export function plannedSurface(ax: number, az: number, cx: number, cz: number, bx: number, bz: number, type: number, levelA: number, levelB: number): Float64Array {
+  const row: SegmentRow = {
+    a: 0,
+    b: 1,
+    type,
+    network: NETWORK_ROAD,
+    levelA,
+    levelB,
+    flags: SEG_ALIVE,
+    cx,
+    cz,
+    length: 0,
+    order: 0,
+    anchor: { ax, az, cx, cz, bx, bz, tA: 0, tB: 1 },
+    tierL: NO_TIER,
+    tierR: NO_TIER,
+  };
+  const shape = shapeOfRow(row, ax, az, bx, bz);
+  if (!shape.data || shape.pieces === 0) return new Float64Array(0);
+  return shape.data.slice(shape.surfaceAt, shape.surfaceAt + shape.pieces * 8);
+}
+
+/** Writes the corners of cell `local` of segment `seg` as `index` lays it out into `out`, eight floats. False when the segment has no such cell. */
+export function cellQuadInto(index: CellIndex, seg: number, local: number, out: Float64Array): boolean {
+  const s = index.segs[seg];
+  if (!s || !s.status || local < 0 || local >= s.status.length) return false;
+  cellQuad(s, local, out);
+  return true;
+}
+
+/** Whether a cell whose corners are `cell` lies under the surface piece `piece`, as `openCellsUnder` finds one. */
+export function cellUnderPiece(piece: Float64Array, cell: Float64Array): boolean {
+  return quadsOverlap(piece, cell) && isConvexQuad(cell);
+}
+
+/**
+ * The keys of the open cells of `index` whose quads lie under any of the
+ * surface pieces in `pieces`, eight floats each, ascending: as
+ * `openCellsUnder` finds them for a road's surface, with no road of its
+ * own to leave out. Changes nothing.
+ */
+export function openCellsUnderPieces(index: CellIndex, pieces: Float64Array): number[] {
+  const out = new Set<number>();
+  const box = new Float64Array(4);
+  const quad = new Float64Array(8);
+  for (let at = 0; at + 8 <= pieces.length; at += 8) {
+    const piece = pieces.subarray(at, at + 8);
+    quadBoxInto(piece, box);
+    const pieceBox = Float64Array.from(box);
+    forOverlappingCells(index, piece, pieceBox, BIT_OPEN, false, (key) => {
+      const seg = segOfKey(key);
+      cellQuad(index.segs[seg] as SegShape, key - seg * KEY_STRIDE, quad);
+      if (isConvexQuad(quad)) out.add(key);
+    });
   }
   return [...out].sort((p, q) => p - q);
 }

@@ -52,6 +52,8 @@ import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { lotCorners, openCellsNear } from "../zoning/cell-index";
 import { BUILDINGS_BALANCE, WIDEST_LOT, typesFor, type BuildingType } from "./balance";
 import { NO_BUILDING, lotColumns, segmentBuildings } from "./where";
+import { cellReserved } from "../plans/reserve";
+import type { PlanView } from "../plans/plans";
 
 /** A lot a building type fits. Its first column and size, as a building row holds them. */
 export interface Lot {
@@ -86,6 +88,8 @@ export type LotProblem =
   | "unzoned"
   /** A building stands on it. */
   | "built"
+  /** A plan reserves it (plans/reserve.ts, M5-03). */
+  | "reserved"
   /** A cell between it and the road is not free with its zone and density. */
   | "off-road"
   /** No type of its zone and density fits: the free ground is not deep enough. */
@@ -241,13 +245,13 @@ export function freeFrontage(state: SimState, ref: CellRef): Frontage {
   start.side = ref.side;
   start.place = ref.place;
   start.dir = 0;
-  if (!freeFront(index, cells, onCell, zone, density, start)) return { ends: [], width: 0 };
+  if (!freeFront(index, cells, onCell, state.plans, zone, density, start)) return { ends: [], width: 0 };
   clearMarks(frontageMarks);
   markColumn(frontageMarks, start.seg, localIndex(start.side, start.place, 0));
   const towardA = frontageA;
   const towardB = frontageB;
-  if (!walkFrontage(index, cells, onCell, zone, density, 1, towardA)) return { ends: [], width: 0 };
-  if (!walkFrontage(index, cells, onCell, zone, density, 0, towardB)) return { ends: [], width: 0 };
+  if (!walkFrontage(index, cells, onCell, state.plans, zone, density, 1, towardA)) return { ends: [], width: 0 };
+  if (!walkFrontage(index, cells, onCell, state.plans, zone, density, 0, towardB)) return { ends: [], width: 0 };
   if (towardA.open || towardB.open) {
     const ends: CellRef[] = [];
     if (!towardA.open) ends.push(endRef(towardA.col));
@@ -276,12 +280,12 @@ const frontageB: FrontageWalk = { col: { seg: 0, side: 0, place: 0, dir: 0 }, st
 
 const endRef = (col: Column): CellRef => ({ segment: col.seg, side: col.side, place: col.place, depth: 0 });
 
-/** Whether the front cell of `col` is open, of `zone` and `density`, and has no building. */
-function freeFront(index: CellIndex, cells: CellState, onCell: readonly (Int32Array | null)[], zone: number, density: number, col: Column): boolean {
+/** Whether the front cell of `col` is open, of `zone` and `density`, has no building and is not reserved by a plan. */
+function freeFront(index: CellIndex, cells: CellState, onCell: readonly (Int32Array | null)[], plans: PlanView, zone: number, density: number, col: Column): boolean {
   if (columnStatus(index, col, 0) !== CELL_OPEN) return false;
   const local = localIndex(col.side, col.place, 0);
   const at = (cells.offset[col.seg] ?? 0) + local;
-  return cells.zone[at] === zone && cells.density[at] === density && (onCell[col.seg]?.[local] ?? NO_BUILDING) === NO_BUILDING;
+  return cells.zone[at] === zone && cells.density[at] === density && (onCell[col.seg]?.[local] ?? NO_BUILDING) === NO_BUILDING && !cellReserved(index, plans, col.seg, local);
 }
 
 /**
@@ -290,7 +294,7 @@ function freeFront(index: CellIndex, cells: CellState, onCell: readonly (Int32Ar
  * the walk stopped at `FRONTAGE_REACH` and no end. False if the walk comes
  * round to a column already passed.
  */
-function walkFrontage(index: CellIndex, cells: CellState, onCell: readonly (Int32Array | null)[], zone: number, density: number, dir: number, out: FrontageWalk): boolean {
+function walkFrontage(index: CellIndex, cells: CellState, onCell: readonly (Int32Array | null)[], plans: PlanView, zone: number, density: number, dir: number, out: FrontageWalk): boolean {
   const col = out.col;
   col.seg = frontageStart.seg;
   col.side = frontageStart.side;
@@ -299,7 +303,7 @@ function walkFrontage(index: CellIndex, cells: CellState, onCell: readonly (Int3
   out.steps = 0;
   out.open = false;
   const next = frontageNext;
-  while (nextColumnInto(index, col, next) && freeFront(index, cells, onCell, zone, density, next)) {
+  while (nextColumnInto(index, col, next) && freeFront(index, cells, onCell, plans, zone, density, next)) {
     if (out.steps === FRONTAGE_REACH) {
       out.open = true;
       return true;
@@ -436,10 +440,14 @@ export function lotOptions(state: SimState, ref: CellRef, explain = true, free?:
   if (zone === ZONE_NONE) return refuseIf(explain, "unzoned", "The ground is not zoned");
   const onCell = segmentBuildings(state);
   // Redevelopment (redevelop.ts, M3-14) asks with some buildings counted as free ground.
+  // Ground a plan reserves is never free: nothing new grows on it, a redevelopment included (M5-03).
+  const plans = state.plans;
+  const reserved = (col: Column, depth: number): boolean => cellReserved(index, plans, col.seg, localIndex(col.side, col.place, depth));
   const builtOn = (col: Column, depth: number): boolean => {
     const id = onCell[col.seg]?.[localIndex(col.side, col.place, depth)] ?? NO_BUILDING;
-    return id !== NO_BUILDING && !(free !== undefined && free(id));
+    return (id !== NO_BUILDING && !(free !== undefined && free(id))) || reserved(col, depth);
   };
+  if (reserved(start, ref.depth)) return refuseIf(explain, "reserved", "A plan reserves this ground");
   if (builtOn(start, ref.depth)) return refuseIf(explain, "built", "A building stands here");
   const types = typesFor(zone, density);
   if (types.length === 0) return refuseIf(explain, "no-types", explain ? `Nothing grows in ${zoneLabel(zone, density)}` : "");
@@ -765,7 +773,8 @@ export function plainLotFits(state: SimState, ref: Pick<CellRef, "segment" | "si
         columnStatus(index, col, d) === CELL_OPEN &&
         cells.zone[front + d] === zone &&
         cells.density[front + d] === density &&
-        (built?.[local + d] ?? NO_BUILDING) === NO_BUILDING
+        (built?.[local + d] ?? NO_BUILDING) === NO_BUILDING &&
+        !cellReserved(index, state.plans, col.seg, local + d)
       ) {
         d++;
       }

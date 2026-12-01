@@ -100,6 +100,11 @@
 // nothing from the generator, so a city loaded from a save, with nothing
 // set aside, tries such a cell once more and lands the same buildings.
 //
+// Ground a plan reserves (plans/reserve.ts, M5-03) is never free to the lot
+// finder, so nothing grows on it. A cell set aside for that comes back once
+// the ground is no longer reserved: each try first notes the cells under
+// ground released since the last (`releaseReserved`).
+//
 // Residents scale with lot area between the type's low and high figure,
 // rounded half up. The variant number, which the client
 // reads to pick a model and a tint, is drawn from 0 to 255.
@@ -119,6 +124,7 @@ import { BUILDINGS_BALANCE, BUILDING_TYPES, typesFor, type BuildingType } from "
 import { addBuilding } from "./buildings";
 import { bestCandidate, candidateCount, setAside } from "./candidates";
 import { clearReads, freeFrontage, lotOptions, type Lot, type LotOptions, type LotReads } from "./lots";
+import { releaseReserved } from "../plans/reserve";
 import { pollutionGrid, segmentBuildings } from "./where";
 import { buildingReachesOutside, homeUnfilled, newcomerRoomLeft, reachableRoom, unfilledHomesAllowed, type ReachableRoom } from "../pops/room";
 import { workplacesHeldBy, type ZoneJobs } from "../pops/open-jobs";
@@ -356,6 +362,8 @@ function setAsideTried(state: SimState, ref: CellRef): void {
  */
 export function growOne(state: SimState, zone = 0): number {
   const grid = () => pollutionGrid(state);
+  // Ground a plan stopped reserving brings back the cells set aside on it (plans/reserve.ts).
+  releaseReserved(state);
   for (;;) {
     const index = syncCells(state);
     const ref = bestCandidate(state, index, () => segmentBuildings(state), grid, zone);
@@ -389,6 +397,7 @@ export function growOne(state: SimState, zone = 0): number {
  */
 export function setAsideCellsWithNoLot(state: SimState): void {
   if (!cellsSettled(state)) return;
+  releaseReserved(state);
   const grid = () => pollutionGrid(state);
   for (let zone = 1; zone <= ZONING_BALANCE.zones.length; zone++) {
     for (;;) {

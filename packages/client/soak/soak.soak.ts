@@ -180,6 +180,22 @@ const SETTLE_MIN_MS = 0.25;
 /** A grower step slower than this is listed in the report with the collections that paused it (issue 166). Not checked. */
 const GROWER_SLOW_MS = 5;
 const REPORT = process.env["SOAK_REPORT"] ?? "soak-report.json";
+/**
+ * Where the soak says how far it got, a line at a time, written at once so
+ * the last line is on disk whatever happens next. Twice the soak on `main`
+ * ran into its job's time limit with nothing after RUN, its 600 s hook limit
+ * never firing (issues #497, #509): the thread was held, not waiting. CI
+ * prints this file when the job fails or is cancelled.
+ */
+const PROGRESS = process.env["SOAK_PROGRESS"] ?? "soak-progress.log";
+/** A progress line every this many ticks. */
+const PROGRESS_EVERY = 1000;
+/** Loop turns on one tick past this mean the loop goes round without stepping or waiting: said once in the progress file. */
+const STUCK_TURNS = 10_000;
+const progressStart = performance.now();
+function progress(line: string): void {
+  appendFileSync(PROGRESS, `${((performance.now() - progressStart) / 1000).toFixed(1)} s  ${line}\n`);
+}
 
 /**
  * The mirror-worker bundled for Node, so a worker thread can run it:
@@ -386,12 +402,16 @@ function heapUsed(): number {
 }
 
 async function soakHour(): Promise<SoakRun> {
+  // A second attempt adds to the first attempt's lines.
+  if (process.env["BUDGET_ATTEMPT"] !== "2") writeFileSync(PROGRESS, "");
+  progress(`attempt ${process.env["BUDGET_ATTEMPT"] ?? "-"}: bundling the page and job workers`);
   // Both bundles before either thread starts: the page sends its hello as
   // it starts, and the host only listens once it is made below. An await
   // between the two, such as a bundle's build, drops the hello and the page
   // never has its snapshot (issue #497).
   const mirrorFile = await bundleMirrorWorker();
   const jobFile = await bundleJobThread();
+  progress("bundled; starting the page and job threads");
   const page = pageInWorker(mirrorFile);
   const jobThread = startJobThread(jobFile);
   const jobs = new HostJobs(jobThread.port, () => performance.now());
@@ -416,6 +436,7 @@ async function soakHour(): Promise<SoakRun> {
   // starts on a settled city, as a player's would be. Generated before the
   // bars are held, so it is the city the bench and the e2e tests open.
   const scale = generateScaleCity(200_000, buildScaleCity());
+  progress("scale city generated");
   const economy = furnishEconomy(scale.state, 200_000);
   holdDemandBars(100);
   const startTick = scale.state.tick;
@@ -435,6 +456,7 @@ async function soakHour(): Promise<SoakRun> {
   if (!ready) throw new Error("the page never had its snapshot");
   for (let k = 0; k < 1000 && jobs.workerStatus !== "running"; k++) await new Promise((r) => setTimeout(r, 10));
   if (jobs.workerStatus !== "running") throw new Error("the job worker never started");
+  progress(`page ready, job worker running; the hour starts on tick ${startTick}`);
   /** Every wait of a step on a land tick for a job's output, and every wait of a save for the jobs in flight, in real milliseconds. */
   const jobWaits: number[] = [];
   const saveJobWaits: number[] = [];
@@ -581,8 +603,22 @@ async function soakHour(): Promise<SoakRun> {
   const heapStart = heapUsed();
   const wallStart = performance.now();
 
+  let turnTick = -1;
+  let turns = 0;
   while (host.tick < startTick + TICKS) {
     const tick = host.tick;
+    if (tick !== turnTick) {
+      turnTick = tick;
+      turns = 0;
+      if ((tick - startTick) % PROGRESS_EVERY === 0) {
+        progress(`tick ${tick - startTick} of ${TICKS}, jobs in flight ${host.jobsInFlight}, waiting for a job ${host.waitingForJob}`);
+      }
+    } else if (++turns === STUCK_TURNS) {
+      progress(
+        `stuck: ${STUCK_TURNS} turns on tick ${tick - startTick}; waiting for a job ${host.waitingForJob}, jobs running ${host.jobsRunning}, ` +
+          `finishing ${host.finishingJobs}, job worker ${jobs.workerStatus}, failed ${jobs.failed ?? "no"}`,
+      );
+    }
     if (tick % NOOP_EVERY === 0 && tick !== lastNoOpTick) {
       command("NoOp", { note: `soak ${tick}` });
       lastNoOpTick = tick;
@@ -715,6 +751,7 @@ async function soakHour(): Promise<SoakRun> {
     }
   }
   const wallMs = performance.now() - wallStart - waitedMs;
+  progress("the hour is done; finishing jobs, then the replay");
   await finishJobs();
   takeCollections({ getEntries: () => gcObserver.takeRecords() });
   gcObserver.disconnect();
@@ -731,8 +768,10 @@ async function soakHour(): Promise<SoakRun> {
   const live = deserialize(host.snapshotBytes());
   const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick);
   const pageHashes = await ask<{ roads: string; cells: string; buildings: string; room: number | null } | null>({ q: "hashes" });
+  progress("replayed; stopping the threads");
   await page.stop();
   await jobThread.stop();
+  progress("threads stopped");
 
   const sorted = stepMs.slice(0, steps).sort();
   const over = sorted.filter((t) => t > BUDGET_MS).length;

@@ -469,3 +469,70 @@ test("previewPlan on a plan of 200 items", async ({ bench, annotate }) => {
   await annotate(JSON.stringify(report, null, 2), "M5-02 plan preview");
   hold("plans.preview", "previewPlan on a plan of 200 items: the rehearsal and the price", { mean: meanMs["previewPlan on a plan of 200 items: the rehearsal and the price"] });
 }, 600_000);
+
+/**
+ * A plan as large as one grid may be (M5-03): the grid at the cap over the
+ * city's streets above, drawn in plan mode, so each link of each of its
+ * streets is one item marked as from a grid, as the grid tool's preview
+ * rehearses them (plans/preview.ts).
+ */
+function gridAsPlan(): PlanItemInput[] {
+  const result = planRoadGrid(net, terrain, grid);
+  if (!result.ok) throw new Error(result.reason);
+  const items: PlanItemInput[] = [];
+  for (const street of result.plan.streets) {
+    for (let k = 1; k < street.points.length; k++) {
+      const a = street.points[k - 1] ?? { x: 0, z: 0 };
+      const b = street.points[k] ?? { x: 0, z: 0 };
+      items.push({ kind: "road", from: a, to: b, type: result.plan.type.id, grid: true });
+    }
+  }
+  return items;
+}
+
+test("BuildPlan on a plan as large as a grid at the cap", async ({ bench, annotate }) => {
+  const items = gridAsPlan();
+  const send = (type: string, payload: unknown): string | null => {
+    const def = COMMANDS[type];
+    if (!def?.applyIfValid) return "no such command";
+    return def.applyIfValid(state, { seq: 0, playerId: "bench-build", type, payload });
+  };
+  const must = (type: string, payload: unknown) => {
+    const reason = send(type, payload);
+    if (reason !== null) throw new Error(`${type}: ${reason}`);
+  };
+  must("CreatePlan", { name: "Grid plan" });
+  const plan = state.plans.planFlags.length - 1;
+  must("AddPlanItems", { plan, items });
+  const once = previewPlan(state, plan);
+  if (!once.ok) throw new Error(once.reason);
+  const flagged = once.items.filter((i) => i.reason !== null);
+  if (flagged.length > 0) throw new Error(`${flagged.length} items flagged: ${flagged[0]?.reason ?? ""}`);
+  const segments = segmentCount(net);
+  collect();
+  const name = "the step that applies one BuildPlan of a grid at the cap over existing streets, its cells left to settle";
+  const result = await bench(
+    name,
+    {
+      writeResult: `bench-results/scale-${name.replace(/[^a-z0-9]+/gi, "-")}.json`,
+      async: false,
+      // What the step does for it: the command, then the cells (step.ts).
+      beforeEach: () => void syncCells(state),
+      afterEach: () => {
+        syncCells(state);
+        must("Undo", {});
+        syncCells(state);
+      },
+    },
+    () => {
+      must("BuildPlan", { plan });
+      blockById(blockIndexOf(net), 0);
+      stepCells(state);
+      settleCells(state);
+    },
+  ).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
+  expect(segmentCount(net)).toBe(segments);
+  const report = { items: items.length, construction: once.construction.total, meanMs: round(result.latency.mean), worstMs: round(result.latency.max) };
+  await annotate(JSON.stringify(report, null, 2), "M5-03 BuildPlan at the grid cap");
+  hold("plans.build-step", name, { mean: result.latency.mean });
+}, 600_000);

@@ -296,7 +296,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(42);
+    expect(SNAPSHOT_VERSION).toBe(43);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,

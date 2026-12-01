@@ -124,6 +124,22 @@ export function downtownFixtureCity(): { bytes: Buffer; state: SimState; counts:
   return { bytes: Buffer.from(serialize(state)), state, counts, buildings: buildingCount(state.buildings) };
 }
 
+/** The zone and density pair of R1: residential at the lowest density. */
+const R1 = ZONING_BALANCE.zones.findIndex((z) => z.id === "residential") * DENSITIES;
+
+/**
+ * The road fixture zoned R1 on every side (issue #503), with buildings along
+ * every side: a neighbourhood of houses and plexes, as a player's R1 grows.
+ */
+export function r1FixtureCity(): { bytes: Buffer; state: SimState; counts: number[]; buildings: number } {
+  const { state } = fixtureCity();
+  zoneSides(state, 0, [R1]);
+  const counts = buildEverySide(state);
+  finishConstruction(state);
+  state.speed = 0;
+  return { bytes: Buffer.from(serialize(state)), state, counts, buildings: buildingCount(state.buildings) };
+}
+
 /**
  * Sets live building `id` vacant or abandoned, or back in use, as of the
  * state's tick, the way the vacancy check does (M3-24): out of the running

@@ -17,7 +17,8 @@ import { checkRepayLoan, checkTakeLoan, repayLoan, takeLoan, takeLoanPayload } f
 import { keepBuildings } from "./buildings/upkeep";
 import { placeLandmark, planPlaceLandmark } from "./buildings/landmarks";
 import { LOG_PAGE_SIZE, logLength, recordEntry } from "./log";
-import { AddPlanItems, CreatePlan, DeletePlan, RemovePlanItems, RenamePlan } from "./plans/commands";
+import { AddPlanItems, CreatePlan, DeletePlan, RemovePlanItems, RenamePlan, SetPlanReserved } from "./plans/commands";
+import { BuildPlan } from "./plans/build";
 import { buildRoad } from "./roads/build";
 import { gridProblemReason, planRoadGrid } from "./roads/grid";
 import { spendingRefusal } from "./economy/spend";
@@ -458,6 +459,8 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   DeletePlan,
   AddPlanItems,
   RemovePlanItems,
+  SetPlanReserved,
+  BuildPlan,
   RunTestJob,
 });
 
