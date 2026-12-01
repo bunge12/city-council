@@ -80,7 +80,7 @@ import { EditToolController, editShapes, type EditPreview } from "./tools/edit-t
 import { GridToolController, gridMarks, gridShapes, gridSideMarks } from "./tools/grid-tool";
 import { dragSamples, pickSegment } from "./tools/pick-segment";
 import { alongSegment, sectionAt, sectionKey } from "./tools/edit-section";
-import { RoadToolController, type RoadPreview } from "./tools/road-tool";
+import { RoadToolController, previewShapes, type RoadPreview } from "./tools/road-tool";
 import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
@@ -1365,7 +1365,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const end = cursor ? { x: snapToGrid(cursor.x), z: snapToGrid(cursor.z) } : null;
     const key =
       ui.tool === "road" && start && end
-        ? `${start.x},${start.z},${control ? `${control.x},${control.z}` : "-"},${end.x},${end.z},${ui.roadType},${ui.roadMode},${ui.roadLevel},${worldVersion},${occupancyVersion}`
+        ? `${start.x},${start.z},${control ? `${control.x},${control.z}` : "-"},${end.x},${end.z},${ui.roadType},${ui.roadMode},${ui.roadStartLevel},${ui.roadLevel},${worldVersion},${occupancyVersion}`
         : "";
     if (key !== previewKey) {
       previewKey = key;
@@ -1474,17 +1474,6 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const colour = at < 0 ? ZONE_PREVIEW.erase : cellColour(at + 1, p.density);
     return p.cells.map((c) => ({ corners: c.corners, colour }));
   };
-  const shapeOf = (p: RoadPreview, look: PreviewShape["look"]): PreviewShape => ({
-    ax: p.from.x,
-    az: p.from.z,
-    bx: p.to.x,
-    bz: p.to.z,
-    control: p.control,
-    width: p.type.width,
-    look,
-    junctions: look === "refused" ? [] : p.junctions,
-    bridges: look === "refused" ? [] : p.bridges.map((b) => ({ ax: b.from.x, az: b.from.z, bx: b.to.x, bz: b.to.z, control: b.control })),
-  });
   // The block overlay's outlines and label points change only with the blocks.
   let outlinesFor: readonly Block[] | null = null;
   let outlines: PreviewShape[] = [];
@@ -1721,8 +1710,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["snap"] = snap?.kind ?? "";
     document.body.dataset["snapSquare"] = String(snap?.square ?? false);
     const live = livePreview(snap);
-    const shapes = useUi.getState().roadPending.map((p) => shapeOf(p.preview, "pending"));
-    if (live) shapes.push(shapeOf(live, live.ok ? "ok" : "refused"));
+    const shapes = useUi.getState().roadPending.flatMap((p) => previewShapes(p.preview, "pending"));
+    if (live) shapes.push(...previewShapes(live, live.ok ? "ok" : "refused"));
     // The grid tool: grids in flight, then the one drawn.
     for (const p of useUi.getState().gridPending) shapes.push(...gridShapes(p.preview, "pending"));
     const gridPayload = gridTool.payload();
@@ -1859,7 +1848,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const pointer = controls.pointer();
     // Before the first click there is no road to read out, but a parallel offset still shows its gap.
     const shownSnap = snap && !routeTool.active() ? snap : null;
-    setRoadHover(pointer && (live || offsetCells(shownSnap) !== null) ? { x: pointer.x, y: pointer.y, preview: live, snap: shownSnap } : null);
+    // Off the ground, the height shows before the first click too (M5-08).
+    const drawLevel = ui.tool === "road" ? ui.roadLevel : "ground";
+    setRoadHover(
+      pointer && (live || offsetCells(shownSnap) !== null || drawLevel !== "ground") ? { x: pointer.x, y: pointer.y, preview: live, snap: shownSnap, level: drawLevel } : null,
+    );
     setViewReadout({
       camPosition: `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} m`,
       camHeight: `${rig.heightAboveGround().toFixed(0)} m`,

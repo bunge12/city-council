@@ -121,6 +121,13 @@ describe("shortcuts", () => {
     expect(types).toEqual([...TOOL_ROAD_TYPES]);
   });
 
+  it("maps 4 and 5 to lowering and raising the road being drawn, keys no other shortcut or camera key takes (M5-08)", () => {
+    expect(shortcutFor(press("Digit4"))).toEqual({ kind: "roadLevel", by: -1 });
+    expect(shortcutFor(press("Digit5"))).toEqual({ kind: "roadLevel", by: 1 });
+    expect(SHORTCUTS.filter((s) => s.codes.includes("Digit4") || s.codes.includes("Digit5"))).toHaveLength(2);
+    expect(SHORTCUTS.filter((s) => s.codes.includes("PageUp") || s.codes.includes("PageDown"))).toEqual([]);
+  });
+
   it("maps T Y U to the straight, curved and continuous drawing modes", () => {
     expect(shortcutFor(press("KeyT"))).toEqual({ kind: "drawMode", mode: "straight" });
     expect(shortcutFor(press("KeyY"))).toEqual({ kind: "drawMode", mode: "curved" });

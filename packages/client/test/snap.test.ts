@@ -1,7 +1,7 @@
 // Snapping for the road tool (issue M1-08), on a network the sim itself
 // built, read the way the client reads its mirror.
 import { describe, expect, it } from "vitest";
-import { ROAD_BUILD, createBareState, generateTerrain, step, submit, type BuildPoint, type SimState } from "@city-council/sim";
+import { LEVEL_ELEVATED_1, LEVEL_GROUND, ROAD_BUILD, createBareState, generateTerrain, step, submit, type BuildPoint, type SimState } from "@city-council/sim";
 import { liveRoadSegment, type RoadNet } from "../src/render/road-geometry";
 import { buildSnapMarks, snapMarks } from "../src/render/snap-marks-geometry";
 import { DEFAULT_GUIDES, SNAP, type GuideToggles } from "../src/tools/config";
@@ -83,6 +83,32 @@ describe("startSource", () => {
     expect(startSource(raised.roads, { x: 4601, z: 4602 })).toBeNull();
     expect(startSource(raised.roads, { x: 4400, z: 4603 })).toBeNull();
     expect(previewRoad(raised.roads, terrain, { x: 4400, z: 4603 }, { x: 4400, z: 4800 }, "street").junctions).toEqual([]);
+  });
+
+  it("finds a deck's node and body when the road starts on its level, and a ramp's ends only at their own level (M5-08)", () => {
+    const raised = createBareState(SEED);
+    // A ramp from the ground at x 4200 up to elevated level 1, then a deck on to x 4600.
+    const result = submit(raised, {
+      seq: 1,
+      playerId: "test",
+      type: "BuildRoad",
+      payload: { from: { x: 4200, z: 4600 }, to: { x: 4600, z: 4600 }, type: "street", toLevel: "elevated1" },
+    });
+    expect(result).toEqual({ ok: true });
+    step(raised);
+    const E1 = LEVEL_ELEVATED_1;
+    expect(startSource(raised.roads, { x: 4601, z: 4602 }, E1)?.kind).toBe("node");
+    expect(startSource(raised.roads, { x: 4500, z: 4603 }, E1)?.kind).toBe("segment");
+    // The ramp's foot is on the ground, and its body is caught on no level.
+    expect(startSource(raised.roads, { x: 4201, z: 4601 })?.kind).toBe("node");
+    expect(startSource(raised.roads, { x: 4201, z: 4601 }, E1)).toBeNull();
+    expect(startSource(raised.roads, { x: 4220, z: 4603 })).toBeNull();
+    expect(startSource(raised.roads, { x: 4220, z: 4603 }, E1)).toBeNull();
+    const at = (x: number, z: number, level: number) => snapPoint(x, z, { ...ctx(null), net: raised.roads, level });
+    expect(at(4603, 4600, E1).kind).toBe("node");
+    expect(at(4603, 4600, LEVEL_GROUND).kind).not.toBe("node");
+    expect(at(4500, 4602, E1).kind).toBe("segment");
+    expect(at(4500, 4602, LEVEL_GROUND).kind).not.toBe("segment");
   });
 });
 
