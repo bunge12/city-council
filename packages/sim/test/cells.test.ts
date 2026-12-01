@@ -260,13 +260,17 @@ describe("cells along a road", () => {
     expect(state.cells.zone.length).toBeGreaterThan(0);
   });
 
-  it("is not blocked by a tunnel or an elevated road over it", () => {
+  it("is not blocked by a tunnel under it, and is by an elevated road over it (M5-06)", () => {
     const state = createState(SEED);
     ok(state, road([4200, 4600], [4392, 4600]));
     ok(state, road([4300, 4500], [4300, 4700], { level: "tunnel" }));
-    ok(state, road([4250, 4500], [4250, 4700], { level: "elevated1" }));
     const seg = between(state.roads, [4200, 4600], [4392, 4600]);
     expect(statusesOf(state, seg).every((s) => s === CELL_OPEN)).toBe(true);
+    ok(state, road([4250, 4500], [4250, 4700], { level: "elevated1" }));
+    // Under the deck the ground must stay clear, so the cells there grow nothing: they are covered, as by a road on the ground.
+    const under = cellsOf(state, seg).filter((c) => c.status !== CELL_OPEN);
+    expect(under.length).toBeGreaterThan(0);
+    expect(under.every((c) => c.status === CELL_ROAD || c.status === CELL_CUT)).toBe(true);
   });
 });
 

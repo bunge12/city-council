@@ -150,6 +150,23 @@ export interface RoadLevelBalance {
   placeholder?: boolean;
 }
 
+/** A metre of road off the ground, as a multiple of the same road on the ground (M5-06). */
+export interface LevelCostBalance {
+  multiplier: number;
+  sourceYear: number;
+  source: string;
+  sourceUrl?: string;
+  placeholder?: boolean;
+  note?: string;
+}
+
+/** What raised and buried roads cost, as multiples of the ground (M5-06). */
+export interface RoadLevelCostBalance {
+  /** Both elevated levels. */
+  elevated: LevelCostBalance;
+  tunnel: LevelCostBalance;
+}
+
 /** Plan mode's limits (M5-01). */
 export interface RoadPlanBalance {
   /** Most items one plan may hold. */
@@ -167,6 +184,7 @@ export interface RoadBalance {
   build: RoadBuildBalance;
   plans: RoadPlanBalance;
   levels: RoadLevelBalance;
+  levelCosts: RoadLevelCostBalance;
   types: RoadTypeBalance[];
 }
 
@@ -290,6 +308,27 @@ function checkLevels(levels: unknown, errors: string[]): void {
   if (typeof levels["source"] !== "string" || levels["source"] === "") errors.push("levels.source is missing");
 }
 
+/** Adds every problem with the raised and buried roads' prices to `errors`. */
+function checkLevelCosts(costs: unknown, toYear: number, errors: string[]): void {
+  if (!isRecord(costs)) {
+    errors.push("levelCosts is missing");
+    return;
+  }
+  for (const key of ["elevated", "tunnel"] as const) {
+    const cost = costs[key];
+    const where = `levelCosts.${key}`;
+    if (!isRecord(cost)) {
+      errors.push(`${where} is missing`);
+      continue;
+    }
+    if (!isPositive(cost["multiplier"])) errors.push(`${where}.multiplier must be a positive number`);
+    if (!isYear(cost["sourceYear"])) errors.push(`${where}.sourceYear is missing`);
+    else if ((cost["sourceYear"] as number) > toYear) errors.push(`${where}.sourceYear is after ${toYear}`);
+    if (typeof cost["source"] !== "string" || cost["source"].trim() === "") errors.push(`${where}.source is missing`);
+    if (cost["placeholder"] !== undefined && typeof cost["placeholder"] !== "boolean") errors.push(`${where}.placeholder must be true or false`);
+  }
+}
+
 /** Adds every problem with plan mode's limits to `errors`. */
 function checkPlanLimits(plans: unknown, errors: string[]): void {
   if (!isRecord(plans)) {
@@ -350,6 +389,7 @@ export function checkRoadBalance(data: unknown): string[] {
     if (isPositive(step) && !isPowerOfTwo(1 / step)) errors.push("build.gridStep must be 1 over a power of two");
   }
   checkLevels(data["levels"], errors);
+  checkLevelCosts(data["levelCosts"], toYear, errors);
   checkPlanLimits(data["plans"], errors);
   const types = data["types"];
   if (!Array.isArray(types) || types.length === 0) return [...errors, "types must be a non-empty list"];
@@ -427,3 +467,6 @@ export const ROAD_PLANS: RoadPlanBalance = ROAD_BALANCE.plans;
 
 /** Level heights and the crossing clearance. Checked with the types above. */
 export const ROAD_LEVELS: RoadLevelBalance = ROAD_BALANCE.levels;
+
+/** What raised and buried roads cost, as multiples of the ground. Checked with the types above. */
+export const ROAD_LEVEL_COSTS: RoadLevelCostBalance = ROAD_BALANCE.levelCosts;

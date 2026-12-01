@@ -665,10 +665,12 @@ export class SimMirror {
    * What a road command whose plan costs `cost` and clears `clears` would
    * charge, and why the treasury cannot pay it, or null: the sim's
    * `roadPrice` on the copy, the function the command is checked with
-   * (M4-16). With no snapshot yet, the plan's cost and no refusal.
+   * (M4-16). `type`, the road type built or upgraded to, lets an open
+   * cost-sharing program take its share off (M5-06). With no snapshot yet,
+   * the plan's cost and no refusal.
    */
-  price(cost: number, clears: BuildingsInTheWay | null): { price: number; refusal: Refusal } {
-    return this.current ? roadPrice(this.current, cost, clears) : { price: cost, refusal: null };
+  price(cost: number, clears: BuildingsInTheWay | null, type = -1): { price: number; refusal: Refusal } {
+    return this.current ? roadPrice(this.current, cost, clears, type) : { price: cost, refusal: null };
   }
 
   /**

@@ -165,8 +165,8 @@ describe("BuildRoad refuses", () => {
     expect(rejection(createBareState(SEED), road([4200, 4500], [4500, 4500], "boulevard"))).toBe('There is no road type "boulevard"');
   });
 
-  it("a highway, until M5", () => {
-    expect(rejection(createBareState(SEED), road([4200, 4500], [4500, 4500], "highway"))).toBe("Highways cannot be built yet");
+  it("a highway, until its milestone (M5-06)", () => {
+    expect(rejection(createBareState(SEED), road([4200, 4500], [4500, 4500], "highway"))).toBe("The highway is locked until the Small city milestone, at 10,000 residents");
   });
 
   it("a road outside the map", () => {

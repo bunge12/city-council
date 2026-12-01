@@ -42,6 +42,25 @@
     "sourceUrl": "https://www.fhwa.dot.gov/design/design_standards.cfm",
     "placeholder": true
   },
+  "levelCosts": {
+    "_about": "What a metre of road costs off the ground (M5-06), as a multiple of the same road on the ground: its build cost, its demolition and so its upkeep, which follows the build cost (PRD, \"Overpasses, underpasses and tunnels\"). `elevated` is both elevated levels. A bridge keeps its own type's `bridge.costMultiplier`. Placeholders until priced with a dated primary source (PRD, \"Still to price\").",
+    "elevated": {
+      "multiplier": 3,
+      "sourceYear": 2026,
+      "source": "Placeholder, from secondary sources. TheCityFix reports an elevated six-lane road in Glasgow estimated at over $200M a mile against Transport Scotland's average of about $47M a mile for a new three-lane highway: about 2.1 times a lane-mile. Washington State's 2004 review of 21 projects runs from about $1M a lane-mile for rural widening to over $180M for the Alaskan Way Viaduct. 3 sits at the low end of the PRD's \"several times\". Neither figure's year could be confirmed, so taken as current.",
+      "sourceUrl": "https://www.thecityfix.com/?p=18638",
+      "placeholder": true,
+      "note": "Priced per lane-metre in the source: $200M / 6 lanes against $47M / 3 lanes. The multiplier is on the type's price per metre, which is per lane already for the highway."
+    },
+    "tunnel": {
+      "multiplier": 10,
+      "sourceYear": 2026,
+      "source": "Placeholder. The PIARC Road Tunnels Manual puts a typical road tunnel at about ten times the cost of the equivalent open-air road outside urban areas, with costs per km varying by a factor of up to 5 with geology, portals and an urban site. The page's date could not be confirmed, so taken as current.",
+      "sourceUrl": "https://tunnelsmanual.piarc.org/en/node/1139",
+      "placeholder": true,
+      "note": "Arup's review of large bored tunnels gives $200M to $700M a mile of twin bore, far more again than this for a six-lane highway; ten times is the low, general figure."
+    }
+  },
   "types": [
     {
       "id": "street",
@@ -192,7 +211,7 @@
     },
     {
       "id": "highway",
-      "buildable": false,
+      "buildable": true,
       "name": "Highway",
       "lanes": 6,
       "oneWay": false,
