@@ -22,7 +22,7 @@ import { chargeCompensation, compensationFor, type Compensation } from "../econo
 import { spendingRefusal } from "../economy/spend";
 import { planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
 import { buildRoad, planRoad, type RoadPlan } from "../roads/build";
-import { buildRoadGrid, gridProblemReason, planRoadGrid, type GridPlan, type GridProblem } from "../roads/grid";
+import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } from "../roads/grid";
 import { endJournal, reverseOps, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
@@ -68,7 +68,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export type PeopleIn = (id: number) => number;
 
 /** The sim's own `PeopleIn`: the pop index read once, so a plan over thousands of buildings looks it up once. */
-function peopleOf(state: SimState): PeopleIn {
+export function peopleOf(state: SimState): PeopleIn {
   const people = popIndexOf(state).people;
   return (id) => people[id] ?? 0;
 }
@@ -80,7 +80,7 @@ function peopleOf(state: SimState): PeopleIn {
 export type FilledIn = PeopleIn;
 
 /** The sim's own `FilledIn`. */
-function filledOf(state: SimState): FilledIn {
+export function filledOf(state: SimState): FilledIn {
   const filled = popIndexOf(state).filled;
   return (id) => filled[id] ?? 0;
 }
@@ -152,7 +152,8 @@ export interface BuildingsInTheWay {
   compensation: Compensation;
 }
 
-function inTheWay(state: SimState, ids: number[], people: PeopleIn, filled: FilledIn): BuildingsInTheWay {
+/** `ids`, ascending, as buildings in the way: their residents added up and what clearing them costs. */
+export function inTheWay(state: SimState, ids: number[], people: PeopleIn, filled: FilledIn): BuildingsInTheWay {
   let residents = 0;
   for (const id of ids) residents += people(id);
   return { ids, residents, compensation: compensationFor(state, ids, people, filled) };
@@ -164,10 +165,15 @@ function inTheWay(state: SimState, ids: number[], people: PeopleIn, filled: Fill
  * the command removes them at once.
  */
 export function bulldozeClears(state: SimState, plan: BulldozePlan, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): BuildingsInTheWay {
+  return inTheWay(state, bulldozeClearIds(state, plan), people, filled);
+}
+
+/** The ids of the buildings `bulldozeClears` finds, ascending, without their price. */
+export function bulldozeClearIds(state: SimState, plan: BulldozePlan): number[] {
   const cut = new Set(plan.sections.map((s) => s.seg));
   const ids = new Set(buildingsOnSegments(state, plan.segments.filter((seg) => !cut.has(seg))));
   for (const s of plan.sections) for (const id of buildingsOnStretch(state, s.seg, s.from, s.to)) ids.add(id);
-  return inTheWay(state, [...ids].sort((p, q) => p - q), people, filled);
+  return [...ids].sort((p, q) => p - q);
 }
 
 /**
@@ -195,7 +201,7 @@ function rehearse<T>(state: SimState, build: (net: RoadNetwork) => boolean, read
  * the ones whose surface may cover ground. A restyled segment counts, as an
  * upgrade's wider surface covers ground its old one did not.
  */
-function segmentsAdded(ops: readonly NetworkOp[]): number[] {
+export function segmentsAdded(ops: readonly NetworkOp[]): number[] {
   const added = new Set<number>();
   for (const op of ops) {
     if (op.op === "addSeg" || op.op === "restyle") added.add(op.id);
@@ -387,28 +393,6 @@ export function buildGridOnOpenGround(state: SimState, plan: GridPlan): { ok: tr
     return { ok: false, reason: gridClearsReason(clears.length) };
   }
   return { ok: true, ops };
-}
-
-/**
- * `planRoadGrid` on `state`, with the buildings it would clear, for the
- * grid tool's preview and `BuildRoadGrid`'s check. A grid a street of which
- * is refused clears nothing, and `problem` says where it is refused, or is
- * null. A grid never demolishes, so one that would clear a building is
- * refused (`gridClearsReason`), and `price` is the grid's cost alone.
- */
-export function previewBuildRoadGrid(
-  state: SimState,
-  payload: unknown,
-  people: PeopleIn = peopleOf(state),
-  filled: FilledIn = filledOf(state),
-): (RoadPreview<GridPlan> & { problem: GridProblem | null }) | { ok: false; reason: string } {
-  const result = planRoadGrid(state.roads, terrainOf(state.seed), payload);
-  if (!result.ok) return result;
-  const { problem, clears } = gridRehearsal(state, result.plan, people, filled);
-  // A grid never demolishes, so it is priced with no clears: one that would take a building is refused for that instead.
-  const { price, refusal: money } = roadPrice(state, result.plan.cost, null);
-  const refusal = clears.ids.length > 0 ? gridClearsReason(clears.ids.length) : money;
-  return { ok: true, plan: result.plan, clears, price, refusal, problem };
 }
 
 /** `planBulldoze` on `state`, priced: the road's demolition less its refund, plus the compensation for the buildings on it. For the bulldoze tool's preview. */
