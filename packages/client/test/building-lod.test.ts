@@ -152,14 +152,16 @@ describe("merged geometry", () => {
   b.box(-4, 4, 0, 9, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.windows, spacing: 2, floor: 3 });
   b.box(-4.2, 4.2, -1, 0.3, -6.2, 6.2, SURFACE.trim, null);
   const model = b.build();
-  const fixed = { glass: 0x0a0b0c, paving: 0x999999 };
+  const fixed = { glass: 0x0a0b0c, paving: 0x999999, leaves: 0x336633, bark: 0x553311 };
   const item = (angle: number): MergedItem => ({ model, extent, x: 100, y: 20, z: 200, angle, sx: 1.5, sz: 0.8, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0x778899 });
 
   it("takes a model's box without its paving", () => {
     const positions = Float32Array.of(-1, 0, -1, 1, 5, 1, -10, 0, -10, 10, 0, 10);
     const surfaces = Float32Array.of(0, 1, 4, 4);
-    expect(modelExtent(positions, surfaces, 4)).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 5, minZ: -1, maxZ: 1 });
-    expect(modelExtent(positions, Float32Array.of(4, 4, 4, 4), 4).maxX).toBe(10);
+    expect(modelExtent(positions, surfaces, [4])).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 5, minZ: -1, maxZ: 1 });
+    expect(modelExtent(positions, Float32Array.of(4, 4, 4, 4), [4]).maxX).toBe(10);
+    // A yard tree's leaves and bark stay out of the box too (issue #503).
+    expect(modelExtent(positions, Float32Array.of(0, 1, 5, 6), [4, 5, 6]).maxX).toBe(1);
   });
 
   for (const angle of [0, 0.7, Math.PI / 2, 2.5]) {

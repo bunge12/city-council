@@ -1,0 +1,101 @@
+{
+  "_about": "Traffic (PRD, \"M5 Traffic\", \"Traffic zones\" and \"Assignment\"; M5-10). Set by M5-10 for the issues after it to read: trips (#476), assignment (#477) and the tuning pass (#486), which may change any figure and says so. Every figure carries a source and source year, or `placeholder: true` where none was found or none could be read. Each figure stands as `value` (or `values`, or `hours` and `share`) beside its source, so a figure and where it came from move together. No prices here.",
+  "periods": {
+    "_about": "The four periods of a game day, in this order: morning peak, midday, evening peak and night. `hours` is each one's length and must add to 24. A period's volume is set against its roads' capacity over its hours. `share` is, for each kind of trip, the share of a day's trips that start in each period, adding to 1 for each kind: commutes out, commutes home, shopping trips and freight. The screen shows the morning peak by default (M5.md).",
+    "hours": { "morningPeak": 3, "midday": 6, "eveningPeak": 4, "night": 11 },
+    "share": {
+      "commuteOut": { "morningPeak": 0.7, "midday": 0.15, "eveningPeak": 0.05, "night": 0.1 },
+      "commuteHome": { "morningPeak": 0.02, "midday": 0.18, "eveningPeak": 0.65, "night": 0.15 },
+      "shopping": { "morningPeak": 0.08, "midday": 0.45, "eveningPeak": 0.32, "night": 0.15 },
+      "freight": { "morningPeak": 0.18, "midday": 0.5, "eveningPeak": 0.17, "night": 0.15 }
+    },
+    "sourceYear": 2026,
+    "source": "Placeholder. Periods of 6 to 9, 9 to 15, 15 to 19 and 19 to 6, as many US regional travel models cut the day, with shares chosen so most commutes out fall in the morning peak and most commutes home in the evening peak, shopping mostly at midday and in the evening, and freight mostly in working hours.",
+    "placeholder": true,
+    "note": "The 2022 NHTS Summary of Travel Trends has the share of trips starting by time of day. M5-10 could not reach it from the development container. The tuning pass, issue #486, takes the shares from it."
+  },
+  "trips": {
+    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in a factory and in an office: offices ship almost none (M5.md). `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
+    "commutesPerWorker": {
+      "value": 1,
+      "sourceYear": 2026,
+      "source": "M5.md, \"Numbers fixed for M5\": each worker in a pop goes to work in the morning peak and home in the evening peak. A design rule, not a measure: a game day is a work day for everyone with a job.",
+      "placeholder": true
+    },
+    "shoppingPerHousehold": {
+      "values": { "low": 1.1, "medium": 1.3, "high": 1.5 },
+      "sourceYear": 2017,
+      "source": "Placeholder near the 2017 NHTS: shopping and errands are the largest purpose of household trips, a little over one shopping trip a household a day, more in households with more money. The spread by wealth is a placeholder.",
+      "sourceUrl": "https://www.fhwa.dot.gov/policyinformation/documents/2017_nhts_summary_travel_trends.pdf",
+      "placeholder": true,
+      "note": "The 2017 NHTS Summary of Travel Trends gives annual person trips per household by purpose, and the 2022 one the same after the pandemic, when person trips per household were 37 percent lower than in 2017. M5-10 could not read the tables from the development container; the tuning pass, issue #486, takes the figures from them."
+    },
+    "freightPerJob": {
+      "values": { "factory": 0.3, "office": 0.02 },
+      "sourceYear": 2026,
+      "source": "Placeholder. About one truck trip a day for every three factory jobs, and almost none for an office, as M5.md asks.",
+      "placeholder": true,
+      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the tuning pass, issue #486, checks these against it."
+    },
+    "peoplePerCar": {
+      "values": { "commute": 1.1, "shopping": 1.8 },
+      "sourceYear": 2017,
+      "source": "Placeholder near the 2017 NHTS: a car on a commute carries a little over one person, and one on a shopping trip closer to two. Across all purposes the 2017 NHTS gives 1.67 people a vehicle trip, and the Texas A&M Transportation Institute's 2025 Urban Mobility Report works out 1.49 in the peak periods from the 2022 NHTS.",
+      "sourceUrl": "https://www.fhwa.dot.gov/policyinformation/documents/2017_nhts_summary_travel_trends.pdf",
+      "placeholder": true,
+      "note": "The 2017 NHTS Summary of Travel Trends has \"Average Vehicle Occupancy for Selected Trip Purposes\" (Table 16). M5-10 could not read it from the development container; the tuning pass, issue #486, takes the figures from it."
+    }
+  },
+  "congestion": {
+    "_about": "The BPR curve: a segment's time is its free-flow time times 1 + `alpha` x (volume over capacity) to the power `beta`. The code applies the power as two multiplications, (v/c)^2 squared, never Math.pow (CLAUDE.md rule 6), so `beta` must be 4.",
+    "alpha": 0.15,
+    "beta": 4,
+    "sourceYear": 1964,
+    "source": "Bureau of Public Roads, Traffic Assignment Manual (1964): the standard volume delay curve, with 0.15 and 4."
+  },
+  "assignment": {
+    "_about": "How assignment runs (#475, #477). `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. The job starts at tick `startTick` of each game day (0 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Issue #475 measures how far after the start the Low reference class finishes, and may move it.",
+    "blendShare": {
+      "value": 0.25,
+      "sourceYear": 2026,
+      "source": "Placeholder. A quarter of each pass blended in, so a change of roads shows in the volumes within a few game days.",
+      "placeholder": true
+    },
+    "startTick": {
+      "value": 10,
+      "sourceYear": 2026,
+      "source": "Placeholder. Early in the game day.",
+      "placeholder": true
+    },
+    "landAfterTicks": {
+      "value": 50,
+      "sourceYear": 2026,
+      "source": "Placeholder. Half a game day, 1.25 s at 4x, until issue #475 measures the worker on the Low reference class.",
+      "placeholder": true
+    }
+  },
+  "sparse": {
+    "_about": "What keeps the trip table sparse (#476). A shopping or freight trip goes no further than `longestDriveSeconds` of free-flow drive, and each origin zone keeps at most `destinationsPerOrigin` destination zones for each kind of trip. A commute goes where the pop's job is, so it has no cut-off.",
+    "longestDriveSeconds": {
+      "values": { "shopping": 1200, "freight": 2700 },
+      "sourceYear": 2026,
+      "source": "Placeholder. 20 minutes to the shops and 45 minutes for freight, which crosses the 12 km map on a street.",
+      "placeholder": true
+    },
+    "destinationsPerOrigin": {
+      "value": 24,
+      "sourceYear": 2026,
+      "source": "Placeholder. Enough destinations to spread a zone's trips, few enough that about 2,300 zones keep a table of tens of thousands of pairs rather than millions.",
+      "placeholder": true
+    }
+  },
+  "zones": {
+    "_about": "Traffic zones (PRD, \"Traffic zones\"): a fixed grid of squares `sizeMetres` across over the map, 48 x 48 on the 12 km map. A building is in the square its lot's centre is in. A zone joins the road graph at the nodes in it of the road types in `joinRoadTypes`, on the ground at that node; a highway, a bridge, an elevated road, a tunnel, a ramp and an outside connection's fixed stub never join a zone. `size` must divide the map's width.",
+    "sizeMetres": {
+      "value": 250,
+      "sourceYear": 2026,
+      "source": "The PRD, \"Traffic zones\": about 250 m across, about 2,300 zones on the 12 km map. A design figure."
+    },
+    "joinRoadTypes": ["street", "avenue", "oneWay"]
+  }
+}

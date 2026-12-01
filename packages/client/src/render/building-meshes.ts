@@ -266,6 +266,12 @@ const FLAT_PICK_Y = { minY: -1, maxY: 1 };
 
 /** Instances a model's mesh has room for at first. It doubles when full. */
 const FIRST_CAPACITY = 16;
+/**
+ * Surfaces a model's extent leaves out: its paving, and its yard trees
+ * (issue #503). The box form, the scaffolding and picking take the building,
+ * not the ground and trees round it.
+ */
+const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -500,12 +506,14 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMat
   const rise = rising(tick, built.x, built.y, positionGeometry.y.sub(built.z));
   const glass = linear(theme.fixed.glass);
   const pave = linear(theme.fixed.paving);
+  const leaves = linear(theme.fixed.leaves);
+  const bark = linear(theme.fixed.bark);
   // Unpacked per vertex: the packed number is exact there, and the same at
   // every vertex of an instance, so the colours reach the fragments whole.
   const wall = varying(unpack(tint.x));
   const roof = varying(unpack(tint.y));
   const trim = varying(unpack(tint.z));
-  const colour = select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, select(surface.lessThan(3.5), glass, pave))));
+  const colour = select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, select(surface.lessThan(3.5), glass, select(surface.lessThan(4.5), pave, select(surface.lessThan(5.5), leaves, bark))))));
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).
   const span = facade.z.abs().mul(select(facade.z.lessThan(0), stretch.y, stretch.x));
@@ -607,6 +615,12 @@ interface Model {
   arrays: ModelArrays;
   simple: ModelArrays;
   extent: Extent;
+  /**
+   * The model's highest point, its yard trees included (issue #503). A
+   * building rising out of the ground sinks by this, so no tree top shows
+   * over a bare lot before the house comes up.
+   */
+  top: number;
   /** Null while no building near the camera uses the model. */
   mesh: InstancedMesh | null;
   tints: InstancedBufferAttribute | null;
@@ -1003,7 +1017,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     let m = models.get(key);
     if (m) return m;
     const arrays = theme.model(typeId, model, info.width, theme.modelDepth(typeId));
-    m = { key, arrays, simple: simplify(arrays, BUILDINGS.simplify), extent: modelExtent(arrays.positions, arrays.surfaces, SURFACE.paving), mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    m = { key, arrays, simple: simplify(arrays, BUILDINGS.simplify), extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), top: modelExtent(arrays.positions, arrays.surfaces, [SURFACE.paving]).maxY, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1086,7 +1100,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use);
     m.scales.setXY(p.slot, p.sx, p.sz);
     m.fades.setX(p.slot, chunkAt(p.chunk).fullFade);
-    m.builts.setXYZ(p.slot, p.builtAt, m.extent.maxY, m.extent.minY);
+    m.builts.setXYZ(p.slot, p.builtAt, m.top, m.extent.minY);
     touched(m, p.slot);
     if (p.scaffold >= 0) writeScaffold(p);
   }
@@ -1451,7 +1465,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         look: p.look,
         flat: p.flat,
         built: p.builtAt,
-        height: p.model.extent.maxY,
+        height: p.model.top,
         use: p.use,
       });
       if (ids) ids.push(id);

@@ -303,6 +303,14 @@
       "budget": 0.01,
       "mode": "blocks",
       "source": "issue #177"
+    },
+    "traffic.zones": {
+      "name": "building every traffic zone's joining nodes, as the assignment job does at its start",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 60,
+      "mode": "blocks",
+      "source": "issue #474: about 4 ms on the 30,000 segment city and 14 to 20 ms on the scale town and its 60,706 buildings on the development container. Too long for the 20 ms tick, so the assignment job builds them in its work, off the step (#475), and the budget is a share of that job"
     }
   }
 }
