@@ -74,7 +74,11 @@ export interface TrafficBalance {
   /** The BPR curve, t = t0 x (1 + alpha x (v/c)^beta), with beta 4. */
   congestion: Sourced & { alpha: number; beta: number };
   assignment: {
+    /** Whether the daily assignment job runs. Off until #478 makes it fast enough (#477). */
+    enabled: boolean;
     blendShare: SourcedValue;
+    /** Seconds the search prices each edge to: 1 over a whole power of two. */
+    routeStepSeconds: SourcedValue;
     startTick: SourcedValue;
     landAfterTicks: SourcedValue;
   };
@@ -211,13 +215,23 @@ function congestionProblems(c: Record<string, unknown>): string[] {
   return errors;
 }
 
+/** Whether `v` is 1, 1/2, 1/4 ... down to 1/1024. */
+function isPowerOfTwoStep(v: unknown): boolean {
+  for (let step = 1; step >= 1 / 1024; step /= 2) if (v === step) return true;
+  return false;
+}
+
 function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): string[] {
   return [
     ...valueProblems(a["blendShare"], { min: 0, max: 1, aboveMin: true }, "assignment.blendShare"),
-    ...valueProblems(a["startTick"], { min: 0, max: ticksPerDay - 1, whole: true }, "assignment.startTick"),
+    // Not the day's first tick: a stamp of 0 means a segment no command has touched, which must read older than the first job's start.
+    ...valueProblems(a["startTick"], { min: 1, max: ticksPerDay - 1, whole: true }, "assignment.startTick"),
     // At least a tick after its start; a job landing a day or more later would overlap the next.
     ...valueProblems(a["landAfterTicks"], { min: 1, max: ticksPerDay - 1, whole: true }, "assignment.landAfterTicks"),
-    ...unknownKeys(a, ["blendShare", "startTick", "landAfterTicks"], "assignment"),
+    ...valueProblems(a["routeStepSeconds"], { min: 0, max: 1, aboveMin: true }, "assignment.routeStepSeconds"),
+    ...(isPowerOfTwoStep((a["routeStepSeconds"] as { value?: unknown } | undefined)?.value) ? [] : ["assignment.routeStepSeconds.value must be 1 over a whole power of two, so sums of edges are exact"]),
+    ...(typeof a["enabled"] === "boolean" ? [] : ["assignment.enabled must be true or false"]),
+    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks"], "assignment"),
   ];
 }
 

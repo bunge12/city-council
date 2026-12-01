@@ -25,6 +25,7 @@ import { spendingRefusal } from "./economy/spend";
 import { grantFor, payloadTypeLock } from "./progression/milestones";
 import { bulldozeRoad, upgradeRoad } from "./roads/edit";
 import { endJournal, startJournal, type NetworkOp } from "./roads/network";
+import { endTrafficWatch, startTrafficWatch } from "./traffic/traffic";
 import { SPEEDS, type SimState, type Speed } from "./state";
 import { terrainOf } from "./terrain/cache";
 import { applyUndo, hasUndo, planUndo, recordUndo, undoLine, undoReadsCells } from "./undo";
@@ -638,6 +639,7 @@ export function applyPending(state: SimState): DroppedCommand[] {
     const def = commandDef(command, false);
     const treasury = state.budget.treasury;
     startTravelWatch(state);
+    startTrafficWatch(state);
     let reason: string | null;
     if (typeof def === "string") reason = def;
     else if (def.applyIfValid) reason = def.applyIfValid(state, command);
@@ -646,6 +648,7 @@ export function applyPending(state: SimState): DroppedCommand[] {
       if (reason === null) def.apply(state, command);
     }
     endTravelWatch(state, reason === null);
+    endTrafficWatch(state, reason === null);
     if (reason !== null) {
       dropped.push({ seq: command.seq, playerId: command.playerId, type: command.type, reason });
     } else {

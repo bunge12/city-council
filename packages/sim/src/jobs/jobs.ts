@@ -29,6 +29,7 @@
 import type { SimState } from "../state";
 import { JOBS_BALANCE } from "./balance";
 import { SUM_JOB } from "./sum";
+import { ASSIGNMENT_JOB } from "../traffic/assign";
 
 /** The typed arrays a job's input and output may hold. Any of them moves to a worker without a copy. */
 export type JobArray = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array | Float64Array;
@@ -80,15 +81,16 @@ export interface BackgroundJobKind {
   run(input: JobData): JobData;
   /** Writes `output` into state on the land tick. */
   apply(state: SimState, output: JobData): void;
-  /** Null when `output` is an output this kind gives, or what is wrong with it. For a save, which can come from anyone. */
-  checkOutput(output: unknown): string | null;
+  /** Null when `output` is an output this kind gives a job started on tick `start`, or what is wrong with it. For a save, which can come from anyone. */
+  checkOutput(output: unknown, start: number): string | null;
   /** Ticks from start to land. */
   landAfterTicks: number;
 }
 
-/** Every job kind, in the order the step starts them on one tick. Only the test job until the assignment (M5-13). */
+/** Every job kind, in the order the step starts them on one tick: the test job, then the assignment (M5-13). */
 export const BACKGROUND_JOB_KINDS: Readonly<Record<string, BackgroundJobKind>> = Object.freeze({
   sum: { ...SUM_JOB, landAfterTicks: JOBS_BALANCE.sum.landAfterTicks },
+  assignment: ASSIGNMENT_JOB,
 });
 
 /** Where a job's work happens. A host supplies one to `step`. */
@@ -223,7 +225,7 @@ export function checkBackgroundJobs(value: unknown, tick: number): string | null
     // A job lands in the step of its land tick, so one still in flight lands on this tick or later.
     if ((land as number) < tick) return `${where} should have landed already`;
     if (output === null) return `${where} has no output: a save finishes every job first`;
-    const problem = k.checkOutput(output);
+    const problem = k.checkOutput(output, start as number);
     if (problem !== null) return `${where} has a malformed output: ${problem}`;
   }
   return null;

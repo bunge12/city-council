@@ -67,11 +67,12 @@
     "source": "Bureau of Public Roads, Traffic Assignment Manual (1964): the standard volume delay curve, with 0.15 and 4."
   },
   "assignment": {
-    "_about": "How assignment runs (#475, #477). `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. The job starts at tick `startTick` of each game day (0 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Issue #475 measures how far after the start the Low reference class finishes, and may move it.",
+    "_about": "How assignment runs (#475, #477). `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. `routeStepSeconds` is the step the search prices each edge to: 1 over a whole power of two. `enabled` turns the daily job on. It is off until issue #478 brings the job inside its window on the scale cities: one job takes about 3, 12 and 22 s of worker time on the cities of 50,000, 200,000 and 500,000 residents, against 1.25 s between start and land at 4x (#477). Nothing reads the volumes before issue #479. The job starts at tick `startTick` of each game day (0 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Issue #475 measures how far after the start the Low reference class finishes, and may move it.",
+    "enabled": false,
     "blendShare": {
-      "value": 0.25,
+      "value": 0.5,
       "sourceYear": 2026,
-      "source": "Placeholder. A quarter of each pass blended in, so a change of roads shows in the volumes within a few game days.",
+      "source": "Placeholder (#477). Half of each pass blended in, so a new bypass takes most of its load in two or three game days, as the M5 exit test's step 11 needs. Issue #486 tunes it.",
       "placeholder": true
     },
     "startTick": {
@@ -79,6 +80,11 @@
       "sourceYear": 2026,
       "source": "Placeholder. Early in the game day.",
       "placeholder": true
+    },
+    "routeStepSeconds": {
+      "value": 0.125,
+      "sourceYear": 2026,
+      "source": "Design figure (#477). The search prices each edge to the nearest eighth of a second, so two routes whose congested times differ by less than that tie and the lower ids win, as on free-flow roads. Without it a fixed blend share flips a pair between two near-equal routes every day on differences of microseconds, and the volumes never settle. A whole power of two of a second, so every sum of edges is exact."
     },
     "landAfterTicks": {
       "value": 50,

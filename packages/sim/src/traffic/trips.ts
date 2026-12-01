@@ -555,14 +555,19 @@ function transpose(pairs: PairCounts): PairCounts {
   return { first, to, count };
 }
 
+/** The traffic zones of the city `input` was copied from: what `tripsOf` builds, for assignment (#477) to build once and pass in. */
+export function tripZonesOf(input: TripsInput): TrafficZones {
+  return buildTrafficZonesFrom(input, { placed: input.lotPlaced, x: input.lotX, z: input.lotZ, firstSeg: input.lotFirstSeg });
+}
+
 /**
- * The trip table for the city `input` was copied from. A pure function of
+ * The trip table for the city `input` was copied from. `zones` are
+ * `tripZonesOf(input)`, built here unless the caller has them. A pure function of
  * `input`, which it does not change: the same input gives the same bytes on
  * every host and every run.
  */
-export function tripsOf(input: TripsInput): TripTable {
+export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(input)): TripTable {
   const B = TRAFFIC_BALANCE;
-  const zones = buildTrafficZonesFrom(input, { placed: input.lotPlaced, x: input.lotX, z: input.lotZ, firstSeg: input.lotFirstSeg });
   const nodePiece = piecesOf(input);
   const zp = zonePiecesOf(zones, nodePiece);
   const zoneOf = zones.buildingZone;

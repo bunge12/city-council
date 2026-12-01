@@ -11,8 +11,9 @@
 // The congested graph is a routing graph like M1's (routing.ts), searched
 // the same way, whose edges also pay the delay of the junction they enter.
 // It is apart from M1's free-flow graph, which M3's travel table,
-// `nearestOutside` and the route tool go on reading. Until assignment
-// (#477) puts congested times in state, its segment times are free-flow.
+// `nearestOutside` and the route tool go on reading. Its segment times are
+// free-flow: the assignment job (traffic/assign.ts, #477) prices its own
+// edges per period from the congested times in state, with the same delays.
 //
 // An edge's time here depends on the other segments at the node it enters,
 // so adding, removing or restyling a segment refreshes every edge at its
@@ -81,8 +82,10 @@ export function junctionDelaySeconds(type: JunctionType): number {
 }
 
 /**
- * The congested edge cost: the segment's time, free-flow until #477, plus
+ * The congested edge cost at free-flow: the segment's free-flow time plus
  * the delay of the junction the edge enters. Only a road pays a junction.
+ * The assignment job adds the same delay to the congested times in state
+ * (traffic/assign.ts, #477).
  */
 export const congestedTime: EdgeCost = (net, seg, forward) => {
   const base = freeFlowTime(net, seg, forward);

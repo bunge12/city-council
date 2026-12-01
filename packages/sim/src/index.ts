@@ -28,7 +28,25 @@ export {
 export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobRunner, JobsState } from "./jobs/jobs";
 export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
-export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripsInput, tripsOf } from "./traffic/trips";
+export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripZonesOf, tripsInput, tripsOf } from "./traffic/trips";
+export {
+  TRAFFIC_PERIODS,
+  applyTrafficDelta,
+  checkTraffic,
+  checkTrafficDelta,
+  createTraffic,
+  trafficDelta,
+  trafficFreight,
+  trafficHolds,
+  trafficRoutedTime,
+  trafficStamp,
+  trafficTime,
+  trafficVolume,
+} from "./traffic/traffic";
+export type { TrafficDelta, TrafficState } from "./traffic/traffic";
+export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, checkAssignmentOutput, congestedEdges, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
+export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
+export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";

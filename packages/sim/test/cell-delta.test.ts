@@ -1,3 +1,4 @@
+import { applyTrafficDelta, trafficDelta } from "../src/traffic/traffic";
 import { describe, expect, it } from "vitest";
 import {
   ZONE_NONE,
@@ -75,6 +76,9 @@ function pair() {
     copy.demand = copyDemand(sim.demand);
     // And the treasury and ledger (M4-02).
     copy.budget = copyBudget(sim.budget);
+    // And the traffic: the stamps the commands changed (M5-13).
+    const traffic = trafficDelta(copy.traffic, sim.traffic);
+    if (traffic) copy.traffic = applyTrafficDelta(copy.traffic, traffic);
     return cells;
   };
   return { sim, copy, run, send };

@@ -1,0 +1,228 @@
+// The traffic on the roads, as state (M5-13, PRD "Assignment"): for each
+// road segment and period, the blended volume, the freight part of it, the
+// congested time, and the time the last pass routed on, and for each
+// segment the tick it last changed.
+//
+// The assignment job (assign.ts) writes the four per-period arrays on its
+// land tick and nothing else writes them, so between two landings they
+// stay as the last one left them. A road changes in the meantime: a
+// segment is built, split, restyled, removed or put back by an undo, and an
+// id freed by one road can be handed to another. Each segment therefore has
+// a stamp, the tick of the last command that touched it, and a segment's
+// figures hold only while its stamp is older than `from`, the start tick of
+// the job whose output they are. A segment stamped since reads as an empty
+// road at its free-flow time (`trafficVolume`, `trafficTime`), whatever
+// the arrays hold for its id, until the first job that starts after its
+// stamp lands. So a stale volume never lands on a different road, and
+// nothing has to be written into the per-period arrays between landings
+// (M5.md, "Roads that change while a job runs").
+//
+// The stamps are set around each command the step applies, from the
+// segments the network reports touched while it ran (`startTrafficWatch`,
+// `endTrafficWatch`), as the travel times watch them. A command that was
+// dropped stamps nothing, so a replay, which never sees it, gives the same
+// stamps. A check that builds and takes back outside a command, as a plan's
+// preview does, stamps nothing either.
+//
+// Everything here is plain typed arrays (CLAUDE.md rule 7), replaced and
+// never changed in place, so a host tells a change by reference.
+
+import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { freeFlowTime } from "../roads/routing";
+import type { SimState } from "../state";
+import { PERIODS } from "./balance";
+
+/** Periods a segment has figures for: `seg * TRAFFIC_PERIODS + period`. */
+export const TRAFFIC_PERIODS = PERIODS.length;
+
+/** The traffic part of state. */
+export interface TrafficState {
+  /**
+   * By segment id: the tick of the last command that added, split,
+   * restyled, removed or put back the segment, 0 for one no command has
+   * touched since version 44. An id past its end reads 0. A command grows it
+   * to the segment id limit, and it never shrinks.
+   */
+  stamp: Float64Array;
+  /** The start tick of the assignment job whose output the arrays below hold, or -1 before any landed. */
+  from: number;
+  /** By segment and period: cars in the period, the pass blended into the volumes before it. */
+  volume: Float64Array;
+  /** By segment and period: the freight part of `volume`, in vehicles, blended apart (#480). */
+  freight: Float64Array;
+  /** By segment and period: seconds to travel the segment, from `volume` with the BPR curve. A junction's delay is not in it. */
+  time: Float64Array;
+  /** By segment and period: the seconds the last pass routed on, the times in state when its job started (#489). */
+  routed: Float64Array;
+}
+
+/** No traffic yet: every segment of a network with `segments` ids empty at its free-flow time, and none stamped. */
+export function createTraffic(segments: number): TrafficState {
+  return { stamp: new Float64Array(segments), from: -1, volume: new Float64Array(0), freight: new Float64Array(0), time: new Float64Array(0), routed: new Float64Array(0) };
+}
+
+/** The tick segment `seg` was last touched by a command, 0 past the end of the stamps. */
+export function trafficStamp(traffic: Readonly<TrafficState>, seg: number): number {
+  return seg < traffic.stamp.length ? (traffic.stamp[seg] ?? 0) : 0;
+}
+
+/**
+ * Whether the figures in `traffic` for segment `seg` are its own: a job has
+ * landed, its output covers the id, and no command has touched the segment
+ * since that job started.
+ */
+export function trafficHolds(traffic: Readonly<TrafficState>, seg: number): boolean {
+  return traffic.from >= 0 && (seg + 1) * TRAFFIC_PERIODS <= traffic.volume.length && trafficStamp(traffic, seg) < traffic.from;
+}
+
+/** Cars on live road segment `seg` in period `period`, as the last assignment left them: 0 for one changed since its job started. */
+export function trafficVolume(state: Readonly<SimState>, seg: number, period: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.volume[seg * TRAFFIC_PERIODS + period] ?? 0) : 0;
+}
+
+/** The freight part of `trafficVolume`. */
+export function trafficFreight(state: Readonly<SimState>, seg: number, period: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.freight[seg * TRAFFIC_PERIODS + period] ?? 0) : 0;
+}
+
+/** Seconds to travel live road segment `seg` in period `period`: the congested time, or the free-flow time for one changed since its job started. */
+export function trafficTime(state: Readonly<SimState>, seg: number, period: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.time[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/** The seconds the last pass routed segment `seg` on in period `period`, or its free-flow time where it did not (#489). */
+export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.routed[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/** Whether `seg` is a live road segment, the only kind that carries traffic. */
+export function isRoadSegment(net: RoadNetwork, seg: number): boolean {
+  return isSegment(net, seg) && net.segNetwork[seg] === NETWORK_ROAD;
+}
+
+// ---- Stamps ----
+
+/** Segments the network reported touched since the watch began. Not state. */
+interface Watch {
+  touched: Set<number>;
+}
+
+const watches = new WeakMap<RoadNetwork, Watch>();
+
+function watched(net: RoadNetwork): Watch {
+  let watch = watches.get(net);
+  if (!watch) {
+    const w: Watch = { touched: new Set() };
+    const touch = (id: number): void => void w.touched.add(id);
+    observeNetwork(net, { nodeAdded: () => undefined, nodeRemoving: () => undefined, segmentAdded: touch, segmentRemoving: touch });
+    watches.set(net, w);
+    watch = w;
+  }
+  return watch;
+}
+
+/** Before a command applies: forget what was touched since the last one, a check outside a command included. */
+export function startTrafficWatch(state: SimState): void {
+  watched(state.roads).touched.clear();
+}
+
+/**
+ * After a command: if it applied, stamps every segment it touched with the
+ * tick, on a new stamp array grown to the segment id limit. A command that
+ * touched nothing, or was dropped, leaves the stamps as they were.
+ */
+export function endTrafficWatch(state: SimState, applied: boolean): void {
+  const watch = watched(state.roads);
+  if (applied && watch.touched.size > 0) {
+    const old = state.traffic.stamp;
+    const stamp = new Float64Array(Math.max(old.length, segmentIdLimit(state.roads)));
+    stamp.set(old);
+    for (const id of watch.touched) if (id < stamp.length) stamp[id] = state.tick;
+    state.traffic = { ...state.traffic, stamp };
+  }
+  watch.touched.clear();
+}
+
+// ---- Checking a save ----
+
+const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
+
+/** Null when `value` is traffic a city at `tick` can hold, or what is wrong with it. */
+export function checkTraffic(value: unknown, tick: number): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "it is not an object";
+  const t = value as Record<string, unknown>;
+  const extra = Object.keys(t).find((key) => key !== "stamp" && key !== "from" && !(PER_PERIOD as readonly string[]).includes(key));
+  if (extra !== undefined) return `it has an unknown field "${extra}"`;
+  const { stamp, from } = t;
+  if (!(stamp instanceof Float64Array)) return "its stamps are not a Float64Array";
+  for (const s of stamp) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
+  if (from !== -1 && (!Number.isSafeInteger(from) || (from as number) < 0 || (from as number) >= tick)) return "the tick its traffic is from is not one before this";
+  let length = -1;
+  for (const key of PER_PERIOD) {
+    const array = t[key];
+    if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
+    if (length === -1) length = array.length;
+    if (array.length !== length || length % TRAFFIC_PERIODS !== 0) return "its per-period arrays differ in length or are not whole segments";
+    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+  }
+  if (from === -1 && length !== 0) return "it has figures from no job";
+  return null;
+}
+
+// ---- Deltas ----
+
+/**
+ * How the traffic changed since a host last sent it (M5-13, protocol
+ * version 37): the stamps that changed, and every figure when a job
+ * landed. Plain typed arrays, copies, so a worker can move them.
+ */
+export interface TrafficDelta {
+  /** The stamp array's length now. */
+  stampLength: number;
+  /** Segment ids whose stamp changed, ascending, and their stamps. */
+  stampIds: Int32Array;
+  stampTicks: Float64Array;
+  /** Every per-period figure and `from`, when a job landed since. */
+  landed?: Omit<TrafficState, "stamp">;
+}
+
+/** How `now` differs from `sent`, or undefined when it does not. Both are state's own: replaced, never changed in place. */
+export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>): TrafficDelta | undefined {
+  if (sent === now) return undefined;
+  const ids: number[] = [];
+  if (sent.stamp !== now.stamp) {
+    for (let i = 0; i < now.stamp.length; i++) if (i >= sent.stamp.length || sent.stamp[i] !== now.stamp[i]) ids.push(i);
+  }
+  const landed = sent.volume !== now.volume || sent.from !== now.from;
+  if (ids.length === 0 && !landed && sent.stamp.length === now.stamp.length) return undefined;
+  const stampIds = Int32Array.from(ids);
+  return {
+    stampLength: now.stamp.length,
+    stampIds,
+    stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0),
+    ...(landed ? { landed: { from: now.from, volume: now.volume.slice(), freight: now.freight.slice(), time: now.time.slice(), routed: now.routed.slice() } } : {}),
+  };
+}
+
+/** `traffic` with `delta` applied: a new object, the arrays it changes new. */
+export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: TrafficDelta): TrafficState {
+  let stamp = traffic.stamp;
+  if (delta.stampLength !== stamp.length || delta.stampIds.length > 0) {
+    stamp = new Float64Array(delta.stampLength);
+    stamp.set(traffic.stamp.length > delta.stampLength ? traffic.stamp.subarray(0, delta.stampLength) : traffic.stamp);
+    delta.stampIds.forEach((id, i) => (stamp[id] = delta.stampTicks[i] ?? 0));
+  }
+  return delta.landed ? { stamp, ...delta.landed } : { ...traffic, stamp };
+}
+
+/** Null when `delta` is a traffic delta a client can apply, or what is wrong with it. */
+export function checkTrafficDelta(delta: unknown, tick: number): string | null {
+  if (typeof delta !== "object" || delta === null) return "it is not an object";
+  const { stampLength, stampIds, stampTicks, landed } = delta as Record<string, unknown>;
+  if (!Number.isSafeInteger(stampLength) || (stampLength as number) < 0) return "its stamp length is not a whole number";
+  if (!(stampIds instanceof Int32Array) || !(stampTicks instanceof Float64Array) || stampIds.length !== stampTicks.length) return "its stamps are malformed";
+  for (const id of stampIds) if (id < 0 || id >= (stampLength as number)) return "a stamp's id is out of range";
+  for (const s of stampTicks) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
+  if (landed === undefined) return null;
+  return checkTraffic({ stamp: new Float64Array(0), ...(landed as object) }, tick);
+}

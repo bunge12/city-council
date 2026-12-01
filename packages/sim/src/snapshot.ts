@@ -54,6 +54,7 @@ import { checkExpropriations } from "./economy/compensation";
 import { checkPlans } from "./plans/plans";
 import { checkMilestones } from "./progression/milestones";
 import { checkBackgroundJobs } from "./jobs/jobs";
+import { checkTraffic } from "./traffic/traffic";
 import { replaysUnderThisBalance } from "./balance-stamp";
 import { checkDemand } from "./demand/demand";
 import { Fnv64 } from "./hash";
@@ -755,7 +756,7 @@ function isCentre(value: unknown): boolean {
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -807,6 +808,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (planProblem !== null) throw corrupt(`its plans are malformed: ${planProblem}`);
   const jobProblem = checkBackgroundJobs(jobs, tick as number);
   if (jobProblem !== null) throw corrupt(`its background jobs are malformed: ${jobProblem}`);
+  const trafficProblem = checkTraffic(traffic, tick as number);
+  if (trafficProblem !== null) throw corrupt(`its traffic is malformed: ${trafficProblem}`);
 }
 
 /**

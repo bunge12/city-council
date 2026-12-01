@@ -18,10 +18,11 @@ import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
 import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
+import type { TrafficDelta } from "./traffic/traffic";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 37;
 
 // ---- Client to sim ----
 
@@ -257,6 +258,13 @@ export interface DeltaMessage {
    * otherwise.
    */
   jobs?: JobsState;
+  /**
+   * How the traffic changed since the last delta, when it did: the stamps
+   * of the segments commands touched, and every volume and time when an
+   * assignment landed, exactly as state holds them (M5-13, protocol
+   * version 37). Left out otherwise.
+   */
+  traffic?: TrafficDelta;
   /** Steps the host ran since the previous delta, paused steps included. */
   steps: number;
   /** Per-system time of the most recent step, in `step` order. */

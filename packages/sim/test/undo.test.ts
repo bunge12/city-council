@@ -99,6 +99,8 @@ function cityHash(state: SimState): string {
     centre: { ...state.centre, due: 0 },
     stats: { ...state.stats, history: {}, next: 0, money: {} },
     travelReadyAt: 0,
+    // The stamps say when each segment last changed, a record like the log (M5-13).
+    traffic: null,
     // The ledger is a record of the month so far and the month before, like the history; the treasury is kept,
     // with the road upkeep paid added back, since upkeep paid before an undo stays paid (M4.md, "Undo and money").
     budget: { ...state.budget, treasury: state.budget.treasury + (state.budget.month[LINE.roadUpkeep] ?? 0) + (state.budget.lastMonth[LINE.roadUpkeep] ?? 0), opening: 0, month: new Float64Array(0), lastMonth: new Float64Array(0) },

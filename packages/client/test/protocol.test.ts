@@ -1233,6 +1233,8 @@ describe("snapshot transfer", () => {
       state.milestones.buffer,
       // The plan and item rows (M5-01).
       ...Object.values(state.plans).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The traffic's stamps and its four arrays by segment and period (M5-13).
+      ...Object.values(state.traffic).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     // Twenty-one building arrays, the mark of a building paid for (M4-09) among them.
