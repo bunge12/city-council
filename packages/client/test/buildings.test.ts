@@ -763,6 +763,42 @@ describe("buildings under construction (issue 136)", () => {
     return out;
   };
 
+  it("sinks a rising house by its highest point, a yard tree taller than its roof included (issue #503)", () => {
+    const { source, rows, put } = fakeSource();
+    const models = theme.modelCount("single-family-home");
+    for (let k = 0; k < models; k++) put(k + 1, 4000 + k * 16, 4000, k);
+    // One cell wide, where a small house's tree stands over its roof.
+    for (let k = 0; k < models; k++) Object.assign(rows.get(k + 1) ?? {}, { builtAt: 1000, width: 1 });
+    const scene = new Scene();
+    const layer = createBuildingLayer(scene, source, theme, () => 0);
+    layer.reset();
+    run(layer, "street", 1010);
+    let checked = 0;
+    let treeOverRoof = false;
+    scene.traverse((o) => {
+      const g = (o as { geometry?: { getAttribute(n: string): { count: number; getY(i: number): number; getX(i: number): number } | undefined } }).geometry;
+      const built = g?.getAttribute("buildingBuilt");
+      const position = g?.getAttribute("position");
+      const surface = g?.getAttribute("buildingSurface");
+      // A model's own instanced mesh, not a warm-up mesh.
+      if (!o.name.startsWith("buildings ") || o.name.includes("warm-up") || !built || !position || !surface) return;
+      let top = 0;
+      let building = 0;
+      for (let v = 0; v < position.count; v++) {
+        top = Math.max(top, position.getY(v));
+        if (surface.getX(v) < SURFACE.paving) building = Math.max(building, position.getY(v));
+      }
+      if (top > building + 0.1) treeOverRoof = true;
+      const count = (o as { count?: number }).count ?? 0;
+      for (let i = 0; i < count; i++) expect(built.getY(i), o.name).toBeGreaterThanOrEqual(top - 1e-6);
+      checked++;
+    });
+    expect(checked).toBeGreaterThan(0);
+    // Some house's tree stands over its roof, so the test means something.
+    expect(treeOverRoof).toBe(true);
+    layer.dispose();
+  });
+
   it("draws scaffolding round a new building drawn in full, in one mesh, until its construction ends", () => {
     const { source, rows, put } = fakeSource();
     for (let id = 1; id <= 3; id++) put(id, 4000 + id * 16, 4000);

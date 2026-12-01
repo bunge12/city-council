@@ -153,14 +153,16 @@ describe("merged geometry", () => {
   b.box(-4, 4, 0, 9, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.windows, spacing: 2, floor: 3 });
   b.box(-4.2, 4.2, -1, 0.3, -6.2, 6.2, SURFACE.trim, null);
   const model = b.build();
-  const fixed = { glass: 0x0a0b0c, paving: 0x999999 };
+  const fixed = { glass: 0x0a0b0c, paving: 0x999999, leaves: 0x336633, bark: 0x553311 };
   const item = (angle: number): MergedItem => ({ model, extent, x: 100, y: 20, z: 200, angle, sx: 1.5, sz: 0.8, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0x778899 });
 
   it("takes a model's box without its paving", () => {
     const positions = Float32Array.of(-1, 0, -1, 1, 5, 1, -10, 0, -10, 10, 0, 10);
     const surfaces = Float32Array.of(0, 1, 4, 4);
-    expect(modelExtent(positions, surfaces, 4)).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 5, minZ: -1, maxZ: 1 });
-    expect(modelExtent(positions, Float32Array.of(4, 4, 4, 4), 4).maxX).toBe(10);
+    expect(modelExtent(positions, surfaces, [4])).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 5, minZ: -1, maxZ: 1 });
+    expect(modelExtent(positions, Float32Array.of(4, 4, 4, 4), [4]).maxX).toBe(10);
+    // A yard tree's leaves and bark stay out of the box too (issue #503).
+    expect(modelExtent(positions, Float32Array.of(0, 1, 5, 6), [4, 5, 6]).maxX).toBe(1);
   });
 
   for (const angle of [0, 0.7, Math.PI / 2, 2.5]) {
@@ -292,6 +294,8 @@ describe("merged geometry", () => {
 
 describe("the box form's boxes (issue #507)", () => {
   const LIMITS = BUILDINGS.boxes;
+  /** What a box leaves out of a model: its paving and its yard trees (issue #503). */
+  const OUTSIDE = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
   /** A box's extent rounded to centimetres: the model's positions are 32-bit. */
   const near = (e: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | undefined) =>
     e && Object.fromEntries((["minX", "maxX", "minY", "maxY", "minZ", "maxZ"] as const).map((k) => [k, Math.round(e[k] * 100) / 100]));
@@ -395,8 +399,8 @@ describe("the box form's boxes (issue #507)", () => {
   it("merges a building's boxes with their windows, in the window bays the simple form gives the same wall", () => {
     const model = podiumTower();
     const masses = massesOf(model, [SURFACE.paving], LIMITS);
-    const extent = modelExtent(model.positions, model.surfaces, SURFACE.paving);
-    const fixed = { glass: 0x0a0b0c, paving: 0x999999 };
+    const extent = modelExtent(model.positions, model.surfaces, OUTSIDE);
+    const fixed = { glass: 0x0a0b0c, paving: 0x999999, leaves: 0x336633, bark: 0x553311 };
     const item: MergedItem = { model, extent, masses, x: 0, y: 0, z: 0, angle: 0, sx: 1.3, sz: 0.9, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0, look: 3, use: VACANT };
     const a = mergeBoxes([item], fixed);
     expect(a.positions.length / 3).toBe(masses.length * 20);
@@ -457,8 +461,8 @@ describe("the box form's boxes (issue #507)", () => {
       for (let k = 0; k < NORTH_AMERICAN.modelCount(type); k++) {
         for (const width of widths) {
           const simple = simplify(NORTH_AMERICAN.model(type, k, width, NORTH_AMERICAN.modelDepth(type)), BUILDINGS.simplify);
-          const masses = massesOf(simple, [SURFACE.paving], LIMITS);
-          const all = massesOf(simple, [SURFACE.paving], { ...LIMITS, most: Infinity });
+          const masses = massesOf(simple, OUTSIDE, LIMITS);
+          const all = massesOf(simple, OUTSIDE, { ...LIMITS, most: Infinity });
           const where = `${type} model ${k} width ${width}`;
           expect(masses.length, where).toBeGreaterThan(0);
           // Every box on the ground stays, whatever the cap.

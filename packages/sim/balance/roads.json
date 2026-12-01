@@ -1,5 +1,5 @@
 {
-  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water.",
+  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, with where each capacity comes from in `capacitySource` (M5-10), slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water.",
   "escalation": {
     "toYear": 2026,
     "annualFactor": 1.1085,
@@ -51,6 +51,12 @@
       "oneWay": false,
       "speedKmh": 50,
       "capacityPerLane": 800,
+      "capacitySource": {
+        "sourceYear": 2010,
+        "source": "Highway Capacity Manual 2010: a base saturation flow of 1,900 passenger cars per hour per lane at a signal. A two-lane street gets a share of each cycle's green and loses some to turns and parking, so about 0.42 of 1,900, rounded to 800. The 0.42 green share is a placeholder.",
+        "placeholder": true,
+        "note": "M5-10 could not reach a state DOT's planning capacity tables from the development container (FDOT's Multimodal Quality/Level of Service Handbook, 2023, holds them). The tuning pass, issue #486, checks the figure against one."
+      },
       "width": 10,
       "zonable": true,
       "maxSlope": 0.16,
@@ -95,6 +101,12 @@
       "oneWay": false,
       "speedKmh": 60,
       "capacityPerLane": 900,
+      "capacitySource": {
+        "sourceYear": 2010,
+        "source": "Highway Capacity Manual 2010: a base saturation flow of 1,900 passenger cars per hour per lane at a signal, times a green share of about 0.47 for the main road through a signal, rounded to 900. The 0.47 green share is a placeholder.",
+        "placeholder": true,
+        "note": "M5-10 could not reach a state DOT's planning capacity tables from the development container (FDOT's Multimodal Quality/Level of Service Handbook, 2023, holds them). The tuning pass, issue #486, checks the figure against one."
+      },
       "width": 18,
       "zonable": true,
       "maxSlope": 0.13,
@@ -138,6 +150,11 @@
       "oneWay": true,
       "speedKmh": 50,
       "capacityPerLane": 800,
+      "capacitySource": {
+        "sourceYear": 2010,
+        "source": "As the street: the Highway Capacity Manual 2010's base saturation flow of 1,900 passenger cars per hour per lane, times a green share of about 0.42, rounded to 800. The green share is a placeholder.",
+        "placeholder": true
+      },
       "width": 8,
       "zonable": true,
       "maxSlope": 0.16,
@@ -181,6 +198,11 @@
       "oneWay": false,
       "speedKmh": 100,
       "capacityPerLane": 2000,
+      "capacitySource": {
+        "sourceYear": 2010,
+        "source": "Highway Capacity Manual 2010, basic freeway segments: a base capacity of 2,400 passenger cars per hour per lane at a free-flow speed of 70 mph, 2,250 at 55 mph. The 100 km/h (62 mph) highway sits between, about 2,300; counting trucks as vehicles, at 10 percent heavy vehicles and a passenger car equivalent of 1.5 (the manual's level terrain figure), that is 2,300 / 1.05 = 2,190 vehicles, rounded down to 2,000 for weaving and merges.",
+        "note": "HCM 7.1 (2025) may give 2,300 passenger cars as the base; the 2,000 here sits under both."
+      },
       "width": 30,
       "zonable": false,
       "maxSlope": 0.06,

@@ -15,8 +15,12 @@
 // cut in two at a corner. Faces are flat shaded: a face has vertices
 // of its own, with the face's normal.
 
-/** The surfaces of a model. Wall, roof and trim take the building's tints; glass and paving are the theme's. */
-export const SURFACE = { wall: 0, roof: 1, trim: 2, glass: 3, paving: 4 } as const;
+/**
+ * The surfaces of a model. Wall, roof and trim take the building's tints;
+ * glass, paving and the leaves and bark of a yard tree (issue #503) are the
+ * theme's.
+ */
+export const SURFACE = { wall: 0, roof: 1, trim: 2, glass: 3, paving: 4, leaves: 5, bark: 6 } as const;
 export type Surface = (typeof SURFACE)[keyof typeof SURFACE];
 
 /**
@@ -183,7 +187,9 @@ export class ModelBuilder {
   /**
    * A gable roof over x0..x1, z0..z1 from height `y`, rising `rise` metres
    * to a ridge along x (`alongX`) or along z, overhanging by `eave`. The
-   * slopes are `roof` and the gable ends `wall`.
+   * slopes are `roof` and the gable ends `wall`. The gable ends stand at the
+   * edge of the overhang, over a soffit under it, so no ray from above gets
+   * under a slope where it overhangs a gable end (issue #503).
    */
   gable(x0: number, x1: number, z0: number, z1: number, y: number, rise: number, alongX: boolean, roof: Surface, wall: Surface, eave = 0.4): void {
     const top = y + rise;
@@ -196,8 +202,13 @@ export class ModelBuilder {
       this.face([[e0, y, z1 + eave], [e1, y, z1 + eave], [e1, top, zm], [e0, top, zm]], roof, inside);
       this.face([[e1, y, z0 - eave], [e0, y, z0 - eave], [e0, top, zm], [e1, top, zm]], roof, inside);
       // The gable ends reach out under the eaves, so no gap is left between an end and the slopes to see into the roof through.
-      this.face([[x0, y, z0 - eave], [x0, y, z1 + eave], [x0, top, zm]], wall, inside);
-      this.face([[x1, y, z1 + eave], [x1, y, z0 - eave], [x1, top, zm]], wall, inside);
+      this.face([[e0, y, z0 - eave], [e0, y, z1 + eave], [e0, top, zm]], wall, inside);
+      this.face([[e1, y, z1 + eave], [e1, y, z0 - eave], [e1, top, zm]], wall, inside);
+      if (eave > 0) {
+        const above: Vec3 = [(x0 + x1) / 2, y + 1, zm];
+        this.face([[e0, y, z0 - eave], [x0, y, z0 - eave], [x0, y, z1 + eave], [e0, y, z1 + eave]], wall, above);
+        this.face([[x1, y, z0 - eave], [e1, y, z0 - eave], [e1, y, z1 + eave], [x1, y, z1 + eave]], wall, above);
+      }
     } else {
       const xm = (x0 + x1) / 2;
       const inside: Vec3 = [xm, y, (z0 + z1) / 2];
@@ -205,8 +216,13 @@ export class ModelBuilder {
       const e1 = z1 + eave;
       this.face([[x1 + eave, y, e1], [x1 + eave, y, e0], [xm, top, e0], [xm, top, e1]], roof, inside);
       this.face([[x0 - eave, y, e0], [x0 - eave, y, e1], [xm, top, e1], [xm, top, e0]], roof, inside);
-      this.face([[x0 - eave, y, z1], [x1 + eave, y, z1], [xm, top, z1]], wall, inside);
-      this.face([[x1 + eave, y, z0], [x0 - eave, y, z0], [xm, top, z0]], wall, inside);
+      this.face([[x0 - eave, y, e1], [x1 + eave, y, e1], [xm, top, e1]], wall, inside);
+      this.face([[x1 + eave, y, e0], [x0 - eave, y, e0], [xm, top, e0]], wall, inside);
+      if (eave > 0) {
+        const above: Vec3 = [xm, y + 1, (z0 + z1) / 2];
+        this.face([[x0 - eave, y, e0], [x1 + eave, y, e0], [x1 + eave, y, z0], [x0 - eave, y, z0]], wall, above);
+        this.face([[x0 - eave, y, z1], [x1 + eave, y, z1], [x1 + eave, y, e1], [x0 - eave, y, e1]], wall, above);
+      }
     }
     this.close();
   }

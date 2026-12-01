@@ -46,7 +46,7 @@ import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { MIXED_NOTE } from "../src/ui/ZoneReadout";
-import { PART_WORDS, formatDemandTitle, formatHomesWaiting, formatWaiting, formatParts, formatPopulationTitle, populationTrend, trendArrow } from "../src/ui/top-figures";
+import { PART_WORDS, demandTip, formatDemandTitle, formatHomesWaiting, formatWaiting, partLines, formatPopulationTitle, populationTrend, trendArrow } from "../src/ui/top-figures";
 
 const SEED = 2026;
 const RESIDENTIAL = ZONING_BALANCE.zones.findIndex((z) => z.id === "residential") + 1;
@@ -351,25 +351,25 @@ describe("the top bar's tooltips", () => {
   });
 
   it("lists what pushes a bar up and down in plain words, ups first", () => {
-    expect(formatParts("residential", { openJobs: 40.2, unemployment: -15.4, satisfaction: 0.3, outsidePull: 0 })).toBe("Open jobs +40, Unemployment -15");
-    expect(formatParts("residential", { unemployment: -15, openJobs: 40, outsidePull: 25 })).toBe("Open jobs +40, Newcomers from outside +25, Unemployment -15");
-    expect(formatParts("industrial", { unemployedWorkers: 30, goodsNeeded: 0, openOfficeJobs: 0, outsideRoute: -30 })).toBe("Unemployed workers +30, No road to an outside connection -30");
+    expect(partLines("residential", { openJobs: 40.2, unemployment: -15.4, satisfaction: 0.3, outsidePull: 0 })).toEqual(["Open jobs +40", "Unemployment -15"]);
+    expect(partLines("residential", { unemployment: -15, openJobs: 40, outsidePull: 25 })).toEqual(["Open jobs +40", "Newcomers from outside +25", "Unemployment -15"]);
+    expect(partLines("industrial", { unemployedWorkers: 30, goodsNeeded: 0, openOfficeJobs: 0, outsideRoute: -30 })).toEqual(["Unemployed workers +30", "No road to an outside connection -30"]);
   });
 
   it("gives the bar's name and value first, and says so when nothing pushes it", () => {
-    expect(formatDemandTitle("residential", 24.6, { openJobs: 40, unemployment: -15.4 })).toBe("Residential demand +25. Open jobs +40, Unemployment -15");
-    expect(formatDemandTitle("office", 0, { educatedWorkers: 0, serviceBuyers: 0 })).toBe("Office demand 0. Nothing pushes it either way.");
+    expect(formatDemandTitle("residential", 24.6, { openJobs: 40, unemployment: -15.4 })).toBe("Open jobs +40\nUnemployment -15\nResidential demand +25");
+    expect(formatDemandTitle("office", 0, { educatedWorkers: 0, serviceBuyers: 0 })).toBe("Nothing pushes it either way.\nOffice demand 0");
     expect(formatDemandTitle("commercial", null, null)).toBe("Commercial demand");
   });
 
   it("adds a line on new homes waiting while the bar is above zero, and none at or below it (#330)", () => {
     expect(formatHomesWaiting(3100)).toBe("New homes waiting: 3,100 empty places to fill first.");
     expect(formatHomesWaiting(1)).toBe("New homes waiting: 1 empty place to fill first.");
-    expect(formatDemandTitle("residential", 40, { openJobs: 40 }, 3100)).toBe("Residential demand +40. Open jobs +40\nNew homes waiting: 3,100 empty places to fill first.");
-    expect(formatDemandTitle("residential", 40, { openJobs: 40 }, null)).toBe("Residential demand +40. Open jobs +40");
-    expect(formatDemandTitle("residential", 0.3, { openJobs: 0.3 }, 3100)).toBe("Residential demand 0. Nothing pushes it either way.");
-    expect(formatDemandTitle("residential", 0, { openJobs: 0 }, 3100)).toBe("Residential demand 0. Nothing pushes it either way.");
-    expect(formatDemandTitle("residential", -20, { unemployment: -20 }, 3100)).toBe("Residential demand -20. Unemployment -20");
+    expect(formatDemandTitle("residential", 40, { openJobs: 40 }, 3100)).toBe("Open jobs +40\nResidential demand +40\nNew homes waiting: 3,100 empty places to fill first.");
+    expect(formatDemandTitle("residential", 40, { openJobs: 40 }, null)).toBe("Open jobs +40\nResidential demand +40");
+    expect(formatDemandTitle("residential", 0.3, { openJobs: 0.3 }, 3100)).toBe("Nothing pushes it either way.\nResidential demand 0");
+    expect(formatDemandTitle("residential", 0, { openJobs: 0 }, 3100)).toBe("Nothing pushes it either way.\nResidential demand 0");
+    expect(formatDemandTitle("residential", -20, { unemployment: -20 }, 3100)).toBe("Unemployment -20\nResidential demand -20");
   });
 
   it("names what each workplace zone waits for, and says so while the bar pulls above zero even when it reads 0 (#420)", () => {
@@ -379,18 +379,27 @@ describe("the top bar's tooltips", () => {
     expect(formatWaiting("industrial", 12)).toBe("New factories waiting: 12 open jobs to fill first.");
     // Held: what pulls the bar is all taken away by the jobs still open, so it reads 0 and says why.
     expect(formatDemandTitle("office", 0, { educatedWorkers: 23, serviceBuyers: 0, jobsOpen: -23 }, 3644)).toBe(
-      "Office demand 0. Educated workers +23, Office jobs still open -23\nNew offices waiting: 3,644 open jobs to fill first.",
+      "Educated workers +23\nOffice jobs still open -23\nOffice demand 0\nNew offices waiting: 3,644 open jobs to fill first.",
     );
     expect(formatDemandTitle("residential", 6, { openJobs: 30, homesFilling: -24 }, 1410)).toBe(
-      "Residential demand +6. Open jobs +30, Homes still filling -24\nNew homes waiting: 1,410 empty places to fill first.",
+      "Open jobs +30\nHomes still filling -24\nResidential demand +6\nNew homes waiting: 1,410 empty places to fill first.",
     );
     // Nothing pulls the bar: nothing to wait for.
-    expect(formatDemandTitle("office", 0, { educatedWorkers: 0, serviceBuyers: 0, jobsOpen: 0 }, 3644)).toBe("Office demand 0. Nothing pushes it either way.");
+    expect(formatDemandTitle("office", 0, { educatedWorkers: 0, serviceBuyers: 0, jobsOpen: 0 }, 3644)).toBe("Nothing pushes it either way.\nOffice demand 0");
+  });
+
+  it("lays the tooltip out a part a line, then the total under them", () => {
+    expect(demandTip("industrial", 7, { goodsNeeded: 32, openOfficeJobs: -5, jobsOpen: -21 })).toEqual({
+      parts: ["Goods shops need +32", "Open office jobs -5", "Factory jobs still open -21"],
+      total: "Industrial demand +7",
+      waiting: null,
+    });
+    expect(demandTip("industrial", null, null)).toBeNull();
   });
 
   it("names each bar's tax part after its rate, and shows a high rate pulling the bar down (M4-07)", () => {
-    expect(formatDemandTitle("residential", 12, { openJobs: 30, unemployment: -2, tax: -16 })).toBe("Residential demand +12. Open jobs +30, Unemployment -2, Residential tax rate -16");
-    expect(formatParts("commercial", { spendingPower: 20, tax: 7 })).toBe("Spending power +20, Commercial tax rate +7");
+    expect(formatDemandTitle("residential", 12, { openJobs: 30, unemployment: -2, tax: -16 })).toBe("Open jobs +30\nUnemployment -2\nResidential tax rate -16\nResidential demand +12");
+    expect(partLines("commercial", { spendingPower: 20, tax: 7 })).toEqual(["Spending power +20", "Commercial tax rate +7"]);
     expect(PART_WORDS.office["tax"]).toBe("Office tax rate");
     expect(PART_WORDS.industrial["tax"]).toBe("Industrial tax rate");
   });

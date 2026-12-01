@@ -73,5 +73,7 @@ export const NORTH_AMERICAN: Theme = {
     glassTints: palettes.fixed.glassTints.map(hex),
     sky: hex(palettes.fixed.sky),
     paving: hex(palettes.fixed.paving),
+    leaves: hex(palettes.fixed.leaves),
+    bark: hex(palettes.fixed.bark),
   },
 };

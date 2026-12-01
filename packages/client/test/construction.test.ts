@@ -51,16 +51,17 @@ describe("the stages of construction", () => {
 describe("a merged chunk under construction", () => {
   const model = NORTH_AMERICAN.model("single-family-home", 0, 2, NORTH_AMERICAN.modelDepth("single-family-home"));
   const simple = simplify(model, { minSpan: 1.5, minSize: 3, keepHeight: 6 });
-  const extent = modelExtent(model.positions, model.surfaces, SURFACE.paving);
-  // A house with its garage beside it: two boxes, so the rise follows a building past its first box.
-  const masses = massesOf(simple, [SURFACE.paving], BUILDINGS.boxes);
+  const outside = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+  const extent = modelExtent(model.positions, model.surfaces, outside);
+  // More than one box, so the rise follows a building past its first box.
+  const masses = massesOf(simple, outside, BUILDINGS.boxes);
   const item = (x: number, y: number, built: number): MergedItem => ({ model: simple, extent, masses, x, y, z: 100, angle: 0.4, sx: 1, sz: 1, wall: 0, roof: 0, trim: 0, flat: 0, built, height: extent.maxY });
   const items = [item(10, 20, 5), item(40, 30, 900)];
 
   it("gives every vertex its building's built tick and height, and its own height above the bottom of its building's foundations", () => {
     for (const [form, arrays] of [
-      ["simple", mergeModels(items, { glass: 0, paving: 0 })],
-      ["box", mergeBoxes(items, { glass: 0, paving: 0 })],
+      ["simple", mergeModels(items, { glass: 0, paving: 0, leaves: 0, bark: 0 })],
+      ["box", mergeBoxes(items, { glass: 0, paving: 0, leaves: 0, bark: 0 })],
       ["flat", mergeFlats(items)],
     ] as const) {
       const rise = mergedRise(items, arrays.positions, form);

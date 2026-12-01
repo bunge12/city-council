@@ -45,14 +45,18 @@ export function useTipState(): TipState {
   };
 }
 
-/** The props and tip for `text`, shown as `state` says. */
-export function tipParts(state: TipState, text: string): TipParts {
+/**
+ * The props and tip for `text`, shown as `state` says. `content`, when
+ * given, is what the tip shows in place of `text`, laid out; `text` stays
+ * on `data-tip` and should say the same.
+ */
+export function tipParts(state: TipState, text: string, content?: ReactNode): TipParts {
   const { id, shown, onPointerEnter, onPointerLeave, onFocus, onBlur } = state;
   return {
     props: { "data-tip": text, "aria-describedby": shown ? id : undefined, tabIndex: 0, onPointerEnter, onPointerLeave, onFocus, onBlur },
     tip: shown ? (
       <span className="tip" id={id} role="tooltip">
-        {text}
+        {content ?? text}
       </span>
     ) : null,
   };
