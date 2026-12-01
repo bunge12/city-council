@@ -432,14 +432,15 @@ describe("the box form's boxes (issue #507)", () => {
     expect(masses.map((m) => Math.round(m.minX))).toEqual([0, 8, 16, 24, 32, 40]);
   });
 
-  it("patterns a side by its highest patterned wall, so a shop front under upper floors gives way to them", () => {
+  it("patterns a side by its upper floors' windows over a larger shop front under them", () => {
     const b = new ModelBuilder();
     b.box(-5, 5, -13, 0.3, -6, 6, SURFACE.trim, null);
     b.box(-5, 5, 0.3, 4.5, -6, 6, SURFACE.wall, null, { kind: FACADE.storefront, spacing: 3, floor: 4.2 });
     b.box(-5, 5, 4.5, 8, -6, 6, SURFACE.wall, SURFACE.roof, WINDOWS);
+    b.box(-5, 5, 8, 9, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.bands, spacing: 2, floor: 1 });
     const [mass] = massesOf(b.build(), [SURFACE.paving], LIMITS);
     expect(mass?.sides.map((s) => s.kind)).toEqual([FACADE.windows, FACADE.windows, FACADE.windows, FACADE.windows]);
-    // Floors count from the upper floors' own first floor: below it, down over the shop front and the foundations, they are negative and the shader draws no panes.
+    // Not the crown band on top, which is smaller. Floors count from the upper floors' own first floor: below it, down over the shop front and the foundations, they are negative and the shader draws no panes.
     const side = mass?.sides[0];
     expect((side?.f0 ?? 0) + (4.5 - (side?.y0 ?? 0)) * (side?.df ?? 0)).toBeCloseTo(0, 5);
   });

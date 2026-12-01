@@ -32,7 +32,7 @@
 
 import type { ZoomBand } from "../camera/zoom-band";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
-import { baysOn, SURFACE, type ModelArrays } from "../theme/model";
+import { baysOn, FACADE, SURFACE, type ModelArrays } from "../theme/model";
 import { BUILDINGS } from "./config";
 
 export type BuildingForm = "full" | "simple" | "box" | "flat";
@@ -281,9 +281,9 @@ const SIDE_NORMALS: readonly (readonly [number, number])[] = [
  * nothing; anything else starts a box of its own. Boxes too low or thin to
  * see that far out go (`limits.low`, `limits.thin`), and past `limits.most` storeys on
  * others a building loses its smallest top ones, never a box on the ground. Each box's
- * walls take the window pattern of the highest patterned wall of its parts
- * facing the same way, the floors a player sees most of from above, or
- * failing one the largest wall.
+ * walls take the window pattern of the largest patterned wall of its parts
+ * facing the same way, an upper floors' before a shop front's, or failing
+ * one the largest wall.
  *
  * One box round the whole model made a tower on a podium a slab the
  * podium's width at the tower's height, and drew a glass tower grey.
@@ -377,9 +377,9 @@ export function massesOf(m: ModelArrays, skip: readonly number[], limits: MassLi
 }
 
 /**
- * A mass's wall facing (nx, 0, nz), from the highest patterned wall of
- * `parts` facing that way, the larger where two reach as high, or failing
- * one the largest wall. Only faces square to that way count, so the faces
+ * A mass's wall facing (nx, 0, nz), from the largest patterned wall of
+ * `parts` facing that way, an upper floors' pattern before a ground
+ * floor's, or failing one the largest wall. Only faces square to that way count, so the faces
  * of a prism a little off it do not mix into one pattern.
  */
 function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], skip: readonly number[], nx: number, nz: number): MassSide {
@@ -406,8 +406,11 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
     }
     if (atH0 < 0) continue;
     const kind = m.facades[atH0 * 4 + 3] ?? 0;
-    // A patterned wall beats any plain one, then the higher, then the larger: a shop front under upper floors gives way to them.
-    const score = (kind > 0 ? 1e12 : 0) + Math.round(yMax * 100) * 1e5 + (hMax - hMin) * (yMax - yMin);
+    // A patterned wall beats any plain one, and an upper floors' pattern beats a ground floor's, so a shop front or loading doors
+    // under upper floors give way to them; then the larger wins. The box's floors count from that wall's first, and the shader
+    // draws no panes below it, so a short crown band at the top would leave the building under it bare.
+    const ground = kind === FACADE.storefront || kind === FACADE.doors;
+    const score = (kind > 0 ? 2e9 : 0) + (kind > 0 && !ground ? 1e9 : 0) + (hMax - hMin) * (yMax - yMin);
     if (score <= bestScore) continue;
     bestScore = score;
     const t = (v: number) => m.facades[v * 4] ?? 0;
