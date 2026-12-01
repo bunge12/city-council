@@ -112,6 +112,13 @@ const live = new WeakMap<RoadNetwork, RoutingGraph>();
 /**
  * The congested routing graph of `net`, kept current through every change
  * made with the functions in network.ts. Built on first use.
+ *
+ * For routes between nodes (`findRoute`). A delay is charged on the edge
+ * into a junction, so a route pays for the junction it ends at and not the
+ * one it starts at. `findRouteBetween` prices part of a segment as that
+ * share of its edge, delay included, so on this graph it would spread a
+ * junction's delay along the segment before it: nothing routes between
+ * points on it yet.
  */
 export function congestedGraphOf(net: RoadNetwork): RoutingGraph {
   let graph = live.get(net);

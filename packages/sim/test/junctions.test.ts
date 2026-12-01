@@ -119,6 +119,26 @@ describe("junction types (#488)", () => {
     }
   });
 
+  it("type a junction where a ramp lands by the level of each road at that node", () => {
+    // A ramp from the ground here up to an elevated road at its far end. At
+    // this node it is on the ground, so the junction is typed as one on the
+    // ground: the client drew nothing at a ramp's foot before #488, and now
+    // draws what the sim charges for.
+    const net = createRoadNetwork();
+    const centre = addNode(net, 1000, 1000, 0);
+    const ends = [addNode(net, 1100, 1000, 0), addNode(net, 900, 1000, 0), addNode(net, 1000, 1100, 0)];
+    addSegment(net, ends[0] ?? NONE, centre, { type: STREET });
+    addSegment(net, centre, ends[1] ?? NONE, { type: STREET });
+    const ramp = addSegment(net, centre, ends[2] ?? NONE, { type: STREET, level: LEVEL_GROUND, levelB: LEVEL_ELEVATED_1 });
+    expect(junctionTypeOf(net, centre)).toBe("priority");
+    restyleSegment(net, ramp, AVENUE, false);
+    expect(junctionTypeOf(net, centre)).toBe("signals");
+    // Its top lands on an elevated junction, which is none.
+    const top = ends[2] ?? NONE;
+    for (const x of [900, 1100]) addSegment(net, top, addNode(net, x, 1100, 0), { type: AVENUE, level: LEVEL_ELEVATED_1 });
+    expect(junctionTypeOf(net, top)).toBe("none");
+  });
+
   it("count only roads: rail and path at a node are not part of its junction", () => {
     expect(typeAt([{ type: STREET }, { type: STREET }, { type: 0, network: NETWORK_RAIL }])).toBe("none");
     expect(typeAt([{ type: STREET }, { type: STREET }, { type: STREET }, { type: 0, network: NETWORK_RAIL }])).toBe("priority");
