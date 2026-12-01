@@ -51,7 +51,11 @@ export interface TrafficBalance {
   trips: {
     commutesPerWorker: SourcedValue;
     shoppingPerHousehold: SourcedValues<WealthLevel>;
+    /** People in a household, for a pop larger than one: it shops as its people over this many households (#476). */
+    peoplePerHousehold: SourcedValue;
     freightPerJob: SourcedValues<"factory" | "office">;
+    /** The share of a workplace's freight that goes to the outside connections, the rest to shops (#476). */
+    freightOutsideShare: SourcedValue;
     peoplePerCar: SourcedValues<"commute" | "shopping">;
   };
   /** The BPR curve, t = t0 x (1 + alpha x (v/c)^beta), with beta 4. */
@@ -166,7 +170,10 @@ function tripProblems(t: Record<string, unknown>): string[] {
     ...valuesProblems(t["freightPerJob"], ["factory", "office"], RATE, "trips.freightPerJob"),
     // A car carries at least its driver.
     ...valuesProblems(t["peoplePerCar"], ["commute", "shopping"], { min: 1 }, "trips.peoplePerCar"),
-    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "freightPerJob", "peoplePerCar"], "trips"),
+    // A household holds at least one person.
+    ...valueProblems(t["peoplePerHousehold"], { min: 1 }, "trips.peoplePerHousehold"),
+    ...valueProblems(t["freightOutsideShare"], { min: 0, max: 1 }, "trips.freightOutsideShare"),
+    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "peoplePerHousehold", "freightPerJob", "freightOutsideShare", "peoplePerCar"], "trips"),
   ];
 }
 

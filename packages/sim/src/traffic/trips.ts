@@ -1,0 +1,791 @@
+// Trips (M5-12, PRD "M5 Traffic" and "Traffic zones"): the car trips the
+// city's pops and workplaces make between traffic zones in each period.
+//
+// `tripsInput` runs in the step on the assignment job's start tick and
+// copies what the trips read out of state into typed arrays: the roads, the
+// buildings' lots and types, the pops, the outside connections and the free
+// flow travel table. `tripsOf` is a pure function of that copy, so it runs in
+// the job's work (#475), in a worker or inline, never in the step. Assignment
+// (#477) calls both.
+//
+// Three classes of trip, each its own sparse table, so freight can be routed
+// and its delay read apart (#480, and M9's truck ban):
+//
+// - Commutes. Each live pop with a home and a job sends its workers from its
+//   home's zone to its workplace's zone, `commutesPerWorker` a day, and back.
+//   The trips out spread over the periods by `periods.share.commuteOut` and
+//   the trips home by `commuteHome`, so the morning peak's commutes are the
+//   evening peak's turned round, in a different amount. Cars are workers
+//   over `peoplePerCar.commute`.
+// - Shopping. Each household makes `shoppingPerHousehold` trips a day by its
+//   wealth. A pop in a density 1 home, a house's, a plex's or a corner
+//   walk-up's, is one household, as its newcomers are drawn at 1 to 4
+//   people. A pop in a denser home is a block of people, and shops as its
+//   people over `peoplePerHousehold` households, at least one. The trips go to the shop zones, those with people
+//   working in commercial or mixed buildings, within
+//   `sparse.longestDriveSeconds.shopping` of free-flow drive, the nearest
+//   `sparse.destinationsPerOrigin` of them. Each takes a share by its shop
+//   workers times the weight of the drive to it, the curve job matching uses
+//   (`jobWeight`). The share is the expected one, with no draw from the
+//   generator. Cars are trips over `peoplePerCar.shopping`, spread over the
+//   periods by `periods.share.shopping`.
+// - Freight. Each factory makes `freightPerJob.factory` trips a day for each
+//   person working there, and each office `freightPerJob.office`, almost
+//   none. `freightOutsideShare` of them go to the outside connections, split
+//   by the weight of the drive to each, and the rest to the shop zones,
+//   split as shopping is with freight's own longest drive. Each part goes
+//   where it goes or is counted, so a factory whose road reaches no outside
+//   connection ships only its shops' part (M4 made such a factory produce
+//   nothing; #480 reads its freight). A freight trip is one vehicle, spread
+//   over the periods by `periods.share.freight`.
+//
+// Jobs here are people working, not the jobs a building offers: a shop or a
+// factory nobody works at is closed, draws no shoppers and ships nothing.
+//
+// The drive times are M3's free-flow travel table (travel-times.ts), the
+// last whole one, read through a 500 m travel zone for each 250 m traffic
+// zone: the one its busiest join's node is in, with `sameZoneSeconds`
+// inside one. Issue #479 makes that table congested, and these splits
+// follow it. The table measures each 500 m zone from one source node,
+// which may be on another piece of road than a traffic zone's buildings
+// load onto, so it can say "no route" for a pair a road joins. Such a pair
+// reads the straight line between the zones' centres at street speed.
+//
+// A trip has a route when a road joins its two ends: some piece of road
+// (one-ways joining both ways, as in roads/outside.ts) holds a join of each
+// zone that buildings load onto (zones.ts). A trip with none, from a zone no
+// road joins or between pieces of road that do not meet, is dropped and
+// counted, by class, in cars a day (`droppedCars`). Shopping and freight
+// for shops from a zone a road joins, with no shop zone within the longest
+// drive on its road, has nowhere to go: it is counted apart
+// (`unservedCars`), so a new town with no shops yet does not read as cut off. A trip inside one zone stays on the
+// zone's own row, for assignment to load onto the local streets.
+//
+// The table: for each class, rows by origin zone, each row's destinations
+// ascending, and for each pair its cars in each period in thousandths of a
+// car, whole numbers (`CAR_UNITS`). Each figure is rounded once from a sum
+// taken in a fixed order, so every host gives the same bytes and adds them
+// up the same. A freight destination of `TRAFFIC_ZONES + k` is outside
+// connection `k`. A pair whose four periods all round to nothing is left out.
+//
+// Exact arithmetic only (CLAUDE.md rule 6): sums, products, division and
+// `Math.floor`.
+
+import { BUILDING_TYPES } from "../buildings/balance";
+import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
+import type { JobData } from "../jobs/jobs";
+import { jobWeight } from "../pops/matching";
+import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
+import { NETWORK_ROAD, NODE_ALIVE, NONE, SEG_ALIVE, nodeIdLimit, segmentIdLimit } from "../roads/network";
+import { ROUTING_BALANCE } from "../roads/routing";
+import type { SimState } from "../state";
+import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-times";
+import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { NO_ZONE, STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, buildTrafficZonesFrom, zoneLotsOf, type TrafficZones } from "./zones";
+
+/** The classes of trip, each a table of its own. */
+export const TRIP_CLASSES = ["commute", "shopping", "freight"] as const;
+export type TripClass = (typeof TRIP_CLASSES)[number];
+
+/** A table's cars are whole thousandths of a car. */
+export const CAR_UNITS = 1000;
+
+/** A freight destination of `OUTSIDE_DESTINATION + k` is outside connection `k`. */
+export const OUTSIDE_DESTINATION = TRAFFIC_ZONES;
+
+/** What `tripsInput` copies out of state: plain typed arrays, so it moves to a worker by transfer. */
+export interface TripsInput extends JobData {
+  nodeX: Float64Array;
+  nodeZ: Float64Array;
+  nodeFlags: Uint8Array;
+  segA: Int32Array;
+  segB: Int32Array;
+  segType: Uint8Array;
+  segNetwork: Uint8Array;
+  segLevelA: Uint8Array;
+  segLevelB: Uint8Array;
+  segFlags: Uint8Array;
+  /** By building id: 1 for a live building whose lot is there. */
+  lotPlaced: Uint8Array;
+  lotX: Float64Array;
+  lotZ: Float64Array;
+  lotFirstSeg: Int32Array;
+  buildingFlags: Uint8Array;
+  buildingType: Uint16Array;
+  popFlags: Uint8Array;
+  popHome: Int32Array;
+  popWork: Int32Array;
+  popSize: Uint8Array;
+  popChildren: Uint8Array;
+  popWealth: Uint8Array;
+  /** The outside connections' edge nodes. */
+  connections: Int32Array;
+  /** M3's last whole travel table and its sources, both empty before the first is built. */
+  travelTable: Uint16Array;
+  travelSources: Int32Array;
+}
+
+/** One class's sparse table. */
+export interface ClassTrips {
+  /** Origin zone `o`'s pairs are `first[o]` up to `first[o + 1]`. */
+  first: Int32Array;
+  /** By pair: the destination, ascending within a row. */
+  to: Int32Array;
+  /** By pair and period, `pair * PERIODS.length + period`: cars in thousandths. */
+  cars: Uint32Array;
+}
+
+/** The trip table: one sparse table a class, and what was dropped. */
+export interface TripTable {
+  commute: ClassTrips;
+  shopping: ClassTrips;
+  freight: ClassTrips;
+  /** By class in `TRIP_CLASSES` order: cars a day, in thousandths, with no route. */
+  droppedCars: Float64Array;
+  /** By class: cars a day, in thousandths, from a zone a road joins with no shop zone within the longest drive. A commute always has its workplace. */
+  unservedCars: Float64Array;
+}
+
+/** Copies what `tripsOf` reads out of `state` as it is now. Fresh arrays; writes nothing. */
+export function tripsInput(state: SimState): TripsInput {
+  const net = state.roads;
+  const nodes = nodeIdLimit(net);
+  const segs = segmentIdLimit(net);
+  const lots = zoneLotsOf(state);
+  const b = state.buildings;
+  const buildings = b.flags.length;
+  const p = state.pops;
+  const pops = p.flags.length;
+  const travel = readableTravelTimes(state);
+  return {
+    nodeX: net.nodeX.slice(0, nodes),
+    nodeZ: net.nodeZ.slice(0, nodes),
+    nodeFlags: net.nodeFlags.slice(0, nodes),
+    segA: net.segA.slice(0, segs),
+    segB: net.segB.slice(0, segs),
+    segType: net.segType.slice(0, segs),
+    segNetwork: net.segNetwork.slice(0, segs),
+    segLevelA: net.segLevelA.slice(0, segs),
+    segLevelB: net.segLevelB.slice(0, segs),
+    segFlags: net.segFlags.slice(0, segs),
+    lotPlaced: lots.placed,
+    lotX: lots.x,
+    lotZ: lots.z,
+    lotFirstSeg: lots.firstSeg,
+    buildingFlags: b.flags.slice(0, buildings),
+    buildingType: b.type.slice(0, buildings),
+    popFlags: p.flags.slice(0, pops),
+    popHome: p.home.slice(0, pops),
+    popWork: p.work.slice(0, pops),
+    popSize: p.size.slice(0, pops),
+    popChildren: p.children.slice(0, pops),
+    popWealth: p.wealth.slice(0, pops),
+    connections: state.connections.slice(),
+    travelTable: travel ? travel.table.slice() : new Uint16Array(0),
+    travelSources: travel ? travel.sources.slice() : new Int32Array(0),
+  };
+}
+
+// --- Rules read from the balance -------------------------------------------------
+
+const BUILDING_ZONE: readonly string[] = BUILDING_TYPES.map((t) => t.zone);
+
+/** By building type: 1 for a commercial or mixed building, whose workers draw shoppers and freight. */
+const SHOP = Uint8Array.from(BUILDING_ZONE, (z) => (z === "commercial" || z === "mixed" ? 1 : 0));
+
+/** By building type: its density. */
+const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
+
+/** By building type: freight trips a day for each person working there. */
+function freightRates(): Float64Array {
+  const r = TRAFFIC_BALANCE.trips.freightPerJob.values;
+  return Float64Array.from(BUILDING_ZONE, (z) => (z === "industrial" ? r.factory : z === "office" ? r.office : 0));
+}
+
+/** `x` rounded to the nearest whole number, halves up; `x` is at least 0. */
+function round(x: number): number {
+  return Math.floor(x + 0.5);
+}
+
+// --- Where roads join ----------------------------------------------------------
+
+/**
+ * By node: the piece of road it is on, named by the lowest node id in it, or
+ * NONE for a node with no live road segment. Road segments join their ends
+ * either way, a one-way too.
+ */
+function piecesOf(input: TripsInput): Int32Array {
+  const { nodeFlags, segA, segB, segNetwork, segFlags } = input;
+  const n = nodeFlags.length;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (x: number): number => {
+    let root = x;
+    while (parent[root] !== root) root = parent[root] as number;
+    while (parent[x] !== root) {
+      const next = parent[x] as number;
+      parent[x] = root;
+      x = next;
+    }
+    return root;
+  };
+  const onRoad = new Uint8Array(n);
+  for (let seg = 0; seg < segFlags.length; seg++) {
+    if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    const a = segA[seg] ?? 0;
+    const b = segB[seg] ?? 0;
+    onRoad[a] = 1;
+    onRoad[b] = 1;
+    const ra = find(a);
+    const rb = find(b);
+    // The lower id is the root, so a piece is named by its lowest node.
+    if (ra < rb) parent[rb] = ra;
+    else if (rb < ra) parent[ra] = rb;
+  }
+  const piece = new Int32Array(n).fill(NONE);
+  for (let i = 0; i < n; i++) {
+    if (onRoad[i] === 1 && ((nodeFlags[i] ?? 0) & NODE_ALIVE) !== 0) piece[i] = find(i);
+  }
+  return piece;
+}
+
+/** By zone, the pieces of road its buildings load onto: zone `z`'s are `first[z]` up to `first[z + 1]`, ascending. */
+interface ZonePieces {
+  first: Int32Array;
+  piece: Int32Array;
+}
+
+function zonePiecesOf(zones: TrafficZones, nodePiece: Int32Array): ZonePieces {
+  const first = new Int32Array(TRAFFIC_ZONES + 1);
+  const out: number[] = [];
+  const seen: number[] = [];
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    seen.length = 0;
+    for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
+      if ((zones.weight[k] ?? 0) <= 0) continue;
+      const p = nodePiece[zones.node[k] ?? 0] ?? NONE;
+      if (p !== NONE && !seen.includes(p)) seen.push(p);
+    }
+    seen.sort((a, b) => a - b);
+    out.push(...seen);
+    first[z + 1] = out.length;
+  }
+  return { first, piece: Int32Array.from(out) };
+}
+
+/** Whether a piece of road holds a loading join of zone `a` and one of zone `b`. */
+function joined(zp: ZonePieces, a: number, b: number): boolean {
+  let i = zp.first[a] ?? 0;
+  const iEnd = zp.first[a + 1] ?? 0;
+  let j = zp.first[b] ?? 0;
+  const jEnd = zp.first[b + 1] ?? 0;
+  while (i < iEnd && j < jEnd) {
+    const p = zp.piece[i] ?? 0;
+    const q = zp.piece[j] ?? 0;
+    if (p === q) return true;
+    if (p < q) i++;
+    else j++;
+  }
+  return false;
+}
+
+/** Whether zone `a` loads onto the piece `piece`. */
+function onPiece(zp: ZonePieces, a: number, piece: number): boolean {
+  for (let i = zp.first[a] ?? 0; i < (zp.first[a + 1] ?? 0); i++) if (zp.piece[i] === piece) return true;
+  return false;
+}
+
+// --- Drive times ---------------------------------------------------------------
+
+/** The 500 m travel zone the point (x, z) is in, an off-map point in the nearest edge one. */
+function travelZoneAt(x: number, z: number): number {
+  const clamp = (v: number): number => {
+    const i = Math.floor(v / CHUNK_SIZE);
+    return i < 0 ? 0 : i >= CHUNKS_PER_SIDE ? CHUNKS_PER_SIDE - 1 : i;
+  };
+  return clamp(z) * CHUNKS_PER_SIDE + clamp(x);
+}
+
+// Imported numbers used in the hot loops, as local constants: a test
+// runner's module transform reads an imported binding through a getter.
+const NO_NODE = NONE;
+const NO_ROUTE = NO_ROUTE_SECONDS;
+const TRAVEL_ZONE_COUNT = TRAVEL_ZONES;
+/** The longest drive a table entry holds, one below NO_ROUTE_SECONDS. */
+const LONGEST_SECONDS = NO_ROUTE_SECONDS - 1;
+
+/**
+ * By traffic zone: the travel zone its drives are read from, the one its
+ * busiest join's node is in, the lower id on a tie, so a zone whose square
+ * shares a travel zone with no road still reads the drive from where its
+ * buildings load. A zone that joins nowhere reads its square's middle.
+ */
+function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: Float64Array): Int32Array {
+  const out = new Int32Array(TRAFFIC_ZONES);
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    let best = NO_NODE;
+    let most = -1;
+    for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
+      const w = zones.weight[k] ?? 0;
+      const n = zones.node[k] ?? NO_NODE;
+      if (w > most || (w === most && n < best)) {
+        best = n;
+        most = w;
+      }
+    }
+    const col = z % TRAFFIC_ZONES_PER_SIDE;
+    const row = Math.floor(z / TRAFFIC_ZONES_PER_SIDE);
+    out[z] =
+      best === NO_NODE
+        ? travelZoneAt((col + 0.5) * TRAFFIC_ZONE_SIZE, (row + 0.5) * TRAFFIC_ZONE_SIZE)
+        : travelZoneAt(nodeX[best] ?? 0, nodeZ[best] ?? 0);
+  }
+  return out;
+}
+
+/** Free-flow seconds between travel zones `a` and `b` from the copied table, NO_ROUTE_SECONDS for none. */
+function driveSeconds(input: TripsInput, a: number, b: number): number {
+  const { travelTable, travelSources } = input;
+  if (travelSources.length === 0 || travelSources[a] === NO_NODE || travelSources[b] === NO_NODE) return NO_ROUTE;
+  if (a === b) return ROUTING_BALANCE.travelTimes.sameZoneSeconds;
+  return travelTable[a * TRAVEL_ZONE_COUNT + b] ?? NO_ROUTE;
+}
+
+/**
+ * Whole seconds to drive from (x1, z1) to (x2, z2) in a straight line at
+ * street speed, for a pair a road joins that the travel table has no route
+ * for: its 500 m zones measure from source nodes that may be on another
+ * piece of road than the zones' own buildings load onto.
+ */
+function straightSeconds(x1: number, z1: number, x2: number, z2: number): number {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const seconds = round(Math.sqrt(dx * dx + dz * dz) * STREET_SECONDS_PER_METRE);
+  return seconds < LONGEST_SECONDS ? seconds : LONGEST_SECONDS;
+}
+
+// --- Building the table ----------------------------------------------------------
+
+/** A class's table as it is built, row by row in origin order. */
+interface RowWriter {
+  /** Adds a pair to origin `origin`'s row, which must be this row or a later one, destinations ascending. All-zero pairs are left out. */
+  add(origin: number, dest: number, c0: number, c1: number, c2: number, c3: number): void;
+  /** The finished table. */
+  done(): ClassTrips;
+}
+
+/** A writer for a table of at most `most` pairs. */
+function rowWriter(most: number): RowWriter {
+  const first = new Int32Array(TRAFFIC_ZONES + 1);
+  const to = new Int32Array(most);
+  const cars = new Uint32Array(most * PERIODS.length);
+  let pairs = 0;
+  let row = 0;
+  const open = (origin: number): void => {
+    while (row < origin) first[++row] = pairs;
+  };
+  return {
+    add(origin, dest, c0, c1, c2, c3) {
+      open(origin);
+      if (c0 === 0 && c1 === 0 && c2 === 0 && c3 === 0) return;
+      to[pairs] = dest;
+      const at = pairs * PERIODS.length;
+      cars[at] = c0;
+      cars[at + 1] = c1;
+      cars[at + 2] = c2;
+      cars[at + 3] = c3;
+      pairs++;
+    },
+    done() {
+      open(TRAFFIC_ZONES);
+      return { first, to: to.slice(0, pairs), cars: cars.slice(0, pairs * PERIODS.length) };
+    },
+  };
+}
+
+// A shop zone's place in an origin's nearest, packed in one number so the
+// smaller is the nearer: its drive in seconds, then its straight distance in
+// zone sides squared, then its id. Each part fits its bits on the 48 by 48
+// grid, and the whole stays below 2^53, so the number is exact.
+const ID_BITS = 4096;
+const DISTANCE_BITS = 8192;
+if (TRAFFIC_ZONES > ID_BITS || 2 * (TRAFFIC_ZONES_PER_SIDE - 1) * (TRAFFIC_ZONES_PER_SIDE - 1) >= DISTANCE_BITS) {
+  throw new RangeError("trips: the traffic zone grid is too large to rank destinations in one number");
+}
+const SECONDS_BITS = ID_BITS * DISTANCE_BITS;
+
+/** One kind's nearest shop zones for an origin: up to `keep` ranks, nearest first. */
+interface Nearest {
+  readonly longest: number;
+  readonly rank: Float64Array;
+  count: number;
+}
+
+function nearest(longest: number, keep: number): Nearest {
+  return { longest, rank: new Float64Array(keep), count: 0 };
+}
+
+/** Puts `rank` in `n` if it is among the nearest, the farthest falling off the end. */
+function offer(n: Nearest, rank: number): void {
+  const { rank: ranks } = n;
+  let at = n.count < ranks.length ? n.count++ : ranks.length - 1;
+  while (at > 0 && rank < (ranks[at - 1] ?? 0)) {
+    ranks[at] = ranks[at - 1] ?? 0;
+    at--;
+  }
+  ranks[at] = rank;
+}
+
+/** Whether `rank` would go into `n`. */
+function wouldTake(n: Nearest, seconds: number, rank: number): boolean {
+  return seconds <= n.longest && (n.count < n.rank.length || rank < (n.rank[n.rank.length - 1] ?? 0));
+}
+
+/** The shop zones, ascending, each with its travel zone and its place on the grid. */
+interface ShopZones {
+  zone: Int32Array;
+  travel: Int32Array;
+  column: Int32Array;
+  rowOf: Int32Array;
+}
+
+function shopZonesOf(zones: readonly number[], travelOf: Int32Array): ShopZones {
+  return {
+    zone: Int32Array.from(zones),
+    travel: Int32Array.from(zones, (z) => travelOf[z] ?? 0),
+    column: Int32Array.from(zones, (z) => z % TRAFFIC_ZONES_PER_SIDE),
+    rowOf: Int32Array.from(zones, (z) => Math.floor(z / TRAFFIC_ZONES_PER_SIDE)),
+  };
+}
+
+/**
+ * Fills `shop` and `cargo`, either of which may be null, with origin `o`'s
+ * nearest shop zones within each one's longest drive that a road joins to
+ * it, in one pass over the shop zones.
+ */
+function findShops(input: TripsInput, zones: TrafficZones, zp: ZonePieces, travelOf: Int32Array, o: number, shops: ShopZones, shop: Nearest | null, cargo: Nearest | null): void {
+  if (shop) shop.count = 0;
+  if (cargo) cargo.count = 0;
+  const { travelTable, travelSources } = input;
+  const from = travelOf[o] ?? 0;
+  const tableHasFrom = travelSources.length > 0 && travelSources[from] !== NO_NODE;
+  const longest = Math.max(shop?.longest ?? -1, cargo?.longest ?? -1);
+  const same = ROUTING_BALANCE.travelTimes.sameZoneSeconds;
+  const row = from * TRAVEL_ZONE_COUNT;
+  const col = o % TRAFFIC_ZONES_PER_SIDE;
+  const line = Math.floor(o / TRAFFIC_ZONES_PER_SIDE);
+  const x = zones.centreX[o] ?? 0;
+  const z = zones.centreZ[o] ?? 0;
+  const { zone, travel, column, rowOf } = shops;
+  for (let i = 0; i < zone.length; i++) {
+    const to = travel[i] ?? 0;
+    const d = zone[i] ?? 0;
+    let seconds = !tableHasFrom || travelSources[to] === NO_NODE ? NO_ROUTE : to === from ? same : (travelTable[row + to] ?? NO_ROUTE);
+    // Known to be joined: checked already, for a pair the table has no route for.
+    let known = false;
+    if (seconds === NO_ROUTE) {
+      if (!joined(zp, o, d)) continue;
+      known = true;
+      seconds = straightSeconds(x, z, zones.centreX[d] ?? 0, zones.centreZ[d] ?? 0);
+    }
+    if (seconds > longest) continue;
+    const di = (column[i] ?? 0) - col;
+    const dj = (rowOf[i] ?? 0) - line;
+    const rank = seconds * SECONDS_BITS + (di * di + dj * dj) * ID_BITS + d;
+    const toShop = shop !== null && wouldTake(shop, seconds, rank);
+    const toCargo = cargo !== null && wouldTake(cargo, seconds, rank);
+    if ((!toShop && !toCargo) || (!known && !joined(zp, o, d))) continue;
+    if (toShop) offer(shop, rank);
+    if (toCargo) offer(cargo, rank);
+  }
+}
+
+/** `n`'s shop zones in ascending id, each with its weight: its shop workers times `jobWeight` of the drive. */
+function weighed(n: Nearest, shopWorkers: Float64Array): { dest: number[]; weight: number[] } {
+  const ranks = [...n.rank.subarray(0, n.count)];
+  const dest = ranks.map((r) => r % ID_BITS).sort((a, b) => a - b);
+  const seconds = new Map(ranks.map((r) => [r % ID_BITS, Math.floor(r / SECONDS_BITS)]));
+  return { dest, weight: dest.map((d) => (shopWorkers[d] ?? 0) * jobWeight(seconds.get(d) ?? 0)) };
+}
+
+/** Adds `cars` a day split by `weight` over `dest` to `row`'s origin, spread over the periods by `share`. */
+function addSplit(
+  out: { dest: number; cars: number[] }[],
+  dest: readonly number[],
+  weight: readonly number[],
+  carsPerDay: number,
+  share: readonly number[],
+): void {
+  let total = 0;
+  for (const w of weight) total += w;
+  for (let i = 0; i < dest.length; i++) {
+    const day = (carsPerDay * (weight[i] ?? 0)) / total;
+    out.push({ dest: dest[i] ?? 0, cars: share.map((s) => round(day * s * CAR_UNITS)) });
+  }
+}
+
+/** Origin-to-destination pairs with a count each, by origin, destinations ascending. */
+interface PairCounts {
+  first: Int32Array;
+  to: Int32Array;
+  count: Float64Array;
+}
+
+/** `pairs` turned round: rows by destination, each listing its origins ascending. */
+function transpose(pairs: PairCounts): PairCounts {
+  const first = new Int32Array(TRAFFIC_ZONES + 1);
+  for (let k = 0; k < pairs.to.length; k++) {
+    const d = pairs.to[k] ?? 0;
+    first[d + 1] = (first[d + 1] ?? 0) + 1;
+  }
+  for (let z = 0; z < TRAFFIC_ZONES; z++) first[z + 1] = (first[z] ?? 0) + (first[z + 1] ?? 0);
+  const fill = first.slice(0, TRAFFIC_ZONES);
+  const to = new Int32Array(pairs.to.length);
+  const count = new Float64Array(pairs.to.length);
+  for (let o = 0; o < TRAFFIC_ZONES; o++) {
+    for (let k = pairs.first[o] ?? 0; k < (pairs.first[o + 1] ?? 0); k++) {
+      const d = pairs.to[k] ?? 0;
+      const at = fill[d] ?? 0;
+      to[at] = o;
+      count[at] = pairs.count[k] ?? 0;
+      fill[d] = at + 1;
+    }
+  }
+  return { first, to, count };
+}
+
+/**
+ * The trip table for the city `input` was copied from. A pure function of
+ * `input`, which it does not change: the same input gives the same bytes on
+ * every host and every run.
+ */
+export function tripsOf(input: TripsInput): TripTable {
+  const B = TRAFFIC_BALANCE;
+  const zones = buildTrafficZonesFrom(input, { placed: input.lotPlaced, x: input.lotX, z: input.lotZ, firstSeg: input.lotFirstSeg });
+  const nodePiece = piecesOf(input);
+  const zp = zonePiecesOf(zones, nodePiece);
+  const zoneOf = zones.buildingZone;
+  const { popFlags, popHome, popWork, popSize, popChildren, popWealth, buildingFlags, buildingType } = input;
+  const dropped = new Float64Array(TRIP_CLASSES.length);
+
+  // Each pop's workers, and the people working at each building.
+  const popWorkers = new Float64Array(popFlags.length);
+  const working = new Float64Array(buildingFlags.length);
+  for (let p = 0; p < popFlags.length; p++) {
+    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const work = popWork[p] ?? NO_WORK;
+    if (work === NO_WORK) continue;
+    const workers = workersFor(popSize[p] ?? 0, popChildren[p] ?? 0);
+    popWorkers[p] = workers;
+    working[work] = (working[work] ?? 0) + workers;
+  }
+
+  // --- Commutes: workers by home zone and work zone, the pops in id order.
+  const commuteHome = new Int32Array(popFlags.length).fill(NO_ZONE);
+  const commuteWork = new Int32Array(popFlags.length);
+  const commuteWorkers = new Float64Array(popFlags.length);
+  const perOrigin = new Int32Array(TRAFFIC_ZONES + 1);
+  let droppedWorkers = 0;
+  for (let p = 0; p < popFlags.length; p++) {
+    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const home = popHome[p] ?? NO_HOME;
+    const work = popWork[p] ?? NO_WORK;
+    const workers = popWorkers[p] ?? 0;
+    if (home === NO_HOME || work === NO_WORK || workers === 0) continue;
+    const a = zoneOf[home] ?? NO_ZONE;
+    const b = zoneOf[work] ?? NO_ZONE;
+    if (a === NO_ZONE || b === NO_ZONE || !joined(zp, a, b)) {
+      droppedWorkers += workers;
+      continue;
+    }
+    commuteHome[p] = a;
+    commuteWork[p] = b;
+    commuteWorkers[p] = workers;
+    perOrigin[a + 1] = (perOrigin[a + 1] ?? 0) + 1;
+  }
+  for (let z = 0; z < TRAFFIC_ZONES; z++) perOrigin[z + 1] = (perOrigin[z] ?? 0) + (perOrigin[z + 1] ?? 0);
+  const byOrigin = new Int32Array(perOrigin[TRAFFIC_ZONES] ?? 0);
+  {
+    const fill = perOrigin.slice(0, TRAFFIC_ZONES);
+    for (let p = 0; p < popFlags.length; p++) {
+      const a = commuteHome[p] ?? NO_ZONE;
+      if (a === NO_ZONE) continue;
+      byOrigin[fill[a] ?? 0] = p;
+      fill[a] = (fill[a] ?? 0) + 1;
+    }
+  }
+  const sum = new Float64Array(TRAFFIC_ZONES);
+  const touched: number[] = [];
+  const pairFirst = new Int32Array(TRAFFIC_ZONES + 1);
+  const pairTo: number[] = [];
+  const pairCount: number[] = [];
+  for (let a = 0; a < TRAFFIC_ZONES; a++) {
+    touched.length = 0;
+    for (let k = perOrigin[a] ?? 0; k < (perOrigin[a + 1] ?? 0); k++) {
+      const p = byOrigin[k] ?? 0;
+      const b = commuteWork[p] ?? 0;
+      if (sum[b] === 0) touched.push(b);
+      sum[b] = (sum[b] ?? 0) + (commuteWorkers[p] ?? 0);
+    }
+    touched.sort((x, y) => x - y);
+    for (const b of touched) {
+      pairTo.push(b);
+      pairCount.push(sum[b] ?? 0);
+      sum[b] = 0;
+    }
+    pairFirst[a + 1] = pairTo.length;
+  }
+  const out: PairCounts = { first: pairFirst, to: Int32Array.from(pairTo), count: Float64Array.from(pairCount) };
+  const back = transpose(out);
+  const commutes = rowWriter(out.to.length + back.to.length);
+  {
+    const perWorker = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
+    const outShare = PERIODS.map((p) => B.periods.share.commuteOut[p] * perWorker * CAR_UNITS);
+    const homeShare = PERIODS.map((p) => B.periods.share.commuteHome[p] * perWorker * CAR_UNITS);
+    const c = [0, 0, 0, 0];
+    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+      // Merge the trips out of `o` with the trips home to `o`, by destination.
+      let i = out.first[o] ?? 0;
+      const iEnd = out.first[o + 1] ?? 0;
+      let j = back.first[o] ?? 0;
+      const jEnd = back.first[o + 1] ?? 0;
+      while (i < iEnd || j < jEnd) {
+        const di = i < iEnd ? (out.to[i] ?? 0) : Infinity;
+        const dj = j < jEnd ? (back.to[j] ?? 0) : Infinity;
+        const d = di < dj ? di : dj;
+        const going = di === d ? (out.count[i++] ?? 0) : 0;
+        const coming = dj === d ? (back.count[j++] ?? 0) : 0;
+        for (let p = 0; p < PERIODS.length; p++) c[p] = round(going * (outShare[p] ?? 0)) + round(coming * (homeShare[p] ?? 0));
+        commutes.add(o, d, c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0);
+      }
+    }
+    dropped[0] = round(droppedWorkers * 2 * perWorker * CAR_UNITS);
+  }
+
+  // --- Shopping and freight made by each zone, and where they can go.
+  const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
+  const perHousehold = B.trips.peoplePerHousehold.value;
+  const shopTrips = new Float64Array(TRAFFIC_ZONES);
+  let droppedShopTrips = 0;
+  for (let p = 0; p < popFlags.length; p++) {
+    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const home = popHome[p] ?? NO_HOME;
+    if (home === NO_HOME) continue;
+    const zone = zoneOf[home] ?? NO_ZONE;
+    const size = popSize[p] ?? 0;
+    // A pop in a density 1 home is a household; a larger block of people in flats or a tower is several.
+    const households = (DENSITY[buildingType[home] ?? 0] ?? 1) <= 1 || size <= perHousehold ? 1 : size / perHousehold;
+    const trips = households * (shoppingRate[popWealth[p] ?? 0] ?? 0);
+    if (zone === NO_ZONE) droppedShopTrips += trips;
+    else shopTrips[zone] = (shopTrips[zone] ?? 0) + trips;
+  }
+  const freightRate = freightRates();
+  const freightTrips = new Float64Array(TRAFFIC_ZONES);
+  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+  for (let id = 0; id < buildingFlags.length; id++) {
+    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
+    const people = working[id] ?? 0;
+    if (people === 0) continue;
+    const type = buildingType[id] ?? 0;
+    const zone = zoneOf[id] ?? NO_ZONE;
+    const freight = people * (freightRate[type] ?? 0);
+    if (zone === NO_ZONE) {
+      dropped[2] = (dropped[2] ?? 0) + freight;
+      continue;
+    }
+    freightTrips[zone] = (freightTrips[zone] ?? 0) + freight;
+    if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
+  }
+  dropped[1] = droppedShopTrips / B.trips.peoplePerCar.values.shopping;
+  const shopZoneList: number[] = [];
+  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
+  const travelOf = travelZonesOf(zones, input.nodeX, input.nodeZ);
+  const shopZones = shopZonesOf(shopZoneList, travelOf);
+
+  // The outside connections: each one's piece of road and travel zone.
+  const { connections } = input;
+  const connectionPiece = Int32Array.from(connections, (n) => nodePiece[n] ?? NONE);
+  const connectionTravel = Int32Array.from(connections, (n) => travelZoneAt(input.nodeX[n] ?? 0, input.nodeZ[n] ?? 0));
+
+  const keep = B.sparse.destinationsPerOrigin.value;
+  const longest = B.sparse.longestDriveSeconds.values;
+  const shoppingShare = PERIODS.map((p) => B.periods.share.shopping[p]);
+  const freightShare = PERIODS.map((p) => B.periods.share.freight[p]);
+  const outsideShare = B.trips.freightOutsideShare.value;
+  const shopping = rowWriter(TRAFFIC_ZONES * keep);
+  const freight = rowWriter(TRAFFIC_ZONES * (keep + connections.length));
+  const row: { dest: number; cars: number[] }[] = [];
+  const emit = (writer: RowWriter, o: number): void => {
+    for (const { dest, cars } of row) writer.add(o, dest, cars[0] ?? 0, cars[1] ?? 0, cars[2] ?? 0, cars[3] ?? 0);
+    row.length = 0;
+  };
+
+  const shopNear = nearest(longest.shopping, keep);
+  const cargoNear = nearest(longest.freight, keep);
+  const unserved = new Float64Array(TRIP_CLASSES.length);
+  for (let o = 0; o < TRAFFIC_ZONES; o++) {
+    const trips = shopTrips[o] ?? 0;
+    const vehicles = freightTrips[o] ?? 0;
+    if (trips <= 0 && vehicles <= 0) continue;
+    // A zone no road joins has no route anywhere; one with a road and no shop in reach has nowhere to go.
+    const roaded = (zp.first[o + 1] ?? 0) > (zp.first[o] ?? 0);
+    findShops(input, zones, zp, travelOf, o, shopZones, trips > 0 ? shopNear : null, vehicles > 0 ? cargoNear : null);
+    if (trips > 0) {
+      const cars = trips / B.trips.peoplePerCar.values.shopping;
+      const { dest, weight } = weighed(shopNear, shopWorkers);
+      if (weight.some((w) => w > 0)) addSplit(row, dest, weight, cars, shoppingShare);
+      else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
+      else dropped[1] = (dropped[1] ?? 0) + cars;
+      emit(shopping, o);
+    }
+
+    if (vehicles > 0) {
+      const shops = weighed(cargoNear, shopWorkers);
+      const outDest: number[] = [];
+      const outWeight: number[] = [];
+      const from = travelOf[o] ?? 0;
+      for (let k = 0; k < connections.length; k++) {
+        if (!onPiece(zp, o, connectionPiece[k] ?? NONE)) continue;
+        // Joined by road: the table's drive, or where it has none, the straight one.
+        const table = driveSeconds(input, from, connectionTravel[k] ?? 0);
+        const node = connections[k] ?? 0;
+        const seconds = table !== NO_ROUTE ? table : straightSeconds(zones.centreX[o] ?? 0, zones.centreZ[o] ?? 0, input.nodeX[node] ?? 0, input.nodeZ[node] ?? 0);
+        outDest.push(OUTSIDE_DESTINATION + k);
+        outWeight.push(jobWeight(seconds));
+      }
+      // Each part goes where it goes or is counted: a factory cut off from outside loses its outside share.
+      const outside = vehicles * outsideShare;
+      const toShop = vehicles - outside;
+      if (shops.weight.some((w) => w > 0)) addSplit(row, shops.dest, shops.weight, toShop, freightShare);
+      else if (roaded) unserved[2] = (unserved[2] ?? 0) + toShop;
+      else dropped[2] = (dropped[2] ?? 0) + toShop;
+      if (outWeight.length > 0) addSplit(row, outDest, outWeight, outside, freightShare);
+      else dropped[2] = (dropped[2] ?? 0) + outside;
+      emit(freight, o);
+    }
+  }
+
+  dropped[1] = round((dropped[1] ?? 0) * CAR_UNITS);
+  dropped[2] = round((dropped[2] ?? 0) * CAR_UNITS);
+  for (let c = 0; c < unserved.length; c++) unserved[c] = round((unserved[c] ?? 0) * CAR_UNITS);
+  return { commute: commutes.done(), shopping: shopping.done(), freight: freight.done(), droppedCars: dropped, unservedCars: unserved };
+}
+
+/** Bytes the table's arrays hold. */
+export function tripTableBytes(table: TripTable): number {
+  let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength;
+  for (const c of TRIP_CLASSES) bytes += table[c].first.byteLength + table[c].to.byteLength + table[c].cars.byteLength;
+  return bytes;
+}
+
+/** The table's arrays as one flat object, for a job's output or a byte comparison. */
+export function tripTableData(table: TripTable): JobData {
+  const data: JobData = { droppedCars: table.droppedCars, unservedCars: table.unservedCars };
+  for (const c of TRIP_CLASSES) {
+    data[`${c}First`] = table[c].first;
+    data[`${c}To`] = table[c].to;
+    data[`${c}Cars`] = table[c].cars;
+  }
+  return data;
+}

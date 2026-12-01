@@ -37,7 +37,9 @@
 // bench (traffic-zones.bench.ts) times the build: about 4 ms on the 30,000
 // segment city and 14 to 20 ms on the scale town and its 60,000 buildings,
 // too long for the step's 20 ms tick, so the job builds it in its work, from
-// the roads and buildings it copied on its start tick (#475), not in the step.
+// the roads and buildings it copied on its start tick (#475), not in the step:
+// `zoneLotsOf` and the road arrays are that copy, and `buildTrafficZonesFrom`
+// the build from it.
 //
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products, one division
 // and `Math.sqrt`.
@@ -55,9 +57,7 @@ import {
   SEG_FIXED,
   isNode,
   nextSegmentAt,
-  nodeIdLimit,
   segmentAtLevel,
-  segmentIdLimit,
   type RoadNetwork,
 } from "../roads/network";
 import type { SimState } from "../state";
@@ -77,7 +77,7 @@ export const TRAFFIC_ZONES = TRAFFIC_ZONES_PER_SIDE * TRAFFIC_ZONES_PER_SIDE;
 export const NO_ZONE = -1;
 
 /** Seconds a metre takes at street speed: 3.6 over its km/h. */
-const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
+export const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
 
 /** By road type index, whether its nodes may join a zone. */
 const JOINS: readonly boolean[] = ROAD_TYPES.map((t) => TRAFFIC_BALANCE.zones.joinRoadTypes.includes(t.id));
@@ -166,13 +166,45 @@ export interface FiledJoinNodes {
   inZone: Int32Array;
 }
 
+/**
+ * The road arrays the zones are built from: the network's own, or the copy
+ * a job took of them on its start tick (trips.ts).
+ */
+export type ZoneRoads = Pick<RoadNetwork, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segLevelA" | "segLevelB" | "segFlags">;
+
+/**
+ * The buildings the zones are built from, by building id: 1 in `placed` for
+ * a live building whose lot is there, its lot's centre, and the segment its
+ * lot's first cell fronts.
+ */
+export interface ZoneLots {
+  placed: Uint8Array;
+  x: Float64Array;
+  z: Float64Array;
+  firstSeg: Int32Array;
+}
+
+/** Every building's lot as the zones read it, from `state` as it is now: fresh arrays, a copy. */
+export function zoneLotsOf(state: SimState): ZoneLots {
+  const n = state.buildings.flags.length;
+  const placed = new Uint8Array(n);
+  const x = new Float64Array(n);
+  const z = new Float64Array(n);
+  forPlacedBuildings(state, (id, lx, lz) => {
+    placed[id] = 1;
+    x[id] = lx;
+    z[id] = lz;
+  });
+  return { placed, x, z, firstSeg: state.buildings.firstSeg.slice(0, n) };
+}
+
 /** Files every node of `net` that can join a zone by the zone it is in. */
-export function fileJoinNodes(net: RoadNetwork): FiledJoinNodes {
-  const limit = nodeIdLimit(net);
+export function fileJoinNodes(net: ZoneRoads): FiledJoinNodes {
+  const limit = net.nodeFlags.length;
   // A node joins when one of its segments lets it (`canJoinTrafficZone`):
   // one pass over the segments marks them, rather than a walk of every node's list.
   const joins = new Uint8Array(limit);
-  const segs = segmentIdLimit(net);
+  const segs = net.segFlags.length;
   for (let seg = 0; seg < segs; seg++) {
     if (((net.segFlags[seg] ?? 0) & (SEG_ALIVE | SEG_FIXED)) !== SEG_ALIVE || net.segNetwork[seg] !== NETWORK_ROAD) continue;
     if (JOINS[net.segType[seg] ?? 0] !== true || net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND) continue;
@@ -205,7 +237,7 @@ export function fileJoinNodes(net: RoadNetwork): FiledJoinNodes {
  * the nodes `filed` by zone. A node in ring r is at least (r - 1) zone sides
  * away, so the search stops once that is past the best found.
  */
-export function nearestJoinNode(net: RoadNetwork, filed: FiledJoinNodes, x: number, z: number): number {
+export function nearestJoinNode(net: ZoneRoads, filed: FiledJoinNodes, x: number, z: number): number {
   const { inFirst, inZone } = filed;
   const n = TRAFFIC_ZONES_PER_SIDE;
   const ci = zoneIndex(x);
@@ -243,26 +275,36 @@ export function nearestJoinNode(net: RoadNetwork, filed: FiledJoinNodes, x: numb
  * buildings before it.
  */
 export function buildTrafficZones(state: SimState): TrafficZones {
-  const net = state.roads;
-  const b = state.buildings;
+  return buildTrafficZonesFrom(state.roads, zoneLotsOf(state));
+}
+
+/**
+ * Every zone's joins from road and building arrays alone: what the
+ * assignment job runs in its work, on what it copied on its start tick.
+ */
+export function buildTrafficZonesFrom(net: ZoneRoads, lots: ZoneLots): TrafficZones {
 
   // The nodes that can join, filed by the zone they are in, ascending id.
-  const limit = nodeIdLimit(net);
+  const limit = net.nodeFlags.length;
   const filed = fileJoinNodes(net);
   const { nodeZone, inFirst, inZone } = filed;
 
   // Each building's zone, and each zone's buildings and the sum of their centres, in id order.
-  const buildingZone = new Int32Array(b.flags.length).fill(NO_ZONE);
+  const { x: lotX, z: lotZ, placed } = lots;
+  const buildingZone = new Int32Array(placed.length).fill(NO_ZONE);
   const buildings = new Int32Array(TRAFFIC_ZONES);
   const sumX = new Float64Array(TRAFFIC_ZONES);
   const sumZ = new Float64Array(TRAFFIC_ZONES);
-  forPlacedBuildings(state, (id, x, z) => {
+  for (let id = 0; id < placed.length; id++) {
+    if (placed[id] !== 1) continue;
+    const x = lotX[id] ?? 0;
+    const z = lotZ[id] ?? 0;
     const zone = trafficZoneAt(x, z);
     buildingZone[id] = zone;
     buildings[zone] = (buildings[zone] ?? 0) + 1;
     sumX[zone] = (sumX[zone] ?? 0) + x;
     sumZ[zone] = (sumZ[zone] ?? 0) + z;
-  });
+  }
 
   // Centres, and the nearest node for a zone with buildings and no node inside.
   const centreX = new Float64Array(TRAFFIC_ZONES);
@@ -329,13 +371,12 @@ export function buildTrafficZones(state: SimState): TrafficZones {
 
   // Weights: each building once, at the nearer end of the segment it
   // fronts that joins its zone, else at its zone's join nearest its lot.
-  const { x: lotX, z: lotZ } = lotCentres(state);
   for (let id = 0; id < buildingZone.length; id++) {
     const zone = buildingZone[id] ?? NO_ZONE;
     if (zone === NO_ZONE || outside[zone] === 1) continue;
     const x = lotX[id] ?? 0;
     const z = lotZ[id] ?? 0;
-    const seg = b.firstSeg[id] ?? 0;
+    const seg = lots.firstSeg[id] ?? 0;
     let best = NONE;
     let bestD2 = Infinity;
     // The street's two ends, then, where neither joins the zone, every join of the zone.
