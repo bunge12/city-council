@@ -14,9 +14,11 @@
 //   geometry, colours and window pattern, so a chunk changing between it
 //   and the full form keeps its shapes and colours. A chunk that leaves
 //   frees it, which bounds its memory by the radius, not the city.
-// - box: each building a plain box of its footprint and height, in its wall
-//   and roof colours, all of a chunk's in one mesh. Chunks further out in
-//   the street and district bands, where a building is a few pixels.
+// - box: each building a few boxes, one for each storey of its shape
+//   (`massesOf`: a podium and its tower, each tier of a set-back tower), in
+//   its wall and roof colours with its window pattern, all of a chunk's in
+//   one mesh. Chunks further out in the street and district bands, where a
+//   building is a few pixels.
 // - flat: each building a flat block on the ground, coloured by its zone
 //   and density. The city band, where every chunk is in view, so the
 //   blocks of `BUILDINGS.flatGroup` × `flatGroup` chunks share one mesh
@@ -30,7 +32,7 @@
 
 import type { ZoomBand } from "../camera/zoom-band";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
-import { baysOn, SURFACE, type ModelArrays } from "../theme/model";
+import { baysOn, FACADE, SURFACE, type ModelArrays } from "../theme/model";
 import { BUILDINGS } from "./config";
 
 export type BuildingForm = "full" | "simple" | "box" | "flat";
@@ -208,6 +210,227 @@ export function modelExtent(positions: ArrayLike<number>, surfaces: ArrayLike<nu
 }
 
 /**
+ * One wall of a mass as the box form draws it: the surface and window
+ * pattern of the model's wall it stands for, carried over to the whole side
+ * of the box by the lines the model's own facade follows, so its windows
+ * keep their size and rhythm. Along the face the facade's start is `t0` at
+ * `h0` and moves by `dt` a metre, `h` being z on a side facing ±x and x on
+ * one facing ±z; up the face it is `f0` floors at `y0` and moves by `df` a
+ * metre. `span` is the face's length in windows, as `ModelArrays.facades`
+ * holds it.
+ */
+export interface MassSide {
+  surface: number;
+  kind: number;
+  span: number;
+  h0: number;
+  t0: number;
+  dt: number;
+  y0: number;
+  f0: number;
+  df: number;
+}
+
+/**
+ * A box of the box form (PRD, "Building levels of detail"): one storey of a
+ * building's shape, such as a podium, the tower on it or one of its
+ * set-backs, in its model's frame. `sides` are its walls facing +x, -x, +z
+ * and -z, in `BOX_FACES` order.
+ */
+export interface Mass extends Extent {
+  sides: readonly MassSide[];
+}
+
+/** A plain wall: no window pattern. */
+const PLAIN_SIDE: MassSide = { surface: SURFACE.wall, kind: 0, span: 0, h0: 0, t0: 0, dt: 0, y0: 0, f0: 0, df: 0 };
+
+/** The box round a whole extent, with plain walls: the box form before masses, and the fallback for a model with no parts. */
+export function plainMass(e: Extent): Mass {
+  return { ...e, sides: [PLAIN_SIDE, PLAIN_SIDE, PLAIN_SIDE, PLAIN_SIDE] };
+}
+
+/** How `massesOf` cuts a model into boxes, in metres and shares of a footprint. */
+export interface MassLimits {
+  /** The most boxes a building keeps standing on its others, its top storeys; every box on the ground stays. */
+  most: number;
+  /** How far a part can stick out past what it stands on and still count as on it: an eave, a cornice. */
+  reach: number;
+  /** A part covering at least this share of the footprint it stands on carries that box up; a smaller one starts a box of its own. */
+  similar: number;
+  /** A box standing less than this above the ground, or narrower than `thin`, is left out: a stoop, a porch roof, a spire. */
+  low: number;
+  thin: number;
+}
+
+/** The outward directions of a mass's four walls, x and z, in `BOX_FACES` order. */
+const SIDE_NORMALS: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/**
+ * A model as a few boxes, one for each storey of its shape (issue #507): a
+ * tower on a podium is the podium's box and the tower's, a set-back tower
+ * one box a tier, and a house one box from its foundations to its ridge.
+ * Built from `m`'s parts (theme/model.ts), lowest first, leaving out
+ * vertices of the surfaces in `skip`: a part that stands on a box and
+ * covers about its footprint (`limits.similar`, give or take
+ * `limits.reach`) carries that box up; one inside a box's height adds
+ * nothing; anything else starts a box of its own. Boxes too low or thin to
+ * see that far out go (`limits.low`, `limits.thin`), and past `limits.most` storeys on
+ * others a building loses its smallest top ones, never a box on the ground. Each box's
+ * walls take the window pattern of the largest patterned wall of its parts
+ * facing the same way, an upper floors' before a shop front's, or failing
+ * one the largest wall.
+ *
+ * One box round the whole model made a tower on a podium a slab the
+ * podium's width at the tower's height, and drew a glass tower grey.
+ */
+export function massesOf(m: ModelArrays, skip: readonly number[], limits: MassLimits): Mass[] {
+  const total = m.surfaces.length;
+  const starts = m.parts && m.parts.length > 0 ? m.parts : Uint32Array.of(0);
+  interface Part extends Extent {
+    from: number;
+    to: number;
+  }
+  const parts: Part[] = [];
+  for (let p = 0; p < starts.length; p++) {
+    const from = starts[p] ?? 0;
+    const to = p + 1 < starts.length ? (starts[p + 1] ?? total) : total;
+    const e: Part = { from, to, minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (let v = from; v < to; v++) {
+      if (skip.includes(m.surfaces[v] ?? -1)) continue;
+      const x = m.positions[v * 3] ?? 0;
+      const y = m.positions[v * 3 + 1] ?? 0;
+      const z = m.positions[v * 3 + 2] ?? 0;
+      e.minX = Math.min(e.minX, x);
+      e.maxX = Math.max(e.maxX, x);
+      e.minY = Math.min(e.minY, y);
+      e.maxY = Math.max(e.maxY, y);
+      e.minZ = Math.min(e.minZ, z);
+      e.maxZ = Math.max(e.maxZ, z);
+    }
+    if (e.minX <= e.maxX) parts.push(e);
+  }
+  if (parts.length === 0) return [plainMass(modelExtent(m.positions, m.surfaces, skip))];
+  // Lowest first, and in the model's order where two start level.
+  parts.sort((a, b) => a.minY - b.minY || a.from - b.from);
+  const area = (e: Extent) => Math.max(0, e.maxX - e.minX) * Math.max(0, e.maxZ - e.minZ);
+  const r = limits.reach;
+  const within = (inner: Extent, outer: Extent) => inner.minX >= outer.minX - r && inner.maxX <= outer.maxX + r && inner.minZ >= outer.minZ - r && inner.maxZ <= outer.maxZ + r;
+  /** A box, the parts it stands for, and the box it stands on, or null for one on the ground. */
+  interface Box {
+    extent: Extent;
+    parts: Part[];
+    on: Box | null;
+  }
+  const boxes: Box[] = [];
+  for (const part of parts) {
+    // The latest box it stands on or in: the highest storey under it.
+    let host: Box | null = null;
+    for (let k = boxes.length - 1; k >= 0; k--) {
+      const b = boxes[k] as Box;
+      if (within(part, b.extent) && part.minY <= b.extent.maxY + r && part.maxY > b.extent.minY) {
+        host = b;
+        break;
+      }
+    }
+    if (host && part.maxY <= host.extent.maxY + r) {
+      // A cap or a parapet: the box's top is its top.
+      host.extent.maxY = Math.max(host.extent.maxY, part.maxY);
+      host.parts.push(part);
+    } else if (host && area(part) >= limits.similar * area(host.extent)) {
+      host.extent.maxY = Math.max(host.extent.maxY, part.maxY);
+      host.parts.push(part);
+    } else {
+      boxes.push({ extent: { minX: part.minX, maxX: part.maxX, minY: part.minY, maxY: part.maxY, minZ: part.minZ, maxZ: part.maxZ }, parts: [part], on: host });
+    }
+  }
+  // Too low or too thin to see past the simple form's reach: a stoop, a porch roof, a spire. A building on a low one, such as a
+  // split slab on its foundations, reaches down to the low one's bottom, so it does not float over a slope.
+  const seen = (e: Extent) => e.maxY - Math.max(e.minY, 0) >= limits.low && Math.min(e.maxX - e.minX, e.maxZ - e.minZ) >= limits.thin;
+  for (const low of boxes) {
+    if (seen(low.extent) || low.extent.maxY - Math.max(low.extent.minY, 0) >= limits.low) continue;
+    for (const b of boxes) if (b !== low && Math.abs(b.extent.minY - low.extent.maxY) <= r && within(b.extent, low.extent)) b.extent.minY = Math.min(b.extent.minY, low.extent.minY);
+  }
+  const shown = boxes.filter((b) => seen(b.extent));
+  if (shown.length === 0) return [plainMass(modelExtent(m.positions, m.surfaces, skip))];
+  // A box whose footing went with the low or thin ones stands on the ground now.
+  for (const b of shown) if (b.on && !shown.includes(b.on)) b.on = null;
+  // Over `limits.most` storeys standing on others, the smallest top ones go, one at a time: a box nothing stands on. Boxes on
+  // the ground all stay, so a row keeps every unit, a plant every tank and City Hall its tower, and no box is left with nothing under it.
+  const volume = (e: Extent) => area(e) * (e.maxY - e.minY);
+  const kept = [...shown];
+  while (kept.filter((b) => b.on).length > limits.most) {
+    let drop = -1;
+    for (let k = 0; k < kept.length; k++) {
+      const b = kept[k] as Box;
+      if (!b.on || kept.some((o) => o.on === b)) continue;
+      if (drop < 0 || volume(b.extent) < volume((kept[drop] as Box).extent)) drop = k;
+    }
+    if (drop < 0) break;
+    kept.splice(drop, 1);
+  }
+  return kept.map(({ extent, parts: mine }) => ({ ...extent, sides: SIDE_NORMALS.map(([nx, nz]) => sideOf(m, mine, skip, nx, nz)) }));
+}
+
+/**
+ * A mass's wall facing (nx, 0, nz), from the largest patterned wall of
+ * `parts` facing that way, an upper floors' pattern before a ground
+ * floor's, or failing one the largest wall. Only faces square to that way count, so the faces
+ * of a prism a little off it do not mix into one pattern.
+ */
+function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], skip: readonly number[], nx: number, nz: number): MassSide {
+  let best: MassSide | null = null;
+  let bestScore = -1;
+  for (const { from, to } of parts) {
+    let hMin = Infinity;
+    let hMax = -Infinity;
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    let atH0 = -1;
+    let atH1 = -1;
+    let atY0 = -1;
+    let atY1 = -1;
+    for (let v = from; v < to; v++) {
+      if (skip.includes(m.surfaces[v] ?? -1)) continue;
+      if ((m.normals[v * 3] ?? 0) * nx + (m.normals[v * 3 + 2] ?? 0) * nz < 0.999) continue;
+      const h = m.positions[v * 3 + (nx !== 0 ? 2 : 0)] ?? 0;
+      const y = m.positions[v * 3 + 1] ?? 0;
+      if (h < hMin) [hMin, atH0] = [h, v];
+      if (h > hMax) [hMax, atH1] = [h, v];
+      if (y < yMin) [yMin, atY0] = [y, v];
+      if (y > yMax) [yMax, atY1] = [y, v];
+    }
+    if (atH0 < 0) continue;
+    const kind = m.facades[atH0 * 4 + 3] ?? 0;
+    // A patterned wall beats any plain one, and an upper floors' pattern beats a ground floor's, so a shop front or loading doors
+    // under upper floors give way to them; then the larger wins. The box's floors count from that wall's first, and the shader
+    // draws no panes below it, so a short crown band at the top would leave the building under it bare.
+    const ground = kind === FACADE.storefront || kind === FACADE.doors;
+    const score = (kind > 0 ? 2e9 : 0) + (kind > 0 && !ground ? 1e9 : 0) + (hMax - hMin) * (yMax - yMin);
+    if (score <= bestScore) continue;
+    bestScore = score;
+    const t = (v: number) => m.facades[v * 4] ?? 0;
+    const f = (v: number) => m.facades[v * 4 + 1] ?? 0;
+    best = {
+      surface: m.surfaces[atH0] ?? SURFACE.wall,
+      kind,
+      span: m.facades[atH0 * 4 + 2] ?? 0,
+      h0: hMin,
+      t0: t(atH0),
+      dt: hMax > hMin ? (t(atH1) - t(atH0)) / (hMax - hMin) : 0,
+      y0: yMin,
+      f0: f(atY0),
+      df: yMax > yMin ? (f(atY1) - f(atY0)) / (yMax - yMin) : 0,
+    };
+  }
+  return best ?? PLAIN_SIDE;
+}
+
+/**
  * Where one building of a merged chunk stands: its model and the model's
  * extent, and the place that takes the model's frame to the world. The model is stretched
  * by `sx` along the road and `sz` back from it, turned by `angle` about +y
@@ -217,6 +440,8 @@ export interface MergedItem {
   /** The geometry the simple form draws: the model, simplified. */
   model: ModelArrays;
   extent: Extent;
+  /** The boxes the box form draws (`massesOf`). One plain box round `extent` when left out. */
+  masses?: readonly Mass[];
   x: number;
   y: number;
   z: number;
@@ -409,68 +634,92 @@ const BOX_FACES: readonly { corners: readonly [number, number, number, number]; 
 ];
 
 /**
- * One chunk's buildings as plain boxes, merged: the box round each model
- * without its paving, four walls and a roof, no floor, flat shaded. Walls
- * take the building's wall colour and the roof its roof colour. In the
- * simple form's vertex format, with no facade pattern, so one material
- * draws both.
+ * One chunk's buildings as boxes, merged: each building's masses
+ * (`massesOf`), or the box round its model without its paving when it has
+ * none, four walls and a roof each, no floor, flat shaded. A wall takes the
+ * colour of its mass's surface on that side and its window pattern, carried
+ * on from the model's wall, so the shader draws its windows as on the
+ * simple form; the roof takes the building's roof colour. In the simple
+ * form's vertex format, so one material draws both.
  */
-export function mergeBoxes(items: readonly MergedItem[]): MergedArrays {
+export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): MergedArrays {
   const faces = BOX_FACES.length;
-  const vertices = items.length * faces * 4;
+  let boxes = 0;
+  for (const item of items) boxes += massesFor(item).length;
+  const vertices = boxes * faces * 4;
   const positions = new Float32Array(vertices * 3);
   const normals = new Int8Array(vertices * 4);
   const colours = new Uint8Array(vertices * 4);
   const facades = new Float32Array(vertices * 2);
-  const indices = vertices > 0xffff ? new Uint32Array(items.length * faces * 6) : new Uint16Array(items.length * faces * 6);
+  const indices = vertices > 0xffff ? new Uint32Array(boxes * faces * 6) : new Uint16Array(boxes * faces * 6);
   const corner = new Array<number>(24).fill(0);
   const mid = [0, 0, 0];
   let v = 0;
   let i = 0;
   for (const item of items) {
-    const e = item.extent;
-    for (let k = 0; k < 8; k++) place(item, k & 1 ? e.maxX : e.minX, k & 2 ? e.maxY : e.minY, k & 4 ? e.maxZ : e.minZ, corner, k * 3);
-    place(item, (e.minX + e.maxX) / 2, (e.minY + e.maxY) / 2, (e.minZ + e.maxZ) / 2, mid, 0);
-    const wall = rgbaOf(item.wall);
+    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark)];
     const roof = rgbaOf(item.roof);
-    for (const face of BOX_FACES) {
-      let q = [...face.corners];
-      const p = (n: number, a: number) => corner[(q[n] ?? 0) * 3 + a] ?? 0;
-      // The face's normal from its corners, turned to point away from the box's middle.
-      let nx = (p(1, 1) - p(0, 1)) * (p(2, 2) - p(0, 2)) - (p(1, 2) - p(0, 2)) * (p(2, 1) - p(0, 1));
-      let ny = (p(1, 2) - p(0, 2)) * (p(2, 0) - p(0, 0)) - (p(1, 0) - p(0, 0)) * (p(2, 2) - p(0, 2));
-      let nz = (p(1, 0) - p(0, 0)) * (p(2, 1) - p(0, 1)) - (p(1, 1) - p(0, 1)) * (p(2, 0) - p(0, 0));
-      const out = (p(0, 0) + p(2, 0)) / 2 - (mid[0] ?? 0);
-      const up = (p(0, 1) + p(2, 1)) / 2 - (mid[1] ?? 0);
-      const across = (p(0, 2) + p(2, 2)) / 2 - (mid[2] ?? 0);
-      if (nx * out + ny * up + nz * across < 0) {
-        q = [q[0] ?? 0, q[3] ?? 0, q[2] ?? 0, q[1] ?? 0];
-        nx = -nx;
-        ny = -ny;
-        nz = -nz;
+    const used = USE_STRIDE * (item.use ?? IN_USE);
+    for (const e of massesFor(item)) {
+      const local = (k: number, axis: 0 | 1 | 2) => (axis === 0 ? (k & 1 ? e.maxX : e.minX) : axis === 1 ? (k & 2 ? e.maxY : e.minY) : k & 4 ? e.maxZ : e.minZ);
+      for (let k = 0; k < 8; k++) place(item, local(k, 0), local(k, 1), local(k, 2), corner, k * 3);
+      place(item, (e.minX + e.maxX) / 2, (e.minY + e.maxY) / 2, (e.minZ + e.maxZ) / 2, mid, 0);
+      for (let f = 0; f < faces; f++) {
+        const face = BOX_FACES[f] as (typeof BOX_FACES)[number];
+        let q = [...face.corners];
+        const p = (n: number, a: number) => corner[(q[n] ?? 0) * 3 + a] ?? 0;
+        // The face's normal from its corners, turned to point away from the box's middle.
+        let nx = (p(1, 1) - p(0, 1)) * (p(2, 2) - p(0, 2)) - (p(1, 2) - p(0, 2)) * (p(2, 1) - p(0, 1));
+        let ny = (p(1, 2) - p(0, 2)) * (p(2, 0) - p(0, 0)) - (p(1, 0) - p(0, 0)) * (p(2, 2) - p(0, 2));
+        let nz = (p(1, 0) - p(0, 0)) * (p(2, 1) - p(0, 1)) - (p(1, 1) - p(0, 1)) * (p(2, 0) - p(0, 0));
+        const out = (p(0, 0) + p(2, 0)) / 2 - (mid[0] ?? 0);
+        const up = (p(0, 1) + p(2, 1)) / 2 - (mid[1] ?? 0);
+        const across = (p(0, 2) + p(2, 2)) / 2 - (mid[2] ?? 0);
+        if (nx * out + ny * up + nz * across < 0) {
+          q = [q[0] ?? 0, q[3] ?? 0, q[2] ?? 0, q[1] ?? 0];
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const len = Math.hypot(nx, ny, nz) || 1;
+        const side = face.roof ? null : (e.sides[f] ?? null);
+        const colour = side ? (bySurface[side.surface] ?? bySurface[SURFACE.wall] ?? roof) : roof;
+        // Whole window bays along the side on the stretched lot, as `baysOn` works them out for the model's wall.
+        const bays = side ? Math.floor(Math.abs(side.span) * (side.span >= 0 ? item.sx : item.sz) + 0.5) : 0;
+        for (let n = 0; n < 4; n++) {
+          const c = q[n] ?? 0;
+          positions[(v + n) * 3] = p(n, 0);
+          positions[(v + n) * 3 + 1] = p(n, 1);
+          positions[(v + n) * 3 + 2] = p(n, 2);
+          normals[(v + n) * 4] = Math.round((nx / len) * 127);
+          normals[(v + n) * 4 + 1] = Math.round((ny / len) * 127);
+          normals[(v + n) * 4 + 2] = Math.round((nz / len) * 127);
+          colours[(v + n) * 4] = colour[0];
+          colours[(v + n) * 4 + 1] = colour[1];
+          colours[(v + n) * 4 + 2] = colour[2];
+          if (side) {
+            const h = local(c, f < 2 ? 2 : 0);
+            colours[(v + n) * 4 + 3] = side.kind + KINDS * (item.look ?? 0);
+            facades[(v + n) * 2] = (side.t0 + (h - side.h0) * side.dt) * bays;
+            facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used;
+          } else {
+            // A roof has no facade pattern.
+            colours[(v + n) * 4 + 3] = 0;
+            facades[(v + n) * 2 + 1] = used;
+          }
+        }
+        indices.set([v, v + 1, v + 2, v, v + 2, v + 3], i);
+        v += 4;
+        i += 6;
       }
-      const len = Math.hypot(nx, ny, nz) || 1;
-      const colour = face.roof ? roof : wall;
-      for (let n = 0; n < 4; n++) {
-        positions[(v + n) * 3] = p(n, 0);
-        positions[(v + n) * 3 + 1] = p(n, 1);
-        positions[(v + n) * 3 + 2] = p(n, 2);
-        normals[(v + n) * 4] = Math.round((nx / len) * 127);
-        normals[(v + n) * 4 + 1] = Math.round((ny / len) * 127);
-        normals[(v + n) * 4 + 2] = Math.round((nz / len) * 127);
-        colours[(v + n) * 4] = colour[0];
-        colours[(v + n) * 4 + 1] = colour[1];
-        colours[(v + n) * 4 + 2] = colour[2];
-        // Alpha is the facade pattern: none.
-        colours[(v + n) * 4 + 3] = 0;
-        facades[(v + n) * 2 + 1] = USE_STRIDE * (item.use ?? IN_USE);
-      }
-      indices.set([v, v + 1, v + 2, v, v + 2, v + 3], i);
-      v += 4;
-      i += 6;
     }
   }
   return { positions, normals, colours, facades, indices, ...bounds(positions) };
+}
+
+/** The boxes the box form draws for `item`: its masses, or one plain box round its extent. */
+function massesFor(item: MergedItem): readonly Mass[] {
+  return item.masses && item.masses.length > 0 ? item.masses : [plainMass(item.extent)];
 }
 
 /**
@@ -536,14 +785,14 @@ export function setMergedUse(form: "simple" | "box" | "flat", arrays: { facades:
   return { from: start * 2, count: (end - start) * 2 };
 }
 
-/** Vertices a building's box and its flat block have in their merged meshes. */
+/** Vertices one box of a building and its flat block have in their merged meshes. */
 export const BOX_VERTICES = BOX_FACES.length * 4;
 export const FLAT_VERTICES = 4;
 
 /** Vertices a merged form gives each item, in the order the merge functions above write them. */
 function verticesOf(item: MergedItem, form: "simple" | "box" | "flat"): number {
   if (form === "simple") return item.model.surfaces.length;
-  return form === "box" ? BOX_VERTICES : FLAT_VERTICES;
+  return form === "box" ? BOX_VERTICES * massesFor(item).length : FLAT_VERTICES;
 }
 
 /**

@@ -81,6 +81,7 @@ import {
   formFor,
   isNear,
   mergeBoxes,
+  massesOf,
   mergeFlats,
   mergeModels,
   KINDS,
@@ -89,13 +90,13 @@ import {
   setMergedUse,
   useOf,
   vertexStarts,
-  BOX_VERTICES,
   FLAT_VERTICES,
   USE_STRIDE,
   stepFade,
   type BuildingForm,
   type ChunkFade,
   type Extent,
+  type Mass,
   type MergedArrays,
   type MergedItem,
 } from "./building-lod";
@@ -464,7 +465,9 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   // moiré.
   const blur = smoothstep(0.25, 0.6, max(fwidth(select(kind.lessThan(1.5).and(style.greaterThan(2.5)), bay.mul(2), bay)), fwidth(up)));
   const cover = rect.y.sub(rect.x).mul(rect.w.sub(rect.z));
-  const pane = select(kind.lessThan(0.5), 0, mix(insideRect(u, v, rect), cover, blur));
+  // No panes below a wall's first floor: a box of the box form runs its walls' pattern down over its foundations (issue #507),
+  // which a slope can bare. No model's own wall has a floor below zero.
+  const pane = select(kind.lessThan(0.5).or(up.lessThan(0)), 0, mix(insideRect(u, v, rect), cover, blur));
   // Each pane's shade, from where it is and the building's seed.
   const cell = vec2(floor(bay), floor(up)).add(vec2(seed.mul(17.3), seed.mul(5.9)));
   const shade = hash2(cell);
@@ -621,6 +624,8 @@ interface Model {
    * over a bare lot before the house comes up.
    */
   top: number;
+  /** The boxes the box form draws for it, from its simplified model without its paving and yard trees (building-lod.ts, `massesOf`). */
+  masses: readonly Mass[];
   /** Null while no building near the camera uses the model. */
   mesh: InstancedMesh | null;
   tints: InstancedBufferAttribute | null;
@@ -1017,7 +1022,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     let m = models.get(key);
     if (m) return m;
     const arrays = theme.model(typeId, model, info.width, theme.modelDepth(typeId));
-    m = { key, arrays, simple: simplify(arrays, BUILDINGS.simplify), extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), top: modelExtent(arrays.positions, arrays.surfaces, [SURFACE.paving]).maxY, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    const simple = simplify(arrays, BUILDINGS.simplify);
+    m = { key, arrays, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top: modelExtent(arrays.positions, arrays.surfaces, [SURFACE.paving]).maxY, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1408,11 +1414,10 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const k = ids ? ids.indexOf(id) : -1;
     if (k < 0) return;
     const starts = mesh.userData["starts"] as Int32Array | undefined;
-    // The simple form's buildings differ in vertices, so its meshes carry where each starts.
-    if (form === "simple" && !starts) throw new Error("a simple buildings mesh has no vertex starts");
-    const per = form === "box" ? BOX_VERTICES : FLAT_VERTICES;
-    const start = starts ? (starts[k] ?? 0) : k * per;
-    const end = starts ? (starts[k + 1] ?? 0) : start + per;
+    // The simple form's and the boxes' buildings differ in vertices, so their meshes carry where each starts.
+    if (form !== "flat" && !starts) throw new Error(`a ${MERGED_NAMES[form]} mesh has no vertex starts`);
+    const start = starts ? (starts[k] ?? 0) : k * FLAT_VERTICES;
+    const end = starts ? (starts[k + 1] ?? 0) : start + FLAT_VERTICES;
     const name = form === "flat" ? "mergedColour" : "mergedFacade";
     const attr = mesh.geometry.getAttribute(name) as BufferAttribute;
     const arrays = form === "flat" ? { facades: null, colours: attr.array as Uint8Array } : { facades: attr.array as Float32Array, colours: new Uint8Array(0) };
@@ -1453,6 +1458,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       items.push({
         model: p.model.simple,
         extent: p.model.extent,
+        masses: p.model.masses,
         x: p.place.x,
         y: p.place.y,
         z: p.place.z,
@@ -1552,7 +1558,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     if (items.length > 0) {
       const ci = c % CHUNKS_PER_SIDE;
       const cj = (c - ci) / CHUNKS_PER_SIDE;
-      const arrays = form === "simple" ? mergeModels(items, theme.fixed) : mergeBoxes(items);
+      const arrays = form === "simple" ? mergeModels(items, theme.fixed) : mergeBoxes(items, theme.fixed);
       // Only a chunk with a building under construction carries the attribute it rises by, so a finished city costs nothing more.
       let until = 0;
       for (const item of items) if (underConstruction(item.built ?? LONG_AGO, now)) until = Math.max(until, finishedAt(item.built ?? LONG_AGO));
@@ -1562,8 +1568,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       const bytes = arrays.positions.byteLength + (arrays.normals?.byteLength ?? 0) + arrays.colours.byteLength + (arrays.facades?.byteLength ?? 0) + arrays.indices.byteLength + (rise?.byteLength ?? 0);
       mesh.userData["bytes"] = bytes;
       mesh.userData["ids"] = Int32Array.from(ids);
-      // Boxes give every building the same vertices; the simple form's follow its model.
-      if (form === "simple") mesh.userData["starts"] = vertexStarts(items, form);
+      // A building's vertices follow its model in the simple form and its masses in boxes.
+      mesh.userData["starts"] = vertexStarts(items, form);
       mergedBytes[form] += bytes;
       mesh.visible = draws(ch.fade, form);
       mesh.userData["fade"] = fadeOf(ch.fade, form);
