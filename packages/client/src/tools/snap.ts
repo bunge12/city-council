@@ -39,6 +39,11 @@
 // line on their own only fix one coordinate. Where an angle ray crosses
 // either, the crossing wins over all three.
 //
+// The snap looks only at roads on the level the end is drawn at (M5-08), as
+// the sim joins only those: a node where a road ends at that level, and the
+// body of a segment at that level at both ends. A ramp's body is never
+// caught, since the sim splits no ramp.
+//
 // Holding the free-hand key turns every guide off. Node and segment snaps
 // still show inside the sim's merge distance, because the sim joins those
 // itself whatever the client sends.
@@ -47,7 +52,8 @@
 // which it rounds to its build grid.
 
 import {
-  LEVELS_GROUND,
+  LEVEL_BRIDGE,
+  LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
   ROAD_BUILD,
@@ -147,6 +153,8 @@ export interface SnapContext {
    * Absent, they catch nothing.
    */
   planEnds?: readonly BuildPoint[] | null;
+  /** The level the point is drawn at, the sim's number (M5-08). Absent, the ground. */
+  level?: number;
 }
 
 /** A snap source: catches the cursor or returns null. */
@@ -199,31 +207,53 @@ function segmentDir(net: RoadNet, seg: number, t = 0): { dx: number; dz: number 
   return unit(dx, dz) ?? unit(q.bx - q.ax, q.bz - q.az) ?? { dx: 1, dz: 0 };
 }
 
-/** Road segments touching the square of half-side `r` around (x, z). */
-function roadSegmentsNear(net: RoadNet, x: number, z: number, r: number): number[] {
-  // The road tool builds on the ground. Nothing joins a bridge but at its
-  // bank nodes, so a bridge's body catches nothing, and a deck or tunnel on
-  // another level is ignored, as the sim ignores it.
-  return segmentsInBox(roadIndexOf(asNetwork(net)), x - r, z - r, x + r, z + r, NETWORKS_ROAD, LEVELS_GROUND).filter((s) =>
+/**
+ * Road segments touching the square of half-side `r` around (x, z) with an
+ * end at `level`. Nothing joins a bridge but at its bank nodes, so a bridge
+ * is not among them for the ground, and a road on another level is ignored,
+ * as the sim ignores it.
+ */
+function roadSegmentsNear(net: RoadNet, x: number, z: number, r: number, level: number = LEVEL_GROUND): number[] {
+  return segmentsInBox(roadIndexOf(asNetwork(net)), x - r, z - r, x + r, z + r, NETWORKS_ROAD, 1 << level).filter((s) =>
     liveRoadSegment(net, s),
   );
+}
+
+/** Whether segment `seg` is at `level` at both ends: a road a new one at that level can split and join along its length. */
+function wholeAt(net: RoadNet, seg: number, level: number): boolean {
+  return (net.segLevelA[seg] ?? LEVEL_GROUND) === level && (net.segLevelB[seg] ?? LEVEL_GROUND) === level;
+}
+
+/**
+ * Whether segment `seg` ends at `level` at `node`, one of its ends. A
+ * bridge's bank node is on the ground, so a ground road joins it there.
+ */
+function endsAt(net: RoadNet, seg: number, node: number, level: number): boolean {
+  const here = (net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg]) ?? LEVEL_GROUND;
+  return here === level || (level === LEVEL_GROUND && here === LEVEL_BRIDGE);
+}
+
+/** The road segments at `node` that end there at `level`. */
+function roadSegmentsAtLevel(net: RoadNet, node: number, level: number): number[] {
+  return roadSegmentsAt(net, node).filter((seg) => endsAt(net, seg, node, level));
 }
 
 /**
  * What a road starting at `start` starts from, found as the sim joins an
  * end: a node within the merge distance, failing that a segment within it.
  */
-export function startSource(net: RoadNet, start: BuildPoint): StartSource | null {
+export function startSource(net: RoadNet, start: BuildPoint, level: number = LEVEL_GROUND): StartSource | null {
   const r = ROAD_BUILD.mergeDistance;
-  const near = nearestRoadNode(net, start.x, start.z, r, NONE);
+  const near = nearestRoadNode(net, start.x, start.z, r, NONE, level);
   if (near !== NONE) {
-    const dirs = roadSegmentsAt(net, near).flatMap((seg) => leaving(net, seg, near) ?? []);
+    const dirs = roadSegmentsAtLevel(net, near, level).flatMap((seg) => leaving(net, seg, near) ?? []);
     return dirs.length > 0 ? { kind: "node", id: near, dirs } : null;
   }
   let best = NONE;
   let bestD2 = r * r;
   let bestT = 0;
-  for (const seg of roadSegmentsNear(net, start.x, start.z, r)) {
+  for (const seg of roadSegmentsNear(net, start.x, start.z, r, level)) {
+    if (!wholeAt(net, seg, level)) continue;
     const c = closestOn(net, seg, start.x, start.z);
     if (c.d2 <= bestD2 && (best === NONE || c.d2 < bestD2)) {
       best = seg;
@@ -249,14 +279,16 @@ export function roadEnd(net: RoadNet, source: StartSource | null): { x: number; 
   return { x: net.nodeX[source.id] ?? 0, z: net.nodeZ[source.id] ?? 0, dx: -dir.dx, dz: -dir.dz };
 }
 
-/** The live road node nearest (x, z) within `r` metres, other than `skip`, or NONE. Ties go to the lower id. */
-function nearestRoadNode(net: RoadNet, x: number, z: number, r: number, skip: number): number {
+/** The live road node at `level` nearest (x, z) within `r` metres, other than `skip`, or NONE. Ties go to the lower id. */
+function nearestRoadNode(net: RoadNet, x: number, z: number, r: number, skip: number, level: number): number {
   let best = NONE;
   let bestD2 = r * r;
   const seen = new Set<number>();
-  for (const seg of roadSegmentsNear(net, x, z, r)) {
+  // A ground road also joins a bridge's bank node, as the sim joins it.
+  const bridges = level === LEVEL_GROUND ? roadSegmentsNear(net, x, z, r, LEVEL_BRIDGE) : [];
+  for (const seg of [...roadSegmentsNear(net, x, z, r, level), ...bridges]) {
     for (const node of [net.segA[seg] ?? NONE, net.segB[seg] ?? NONE]) {
-      if (node === skip || seen.has(node) || !liveNode(net, node)) continue;
+      if (node === skip || seen.has(node) || !liveNode(net, node) || !endsAt(net, seg, node, level)) continue;
       seen.add(node);
       const dx = (net.nodeX[node] ?? 0) - x;
       const dz = (net.nodeZ[node] ?? 0) - z;
@@ -283,11 +315,16 @@ function startSegments(ctx: SnapContext): number[] {
   return ctx.source.kind === "segment" ? [ctx.source.id] : roadSegmentsAt(ctx.net, ctx.source.id);
 }
 
+/** The level the point is drawn at. */
+function levelOf(ctx: SnapContext): number {
+  return ctx.level ?? LEVEL_GROUND;
+}
+
 export const nodeSource: SnapSource = {
   id: "node",
   find(x, z, ctx) {
     const skip = ctx.source?.kind === "node" ? ctx.source.id : NONE;
-    const node = nearestRoadNode(ctx.net, x, z, reach(ctx, SNAP.nodePx), skip);
+    const node = nearestRoadNode(ctx.net, x, z, reach(ctx, SNAP.nodePx), skip, levelOf(ctx));
     if (node === NONE) return null;
     return { kind: "node", x: ctx.net.nodeX[node] ?? 0, z: ctx.net.nodeZ[node] ?? 0, node };
   },
@@ -322,7 +359,8 @@ export const segmentSource: SnapSource = {
   find(x, z, ctx) {
     const r = reach(ctx, ctx.free ? 0 : Math.max(SNAP.segmentPx, SNAP.perpendicularPx));
     const skip = startSegments(ctx);
-    const near = roadSegmentsNear(ctx.net, x, z, r).filter((s) => !skip.includes(s));
+    const level = levelOf(ctx);
+    const near = roadSegmentsNear(ctx.net, x, z, r, level).filter((s) => !skip.includes(s) && wholeAt(ctx.net, s, level));
     const start = ctx.start;
     // The point where the road would meet a segment square, when the cursor is near it.
     if (start && ctx.guides.angle && !ctx.free) {
@@ -454,7 +492,7 @@ export function guideLinesNear(x: number, z: number, ctx: SnapContext): NearGuid
   let radius = r;
   for (const share of GUIDE_LINES.searchSteps) {
     radius = r * share;
-    segs = roadSegmentsNear(net, x, z, radius);
+    segs = roadSegmentsNear(net, x, z, radius, levelOf(ctx));
     if (nodesWithin(net, segs, x, z, radius) >= GUIDE_LINES.enoughNodes) break;
   }
   // Each segment end gives the lines along the segment there and square to
@@ -465,6 +503,7 @@ export function guideLinesNear(x: number, z: number, ctx: SnapContext): NearGuid
       const nz = net.nodeZ[node] ?? 0;
       if ((nx - x) * (nx - x) + (nz - z) * (nz - z) > radius * radius) continue;
       if ((nx - start.x) * (nx - start.x) + (nz - start.z) * (nz - start.z) <= merge2) continue;
+      if (!endsAt(net, seg, node, levelOf(ctx))) continue;
       const dir = leaving(net, seg, node);
       if (!dir) continue;
       consider(nx, nz, dir.dx, dir.dz);
@@ -507,7 +546,7 @@ export function offsetLinesNear(x: number, z: number, ctx: SnapContext): NearGui
   const catchAt = Math.max(reachOf(0), GUIDE_LINES.crossingPx * ctx.metresPerPixel);
   const far = widest + catchAt;
   const out: NearGuide[] = [];
-  for (const seg of roadSegmentsNear(ctx.net, x, z, far)) {
+  for (const seg of roadSegmentsNear(ctx.net, x, z, far, levelOf(ctx))) {
     const q = segmentQuad(asNetwork(ctx.net), seg);
     if (!isStraight(q)) continue;
     const len = Math.hypot(q.bx - q.ax, q.bz - q.az);

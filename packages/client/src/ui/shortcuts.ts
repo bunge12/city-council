@@ -24,6 +24,7 @@ export type ShortcutAction =
   | { kind: "overlay"; id: OverlayEntry["id"] }
   | { kind: "roadType"; type: ToolRoadType }
   | { kind: "drawMode"; mode: DrawMode }
+  | { kind: "roadLevel"; by: number }
   | { kind: "escape" }
   | { kind: "undo" };
 
@@ -64,6 +65,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
+  // Beside the speed keys, in reach of the left hand while the right drags; Page Up and Page Down tilt the camera (M5-08).
+  { codes: ["Digit4"], label: "4", description: "road tool: lower the road being drawn a level, down to a tunnel. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: -1 } },
+  { codes: ["Digit5"], label: "5", description: "road tool: raise the road being drawn a level, up to elevated level 2. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: 1 } },
   {
     codes: ["Escape"],
     label: "Esc",

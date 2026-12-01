@@ -3,8 +3,14 @@
 // standing in for the UI store.
 import { describe, expect, it } from "vitest";
 import {
+  LEVEL_ELEVATED_1,
+  LEVEL_GROUND,
+  LEVEL_TUNNEL,
   ROAD_BALANCE,
+  ROAD_LEVELS,
   ROAD_TYPES,
+  curveLength,
+  rampLength,
   createBareState,
   generateTerrain,
   heightAt,
@@ -17,7 +23,18 @@ import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { buildPreviewGeometry, previewKey } from "../src/render/road-preview-geometry";
-import { INITIAL_ROAD_TOOL, ROAD_GONE, RoadToolController, previewRoad, roadPayload, type RoadToolState } from "../src/tools/road-tool";
+import {
+  INITIAL_ROAD_TOOL,
+  ROAD_GONE,
+  ROAD_LEVELS_ORDER,
+  RoadToolController,
+  previewRoad,
+  previewShapes,
+  roadPayload,
+  steppedLevel,
+  type RoadToolState,
+} from "../src/tools/road-tool";
+import type { PlanItemInput } from "@city-council/sim";
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000).
 const SEED = 2026;
@@ -641,5 +658,231 @@ describe("the road tool's level", () => {
     expect(ground.junctions).toHaveLength(1);
     const raised = previewRoad(state.roads, terrain, { x: 4400, z: 4500 }, { x: 4400, z: 4700 }, "street", null, "elevated1");
     expect(raised).toMatchObject({ ok: true, junctions: [] });
+  });
+});
+
+describe("the level keys (M5-08)", () => {
+  it("step through tunnel, ground and the two elevated levels, and stop at either end", () => {
+    expect(ROAD_LEVELS_ORDER).toEqual(["tunnel", "ground", "elevated1", "elevated2"]);
+    expect(steppedLevel("ground", 1)).toBe("elevated1");
+    expect(steppedLevel("elevated1", 1)).toBe("elevated2");
+    expect(steppedLevel("elevated2", 1)).toBe("elevated2");
+    expect(steppedLevel("ground", -1)).toBe("tunnel");
+    expect(steppedLevel("tunnel", -1)).toBe("tunnel");
+    expect(steppedLevel("elevated2", -1)).toBe("elevated1");
+  });
+
+  it("turn the road tool on and set the level the next road starts at", async () => {
+    const { tool, tick, settle, sent, state } = setup();
+    tick();
+    await settle();
+    tool.stepLevel(1);
+    expect(state()).toMatchObject({ tool: "road", roadLevel: "elevated1" });
+    tool.click({ x: 4200, z: 4700 });
+    expect(state().roadStartLevel).toBe("elevated1");
+    tool.click({ x: 4400, z: 4700 });
+    expect(sent).toEqual([{ from: { x: 4200, z: 4700 }, to: { x: 4400, z: 4700 }, type: "street", level: "elevated1" }]);
+    // The level stays for the next road.
+    expect(state().roadLevel).toBe("elevated1");
+  });
+
+  it("make a ramp of a road stepped up part way: the start at the level it was clicked at, the end at the level stepped to", async () => {
+    const { tool, tick, settle, sent, state, mirror } = setup();
+    tick();
+    await settle();
+    tool.toggle();
+    tool.click({ x: 4200, z: 4700 });
+    tool.stepLevel(1);
+    expect(state()).toMatchObject({ roadStartLevel: "ground", roadLevel: "elevated1" });
+    const preview = tool.preview({ x: 4400, z: 4700 });
+    expect(preview).toMatchObject({ ok: true, level: LEVEL_GROUND, levelTo: LEVEL_ELEVATED_1 });
+    const street = ROAD_TYPES.find((t) => t.id === "street");
+    if (!street) throw new Error("no street");
+    // The ramp starts where the road does and is as long as the street's slope limit needs.
+    expect(preview?.ramp?.start).toEqual({ x: 4200, z: 4700 });
+    expect(preview?.ramp?.length).toBeCloseTo(rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, street), 6);
+    expect(preview?.pieces.map((p) => [p.levelA, p.levelB])).toEqual([
+      [LEVEL_GROUND, LEVEL_ELEVATED_1],
+      [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
+    ]);
+    tool.click({ x: 4400, z: 4700 });
+    expect(sent).toEqual([{ from: { x: 4200, z: 4700 }, to: { x: 4400, z: 4700 }, type: "street", toLevel: "elevated1" }]);
+    tick();
+    await settle();
+    // Built as the preview showed: a ramp and an elevated stretch.
+    const net = mirror.state?.roads;
+    const levels: [number, number][] = [];
+    if (net) for (let seg = 0; seg < net.segFlags.length; seg++) if ((net.segFlags[seg] ?? 0) & 1) levels.push([net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0]);
+    expect(levels).toEqual([
+      [LEVEL_GROUND, LEVEL_ELEVATED_1],
+      [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
+    ]);
+  });
+
+  it("carry a continuous road on from the level its last segment ended at", async () => {
+    const { tool, tick, settle, sent } = setup();
+    tick();
+    await settle();
+    tool.pickMode("continuous");
+    tool.click({ x: 4200, z: 4700 });
+    tool.stepLevel(1);
+    tool.click({ x: 4400, z: 4700 });
+    tick();
+    await settle();
+    tool.stepLevel(-1);
+    tool.click({ x: 4600, z: 4700 });
+    tick();
+    await settle();
+    expect(sent).toEqual([
+      { from: { x: 4200, z: 4700 }, to: { x: 4400, z: 4700 }, type: "street", toLevel: "elevated1" },
+      { from: { x: 4400, z: 4700 }, to: { x: 4600, z: 4700 }, type: "street", level: "elevated1", toLevel: "ground" },
+    ]);
+  });
+
+  it("shows the sim's reason for a ramp too short", async () => {
+    const { tool, tick, settle, sent, state } = setup();
+    tick();
+    await settle();
+    tool.toggle();
+    tool.click({ x: 4200, z: 4700 });
+    tool.stepLevel(-1);
+    tool.click({ x: 4230, z: 4700 });
+    expect(sent).toEqual([]);
+    expect(state().roadNote).toMatch(/^Too short for its ramp: a street needs at least \d+ m to go from the ground to a tunnel/);
+  });
+
+  it("draft a ramp into a plan with both ends' levels", async () => {
+    const { mirror, tick, settle } = setup();
+    tick();
+    await settle();
+    let state: RoadToolState = { ...INITIAL_ROAD_TOOL };
+    const drafted: PlanItemInput[][] = [];
+    const tool = new RoadToolController({
+      get: () => state,
+      set: (patch) => {
+        state = { ...state, ...patch };
+      },
+      world: () => (mirror.state ? { net: mirror.state.roads, terrain } : null),
+      send: () => Promise.reject(new Error("built with the Plan switch on")),
+      plan: {
+        planning: () => true,
+        draft: (items) => {
+          drafted.push(items);
+          return Promise.resolve({ ok: true });
+        },
+      },
+    });
+    tool.stepLevel(-1);
+    tool.click({ x: 4200, z: 4700 });
+    tool.click({ x: 4400, z: 4700 });
+    expect(drafted).toEqual([[{ kind: "road", from: { x: 4200, z: 4700 }, to: { x: 4400, z: 4700 }, type: "street", levels: ["tunnel", "tunnel"] }]]);
+  });
+
+  it("draws a ramp's preview from planRoad's profile, with marks where it starts and lands, and a tunnel buried", () => {
+    const net = createBareState(SEED).roads;
+    const ramp = previewRoad(net, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "avenue", null, "ground", "elevated1");
+    const [up, deck, ...rest] = previewShapes(ramp, "ok");
+    expect(rest).toEqual([]);
+    expect(up?.rampMarks).toBe(true);
+    expect(up?.pillars).toBe(true);
+    expect(up?.profile?.length).toBe(ramp.ramp?.profile.length);
+    expect(up?.profile?.at(-1)?.height).toBeCloseTo(heightAt(terrain, up?.bx ?? 0, up?.bz ?? 0) + ROAD_LEVELS.elevated1, 6);
+    expect(deck).toMatchObject({ raise: { a: ROAD_LEVELS.elevated1, b: ROAD_LEVELS.elevated1 }, pillars: true });
+    expect(deck?.rampMarks).toBeUndefined();
+
+    const tunnel = previewRoad(net, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street", null, "tunnel");
+    expect(tunnel.ok).toBe(true);
+    expect(previewShapes(tunnel, "ok")).toEqual([expect.objectContaining({ raise: { a: ROAD_LEVELS.tunnel, b: ROAD_LEVELS.tunnel }, buried: true })]);
+    // A road on the ground is one strip, as before.
+    const ground = previewRoad(net, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street");
+    expect(previewShapes(ground, "ok")).toEqual([{ ax: 4200, az: 4700, bx: 4400, bz: 4700, control: null, width: ground.type.width, look: "ok", junctions: [], bridges: [] }]);
+    expect(ramp.level).toBe(LEVEL_GROUND);
+    expect(tunnel.levelTo).toBe(LEVEL_TUNNEL);
+  });
+});
+
+describe("a refused ramp's preview (M5-08)", () => {
+  it("climbs over the length the slope limit needs and runs on at the end's level, as the sim would place it", () => {
+    const state = createBareState(SEED);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4220, z: 4600 }, to: { x: 4220, z: 4800 }, type: "street" } })).toEqual({ ok: true });
+    step(state);
+    // The ramp is still low where it passes over the street, so the sim refuses it for clearance.
+    const p = previewRoad(state.roads, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street", null, "ground", "elevated1");
+    expect(p.ok).toBe(false);
+    const street = ROAD_TYPES.find((t) => t.id === "street");
+    if (!street) throw new Error("no street");
+    const need = rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, street);
+    expect(p.pieces.map((q) => [q.levelA, q.levelB])).toEqual([
+      [LEVEL_GROUND, LEVEL_ELEVATED_1],
+      [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
+    ]);
+    expect(p.pieces[0]?.to.x).toBeCloseTo(4200 + need, 6);
+    // A curved one lands where its measured length reaches the ramp's.
+    const curved = previewRoad(state.roads, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street", { x: 4300, z: 4650 }, "ground", "elevated1");
+    expect(curved.ok).toBe(false);
+    const first = curved.pieces[0];
+    if (!first?.control) throw new Error("no curved ramp piece");
+    expect(curveLength(first.from.x, first.from.z, first.control.x, first.control.z, first.to.x, first.to.z)).toBeCloseTo(need, 3);
+  });
+});
+
+describe("level preview geometry (M5-08)", () => {
+  const base = { ax: 4200, az: 4700, bx: 4400, bz: 4700, control: null, width: 10, look: "ok" as const, junctions: [], bridges: [] };
+  /** Vertices of the arrays at least `above` metres over the ground under them. */
+  const over = (a: { positions: Float32Array }, above: number): number => {
+    let n = 0;
+    for (let i = 0; i < a.positions.length; i += 3) {
+      const x = a.positions[i] ?? 0;
+      const z = a.positions[i + 2] ?? 0;
+      if ((a.positions[i + 1] ?? 0) - heightAt(terrain, x, z) >= above) n++;
+    }
+    return n;
+  };
+
+  it("stands a raised road on pillars that reach the ground", () => {
+    const deck = buildPreviewGeometry(terrain, [{ ...base, raise: { a: 7.5, b: 7.5 } }]);
+    const pillared = buildPreviewGeometry(terrain, [{ ...base, raise: { a: 7.5, b: 7.5 }, pillars: true }]);
+    expect(over(deck, 7)).toBe(deck.positions.length / 3);
+    // Each pillar is two upright quads, four vertices each, half at the ground.
+    const added = pillared.positions.length / 3 - deck.positions.length / 3;
+    expect(added).toBeGreaterThan(0);
+    expect(added % 8).toBe(0);
+    let atGround = 0;
+    // The pillars come first, so the deck is drawn over them.
+    for (let i = 0; i < added * 3; i += 3) {
+      const x = pillared.positions[i] ?? 0;
+      const z = pillared.positions[i + 2] ?? 0;
+      if (Math.abs((pillared.positions[i + 1] ?? 0) - heightAt(terrain, x, z)) < 1) atGround++;
+    }
+    expect(atGround).toBe(added / 2);
+  });
+
+  it("draws a tunnel as dashes below the ground, and a mouth where a ramp down to it meets the ground", () => {
+    const tunnel = buildPreviewGeometry(terrain, [{ ...base, raise: { a: -10, b: -10 }, buried: true }]);
+    const filled = buildPreviewGeometry(terrain, [{ ...base, raise: { a: -10, b: -10 } }]);
+    // Dashes, not a filled strip: none of it is over the ground, and it is broken into pieces of four vertices.
+    expect(over(tunnel, -9)).toBe(0);
+    expect(tunnel.positions.length / 3 % 4).toBe(0);
+    expect(tunnel.positions.length).not.toBe(filled.positions.length);
+    // A ramp from the ground down to it: open at the top, a mouth where it goes under, which stands above the ground.
+    const down = buildPreviewGeometry(terrain, [{ ...base, raise: { a: 0, b: -10 }, buried: true }]);
+    expect(over(down, 3)).toBeGreaterThan(0);
+    expect(over(tunnel, 3)).toBe(0);
+  });
+
+  it("follows a ramp's profile and marks where it starts and lands", () => {
+    const g = (x: number) => heightAt(terrain, x, 4700);
+    const profile = [
+      { s: 0, height: g(4200) },
+      { s: 100, height: g(4300) + 3.75 },
+      { s: 200, height: g(4400) + 7.5 },
+    ];
+    const plain = buildPreviewGeometry(terrain, [{ ...base, profile }]);
+    const marked = buildPreviewGeometry(terrain, [{ ...base, profile, rampMarks: true }]);
+    expect(marked.positions.length - plain.positions.length).toBe(2 * 4 * 3);
+    // The last cross-section of the strip sits on the profile's end, with the preview's lift, its edges following the ground across.
+    const n = plain.positions.length;
+    const centre = ((plain.positions[n - 5] ?? 0) + (plain.positions[n - 2] ?? 0)) / 2;
+    expect(centre).toBeCloseTo(g(4400) + 7.5 + 0.6, 1);
   });
 });
