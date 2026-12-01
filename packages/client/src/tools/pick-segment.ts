@@ -17,16 +17,29 @@
 // meeting there is under the pointer, and a drag along one road should not
 // take the roads that cross it.
 //
+// A road off the ground (M5-09) is picked where it is drawn, not where the
+// ground under it is: the page also passes where the pointer's ray crosses
+// each raised level's height and, in the underground view, the tunnel's, so
+// the index finds roads drawn there. A raised road is picked only where its
+// deck is under the pointer, with none of the few pixels' grace a road on
+// the ground gets, since something else may be drawn beside or under it. A
+// stretch drawn below the ground, a tunnel or the buried part of a ramp, is
+// picked only in the underground view, where it is drawn; elsewhere the
+// terrain hides it. With `decks`, only raised roads' decks are picked: the
+// bulldozer asks that first, ahead of the buildings a deck is drawn over.
+//
 // Trigonometry and rounding are fine here: only the id reaches the sim.
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
   ROAD_TYPES,
   bridgeDeckHeight,
   bridgeDeckLevel,
   heightAt,
+  levelOffset,
   roadIndexOf,
   segmentsInBox,
   type RoadNetwork,
@@ -43,6 +56,10 @@ export interface PickView {
   ground: { x: number; z: number } | null;
   /** Where the pointer's ray crosses the bridge deck level, or null. */
   deck: { x: number; z: number } | null;
+  /** Where the pointer's ray crosses the other levels' heights over the ground under it, for roads drawn off the ground. */
+  levels?: readonly { x: number; z: number }[];
+  /** The underground view is on: what is drawn below the ground can be picked. */
+  underground?: boolean;
   /** Metres one CSS pixel covers on the ground near the pointer. */
   metresPerPixel: number;
   /** Screen point, CSS pixels, where world point (x, y, z) is drawn. */
@@ -74,27 +91,68 @@ function toLine(p: { x: number; y: number }, a: { x: number; y: number }, b: { x
   return Math.hypot(a.x + ex * t - p.x, a.y + ey * t - p.y);
 }
 
-/** How far the pointer is from segment `seg` as drawn: to its centre line, and to its edge. */
-export function screenDistance(net: RoadNet, terrain: Terrain, seg: number, view: PickView): { centre: number; edge: number } {
+/** Metres a road may be drawn below or above the ground under it and still count as on it. */
+const ON_GROUND = 0.5;
+
+/**
+ * Which stretches of a road can be picked: every stretch, only those drawn
+ * at or above the ground (the normal view, where the terrain hides the
+ * rest), or only those drawn above it (a raised road's deck).
+ */
+export type PickStretches = "all" | "visible" | "deck";
+
+/**
+ * How far the pointer is from segment `seg` as drawn: to its centre line, and
+ * to its edge. Only the stretches `stretches` names count; with none of
+ * them, both are Infinity.
+ */
+export function screenDistance(net: RoadNet, terrain: Terrain, seg: number, view: PickView, stretches: PickStretches = "all"): { centre: number; edge: number } {
   const path = segPath(net, seg);
   const step = Math.max(PICK.sampleStep, view.metresPerPixel * 2);
   const n = Math.min(PICK.maxSamples, Math.max(PICK.minSamples, Math.ceil(path.length / step)));
   let centre = Infinity;
   let prev: { x: number; y: number } | null = null;
+  let prevIn = false;
   for (let i = 0; i <= n; i++) {
     const s = (path.length * i) / n;
     const p = path.point(s);
-    const q = view.project(p.x, drawnHeight(net, terrain, path, s), p.z);
-    if (prev) centre = Math.min(centre, toLine(view.pointer, prev, q));
+    const y = drawnHeight(net, terrain, path, s);
+    const q = view.project(p.x, y, p.z);
+    // A piece counts when either end is in a stretch that does.
+    const over = y - heightAt(terrain, p.x, p.z);
+    const isIn = stretches === "all" || (stretches === "visible" ? over >= -ON_GROUND : over > ON_GROUND);
+    if (prev && (isIn || prevIn)) centre = Math.min(centre, toLine(view.pointer, prev, q));
     prev = q;
+    prevIn = isIn;
   }
   const halfPx = path.half / (view.metresPerPixel > 0 ? view.metresPerPixel : 1);
   return { centre, edge: Math.max(0, centre - halfPx) };
 }
 
+/** Whether segment `seg` is a raised road with a deck drawn above the ground: elevated, or a ramp up to it. Not a bridge or a tunnel. */
+function hasDeck(net: RoadNet, seg: number): boolean {
+  return isRaised(net, seg) && (levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND) > 0 || levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND) > 0);
+}
+
+/**
+ * How far the pointer is from segment `seg`'s edge as the pick counts it, or
+ * Infinity when it cannot be picked there: a raised road only on its deck,
+ * and below the ground only in the underground view.
+ */
+function pickDistance(net: RoadNet, terrain: Terrain, seg: number, view: PickView, decks: boolean): { centre: number; edge: number } {
+  const none = { centre: Infinity, edge: Infinity };
+  const deck = hasDeck(net, seg);
+  if (decks && !deck) return none;
+  const d = screenDistance(net, terrain, seg, view, decks ? "deck" : view.underground ? "all" : "visible");
+  // On the deck itself, with no grace: whatever it is drawn over or beside may be under the pointer instead.
+  if (deck && d.edge > 0) return none;
+  return d;
+}
+
 /**
  * The road segment under the pointer, within `px` CSS pixels of its drawn
- * edge, or NONE. Segment `prefer` wins while the pointer is on it. Reads the
+ * edge, or NONE. Segment `prefer` wins while the pointer is on it. With
+ * `decks`, only a raised road whose deck is under the pointer. Reads the
  * network only.
  */
 export function pickSegment(
@@ -103,13 +161,14 @@ export function pickSegment(
   view: PickView,
   px: number = PICK.segmentPx,
   prefer: number = NONE,
+  decks = false,
 ): number {
-  if (prefer !== NONE && liveRoadSegment(net, prefer) && screenDistance(net, terrain, prefer, view).edge === 0) return prefer;
+  if (prefer !== NONE && liveRoadSegment(net, prefer) && pickDistance(net, terrain, prefer, view, decks).edge === 0) return prefer;
   const index = roadIndexOf(net as unknown as RoadNetwork);
   // Generous on the ground: the screen test below has the final say.
   const reach = px * view.metresPerPixel * 2 + MAX_HALF_WIDTH;
   const candidates = new Set<number>();
-  for (const c of [view.ground, view.deck]) {
+  for (const c of [view.ground, view.deck, ...(view.levels ?? [])]) {
     if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
     for (const seg of segmentsInBox(index, c.x - reach, c.z - reach, c.x + reach, c.z + reach, NETWORKS_ROAD)) {
       candidates.add(seg);
@@ -120,7 +179,7 @@ export function pickSegment(
   let bestCentre = Infinity;
   for (const seg of [...candidates].sort((a, b) => a - b)) {
     if (!liveRoadSegment(net, seg)) continue;
-    const d = screenDistance(net, terrain, seg, view);
+    const d = pickDistance(net, terrain, seg, view, decks);
     if (d.edge > px) continue;
     if (d.edge < bestEdge || (d.edge === bestEdge && d.centre < bestCentre)) {
       best = seg;

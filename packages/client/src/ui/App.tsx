@@ -21,7 +21,7 @@ import { BudgetPanel } from "./BudgetPanel";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeOverlay, setPanel, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, useUi } from "./store";
+import { closeOverlay, setPanel, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -128,6 +128,9 @@ function useShortcuts(): void {
           return;
         case "roadLevel":
           roadTool.stepLevel(action.by);
+          return;
+        case "underground":
+          toggleUnderground();
           return;
         case "escape": {
           // The window opened last closes first: a panel, an overlay, or the tool on top with what it holds (issue #332).

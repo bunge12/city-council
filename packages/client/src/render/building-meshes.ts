@@ -255,6 +255,8 @@ export interface BuildingLayer {
    */
   forEachRising(fn: (x: number, y: number, z: number) => void): void;
   stats(): BuildingStats;
+  /** Shows or hides every building: the underground view hides them (M5-09). A hidden building is never picked. */
+  setVisible(on: boolean): void;
   dispose(): void;
 }
 
@@ -1905,6 +1907,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     useOf: (id) => placed.get(id)?.use ?? null,
     formOf: (chunk) => chunks.get(chunk)?.fade.shown ?? null,
     pick(ray, limit = Infinity) {
+      if (!root.visible) return -1;
       let best = -1;
       let bestT = limit;
       for (const [c, ch] of chunks) {
@@ -1952,6 +1955,9 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       for (const p of young) fn(p.place.x, p.place.y, p.place.z);
     },
     stats: () => stats,
+    setVisible(on) {
+      root.visible = on;
+    },
     dispose() {
       for (const m of [warm.mesh, warmSimple, warmFlat, warmRisingSimple, warmRisingFlat, warmScaffold.mesh, scaffolds.mesh]) {
         m.geometry.dispose();

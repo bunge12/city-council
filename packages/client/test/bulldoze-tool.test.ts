@@ -35,7 +35,7 @@ import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { createBuildingLayer } from "../src/render/building-meshes";
 import { rayBoxDistance } from "../src/render/building-pick";
-import { BULLDOZE_TARGETS, BulldozeToolController, INITIAL_BULLDOZE_TOOL, type BulldozeKind, type BulldozeToolState } from "../src/tools/bulldoze-tool";
+import { BULLDOZE_TARGETS, BulldozeToolController, PICK_ORDER, INITIAL_BULLDOZE_TOOL, type BulldozeKind, type BulldozeToolState } from "../src/tools/bulldoze-tool";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { bulldozeLines } from "../src/ui/price-lines";
@@ -140,12 +140,20 @@ function street(state: SimState): number {
   throw new Error("no street");
 }
 
-/** A picker that finds what `under` says is at the pointer, by kind. */
-const pickerOf = (under: { [K in BulldozeKind]?: number | undefined }) => (kind: BulldozeKind) => under[kind] ?? NONE;
+/** A picker that finds what `under` says is at the pointer, by kind; `deck` is a raised road whose deck is there (M5-09). */
+const pickerOf =
+  (under: { [K in BulldozeKind]?: number | undefined } & { deck?: number }) =>
+  (kind: BulldozeKind, _prefer: number, decks: boolean): number =>
+    decks ? (kind === "road" ? (under.deck ?? NONE) : NONE) : kind === "road" ? (under.road ?? under.deck ?? NONE) : (under[kind] ?? NONE);
 
 describe("the target kinds", () => {
-  it("pick buildings before roads, and every kind starts on", () => {
+  it("pick a raised road's deck, then buildings, then roads, and every kind starts on", () => {
     expect(BULLDOZE_TARGETS.map((t) => t.id)).toEqual(["building", "road"]);
+    expect(PICK_ORDER).toEqual([
+      { kind: "road", decks: true },
+      { kind: "building", decks: false },
+      { kind: "road", decks: false },
+    ]);
     expect(INITIAL_BULLDOZE_TOOL.bulldozeFilters).toEqual({ building: true, road: true });
   });
 });
@@ -159,6 +167,19 @@ describe("BulldozeToolController", () => {
     expect(tool.pick(pickerOf({ building: house, road }))).toEqual({ kind: "building", id: house });
     expect(tool.pick(pickerOf({ road }))).toEqual({ kind: "road", id: road });
     expect(tool.pick(pickerOf({}))).toBeNull();
+  });
+
+  it("picks a raised road's deck before a building under or beside it, and a building before a road on the ground (M5-09)", () => {
+    const { tool, copy } = setup(houseCity());
+    tool.toggle();
+    const house = housesWestToEast(copy())[0] ?? NONE;
+    const road = street(copy());
+    // The picker stands in for the page's: the street plays a deck drawn over the house.
+    expect(tool.pick(pickerOf({ building: house, deck: road }))).toEqual({ kind: "road", id: road });
+    expect(tool.pick(pickerOf({ building: house, road }))).toEqual({ kind: "building", id: house });
+    // With roads filtered out the deck is passed over, and the building under it is picked.
+    tool.toggleFilter("road");
+    expect(tool.pick(pickerOf({ building: house, deck: road }))).toEqual({ kind: "building", id: house });
   });
 
   it("ignores a kind whose filter is off", () => {

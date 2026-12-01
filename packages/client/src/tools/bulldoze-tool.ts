@@ -3,9 +3,10 @@
 // in the bulldoze orange, a price tag says what a click removes and what it
 // costs, and the click removes it.
 //
-// Each kind of thing it removes is a target kind in `BULLDOZE_TARGETS`, in
-// pick order: where two kinds are under the pointer at once, the earlier
-// one wins. M2 has two, buildings before roads. A kind supplies how the
+// Each kind of thing it removes is a target kind in `BULLDOZE_TARGETS`. M2
+// has two, buildings and roads. Where two are under the pointer at once,
+// the one earlier in `PICK_ORDER` wins: a raised road's deck, then a
+// building, then any other road (M5-09). A kind supplies how the
 // player saw a target when they picked it, so the command can name what
 // they saw (`see`), and the plan for a list of targets: what the price tag
 // shows and the command a click sends (`plan`). The plan runs the sim's own
@@ -241,7 +242,7 @@ function buildingPlan(world: BulldozeWorld, ids: readonly number[], seen: readon
   };
 }
 
-/** Every target kind, in pick order: where two are under the pointer, the earlier wins. */
+/** Every target kind, in the order the tool's menu lists their filters. `PICK_ORDER` says which wins where two are under the pointer. */
 export const BULLDOZE_TARGETS: readonly BulldozeTargetKind[] = [
   {
     id: "building",
@@ -338,10 +339,26 @@ export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): P
 }
 
 /**
- * Finds the target of kind `kind` under the pointer, or NONE. `prefer` is the
- * one a drag took last, which wins while the pointer is still on it.
+ * Where each kind is looked for under the pointer, in pick order: where two
+ * are there at once, the earlier wins. A raised road's deck comes before the
+ * buildings, since it is drawn above those under and beside it (M5-09); a
+ * building before a road on the ground, since near a building's front the
+ * pointer is on the building and inside the road's few pixels of grace, and
+ * at a tilt a tall building covers the road behind it (M2). Elevated roads,
+ * ramps and tunnels are all targets of the road kind.
  */
-export type BulldozePicker = (kind: BulldozeKind, prefer: number) => number;
+export const PICK_ORDER: readonly { kind: BulldozeKind; decks: boolean }[] = [
+  { kind: "road", decks: true },
+  { kind: "building", decks: false },
+  { kind: "road", decks: false },
+];
+
+/**
+ * Finds the target of kind `kind` under the pointer, or NONE. `prefer` is the
+ * one a drag took last, which wins while the pointer is still on it. With
+ * `decks`, only a road raised off the ground whose deck is under the pointer.
+ */
+export type BulldozePicker = (kind: BulldozeKind, prefer: number, decks: boolean) => number;
 
 /** The stretch of road segment `seg` the pointer marks, or undefined for the whole. */
 export type SectionPicker = (seg: number) => Section | undefined;
@@ -399,23 +416,23 @@ export class BulldozeToolController {
   }
 
   /**
-   * The target under the pointer: the first kind in pick order whose filter
-   * is on and that `pick` finds there. Something a bulldoze sent already
-   * takes is passed over. While a drag is on, only the drag's
+   * The target under the pointer: the first place in `PICK_ORDER` whose
+   * kind's filter is on and where `pick` finds one. Something a bulldoze
+   * sent already takes is passed over. While a drag is on, only the drag's
    * kind, with the one it took last preferred.
    */
   pick(pick: BulldozePicker, section?: SectionPicker): BulldozeTarget | null {
     if (!this.active()) return null;
     const s = this.host.get();
     const drag = s.bulldozeDrag;
-    for (const t of BULLDOZE_TARGETS) {
-      if (!s.bulldozeFilters[t.id]) continue;
-      if (drag?.kind && drag.kind !== t.id) continue;
-      const prefer = drag?.kind === t.id ? (drag.ids[drag.ids.length - 1] ?? NONE) : NONE;
-      const id = pick(t.id, prefer);
-      if (id === NONE || this.going({ kind: t.id, id })) continue;
-      const part = t.id === "road" ? section?.(id) : undefined;
-      return part ? { kind: t.id, id, section: part } : { kind: t.id, id };
+    for (const { kind, decks } of PICK_ORDER) {
+      if (!s.bulldozeFilters[kind]) continue;
+      if (drag?.kind && drag.kind !== kind) continue;
+      const prefer = drag?.kind === kind ? (drag.ids[drag.ids.length - 1] ?? NONE) : NONE;
+      const id = pick(kind, prefer, decks);
+      if (id === NONE || this.going({ kind, id })) continue;
+      const part = kind === "road" ? section?.(id) : undefined;
+      return part ? { kind, id, section: part } : { kind, id };
     }
     return null;
   }

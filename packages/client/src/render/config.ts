@@ -126,6 +126,15 @@ export const ROADS = {
    * vertex shader, so it costs no rebuild when the camera moves.
    */
   lift: { base: 0.25, perMetre: 0.0012 },
+  /**
+   * The underground view (M5-09): roads that stay above the ground are
+   * drawn as their kerbs in `outline`, and the terrain washed out
+   * `terrainFade` of the way to `terrainFadeTo`, a pale grey, still lit so
+   * the ground's line reads. Tunnels are drawn over it. A see-through
+   * terrain was tried first: the sky showed through it, and where chunks
+   * overlap at their edges it was drawn twice, in dark bands.
+   */
+  underground: { outline: 0x3d4650, terrainFade: 0.65, terrainFadeTo: 0xe4e7ea },
   /** Extra height of lane markings over the surface, in metres. */
   markingLift: 0.06,
   /**
@@ -209,6 +218,30 @@ export const ROADS = {
     railing: 0xc9c5ba,
     underside: 0x8e8a82,
     pier: 0xa7a296,
+  },
+  /**
+   * A tunnel's portal (M5-09), where a ramp down into a tunnel meets the
+   * ground: a concrete headwall across the road, `height` metres over the
+   * ground and `thickness` deep, with an opening `opening` metres high, as
+   * wide as the road, dark inside so the road is seen to go in rather than
+   * sink into the grass. Each side stands `wing` metres beyond the road,
+   * and a wing wall runs `wingLength` metres out along the approach,
+   * sloping down to the ground. `footing` is how far it reaches below the
+   * ground, so it never floats on a slope. No street light stands within
+   * `lampClear` metres of a portal along the road leading up to it.
+   */
+  portals: {
+    height: 7,
+    opening: 5.4,
+    thickness: 1.2,
+    wing: 1.4,
+    wingThickness: 0.6,
+    wingLength: 5,
+    footing: 2,
+    lampClear: 15,
+    concrete: 0xb7b2a6,
+    cap: 0x9d988c,
+    inside: 0x16181b,
   },
   /**
    * Rounded kerb corners (issue 87). Where two roads meet at under 180

@@ -60,6 +60,12 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   milestoneNotice: { milestones: readonly number[]; tick: number } | null;
   /** The overlay on the map, one at a time (issue M3-18): zoning while the zone tool is on, one from `OVERLAYS`, or none. */
   overlay: OverlayId | null;
+  /**
+   * The underground view (M5-09): what is under the ground drawn and the
+   * buildings hidden. The page's alone: it changes nothing in the sim and
+   * is not in a city file. Overlays and tools work with it on or off.
+   */
+  underground: boolean;
 }
 
 export const useUi = create<UiState>(() => ({
@@ -81,6 +87,7 @@ export const useUi = create<UiState>(() => ({
   undoNote: null,
   milestoneNotice: null,
   overlay: null,
+  underground: false,
   ...INITIAL_ROAD_TOOL,
   ...INITIAL_GRID_TOOL,
   ...INITIAL_EDIT_TOOL,
@@ -126,6 +133,11 @@ export const toggleSettings = (): void => togglePanel("settings");
 /** Puts away the overlay the player turned on, as its key would (overlays.ts, `toggledOverlay`). */
 export function closeOverlay(): void {
   useUi.setState((s) => (s.overlay === null || s.overlay === "zoning" ? {} : { overlay: toggledOverlay(s.overlay, s.overlay, s.tool) }));
+}
+
+/** Turns the underground view on or off (M5-09). */
+export function toggleUnderground(): void {
+  useUi.setState((s) => ({ underground: !s.underground }));
 }
 
 /** Turns overlay `id` on, putting away the one showing, or off again (overlays.ts, `toggledOverlay`). */

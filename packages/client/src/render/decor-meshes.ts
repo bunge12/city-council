@@ -141,6 +141,8 @@ export interface DecorLayer {
    * range is dropped now. Returns the chunks marked or dropped.
    */
   refresh(chunks: Iterable<number>): number[];
+  /** Shows or hides every tree and tuft of grass: the underground view hides them (M5-09). */
+  setVisible(on: boolean): void;
   dispose(): void;
 }
 
@@ -340,6 +342,9 @@ export function createDecorLayer(
         dropped.push(c);
       }
       return dropped;
+    },
+    setVisible(on) {
+      root.visible = on;
     },
     dispose() {
       parent.remove(root);
