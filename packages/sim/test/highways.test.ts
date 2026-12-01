@@ -63,13 +63,13 @@ const HIGHWAYS_OPEN = unlockMilestone("highways") + 1;
 const PROGRAM_OPEN = unlockMilestone("freewayProgram") + 1;
 
 let seq = 0;
-function command(type: string, payload: unknown): Command {
-  return { seq: ++seq, playerId: "p1", type, payload };
+function command(type: string, payload: unknown, playerId = "p1"): Command {
+  return { seq: ++seq, playerId, type, payload };
 }
 
 /** Submits `c`, which must be accepted, and steps until it has applied. */
-function ok(state: SimState, type: string, payload: unknown): void {
-  const c = command(type, payload);
+function ok(state: SimState, type: string, payload: unknown, playerId = "p1"): void {
+  const c = command(type, payload, playerId);
   expect(submit(state, c), type).toEqual({ ok: true });
   const dropped: DroppedCommand[] = step(state);
   while (state.pending.length > 0) dropped.push(...step(state));
@@ -167,6 +167,18 @@ describe("the highway", () => {
     // One of them alone ends at the junction, which is allowed.
     ok(state, "UpgradeRoad", { segments: [west], type: "highway" });
     expect(segmentsOfType(state, HIGHWAY)).toHaveLength(1);
+  });
+
+  it("is not put back by an undo through a junction another player has joined a street to since", () => {
+    const state = withHighway();
+    ok(state, "BuildRoad", road([4600, 4500], [4900, 4500], "highway"));
+    const [, second] = segmentsOfType(state, HIGHWAY).filter((s) => state.roads.nodeX[state.roads.segB[s] ?? -1] === 4900 || state.roads.nodeX[state.roads.segA[s] ?? -1] === 4900);
+    const east = second ?? segmentsOfType(state, HIGHWAY).find((s) => state.roads.nodeX[state.roads.segB[s] ?? -1] === 4900 || state.roads.nodeX[state.roads.segA[s] ?? -1] === 4900);
+    if (east === undefined) throw new Error("no east highway");
+    ok(state, "BulldozeRoad", { segments: [east] });
+    // With the east half gone the highway ends at x 4600, and another player's street may join it there.
+    ok(state, "BuildRoad", road([4600, 4500], [4600, 4300]), "p2");
+    expect(refused(state, "Undo", {})).toBe("Cannot undo: a road now joins the highway this would put back, and only a highway may join a highway along its length");
   });
 
   it("has no zoning cells, and nor do an elevated road and a tunnel, which bound no block either", () => {
