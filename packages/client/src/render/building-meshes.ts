@@ -459,7 +459,9 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   // moiré.
   const blur = smoothstep(0.25, 0.6, max(fwidth(select(kind.lessThan(1.5).and(style.greaterThan(2.5)), bay.mul(2), bay)), fwidth(up)));
   const cover = rect.y.sub(rect.x).mul(rect.w.sub(rect.z));
-  const pane = select(kind.lessThan(0.5), 0, mix(insideRect(u, v, rect), cover, blur));
+  // No panes below a wall's first floor: a box of the box form runs its walls' pattern down over its foundations (issue #507),
+  // which a slope can bare. No model's own wall has a floor below zero.
+  const pane = select(kind.lessThan(0.5).or(up.lessThan(0)), 0, mix(insideRect(u, v, rect), cover, blur));
   // Each pane's shade, from where it is and the building's seed.
   const cell = vec2(floor(bay), floor(up)).add(vec2(seed.mul(17.3), seed.mul(5.9)));
   const shade = hash2(cell);

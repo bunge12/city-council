@@ -2,12 +2,13 @@
 // the fade between forms, and the merged geometry. building-lod.ts.
 
 import { describe, expect, it } from "vitest";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
+import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-council/sim";
 import { Matrix4, Quaternion, Vector3 } from "three";
-import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type MergedItem } from "../src/render/building-lod";
+import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
 import { LOOKS } from "../src/render/building-tint";
 import { FACADE, ModelBuilder, SURFACE, baysOn, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
+import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
 import { BUILDINGS } from "../src/render/config";
 
@@ -373,12 +374,13 @@ describe("the box form's boxes (issue #507)", () => {
     ]);
   });
 
-  it("keeps the largest boxes when a model has more storeys than a building may draw, in the model's order", () => {
+  it("drops the smallest top storeys when a model has more than a building may draw, never what holds one up", () => {
     const b = new ModelBuilder();
     // Five set-backs, each 4 m narrower and as tall: the lowest are the largest.
     for (let k = 0; k < 5; k++) b.box(-10 + 2 * k, 10 - 2 * k, k * 10, k * 10 + 10, -10 + 2 * k, 10 - 2 * k, SURFACE.wall, SURFACE.roof, WINDOWS);
+    // The ground storey and three on it.
     const masses = massesOf(b.build(), [SURFACE.paving], { ...LIMITS, most: 3 });
-    expect(masses.map((m) => m.minY)).toEqual([0, 10, 20]);
+    expect(masses.map((m) => m.minY)).toEqual([0, 10, 20, 30]);
   });
 
   it("falls back to the box round the model when nothing in it is big enough to see", () => {
@@ -420,19 +422,63 @@ describe("the box form's boxes (issue #507)", () => {
     expect([...a.colours.slice(16 * 4, 16 * 4 + 4)]).toEqual([0x44, 0x55, 0x66, 0]);
   });
 
-  it("cuts every model of the theme into a few boxes, under the most a building draws", () => {
+  it("keeps every box on the ground however many there are: each unit of a row, each tank of a plant", () => {
+    const b = new ModelBuilder();
+    for (let k = 0; k < 6; k++) {
+      b.box(k * 8, k * 8 + 7, -13, 0.3, 0, 12, SURFACE.trim, null);
+      b.box(k * 8, k * 8 + 7, 0.3, 9 + (k % 2), 0, 12, SURFACE.wall, SURFACE.roof, WINDOWS);
+    }
+    const masses = massesOf(b.build(), [SURFACE.paving], LIMITS);
+    expect(masses.map((m) => Math.round(m.minX))).toEqual([0, 8, 16, 24, 32, 40]);
+  });
+
+  it("patterns a side by its highest patterned wall, so a shop front under upper floors gives way to them", () => {
+    const b = new ModelBuilder();
+    b.box(-5, 5, -13, 0.3, -6, 6, SURFACE.trim, null);
+    b.box(-5, 5, 0.3, 4.5, -6, 6, SURFACE.wall, null, { kind: FACADE.storefront, spacing: 3, floor: 4.2 });
+    b.box(-5, 5, 4.5, 8, -6, 6, SURFACE.wall, SURFACE.roof, WINDOWS);
+    const [mass] = massesOf(b.build(), [SURFACE.paving], LIMITS);
+    expect(mass?.sides.map((s) => s.kind)).toEqual([FACADE.windows, FACADE.windows, FACADE.windows, FACADE.windows]);
+    // Floors count from the upper floors' own first floor: below it, down over the shop front and the foundations, they are negative and the shader draws no panes.
+    const side = mass?.sides[0];
+    expect((side?.f0 ?? 0) + (4.5 - (side?.y0 ?? 0)) * (side?.df ?? 0)).toBeCloseTo(0, 5);
+  });
+
+  it("cuts every model of the theme at every width into a few boxes, none of them floating", () => {
     let boxes = 0;
     let models = 0;
-    for (const type of ["single-family-home", "plex", "townhomes", "apartments", "office-tower", "tall-office-tower", "retail-podium", "small-factory", "tank-farm"]) {
+    // Every building type at every width, and each landmark (M4-17) at its own.
+    const types: [string, number[]][] = [
+      ...[...new Set(BUILDING_TYPES.map((t) => t.id))].map((id): [string, number[]] => [id, [1, 2, 3, 4, 5, 6]]),
+      ...LANDMARKS.map((l): [string, number[]] => [landmarkTypeId(l.id), [l.width]]),
+    ];
+    for (const [type, widths] of types) {
       for (let k = 0; k < NORTH_AMERICAN.modelCount(type); k++) {
-        const masses = massesOf(simplify(NORTH_AMERICAN.model(type, k, 2, NORTH_AMERICAN.modelDepth(type)), BUILDINGS.simplify), [SURFACE.paving], LIMITS);
-        expect(masses.length).toBeGreaterThan(0);
-        expect(masses.length).toBeLessThanOrEqual(LIMITS.most);
-        boxes += masses.length;
-        models++;
+        for (const width of widths) {
+          const simple = simplify(NORTH_AMERICAN.model(type, k, width, NORTH_AMERICAN.modelDepth(type)), BUILDINGS.simplify);
+          const masses = massesOf(simple, [SURFACE.paving], LIMITS);
+          const all = massesOf(simple, [SURFACE.paving], { ...LIMITS, most: Infinity });
+          const where = `${type} model ${k} width ${width}`;
+          expect(masses.length, where).toBeGreaterThan(0);
+          // Every box on the ground stays, whatever the cap.
+          const grounded = (list: readonly Extent[]) => list.filter((e) => e.minY <= 0.5).length;
+          expect(grounded(masses), where).toBe(grounded(all));
+          // With no more storeys off the ground than the cap, nothing goes: City Hall keeps its tower and dome.
+          if (all.length - grounded(all) <= LIMITS.most) expect(masses.length, where).toBe(all.length);
+          // The cap never takes what holds a box up: a box off the ground stands on or in one under it that reaches its bottom,
+          // unless the model's own geometry leaves it standing on nothing (small-factory model 3 at width 1 puts a chimney past its walls).
+          const standsOn = (e: Extent, list: readonly Extent[]) => list.some((o) => o !== e && o.minY <= e.minY && o.maxY >= e.minY - LIMITS.reach - 0.5 && o.minX <= e.maxX && o.maxX >= e.minX && o.minZ <= e.maxZ && o.maxZ >= e.minZ);
+          for (const e of masses) {
+            if (e.minY <= 0.5) continue;
+            const twin = all.find((o) => o.minX === e.minX && o.minY === e.minY && o.minZ === e.minZ) ?? e;
+            expect(standsOn(e, masses) || !standsOn(twin, all), `${where}: the box from ${e.minY.toFixed(1)} m lost what it stands on`).toBe(true);
+          }
+          boxes += masses.length;
+          models++;
+        }
       }
     }
     // About two boxes a model: a box form near twice M2-13's, far under the simple form's hundred vertices a building.
-    expect(boxes / models).toBeLessThan(3);
+    expect(boxes / models).toBeLessThan(3.5);
   });
 });

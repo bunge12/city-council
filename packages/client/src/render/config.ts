@@ -677,10 +677,12 @@ export const BUILDINGS = {
    * covering `similar` of that footprint carries its box up, where a smaller
    * one, a tower on its podium or a set-back, starts its own. A box standing
    * under `low` metres above the ground or under `thin` wide goes: a stoop,
-   * a porch roof, a spire, each under a pixel past `simpleRadius`. Four
-   * boxes hold a tower's podium and three tiers.
+   * a porch roof, a spire, each under a pixel past `simpleRadius`. Every box
+   * on the ground stays, each unit of a row and each tank of a plant, and at
+   * most `most` boxes standing on others, the largest: a podium tower's
+   * three tiers, City Hall's tower and portico roof.
    */
-  boxes: { most: 4, reach: 0.6, similar: 0.8, low: 1, thin: 1 },
+  boxes: { most: 3, reach: 0.6, similar: 0.8, low: 1, thin: 1 },
   /**
    * How windows draw their glass (issue #137, building-meshes.ts,
    * `patterned`): each pane's shade varies by up to `variation` of its

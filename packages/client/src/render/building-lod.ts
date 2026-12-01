@@ -251,7 +251,7 @@ export function plainMass(e: Extent): Mass {
 
 /** How `massesOf` cuts a model into boxes, in metres and shares of a footprint. */
 export interface MassLimits {
-  /** The most boxes a building keeps: the largest by volume. */
+  /** The most boxes a building keeps standing on its others, its top storeys; every box on the ground stays. */
   most: number;
   /** How far a part can stick out past what it stands on and still count as on it: an eave, a cornice. */
   reach: number;
@@ -279,10 +279,11 @@ const SIDE_NORMALS: readonly (readonly [number, number])[] = [
  * covers about its footprint (`limits.similar`, give or take
  * `limits.reach`) carries that box up; one inside a box's height adds
  * nothing; anything else starts a box of its own. Boxes too low or thin to
- * see that far out go (`limits.low`, `limits.thin`), and a building keeps its
- * `limits.most` largest. Each box's walls take the window pattern of
- * the largest patterned wall of its parts facing the same way, or failing
- * one the largest wall.
+ * see that far out go (`limits.low`, `limits.thin`), and past `limits.most` storeys on
+ * others a building loses its smallest top ones, never a box on the ground. Each box's
+ * walls take the window pattern of the highest patterned wall of its parts
+ * facing the same way, the floors a player sees most of from above, or
+ * failing one the largest wall.
  *
  * One box round the whole model made a tower on a podium a slab the
  * podium's width at the tower's height, and drew a glass tower grey.
@@ -319,12 +320,18 @@ export function massesOf(m: ModelArrays, skip: readonly number[], limits: MassLi
   const area = (e: Extent) => Math.max(0, e.maxX - e.minX) * Math.max(0, e.maxZ - e.minZ);
   const r = limits.reach;
   const within = (inner: Extent, outer: Extent) => inner.minX >= outer.minX - r && inner.maxX <= outer.maxX + r && inner.minZ >= outer.minZ - r && inner.maxZ <= outer.maxZ + r;
-  const boxes: { extent: Extent; parts: Part[] }[] = [];
+  /** A box, the parts it stands for, and the box it stands on, or null for one on the ground. */
+  interface Box {
+    extent: Extent;
+    parts: Part[];
+    on: Box | null;
+  }
+  const boxes: Box[] = [];
   for (const part of parts) {
     // The latest box it stands on or in: the highest storey under it.
-    let host: { extent: Extent; parts: Part[] } | null = null;
+    let host: Box | null = null;
     for (let k = boxes.length - 1; k >= 0; k--) {
-      const b = boxes[k] as { extent: Extent; parts: Part[] };
+      const b = boxes[k] as Box;
       if (within(part, b.extent) && part.minY <= b.extent.maxY + r && part.maxY > b.extent.minY) {
         host = b;
         break;
@@ -338,7 +345,7 @@ export function massesOf(m: ModelArrays, skip: readonly number[], limits: MassLi
       host.extent.maxY = Math.max(host.extent.maxY, part.maxY);
       host.parts.push(part);
     } else {
-      boxes.push({ extent: { minX: part.minX, maxX: part.maxX, minY: part.minY, maxY: part.maxY, minZ: part.minZ, maxZ: part.maxZ }, parts: [part] });
+      boxes.push({ extent: { minX: part.minX, maxX: part.maxX, minY: part.minY, maxY: part.maxY, minZ: part.minZ, maxZ: part.maxZ }, parts: [part], on: host });
     }
   }
   // Too low or too thin to see past the simple form's reach: a stoop, a porch roof, a spire. A building on a low one, such as a
@@ -350,20 +357,31 @@ export function massesOf(m: ModelArrays, skip: readonly number[], limits: MassLi
   }
   const shown = boxes.filter((b) => seen(b.extent));
   if (shown.length === 0) return [plainMass(modelExtent(m.positions, m.surfaces, skip[0] ?? -1))];
-  // The largest by volume, in the order they were found.
+  // A box whose footing went with the low or thin ones stands on the ground now.
+  for (const b of shown) if (b.on && !shown.includes(b.on)) b.on = null;
+  // Over `limits.most` storeys standing on others, the smallest top ones go, one at a time: a box nothing stands on. Boxes on
+  // the ground all stay, so a row keeps every unit, a plant every tank and City Hall its tower, and no box is left with nothing under it.
   const volume = (e: Extent) => area(e) * (e.maxY - e.minY);
-  const largest = new Set(
-    shown
-      .map((b, k) => ({ k, v: volume(b.extent) }))
-      .sort((a, b) => b.v - a.v || a.k - b.k)
-      .slice(0, limits.most)
-      .map((b) => b.k),
-  );
-  const kept = shown.filter((_, k) => largest.has(k));
+  const kept = [...shown];
+  while (kept.filter((b) => b.on).length > limits.most) {
+    let drop = -1;
+    for (let k = 0; k < kept.length; k++) {
+      const b = kept[k] as Box;
+      if (!b.on || kept.some((o) => o.on === b)) continue;
+      if (drop < 0 || volume(b.extent) < volume((kept[drop] as Box).extent)) drop = k;
+    }
+    if (drop < 0) break;
+    kept.splice(drop, 1);
+  }
   return kept.map(({ extent, parts: mine }) => ({ ...extent, sides: SIDE_NORMALS.map(([nx, nz]) => sideOf(m, mine, skip, nx, nz)) }));
 }
 
-/** A mass's wall facing (nx, 0, nz), from the largest patterned wall of `parts` facing that way, or the largest wall. */
+/**
+ * A mass's wall facing (nx, 0, nz), from the highest patterned wall of
+ * `parts` facing that way, the larger where two reach as high, or failing
+ * one the largest wall. Only faces square to that way count, so the faces
+ * of a prism a little off it do not mix into one pattern.
+ */
 function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], skip: readonly number[], nx: number, nz: number): MassSide {
   let best: MassSide | null = null;
   let bestScore = -1;
@@ -378,7 +396,7 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
     let atY1 = -1;
     for (let v = from; v < to; v++) {
       if (skip.includes(m.surfaces[v] ?? -1)) continue;
-      if ((m.normals[v * 3] ?? 0) * nx + (m.normals[v * 3 + 2] ?? 0) * nz < 0.9) continue;
+      if ((m.normals[v * 3] ?? 0) * nx + (m.normals[v * 3 + 2] ?? 0) * nz < 0.999) continue;
       const h = m.positions[v * 3 + (nx !== 0 ? 2 : 0)] ?? 0;
       const y = m.positions[v * 3 + 1] ?? 0;
       if (h < hMin) [hMin, atH0] = [h, v];
@@ -388,8 +406,8 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
     }
     if (atH0 < 0) continue;
     const kind = m.facades[atH0 * 4 + 3] ?? 0;
-    // A patterned wall beats any plain one, then the larger wins.
-    const score = (hMax - hMin) * (yMax - yMin) + (kind > 0 ? 1e9 : 0);
+    // A patterned wall beats any plain one, then the higher, then the larger: a shop front under upper floors gives way to them.
+    const score = (kind > 0 ? 1e12 : 0) + Math.round(yMax * 100) * 1e5 + (hMax - hMin) * (yMax - yMin);
     if (score <= bestScore) continue;
     bestScore = score;
     const t = (v: number) => m.facades[v * 4] ?? 0;
