@@ -328,6 +328,11 @@ function zonedStreet(): { state: SimState; s: Street } {
   return { state, s };
 }
 
+/** How many cells of segment `seg` have a building on them. */
+function buildingsOnSegment(state: SimState, seg: number): number {
+  return Array.from(segmentBuildings(state)[seg] ?? []).filter((b) => b >= 0).length;
+}
+
 /** The buildings standing on the cells `keys` name, as `segment * CELL_KEY_STRIDE + place in its run`. */
 function buildingsOn(state: SimState, keys: readonly number[]): number[] {
   const on = segmentBuildings(state);
@@ -359,6 +364,48 @@ describe("a build that took buildings", () => {
     for (let i = 0; i < 5; i++) step(state);
     expect(state.log.at(-1)?.type).toBe("BuildPlan");
     expect(roads(state)).toEqual(network);
+  });
+});
+
+describe("a build that takes buildings", () => {
+  /** A zoned street grown 20 days, and a plan removing the second half of it, whose houses go with it. */
+  function removal(): { state: SimState; id: number } {
+    const { state } = zonedStreet();
+    grow(state, 20);
+    const net = state.roads;
+    let seg = -1;
+    for (let s = 0; s < net.segFlags.length; s++) if ((net.segFlags[s] ?? 0) !== 0 && net.segType[s] === 0 && buildingsOnSegment(state, s) > 0) seg = s;
+    const id = plan(state, [{ kind: "removeRoad", segment: seg, ends: segmentEnds(net, seg), seen: "street", section: [0.5, 1] }]);
+    return { state, id };
+  }
+
+  it("charges the compensation previewPlan shows, and the treasury moves by its net cost", () => {
+    const { state, id } = removal();
+    const p = preview(state, id);
+    expect(p.eminentDomain.buildings.length).toBeGreaterThan(0);
+    state.speed = 0;
+    const treasury = state.budget.treasury;
+    const compensation = month(state, "compensation");
+    ok(state, "BuildPlan", { plan: id });
+    expect(month(state, "compensation") - compensation).toBe(p.eminentDomain.compensation.total);
+    expect(state.budget.treasury).toBe(treasury - p.netCost);
+  });
+
+  it("changes nothing when it is refused on the tick it would apply", () => {
+    const { state, id } = removal();
+    state.speed = 0;
+    expect(submit(state, command("BuildPlan", { plan: id }))).toEqual({ ok: true });
+    // The money goes between the check and the step.
+    state.budget.treasury = -ECONOMY.overdraft;
+    const before = cloneState(state);
+    before.pending = [];
+    step(state);
+    expect(state.log.at(-1)?.type).not.toBe("BuildPlan");
+    for (let i = 0; i < 5; i++) {
+      step(state);
+      step(before);
+    }
+    expect(hashState(state)).toBe(hashState(before));
   });
 });
 

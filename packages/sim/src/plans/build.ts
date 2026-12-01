@@ -113,6 +113,9 @@ function buildPlan(state: SimState, command: Command): string | null {
     else {
       const flagged = rehearsal.items.filter((i) => i.reason !== null);
       const first = flagged[0];
+      // Compensation reads the building index, which must see the roads as they are, not as the rehearsal left them:
+      // with buildings in the way, the rehearsal goes back before anything is priced.
+      if (!first && rehearsal.buildings.length > 0) rewindJournal(net, 0);
       const preview = first ? null : pricePlan(state, rehearsal);
       if (first) refusal = `Item ${first.id} cannot be built: ${first.reason ?? ""}${flagged.length > 1 ? `, and ${flagged.length - 1} more cannot be built either` : ""}`;
       else if (preview && preview.refusal !== null) refusal = preview.refusal;
@@ -126,7 +129,6 @@ function buildPlan(state: SimState, command: Command): string | null {
         ids = rehearsal.items.map((i) => i.id);
         took = rehearsal.buildings;
         if (took.length > 0) {
-          rewindJournal(net, 0);
           chargeClears(state, command.playerId, { ids: took, compensation: preview.eminentDomain.compensation });
           bulldozeBuildings(state, took);
           buildEntries(state, ids);
