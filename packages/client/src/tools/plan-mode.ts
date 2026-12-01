@@ -81,8 +81,10 @@ export interface PlanSink {
 export function roadItem(payload: BuildRoadPayload): PlanRoadInput {
   const item: PlanRoadInput = { kind: "road", from: payload.from, to: payload.to, type: payload.type };
   if (payload.control) item.control = payload.control;
-  // A road command has one level for its whole length; a plan item names both ends.
-  if (payload.level !== undefined && payload.level !== "ground") item.levels = [payload.level, payload.level];
+  // A plan item names both ends' levels; a road command names its end's only when it is a ramp (issue #471).
+  const level = payload.level ?? "ground";
+  const toLevel = payload.toLevel ?? level;
+  if (level !== "ground" || toLevel !== "ground") item.levels = [level, toLevel];
   return item;
 }
 

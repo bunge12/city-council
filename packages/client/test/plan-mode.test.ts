@@ -318,6 +318,15 @@ describe("a click with the Plan switch on sends AddPlanItems with what it would 
     expect(items.map((i) => plans.itemKind[i])).toEqual([ITEM_ROAD, ITEM_ROAD]);
   });
 
+  it("a road at a level, and a ramp, name both ends' levels as the plan item holds them (issue #471)", () => {
+    const from = { x: 10, z: 20 };
+    const to = { x: 300, z: 20 };
+    expect(roadItem({ from, to, type: "street" }).levels).toBeUndefined();
+    expect(roadItem({ from, to, type: "street", level: "elevated1" }).levels).toEqual(["elevated1", "elevated1"]);
+    expect(roadItem({ from, to, type: "street", toLevel: "tunnel" }).levels).toEqual(["ground", "tunnel"]);
+    expect(roadItem({ from, to, type: "highway", level: "elevated2", toLevel: "ground" }).levels).toEqual(["elevated2", "ground"]);
+  });
+
   it("the grid tool: each link of each street, marked as from a grid", async () => {
     const t = setup();
     await t.apply();
