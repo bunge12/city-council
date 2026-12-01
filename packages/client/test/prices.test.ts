@@ -14,8 +14,6 @@ import {
   creditMilestones,
   fundCity,
   generateTerrain,
-  grantFor,
-  roadTypeIndex,
   roadTypeLock,
   unlockMilestone,
   previewBuildRoad,
@@ -178,12 +176,12 @@ describe("the grid tool's price (M4-16)", () => {
 });
 
 describe("the highway in the road tool (M5-06)", () => {
-  it("cannot be picked before its milestone, and once the freeway program opens is priced with the grant off, as the sim charges", async () => {
+  it("cannot be picked before its milestone, and once it opens is priced at its whole construction, as the sim charges", async () => {
     const { roads, apply, copy, sim, ui } = setup(city(100_000_000));
     roads.toggle();
     roads.pickType("highway");
     expect(ui().roadType).toBe("street");
-    creditMilestones(sim, unlockMilestone("freewayProgram") + 1);
+    creditMilestones(sim, unlockMilestone("highways") + 1);
     await apply();
     roads.pickType("highway");
     expect(ui().roadType).toBe("highway");
@@ -191,9 +189,7 @@ describe("the highway in the road tool (M5-06)", () => {
     const p = roads.preview(A_ROAD.to);
     const preview = previewBuildRoad(copy(), { ...A_ROAD, type: "highway" });
     if (!p || !preview.ok) throw new Error(p?.reason ?? (preview.ok ? "no preview" : preview.reason));
-    const grant = grantFor(copy(), roadTypeIndex("highway"), p.cost);
-    expect(grant).toBeGreaterThan(0);
-    expect(p.price).toBe(p.cost - grant);
+    expect(p.price).toBe(p.cost);
     expect(p.price).toBe(preview.price);
   });
 });

@@ -58,9 +58,8 @@ const DAY = TIME_BALANCE.ticksPerDay;
 const HIGHWAY = roadTypeIndex("highway");
 const STREET = ROAD_TYPES[roadTypeIndex("street")] as RoadType;
 const AVENUE = ROAD_TYPES[roadTypeIndex("avenue")] as RoadType;
-/** Milestones up to and including the one that opens the highway, and the one that opens the freeway program. */
+/** Milestones up to and including the one that opens the highway. */
 const HIGHWAYS_OPEN = unlockMilestone("highways") + 1;
-const PROGRAM_OPEN = unlockMilestone("freewayProgram") + 1;
 
 let seq = 0;
 function command(type: string, payload: unknown, playerId = "p1"): Command {
@@ -205,44 +204,34 @@ describe("the highway", () => {
   });
 });
 
-describe("the freeway program", () => {
-  it("pays its share of a highway's construction once it opens, and nothing before", () => {
-    const before = withHighway(PROGRAM_OPEN - 1);
-    const p = planRoad(before.roads, terrainOf(SEED), road([4000, 4800], [4600, 4800], "highway"));
+describe("what a highway costs the city", () => {
+  // The milestone grants stand for the help of higher governments, so no program shares a highway's cost (#470).
+  it("is the whole of its construction, with every milestone reached, and an undo gives it back", () => {
+    const state = withHighway(MILESTONES.length);
+    const p = planRoad(state.roads, terrainOf(SEED), road([4000, 4800], [4600, 4800], "highway"));
     if (!p.ok) throw new Error(p.reason);
     const cost = p.plan.cost;
-    expect(grantFor(before, HIGHWAY, cost)).toBe(0);
-    const c0 = before.budget.month[LINE.construction] ?? 0;
-    ok(before, "BuildRoad", road([4000, 4800], [4600, 4800], "highway"));
-    expect((before.budget.month[LINE.construction] ?? 0) - c0).toBe(cost);
-
-    const after = withHighway(PROGRAM_OPEN);
-    const grant = Math.floor(cost * 0.8);
-    expect(grantFor(after, HIGHWAY, cost)).toBe(grant);
-    // A street is not covered.
-    expect(grantFor(after, roadTypeIndex("street"), 1000)).toBe(0);
-    const preview = previewBuildRoad(after, road([4000, 4800], [4600, 4800], "highway"));
+    expect(cost).toBe(Math.round(p.plan.length * (ROAD_TYPES[HIGHWAY] as RoadType).buildCostPerMetre));
+    expect(grantFor(state, HIGHWAY, cost)).toBe(0);
+    const preview = previewBuildRoad(state, road([4000, 4800], [4600, 4800], "highway"));
     if (!preview.ok) throw new Error(preview.reason);
-    expect(preview).toMatchObject({ grant, price: cost - grant });
-    const line = after.budget.month[LINE.construction] ?? 0;
-    ok(after, "BuildRoad", road([4000, 4800], [4600, 4800], "highway"));
-    // The program's share never reaches the treasury: the construction line carries the city's part.
-    expect((after.budget.month[LINE.construction] ?? 0) - line).toBe(cost - grant);
-    // Undo gives back what the city paid, and no more.
-    ok(after, "Undo", {});
-    expect(after.budget.month[LINE.construction] ?? 0).toBe(line);
+    expect(preview).toMatchObject({ grant: 0, price: cost });
+    const line = state.budget.month[LINE.construction] ?? 0;
+    ok(state, "BuildRoad", road([4000, 4800], [4600, 4800], "highway"));
+    expect((state.budget.month[LINE.construction] ?? 0) - line).toBe(cost);
+    ok(state, "Undo", {});
+    expect(state.budget.month[LINE.construction] ?? 0).toBe(line);
   });
 
-  it("shows on a plan's grants line, and the net cost takes it off", () => {
-    const state = credited(funded(createBareState(SEED)), PROGRAM_OPEN);
+  it("shows no grant on a plan's grants line, so its net cost is its construction", () => {
+    const state = credited(funded(createBareState(SEED)));
     ok(state, "CreatePlan", { name: "Bypass" });
     ok(state, "AddPlanItems", { plan: 0, items: [{ kind: "road", from: { x: 4000, z: 4800 - NORTH }, to: { x: 4600, z: 4800 - NORTH }, type: "highway" } as PlanItemInput] });
     const p = previewPlan(state, 0);
     if (!p.ok) throw new Error(p.reason);
-    const cost = p.construction.total;
-    expect(cost).toBeGreaterThan(0);
-    expect(p.grants).toMatchObject({ total: Math.floor(cost * 0.8), lines: [{ program: "freeway", share: 0.8, shared: cost }] });
-    expect(p.netCost).toBe(cost - Math.floor(cost * 0.8));
+    expect(p.construction.total).toBeGreaterThan(0);
+    expect(p.grants).toEqual({ lines: [], total: 0 });
+    expect(p.netCost).toBe(p.construction.total);
   });
 });
 

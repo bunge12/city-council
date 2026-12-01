@@ -3,13 +3,12 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import {
   HIGHWAY_SIDE,
   MILESTONES,
+  ROAD_TYPES,
   createState,
   creditMilestones,
   fundCity,
   generateTerrain,
-  grantFor,
   heightAt,
-  planRoad,
   roadTypeIndex,
   serialize,
   unlockMilestone,
@@ -21,10 +20,11 @@ import { frames, openCity } from "./helpers";
 // Issue M5-06: the highway in the road tool. Before the Small city
 // milestone the road type menu shows Highway greyed, with the population
 // that opens it, and neither a click nor its key picks it. In a city past
-// the Regional centre milestone it is picked and drawn: the readout's price
-// is the construction less the freeway program's share, and the click is
-// charged exactly that. A street drawn across it at grade is refused with
-// the reason that says to raise or lower one of the two.
+// that milestone it is picked and drawn, and the readout's price is its
+// whole construction: the city pays all of a highway, as the milestone
+// grants stand for the help of higher governments (#470). A street drawn
+// across it at grade is refused with the reason that says to raise or
+// lower one of the two.
 //
 // The cities are built in Node with the sim and saved paused, and the page
 // holds the worker's clock (`?heldclock`), so the sim steps only when the
@@ -46,6 +46,7 @@ const terrain = generateTerrain(SEED);
 /** Screenshots also land here, for the pull request's evidence page. */
 const EVIDENCE = process.env["HIGHWAYS_EVIDENCE_DIR"];
 const HIGHWAY = roadTypeIndex("highway");
+const PER_METRE = ROAD_TYPES[HIGHWAY]?.buildCostPerMetre ?? NaN;
 const OPENS_HIGHWAYS = MILESTONES[unlockMilestone("highways")];
 // Seed 2026's ground near z 2800 is gentle enough for a highway's 6% grade.
 const A: [number, number] = [4000, 2800];
@@ -95,7 +96,7 @@ const highways = (page: Page) =>
     return n;
   }, HIGHWAY);
 
-test("the highway is locked until its milestone, then drawn at the price less the freeway grant, and a street may not cross it at grade", async ({ page }, testInfo) => {
+test("the highway is locked until its milestone, then drawn at its whole construction price, and a street may not cross it at grade", async ({ page }, testInfo) => {
   if (!OPENS_HIGHWAYS) throw new Error("no milestone opens highways");
   const population = OPENS_HIGHWAYS.population.toLocaleString("en-US");
 
@@ -117,8 +118,8 @@ test("the highway is locked until its milestone, then drawn at the price less th
     await attach(page, testInfo, "the road types with the highway locked", page.locator("#road-menu"), 20);
   });
 
-  await test.step("once the freeway program opens the highway is picked and priced at its construction less the program's share, and the click is charged that", async () => {
-    const opened = city(unlockMilestone("freewayProgram") + 1);
+  await test.step("once its milestone is reached the highway is picked, priced at its whole construction, and built", async () => {
+    const opened = city(unlockMilestone("highways") + 1);
     await openCity(page, serialize(opened), { query: "webgl&heldclock", name: "Highways" });
     // Centred east of the middle, so the readout beside the pointer at the far end stays on screen.
     await look(page, 4400, 2800, 520);
@@ -126,10 +127,6 @@ test("the highway is locked until its milestone, then drawn at the price less th
     await page.keyboard.press("KeyJ");
     await expect(page.locator("#road-type-highway")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#road-type-highway")).not.toHaveAttribute("data-locked", "true");
-    const plan = planRoad(opened.roads, terrain, { from: { x: A[0], z: A[1] }, to: { x: B[0], z: B[1] }, type: "highway" });
-    if (!plan.ok) throw new Error(plan.reason);
-    const grant = grantFor(opened, HIGHWAY, plan.plan.cost);
-    expect(grant).toBeGreaterThan(0);
     const a = await screenAt(page, ...A);
     const b = await screenAt(page, ...B);
     await page.mouse.click(a.x, a.y);
@@ -137,12 +134,13 @@ test("the highway is locked until its milestone, then drawn at the price less th
     await frames(page, 3);
     const readout = page.locator("#road-readout");
     await expect(readout).toHaveAttribute("data-ok", "true");
+    const length = Number(await readout.getAttribute("data-length"));
     const cost = Number(await readout.getAttribute("data-cost"));
     const price = Number(await readout.getAttribute("data-price"));
-    // The pointer lands on the grid near A and B, so the cost is read back rather than assumed.
-    expect(price).toBe(cost - grantFor(opened, HIGHWAY, cost));
-    expect(price).toBeLessThan(cost);
-    await attach(page, testInfo, "a highway priced with the freeway grant off");
+    // The pointer lands on the grid near A and B, so the length is read back rather than assumed.
+    expect(cost).toBe(Math.round(length * PER_METRE));
+    expect(price).toBe(cost);
+    await attach(page, testInfo, "a highway priced at its whole construction");
     await page.mouse.click(b.x, b.y);
     await frames(page, 2);
     await page.evaluate(() => window.cityCouncil.advance(1));

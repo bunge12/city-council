@@ -106,7 +106,6 @@ export function unlockName(unlock: Unlock): string {
   if (unlock === "cityHall") return "City Hall";
   if (unlock === "largerLoans") return "The larger credit limit";
   if (unlock === "highways") return "The highway";
-  if (unlock === "freewayProgram") return "The freeway cost-sharing program";
   const level = Number(Object.keys(DENSITY_UNLOCKS).find((l) => DENSITY_UNLOCKS[Number(l)] === unlock));
   const name = ZONING_BALANCE.densities.find((d) => d.level === level)?.name ?? `Level ${level}`;
   return `${name} density`;
