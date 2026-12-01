@@ -242,8 +242,8 @@ describe("a ramp's length and height", () => {
     expect(refusal(net, payload([1000, 1000], [1040, 1000], "street", LEVEL_GROUND, LEVEL_ELEVATED_1))).toBe(
       "Too short for its ramp: a street needs at least 47 m to go from the ground to elevated level 1 at its 16% limit, and this one is 40 m",
     );
-    expect(refusal(net, payload([1000, 1000], [1200, 1000], "highway", LEVEL_TUNNEL, LEVEL_ELEVATED_2))).toBe(
-      "Too short for its ramp: a highway needs at least 417 m to go from a tunnel to elevated level 2 at its 6% limit, and this one is 200 m",
+    expect(refusal(net, payload([1000, 1000], [1150, 1000], "highway", LEVEL_TUNNEL, LEVEL_ELEVATED_2))).toBe(
+      `Too short for its ramp: a highway needs at least ${Math.ceil(25 / HIGHWAY.maxSlope)} m to go from a tunnel to elevated level 2 at its ${Math.round(HIGHWAY.maxSlope * 100)}% limit, and this one is 150 m`,
     );
     // 47 m does.
     expect(plan(net, payload([1000, 1000], [1047, 1000], "street", LEVEL_GROUND, LEVEL_ELEVATED_1)).ramp?.length).toBe(47);

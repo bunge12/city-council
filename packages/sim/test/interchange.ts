@@ -3,7 +3,7 @@
 // pieces. The roads are plain `BuildRoad` payloads, so a sim test, a
 // replay fixture, a bench, a balance city or a walkthrough can send them
 // as they are. Needs the highway open, money for it, and ground no steeper
-// than the highway's 6% for about 700 m each side of the centre.
+// than the highway's slope limit for about 700 m each side of the centre.
 //
 // A north-south street runs through the centre on the ground. The highway
 // runs east-west over it at elevated level 1: it climbs from the ground 700 m
