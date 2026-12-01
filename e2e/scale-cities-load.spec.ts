@@ -37,9 +37,17 @@ for (const residents of SCALE_CITY_RESIDENTS) {
     const opening = openCity(page, bytes, { query: "webgl&preset=low", name: `Scale ${residents}`, timeout: OPEN_TIMEOUT_MS });
     // Past reading the save, the worker holds the stages, so the page is free
     // to be photographed. A page that opens the city first has no screen left
-    // to photograph, and the test goes on without one.
+    // to photograph, and the test goes on without one. A load that never gets
+    // past reading leaves the failure to `opening`: its timeout reports what
+    // became of the worker, and this wait's would only say it waited (#521).
     const pastReading = page.locator('body:not([data-loading-stage="reading"]):not([data-loading-stage=""]) .loading');
-    const photographable = await Promise.race([pastReading.waitFor({ timeout: OPEN_TIMEOUT_MS }).then(() => true), opening.then(() => false)]);
+    const photographable = await Promise.race([
+      pastReading.waitFor({ timeout: OPEN_TIMEOUT_MS }).then(
+        () => true,
+        () => false,
+      ),
+      opening.then(() => false),
+    ]);
     if (photographable) {
       // Past the screen's fade-in.
       await page.waitForTimeout(400);
