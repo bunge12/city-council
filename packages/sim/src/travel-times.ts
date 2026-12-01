@@ -136,6 +136,8 @@ interface TravelTimes {
   found: Int32Array | null;
   /** Segments that came or went, counted from the network's events, as it stood when `found` was taken. */
   foundAt: number;
+  /** The node id limit when `found` was taken: the marks reach no further. */
+  foundLimit: number;
   /** Segments that came or went since the network was first watched. */
   events: number;
   /**
@@ -184,6 +186,7 @@ function watched(net: RoadNetwork): TravelTimes {
       waiting: 0,
       found: null,
       foundAt: 0,
+      foundLimit: 0,
       events: 0,
       roadDegree: new Int32Array(0),
       zoneRoadNodes: new Int32Array(TRAVEL_ZONES),
@@ -435,6 +438,7 @@ const START_STEPS = 3;
 function findStart(tt: TravelTimes): void {
   tt.found = findSources(tt).sources;
   tt.foundAt = tt.events;
+  tt.foundLimit = nodeIdLimit(tt.net);
 }
 
 /**
@@ -442,10 +446,11 @@ function findStart(tt: TravelTimes): void {
  * compacts the graph for a rebuild from the roads as they are now, and
  * starts it with no rows built. A segment that came and went since the
  * sources were found, as a command's check may build and take back, finds
- * them again: the marks `compact` reads are theirs.
+ * them again: the marks `compact` reads are theirs. So does a node added
+ * since, which the marks do not reach.
  */
 function startRebuild(tt: TravelTimes): void {
-  if (tt.found === null || tt.foundAt !== tt.events) findStart(tt);
+  if (tt.found === null || tt.foundAt !== tt.events || tt.foundLimit !== nodeIdLimit(tt.net)) findStart(tt);
   const sources = tt.found as Int32Array;
   tt.found = null;
   const { graph, compactSources } = compact(tt, sources);
