@@ -90,7 +90,7 @@ const rawRoad = (from: P, to: P, type = "street", level?: string) => ({
   type,
   ...(level ? { level } : {}),
 });
-/** Seed 2026's ground is gentle enough for a highway's 6% grade south of z 3200, so the bare-city tests draw 1,700 m north of where they read. */
+/** Seed 2026's ground is gentle enough for a highway's 13% grade south of z 3200, so the bare-city tests draw 1,700 m north of where they read. */
 const NORTH = 1700;
 const road = (from: P, to: P, type = "street", level?: string) => rawRoad([from[0], from[1] - NORTH], [to[0], to[1] - NORTH], type, level);
 
