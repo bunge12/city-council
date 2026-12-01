@@ -312,6 +312,21 @@
   pointer-events: none;
 }
 
+/* A demand bar's tooltip: a part a line, a rule, then the total. */
+.tip .tip-line {
+  display: block;
+}
+
+.tip .tip-rule {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 35%);
+}
+
+.tip .tip-total {
+  font-weight: 600;
+}
+
 /* The game date and speed, in the bottom right corner (issue #332). */
 .game-clock {
   position: absolute;

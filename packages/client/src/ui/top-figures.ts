@@ -98,17 +98,17 @@ function signed(n: number): string {
 }
 
 /**
- * What pushes a bar up and down, in plain words, largest push up first and
- * largest push down last: "Open jobs +40, Unemployment -15". Parts that
- * round to 0 are left out.
+ * What pushes a bar up and down, in plain words, one part a line, largest
+ * push up first and largest push down last: "Open jobs +40",
+ * "Unemployment -15". Parts that round to 0 are left out.
  */
-export function formatParts(bar: DemandBar, parts: Readonly<Record<string, number>>): string {
+export function partLines(bar: DemandBar, parts: Readonly<Record<string, number>>): string[] {
   const words = PART_WORDS[bar];
-  const shown = DEMAND_PARTS[bar]
+  return DEMAND_PARTS[bar]
     .map((name) => ({ name, value: parts[name] ?? 0 }))
     .filter((p) => Math.round(p.value) !== 0)
-    .sort((a, b) => b.value - a.value);
-  return shown.map((p) => `${words[p.name] ?? p.name} ${signed(p.value)}`).join(", ");
+    .sort((a, b) => b.value - a.value)
+    .map((p) => `${words[p.name] ?? p.name} ${signed(p.value)}`);
 }
 
 /**
@@ -135,17 +135,35 @@ export function formatWaiting(bar: DemandBar, waiting: number): string {
   return `New ${WORKPLACES[bar]} waiting: ${whole(waiting)} open ${waiting === 1 ? "job" : "jobs"} to fill first.`;
 }
 
+/** A demand bar's tooltip in its pieces: the parts a line each, then the total under a rule, then what it waits for. */
+export interface DemandTip {
+  parts: string[];
+  total: string;
+  waiting: string | null;
+}
+
 /**
- * The tooltip on a demand bar: its name and value, then its parts. With
- * `waiting`, while the grower holds the bar's zone back, and the bar pulling
- * above zero without its waiting part, rounded, a second line says what it
- * waits for (#330, #420). The bar itself may read 0 then: its waiting part
- * takes away what is waiting.
+ * A demand bar's tooltip: what pushes it, a line a part, then the bar's
+ * name and value. With `waiting`, while the grower holds the bar's zone
+ * back, and the bar pulling above zero without its waiting part, rounded, a
+ * last line says what it waits for (#330, #420). The bar itself may read 0
+ * then: its waiting part takes away what is waiting. Null before a city is
+ * open.
  */
-export function formatDemandTitle(bar: DemandBar, value: number | null, parts: Readonly<Record<string, number>> | null, waiting: number | null = null): string {
-  if (value === null || parts === null) return `${BAR_NAMES[bar]} demand`;
-  const why = formatParts(bar, parts);
-  const title = `${BAR_NAMES[bar]} demand ${signed(value)}. ${why === "" ? "Nothing pushes it either way." : why}`;
+export function demandTip(bar: DemandBar, value: number | null, parts: Readonly<Record<string, number>> | null, waiting: number | null = null): DemandTip | null {
+  if (value === null || parts === null) return null;
+  const lines = partLines(bar, parts);
   const pull = value - (parts[WAITING_PART[bar]] ?? 0);
-  return waiting !== null && Math.round(pull) > 0 ? `${title}\n${formatWaiting(bar, waiting)}` : title;
+  return {
+    parts: lines.length === 0 ? ["Nothing pushes it either way."] : lines,
+    total: `${BAR_NAMES[bar]} demand ${signed(value)}`,
+    waiting: waiting !== null && Math.round(pull) > 0 ? formatWaiting(bar, waiting) : null,
+  };
+}
+
+/** `demandTip` as plain text, a line each: the tooltip's `data-tip`, and what a screen reader reads. */
+export function formatDemandTitle(bar: DemandBar, value: number | null, parts: Readonly<Record<string, number>> | null, waiting: number | null = null): string {
+  const tip = demandTip(bar, value, parts, waiting);
+  if (tip === null) return `${BAR_NAMES[bar]} demand`;
+  return [...tip.parts, tip.total, ...(tip.waiting === null ? [] : [tip.waiting])].join("\n");
 }

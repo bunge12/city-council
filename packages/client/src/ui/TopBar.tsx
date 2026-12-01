@@ -6,7 +6,7 @@ import { formatGameDate } from "./format";
 import { formatTreasury, formatTreasuryTitle } from "./money-figures";
 import { useRoom, useSaveStatus, useServices, useSim } from "./hooks";
 import { tipParts, useTip, useTipState } from "./Tip";
-import { BAR_NAMES, formatDemandTitle, formatPopulationTitle, populationTrend, trendArrow } from "./top-figures";
+import { BAR_NAMES, demandTip, formatDemandTitle, type DemandTip, formatPopulationTitle, populationTrend, trendArrow } from "./top-figures";
 import { toggleBudget, toggleDebug, toggleLog, toggleMenu, toggleSettings, toggleStats, useGraphics, usePanelOrder, useSound, useUi } from "./store";
 
 /** The graphics setting: Low, Balanced or High, kept in this browser. */
@@ -121,6 +121,20 @@ const BAR_COLOURS = Object.fromEntries(
   DEMAND_BARS.map((bar) => [bar, hex(cellColour(ZONING_BALANCE.zones.findIndex((z) => z.id === bar) + 1, 2))]),
 ) as Record<DemandBar, string>;
 
+/** A demand bar's tooltip laid out: a part a line, a rule, then the total (and what it waits for). */
+function DemandTipBody({ tip }: { tip: DemandTip }) {
+  return (
+    <>
+      {tip.parts.map((line) => (
+        <span key={line} className="tip-line">{line}</span>
+      ))}
+      <hr className="tip-rule" />
+      <span className="tip-line tip-total">{tip.total}</span>
+      {tip.waiting === null ? null : <span className="tip-line">{tip.waiting}</span>}
+    </>
+  );
+}
+
 /**
  * One demand bar, lying on its side from -100 on the left to 100 on the
  * right of a centre line, with its name and value beside it and what pushes
@@ -134,10 +148,11 @@ function DemandMeter({ bar }: { bar: DemandBar }) {
   const tipState = useTipState();
   const asksWaiting = tipState.shown;
   const value = useSim((s) => s?.demand[bar].value ?? null);
-  const title = useSim((s) =>
-    s ? formatDemandTitle(bar, s.demand[bar].value, s.demand[bar].parts, asksWaiting ? mirror.waitingFor(bar) : null) : formatDemandTitle(bar, null, null),
-  );
-  const { props, tip } = tipParts(tipState, title);
+  const parts = useSim((s) => s?.demand[bar].parts ?? null);
+  const waiting = useSim((s) => (s && asksWaiting ? mirror.waitingFor(bar) : null));
+  const laidOut = demandTip(bar, value, parts, waiting);
+  const title = formatDemandTitle(bar, value, parts, waiting);
+  const { props, tip } = tipParts(tipState, title, laidOut === null ? undefined : <DemandTipBody tip={laidOut} />);
   const shown = value === null ? null : Math.round(value);
   const size = value === null ? 0 : Math.min(100, Math.abs(value)) / 2;
   return (
