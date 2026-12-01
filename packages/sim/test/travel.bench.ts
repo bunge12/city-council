@@ -88,7 +88,8 @@ test("travel times between zones on the scale city", async ({ bench, annotate })
       fn: () => void step(state),
       afterEach: takeBack,
     },
-    "the first step of the rebuild after it, which compacts the graph": {
+    // A rebuild starts over three steps (travel-times.ts, `START_STEPS`, #496).
+    "the first step of the rebuild after it, which is left to the zoning cells": {
       beforeEach: () => {
         send("BuildRoad", road);
         step(state);
@@ -96,11 +97,26 @@ test("travel times between zones on the scale city", async ({ bench, annotate })
       fn: () => void step(state),
       afterEach: takeBack,
     },
-    "the second step, which builds the first rows": {
+    "the second step, which finds the sources": {
       beforeEach: () => {
         send("BuildRoad", road);
-        step(state);
-        step(state);
+        for (let i = 0; i < 2; i++) step(state);
+      },
+      fn: () => void step(state),
+      afterEach: takeBack,
+    },
+    "the third step, which compacts the graph": {
+      beforeEach: () => {
+        send("BuildRoad", road);
+        for (let i = 0; i < 3; i++) step(state);
+      },
+      fn: () => void step(state),
+      afterEach: takeBack,
+    },
+    "the fourth step, which builds the first rows": {
+      beforeEach: () => {
+        send("BuildRoad", road);
+        for (let i = 0; i < 4; i++) step(state);
       },
       fn: () => void step(state),
       afterEach: takeBack,
@@ -135,8 +151,10 @@ test("travel times between zones on the scale city", async ({ bench, annotate })
   const runsOf: Record<string, ReturnType<typeof fixedRuns> | undefined> = {
     "build the whole table, as a load does": fixedRuns(5),
     "the step that applies one BuildRoad, the travel times left to rebuild": fixedRuns(8),
-    "the first step of the rebuild after it, which compacts the graph": fixedRuns(8),
-    "the second step, which builds the first rows": fixedRuns(8),
+    "the first step of the rebuild after it, which is left to the zoning cells": fixedRuns(8),
+    "the second step, which finds the sources": fixedRuns(8),
+    "the third step, which compacts the graph": fixedRuns(8),
+    "the fourth step, which builds the first rows": fixedRuns(8),
     "a step in the middle of the rebuild": fixedRuns(8),
     "the last step of the rebuild": fixedRuns(8),
   };
@@ -166,8 +184,10 @@ test("travel times between zones on the scale city", async ({ bench, annotate })
   expect(bytes.table + bytes.buffers).toBeLessThan(3 << 20);
   for (const name of [
     "the step that applies one BuildRoad, the travel times left to rebuild",
-    "the first step of the rebuild after it, which compacts the graph",
-    "the second step, which builds the first rows",
+    "the first step of the rebuild after it, which is left to the zoning cells",
+    "the second step, which finds the sources",
+    "the third step, which compacts the graph",
+    "the fourth step, which builds the first rows",
     "a step in the middle of the rebuild",
     "the last step of the rebuild",
     "one step with no rebuild under way, for comparison",

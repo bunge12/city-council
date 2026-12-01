@@ -1709,8 +1709,12 @@ describe("snapshots with a road network", () => {
     const v41 = { ...withoutJobs(current), version: 41, balance: "11b6726afbc1a5f3" } as SimState;
     expect(digest(serialize(v41))).toBe("24608:99b300c42983df62");
     expect(digest(serializeDetached(v41))).toBe("24584:a31628595184009e");
-    expect(digest(serialize(current))).toBe("24752:64a9c714105da474");
-    expect(digest(serializeDetached(current))).toBe("24728:8c1b1f0c9b30871c");
+    // #496's smaller maxRectsPerCommand in zoning.json moved the stamp: with M5-11's stamp put back, the bytes are main's.
+    const v42 = { ...current, balance: "13cd9fe518487229" } as SimState;
+    expect(digest(serialize(v42))).toBe("24752:64a9c714105da474");
+    expect(digest(serializeDetached(v42))).toBe("24728:8c1b1f0c9b30871c");
+    expect(digest(serialize(current))).toBe("24752:e880da1deb3303f9");
+    expect(digest(serializeDetached(current))).toBe("24728:71d4b1ad85af0f09");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
