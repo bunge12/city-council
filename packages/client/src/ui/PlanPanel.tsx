@@ -388,6 +388,15 @@ function OpenPlanPanel() {
             <button type="button" id="plan-clear-selection" disabled={picked.length === 0} onClick={() => planMode.clearSelection()}>
               Clear selection
             </button>
+            <button
+              type="button"
+              id="plan-remove-selected"
+              disabled={picked.length === 0}
+              title="Take the items picked out of the plan. Free, and undo puts them back."
+              onClick={() => void services.sendCommand("RemovePlanItems", { plan: target, items: [...picked] })}
+            >
+              Remove selected
+            </button>
           </div>
           <BuildButtons key={target} plan={target} whole={whole} part={part} picked={picked} />
         </>

@@ -411,6 +411,17 @@ export async function buildSelection(page: Page, testInfo: TestInfo, walk: PlanW
   await expect(page.locator("#plan-panel")).not.toHaveAttribute("data-selected", "");
   await panelCurrent(page, "selected");
   await expect(page.locator("#plan-selected-no-undo")).toContainText("cannot be undone");
+  // Taken out of the plan, and put back with undo: taking items out is free, and undone like any plan command.
+  const all = await itemCount(page, walk.one);
+  const before = await treasury(page);
+  await page.locator("#plan-remove-selected").click();
+  await expect.poll(() => itemCount(page, walk.one)).toBe(all - 1);
+  await expect(page.locator("#plan-panel")).toHaveAttribute("data-selected", "");
+  await page.keyboard.press("Control+KeyZ");
+  await expect.poll(() => itemCount(page, walk.one)).toBe(all);
+  expect(await treasury(page)).toBe(before);
+  await clickAt(page, PLAN_ONE.throughHouses.from[0], (PLAN_ONE.throughHouses.from[1] + PLAN_ONE.throughHouses.to[1]) / 2);
+  await expect(page.locator("#plan-panel")).not.toHaveAttribute("data-selected", "");
   await page.locator("#plan-clear-selection").click();
   await expect(page.locator("#plan-panel")).toHaveAttribute("data-selected", "");
 
@@ -435,12 +446,12 @@ export async function buildSelection(page: Page, testInfo: TestInfo, walk: PlanW
   await away(page);
   await attach(page, testInfo, "the open-ground avenue picked, priced beside the whole plan");
 
-  const before = await treasury(page);
+  const treasuryBefore = await treasury(page);
   const logBefore = await page.evaluate(() => window.cityCouncil.mirror.state?.log.length ?? 0);
   const itemsBefore = await itemCount(page, walk.one);
   await page.locator("#plan-build-selected").click();
   await expect.poll(() => itemCount(page, walk.one)).toBe(itemsBefore - 1);
-  expect(await treasury(page)).toBe(before - part.netCost);
+  expect(await treasury(page)).toBe(treasuryBefore - part.netCost);
   const entries = await page.evaluate((n) => (window.cityCouncil.mirror.state?.log ?? []).slice(n).map((e) => e.type), logBefore);
   expect(entries).toEqual(["BuildPlan"]);
   await expect(page.locator("#plan-panel")).toHaveAttribute("data-selected", "");
@@ -449,7 +460,7 @@ export async function buildSelection(page: Page, testInfo: TestInfo, walk: PlanW
   // Undo: the roads go, the construction is refunded, and the item is back in the plan.
   await page.keyboard.press("Control+KeyZ");
   await expect.poll(() => itemCount(page, walk.one)).toBe(itemsBefore);
-  expect(await treasury(page)).toBe(before);
+  expect(await treasury(page)).toBe(treasuryBefore);
 }
 
 /** Step 6: after a reload, the plans and their names come back, and a plan hidden in this browser stays hidden. */
