@@ -67,7 +67,8 @@ describe("the balance stamp", () => {
     // #476 moved it again: traffic.json gained peoplePerHousehold and freightOutsideShare for the trips.
     // #470 moved it again: roads.json priced elevated roads and tunnels and made the highway buildable, and progression.json gained the highway unlock.
     // #488 moved it again: traffic.json gained the junction types and their delays.
-    expect(BALANCE_STAMP).toBe("a76854b83b9a7d91");
+    // #523 moved it again: roads.json gave the highway the avenue's maxSlope and minCurveRadius.
+    expect(BALANCE_STAMP).toBe("d4d7986d8faa7250");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

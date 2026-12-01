@@ -48,7 +48,7 @@ const EVIDENCE = process.env["HIGHWAYS_EVIDENCE_DIR"];
 const HIGHWAY = roadTypeIndex("highway");
 const PER_METRE = ROAD_TYPES[HIGHWAY]?.buildCostPerMetre ?? NaN;
 const OPENS_HIGHWAYS = MILESTONES[unlockMilestone("highways")];
-// Seed 2026's ground near z 2800 is gentle enough for a highway's 6% grade.
+// Seed 2026's ground near z 2800 is gentle enough for a highway's 13% grade.
 const A: [number, number] = [4000, 2800];
 const B: [number, number] = [4600, 2800];
 

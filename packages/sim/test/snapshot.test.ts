@@ -1745,8 +1745,8 @@ describe("snapshots with a road network", () => {
     const v43c = { ...current, balance: "ce8c779db5d1d80b" } as SimState;
     expect(digest(serialize(v43c))).toBe("24752:61a211439b229735");
     expect(digest(serializeDetached(v43c))).toBe("24728:729b0d375f61dbef");
-    expect(digest(serialize(current))).toBe("24752:cff7173138b73691");
-    expect(digest(serializeDetached(current))).toBe("24728:5238b1164bbc2c96");
+    expect(digest(serialize(current))).toBe("24752:86b71cd424ac5072");
+    expect(digest(serializeDetached(current))).toBe("24728:f5370b9bcf1487ff");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
