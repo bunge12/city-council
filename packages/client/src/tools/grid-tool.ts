@@ -56,6 +56,7 @@ import type { SnapMark } from "../render/snap-marks-geometry";
 import { GRID_TOOL, SNAP } from "./config";
 import { cellCornerSource, cellEdgeSource, type CellLookup } from "./cell-snap";
 import { SNAP_SOURCES, angleSource, nodeSource, segmentSource, snapPoint, startSource, type Snap, type SnapSource } from "./snap";
+import { gridItems, type PlanSink } from "./plan-mode";
 import type { RoadPricer, RoadToolState } from "./road-tool";
 
 /**
@@ -114,6 +115,8 @@ export interface PendingGrid {
   /** Local to this page, for keys. Not a sim id. */
   id: number;
   preview: GridPreview;
+  /** Drawn with the Plan switch on: its streets went to a plan as `AddPlanItems` (M5-04). */
+  plan?: boolean;
 }
 
 /** The grid tool's part of the UI store. */
@@ -405,6 +408,8 @@ export interface GridToolHost {
   world(): { net: RoadNet; terrain: Terrain; cells?: CellLookup; clears?: GridClears; newCells?: GridCells; price?: RoadPricer } | null;
   /** Sends `BuildRoadGrid` and resolves once the sim has built it, or with why it did not. */
   send(payload: BuildRoadGridPayload): Promise<CommandResult>;
+  /** The Plan switch (M5-04). Left out, every grid is built. */
+  plan?: PlanSink;
 }
 
 /** What the snap needs from the view at the pointer. */
@@ -691,9 +696,13 @@ export class GridToolController {
       this.host.set({ gridNote: preview.reason });
       return;
     }
-    const pending: PendingGrid = { id: this.nextId++, preview };
+    // With the Plan switch on, the grid's streets go to a plan, each link one item marked as from a grid (M5-04).
+    const sink = this.host.plan;
+    const plan = sink?.planning() ?? false;
+    const pending: PendingGrid = { id: this.nextId++, preview, ...(plan ? { plan } : {}) };
     this.host.set({ ...NO_RECTANGLE, gridNote: null, gridPending: [...s.gridPending, pending] });
-    void this.host.send(preview.payload).then((result) => this.answered(pending.id, result));
+    const answer = plan && sink ? sink.draft(gridItems(preview.streets, preview.payload.type)) : this.host.send(preview.payload);
+    void answer.then((result) => this.answered(pending.id, result));
   }
 
   /** The sim built the grid, and the copy shows it, or refused it: either way its preview goes. */

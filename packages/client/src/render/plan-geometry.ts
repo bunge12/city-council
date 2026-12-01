@@ -1,0 +1,337 @@
+// Geometry for the plans on the map (M5-04, PRD "Plan mode"): every item of
+// every plan shown, as a dashed outline at the width it would have, at the
+// level it would be built at, over a faint fill. A planned road and an
+// upgrade take the plan colour; a road or building marked for removal the
+// bulldoze orange. Built from the mirror's plans, by 500 m chunk, so a
+// change to one item rebuilds only its chunk. No three.js here, so it can
+// be tested in Node.
+
+import {
+  CHUNKS_PER_SIDE,
+  CHUNK_SIZE,
+  ITEM_GEOM,
+  ITEM_REF,
+  ITEM_REMOVE_BUILDING,
+  ITEM_REMOVE_ROAD,
+  ITEM_ROAD,
+  ITEM_UPGRADE,
+  ROAD_TYPES,
+  heightAt,
+  isItem,
+  levelOffset,
+  quadPoint,
+  segmentEnds,
+  segmentQuad,
+  subQuad,
+  type PlanView,
+  type Quad,
+  type RoadNetwork,
+  type Terrain,
+} from "@city-council/sim";
+import { PLAN_OUTLINES } from "./config";
+import { isRaised, linearRgb, liveRoadSegment, type RoadNet } from "./road-geometry";
+import type { PreviewArrays } from "./road-preview-geometry";
+
+/** What a plan item is. */
+export type PlanOutlineKind = "road" | "upgrade" | "removeRoad" | "removeBuilding";
+
+/** One plan item as it is drawn. */
+export interface PlanOutline {
+  /** The item's id and its plan's. */
+  item: number;
+  plan: number;
+  kind: PlanOutlineKind;
+  look: keyof typeof PLAN_OUTLINES.colours;
+  /** The 500 m chunk the item's middle is in, which mesh it is drawn in. */
+  chunk: number;
+  /** A road's centre line, for every kind but a building removal. */
+  quad: Quad | null;
+  /** Kerb to kerb, metres. */
+  width: number;
+  /** Metres above the ground at its start and at its end: a road's level (issue 22). */
+  raise: { a: number; b: number };
+  /** A building removal's lot, x0, z0, ..., x3, z3, in order round it. */
+  corners: readonly number[] | null;
+}
+
+const KINDS: Record<number, PlanOutlineKind> = {
+  [ITEM_ROAD]: "road",
+  [ITEM_UPGRADE]: "upgrade",
+  [ITEM_REMOVE_ROAD]: "removeRoad",
+  [ITEM_REMOVE_BUILDING]: "removeBuilding",
+};
+
+/** The lot of building `id` while it is the one built on tick `builtAt`, or null. */
+export type LotOf = (id: number, builtAt: number) => readonly number[] | null;
+
+function chunkAt(x: number, z: number): number {
+  const clamp = (v: number) => Math.min(CHUNKS_PER_SIDE - 1, Math.max(0, Math.floor(v / CHUNK_SIZE)));
+  return clamp(z) * CHUNKS_PER_SIDE + clamp(x);
+}
+
+function widthOf(type: number): number {
+  return ROAD_TYPES[type]?.width ?? ROAD_TYPES[0]?.width ?? 10;
+}
+
+/**
+ * Every item of the plans not in `hidden`, as it is drawn. An upgrade or a
+ * removal follows the segment it names while that segment's ends are where
+ * the player saw them, curve and all; once the road has changed under it,
+ * the straight line between the ends it saw. A building removal is drawn
+ * while the building stands, round its lot.
+ */
+export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly number[], lotOf: LotOf): PlanOutline[] {
+  const out: PlanOutline[] = [];
+  const skip = new Set(hidden);
+  for (let id = 0; id < plans.itemPlan.length; id++) {
+    if (!isItem(plans, id)) continue;
+    const plan = plans.itemPlan[id] ?? -1;
+    if (skip.has(plan)) continue;
+    const kind = KINDS[plans.itemKind[id] ?? 0];
+    if (!kind) continue;
+    const g = (k: number) => plans.itemGeom[id * ITEM_GEOM + k] ?? 0;
+    const ref = (k: number) => plans.itemRef[id * ITEM_REF + k] ?? 0;
+    const look = kind === "road" || kind === "upgrade" ? "road" : "remove";
+    if (kind === "road") {
+      const quad: Quad = { ax: g(0), az: g(1), cx: g(2), cz: g(3), bx: g(4), bz: g(5) };
+      const mid = quadPoint(quad, 0.5);
+      out.push({
+        item: id,
+        plan,
+        kind,
+        look,
+        chunk: chunkAt(mid.x, mid.z),
+        quad,
+        width: widthOf(plans.itemType[id] ?? 0),
+        raise: { a: levelOffset(plans.itemLevelA[id] ?? 0), b: levelOffset(plans.itemLevelB[id] ?? 0) },
+        corners: null,
+      });
+      continue;
+    }
+    if (kind === "removeBuilding") {
+      const corners = lotOf(ref(0), ref(4));
+      if (!corners || corners.length < 8) continue;
+      let x = 0;
+      let z = 0;
+      for (let k = 0; k < 8; k += 2) {
+        x += (corners[k] ?? 0) / 4;
+        z += (corners[k + 1] ?? 0) / 4;
+      }
+      out.push({ item: id, plan, kind, look, chunk: chunkAt(x, z), quad: null, width: 0, raise: { a: 0, b: 0 }, corners });
+      continue;
+    }
+    // An upgrade or a road removal: the stretch [from, to] of the segment the player picked.
+    const from = g(4);
+    const to = g(5);
+    const seg = ref(0);
+    const ends = [g(0), g(1), g(2), g(3)];
+    const live = liveRoadSegment(net, seg) && segmentEnds(net, seg).every((v, k) => v === ends[k]);
+    const whole: Quad = live
+      ? segmentQuad(net as unknown as RoadNetwork, seg)
+      : { ax: g(0), az: g(1), cx: (g(0) + g(2)) / 2, cz: (g(1) + g(3)) / 2, bx: g(2), bz: g(3) };
+    const quad = from === 0 && to === 1 ? whole : subQuad(whole, from, to);
+    const mid = quadPoint(quad, 0.5);
+    const raised = live && isRaised(net, seg);
+    out.push({
+      item: id,
+      plan,
+      kind,
+      look,
+      chunk: chunkAt(mid.x, mid.z),
+      quad,
+      width: widthOf(kind === "upgrade" ? (plans.itemType[id] ?? 0) : (plans.itemSeen[id] ?? 0)),
+      raise: raised ? { a: levelOffset(net.segLevelA[seg] ?? 0), b: levelOffset(net.segLevelB[seg] ?? 0) } : { a: 0, b: 0 },
+      corners: null,
+    });
+  }
+  return out;
+}
+
+/** The outlines by chunk, each chunk's list in item order. */
+export function outlinesByChunk(outlines: readonly PlanOutline[]): Map<number, PlanOutline[]> {
+  const out = new Map<number, PlanOutline[]>();
+  for (const o of outlines) {
+    const list = out.get(o.chunk);
+    if (list) list.push(o);
+    else out.set(o.chunk, [o]);
+  }
+  return out;
+}
+
+/** A stable text key for a chunk's outlines, so its meshes rebuild only when one changes. */
+export function outlinesKey(outlines: readonly PlanOutline[]): string {
+  return outlines
+    .map((o) => {
+      const q = o.quad;
+      const shape = q ? `${q.ax},${q.az},${q.cx},${q.cz},${q.bx},${q.bz}` : (o.corners ?? []).join(",");
+      return `${o.item}:${o.look}:${o.width}:${o.raise.a},${o.raise.b}:${shape}`;
+    })
+    .join("|");
+}
+
+/** A chunk's plan meshes: the dashes and the faint fill under them. `dashes` counts the dashes, for tests. */
+export interface PlanArrays {
+  lines: PreviewArrays;
+  fill: PreviewArrays;
+  dashes: number;
+}
+
+interface Point {
+  x: number;
+  z: number;
+  /** Metres above the ground: the level the road would be at. */
+  up: number;
+}
+
+/** Builds a chunk's dashes and fill for `outlines`. */
+export function buildPlanGeometry(terrain: Terrain, outlines: readonly PlanOutline[]): PlanArrays {
+  const line = arrays();
+  const fill = arrays();
+  let dashes = 0;
+  const height = (x: number, z: number, up: number) => Math.max(heightAt(terrain, x, z), terrain.waterLevel) + up + PLAN_OUTLINES.lift;
+
+  for (const o of outlines) {
+    const rgb = linearRgb(PLAN_OUTLINES.colours[o.look]);
+    if (o.quad) {
+      const centre = sampleQuad(o.quad, o.raise);
+      const left: Point[] = [];
+      const right: Point[] = [];
+      const half = o.width / 2;
+      centre.forEach((p, i) => {
+        const prev = centre[Math.max(0, i - 1)] as Point;
+        const next = centre[Math.min(centre.length - 1, i + 1)] as Point;
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl;
+        tz /= tl;
+        left.push({ x: p.x + tz * half, z: p.z - tx * half, up: p.up });
+        right.push({ x: p.x - tz * half, z: p.z + tx * half, up: p.up });
+      });
+      // The fill, kerb to kerb.
+      for (let i = 0; i < centre.length; i++) {
+        const l = left[i] as Point;
+        const r = right[i] as Point;
+        vertex(fill, l.x, l.z, height(l.x, l.z, l.up), rgb);
+        vertex(fill, r.x, r.z, height(r.x, r.z, r.up), rgb);
+        if (i > 0) {
+          const v = fill.positions.length / 3 - 4;
+          fill.indices.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+        }
+      }
+      // The outline: both kerbs and the two ends, dashed.
+      const first = [left[0] as Point, right[0] as Point];
+      const last = [right[right.length - 1] as Point, left[left.length - 1] as Point];
+      dashes += dashed(line, left, rgb, height);
+      dashes += dashed(line, right, rgb, height);
+      dashes += dashed(line, first, rgb, height);
+      dashes += dashed(line, last, rgb, height);
+      continue;
+    }
+    const c = o.corners;
+    if (!c) continue;
+    const ring: Point[] = [];
+    for (let k = 0; k < 8; k += 2) ring.push({ x: c[k] ?? 0, z: c[k + 1] ?? 0, up: 0 });
+    ring.push(ring[0] as Point);
+    const base = fill.positions.length / 3;
+    for (let k = 0; k < 4; k++) {
+      const p = ring[k] as Point;
+      vertex(fill, p.x, p.z, height(p.x, p.z, 0), rgb);
+    }
+    fill.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    dashes += dashed(line, ring, rgb, height);
+  }
+  return { lines: done(line), fill: done(fill), dashes };
+}
+
+/** Points along a quad curve no further apart than the sample step, with its raise spread evenly along it. */
+function sampleQuad(q: Quad, raise: { a: number; b: number }): Point[] {
+  const chord = Math.hypot(q.bx - q.ax, q.bz - q.az);
+  const around = Math.hypot(q.cx - q.ax, q.cz - q.az) + Math.hypot(q.bx - q.cx, q.bz - q.cz);
+  const pieces = Math.max(1, Math.min(400, Math.ceil(Math.max(chord, around) / PLAN_OUTLINES.sampleStep)));
+  const out: Point[] = [];
+  for (let i = 0; i <= pieces; i++) {
+    const t = i / pieces;
+    const p = quadPoint(q, t);
+    out.push({ x: p.x, z: p.z, up: raise.a + (raise.b - raise.a) * t });
+  }
+  return out;
+}
+
+interface Building {
+  positions: number[];
+  colours: number[];
+  indices: number[];
+}
+
+function arrays(): Building {
+  return { positions: [], colours: [], indices: [] };
+}
+
+function done(b: Building): PreviewArrays {
+  return { positions: new Float32Array(b.positions), colours: new Float32Array(b.colours), indices: new Uint32Array(b.indices) };
+}
+
+function vertex(b: Building, x: number, z: number, y: number, rgb: readonly [number, number, number]): void {
+  b.positions.push(x, y, z);
+  b.colours.push(rgb[0], rgb[1], rgb[2]);
+}
+
+/**
+ * Dashes along a polyline: `dash` metres on, `gap` off, starting with a
+ * dash, each a flat quad `lineWidth` wide. Returns how many it drew.
+ */
+function dashed(b: Building, points: readonly Point[], rgb: readonly [number, number, number], height: (x: number, z: number, up: number) => number): number {
+  const { dash, gap, lineWidth } = PLAN_OUTLINES;
+  let count = 0;
+  // Whether a dash is being drawn, and how much of it, or of the gap, is left.
+  let on = true;
+  let left: number = dash;
+  let started = false;
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i - 1] as Point;
+    const q = points[i] as Point;
+    const len = Math.hypot(q.x - p.x, q.z - p.z);
+    if (!(len > 1e-9)) continue;
+    let s = 0;
+    while (s < len - 1e-9) {
+      const step = Math.min(len - s, left);
+      if (on) {
+        if (!started) count++;
+        started = true;
+        quad(b, lerp(p, q, s / len), lerp(p, q, (s + step) / len), lineWidth, rgb, height);
+      }
+      s += step;
+      left -= step;
+      if (left <= 1e-9) {
+        on = !on;
+        left = on ? dash : gap;
+        started = false;
+      }
+    }
+  }
+  return count;
+}
+
+function lerp(p: Point, q: Point, t: number): Point {
+  return { x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, up: p.up + (q.up - p.up) * t };
+}
+
+/** A flat quad from `p` to `q`, `width` wide. */
+function quad(b: Building, p: Point, q: Point, width: number, rgb: readonly [number, number, number], height: (x: number, z: number, up: number) => number): void {
+  const dx = q.x - p.x;
+  const dz = q.z - p.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const nx = (dz / len) * (width / 2);
+  const nz = (-dx / len) * (width / 2);
+  const base = b.positions.length / 3;
+  for (const [x, z, up] of [
+    [p.x + nx, p.z + nz, p.up],
+    [p.x - nx, p.z - nz, p.up],
+    [q.x + nx, q.z + nz, q.up],
+    [q.x - nx, q.z - nz, q.up],
+  ] as const) {
+    vertex(b, x, z, height(x, z, up), rgb);
+  }
+  b.indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+}

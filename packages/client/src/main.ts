@@ -8,6 +8,8 @@ import {
   hashState,
   hashTerrain,
   heightAt,
+  ITEM_GEOM,
+  ITEM_ROAD,
   fundCity,
   creditMilestones,
   replayFrom,
@@ -46,6 +48,8 @@ import { startPose } from "./camera/start-pose";
 import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
 import { choosePreset, loadPreset, presetForBenchmark, savePreset, type Preset } from "./render/presets";
 import { createRoadPreviewLayer } from "./render/road-preview";
+import { createPlanLayer } from "./render/plan-layer";
+import { planOutlines, type PlanOutline } from "./render/plan-geometry";
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
@@ -69,6 +73,7 @@ import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
+import { PlanDrafter } from "./tools/plan-mode";
 import { mountUi } from "./ui/App";
 import { offsetCells } from "./ui/RoadReadout";
 import type { AppServices, DownloadedCity } from "./ui/services";
@@ -387,6 +392,34 @@ void requestPersistence().then((result) => {
 /** The map on screen, once there is one. The road tool checks previews against it. */
 let shownTerrain: Terrain | null = null;
 
+// The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
+const planMode = new PlanDrafter({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  plans: () => mirror.state?.plans ?? null,
+  player: () => mirror.playerId,
+  send: (type, payload) => sendCommand(type, payload),
+});
+
+/** The ends of the planned roads shown, for the road tool's snap while the Plan switch is on, kept until the plans or what is hidden change. */
+let planEndsFor: { plans: unknown; hidden: readonly number[]; ends: { x: number; z: number }[] } | null = null;
+function shownPlanEnds(): readonly { x: number; z: number }[] {
+  const plans = mirror.state?.plans;
+  const hidden = useUi.getState().planHidden;
+  if (!plans) return [];
+  if (planEndsFor?.plans === plans && planEndsFor.hidden === hidden) return planEndsFor.ends;
+  const ends: { x: number; z: number }[] = [];
+  const skip = new Set(hidden);
+  for (let id = 0; id < plans.itemPlan.length; id++) {
+    const plan = plans.itemPlan[id] ?? -1;
+    if (plan < 0 || skip.has(plan) || plans.itemKind[id] !== ITEM_ROAD) continue;
+    const g = id * ITEM_GEOM;
+    ends.push({ x: plans.itemGeom[g] ?? 0, z: plans.itemGeom[g + 1] ?? 0 }, { x: plans.itemGeom[g + 4] ?? 0, z: plans.itemGeom[g + 5] ?? 0 });
+  }
+  planEndsFor = { plans, hidden, ends };
+  return ends;
+}
+
 const roadTool = new RoadToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -395,6 +428,8 @@ const roadTool = new RoadToolController({
       ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.roadClears(plan), newCells: (plan) => mirror.roadCells(plan), price: (cost, clears) => mirror.price(cost, clears) }
       : null,
   send: (payload) => sendCommand("BuildRoad", payload),
+  plan: planMode,
+  planEnds: shownPlanEnds,
 });
 
 const gridTool = new GridToolController({
@@ -405,6 +440,7 @@ const gridTool = new GridToolController({
       ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.gridClears(plan), newCells: (plan) => mirror.gridCells(plan), price: (cost, clears) => mirror.price(cost, clears) }
       : null,
   send: (payload) => sendCommand("BuildRoadGrid", payload),
+  plan: planMode,
 });
 mirror.subscribe((update) => gridTool.mirrorUpdated(update, (id) => mirror.building(id)?.corners ?? null));
 
@@ -416,6 +452,7 @@ const editTool = new EditToolController({
       ? { net: mirror.state.roads, terrain: shownTerrain, money: { clears: (plan) => mirror.upgradeClears(plan), price: (cost, clears) => mirror.price(cost, clears) } }
       : null,
   send: (type, payload) => sendCommand(type, payload),
+  plan: planMode,
 });
 
 const bulldozeTool = new BulldozeToolController({
@@ -423,6 +460,7 @@ const bulldozeTool = new BulldozeToolController({
   set: (patch) => useUi.setState(patch),
   world: () => (mirror.state && shownTerrain ? { state: mirror.state, terrain: shownTerrain, people: (id: number) => mirror.buildingPeople(id), filled: (id: number) => mirror.jobsFilled(id) } : null),
   send: (type, payload) => sendCommand(type, payload),
+  plan: planMode,
 });
 
 /** Counts every snapshot and delta, so the zone tool knows when what it worked out from the copy is stale. */
@@ -537,6 +575,7 @@ const services: AppServices = {
   bulldozeTool,
   zoneTool,
   landmarkTool,
+  planMode,
   routeTool,
   blockOverlay,
   setPreset: choosePresetInSettings,
@@ -1145,6 +1184,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return out;
   };
   const buildingMarks = createBuildingMarkLayer(view.scene, () => hooks.terrain);
+  // The plans shown (M5-04), each chunk of them its own meshes.
+  const planLayer = createPlanLayer(view.scene, () => hooks.terrain);
   /** Metres one CSS pixel covers on the ground at (x, z). */
   const scaleAt = (x: number, z: number): number => metresPerPixel({ x, y: heightAt(hooks.terrain, x, z), z, distance: 0 });
   // The live preview, worked out again only when what it depends on changes.
@@ -1427,6 +1468,25 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     return id;
   };
+  /** The plans' outlines, worked out again only when the plans, the hidden ones, or the roads and buildings under them change. */
+  let planOutlinesKey: { plans: unknown; hidden: readonly number[]; world: number } | null = null;
+  let shownOutlines: PlanOutline[] = [];
+  const outlinesNow = (): PlanOutline[] => {
+    const state = mirror.state;
+    const hidden = useUi.getState().planHidden;
+    if (!state) return [];
+    if (planOutlinesKey?.plans === state.plans && planOutlinesKey.hidden === hidden && planOutlinesKey.world === worldVersion) return shownOutlines;
+    planOutlinesKey = { plans: state.plans, hidden, world: worldVersion };
+    shownOutlines = planOutlines(state.plans, state.roads, hidden, (id, builtAt) => {
+      const b = mirror.building(id);
+      return b && b.builtAt === builtAt ? b.corners : null;
+    });
+    // What is drawn, by kind, for tests.
+    const kinds: Record<string, number> = { road: 0, upgrade: 0, removeRoad: 0, removeBuilding: 0 };
+    for (const o of shownOutlines) kinds[o.kind] = (kinds[o.kind] ?? 0) + 1;
+    document.body.dataset["planDrawn"] = Object.entries(kinds).map(([k, n]) => `${k}:${n}`).join(",");
+    return shownOutlines;
+  };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   view.onBeforeFrame((seconds) => {
@@ -1557,6 +1617,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (net && shownBlocks) shapes.unshift(...blockOutlines(net, shownBlocks));
     setBlockLabels(net && shownBlocks ? blockLabels(net, shownBlocks) : []);
     previews.show(shapes);
+    planLayer.show(outlinesNow());
+    document.body.dataset["planDashes"] = String(planLayer.dashes());
     const scale = cursor ? metresPerPixel(cursor) : 1;
     const ui = useUi.getState();
     const shown = snap && !routeTool.active() ? snapMarks(snap, gridTool.active() ? gridTool.anchor() : roadTool.anchor(), scale) : [];
