@@ -1062,6 +1062,8 @@ export interface RoadChunkGeometry {
   markings: MeshArrays;
   /** Avenues and highways as lines, for the city band. */
   lines: MeshArrays;
+  /** Tunnel portals (M5-09): above the ground, so drawn with the roads on it even when the tunnel's own road is not. */
+  portals: MeshArrays;
   /** Segments and junctions drawn. */
   segments: number;
   junctions: number;
@@ -1481,6 +1483,7 @@ export function buildRoadChunk(
   const surface = new Mesh();
   const markings = new Mesh();
   const lines = new Mesh();
+  const portals = new Mesh();
   const normal = new Float32Array(3);
   const m = ROADS.markings;
   let segCount = 0;
@@ -1609,7 +1612,7 @@ export function buildRoadChunk(
     const mouth = below ? portalAt(net, seg, f.length, t0, t1) : null;
     if (mouth) {
       const p = f.point(mouth.t);
-      if (chunkAt(p.x, p.z) === chunk) portal(surface, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z));
+      if (chunkAt(p.x, p.z) === chunk) portal(portals, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z));
     }
     if (drew) segCount++;
   }
@@ -1668,6 +1671,7 @@ export function buildRoadChunk(
     surface: surface.done(),
     markings: markings.done(),
     lines: lines.done(),
+    portals: portals.done(),
     segments: segCount,
     junctions: junctionCount,
     signals: Float32Array.from(signals),

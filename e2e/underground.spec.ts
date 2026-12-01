@@ -54,6 +54,8 @@ declare const window: {
     mirror: {
       state: {
         budget: { treasury: number };
+        log: unknown[];
+        logSpent: number[];
         buildings: { flags: ArrayLike<number> };
         roads: {
           segFlags: ArrayLike<number>;
@@ -204,6 +206,8 @@ const segmentOver = (page: Page, x: number, z: number) =>
     [x, z] as const,
   );
 
+const logLength = (page: Page) => page.evaluate(() => window.cityCouncil.mirror.state?.log.length ?? 0);
+const lastSpent = (page: Page) => page.evaluate(() => window.cityCouncil.mirror.state?.logSpent.at(-1) ?? NaN);
 const treasury = (page: Page) => page.evaluate(() => window.cityCouncil.mirror.state?.budget.treasury ?? NaN);
 const liveHouses = (page: Page) => page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.buildings.flags ?? []).filter((f) => (f & 1) !== 0).length);
 
@@ -254,15 +258,19 @@ async function bulldozeHere(page: Page, at: { x: number; y: number }, seg: { id:
   expect(cost).toBe(demolition - refund);
   expect(Number(await tag.getAttribute("data-buildings"))).toBe(0);
   const before = await treasury(page);
+  const logged = await logLength(page);
   await page.mouse.click(at.x, at.y);
   await page.keyboard.up("Shift");
   await frames(page, 2);
+  // Stepped one tick at a time until the bulldoze lands; with the clock held nothing else is charged on the way.
   await expect
     .poll(async () => {
       await page.evaluate(() => window.cityCouncil.advance(1));
-      return treasury(page);
+      return logLength(page);
     })
-    .toBe(before - cost);
+    .toBe(logged + 1);
+  expect(await lastSpent(page)).toBe(cost);
+  expect(await treasury(page)).toBe(before - cost);
 }
 
 test("a tunnel under houses is hidden until the underground view, where the bulldozer picks it at its tag's price, and an elevated road and its ramp are bulldozed where their decks are drawn", async ({ page }, testInfo) => {

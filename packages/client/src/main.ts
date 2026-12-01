@@ -66,7 +66,7 @@ import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geomet
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import type { RoadNet } from "./render/road-geometry";
+import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { BUILDINGS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
@@ -1148,6 +1148,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const at = ground ?? (deck ? { ...deck, y: deckY, distance: 0 } : null);
     if (!at) return -1;
     const underground = useUi.getState().underground;
+    // Decks go first only to win over buildings, which the underground view hides; there a deck is an outline and a tunnel under it must still be picked.
+    if (decks && underground) return -1;
     // Where the ray crosses each raised level's height over the ground under the pointer, and the tunnel's where it is drawn, so roads drawn there are found.
     const levels = ground
       ? ROAD_LEVEL_HEIGHTS.filter((h) => h > 0 || underground)
@@ -1168,13 +1170,25 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
    * The stretch of segment `seg` the bulldozer and upgrade mark with the
    * pointer at screen point `p`: a short one around the point on the road
    * nearest the ground under it, or the whole while Shift is held (issue 86).
+   * A road off the ground is measured where the pointer's ray crosses its
+   * height there, not at the ground under the pointer (M5-09).
    */
   function sectionUnder(p: { x: number; y: number }, seg: number): Section | undefined {
     const net = mirror.state?.roads;
     if (!net || seg < 0) return undefined;
-    const at = rig.pickGround(p.x, p.y) ?? rig.pickLevel(p.x, p.y, bridgeDeckLevel(hooks.terrain.waterLevel));
+    const ground = rig.pickGround(p.x, p.y);
+    let at: { x: number; z: number } | null = ground ?? rig.pickLevel(p.x, p.y, bridgeDeckLevel(hooks.terrain.waterLevel));
     if (!at) return undefined;
-    return sectionAt(net, seg, alongSegment(net, seg, at.x, at.z), controls.shiftHeld());
+    let t = alongSegment(net, seg, at.x, at.z);
+    if (ground && isRaised(net, seg)) {
+      // Twice: the height along the road is taken where the last guess fell, which a ramp changes as it goes.
+      const length = segPath(net, seg).length;
+      for (let k = 0; k < 2; k++) {
+        at = rig.pickLevel(p.x, p.y, ground.y + levelLift(net, seg, t * length, length)) ?? at;
+        t = alongSegment(net, seg, at.x, at.z);
+      }
+    }
+    return sectionAt(net, seg, t, controls.shiftHeld());
   }
   const sectionsAt = (p: { x: number; y: number }) => (seg: number) => sectionUnder(p, seg);
   /** The building whose drawn box the ray through screen point `p` enters first, or -1. */
@@ -1222,8 +1236,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (item >= 0) planMode.toggleSelected(item);
       return;
     }
-    // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives.
-    if (useUi.getState().tool === null) {
+    // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives. Not while the underground view hides it.
+    if (useUi.getState().tool === null && !useUi.getState().underground) {
       const pointer = controls.pointer();
       const id = pointer ? buildingAtPointer(pointer) : -1;
       const picked = id >= 0 ? mirror.building(id) : hit ? mirror.buildingAt(hit.x, hit.z) : null;

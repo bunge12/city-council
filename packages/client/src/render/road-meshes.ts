@@ -329,6 +329,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   // Their own, so the underground view can draw them over the terrain that hides them.
   const belowMaterials = { surface: surfaceMaterial(), markings: markingMaterial(), lines: lineMaterial() };
   const kerbMaterial = outlineMaterial();
+  // Portals are lit walls, not road: no lift off the ground, which would float them.
+  const portalMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  portalMaterial.name = "tunnel portals";
   const propMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
   propMaterial.name = "road props";
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
@@ -529,16 +532,43 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         meshes.push(mesh);
       }
     }
+    // A tunnel's portals stand on the ground, so they hide with the roads on it in the underground view, which draws the tunnel's own road over everything.
+    for (const parts of [g, low]) {
+      const geometry = parts ? geometryOf(parts.portals) : null;
+      if (!geometry) continue;
+      const mesh = new Mesh(geometry, portalMaterial);
+      mesh.name = `portals ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+      mesh.matrixAutoUpdate = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      roots.surface.add(mesh);
+      meshes.push(mesh);
+    }
+    // Signals and yields at junctions in a tunnel too: hidden by the ground, but counted.
+    const joined = (kind: "signals" | "yields"): Float32Array => {
+      const a = g[kind];
+      const b = low?.[kind];
+      if (!b || b.length === 0) return a;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a);
+      out.set(b, a.length);
+      return out;
+    };
+    const signalsData = joined("signals");
+    const yieldsData = joined("yields");
     const props: InstancedMesh[] = [];
-    for (const kind of ["signals", "yields"] as const) {
-      const mesh = instanced(kind, g[kind]);
+    for (const [kind, data] of [
+      ["signals", signalsData],
+      ["yields", yieldsData],
+    ] as const) {
+      const mesh = instanced(kind, data);
       if (!mesh) continue;
       mesh.name = `${kind} ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
       roots.props.add(mesh);
       props.push(mesh);
     }
-    const signals = g.signals.length / PROP_STRIDE;
-    const yields = g.yields.length / PROP_STRIDE;
+    const signals = signalsData.length / PROP_STRIDE;
+    const yields = yieldsData.length / PROP_STRIDE;
     if (meshes.length > 0 || props.length > 0) chunks[c] = { meshes, props, segments: g.segments + (low?.segments ?? 0), signals, yields };
   }
 
@@ -679,8 +709,10 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       if (on === underground) return;
       underground = on;
       // Over the terrain while the view is on; hidden by it again once off.
+      // Writing no depth either, so nothing drawn after them shows through a hill where they lie behind it.
       for (const m of Object.values(belowMaterials)) {
         m.depthTest = !on;
+        m.depthWrite = !on;
         m.needsUpdate = true;
       }
       // The kerbs are built over the frames after the view opens (`update`), and freed when it closes: most players never open it.
@@ -729,6 +761,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (const r of [...Object.values(roots), ...Object.values(below), outlines]) r.removeFromParent();
       for (const m of [...Object.values(materials), ...Object.values(belowMaterials)]) m.dispose();
       kerbMaterial.dispose();
+      portalMaterial.dispose();
       propMaterial.dispose();
       for (const g of Object.values(propGeometries)) g.dispose();
     },

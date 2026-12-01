@@ -428,6 +428,9 @@ export class BulldozeToolController {
     for (const { kind, decks } of PICK_ORDER) {
       if (!s.bulldozeFilters[kind]) continue;
       if (drag?.kind && drag.kind !== kind) continue;
+      // A deck goes first only to win over a building. A drag of roads passes over buildings anyway, and asked for decks
+      // first it would take an overpass it runs under ahead of the road it follows (M5-09 review).
+      if (decks && drag?.kind) continue;
       const prefer = drag?.kind === kind ? (drag.ids[drag.ids.length - 1] ?? NONE) : NONE;
       const id = pick(kind, prefer, decks);
       if (id === NONE || this.going({ kind, id })) continue;

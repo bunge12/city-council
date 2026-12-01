@@ -177,6 +177,11 @@ describe("BulldozeToolController", () => {
     // The picker stands in for the page's: the street plays a deck drawn over the house.
     expect(tool.pick(pickerOf({ building: house, deck: road }))).toEqual({ kind: "road", id: road });
     expect(tool.pick(pickerOf({ building: house, road }))).toEqual({ kind: "building", id: house });
+    // A drag of roads follows its own road and does not take an overpass it runs under.
+    tool.dragStart();
+    tool.dragOver(tool.pick(pickerOf({ road })));
+    expect(tool.pick(pickerOf({ road, deck: road + 1000 }))).toEqual({ kind: "road", id: road });
+    tool.dragCancel();
     // With roads filtered out the deck is passed over, and the building under it is picked.
     tool.toggleFilter("road");
     expect(tool.pick(pickerOf({ building: house, deck: road }))).toEqual({ kind: "building", id: house });

@@ -247,7 +247,7 @@ describe("a tunnel's portal", () => {
     const chunk = chunkAt(4250, Z);
     const g = buildRoadChunk(net, terrain, chunk, [ramp], []);
     let top = -Infinity;
-    const p = g.surface.positions;
+    const p = g.portals.positions;
     for (let i = 0; i < p.length; i += 3) if (Math.abs((p[i] ?? 0) - 4250) < 20) top = Math.max(top, p[i + 1] ?? 0);
     expect(top).toBeCloseTo(heightAt(terrain, 4250, Z) + ROADS.portals.height, 0);
   });
