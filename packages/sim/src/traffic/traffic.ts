@@ -13,7 +13,10 @@
 // the job whose output they are. A segment stamped since reads as an empty
 // road at its free-flow time (`trafficVolume`, `trafficTime`), whatever
 // the arrays hold for its id, until the first job that starts after its
-// stamp lands. So a stale volume never lands on a different road, and
+// stamp lands. Since #478 a job routes one period and carries the other
+// three through as it read them, so such a segment stays empty at free-flow
+// time in each period until the first job that routes that period after
+// its stamp lands: up to four game days. So a stale volume never lands on a different road, and
 // nothing has to be written into the per-period arrays between landings
 // (M5.md, "Roads that change while a job runs").
 //

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
@@ -18,6 +18,7 @@ import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
 import { createTraffic } from "../src/traffic/traffic";
+import { assignmentOff } from "./assignment-switch";
 import { MONEY_SERIES, STAT_TOTALS, createStats, emptyMoney, recountTotals, sampleCount, statsFor } from "../src/stats/stats";
 import { CHARGE_ZONES, ECONOMY } from "../src/economy/balance";
 import { dailyShare, emptyBudget } from "../src/economy/budget";
@@ -286,6 +287,12 @@ function growAll(state: SimState): number[] {
 
 /** Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000) (build-road.test.ts). */
 const SEED_WITH_FLAT_GROUND = 2026;
+
+// These tests build a city on today's code and take out what a version
+// added to make a save of that version. A city of a version before 44 never
+// ran the daily assignment job (#477), so it is off here, as it was for
+// every one of them until #478 turned it on.
+afterAll(assignmentOff());
 
 describe("migrateState", () => {
   it("upgrades a version 1 state by adding an empty activity log and an empty road network", () => {

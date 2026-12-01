@@ -5,7 +5,7 @@ import { freeFlowTime } from "../src/roads/routing";
 import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, congestedEdges, prepareAssignment, routeSeconds, type AssignmentWork } from "../src/traffic/assign";
+import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, createTraffic, trafficDelta, trafficTime, trafficVolume } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -166,8 +166,7 @@ describe("assignment on a hand-built network (#477)", () => {
     // The search prices each edge to the route step.
     const freeFlow = segs.reduce((t, seg) => t + routeSeconds(freeFlowTime(net, seg, true)), 0);
     const timeOf = (work: AssignmentWork): number => {
-      const edge = congestedEdges(work, MORNING);
-      work.search.run(work.input, edge, work.zones, from, [to]);
+      work.search.run(work.input, work.rows, wayCosts(work, work.input.time, MORNING), work.zones, from, [to]);
       // Arrive at the destination's join at (625, 125): its start time is 0, it being the zone's only node.
       return work.search.timeTo(nodes[2] as number);
     };

@@ -70,7 +70,8 @@ describe("the balance stamp", () => {
     // #523 moved it again: roads.json gave the highway the avenue's maxSlope and minCurveRadius.
         // #477 moved it again: traffic.json gained the assignment switch and route step, and a blend share of a half.
     // #527 moved it again: roads.json gained the highway ramp, and traffic.json put it in the merge and priority lists.
-    expect(BALANCE_STAMP).toBe("d1f8ccf183224754");
+    // #478 moved it again: traffic.json turned the assignment on, moved its land tick to 99 and gained the long-trip groups.
+    expect(BALANCE_STAMP).toBe("29151a9458b7ad1a");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

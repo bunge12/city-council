@@ -249,7 +249,8 @@ describe("the step on a land tick", () => {
       tickBy(PUMP_INTERVAL_MS * 10);
       host.pump();
     }
-    await until(() => jobs.kept === 1, "the worker to finish");
+    // The daily assignment job runs beside the test job since #478: every job in flight is in.
+    await until(() => jobs.kept === state.jobs.flight.length, "the worker to finish");
     // Held: the output is in but kept back, so the step waits, however much time passes.
     for (let i = 0; i < 20; i++) {
       tickBy(PUMP_INTERVAL_MS * 10);
@@ -265,7 +266,7 @@ describe("the step on a land tick", () => {
     // One step, not the twenty the wait would have caught up.
     expect(state.tick).toBe(land + 1);
     expect(state.jobs.sumLanded).toBe(land);
-    const report = received.flatMap((m) => (m.type === "delta" ? (m.jobReports ?? []) : [])).at(-1);
+    const report = received.flatMap((m) => (m.type === "delta" ? (m.jobReports ?? []) : [])).filter((r) => r.kind === "sum").at(-1);
     expect(report).toMatchObject({ landed: true, waiting: false, where: "worker" });
     expect(report?.waitMs).toBeGreaterThan(0);
   });

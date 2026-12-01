@@ -12,6 +12,7 @@ import { TIME_BALANCE } from "../src/index";
 import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { assignmentPeriod } from "../src/traffic/assign";
 import { TRAFFIC_PERIODS, isRoadSegment, trafficVolume } from "../src/traffic/traffic";
 import { credited } from "./credited";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
@@ -89,9 +90,18 @@ export function toStartTick(state: SimState): void {
   while (state.tick % DAY !== START) step(state);
 }
 
-/** Every live road segment's morning volume. */
-export function morning(state: SimState): Float64Array {
-  return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficVolume(state, seg, MORNING) : 0));
+/** Every live road segment's volume in `period`, the morning peak unless given. */
+export function morning(state: SimState, period = MORNING): Float64Array {
+  return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficVolume(state, seg, period) : 0));
+}
+
+/** Steps until a job that routed period `period` has landed: each job routes one period, in turn by game day (#478). */
+export function untilPeriodLanded(state: SimState, period: number): void {
+  for (let k = 0; k < P; k++) {
+    untilLanded(state);
+    if (assignmentPeriod(state.traffic.from) === period) return;
+  }
+  throw new Error(`no job routed period ${period} in ${P} landings`);
 }
 
 /** The live segment whose ends are nearest `a` and `b`. */

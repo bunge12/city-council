@@ -3,9 +3,9 @@ import { cloneState } from "../src/state";
 import { hashState, step, type SimState } from "../src/index";
 import { BUILDING_TYPES } from "../src/buildings/balance";
 import { NO_HOME, NO_WORK, POP_ALIVE } from "../src/pops/pops";
-import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
+import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, arrivalNode, assignmentInput, congestedEdges, passOf, prepareAssignment, routeOrigins, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, segmentTrips, tripPops } from "../src/traffic/routes";
 import { isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -79,16 +79,15 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
   return route;
 }
 
-/** By pair, "origin:destination", the segments of the route the full pass gave it in `period` on `from`, in order: every origin searched to all its destinations at once, as the job does. */
+/** By pair, "origin:destination", the segments of the route the full pass gave it in `period` on `from`, in order: every pair walked as the job walks it, near trips from their own zone and long ones through their group's search (#478). */
 function passRoutes(from: AssignmentInput, period: number): Map<string, number[]> {
   const work = prepareAssignment(from);
   const routes = new Map<string, number[]>();
-  routeOrigins(work, period, congestedEdges(work, period), (o, _cars, _freight, dests) => {
-    for (const d of dests ?? []) {
-      if (d === o) continue;
-      const node = arrivalNode(work.search, work.zones, from, d);
-      if (node !== NONE) routes.set(`${o}:${d}`, [...work.search.routeTo(from, node).segments]);
-    }
+  routePairs(work, period, wayCosts(work, from.time, period), {
+    inside: () => undefined,
+    route: (o, d, _cars, _freight, local, node, group, arrive) => {
+      routes.set(`${o}:${d}`, [...local.routeTo(node).segments, ...(group ? group.routeTo(arrive).segments : [])]);
+    },
   });
   return routes;
 }

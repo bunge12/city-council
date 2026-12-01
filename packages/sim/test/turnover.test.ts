@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   BUILDING_TYPES,
   CONNECTION_BALANCE,
@@ -48,6 +48,7 @@ import { withValue } from "./with-value";
 import popsJson from "../balance/pops.json" with { type: "json" };
 import fixtureJson from "./fixtures/replay/turnover.json" with { type: "json" };
 import { credited } from "./credited";
+import { assignmentOff, assignmentOn } from "./assignment-switch";
 
 // M3-11: turnover. Every pop gets one draw a game day, which gives it at
 // most one of four events: its household is replaced, someone dies, a child
@@ -110,6 +111,12 @@ function zone(state: SimState, s: Street, zoneId: string, density: number, p0: n
     rects: [{ from: { x: s.x + s.dx * a + nx, z: s.z + s.dz * a + nz }, to: { x: s.x + s.dx * b + nx, z: s.z + s.dz * b + nz }, width: CELL * depth - 4 }],
   });
 }
+
+// `turnoverDay` moves the tick a game day on without the step, which would
+// leave the daily assignment (#477) in flight past its land tick. Nothing
+// here reads the traffic, so the job is off, as it was before #478, but for
+// the replay fixture, recorded with it on.
+afterAll(assignmentOff());
 
 function runTicks(state: SimState, ticks: number): void {
   const until = state.tick + ticks;
@@ -559,6 +566,9 @@ describe("over game decades", () => {
 });
 
 describe("replay fixture turnover", () => {
+  let restore: () => void = () => undefined;
+  beforeAll(() => void (restore = assignmentOn()));
+  afterAll(() => restore());
   const fixture = fixtureJson as unknown as ReplayFixture;
 
   it("replays to its recorded hash, with deaths, arrivals and departures in it", () => {

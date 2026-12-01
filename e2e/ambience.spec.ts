@@ -49,6 +49,8 @@ function housesGoingUp(): { state: SimState; houses: number } {
   zoneSides(state, 0, [RESIDENTIAL_LOW]);
   buildEverySide(state);
   state.tick = 1000;
+  // The days in between never ran, so neither do the jobs started before them: the daily assignment (#478) would land in the past.
+  state.jobs = { ...state.jobs, flight: [] };
   state.buildings.builtAt.fill(state.tick);
   // In use since it was built (M3-24): a save checks it is no earlier.
   state.buildings.statusSince.fill(state.tick);

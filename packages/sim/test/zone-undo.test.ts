@@ -108,8 +108,8 @@ function zonedCount(state: SimState): number {
 
 /** The state hash leaving out the log, the undo history, the tick and what goes with it. */
 function cityHash(state: SimState): string {
-  // The stamps say when each segment last changed, a record like the log (M5-13).
-  return hashState({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, traffic: null });
+  // The stamps say when each segment last changed, a record like the log (M5-13), and the assignment job in flight is the day's, not the commands' (#478).
+  return hashState({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, traffic: null, jobs: null });
 }
 
 function liveBuildings(state: SimState): number[] {
