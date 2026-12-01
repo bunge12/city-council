@@ -649,9 +649,15 @@ async function soakHour(): Promise<SoakRun> {
       lastJobTick = tick;
       command("RunTestJob", { elements: JOB_ELEMENTS });
     }
-    if (host.waitingForJob) await waitForJob();
-    // A save that finished the jobs holds the steps until the task after it.
-    else if (host.finishingJobs) await new Promise((r) => setTimeout(r, 0));
+    // A save that finished the jobs holds the steps until the task after it,
+    // so that comes first: the loop has to yield a whole task for the host's
+    // timer to let go. Checked after `waitingForJob`, a step that waited for
+    // a job output which then came in kept `waitingForJob` set, since only
+    // the next step clears it; `waitForJob` returned at once, the loop went
+    // round on microtasks alone, the timer never ran, and the soak spun on
+    // one tick until the job limit (#509).
+    if (host.finishingJobs) await new Promise((r) => setTimeout(r, 0));
+    else if (host.waitingForJob) await waitForJob();
     offset += PUMP_INTERVAL_MS;
     const before = received.length;
     pumpStart = performance.now();
