@@ -12,6 +12,7 @@ import type { ExpropriationDelta } from "./economy/compensation";
 import type { JobsState } from "./jobs/jobs";
 import type { LogEntry } from "./log";
 import type { PlanState } from "./plans/plans";
+import type { PlanRehearsal } from "./plans/preview";
 import type { PopDelta } from "./pops/delta";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
@@ -20,7 +21,7 @@ import type { UndoDelta } from "./undo";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 34;
+export const PROTOCOL_VERSION = 35;
 
 // ---- Client to sim ----
 
@@ -49,7 +50,22 @@ export interface DeltaAckMessage {
   seq: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage;
+/**
+ * Asks the sim to rehearse plan `plan`, or the items `items` of it, on its
+ * own state (M5-02, `rehearsePlan`). A big plan takes longer to rehearse
+ * than a frame, so the client asks the sim rather than rehearse its copy on
+ * the main thread, and prices the answer itself with `pricePlan`. `id` is
+ * the client's own, echoed in the answer.
+ */
+export interface RehearsePlanMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "rehearsePlan";
+  id: number;
+  plan: number;
+  items?: number[];
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage;
 
 // ---- Sim to client ----
 
@@ -273,7 +289,20 @@ export interface CommandResultMessage {
   result: CommandResult;
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage;
+/**
+ * The answer to a `RehearsePlanMessage`: `rehearsePlan` on the sim's state
+ * at `tick`, or why the plan or an item could not be asked about. Every
+ * delta up to `tick` is in it.
+ */
+export interface PlanRehearsalMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "planRehearsal";
+  id: number;
+  tick: number;
+  result: PlanRehearsal | { ok: false; reason: string };
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -296,6 +325,13 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
     case "deltaAck":
       if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || raw.seq < 0) return "deltaAck must carry the delta's seq";
       return { v: PROTOCOL_VERSION, type: "deltaAck", seq: raw.seq };
+    case "rehearsePlan": {
+      const whole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+      if (!whole(raw.id) || !whole(raw.plan)) return "rehearsePlan must carry its id and a plan id";
+      if (raw.items === undefined) return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan };
+      if (!Array.isArray(raw.items) || !raw.items.every(whole)) return "rehearsePlan's items must be a list of item ids";
+      return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan, items: [...(raw.items as number[])] };
+    }
     case "command": {
       const command = raw.command;
       if (!isRecord(command)) return "command message must carry a command object";

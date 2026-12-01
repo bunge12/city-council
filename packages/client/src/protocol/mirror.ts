@@ -39,6 +39,10 @@ import {
   roadEffects,
   roadIndexOf,
   roadPrice,
+  pricePlan,
+  buildingsMatter,
+  type PlanPreview,
+  type PlanRehearsal,
   upgradeClears,
   buildingTaxPerYear,
   type BuildingGround,
@@ -661,6 +665,116 @@ export class SimMirror {
     return this.current ? buildingTaxPerYear(this.current, id, this.filledIn, this.peopleIn) : 0;
   }
 
+  /**
+   * What plan `plan`, or the items `items` of it, would cost against the
+   * copy, and which of its items can still be built (M5-02), with whether
+   * it is current; null until the sim has first answered, and before the
+   * first snapshot.
+   *
+   * Rehearsing a big plan takes far longer than a frame, so the copy does
+   * not: it asks the sim, which runs the sim's `rehearsePlan` on its own
+   * state, and keeps the answer for each plan and set of items. The answer
+   * is asked for again once a delta later than it changes the plans, the
+   * roads of a chunk it read (`PlanRehearsal.chunks`), or a building near
+   * an item (`buildingsMatter`): cells being painted, and buildings growing
+   * elsewhere in those chunks, change nothing it read.
+   * Until the new one comes, the kept one is given with `current` false.
+   * The money, the treasury, the credit, the grants and each building's
+   * compensation, is priced on the copy on every call with the sim's
+   * `pricePlan`, which is cheap, so it is never behind. Listeners of
+   * `subscribePlans` hear when an answer comes.
+   */
+  planPreview(plan: number, items?: readonly number[]): { preview: PlanPreview | { ok: false; reason: string }; current: boolean } | null {
+    const state = this.current;
+    if (!state) return null;
+    const key = `${plan}:${items === undefined ? "all" : items.join(",")}`;
+    let kept = this.rehearsals.get(key);
+    if (!kept) {
+      // A few plans at a time are on screen: past that, start again rather than keep every one ever asked about.
+      if (this.rehearsals.size >= 64) this.rehearsals.clear();
+      kept = { rehearsal: null, tick: -1, current: false, asked: null, lost: false };
+      this.rehearsals.set(key, kept);
+    }
+    if (!kept.current && kept.asked === null) {
+      const id = this.nextRehearsal++;
+      kept.asked = id;
+      kept.lost = false;
+      this.asked.set(id, key);
+      this.transport.send({ v: PROTOCOL_VERSION, type: "rehearsePlan", id, plan, ...(items === undefined ? {} : { items: [...items] }) });
+    }
+    const rehearsal = kept.rehearsal;
+    if (rehearsal === null) return null;
+    return { preview: rehearsal.ok ? pricePlan(state, rehearsal, this.peopleIn, this.filledIn) : rehearsal, current: kept.current };
+  }
+
+  /** Calls `listener` whenever the sim answers a plan's rehearsal, so a panel showing `planPreview` can ask again. Returns an unsubscribe. */
+  subscribePlans(listener: () => void): () => void {
+    this.planListeners.add(listener);
+    return () => void this.planListeners.delete(listener);
+  }
+
+  /**
+   * Each plan's rehearsal `planPreview` keeps, by plan and items: the sim's
+   * answer and the tick it was made on, whether it is current, and the id
+   * of the question out for it, or null.
+   */
+  private readonly rehearsals = new Map<string, { rehearsal: PlanRehearsal | { ok: false; reason: string } | null; tick: number; current: boolean; asked: number | null; lost: boolean }>();
+  /** The questions out, by id, with the key of the rehearsal each is for. */
+  private readonly asked = new Map<number, string>();
+  private nextRehearsal = 1;
+  private readonly planListeners = new Set<() => void>();
+
+  private receiveRehearsal(message: Extract<FromSimMessage, { type: "planRehearsal" }>): void {
+    const key = this.asked.get(message.id);
+    if (key === undefined) return;
+    this.asked.delete(message.id);
+    const kept = this.rehearsals.get(key);
+    if (!kept || kept.asked !== message.id) return;
+    kept.rehearsal = message.result;
+    kept.tick = message.tick;
+    kept.asked = null;
+    // A delta since the question that changed what it read, and is not in the answer, asks again;
+    // so does a question out so long that the changes since it were not all kept.
+    kept.current = !kept.lost && !this.changedSince(message.tick, kept.rehearsal);
+    for (const listener of this.planListeners) listener();
+  }
+
+  /** Deltas the copy has applied, newest last, as what each changed that a rehearsal reads. Only those a rehearsal out or kept may still need. */
+  private readonly planChanges: { tick: number; plans: boolean; chunks: Set<number>; buildingIds: readonly number[] }[] = [];
+  private readonly planChangesKept = 256;
+
+  /** Whether a delta after `tick` changed something `rehearsal` read. */
+  private changedSince(tick: number, rehearsal: PlanRehearsal | { ok: false; reason: string }): boolean {
+    for (const change of this.planChanges) {
+      if (change.tick <= tick) continue;
+      if (change.plans) return true;
+      if (!rehearsal.ok) continue;
+      if (rehearsal.chunks.some((c) => change.chunks.has(c))) return true;
+      if (this.current && buildingsMatter(this.current, rehearsal, change.buildingIds)) return true;
+    }
+    return false;
+  }
+
+  /** Notes what a delta changed that a rehearsal reads, and marks every kept rehearsal it changes as not current. */
+  private notePlanChanges(tick: number, plans: boolean, roadChunks: readonly number[], buildingIds: readonly number[]): void {
+    if (this.rehearsals.size === 0) {
+      this.planChanges.length = 0;
+      return;
+    }
+    if (!plans && roadChunks.length === 0 && buildingIds.length === 0) return;
+    this.planChanges.push({ tick, plans, chunks: new Set(roadChunks), buildingIds });
+    for (const kept of this.rehearsals.values()) {
+      if (kept.current && kept.rehearsal && this.changedSince(kept.tick, kept.rehearsal)) kept.current = false;
+    }
+    // Only a question still out needs the changes kept, to check its answer against them.
+    const out = [...this.rehearsals.values()].filter((k) => k.asked !== null);
+    if (out.length === 0) this.planChanges.length = 0;
+    else if (this.planChanges.length > this.planChangesKept) {
+      this.planChanges.splice(0, this.planChanges.length - this.planChangesKept);
+      for (const kept of out) kept.lost = true;
+    }
+  }
+
   /** The cells a road the sim has planned would open, as corners, eight numbers a cell. Empty until the first snapshot. */
   roadCells(plan: RoadPlan): Float64Array {
     return this.effectsOf(plan, (state) => roadEffects(state, plan, this.peopleIn, this.filledIn)).cells;
@@ -680,6 +794,14 @@ export class SimMirror {
     if (message.v !== PROTOCOL_VERSION) return;
     switch (message.type) {
       case "snapshot":
+        // Everything may have changed: each kept rehearsal is asked for again when next wanted.
+        // A question out may have been lost with the deltas: ask afresh, and drop any answer to the old one.
+        for (const kept of this.rehearsals.values()) {
+          kept.current = false;
+          kept.asked = null;
+        }
+        this.asked.clear();
+        this.planChanges.length = 0;
         this.settleFromSnapshot(message.state);
         this.skipSeqs(message.state);
         this.current = message.state;
@@ -706,6 +828,9 @@ export class SimMirror {
         }
         return;
       }
+      case "planRehearsal":
+        this.receiveRehearsal(message);
+        return;
       case "commandResult": {
         if (message.playerId !== this.playerId) return;
         const answer = this.answers.get(message.seq);
@@ -857,6 +982,7 @@ export class SimMirror {
     if (grew) for (const id of landmarkIds(state.buildings)) if (!buildingIds.includes(id)) buildingIds.push(id);
     buildingIds.sort((a, b) => a - b);
     const peopleIds = delta.people ? [...delta.people.ids] : [];
+    this.notePlanChanges(delta.tick, delta.plans !== undefined, roadChunks, buildingIds);
     this.notify({
       kind: "delta",
       roadChunks,

@@ -30,4 +30,15 @@ describe("parseToSimMessage", () => {
       expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "deltaAck", seq })).toMatch(/seq/);
     }
   });
+
+  it("takes a rehearsePlan with its id, a plan and optional item ids, and refuses a malformed one (M5-02)", () => {
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 3, plan: 0, extra: 1 })).toEqual({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 3, plan: 0 });
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 3, plan: 2, items: [4, 5] })).toEqual({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 3, plan: 2, items: [4, 5] });
+    for (const bad of [{ id: -1, plan: 0 }, { id: 1, plan: "0" }, { id: 1.5, plan: 0 }, { plan: 0 }]) {
+      expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", ...bad })).toMatch(/id/);
+    }
+    for (const items of [4, [1, -2], ["1"], [0.5]]) {
+      expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 1, plan: 0, items })).toMatch(/items/);
+    }
+  });
 });

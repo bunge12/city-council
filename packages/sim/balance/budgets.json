@@ -280,6 +280,14 @@
       "mode": "blocks",
       "source": "issue 88"
     },
+    "plans.preview": {
+      "name": "previewPlan on a plan of 200 items on the 30,000 segment city, which holds up the sim worker's next tick each time a client asks",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 20,
+      "mode": "reports",
+      "source": "M0 tick budget, issue #466: over it, so the client asks the worker only when a later delta changes the plans, the roads of a chunk the plan reads, or a building near an item, and the money is priced on the client"
+    },
     "travel.query": {
       "name": "one travel time between two zones, read from the table",
       "unit": "ms",
