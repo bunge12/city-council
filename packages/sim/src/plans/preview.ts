@@ -547,7 +547,11 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
   const kind = at(row, 1);
   if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
     const seg = at(row, REF);
-    const level = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    // A ramp's line is its dearer end's, as a new road's is.
+    const levelA = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    const levelB = isSegment(net, seg) ? (net.segLevelB[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    const segType = ROAD_TYPES[net.segType[seg] ?? 0] ?? ROAD_TYPES[0];
+    const level = segType && levelCostMultiplier(levelB, segType) > levelCostMultiplier(levelA, segType) ? levelB : levelA;
     if (kind === ITEM_UPGRADE) {
       const planned = planUpgrade(net, terrain, upgradePayload(row));
       if (!planned.ok) return { reason: stretchReason(planned.reason) };

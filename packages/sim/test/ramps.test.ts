@@ -276,6 +276,34 @@ describe("where a ramp meets other roads", () => {
     expect(segmentCount(net)).toBe(1);
   });
 
+  it("is refused where it runs along a road without the clearance, and a road along it the same", () => {
+    // A ground street east to west, which the ramps below run along.
+    const net = createRoadNetwork();
+    build(net, payload([1000, 1000], [1100, 1000], "street"));
+    // Climbing from 20 m short of the street, the ramp is only 3.2 m over it where their shared line starts.
+    expect(refusal(net, payload([980, 1000], [1300, 1000], "street", LEVEL_GROUND, LEVEL_ELEVATED_1))).toMatch(/^The road would pass only 3\.2 m over a road/);
+    expect(refusal(net, payload([980, 1000], [1300, 1000], "street", LEVEL_GROUND, LEVEL_TUNNEL))).toMatch(/^The road would pass only 3\.2 m under a road/);
+    // Climbing through the end of an elevated road on its line.
+    const deck = createRoadNetwork();
+    build(deck, payload([960, 1000], [980, 1000], "street", LEVEL_ELEVATED_1));
+    expect(refusal(deck, payload([940, 1000], [1300, 1000], "street", LEVEL_GROUND, LEVEL_ELEVATED_1))).toMatch(/^The road would pass only .* under an elevated road/);
+    // A road at one level laid along an existing ramp.
+    const ramped = createRoadNetwork();
+    build(ramped, payload([1000, 1000], [1300, 1000], "street", LEVEL_GROUND, LEVEL_ELEVATED_1));
+    expect(refusal(ramped, payload([1010, 1000], [1035, 1000], "street"))).toMatch(/^The road would pass only .* under a ramp/);
+    expect(refusal(ramped, payload([1010, 1000], [1035, 1000], "street", LEVEL_ELEVATED_1))).toMatch(/^The road would pass only .* over a ramp/);
+    // Along a road with the clearance all the way, from elevated level 1 to 2 over the ground street, it passes.
+    expect(build(net, payload([980, 1000], [1300, 1000], "street", LEVEL_ELEVATED_1, LEVEL_ELEVATED_2))).toHaveLength(2);
+  });
+
+  it("is refused where it would land in water", () => {
+    const wet = flat();
+    // Water from x 1040 to 1056, where a ramp down from elevated level 1 lands, 46.9 m east of x 1000.
+    for (let i = 0; i < wet.samples; i++) for (const x of [1040, 1056]) wet.heights[i * wet.samples + x / wet.spacing] = -1;
+    const result = planRoad(createRoadNetwork(), wet, payload([1000, 1000], [1300, 1000], "street", LEVEL_ELEVATED_1, LEVEL_GROUND));
+    expect(result).toEqual({ ok: false, reason: "The ramp would land in water" });
+  });
+
   it("passes over or under a road with no junction once it has the clearance", () => {
     for (const [to, start] of [
       [LEVEL_ELEVATED_2, 1040],

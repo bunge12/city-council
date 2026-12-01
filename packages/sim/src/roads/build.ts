@@ -809,6 +809,7 @@ function percent(grade: number): string {
 const WATER = "The road runs too close along the water's edge";
 const END_IN_WATER = "A road cannot start or end in water";
 const JUNCTION_IN_WATER = "The road would meet another road over water";
+const RAMP_IN_WATER = "The ramp would land in water";
 
 export function bridgeTooLong(type: RoadType, length: number): string {
   return `Too long for a bridge: ${Math.round(length)} m, and the ${type.name.toLowerCase()} limit is ${type.bridge.maxLength} m`;
@@ -1055,9 +1056,9 @@ function levelProblem(
     const box = boxes[i] as { minX: number; minZ: number; maxX: number; maxZ: number };
     let mine: LevelledShape | null = null;
     for (const seg of near) {
-      const split = removed.includes(seg);
       // The rest of the road splits or passes those on its own level.
-      if (!isRamp && (split || segmentAtLevel(net, seg, level))) continue;
+      if (!isRamp && segmentAtLevel(net, seg, level)) continue;
+      const split = removed.includes(seg);
       const p = net.segA[seg] ?? NONE;
       const r = net.segB[seg] ?? NONE;
       const other = segmentQuad(net, seg);
@@ -1072,6 +1073,25 @@ function levelProblem(
         if (o.minX > box.maxX || o.maxX < box.minX || o.minZ > box.maxZ || o.maxZ < box.minZ) continue;
       }
       const met = quadMeetings(q, other);
+      if (met.along && (isRamp || isRampSegment(net, seg))) {
+        // A ramp running along another road changes height along it, so
+        // the gap is read at each end of the stretch they share: between
+        // the ends it changes evenly, the ground under both being the same.
+        mine ??= isRamp ? plannedShape(net, terrain, type, s, ramp.levelA, ramp.levelB) : plannedShape(net, terrain, type, s, pieceLevel, pieceLevel);
+        const theirs = segmentShape(net, seg);
+        const ends = [q.ax, q.az, q.bx, q.bz, other.ax, other.az, other.bx, other.bz];
+        for (let k = 0; k < ends.length; k += 2) {
+          const x = ends[k] ?? 0;
+          const z = ends[k + 1] ?? 0;
+          const onMine = nearestOnQuad(q, x, z);
+          const onTheirs = nearestOnQuad(other, x, z);
+          if (onMine.d2 > AT_POINT * AT_POINT || onTheirs.d2 > AT_POINT * AT_POINT) continue;
+          const gap = heightAlong(terrain, mine, onMine.t) - heightAlong(terrain, theirs, onTheirs.t);
+          if ((gap < 0 ? -gap : gap) >= clearance) continue;
+          return clearanceReason(gap, net.segLevelA[seg] ?? LEVEL_GROUND, net.segLevelB[seg] ?? LEVEL_GROUND);
+        }
+        continue;
+      }
       for (const m of met.at) {
         const at = quadPoint(other, m.u);
         if (shared.some((e) => samePlace(at.x, at.z, e.x, e.z))) continue;
@@ -1080,10 +1100,16 @@ function levelProblem(
         if ((gap < 0 ? -gap : gap) >= clearance) continue;
         return clearanceReason(gap, net.segLevelA[seg] ?? LEVEL_GROUND, net.segLevelB[seg] ?? LEVEL_GROUND);
       }
-      // Running along a road on another level is no crossing: they never meet.
+      // Two roads each at one level, running along each other on different levels, never meet.
     }
   }
   return null;
+}
+
+/** Whether existing segment `seg` is a ramp: its ends at different levels, neither a bridge. */
+function isRampSegment(net: RoadNetwork, seg: number): boolean {
+  const a = net.segLevelA[seg] ?? LEVEL_GROUND;
+  return a !== LEVEL_BRIDGE && a !== (net.segLevelB[seg] ?? LEVEL_GROUND);
 }
 
 /** The levelled shape a planned piece would have once built from `levelA` at its start to `levelB` at its end. */
@@ -1410,6 +1436,7 @@ function placeRamp(
     t = hi;
   }
   const at = control ? quadPoint(road, t) : { x: start.x + (end.x - start.x) * t, z: start.z + (end.z - start.z) * t };
+  if (heightAt(terrain, at.x, at.z) <= terrain.waterLevel) return RAMP_IN_WATER;
   const landing = newStop(at.x, at.z, 0);
   const rest = control ? subControl(road, t, 1) : null;
   const stretch = roadQuad([landing, end], rest);
