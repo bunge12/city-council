@@ -45,7 +45,8 @@ export interface Theme {
    * Colours no building tints. `glass` is the glass of skylights and saw
    * roofs, and `glassTints` the glass of windows, one tint per building by
    * its look (render/building-tint.ts). `sky` is what the glass reflects,
-   * lighter towards the top of each pane.
+   * lighter towards the top of each pane. `leaves` and `bark` colour a
+   * yard tree (issue #503).
    */
-  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number };
+  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; leaves: number; bark: number };
 }
