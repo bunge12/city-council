@@ -172,8 +172,10 @@ export function reservedCells(state: SimState): number[] {
  * overlay indexes cells (M5-05). Settles the cells.
  */
 export function reservedSlots(state: SimState): number[] {
+  // Read after `reservedCells`, which settles the cells and may lay them out anew.
+  const keys = reservedCells(state);
   const offset = state.cells.offset;
-  return reservedCells(state).map((key) => {
+  return keys.map((key) => {
     const seg = Math.floor(key / CELL_KEY_STRIDE);
     return (offset[seg] ?? 0) + key - seg * CELL_KEY_STRIDE;
   });

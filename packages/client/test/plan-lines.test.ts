@@ -127,7 +127,7 @@ describe("buildRefusal, flaggedItems and noUndoWarning", () => {
   it("refuse for money the city does not have, and for a preview the sim could not make", () => {
     expect(buildRefusal(preview({ covered: false, refusal: "Costs $770,000, $600,000 available" }))).toBe("Costs $770,000, $600,000 available");
     expect(buildRefusal({ ok: false, reason: "There is no plan 3" })).toBe("There is no plan 3");
-    expect(buildRefusal(preview({ items: [] }))).toBe("There is nothing to build");
+    expect(buildRefusal(preview({ items: [] }))).toBe("Plan 0 has nothing to build");
   });
 
   it("warn that a build which takes buildings cannot be undone", () => {

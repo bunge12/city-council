@@ -560,6 +560,16 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     const drawn = mirror.planPreview(0);
     expect(drawn?.current).toBe(true);
     expect(drawn?.preview.ok && drawn.preview.items.map((i) => i.id)).toEqual([0]);
+    // A second plan drawn and renamed: the first plan's items did not change, so its answer holds and nothing is asked again.
+    let questions = 0;
+    const stop = mirror.subscribePlans(() => questions++);
+    expect(await mirror.sendCommand("CreatePlan", { name: "Other" })).toEqual({ ok: true });
+    expect(await mirror.sendCommand("RenamePlan", { plan: 0, name: "Bypass east" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.planFlags.length !== 2; i++) pump();
+    pump(3);
+    expect(mirror.planPreview(0)?.current).toBe(true);
+    expect(questions).toBe(0);
+    stop();
   });
 
   it("keeps the host's full log after live state pages entries out", () => {

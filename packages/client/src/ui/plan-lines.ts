@@ -7,7 +7,7 @@
 // Nothing here adds them up, so the panel cannot disagree with what
 // `BuildPlan` charges. Plain functions, so they can be tested without a page.
 
-import { LEVEL_BRIDGE, LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, ROAD_TYPES, type ConstructionLine, type PlanPreview } from "@city-council/sim";
+import { LEVEL_BRIDGE, LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, ROAD_TYPES, nothingToBuild, planBuildRefusal, type ConstructionLine, type PlanPreview } from "@city-council/sim";
 
 /** One line of the panel: what it is, and its whole dollars. */
 export interface PlanLine {
@@ -96,18 +96,15 @@ export const ITEM_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Why `BuildPlan` would refuse to build what `p` priced, in the words it
- * would refuse with, or null when it would build it: an item flagged, then
- * money the treasury and the overdraft cannot cover. A preview the sim
- * could not make gives its own reason, and one with no items says there is
- * nothing to build.
+ * Why `BuildPlan` would refuse to build what `p` priced, or null when it
+ * would build it: the sim's own `planBuildRefusal`, an item flagged and
+ * then money. A preview the sim could not make gives its own reason, and a
+ * plan with no items the sim's words for that.
  */
 export function buildRefusal(p: PlanPreview | { ok: false; reason: string }): string | null {
   if (!p.ok) return p.reason;
-  if (p.items.length === 0) return "There is nothing to build";
-  const first = p.items.find((i) => i.reason !== null);
-  if (first) return `Item ${first.id} cannot be built: ${first.reason ?? ""}`;
-  return p.refusal;
+  if (p.items.length === 0) return nothingToBuild(p.plan);
+  return planBuildRefusal(p);
 }
 
 /** What the panel warns before a build that takes buildings, or null: buildings never come back, so it cannot be undone. */

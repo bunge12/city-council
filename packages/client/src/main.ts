@@ -10,6 +10,9 @@ import {
   heightAt,
   isPlan,
   planName,
+  readItem,
+  sameItemRow,
+  type PlanView,
   reservedPieces,
   BUILD_LEVELS,
   CHUNKS_PER_SIDE,
@@ -436,6 +439,8 @@ function targetPlanEnds(): readonly { x: number; z: number }[] {
 // A plan's id is free again once it is gone, and the next plan made takes it. So when the plans change,
 // the ids of plans gone leave what is hidden and chosen, and a new plan with a reused id is neither.
 let plansSeen: unknown = null;
+/** The plans the items picked were last checked against. */
+let selectedFrom: PlanView | null = null;
 mirror.subscribe((update) => {
   const plans = mirror.state?.plans;
   // A snapshot settles nothing still waiting, so a plan being made when one arrived is let go.
@@ -446,8 +451,11 @@ mirror.subscribe((update) => {
   const hidden = ui.planHidden.filter((id) => isPlan(plans, id));
   const chosen = ui.planChosen !== null && isPlan(plans, ui.planChosen) ? ui.planChosen : null;
   const compare = ui.planCompare !== null && isPlan(plans, ui.planCompare) && ui.planCompare !== chosen ? ui.planCompare : null;
-  // Items built leave their plan, and a plan gone takes its items: what was picked holds only items still in the chosen plan.
-  const selected = chosen === null ? [] : ui.planSelected.filter((id) => plans.itemPlan[id] === chosen);
+  // Items built leave their plan, and a plan gone takes its items: what was picked holds only items still in the chosen
+  // plan, each as it was when picked. An item id is reused once free, so one whose row changed is another item.
+  const before = selectedFrom;
+  const selected = chosen === null ? [] : ui.planSelected.filter((id) => plans.itemPlan[id] === chosen && (before === null || sameItemRow(readItem(before, id), readItem(plans, id))));
+  selectedFrom = plans;
   if (hidden.length !== ui.planHidden.length || chosen !== ui.planChosen || compare !== ui.planCompare || selected.length !== ui.planSelected.length) {
     useUi.setState({ planHidden: hidden, planChosen: chosen, planCompare: compare, planSelected: selected });
   }
@@ -1226,7 +1234,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   /** Whether clicks and drags on the map pick the chosen plan's items (M5-05): the Plan switch on, picking on, and no tool. */
   const planPicking = (): boolean => {
     const ui = useUi.getState();
-    return ui.planOn && ui.planSelecting && ui.tool === null && planMode.target() !== null;
+    const plan = planMode.target();
+    // A hidden plan's items cannot be picked, so with it hidden the map moves the camera as usual.
+    return ui.planOn && ui.planSelecting && ui.tool === null && plan !== null && !ui.planHidden.includes(plan);
   };
   /** The item of the chosen plan drawn under ground point `hit`, or -1, within a few pixels. */
   const planItemUnder = (hit: { x: number; z: number } | null): number => {
@@ -1609,7 +1619,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return id;
   };
   /** The plans' outlines, worked out again only when the plans, the hidden ones, or the roads and buildings under them change. */
-  let planOutlinesKey: { plans: unknown; hidden: readonly number[]; selected: readonly number[]; world: number } | null = null;
+  let planOutlinesKey: { plans: unknown; hidden: readonly number[]; world: number } | null = null;
   // The outlines follow the plans, the roads under them, and the buildings removals name: not every building that grows.
   let planWorld = 0;
   let namedFor: unknown = null;
@@ -1635,20 +1645,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const outlinesNow = (): PlanOutline[] => {
     const state = mirror.state;
     const hidden = useUi.getState().planHidden;
-    const selected = useUi.getState().planSelected;
     if (!state) return [];
-    if (planOutlinesKey?.plans === state.plans && planOutlinesKey.hidden === hidden && planOutlinesKey.selected === selected && planOutlinesKey.world === planWorld) return shownOutlines;
-    planOutlinesKey = { plans: state.plans, hidden, selected, world: planWorld };
-    shownOutlines = planOutlines(
-      state.plans,
-      state.roads,
-      hidden,
-      (id, builtAt) => {
-        const b = mirror.building(id);
-        return b && b.builtAt === builtAt ? b.corners : null;
-      },
-      selected,
-    );
+    if (planOutlinesKey?.plans === state.plans && planOutlinesKey.hidden === hidden && planOutlinesKey.world === planWorld) return shownOutlines;
+    planOutlinesKey = { plans: state.plans, hidden, world: planWorld };
+    shownOutlines = planOutlines(state.plans, state.roads, hidden, (id, builtAt) => {
+      const b = mirror.building(id);
+      return b && b.builtAt === builtAt ? b.corners : null;
+    });
     // What is drawn, by kind, for tests.
     const kinds: Record<string, number> = { road: 0, upgrade: 0, removeRoad: 0, removeBuilding: 0 };
     for (const o of shownOutlines) kinds[o.kind] = (kinds[o.kind] ?? 0) + 1;
@@ -1677,6 +1680,18 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     planTakes = { ids: [...by.keys()], by };
     document.body.dataset["planTakes"] = planTakes.ids.join(",");
     return planTakes;
+  };
+  // The items picked in the plan panel take the selected colour: a cheap pass over the outlines, so a pick does not work them out again (M5-05).
+  let pickedFor: { outlines: PlanOutline[]; selected: readonly number[] } | null = null;
+  let pickedOutlines: PlanOutline[] = [];
+  const drawnOutlines = (): PlanOutline[] => {
+    const outlines = outlinesNow();
+    const selected = useUi.getState().planSelected;
+    if (pickedFor?.outlines === outlines && pickedFor.selected === selected) return pickedOutlines;
+    pickedFor = { outlines, selected };
+    const picked = new Set(selected);
+    pickedOutlines = picked.size === 0 ? outlines : outlines.map((o) => (picked.has(o.item) ? { ...o, look: "selected" as const } : o));
+    return pickedOutlines;
   };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
@@ -1813,7 +1828,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (net && shownBlocks) shapes.unshift(...blockOutlines(net, shownBlocks));
     setBlockLabels(net && shownBlocks ? blockLabels(net, shownBlocks) : []);
     previews.show(shapes);
-    planLayer.show(outlinesNow());
+    planLayer.show(drawnOutlines());
     document.body.dataset["planDashes"] = String(planLayer.dashes());
     const scale = cursor ? metresPerPixel(cursor) : 1;
     const ui = useUi.getState();

@@ -12,7 +12,7 @@
 // `BuildPlan`, and are disabled with the reason the sim would refuse with.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
-import { PLAN_RESERVED, formatMoneyFull, formatMoneyShort, planIds, planItemCount, planName, planPlayer, type PlanPreview } from "@city-council/sim";
+import { PLAN_RESERVED, ROAD_PLANS, formatMoneyFull, formatMoneyShort, planIds, planItemCount, planName, planPlayer, type PlanPreview } from "@city-council/sim";
 import { useServices } from "./hooks";
 import { ITEM_WORDS, buildRefusal, flaggedItems, noUndoWarning, planLines, type PlanLine } from "./plan-lines";
 import { useUi } from "./store";
@@ -151,7 +151,7 @@ function PlanName({ id, name, chosen, onChoose }: { id: number; name: string; ch
   };
   return (
     <form className="plan-rename-form" onSubmit={submit}>
-      <input aria-label={`New name for ${name}`} className="plan-name-input" value={text} autoFocus maxLength={64} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
+      <input aria-label={`New name for ${name}`} className="plan-name-input" value={text} autoFocus maxLength={ROAD_PLANS.maxNameLength} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
       <button type="submit">Save</button>
       {problem && <span className="hint bad">{problem}</span>}
     </form>
@@ -220,10 +220,13 @@ function BuildButtons({ plan, whole, part, picked }: { plan: number; whole: Show
       else setNote(r.reason);
     });
   };
-  const wholeWhy = whole ? buildRefusal(whole.preview) : "Pricing the plan…";
-  const partWhy = picked.length === 0 ? "Pick items of the plan on the map first" : part ? buildRefusal(part.preview) : "Pricing the items picked…";
-  const partWarn = part?.preview.ok && picked.length > 0 ? noUndoWarning(part.preview) : null;
-  const wholeWarn = whole?.preview.ok ? noUndoWarning(whole.preview) : null;
+  // An answer from before the city last changed under the plan may miss a building grown in its way since, and a build
+  // that takes one is for good: so no build, and no word on what it takes, until the answer is for the city as it is.
+  const pricing = (shown: Shown, what: string) => (!shown ? `Pricing ${what}…` : !shown.current ? `Pricing ${what} again for the city as it is now…` : null);
+  const wholeWhy = pricing(whole, "the plan") ?? (whole ? buildRefusal(whole.preview) : null);
+  const partWhy = picked.length === 0 ? "Pick items of the plan on the map first" : (pricing(part, "the items picked") ?? (part ? buildRefusal(part.preview) : null));
+  const partWarn = part?.current && part.preview.ok && picked.length > 0 ? noUndoWarning(part.preview) : null;
+  const wholeWarn = whole?.current && whole.preview.ok ? noUndoWarning(whole.preview) : null;
   return (
     <div className="plan-build">
       <div className="actions">
@@ -280,9 +283,13 @@ function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
  * attributes carry the figures as whole dollars, for tests.
  */
 export function PlanPanel() {
+  const planOn = useUi((s) => s.planOn);
+  return planOn ? <OpenPlanPanel /> : null;
+}
+
+function OpenPlanPanel() {
   const services = useServices();
   const { mirror, planMode } = services;
-  const planOn = useUi((s) => s.planOn);
   // The chosen plan is read through `planMode.target()`, which checks it is live; subscribing re-renders when it changes.
   useUi((s) => s.planChosen);
   const compare = useUi((s) => s.planCompare);
@@ -291,7 +298,6 @@ export function PlanPanel() {
   const tool = useUi((s) => s.tool);
   const hidden = useUi((s) => s.planHidden);
   const version = usePlanVersion();
-  if (!planOn) return null;
   const plans = mirror.state?.plans;
   const ids = plans ? planIds(plans) : [];
   const target = planMode.target();
@@ -383,7 +389,7 @@ export function PlanPanel() {
               Clear selection
             </button>
           </div>
-          <BuildButtons plan={target} whole={whole} part={part} picked={picked} />
+          <BuildButtons key={target} plan={target} whole={whole} part={part} picked={picked} />
         </>
       )}
     </section>

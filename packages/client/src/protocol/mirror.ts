@@ -34,6 +34,10 @@ import {
   landValuesOfShapes,
   lotMarkAt,
   lotMarksInChunk,
+  ROAD_PLANS,
+  isPlan,
+  planItems,
+  readItem,
   hasReserved,
   reservedSlots,
   prepareWaterMap,
@@ -708,11 +712,18 @@ export class SimMirror {
     if (!state) return null;
     const key = `${plan}:${items === undefined ? "all" : items.join(",")}`;
     let kept = this.rehearsals.get(key);
-    if (!kept) {
-      // A few plans at a time are on screen: past that, start again rather than keep every one ever asked about.
-      if (this.rehearsals.size >= 64) this.rehearsals.clear();
-      kept = { rehearsal: null, current: false, asked: null };
+    if (kept) {
+      // Newest used last, so the least used goes first.
+      this.rehearsals.delete(key);
       this.rehearsals.set(key, kept);
+    } else {
+      kept = { plan, rehearsal: null, current: false, asked: null, rows: null };
+      this.rehearsals.set(key, kept);
+      // Room for every plan of a full city and the picks of a few: past that, the least used goes.
+      for (const old of this.rehearsals.keys()) {
+        if (this.rehearsals.size <= ROAD_PLANS.maxPlans + 64) break;
+        this.rehearsals.delete(old);
+      }
     }
     if (!kept.current && kept.asked === null) {
       const id = this.nextRehearsal++;
@@ -732,11 +743,12 @@ export class SimMirror {
   }
 
   /**
-   * Each plan's rehearsal `planPreview` keeps, by plan and items: the sim's
-   * answer, whether it is current, and the id of the question out for it,
-   * or null.
+   * Each plan's rehearsal `planPreview` keeps, by plan and items, least
+   * used first: the sim's answer, whether it is current, the id of the
+   * question out for it or null, and the plan's items as they were when it
+   * came (`planRows`).
    */
-  private readonly rehearsals = new Map<string, { rehearsal: PlanRehearsal | { ok: false; reason: string } | null; current: boolean; asked: number | null }>();
+  private readonly rehearsals = new Map<string, { plan: number; rehearsal: PlanRehearsal | { ok: false; reason: string } | null; current: boolean; asked: number | null; rows: string | null }>();
   /** The questions out, by id, with the key of the rehearsal each is for. */
   private readonly asked = new Map<number, string>();
   private nextRehearsal = 1;
@@ -750,6 +762,7 @@ export class SimMirror {
     if (!kept || kept.asked !== message.id) return;
     kept.rehearsal = message.result;
     kept.asked = null;
+    kept.rows = this.planRows(kept.plan);
     // Every delta that came before it is in it (see `planPreview`).
     kept.current = true;
     for (const listener of this.planListeners) listener();
@@ -760,11 +773,27 @@ export class SimMirror {
     if (this.rehearsals.size === 0) return;
     if (!plans && roadChunks.length === 0 && buildingIds.length === 0) return;
     const chunks = new Set(roadChunks);
+    // A plan command changes one plan: the others' rehearsals hold. Each plan's items are read once a delta.
+    const rows = new Map<number, string>();
+    const rowsOf = (plan: number) => {
+      let r = rows.get(plan);
+      if (r === undefined) rows.set(plan, (r = this.planRows(plan)));
+      return r;
+    };
     for (const kept of this.rehearsals.values()) {
       const r = kept.rehearsal;
       if (!kept.current || !r) continue;
-      if (plans || (r.ok && (r.chunks.some((c) => chunks.has(c)) || (this.current !== null && buildingsMatter(this.current, r, buildingIds))))) kept.current = false;
+      if ((plans && rowsOf(kept.plan) !== kept.rows) || (r.ok && (r.chunks.some((c) => chunks.has(c)) || (this.current !== null && buildingsMatter(this.current, r, buildingIds))))) kept.current = false;
     }
+  }
+
+  /** Plan `plan`'s items in the copy, as text: what a rehearsal of it reads of the plans. "-" for a plan that is gone. */
+  private planRows(plan: number): string {
+    const plans = this.current?.plans;
+    if (!plans || !isPlan(plans, plan)) return "-";
+    return planItems(plans, plan)
+      .map((id) => `${id}:${readItem(plans, id).join(",")}`)
+      .join("|");
   }
 
   /** The cells a road the sim has planned would open, as corners, eight numbers a cell. Empty until the first snapshot. */

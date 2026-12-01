@@ -281,11 +281,9 @@ export async function townGrowsAndChanges(page: Page, testInfo: TestInfo, walk: 
   await growUntil(
     page,
     "a house in the plan's path",
-    async () => {
-      // A new building in the way: people moving into the houses already there raise their compensation too.
-      const p = await page.evaluate((plan) => window.cityCouncil.mirror.planPreview(plan), walk.one);
-      return !!p?.current && p.preview.ok && p.preview.eminentDomain.buildings.some((b) => !takenBefore.includes(b.id));
-    },
+    // A new building in the way: people moving into the houses already there raise their compensation too.
+    // Read from the answer for the held tick, waited for, so how fast the page asks does not decide where growth stops.
+    async () => (await previewOf(page, walk.one)).eminentDomain.buildings.some((b) => !takenBefore.includes(b.id)),
     1500,
   );
   await panelCurrent(page);

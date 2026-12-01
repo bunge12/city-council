@@ -161,7 +161,13 @@ export function planItemAt(outlines: readonly PlanOutline[], plan: number, x: nu
   for (const o of outlines) {
     if (o.plan !== plan) continue;
     let gap: number;
-    if (o.quad) gap = distanceToQuad(o.quad, x, z) - o.width / 2;
+    if (o.quad) {
+      // The curve lies inside the box of its three points: a point further than the reach from that box is not on it.
+      const q = o.quad;
+      const reach = o.width / 2 + slack;
+      if (x < Math.min(q.ax, q.cx, q.bx) - reach || x > Math.max(q.ax, q.cx, q.bx) + reach || z < Math.min(q.az, q.cz, q.bz) - reach || z > Math.max(q.az, q.cz, q.bz) + reach) continue;
+      gap = distanceToQuad(q, x, z) - o.width / 2;
+    }
     else if (o.corners) gap = insideLot(o.corners, x, z) ? 0 : distanceToRing(o.corners, x, z);
     else continue;
     if (gap <= slack && gap < bestGap) {
