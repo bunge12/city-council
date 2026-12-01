@@ -69,6 +69,7 @@ import {
 import { WHOLE, isWhole, joinSections, sectionKey } from "./edit-section";
 import { isRaised, liveRoadSegment, roadTypeOf, type RoadNet } from "../render/road-geometry";
 import type { PreviewLook, PreviewShape } from "../render/road-preview-geometry";
+import { roadEditItems, type PlanSink } from "./plan-mode";
 import type { RoadPricer, RoadToolState, ToolRoadType } from "./road-tool";
 
 /** How the upgrade tool prices an upgrade on the mirror (M4-16): the buildings it takes, and the sim's `roadPrice`. */
@@ -226,6 +227,8 @@ export interface PendingEdit {
   /** Local to this page, for keys. Not a sim id. */
   id: number;
   preview: EditPreview;
+  /** Sent with the Plan switch on: it went to a plan as `AddPlanItems` (M5-04). */
+  plan?: boolean;
 }
 
 /** The edit tools' part of the UI store. */
@@ -254,7 +257,12 @@ export interface EditToolHost {
   world(): { net: RoadNet; terrain: Terrain; money?: EditMoney } | null;
   /** Sends a command and resolves once the sim has applied it, or with why it did not. */
   send(type: EditCommand["type"], payload: EditCommand["payload"]): Promise<CommandResult>;
+  /** The Plan switch (M5-04). Left out, every edit is applied. */
+  plan?: PlanSink;
 }
+
+/** Why a right-click on a one-way does nothing with the Plan switch on. */
+export const PLAN_NO_REVERSE = "A plan cannot turn a one-way round. Switch Plan off to reverse it now";
 
 /** Nothing being drawn with the road tool. */
 const ROAD_IDLE = { roadStart: null, roadControl: null, roadChain: 0 } as const;
@@ -421,10 +429,19 @@ export class EditToolController {
       this.host.set({ editNote: preview.reason });
       return;
     }
-    const pending: PendingEdit = { id: this.nextId++, preview };
+    const sink = this.host.plan;
+    const plan = sink?.planning() ?? false;
+    // A plan holds upgrades and removals, not a one-way turned round.
+    if (plan && preview.kind === "reverse") {
+      this.host.set({ editNote: PLAN_NO_REVERSE });
+      return;
+    }
+    const pending: PendingEdit = { id: this.nextId++, preview, ...(plan ? { plan } : {}) };
     this.host.set({ editNote: null, editPending: [...this.host.get().editPending, pending] });
     const { type, payload } = preview.command;
-    void this.host.send(type, payload).then((result) => this.answered(pending.id, result));
+    // With the Plan switch on, each segment's stretch goes to a plan as an upgrade (M5-04).
+    const answer = plan && sink ? sink.draft(roadEditItems(type, payload)) : this.host.send(type, payload);
+    void answer.then((result) => this.answered(pending.id, result));
   }
 
   /** The sim applied the edit, and the copy shows it, or refused it: either way its mark goes. */

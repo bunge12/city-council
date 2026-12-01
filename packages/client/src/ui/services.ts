@@ -16,6 +16,7 @@ import type { RoadToolController } from "../tools/road-tool";
 import type { RouteToolController } from "../tools/route-tool";
 import type { ZoneToolController } from "../tools/zone-tool";
 import type { LandmarkToolController } from "../tools/landmark-tool";
+import type { PlanDrafter } from "../tools/plan-mode";
 
 /** What a download wrote, for the page and Playwright. */
 export interface DownloadedCity {
@@ -55,6 +56,8 @@ export interface AppServices {
   zoneTool: ZoneToolController;
   /** The landmark tool's input handling (M4-17). Its state is in the UI store too. */
   landmarkTool: LandmarkToolController;
+  /** The Plan switch and the plan the road tools draft into (M5-04). Its state is in the UI store too. */
+  planMode: PlanDrafter;
   /** The debug panel's route tool. Its state is in the UI store too. */
   routeTool: RouteToolController;
   /** The debug panel's block overlay. Its state is in the UI store too. */

@@ -897,11 +897,12 @@ kbd {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
+/* Tight enough that the five tools, with City Hall's unlock note, clear the clock card at 1280 px (M5-04). */
 .build-bar .dock > .dock-slot > button {
-  padding-inline: 10px;
+  padding-inline: 8px;
 }
 
 .build-bar .tool-menu {
