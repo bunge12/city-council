@@ -28,6 +28,8 @@ export {
 export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobRunner, JobsState } from "./jobs/jobs";
 export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
+export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripsInput, tripsOf } from "./traffic/trips";
+export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
