@@ -52,6 +52,7 @@
 // which it rounds to its build grid.
 
 import {
+  LEVEL_BRIDGE,
   LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
@@ -223,9 +224,13 @@ function wholeAt(net: RoadNet, seg: number, level: number): boolean {
   return (net.segLevelA[seg] ?? LEVEL_GROUND) === level && (net.segLevelB[seg] ?? LEVEL_GROUND) === level;
 }
 
-/** Whether segment `seg` ends at `level` at `node`, one of its ends. */
+/**
+ * Whether segment `seg` ends at `level` at `node`, one of its ends. A
+ * bridge's bank node is on the ground, so a ground road joins it there.
+ */
 function endsAt(net: RoadNet, seg: number, node: number, level: number): boolean {
-  return ((net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg]) ?? LEVEL_GROUND) === level;
+  const here = (net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg]) ?? LEVEL_GROUND;
+  return here === level || (level === LEVEL_GROUND && here === LEVEL_BRIDGE);
 }
 
 /** The road segments at `node` that end there at `level`. */
@@ -279,7 +284,9 @@ function nearestRoadNode(net: RoadNet, x: number, z: number, r: number, skip: nu
   let best = NONE;
   let bestD2 = r * r;
   const seen = new Set<number>();
-  for (const seg of roadSegmentsNear(net, x, z, r, level)) {
+  // A ground road also joins a bridge's bank node, as the sim joins it.
+  const bridges = level === LEVEL_GROUND ? roadSegmentsNear(net, x, z, r, LEVEL_BRIDGE) : [];
+  for (const seg of [...roadSegmentsNear(net, x, z, r, level), ...bridges]) {
     for (const node of [net.segA[seg] ?? NONE, net.segB[seg] ?? NONE]) {
       if (node === skip || seen.has(node) || !liveNode(net, node) || !endsAt(net, seg, node, level)) continue;
       seen.add(node);

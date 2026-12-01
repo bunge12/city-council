@@ -121,9 +121,14 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
   let raise: { a: number; b: number; length: number } | null = null;
   /** The ramp profile of the shape being built, or null. */
   let profile: readonly { s: number; height: number }[] | null = null;
-  /** The road surface `s` metres along the shape being built, at (x, z): on the ground, its deck, raised, or its ramp's profile. */
-  const surface = (x: number, z: number, s: number): number => {
-    if (profile) return profileHeight(profile, s);
+  /**
+   * The road surface `s` metres along the shape being built, at (x, z): on
+   * the ground, its deck, raised, or its ramp's profile. The profile is the
+   * centre line's, so off it the surface follows the ground across the
+   * road from the centre at (cx, cz), as a raised deck does.
+   */
+  const surface = (x: number, z: number, s: number, cx = x, cz = z): number => {
+    if (profile) return profileHeight(profile, s) + (cx === x && cz === z ? 0 : heightAt(terrain, x, z) - heightAt(terrain, cx, cz));
     let ground = deck ? bridgeDeckHeight(deck.d.hA, deck.d.hB, deck.length, s, deckLevel, deck.d.grade) : heightAt(terrain, x, z);
     if (raise) ground += raise.length > 0 ? raise.a + ((raise.b - raise.a) * s) / raise.length : raise.a;
     return ground;
@@ -134,8 +139,9 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
     colours.push(rgb[0], rgb[1], rgb[2]);
     return positions.length / 3 - 1;
   };
-  /** A vertex `s` metres along the shape being built, on its surface. */
-  const vertex = (x: number, z: number, rgb: readonly [number, number, number], extra = 0, s = 0): number => point(x, surface(x, z, s) + extra, z, rgb);
+  /** A vertex `s` metres along the shape being built, on its surface, across the road from (cx, cz) on its centre line. */
+  const vertex = (x: number, z: number, rgb: readonly [number, number, number], extra = 0, s = 0, cx = x, cz = z): number =>
+    point(x, surface(x, z, s, cx, cz) + extra, z, rgb);
 
   for (const shape of shapes) {
     const rgb = linearRgb(ROAD_PREVIEW.colours[shape.look]);
@@ -144,9 +150,10 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
     raise = shape.raise ? { ...shape.raise, length } : null;
     profile = shape.profile && shape.profile.length > 0 ? shape.profile : null;
     const cut = stationsOf(shape, shape.width);
+    // Pillars first: the preview draws without a depth test, so what comes later lies over them.
+    if (shape.pillars) pillarsOf(shape, cut, rgb);
     if (shape.buried) buriedStrip(cut, rgb);
     else fill(cut, rgb, 0);
-    if (shape.pillars) pillarsOf(shape, cut, rgb);
     if (shape.rampMarks) rampMarksOf(cut, shape.width);
     // The parts that would be bridges, over the strip in their own colour. Only a road on the ground has them, so they lie on it.
     const bridge = linearRgb(ROAD_PREVIEW.colours.bridge);
@@ -214,8 +221,8 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
   function fill(cut: readonly Station[], rgb: readonly [number, number, number], extra: number): void {
     let previous: [number, number] | null = null;
     for (const c of cut) {
-      const left = vertex(c.x + c.lx, c.z + c.lz, rgb, extra, c.s);
-      const right = vertex(c.x - c.lx, c.z - c.lz, rgb, extra, c.s);
+      const left = vertex(c.x + c.lx, c.z + c.lz, rgb, extra, c.s, c.x, c.z);
+      const right = vertex(c.x - c.lx, c.z - c.lz, rgb, extra, c.s, c.x, c.z);
       if (previous) indices.push(previous[0], previous[1], left, previous[1], right, left);
       previous = [left, right];
     }
@@ -285,10 +292,10 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
     const b0 = inner(p0);
     const a1 = outer(p1);
     const b1 = inner(p1);
-    const v0 = vertex(a0[0], a0[1], rgb, 0, p0.s);
-    const v1 = vertex(b0[0], b0[1], rgb, 0, p0.s);
-    const v2 = vertex(a1[0], a1[1], rgb, 0, p1.s);
-    const v3 = vertex(b1[0], b1[1], rgb, 0, p1.s);
+    const v0 = vertex(a0[0], a0[1], rgb, 0, p0.s, p0.x, p0.z);
+    const v1 = vertex(b0[0], b0[1], rgb, 0, p0.s, p0.x, p0.z);
+    const v2 = vertex(a1[0], a1[1], rgb, 0, p1.s, p1.x, p1.z);
+    const v3 = vertex(b1[0], b1[1], rgb, 0, p1.s, p1.x, p1.z);
     indices.push(v0, v1, v2, v1, v3, v2);
   }
 

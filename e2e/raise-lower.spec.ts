@@ -249,14 +249,16 @@ test("a highway raised part way climbs on a ramp, passes over a street and comes
     // Two ramps, the deck between them, and the stretch on the ground at the far street.
     const byLevels = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1];
     expect((await highwayLevels(page)).sort(byLevels)).toEqual(
-      [
+      (
+        [
         ...stubs,
         [LEVEL_GROUND, LEVEL_ELEVATED_1],
         [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
         [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
         [LEVEL_ELEVATED_1, LEVEL_GROUND],
-        [LEVEL_GROUND, LEVEL_GROUND],
-      ].sort(byLevels),
+          [LEVEL_GROUND, LEVEL_GROUND],
+        ] as [number, number][]
+      ).sort(byLevels),
     );
     await page.mouse.move(10, 10);
     await look(page, 4300, Z, 90, 1.4, 1.1);

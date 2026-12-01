@@ -9,6 +9,7 @@ import {
   ROAD_BALANCE,
   ROAD_LEVELS,
   ROAD_TYPES,
+  curveLength,
   rampLength,
   createBareState,
   generateTerrain,
@@ -800,6 +801,31 @@ describe("the level keys (M5-08)", () => {
   });
 });
 
+describe("a refused ramp's preview (M5-08)", () => {
+  it("climbs over the length the slope limit needs and runs on at the end's level, as the sim would place it", () => {
+    const state = createBareState(SEED);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4220, z: 4600 }, to: { x: 4220, z: 4800 }, type: "street" } })).toEqual({ ok: true });
+    step(state);
+    // The ramp is still low where it passes over the street, so the sim refuses it for clearance.
+    const p = previewRoad(state.roads, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street", null, "ground", "elevated1");
+    expect(p.ok).toBe(false);
+    const street = ROAD_TYPES.find((t) => t.id === "street");
+    if (!street) throw new Error("no street");
+    const need = rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, street);
+    expect(p.pieces.map((q) => [q.levelA, q.levelB])).toEqual([
+      [LEVEL_GROUND, LEVEL_ELEVATED_1],
+      [LEVEL_ELEVATED_1, LEVEL_ELEVATED_1],
+    ]);
+    expect(p.pieces[0]?.to.x).toBeCloseTo(4200 + need, 6);
+    // A curved one lands where its measured length reaches the ramp's.
+    const curved = previewRoad(state.roads, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street", { x: 4300, z: 4650 }, "ground", "elevated1");
+    expect(curved.ok).toBe(false);
+    const first = curved.pieces[0];
+    if (!first?.control) throw new Error("no curved ramp piece");
+    expect(curveLength(first.from.x, first.from.z, first.control.x, first.control.z, first.to.x, first.to.z)).toBeCloseTo(need, 3);
+  });
+});
+
 describe("level preview geometry (M5-08)", () => {
   const base = { ax: 4200, az: 4700, bx: 4400, bz: 4700, control: null, width: 10, look: "ok" as const, junctions: [], bridges: [] };
   /** Vertices of the arrays at least `above` metres over the ground under them. */
@@ -822,7 +848,8 @@ describe("level preview geometry (M5-08)", () => {
     expect(added).toBeGreaterThan(0);
     expect(added % 8).toBe(0);
     let atGround = 0;
-    for (let i = deck.positions.length; i < pillared.positions.length; i += 3) {
+    // The pillars come first, so the deck is drawn over them.
+    for (let i = 0; i < added * 3; i += 3) {
       const x = pillared.positions[i] ?? 0;
       const z = pillared.positions[i + 2] ?? 0;
       if (Math.abs((pillared.positions[i + 1] ?? 0) - heightAt(terrain, x, z)) < 1) atGround++;
@@ -853,8 +880,9 @@ describe("level preview geometry (M5-08)", () => {
     const plain = buildPreviewGeometry(terrain, [{ ...base, profile }]);
     const marked = buildPreviewGeometry(terrain, [{ ...base, profile, rampMarks: true }]);
     expect(marked.positions.length - plain.positions.length).toBe(2 * 4 * 3);
-    // The last cross-section of the strip sits on the profile's end, with the preview's lift.
-    const last = plain.positions.length - 3;
-    expect(plain.positions[last + 1]).toBeCloseTo(g(4400) + 7.5 + 0.6, 3);
+    // The last cross-section of the strip sits on the profile's end, with the preview's lift, its edges following the ground across.
+    const n = plain.positions.length;
+    const centre = ((plain.positions[n - 5] ?? 0) + (plain.positions[n - 2] ?? 0)) / 2;
+    expect(centre).toBeCloseTo(g(4400) + 7.5 + 0.6, 1);
   });
 });

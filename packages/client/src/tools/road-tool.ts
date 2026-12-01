@@ -53,6 +53,7 @@ import {
   LEVEL_GROUND,
   NONE,
   levelOffset,
+  rampLength,
   ROAD_BUILD,
   ROAD_TYPES,
   curveLength,
@@ -256,7 +257,7 @@ export function previewRoad(
       bridgeLength: 0,
       level: levelA,
       levelTo: levelB,
-      pieces: [{ from: a, to: b, control: c, levelA, levelB }],
+      pieces: refusedPieces(a, b, c, length, levelA, levelB, type),
       ramp: null,
       clears: null,
       newCells: null,
@@ -354,6 +355,46 @@ export function previewShapes(p: RoadPreview, look: PreviewShape["look"]): Previ
   // Any junction on no piece's end, which should not happen, still shows on the first.
   if (left.length > 0 && out[0]) out[0].junctions = [...out[0].junctions, ...left];
   return out;
+}
+
+/**
+ * The pieces a refused road is drawn in: one from end to end, or for a road
+ * whose ends differ, a ramp as long as the type's slope limit needs from
+ * its start and the rest at the end's level, as the sim would place it.
+ */
+function refusedPieces(a: BuildPoint, b: BuildPoint, c: BuildPoint | null, length: number, levelA: number, levelB: number, type: RoadType): PreviewPiece[] {
+  const need = levelA === levelB ? 0 : rampLength(levelA, levelB, type);
+  if (need <= 0 || length - need < ROAD_BUILD.minLength) return [{ from: a, to: b, control: c, levelA, levelB }];
+  if (!c) {
+    const k = need / length;
+    const at = { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
+    return [
+      { from: a, to: at, control: null, levelA, levelB },
+      { from: at, to: b, control: null, levelA: levelB, levelB },
+    ];
+  }
+  // On a curve, the parameter whose part of it measures `need`, found by halving.
+  const q = roadQuad(a, b, c);
+  let lo = 0;
+  let hi = 1;
+  for (let k = 0; k < 30; k++) {
+    const mid = (lo + hi) / 2;
+    const part = subControl(q, 0, mid);
+    const end = curvePoint(q, mid);
+    if (curveLength(a.x, a.z, part.x, part.z, end.x, end.z) >= need) hi = mid;
+    else lo = mid;
+  }
+  const at = curvePoint(q, hi);
+  return [
+    { from: a, to: at, control: subControl(q, 0, hi), levelA, levelB },
+    { from: at, to: b, control: subControl(q, hi, 1), levelA: levelB, levelB },
+  ];
+}
+
+/** The point at parameter `t` on the quadratic curve `q`. */
+function curvePoint(q: Quad, t: number): BuildPoint {
+  const v = 1 - t;
+  return { x: v * v * q.ax + 2 * v * t * q.cx + t * t * q.bx, z: v * v * q.az + 2 * v * t * q.cz + t * t * q.bz };
 }
 
 function roadQuad(a: BuildPoint, b: BuildPoint, c: BuildPoint): Quad {
