@@ -30,6 +30,8 @@ export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
 export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripsInput, tripsOf } from "./traffic/trips";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
+export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
+export type { DelayedJunction, JunctionType } from "./traffic/balance";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
@@ -492,6 +494,7 @@ export {
   sameRoutingGraph,
 } from "./roads/routing";
 export type { EdgeCost, PointRoute, PointRouteOptions, Route, RouteEnd, RouteResult, RoutingBalance, RoutingGraph } from "./roads/routing";
+export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 export {
   CONNECTION_BALANCE,
   SIDE_EAST,

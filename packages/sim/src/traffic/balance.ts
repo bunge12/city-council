@@ -1,6 +1,7 @@
 // Traffic numbers from `balance/traffic.json`, checked when the module
 // loads (M5-10, PRD "M5 Traffic"). Trips (#476), assignment (#477) and the
-// traffic zones (zones.ts) read them.
+// traffic zones (zones.ts) read them, and the junction types and delays
+// (roads/junctions.ts, #488).
 
 import balance from "../../balance/traffic.json" with { type: "json" };
 import time from "../../balance/time.json" with { type: "json" };
@@ -19,6 +20,18 @@ export type TripKind = (typeof TRIP_KINDS)[number];
 /** A pop's wealth levels, as `pops.wealth` stores them: 0 low, 1 medium, 2 high (pops/pops.ts). */
 export const WEALTH_LEVELS = ["low", "medium", "high"] as const;
 export type WealthLevel = (typeof WEALTH_LEVELS)[number];
+
+/**
+ * What kind of junction a node is (#488): traffic lights, yield signs, a
+ * highway merge, or none. A node's type is worked out by `junctionTypeOf`
+ * (roads/junctions.ts) from the lists under `junctions` in traffic.json.
+ */
+export const JUNCTION_TYPES = ["none", "signals", "priority", "merge"] as const;
+export type JunctionType = (typeof JUNCTION_TYPES)[number];
+
+/** The junction types that cost a delay. A junction of none costs nothing. */
+export const DELAYED_JUNCTIONS = ["signals", "priority", "merge"] as const;
+export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
 /** Where a figure comes from. */
 export interface Sourced {
@@ -73,6 +86,17 @@ export interface TrafficBalance {
     sizeMetres: SourcedValue;
     /** Ids of the road types whose ground nodes join a zone. */
     joinRoadTypes: string[];
+  };
+  /** Junction types and their delay (#488). */
+  junctions: {
+    /** Ids of the road types that make a ground junction signals when one of its roads is of one. */
+    signalTypes: string[];
+    /** Ids of the road types that make a ground junction priority when every road is of one. */
+    priorityTypes: string[];
+    /** Ids of the road types that make a junction a merge when every road is of one. */
+    mergeTypes: string[];
+    /** Seconds a car loses entering a junction of each type. */
+    delaySeconds: Record<DelayedJunction, SourcedValue>;
   };
 }
 
@@ -224,14 +248,42 @@ function zoneProblems(z: Record<string, unknown>, width: number): string[] {
   return errors;
 }
 
+const JUNCTION_LISTS = ["signalTypes", "priorityTypes", "mergeTypes"] as const;
+
+function junctionProblems(j: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  const listed = new Map<string, string>();
+  for (const key of JUNCTION_LISTS) {
+    const types = j[key];
+    if (!Array.isArray(types)) {
+      errors.push(`junctions.${key} must be a list of road types`);
+      continue;
+    }
+    types.forEach((id: unknown, i) => {
+      if (!ROAD_TYPES.some((t) => t.id === id)) errors.push(`junctions.${key}[${i}] is not a road type`);
+      else if (listed.has(id as string)) errors.push(`junctions.${key}[${i}] "${id as string}" is already in junctions.${listed.get(id as string)}`);
+      else listed.set(id as string, key);
+    });
+  }
+  const delays = j["delaySeconds"];
+  if (!isRecord(delays)) errors.push("junctions.delaySeconds is missing");
+  else {
+    for (const type of DELAYED_JUNCTIONS) errors.push(...valueProblems(delays[type], RATE, `junctions.delaySeconds.${type}`));
+    errors.push(...unknownKeys(delays, DELAYED_JUNCTIONS, "junctions.delaySeconds"));
+  }
+  errors.push(...unknownKeys(j, [...JUNCTION_LISTS, "delaySeconds"], "junctions"));
+  return errors;
+}
+
 /**
  * Every problem with a traffic balance file, or none: a missing field or
  * source, a period's shares that do not add to 1, hours that do not add to
- * 24, a negative rate, a zone size that does not divide the map.
+ * 24, a negative rate, a zone size that does not divide the map, a junction
+ * list naming a type that is not a road type or is in another list.
  */
 export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRAIN_BALANCE), ticksPerDay: number = time.ticksPerDay): string[] {
   if (!isRecord(data)) return ["the traffic balance is not an object"];
-  const sections = ["periods", "trips", "congestion", "assignment", "sparse", "zones"];
+  const sections = ["periods", "trips", "congestion", "assignment", "sparse", "zones", "junctions"];
   return [
     ...section(data, "periods", periodProblems),
     ...section(data, "trips", tripProblems),
@@ -239,6 +291,7 @@ export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRA
     ...section(data, "assignment", (a) => assignmentProblems(a, ticksPerDay)),
     ...section(data, "sparse", sparseProblems),
     ...section(data, "zones", (z) => zoneProblems(z, width)),
+    ...section(data, "junctions", junctionProblems),
     ...unknownKeys(data, sections, "the file"),
   ];
 }

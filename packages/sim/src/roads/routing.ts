@@ -6,14 +6,15 @@
 // A. A one-way runs from A to B (network.ts), so its B to A edge is missing.
 // Each edge holds its travel time in seconds, or NO_EDGE. The time comes
 // from an edge cost function kept apart from the search: M1 prices an edge
-// at free-flow time, its length over its type's speed, and M5 swaps in
-// congested time without touching the search.
+// at free-flow time, its length over its type's speed, and M5's congested
+// graph (junctions.ts) adds the delay of the junction it enters, without
+// touching the search.
 //
 // The graph is derived data (PRD, "Derived data"), cached by network object
 // like the spatial index. It is built from the arrays on first use, kept
 // current through the observer hooks in network.ts and by `applyRoadDelta`
-// on a client's copy, and holds only per-edge numbers that depend on the
-// segment alone, so a graph kept current equals one built from scratch.
+// on a client's copy, and holds only per-edge numbers, so a graph kept
+// current equals one built from scratch.
 // Which edges leave a node is read from the network's own lists.
 //
 // The search is Dijkstra over a binary heap. Every tie breaks by id: the heap
@@ -50,7 +51,10 @@ export const NO_EDGE = -1;
 /**
  * Seconds to travel the whole of segment `seg`, forward from node A to node
  * B or back from B to A. Only called for a live segment and a direction it
- * allows. Must be positive and depend only on the segment's own fields.
+ * allows. Must be positive. The free-flow cost depends only on the
+ * segment's own fields; the congested cost (junctions.ts) also on the
+ * segments at the node the edge enters, so its graph refreshes the edges at
+ * both nodes of a segment that changes.
  */
 export type EdgeCost = (net: RoadNetwork, seg: number, forward: boolean) => number;
 

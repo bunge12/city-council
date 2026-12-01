@@ -47,6 +47,7 @@ import {
 import { addBlockSegment, existingBlockIndex, removeBlockSegment } from "./blocks";
 import { markOutsideStale } from "./outside";
 import { markRoadUpkeepStale } from "../economy/upkeep";
+import { existingCongestedGraph } from "./junctions";
 import { NO_EDGE, existingRoutingGraph, refreshRoutingSegment } from "./routing";
 
 type NodeKey = (typeof NODE_ARRAYS)[number];
@@ -292,8 +293,11 @@ export function applyRoadDelta(net: RoadNetwork, delta: RoadDelta): number[] | s
   if (blocks) for (const seg of delta.segIds) if (isSegment(net, seg)) addBlockSegment(blocks, seg);
   // The routing graph keeps per-segment numbers only, so each changed row is
   // worked out again, and ids past a smaller limit lose their edges.
-  const graph = existingRoutingGraph(net);
-  if (graph) {
+  // The congested graph (junctions.ts) also prices each edge by the junction
+  // it enters, which hangs on every segment at that node. A delta holds every
+  // segment in the list of each node it touched, so the same refresh does.
+  for (const graph of [existingRoutingGraph(net), existingCongestedGraph(net)]) {
+    if (!graph) continue;
     for (const seg of delta.segIds) refreshRoutingSegment(graph, seg);
     for (let e = 2 * segmentIdLimit(net); e < graph.edgeTime.length; e++) graph.edgeTime[e] = NO_EDGE;
   }
