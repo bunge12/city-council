@@ -51,6 +51,7 @@ import {
   type Compensation,
   type FilledIn,
   type PeopleIn,
+  type PlanItemInput,
   type Section,
   type SimState,
   type Terrain,
@@ -59,6 +60,7 @@ import { sectionKey } from "./edit-section";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { liveRoadSegment } from "../render/road-geometry";
 import { previewEdit, seeMore, seeSegment, type EditPreview, type SeenSegment } from "./edit-tool";
+import { buildingItems, roadEditItems, type NamedBuilding, type PlanSink, type RoadEditPayload } from "./plan-mode";
 import type { RoadToolState } from "./road-tool";
 
 /** The kinds of thing the bulldozer removes in M2. Later milestones add theirs. */
@@ -279,6 +281,8 @@ export interface PendingBulldoze {
   /** Local to this page, for keys. Not a sim id. */
   id: number;
   preview: BulldozePreview;
+  /** Sent with the Plan switch on: it went to a plan as `AddPlanItems` (M5-04). */
+  plan?: boolean;
 }
 
 /** What the commands of a pending bulldoze have answered so far. */
@@ -314,6 +318,23 @@ export interface BulldozeToolHost {
   world(): BulldozeWorld | null;
   /** Sends a command and resolves once the sim has applied it, or with why it did not. */
   send(type: string, payload: unknown): Promise<CommandResult>;
+  /** The Plan switch (M5-04). Left out, everything is removed now. */
+  plan?: PlanSink;
+}
+
+/**
+ * The plan items for what a bulldoze would remove (M5-04): each road
+ * segment's stretch as a road removal, each building as a building
+ * removal with where its lot's segment's ends are now. All in one list, so
+ * a drag over more buildings than one command may name is one plan command.
+ */
+export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): PlanItemInput[] {
+  const items: PlanItemInput[] = [];
+  for (const { type, payload } of preview.commands) {
+    if (type === "BulldozeRoad") items.push(...roadEditItems(type, payload as RoadEditPayload));
+    else items.push(...buildingItems(world.state.roads, (payload as { buildings: NamedBuilding[] }).buildings));
+  }
+  return items;
 }
 
 /**
@@ -484,6 +505,16 @@ export class BulldozeToolController {
   private sendIfOk(preview: BulldozePreview): void {
     if (!preview.ok) {
       this.host.set({ bulldozeNote: preview.reason });
+      return;
+    }
+    // With the Plan switch on, what it would remove goes to a plan, which costs nothing (M5-04).
+    const sink = this.host.plan;
+    const world = this.host.world();
+    if (sink?.planning() && world) {
+      const pending: PendingBulldoze = { id: this.nextId++, preview, plan: true };
+      this.host.set({ bulldozeNote: null, bulldozePending: [...this.host.get().bulldozePending, pending] });
+      const answers: Answers = { left: 1, reason: null };
+      void sink.draft(bulldozeItems(world, preview)).then((result) => this.answered(pending.id, answers, result));
       return;
     }
     // A drag split into several commands is checked against the treasury one part at a time when they

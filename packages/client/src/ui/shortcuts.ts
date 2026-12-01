@@ -19,6 +19,7 @@ export type ShortcutAction =
   | { kind: "upgradeTool" }
   | { kind: "zoneTool" }
   | { kind: "landmarkTool" }
+  | { kind: "planMode" }
   | { kind: "zoneDepth"; by: number }
   | { kind: "overlay"; id: OverlayEntry["id"] }
   | { kind: "roadType"; type: ToolRoadType }
@@ -50,6 +51,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool", action: { kind: "confirm" } },
   { codes: ["KeyV"], label: "V", description: "upgrade tool on or off", action: { kind: "upgradeTool" } },
   { codes: ["KeyK"], label: "K", description: "zone tool, with the zoning overlay, on or off", action: { kind: "zoneTool" } },
+  { codes: ["KeyF"], label: "F", description: "Plan switch on or off: the road, grid, upgrade and bulldoze tools draft into a plan instead of building", action: { kind: "planMode" } },
   { codes: ["KeyH"], label: "H", description: "City Hall tool on or off, once City Hall is unlocked", action: { kind: "landmarkTool" } },
   ...OVERLAYS.map((o): Shortcut => ({ codes: [o.code], label: o.key, description: `${o.label.toLowerCase()} overlay on or off`, action: { kind: "overlay", id: o.id } })),
   { codes: ["BracketLeft"], label: "[", description: "zone tool: fill one cell shallower", action: { kind: "zoneDepth", by: -1 } },
