@@ -288,12 +288,12 @@ describe("the overdraft", () => {
     const { state } = broke(0);
     const built = previewBuildRoad(state, road([4200, 4700], [4500, 4700]).payload);
     if (!built.ok) throw new Error(built.reason);
-    expect(roadPrice(state, built.plan.cost, built.clears)).toEqual({ price: built.price, refusal: built.refusal });
-    expect(roadPrice(state, built.plan.cost, null)).toEqual({ price: built.plan.cost, refusal: built.refusal });
+    expect(roadPrice(state, built.plan.cost, built.clears)).toEqual({ price: built.price, grant: 0, refusal: built.refusal });
+    expect(roadPrice(state, built.plan.cost, null)).toEqual({ price: built.plan.cost, grant: 0, refusal: built.refusal });
     // Compensation is part of the price the treasury is checked against.
     const clears = { ...built.clears, compensation: { ...built.clears.compensation, total: 1000 } };
     fundCity(state, built.plan.cost + 999 - ECONOMY.overdraft);
-    expect(roadPrice(state, built.plan.cost, clears)).toEqual({ price: built.plan.cost + 1000, refusal: costsReason(built.plan.cost + 1000, built.plan.cost + 999) });
+    expect(roadPrice(state, built.plan.cost, clears)).toEqual({ price: built.plan.cost + 1000, grant: 0, refusal: costsReason(built.plan.cost + 1000, built.plan.cost + 999) });
     expect(roadPrice(state, built.plan.cost, null).refusal).toBeNull();
   });
 });

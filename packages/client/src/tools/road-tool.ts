@@ -67,7 +67,7 @@ import type { CellLookup } from "./cell-snap";
 import { roadEnd, snapPoint, startSource, type Snap } from "./snap";
 
 /** The road types the tool offers, in toolbar order. Highway waits for M5. */
-export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay"] as const;
+export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "highway"] as const;
 export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 
 /** The drawing modes, in toolbar order. */
@@ -124,8 +124,13 @@ export type RoadClears = (plan: RoadPlan) => BuildingsInTheWay;
 /** Finds the cells a planned road would open: the sim's `roadEffects` on the mirror. */
 export type RoadCells = (plan: RoadPlan) => Float64Array;
 
-/** Prices a planned road command: the sim's `roadPrice` on the mirror. The grid and upgrade tools use it too. */
-export type RoadPricer = (cost: number, clears: BuildingsInTheWay | null) => { price: number; refusal: string | null };
+/**
+ * Prices a planned road command: the sim's `roadPrice` on the mirror. The
+ * grid and upgrade tools use it too. `type`, the road type built or
+ * upgraded to as an index into ROAD_TYPES, lets an open cost-sharing
+ * program take its share off (M5-06).
+ */
+export type RoadPricer = (cost: number, clears: BuildingsInTheWay | null, type?: number) => { price: number; refusal: string | null };
 
 /** A part of a previewed road between two of its stops. */
 export interface PreviewSpan {
@@ -198,7 +203,7 @@ export function previewRoad(
     bridges.push({ from: { x: a.x, z: a.z }, to: { x: b.x, z: b.z }, control: c });
   });
   const clears = clearsOf ? clearsOf(result.plan) : null;
-  const { price, refusal } = priceOf ? priceOf(cost, clears) : { price: cost, refusal: null };
+  const { price, refusal } = priceOf ? priceOf(cost, clears, type.index) : { price: cost, refusal: null };
   return {
     from: { x: first.x, z: first.z },
     to: { x: last.x, z: last.z },
@@ -305,6 +310,11 @@ export interface RoadToolHost {
   world(): { net: RoadNet; terrain: Terrain; cells?: CellLookup; clears?: RoadClears; newCells?: RoadCells; price?: RoadPricer } | null;
   /** Sends `BuildRoad` and resolves once the sim has built it, or with why it did not. */
   send(payload: BuildRoadPayload): Promise<CommandResult>;
+  /**
+   * Why road type `type` cannot be built yet, the sim's `roadTypeLock` on
+   * the copy (M5-06), or null. Left out, every type is open.
+   */
+  lock?(type: string): string | null;
 }
 
 /** The nearest a curve's control point may sit to its start, metres. */
@@ -332,9 +342,16 @@ export class RoadToolController {
    * streets in it. A road being drawn keeps going in the new type.
    */
   pickType(type: ToolRoadType): void {
+    // A type locked until its milestone cannot be picked (M5-06), as a locked density cannot (zone-tool.ts).
+    if (this.host.lock?.(type)) return;
     const current = this.host.get().tool;
     const tool = current === "upgrade" || current === "grid" ? current : "road";
     this.host.set({ tool, roadType: type, roadNote: null });
+  }
+
+  /** Goes back to streets when the type picked is locked: a new or loaded city that has not reached its milestone. */
+  dropLockedType(): void {
+    if (this.host.lock?.(this.host.get().roadType)) this.host.set({ roadType: "street" });
   }
 
   /**

@@ -11,8 +11,13 @@ import {
   costsReason,
   createBareState,
   formatMoneyShort,
+  creditMilestones,
   fundCity,
   generateTerrain,
+  grantFor,
+  roadTypeIndex,
+  roadTypeLock,
+  unlockMilestone,
   previewBuildRoad,
   previewUpgradeRoad,
   step,
@@ -61,12 +66,13 @@ function setup(state: SimState) {
     sent.push({ type, payload });
     return mirror.sendCommandSettled(type, payload);
   };
-  const price = (cost: number, clears: Parameters<SimMirror["price"]>[1]) => mirror.price(cost, clears);
+  const price = (cost: number, clears: Parameters<SimMirror["price"]>[1], type?: number) => mirror.price(cost, clears, type);
   const roads = new RoadToolController({
     get,
     set,
     world: () => (mirror.state ? { net: mirror.state.roads, terrain, clears: (plan) => mirror.roadClears(plan), price } : null),
     send: (payload) => send("BuildRoad", payload),
+    lock: (type) => (mirror.state ? roadTypeLock(mirror.state, type) : null),
   });
   const grid = new GridToolController({
     get,
@@ -168,6 +174,27 @@ describe("the grid tool's price (M4-16)", () => {
     const paid = grid.preview();
     expect(paid?.refusal).toBeNull();
     expect(paid?.price).toBe(broke.price);
+  });
+});
+
+describe("the highway in the road tool (M5-06)", () => {
+  it("cannot be picked before its milestone, and once the freeway program opens is priced with the grant off, as the sim charges", async () => {
+    const { roads, apply, copy, sim, ui } = setup(city(100_000_000));
+    roads.toggle();
+    roads.pickType("highway");
+    expect(ui().roadType).toBe("street");
+    creditMilestones(sim, unlockMilestone("freewayProgram") + 1);
+    await apply();
+    roads.pickType("highway");
+    expect(ui().roadType).toBe("highway");
+    roads.click(A_ROAD.from);
+    const p = roads.preview(A_ROAD.to);
+    const preview = previewBuildRoad(copy(), { ...A_ROAD, type: "highway" });
+    if (!p || !preview.ok) throw new Error(p?.reason ?? (preview.ok ? "no preview" : preview.reason));
+    const grant = grantFor(copy(), roadTypeIndex("highway"), p.cost);
+    expect(grant).toBeGreaterThan(0);
+    expect(p.price).toBe(p.cost - grant);
+    expect(p.price).toBe(preview.price);
   });
 });
 

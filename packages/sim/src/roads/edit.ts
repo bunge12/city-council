@@ -14,6 +14,12 @@
 // old type already broke, as a piece split off a longer road can by a hair,
 // does not count against the new one.
 //
+// An upgrade never changes a road's level (M5-06): a payload that names one
+// is refused, and raising or lowering a road is a bulldoze and a new road.
+// An upgrade to or from a highway is held to the highway rule at the nodes
+// it reaches (roads/build.ts). Off the ground, a metre is priced at its
+// level's cost multiplier, as a new road is.
+//
 // A one-way runs from its node A to its node B. Upgrading to a one-way runs
 // it from A unless `from` names node B. Upgrading a one-way to the type it
 // already is reverses it, by swapping its ends.
@@ -46,7 +52,8 @@
 
 import { ROAD_BUILD, ROAD_TYPES, type RoadType } from "./balance";
 import { bridgeDeckLevel } from "./bridge";
-import { TIGHT, bridgeTooLong, groundProblem, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
+import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
+import { segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
   LEVEL_BRIDGE,
@@ -264,9 +271,9 @@ function typeAt(net: RoadNetwork, seg: number): RoadType {
   return ROAD_TYPES[net.segType[seg] ?? 0] as RoadType;
 }
 
-/** `price` per metre of segment `seg` as type `type`: on a bridge, times its type's bridge multiplier. */
+/** `price` per metre of segment `seg` as type `type`: times its level's cost multiplier off the ground (`segmentCostMultiplier`). */
 function perMetre(net: RoadNetwork, seg: number, type: RoadType, price: number): number {
-  return net.segLevelA[seg] === LEVEL_BRIDGE ? price * type.bridge.costMultiplier : price;
+  return price * segmentCostMultiplier(net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0, type);
 }
 
 function isFixedSegment(net: RoadNetwork, seg: number): boolean {
@@ -580,6 +587,7 @@ export function planUpgrade(net: RoadNetwork, terrain: Terrain, payload: unknown
   const type = ROAD_TYPES.find((t) => t.id === id);
   if (!type) return { ok: false, reason: `There is no road type "${id}"` };
   if (!type.buildable) return { ok: false, reason: `${type.name}s cannot be built yet` };
+  if (payload["level"] !== undefined) return { ok: false, reason: UPGRADE_KEEPS_LEVEL };
   const asked = readSections("UpgradeRoad", payload["sections"], segments.length);
   if (typeof asked === "string") return { ok: false, reason: asked };
   const from = payload["from"];
@@ -630,7 +638,49 @@ export function planUpgrade(net: RoadNetwork, terrain: Terrain, payload: unknown
     const credit = segLength * perMetre(net, seg, old, old.buildCostPerMetre) * ROAD_BUILD.upgradeCredit;
     if (fresh > credit) cost += fresh - credit;
   }
+  if (upgradeJoinProblem(net, segments, sections, type)) return { ok: false, reason: HIGHWAY_SIDE };
   return { ok: true, plan: { type, segments: [...segments], reverse, sections, length, cost: Math.round(cost) } };
+}
+
+/** Why an upgrade cannot change a road's level (M5-06): the upgrade tool says this too. */
+export const UPGRADE_KEEPS_LEVEL = "An upgrade keeps a road at its level: to raise or lower a road, bulldoze it and build it again at the new level";
+
+/**
+ * Whether changing `segments` to `type`, each whole or the stretch in
+ * `sections`, breaks the highway rule (roads/build.ts, `HIGHWAY_SIDE`) at
+ * an existing node the changed part reaches. A cut adds a node joining one
+ * changed piece and one unchanged, which never breaks it. A reversal keeps
+ * the type, so it is left out.
+ */
+function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (SectionPlan | null)[], type: RoadType): boolean {
+  // The changed part of each segment and the nodes it reaches.
+  const reaches = new Map<number, number[]>();
+  segments.forEach((seg, i) => {
+    if (typeAt(net, seg).index === type.index) return;
+    const section = sections[i] ?? null;
+    const ends: number[] = [];
+    if (!section || section.from === 0) ends.push(net.segA[seg] ?? NONE);
+    if (!section || section.to === 1) ends.push(net.segB[seg] ?? NONE);
+    reaches.set(seg, ends);
+  });
+  const touched = new Set<number>();
+  for (const ends of reaches.values()) for (const node of ends) touched.add(node);
+  if (!isHighwayType(type.index) && ![...reaches.keys()].some((seg) => isHighwayType(net.segType[seg] ?? 0))) {
+    // Neither to nor from a highway: the counts the rule reads do not change.
+    return false;
+  }
+  for (const node of touched) {
+    let highways = 0;
+    let others = 0;
+    for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+      if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+      const t = reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0);
+      if (isHighwayType(t)) highways++;
+      else others++;
+    }
+    if (highwayJunctionBroken(highways, others)) return true;
+  }
+  return false;
 }
 
 function article(type: RoadType): string {

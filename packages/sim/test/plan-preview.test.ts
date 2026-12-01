@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  COST_SHARING,
   CONNECTION_BALANCE,
   ECONOMY,
   ITEM_BUILDING_GONE,
@@ -457,15 +458,15 @@ describe("previewPlan", () => {
 });
 
 describe("cost-sharing programs", () => {
-  it("are none in M5's balance, and a listed one must name road types, a share and an unlock", () => {
-    expect((progression as Record<string, unknown>)["costSharing"]).toBeUndefined();
+  it("hold the freeway program in M5's balance (M5-06), and a listed one must name road types, a share and an unlock", () => {
+    expect(COST_SHARING.map((p) => p.id)).toEqual(["freeway"]);
     expect(checkProgressionBalance(progression)).toEqual([]);
     const good = { id: "freeway", name: "Freeway program", roadTypes: ["avenue"], share: 0.5, unlock: "largerLoans", source: "Placeholder" };
     expect(checkProgressionBalance({ ...progression, costSharing: [good] })).toEqual([]);
     expect(checkProgressionBalance({ ...progression, costSharing: [{ ...good, roadTypes: ["runway"], share: 2, unlock: "moon" }] })).toEqual([
       'costSharing[0].roadTypes names "runway", which is not a road type in roads.json',
       "costSharing[0].share must be a share from 0 to 1",
-      'costSharing[0].unlock names "moon", which is not one of density2, density3, cityHall, largerLoans',
+      'costSharing[0].unlock names "moon", which is not one of density2, density3, cityHall, largerLoans, highways, freewayProgram',
     ]);
   });
 });

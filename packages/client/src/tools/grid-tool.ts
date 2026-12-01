@@ -664,7 +664,7 @@ export class GridToolController {
     // The treasury moves every day, so the price is checked against it on each call, outside the cache (M4-16).
     const cached = this.cached;
     if (!cached?.ok || !world.price) return cached;
-    const money = world.price(cached.cost, null);
+    const money = world.price(cached.cost, null, cached.type.index);
     if (this.priced === null || this.pricedFrom !== cached || this.priced.price !== money.price || this.priced.refusal !== money.refusal) {
       this.priced = { ...cached, ...money };
       this.pricedFrom = cached;

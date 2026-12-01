@@ -15,7 +15,8 @@
 import { moveMoney } from "../economy/budget";
 import type { SimState } from "../state";
 import { ZONING_BALANCE } from "../zoning/balance";
-import { DENSITY_UNLOCKS, MILESTONES, unlockMilestone, type Unlock } from "./balance";
+import { ROAD_TYPES } from "../roads/balance";
+import { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, ROAD_TYPE_UNLOCKS, unlockMilestone, type CostSharing, type Unlock } from "./balance";
 
 /**
  * The tick an entry of `SimState.milestones` holds for a milestone credited
@@ -104,6 +105,8 @@ export function milestoneLabel(unlock: Unlock): string {
 export function unlockName(unlock: Unlock): string {
   if (unlock === "cityHall") return "City Hall";
   if (unlock === "largerLoans") return "The larger credit limit";
+  if (unlock === "highways") return "The highway";
+  if (unlock === "freewayProgram") return "The freeway cost-sharing program";
   const level = Number(Object.keys(DENSITY_UNLOCKS).find((l) => DENSITY_UNLOCKS[Number(l)] === unlock));
   const name = ZONING_BALANCE.densities.find((d) => d.level === level)?.name ?? `Level ${level}`;
   return `${name} density`;
@@ -158,4 +161,52 @@ export function checkMilestones(value: unknown, tick: number): string | null {
   if (value.length > MILESTONES.length) return `there are ${value.length}, and this build has ${MILESTONES.length} milestones`;
   for (const at of value) if (!(at === CREDITED || (at >= 0 && at <= tick))) return `${at} is neither a tick of the city's past nor ${CREDITED}`;
   return null;
+}
+
+/**
+ * Why road type `typeId` cannot be built in `state` yet, as a player reads
+ * it, or null once it can (M5-06): "The highway is locked until the Small
+ * city milestone, at 10,000 residents". Every command that builds or
+ * upgrades to a type checks this, beside the network checks in roads/.
+ */
+export function roadTypeLock(state: Pick<SimState, "milestones">, typeId: string): string | null {
+  const unlock = ROAD_TYPE_UNLOCKS[typeId];
+  return unlock === undefined ? null : lockNote(state, unlock);
+}
+
+/**
+ * The open cost-sharing program that pays the largest share of road type
+ * `type`'s construction in `state`, or null. A program opens with its
+ * milestone and never closes.
+ */
+export function programFor(state: Pick<SimState, "milestones">, type: number): CostSharing | null {
+  let best: CostSharing | null = null;
+  for (const p of COST_SHARING) {
+    if (p.roadTypes.includes(type) && isUnlocked(state, p.unlock) && (best === null || p.share > best.share)) best = p;
+  }
+  return best;
+}
+
+/**
+ * Whole dollars the open cost-sharing programs of `state` pay towards
+ * `cost` of construction of road type `type` (index into ROAD_TYPES): the
+ * best program's share, floored. 0 with none open, for a type none covers,
+ * and for a cost of 0 or less. A road command takes this off its charge,
+ * and the plan's cost panel shows it on the grants line (M5-06).
+ */
+export function grantFor(state: Pick<SimState, "milestones">, type: number, cost: number): number {
+  if (!(cost > 0) || ROAD_TYPES[type] === undefined) return 0;
+  const program = programFor(state, type);
+  return program === null ? 0 : Math.floor(cost * program.share);
+}
+
+/**
+ * `roadTypeLock` for the road type a command's payload names, or null when
+ * it names none or an open one. The previews check it before the ground, so
+ * a locked type is refused for its lock first.
+ */
+export function payloadTypeLock(state: Pick<SimState, "milestones">, payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const type = (payload as Record<string, unknown>)["type"];
+  return typeof type === "string" ? roadTypeLock(state, type) : null;
 }

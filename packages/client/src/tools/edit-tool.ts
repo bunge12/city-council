@@ -217,7 +217,7 @@ export function previewEdit(
   if (!result.ok) return { ...base, ...none, ok: false, reason: result.reason };
   const { length, cost } = result.plan;
   const clears = money ? money.clears(result.plan) : null;
-  const { price, refusal } = money ? money.price(cost, clears) : { price: cost, refusal: null };
+  const { price, refusal } = money ? money.price(cost, clears, result.plan.type.index) : { price: cost, refusal: null };
   return { ...base, ok: true, reason: null, length, cost, demolition: 0, refund: 0, price, refusal, clears };
 }
 
