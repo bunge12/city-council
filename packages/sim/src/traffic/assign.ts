@@ -72,6 +72,12 @@ export interface AssignmentInput extends TripsInput {
   start: Float64Array;
 }
 
+/**
+ * The roads a search walks and prices: the job's copy, or a network itself
+ * with its outside connections (routes.ts, #489).
+ */
+export type RouteGraph = Pick<AssignmentInput, "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "connections">;
+
 /** What the job gives: by segment and period, for every segment id when it started. */
 export interface AssignmentOutput extends JobData {
   /** The start tick, for `apply` to tell which segments changed since. */
@@ -163,9 +169,7 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
   const nodes = input.nodeFlags.length;
   const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
-  const net = input as unknown as RoadNetwork;
-  const delay = new Float64Array(nodes);
-  for (let node = 0; node < nodes; node++) if (((input.nodeFlags[node] ?? 0) & NODE_ALIVE) !== 0) delay[node] = junctionDelaySeconds(junctionTypeOf(net, node));
+  const delay = junctionDelays(input as unknown as RoadNetwork);
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
   const ownFirst = new Int32Array(TRAFFIC_ZONES + 1);
@@ -202,6 +206,14 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
   return { input, zones, table, delay, ownFirst, ownSeg: Int32Array.from(own), ownShare: Float64Array.from(share), search: new ZoneSearch(nodes), output };
 }
 
+/** By node of `net`: the delay of the junction there, 0 where there is none. */
+export function junctionDelays(net: RoadNetwork): Float64Array {
+  const nodes = net.nodeFlags.length;
+  const delay = new Float64Array(nodes);
+  for (let node = 0; node < nodes; node++) if (((net.nodeFlags[node] ?? 0) & NODE_ALIVE) !== 0) delay[node] = junctionDelaySeconds(junctionTypeOf(net, node));
+  return delay;
+}
+
 function ownStreet(input: AssignmentInput, seg: number): boolean {
   const flags = input.segFlags[seg] ?? 0;
   return (
@@ -220,14 +232,21 @@ function ownStreet(input: AssignmentInput, seg: number): boolean {
  * edge enters to the nearest route step, or NO_EDGE.
  */
 export function congestedEdges(work: AssignmentWork, period: number): Float64Array {
-  const { input, delay } = work;
-  const segs = input.segFlags.length;
+  return routeEdges(work.input, work.input.time, work.delay, period);
+}
+
+/**
+ * `congestedEdges` on any roads: `time` holds each segment's seconds by
+ * segment and period, `delay` each node's junction delay.
+ */
+export function routeEdges(graph: RouteGraph, time: Float64Array, delay: Float64Array, period: number): Float64Array {
+  const segs = graph.segFlags.length;
   const edge = new Float64Array(2 * segs).fill(NO_EDGE);
   for (let seg = 0; seg < segs; seg++) {
-    if (((input.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || input.segNetwork[seg] !== NETWORK_ROAD) continue;
-    const t = input.time[seg * P + period] ?? 0;
-    edge[2 * seg] = routeSeconds(t + (delay[input.segB[seg] ?? 0] ?? 0));
-    if (ONE_WAY[input.segType[seg] ?? 0] !== 1) edge[2 * seg + 1] = routeSeconds(t + (delay[input.segA[seg] ?? 0] ?? 0));
+    if (((graph.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || graph.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const t = time[seg * P + period] ?? 0;
+    edge[2 * seg] = routeSeconds(t + (delay[graph.segB[seg] ?? 0] ?? 0));
+    if (ONE_WAY[graph.segType[seg] ?? 0] !== 1) edge[2 * seg + 1] = routeSeconds(t + (delay[graph.segA[seg] ?? 0] ?? 0));
   }
   return edge;
 }
@@ -243,17 +262,21 @@ function rowOf(trips: ClassTrips, origin: number, period: number, into: Map<numb
 }
 
 /**
- * One period's pass: routes and loads every origin's trips, then blends
- * the pass into the volumes and works out the times, into `work.output`.
- * The passes of different periods share nothing but the input.
+ * Each origin zone with trips in `period`, in ascending order, routed on
+ * `edge`: `visit` gets the origin, its cars and its freight by destination
+ * in thousandths of a car, and its destinations ascending when any lies
+ * outside the zone, in which case `work.search` holds the routes to them
+ * until `visit` returns. Null when every trip stays inside the zone, and no
+ * search ran. What the pass loads (`passOf`) and what a query asks of it
+ * (routes.ts, #489) walk the same origins, the same way.
  */
-export function assignPeriod(work: AssignmentWork, period: number): void {
-  const { input, zones, table, search, output } = work;
-  const segs = input.segFlags.length;
-  const edge = congestedEdges(work, period);
-  // The pass, in thousandths of a car: whole numbers on routes, shares of them on a zone's own streets.
-  const pass = new Float64Array(segs);
-  const passFreight = new Float64Array(segs);
+export function routeOrigins(
+  work: AssignmentWork,
+  period: number,
+  edge: Float64Array,
+  visit: (origin: number, cars: ReadonlyMap<number, number>, freight: ReadonlyMap<number, number>, dests: readonly number[] | null) => void,
+): void {
+  const { input, zones, table, search } = work;
   const all = new Map<number, number>();
   const cargo = new Map<number, number>();
   for (let o = 0; o < TRAFFIC_ZONES; o++) {
@@ -262,6 +285,23 @@ export function assignPeriod(work: AssignmentWork, period: number): void {
     for (const c of TRIP_CLASSES) rowOf(table[c], o, period, all);
     rowOf(table.freight, o, period, cargo);
     if (all.size === 0) continue;
+    if (all.size === 1 && all.has(o)) {
+      visit(o, all, cargo, null);
+      continue;
+    }
+    const dests = [...all.keys()].sort((a, b) => a - b);
+    search.run(input, edge, zones, o, dests);
+    visit(o, all, cargo, dests);
+  }
+}
+
+/** One period's all-or-nothing pass, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
+export function passOf(work: AssignmentWork, period: number): { cars: Float64Array; freight: Float64Array } {
+  const { input, zones, search } = work;
+  const segs = input.segFlags.length;
+  const pass = new Float64Array(segs);
+  const passFreight = new Float64Array(segs);
+  routeOrigins(work, period, congestedEdges(work, period), (o, all, cargo, dests) => {
     // A trip inside the zone goes on its own streets.
     const inside = all.get(o) ?? 0;
     if (inside > 0) {
@@ -273,9 +313,7 @@ export function assignPeriod(work: AssignmentWork, period: number): void {
         passFreight[seg] = (passFreight[seg] ?? 0) + insideFreight * s;
       }
     }
-    if (all.size === 1 && inside > 0) continue;
-    const dests = [...all.keys()].sort((a, b) => a - b);
-    search.run(input, edge, zones, o, dests);
+    if (dests === null) return;
     for (const d of dests) {
       if (d === o) continue;
       const node = arrivalNode(search, zones, input, d);
@@ -283,7 +321,19 @@ export function assignPeriod(work: AssignmentWork, period: number): void {
       search.load(node, all.get(d) ?? 0, cargo.get(d) ?? 0);
     }
     search.carry(input, pass, passFreight);
-  }
+  });
+  return { cars: pass, freight: passFreight };
+}
+
+/**
+ * One period's pass: routes and loads every origin's trips, then blends
+ * the pass into the volumes and works out the times, into `work.output`.
+ * The passes of different periods share nothing but the input.
+ */
+export function assignPeriod(work: AssignmentWork, period: number): void {
+  const { input, output } = work;
+  const segs = input.segFlags.length;
+  const { cars: pass, freight: passFreight } = passOf(work, period);
 
   // Blend, then the BPR curve.
   const share = TRAFFIC_BALANCE.assignment.blendShare.value;
@@ -306,9 +356,9 @@ export function assignPeriod(work: AssignmentWork, period: number): void {
 }
 
 /** Where destination `d` is reached: an outside connection's node, or the zone's join with the least drive plus start time, the lower node on a tie. NONE when none was reached. */
-function arrivalNode(search: ZoneSearch, zones: TrafficZones, input: AssignmentInput, d: number): number {
+export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick<RouteGraph, "connections">, d: number): number {
   if (d >= OUTSIDE_DESTINATION) {
-    const node = input.connections[d - OUTSIDE_DESTINATION] ?? NONE;
+    const node = graph.connections[d - OUTSIDE_DESTINATION] ?? NONE;
     return node !== NONE && search.reached(node) ? node : NONE;
   }
   let best = NONE;
@@ -459,8 +509,39 @@ export class ZoneSearch {
     return this.reached(node) ? (this.via[node] ?? NONE) : NONE;
   }
 
+  /**
+   * Marks in `into`, by node, 1 for every node the last search settled
+   * whose route crosses segment `seg`, and 0 for every other node it
+   * settled. Nodes it did not settle are left as they were.
+   */
+  crossings(graph: RouteGraph, seg: number, into: Uint8Array): void {
+    // A node is settled after the node its route comes from.
+    for (let i = 0; i < this.settled; i++) {
+      const node = this.order[i] ?? 0;
+      const via = this.via[node] ?? NONE;
+      if (via === NONE) {
+        into[node] = 0;
+        continue;
+      }
+      const back = (graph.segB[via] === node ? graph.segA[via] : graph.segB[via]) ?? NONE;
+      into[node] = via === seg || into[back] === 1 ? 1 : 0;
+    }
+  }
+
+  /** The last search's route to settled `node`: its nodes from the start join to `node`, and the segment between each two. */
+  routeTo(graph: RouteGraph, node: number): { nodes: Int32Array; segments: Int32Array } {
+    const nodes: number[] = [node];
+    const segments: number[] = [];
+    for (let at = node, via = this.viaOf(at); via !== NONE; via = this.viaOf(at)) {
+      at = (graph.segB[via] === at ? graph.segA[via] : graph.segB[via]) ?? NONE;
+      segments.push(via);
+      nodes.push(at);
+    }
+    return { nodes: Int32Array.from(nodes.reverse()), segments: Int32Array.from(segments.reverse()) };
+  }
+
   /** Searches from zone `origin`'s joins until every node `dests` arrive at is settled, or nothing is left. */
-  run(input: AssignmentInput, edge: Float64Array, zones: TrafficZones, origin: number, dests: readonly number[]): void {
+  run(input: RouteGraph, edge: Float64Array, zones: TrafficZones, origin: number, dests: readonly number[]): void {
     this.search = (this.search + 1) >>> 0;
     if (this.search === 0) {
       this.stamp.fill(0);
@@ -504,7 +585,7 @@ export class ZoneSearch {
   }
 
   /** Carries every load back up the tree of routes onto the segments it crosses, into `pass` and `passFreight`, and clears it. */
-  carry(input: AssignmentInput, pass: Float64Array, passFreight: Float64Array): void {
+  carry(input: RouteGraph, pass: Float64Array, passFreight: Float64Array): void {
     for (let i = this.settled - 1; i >= 0; i--) {
       const node = this.order[i] ?? 0;
       const cars = this.carsAt[node] ?? 0;

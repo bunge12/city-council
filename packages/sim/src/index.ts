@@ -47,6 +47,8 @@ export type { TrafficDelta, TrafficState } from "./traffic/traffic";
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, checkAssignmentOutput, congestedEdges, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
+export { AssignedRoutes, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops } from "./traffic/routes";
+export type { AssignedRoute, SegmentTrips, TripPops, TripQueryRefusal } from "./traffic/routes";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
@@ -90,8 +92,12 @@ export type {
   FromSimMessage,
   JobReport,
   JobWorkerStatus,
+  AskSegmentTripsMessage,
+  AskTripPopsMessage,
   PlanRehearsalMessage,
   RehearsePlanMessage,
+  SegmentTripsMessage,
+  TripPopsMessage,
   RequestSnapshotMessage,
   SnapshotMessage,
   SystemTiming,

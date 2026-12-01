@@ -28,6 +28,8 @@ import {
   step,
   submit,
   rehearsePlan,
+  segmentTrips,
+  tripPops,
   type DroppedCommand,
   type FromSimMessage,
   type LogEntry,
@@ -422,6 +424,19 @@ export class SimHost {
         this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result });
         return;
       }
+      case "askSegmentTrips":
+        // Between two pumps, on the sim's own state, which they only read (M5-25).
+        this.send({ v: PROTOCOL_VERSION, type: "segmentTrips", id: message.id, tick: this.state.tick, result: segmentTrips(this.state, message.segment, message.period) });
+        return;
+      case "askTripPops":
+        this.send({
+          v: PROTOCOL_VERSION,
+          type: "tripPops",
+          id: message.id,
+          tick: this.state.tick,
+          result: tripPops(this.state, message.origin, message.destination, message.period, message.count),
+        });
+        return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,
         // changes nothing. Taking one takes those before it, so a delta that

@@ -19,10 +19,11 @@ import type { RoadDelta } from "./roads/delta";
 import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
+import type { SegmentTrips, TripPops, TripQueryRefusal } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 38;
 
 // ---- Client to sim ----
 
@@ -66,7 +67,36 @@ export interface RehearsePlanMessage {
   items?: number[];
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage;
+/**
+ * Asks which pairs of zones the last assignment routed over road segment
+ * `segment` in period `period`, with their cars (M5-25, protocol version
+ * 38, `segmentTrips`). The client has no pop rows to build the trips from,
+ * so it asks the sim. `id` is the client's own, echoed in the answer.
+ */
+export interface AskSegmentTripsMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askSegmentTrips";
+  id: number;
+  segment: number;
+  period: number;
+}
+
+/**
+ * Asks for up to `count` pops whose trip in period `period` is on zone
+ * `origin` to `destination` (M5-25, protocol version 38, `tripPops`). `id`
+ * is the client's own, echoed in the answer.
+ */
+export interface AskTripPopsMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askTripPops";
+  id: number;
+  origin: number;
+  destination: number;
+  period: number;
+  count: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage;
 
 // ---- Sim to client ----
 
@@ -310,7 +340,31 @@ export interface PlanRehearsalMessage {
   result: PlanRehearsal | { ok: false; reason: string };
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage;
+/**
+ * The answer to an `AskSegmentTripsMessage`: `segmentTrips` on the sim's
+ * state at `tick`, between two steps, or why it could not be asked.
+ */
+export interface SegmentTripsMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "segmentTrips";
+  id: number;
+  tick: number;
+  result: SegmentTrips | TripQueryRefusal;
+}
+
+/**
+ * The answer to an `AskTripPopsMessage`: `tripPops` on the sim's state at
+ * `tick`, between two steps, or why it could not be asked.
+ */
+export interface TripPopsMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "tripPops";
+  id: number;
+  tick: number;
+  result: TripPops | TripQueryRefusal;
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -339,6 +393,25 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       if (raw.items === undefined) return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan };
       if (!Array.isArray(raw.items) || !raw.items.every(whole)) return "rehearsePlan's items must be a list of item ids";
       return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan, items: [...(raw.items as number[])] };
+    }
+    case "askSegmentTrips": {
+      // Whole numbers here; the sim says whether they name a road and a period.
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askSegmentTrips must carry its id";
+      if (!Number.isSafeInteger(raw.segment) || !Number.isSafeInteger(raw.period)) return "askSegmentTrips must carry a segment id and a period";
+      return { v: PROTOCOL_VERSION, type: "askSegmentTrips", id: raw.id as number, segment: raw.segment as number, period: raw.period as number };
+    }
+    case "askTripPops": {
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askTripPops must carry its id";
+      if (![raw.origin, raw.destination, raw.period, raw.count].every((v) => Number.isSafeInteger(v))) return "askTripPops must carry an origin, a destination, a period and a count";
+      return {
+        v: PROTOCOL_VERSION,
+        type: "askTripPops",
+        id: raw.id as number,
+        origin: raw.origin as number,
+        destination: raw.destination as number,
+        period: raw.period as number,
+        count: raw.count as number,
+      };
     }
     case "command": {
       const command = raw.command;
