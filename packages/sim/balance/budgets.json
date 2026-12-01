@@ -288,6 +288,14 @@
       "mode": "reports",
       "source": "M0 tick budget, issue #466: over it, so the client asks the worker only when a later delta changes the plans, the roads of a chunk the plan reads, or a building near an item, and the money is priced on the client"
     },
+    "plans.build-step": {
+      "name": "the step that applies a BuildPlan of a plan as large as a grid at the cap, over existing streets, inside the tick",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 20,
+      "mode": "blocks",
+      "source": "M0 tick budget, issue #467"
+    },
     "travel.query": {
       "name": "one travel time between two zones, read from the table",
       "unit": "ms",

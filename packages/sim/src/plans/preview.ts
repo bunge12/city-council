@@ -72,6 +72,7 @@ import {
 } from "../roads/network";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
+import type { Terrain } from "../terrain/terrain";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { openCellsUnder, syncCells } from "../zoning/cell-index";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
@@ -338,7 +339,12 @@ interface Rehearsed {
 const STRETCH = (row: Row) => at(row, 1) === ITEM_UPGRADE || at(row, 1) === ITEM_REMOVE_ROAD;
 
 /**
- * Rehearses `entries` on the network of `state` and takes them back.
+ * Rehearses `entries` on the network of `state` and takes them back, or,
+ * with `keep`, leaves them built for the caller, who has the network's
+ * journal open and takes them back itself if it must (`BuildPlan`). A kept
+ * rehearsal works out neither the chunks nor the upkeep, which only a
+ * preview reads, and gives a grid its strips' tiers, which only a build
+ * keeps.
  *
  * With `whole`, the entries are one command's, a grid's streets: the first
  * one refused stops the rehearsal, nothing after it is tried, and nothing is
@@ -348,7 +354,7 @@ const STRETCH = (row: Row) => at(row, 1) === ITEM_UPGRADE || at(row, 1) === ITEM
  * surface would take a building the plan does not remove is flagged
  * (M4-09: a grid never demolishes).
  */
-function rehearseEntries(state: SimState, entries: readonly Entry[], whole: boolean): Rehearsed {
+function rehearseEntries(state: SimState, entries: readonly Entry[], whole: boolean, keep = false): Rehearsed {
   const terrain = terrainOf(state.seed);
   const net = state.roads;
   const checks = new Map<number, PlanItemCheck>();
@@ -399,8 +405,9 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
     if (planned.ok) removalClears.set(e.id, bulldozeClearIds(state, planned.plan));
   }
   const buildingsOn = buildingsOnCellsBefore(state);
-  // The grid tool asks on every move and needs neither the upkeep nor the chunks.
-  const upkeepBefore = whole ? 0 : roadUpkeepPerYear(net);
+  // The grid tool asks on every move and needs neither the upkeep nor the chunks, and a build needs neither.
+  const extras = !whole && !keep;
+  const upkeepBefore = extras ? roadUpkeepPerYear(net) : 0;
 
   // Stretches first, then roads, each kind in the order given.
   const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
@@ -412,10 +419,12 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
   // road covered, which holds no open cell, so it is not looked under.
   const GRID = -1;
   const owner = new Map<number, number>();
+  // Each grid item's own segments as it was looked under, the buildings found there, and the journal's length after.
+  const gridLooks: { segs: number[]; buildings: number[]; mark: number }[] = [];
   let stopped = -1;
   let covered: number[] = [];
   let upkeepAfter = upkeepBefore;
-  startJournal(net);
+  if (!keep) startJournal(net);
   try {
     for (const e of order) {
       const row = e.row;
@@ -425,69 +434,44 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
       let cost = 0;
       let length = 0;
       let mine: number[] = [];
-      if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
-        const seg = at(row, REF);
-        const level = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
-        const seen = at(row, 5);
+      const firstOrder = net.segOrderNext;
+      const gridOrder = gridAge.order;
+      const stepped = stepItem(net, terrain, row, gridAge);
+      if (stepped.reason !== null) reason = stepped.reason;
+      else {
+        ({ cost, length } = stepped);
         if (kind === ITEM_UPGRADE) {
-          const planned = planUpgrade(net, terrain, upgradePayload(row));
-          if (!planned.ok) reason = stretchReason(planned.reason);
-          else {
-            upgradeRoad(net, terrain, planned.plan);
-            ({ cost, length } = planned.plan);
-            line("upgrade", planned.plan.type.index, level, length, cost);
-            for (const op of journalSince(net, mark)) {
-              const o = op.op === "restyle" ? (net.segOrder[op.id] ?? -1) : -1;
-              if (o >= 0 && !owner.has(o)) owner.set(o, e.id);
-            }
+          for (const op of journalSince(net, mark)) {
+            const o = op.op === "restyle" ? (net.segOrder[op.id] ?? -1) : -1;
+            if (o >= 0 && !owner.has(o)) owner.set(o, e.id);
           }
+        } else if (kind === ITEM_REMOVE_ROAD) {
+          // Planned the same before the rehearsal: an earlier item that changed its stretch would have it refused here.
+          mine = removalClears.get(e.id) ?? [];
+          for (const id of mine) taken.add(id);
         } else {
-          const planned = planBulldoze(net, stretchPayload(row));
-          if (!planned.ok) reason = stretchReason(planned.reason);
-          else {
-            bulldozeRoad(net, terrain, planned.plan);
-            ({ cost, length } = planned.plan);
-            line("removeRoad", seen, level, length, cost);
-            // Planned the same before the rehearsal: an earlier item that changed its stretch would have it refused here.
-            mine = removalClears.get(e.id) ?? [];
-            for (const id of mine) taken.add(id);
-          }
-        }
-      } else {
-        const levelA = at(row, 6);
-        const grid = (at(row, 2) & ITEM_GRID) !== 0;
-        if (levelA !== at(row, 7)) reason = ITEM_NEEDS_RAMP;
-        else {
-          const planned = planRoad(net, terrain, roadPayload(row));
-          if (!planned.ok) reason = planned.reason;
-          // The links of a grid are dry where they were sampled, but a piece past a junction is sampled elsewhere (roads/grid.ts).
-          else if (grid && planned.plan.levels.some((l) => l !== LEVEL_GROUND)) reason = GRID_BRIDGE;
-          else {
-            const firstOrder = net.segOrderNext;
-            const gridOrder = gridAge.order;
-            buildRoad(net, terrain, planned.plan, grid ? gridAge : undefined);
-            if (!grid) for (let o = firstOrder; o < net.segOrderNext; o++) owner.set(o, e.id);
-            else if (!whole) {
-              // Looked under now, while its own segments are whole: a grid street that would take a building is left out.
-              // Only its own: the pieces of a road it splits, which this plan may have drawn or widened over a building, are not its doing.
-              const own = segmentsAdded(journalSince(net, mark)).filter((seg) => net.segOrder[seg] === gridAge.order);
-              mine = buildingsOn(openCellsUnder(index, net, own), CELL_KEY_STRIDE);
-              const blocking = mine.filter((id) => !taken.has(id));
-              if (blocking.length > 0) {
-                rewindJournal(net, mark);
-                // Its order number goes back with it, and the next road may take it.
-                if (gridOrder === undefined) delete gridAge.order;
-                else gridAge.order = gridOrder;
-                reason = gridClearsReason(blocking.length);
-                mine = [];
-              } else if (gridAge.order !== undefined) owner.set(gridAge.order, GRID);
-            }
-            if (reason === null) {
-              ({ cost, length } = planned.plan);
-              line("road", planned.plan.type.index, planned.plan.level, length, cost);
+          const grid = (at(row, 2) & ITEM_GRID) !== 0;
+          if (!grid) for (let o = firstOrder; o < net.segOrderNext; o++) owner.set(o, e.id);
+          else if (!whole) {
+            // Looked under now, while its own segments are whole: a grid street that would take a building is left out.
+            // Only its own: the pieces of a road it splits, which this plan may have drawn or widened over a building, are not its doing.
+            const own = segmentsAdded(journalSince(net, mark)).filter((seg) => net.segOrder[seg] === gridAge.order);
+            mine = buildingsOn(openCellsUnder(index, net, own), CELL_KEY_STRIDE);
+            const blocking = mine.filter((id) => !taken.has(id));
+            if (blocking.length > 0) {
+              rewindJournal(net, mark);
+              // Its order number goes back with it, and the next road may take it.
+              if (gridOrder === undefined) delete gridAge.order;
+              else gridAge.order = gridOrder;
+              reason = gridClearsReason(blocking.length);
+              mine = [];
+            } else {
+              if (gridAge.order !== undefined) owner.set(gridAge.order, GRID);
+              gridLooks.push({ segs: own, buildings: mine, mark: journalMark(net) });
             }
           }
         }
+        if (reason === null) line(stepped.kind, stepped.type, stepped.level, length, cost);
       }
       const made = check(e, reason);
       if (reason === null) {
@@ -500,12 +484,6 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
       }
     }
     if (stopped < 0) {
-      // A grid's segments take their strips' tiers from the blocks it makes, as `buildRoadGrid` gives them.
-      if (gridAge.order !== undefined) {
-        const ours: number[] = [];
-        for (let seg = 0; seg < segmentIdLimit(net); seg++) if (isSegment(net, seg) && net.segOrder[seg] === gridAge.order) ours.push(seg);
-        assignTiers(net, ours);
-      }
       const all = journalSince(net, 0);
       const added = segmentsAdded(all);
       if (whole) covered = buildingsOn(openCellsUnder(index, net, added), CELL_KEY_STRIDE);
@@ -518,32 +496,137 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
           if (list) list.push(seg);
           else groups.set(item, [seg]);
         }
-        const all = new Set<number>();
+        const found = new Set<number>();
+        const grid = groups.get(GRID);
+        if (grid) groups.set(GRID, lookedUnder(gridLooks, all, grid, found));
         for (const [item, segs] of groups) {
-          const ids = buildingsOn(openCellsUnder(index, net, segs), CELL_KEY_STRIDE);
-          for (const id of ids) all.add(id);
+          const ids = segs.length > 0 ? buildingsOn(openCellsUnder(index, net, segs), CELL_KEY_STRIDE) : [];
+          for (const id of ids) found.add(id);
           const made = checks.get(item);
           if (item !== GRID && made) made.buildings = ids;
         }
-        covered = [...all];
+        covered = [...found];
       }
-      if (!whole) {
+      if (extras) {
         for (const seg of added) addSegment(chunks, net, seg);
         addRemoved(chunks, all);
         upkeepAfter = roadUpkeepPerYear(net);
       }
+      // A grid's segments take their strips' tiers from the blocks it makes, as `buildRoadGrid` gives them.
+      // Only for a build: nothing a preview gives reads them.
+      if (keep && gridAge.order !== undefined) {
+        const ours: number[] = [];
+        for (let seg = 0; seg < segmentIdLimit(net); seg++) if (isSegment(net, seg) && net.segOrder[seg] === gridAge.order) ours.push(seg);
+        assignTiers(net, ours);
+      }
     }
   } finally {
-    reverseOps(net, endJournal(net));
+    if (!keep) reverseOps(net, endJournal(net));
   }
 
   const buildings = stopped >= 0 ? [] : [...new Set([...covered, ...taken])].sort((p, q) => p - q);
-  for (const id of whole ? [] : buildings) {
+  for (const id of extras ? buildings : []) {
     const chunk = buildingChunk(state, id);
     if (chunk >= 0) chunks.add(chunk);
   }
   const construction = [...lines.values()].sort((p, q) => kindOrder(p.kind) - kindOrder(q.kind) || p.type - q.type || p.level - q.level);
   return { boxes, checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
+}
+
+/** What one item did to the network: why it was refused, or what it cost and the construction line it goes on. */
+type Stepped = { reason: string } | { reason: null; kind: ConstructionLine["kind"]; type: number; level: number; cost: number; length: number };
+
+/**
+ * Checks item `row` against `net` as it stands and, when its command would
+ * take it, makes the change, as that command does: an upgrade, a road
+ * removal, or a road. A grid's streets share `gridAge`, so they take one
+ * build order as a grid's do. The one place a plan item is turned into a
+ * change of roads, so a rehearsal and a build cannot part.
+ */
+function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order?: number }): Stepped {
+  const kind = at(row, 1);
+  if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
+    const seg = at(row, REF);
+    const level = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    if (kind === ITEM_UPGRADE) {
+      const planned = planUpgrade(net, terrain, upgradePayload(row));
+      if (!planned.ok) return { reason: stretchReason(planned.reason) };
+      upgradeRoad(net, terrain, planned.plan);
+      return { reason: null, kind: "upgrade", type: planned.plan.type.index, level, cost: planned.plan.cost, length: planned.plan.length };
+    }
+    const planned = planBulldoze(net, stretchPayload(row));
+    if (!planned.ok) return { reason: stretchReason(planned.reason) };
+    bulldozeRoad(net, terrain, planned.plan);
+    return { reason: null, kind: "removeRoad", type: at(row, 5), level, cost: planned.plan.cost, length: planned.plan.length };
+  }
+  if (at(row, 6) !== at(row, 7)) return { reason: ITEM_NEEDS_RAMP };
+  const grid = (at(row, 2) & ITEM_GRID) !== 0;
+  const planned = planRoad(net, terrain, roadPayload(row));
+  if (!planned.ok) return { reason: planned.reason };
+  // The links of a grid are dry where they were sampled, but a piece past a junction is sampled elsewhere (roads/grid.ts).
+  if (grid && planned.plan.levels.some((l) => l !== LEVEL_GROUND)) return { reason: GRID_BRIDGE };
+  buildRoad(net, terrain, planned.plan, grid ? gridAge : undefined);
+  return { reason: null, kind: "road", type: planned.plan.type.index, level: planned.plan.level, cost: planned.plan.cost, length: planned.plan.length };
+}
+
+/** The ledger lines a build of plan items charges, whole dollars: construction for roads and upgrades, demolition for road removals. */
+export interface PlanCharges {
+  construction: number;
+  demolition: number;
+}
+
+/**
+ * Builds `entries` on the network of `state` for good, in the order a
+ * rehearsal takes them, with the journal the caller opened writing it down.
+ * Only after `rehearsePlan` found every one buildable on this network, and
+ * after the buildings it found in the way are gone: nothing here reads a
+ * building, so each item does what the rehearsal saw it do. Returns what
+ * the items cost by ledger line.
+ */
+export function buildEntries(state: SimState, ids: readonly number[]): PlanCharges {
+  const net = state.roads;
+  const terrain = terrainOf(state.seed);
+  const entries = ids.map((id) => ({ id, row: readItem(state.plans, id) }));
+  const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
+  const gridAge: { order?: number } = {};
+  const charges: PlanCharges = { construction: 0, demolition: 0 };
+  for (const e of order) {
+    const stepped = stepItem(net, terrain, e.row, gridAge);
+    // The rehearsal on this same network took it: a refusal now is a bug, not a player's mistake.
+    if (stepped.reason !== null) throw new Error(`Plan item ${e.id} was buildable in the rehearsal and is refused now: ${stepped.reason}`);
+    if (stepped.kind === "removeRoad") charges.demolition += stepped.cost;
+    else charges.construction += stepped.cost;
+  }
+  if (gridAge.order !== undefined) {
+    const ours: number[] = [];
+    for (let seg = 0; seg < segmentIdLimit(net); seg++) if (isSegment(net, seg) && net.segOrder[seg] === gridAge.order) ours.push(seg);
+    assignTiers(net, ours);
+  }
+  return charges;
+}
+
+/**
+ * The grid segments `segs`, as a rehearsal left them, less those a grid
+ * item was looked under as they still are, whose buildings it adds to
+ * `found`: nothing in `ops` after the look removed or restyled one of them.
+ * A segment's surface follows from its row and its nodes, which do not
+ * move, so the cells under it are the ones the look found, and looking
+ * again would find the same buildings.
+ */
+function lookedUnder(looks: readonly { segs: number[]; buildings: number[]; mark: number }[], ops: readonly NetworkOp[], segs: readonly number[], found: Set<number>): number[] {
+  const left = new Set(segs);
+  for (const look of looks) {
+    const own = new Set(look.segs);
+    let same = true;
+    for (let k = look.mark; k < ops.length && same; k++) {
+      const op = ops[k] as NetworkOp;
+      if ((op.op === "removeSeg" || op.op === "restyle" || op.op === "addSeg") && own.has(op.id)) same = false;
+    }
+    if (!same || !look.segs.every((seg) => left.has(seg))) continue;
+    for (const seg of look.segs) left.delete(seg);
+    for (const id of look.buildings) found.add(id);
+  }
+  return [...left];
 }
 
 const kindOrder = (kind: ConstructionLine["kind"]) => (kind === "road" ? 0 : kind === "upgrade" ? 1 : 2);
@@ -599,9 +682,23 @@ function entriesOf(state: SimState, plan: number, items?: readonly number[]): En
  * Or why the plan or an item cannot be asked about. Changes nothing.
  */
 export function rehearsePlan(state: SimState, plan: number, items?: readonly number[]): PlanRehearsal | { ok: false; reason: string } {
+  return rehearsal(state, plan, items, false);
+}
+
+/**
+ * `rehearsePlan` for `BuildPlan`: the items are left built, written into
+ * the journal the caller opened on the network, for it to keep or take
+ * back. Its `chunks` and `upkeepChange` are left empty, since a build reads
+ * neither.
+ */
+export function rehearseToBuild(state: SimState, plan: number, items?: readonly number[]): PlanRehearsal | { ok: false; reason: string } {
+  return rehearsal(state, plan, items, true);
+}
+
+function rehearsal(state: SimState, plan: number, items: readonly number[] | undefined, keep: boolean): PlanRehearsal | { ok: false; reason: string } {
   const entries = entriesOf(state, plan, items);
   if (typeof entries === "string") return { ok: false, reason: entries };
-  const found = rehearseEntries(state, entries, false);
+  const found = rehearseEntries(state, entries, false, keep);
   return {
     ok: true,
     plan,

@@ -262,6 +262,8 @@ export {
   type PlanUpgradeInput,
 } from "./plans/commands";
 export type { PlanChange, PlanJournal } from "./plans/journal";
+export type { PlanBuilt } from "./plans/build";
+export { cellReserved, hasReserved, reservedCells, reservedPieces } from "./plans/reserve";
 export {
   ITEM_BUILDING_GONE,
   ITEM_NEEDS_RAMP,
