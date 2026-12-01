@@ -1765,12 +1765,16 @@ describe("snapshots with a road network", () => {
     const v43c = { ...withoutTraffic(current), version: 43, balance: "ce8c779db5d1d80b" } as SimState;
     expect(digest(serialize(v43c))).toBe("24752:61a211439b229735");
     expect(digest(serializeDetached(v43c))).toBe("24728:729b0d375f61dbef");
-    // M5-13's traffic, version 44, and the assignment switch, route step and blend share in traffic.json moved them again: with the traffic taken out and #488's stamp and version 43 put back, the bytes are main's.
+    // #523's highway grade and curve limits in roads.json moved the stamp: with the traffic taken out and #488's put back, and version 43, the bytes are main's before it.
     const v43d = { ...withoutTraffic(current), version: 43, balance: "a76854b83b9a7d91" } as SimState;
     expect(digest(serialize(v43d))).toBe("24752:cff7173138b73691");
     expect(digest(serializeDetached(v43d))).toBe("24728:5238b1164bbc2c96");
-    expect(digest(serialize(current))).toBe("25400:4b55f942f9be2250");
-    expect(digest(serializeDetached(current))).toBe("25376:3dc4ca5c8625726d");
+    // M5-13's traffic, version 44, and the assignment switch, route step and blend share in traffic.json moved them again: with the traffic taken out and #523's stamp and version 43 put back, the bytes are main's.
+    const v43e = { ...withoutTraffic(current), version: 43, balance: "d4d7986d8faa7250" } as SimState;
+    expect(digest(serialize(v43e))).toBe("24752:86b71cd424ac5072");
+    expect(digest(serializeDetached(v43e))).toBe("24728:f5370b9bcf1487ff");
+    expect(digest(serialize(current))).toBe("25400:56eb9030ed2b4540");
+    expect(digest(serializeDetached(current))).toBe("25376:f51e5d477b62abaa");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

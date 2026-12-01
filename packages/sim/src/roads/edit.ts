@@ -53,10 +53,11 @@
 import { ROAD_BUILD, ROAD_TYPES, type RoadType } from "./balance";
 import { bridgeDeckLevel } from "./bridge";
 import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
-import { segmentCostMultiplier } from "./levels";
+import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
   LEVEL_BRIDGE,
+  LEVEL_GROUND,
   addNode,
   curveLength,
   NETWORK_ROAD,
@@ -554,9 +555,12 @@ function limitProblem(terrain: Terrain, net: RoadNetwork, seg: number, type: Roa
   const shape = piece ?? segmentQuad(net, seg);
   const radius = minRadius(shape);
   if (radius < type.minCurveRadius) return TIGHT(type, radius);
-  const level = net.segLevelA[seg];
+  const level = net.segLevelA[seg] ?? LEVEL_GROUND;
+  const levelB = net.segLevelB[seg] ?? LEVEL_GROUND;
   // A road at one level, ground or not, was built with the ground check.
-  if (level !== LEVEL_BRIDGE && level === net.segLevelB[seg]) return groundProblem(terrain, type, shape);
+  if (level !== LEVEL_BRIDGE && level === levelB) return groundProblem(terrain, type, shape);
+  // A ramp was too, and must be long enough for the new type's slope limit (issue #471).
+  if (level !== LEVEL_BRIDGE) return groundProblem(terrain, type, shape) ?? rampTooShort(type, level, levelB, net.segLength[seg] ?? 0);
   if (level === LEVEL_BRIDGE) {
     const length = net.segLength[seg] ?? 0;
     if (length > type.bridge.maxLength) return bridgeTooLong(type, length);

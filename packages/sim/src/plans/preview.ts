@@ -55,7 +55,7 @@ import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
 import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planUpgrade, upgradeRoad, type BulldozeRoadPayload, type UpgradeRoadPayload } from "../roads/edit";
 import { assignTiers } from "../roads/frontage";
 import { GRID_BRIDGE, planRoadGrid, type GridPlan, type GridProblem } from "../roads/grid";
-import { BUILD_LEVELS } from "../roads/levels";
+import { BUILD_LEVELS, levelCostMultiplier } from "../roads/levels";
 import {
   LEVEL_GROUND,
   endJournal,
@@ -107,8 +107,6 @@ const KIND_NAMES: Readonly<Record<number, PlanItemKind>> = Object.freeze({
 export const ITEM_ROAD_GONE = "The road this changes has been removed or changed since it was planned";
 /** Why a building removal is flagged when its building is gone. */
 export const ITEM_BUILDING_GONE = "The building this removes has gone, or another stands in its place";
-/** Why a road that changes level is flagged until ramps can be built (issue #471). */
-export const ITEM_NEEDS_RAMP = "A road that changes level needs a ramp, and ramps cannot be built yet";
 
 /** One item of a plan as the city is now: buildable, or flagged with the reason. */
 export interface PlanItemCheck {
@@ -242,7 +240,10 @@ function roadPayload(row: Row): BuildRoadPayload {
   };
   if ((at(row, 2) & ITEM_CURVED) !== 0) payload.control = { x: at(row, GEOM + 2), z: at(row, GEOM + 3) };
   const level = at(row, 6);
+  const levelTo = at(row, 7);
   if (level !== LEVEL_GROUND) payload.level = levelKey(level) ?? "";
+  // A road whose ends differ is a ramp (issue #471).
+  if (levelTo !== level) payload.toLevel = levelKey(levelTo) ?? "";
   return payload;
 }
 
@@ -546,7 +547,11 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
   const kind = at(row, 1);
   if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
     const seg = at(row, REF);
-    const level = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    // A ramp's line is its dearer end's, as a new road's is.
+    const levelA = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    const levelB = isSegment(net, seg) ? (net.segLevelB[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
+    const segType = ROAD_TYPES[net.segType[seg] ?? 0] ?? ROAD_TYPES[0];
+    const level = segType && levelCostMultiplier(levelB, segType) > levelCostMultiplier(levelA, segType) ? levelB : levelA;
     if (kind === ITEM_UPGRADE) {
       const planned = planUpgrade(net, terrain, upgradePayload(row));
       if (!planned.ok) return { reason: stretchReason(planned.reason) };
@@ -561,7 +566,6 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
     bulldozeRoad(net, terrain, planned.plan);
     return { reason: null, kind: "removeRoad", type: at(row, 5), level, cost: planned.plan.cost, length: planned.plan.length };
   }
-  if (at(row, 6) !== at(row, 7)) return { reason: ITEM_NEEDS_RAMP };
   const grid = (at(row, 2) & ITEM_GRID) !== 0;
   const planned = planRoad(net, terrain, roadPayload(row));
   if (!planned.ok) return { reason: planned.reason };
@@ -570,7 +574,10 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
   // The links of a grid are dry where they were sampled, but a piece past a junction is sampled elsewhere (roads/grid.ts).
   if (grid && planned.plan.levels.some((l) => l !== LEVEL_GROUND)) return { reason: GRID_BRIDGE };
   buildRoad(net, terrain, planned.plan, grid ? gridAge : undefined);
-  return { reason: null, kind: "road", type: planned.plan.type.index, level: planned.plan.level, cost: planned.plan.cost, length: planned.plan.length };
+  // A ramp goes on the line of its dearer end, as the most of its cost is there.
+  const { plan } = planned;
+  const level = levelCostMultiplier(plan.levelTo, plan.type) > levelCostMultiplier(plan.level, plan.type) ? plan.levelTo : plan.level;
+  return { reason: null, kind: "road", type: plan.type.index, level, cost: plan.cost, length: plan.length };
 }
 
 /** The ledger lines a build of plan items charges, whole dollars: construction for roads and upgrades, demolition for road removals. */
@@ -749,6 +756,23 @@ export function pricePlan(state: SimState, rehearsal: PlanRehearsal, people: Peo
     shortBy: refusal === null ? 0 : netCost - left,
     refusal,
   };
+}
+
+/**
+ * Why `BuildPlan` refuses to build what `preview` priced, or null when it
+ * builds it: the first item flagged, then money the treasury and the
+ * overdraft cannot cover. The command checks with this, and the cost
+ * panel (#469) shows it, so the two say the same (M5-05).
+ */
+export function planBuildRefusal(preview: Pick<PlanPreview, "items" | "refusal">): string | null {
+  const first = preview.items.find((i) => i.reason !== null);
+  if (first) return `Item ${first.id} cannot be built: ${first.reason ?? ""}`;
+  return preview.refusal;
+}
+
+/** Why `BuildPlan` refuses a plan with nothing in it. */
+export function nothingToBuild(plan: number): string {
+  return `Plan ${plan} has nothing to build`;
 }
 
 /**

@@ -270,6 +270,7 @@ export {
   planPlayer,
   readItem,
   readPlan,
+  sameItemRow,
   type ItemRow,
   type PlanRow,
   type PlanState,
@@ -285,13 +286,14 @@ export {
 } from "./plans/commands";
 export type { PlanChange, PlanJournal } from "./plans/journal";
 export type { PlanBuilt } from "./plans/build";
-export { cellReserved, hasReserved, reservedCells, reservedPieces } from "./plans/reserve";
+export { cellReserved, hasReserved, reservedCells, reservedPieces, reservedSlots } from "./plans/reserve";
 export {
   ITEM_BUILDING_GONE,
-  ITEM_NEEDS_RAMP,
   ITEM_ROAD_GONE,
   previewBuildRoadGrid,
   buildingsMatter,
+  nothingToBuild,
+  planBuildRefusal,
   previewPlan,
   pricePlan,
   rehearsePlan,
@@ -413,7 +415,7 @@ export { HIGHWAY_SIDE, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
 export type { Box, Quad, QuadNearest } from "./roads/curve";
-export type { BuildPoint, BuildRoadPayload, PlanStop, RoadPlan, RoadPlanResult } from "./roads/build";
+export type { BuildPoint, BuildRoadPayload, PlanStop, RampPlan, RoadPlan, RoadPlanResult } from "./roads/build";
 export { gridLines, planRoadGrid } from "./roads/grid";
 export type { BuildRoadGridPayload, GridPlan, GridPlanResult, GridProblem, GridStreet } from "./roads/grid";
 export {
@@ -473,7 +475,10 @@ export {
   clearanceReason,
   heightAlong,
   levelCostMultiplier,
+  levelName,
   levelOffset,
+  rampLength,
+  rampTooShort,
   segmentCostMultiplier,
   segmentShape,
 } from "./roads/levels";

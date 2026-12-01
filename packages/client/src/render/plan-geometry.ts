@@ -78,11 +78,13 @@ function widthOf(type: number): number {
  * removal follows the segment it names while that segment's ends are where
  * the player saw them, curve and all; once the road has changed under it,
  * the straight line between the ends it saw. A building removal is drawn
- * while the building stands, round its lot.
+ * while the building stands, round its lot. The items in `selected`, picked
+ * in the plan panel (M5-05), take the selected colour.
  */
-export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly number[], lotOf: LotOf): PlanOutline[] {
+export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly number[], lotOf: LotOf, selected: readonly number[] = []): PlanOutline[] {
   const out: PlanOutline[] = [];
   const skip = new Set(hidden);
+  const picked = new Set(selected);
   for (let id = 0; id < plans.itemPlan.length; id++) {
     if (!isItem(plans, id)) continue;
     const plan = plans.itemPlan[id] ?? -1;
@@ -91,7 +93,7 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
     if (!kind) continue;
     const g = (k: number) => plans.itemGeom[id * ITEM_GEOM + k] ?? 0;
     const ref = (k: number) => plans.itemRef[id * ITEM_REF + k] ?? 0;
-    const look = kind === "road" || kind === "upgrade" ? "road" : "remove";
+    const look = picked.has(id) ? "selected" : kind === "road" || kind === "upgrade" ? "road" : "remove";
     if (kind === "road") {
       const quad: Quad = { ax: g(0), az: g(1), cx: g(2), cz: g(3), bx: g(4), bz: g(5) };
       const mid = quadPoint(quad, 0.5);
@@ -145,6 +147,75 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
     });
   }
   return out;
+}
+
+/**
+ * The item of plan `plan` drawn under ground point (x, z), or -1: the one
+ * whose road, kerb to kerb and `slack` metres more, or whose lot, the point
+ * is in or nearest. Only items drawn can be picked, so a hidden plan's
+ * cannot (M5-05).
+ */
+export function planItemAt(outlines: readonly PlanOutline[], plan: number, x: number, z: number, slack: number): number {
+  let best = -1;
+  let bestGap = Infinity;
+  for (const o of outlines) {
+    if (o.plan !== plan) continue;
+    let gap: number;
+    if (o.quad) {
+      // The curve lies inside the box of its three points: a point further than the reach from that box is not on it.
+      const q = o.quad;
+      const reach = o.width / 2 + slack;
+      if (x < Math.min(q.ax, q.cx, q.bx) - reach || x > Math.max(q.ax, q.cx, q.bx) + reach || z < Math.min(q.az, q.cz, q.bz) - reach || z > Math.max(q.az, q.cz, q.bz) + reach) continue;
+      gap = distanceToQuad(q, x, z) - o.width / 2;
+    }
+    else if (o.corners) gap = insideLot(o.corners, x, z) ? 0 : distanceToRing(o.corners, x, z);
+    else continue;
+    if (gap <= slack && gap < bestGap) {
+      bestGap = gap;
+      best = o.item;
+    }
+  }
+  return best;
+}
+
+/** How far (x, z) is from the line a to b. */
+function distanceToLine(ax: number, az: number, bx: number, bz: number, x: number, z: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
+  return Math.hypot(ax + dx * t - x, az + dz * t - z);
+}
+
+/** How far (x, z) is from a road's centre line, along the curve in short pieces. */
+function distanceToQuad(q: Quad, x: number, z: number): number {
+  const pieces = 24;
+  let best = Infinity;
+  let prev = quadPoint(q, 0);
+  for (let i = 1; i <= pieces; i++) {
+    const next = quadPoint(q, i / pieces);
+    best = Math.min(best, distanceToLine(prev.x, prev.z, next.x, next.z, x, z));
+    prev = next;
+  }
+  return best;
+}
+
+function insideLot(c: readonly number[], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    const xi = c[i * 2] ?? 0;
+    const zi = c[i * 2 + 1] ?? 0;
+    const xj = c[j * 2] ?? 0;
+    const zj = c[j * 2 + 1] ?? 0;
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToRing(c: readonly number[], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0, j = 3; i < 4; j = i++) best = Math.min(best, distanceToLine(c[j * 2] ?? 0, c[j * 2 + 1] ?? 0, c[i * 2] ?? 0, c[i * 2 + 1] ?? 0, x, z));
+  return best;
 }
 
 /** The outlines by chunk, each chunk's list in item order. */

@@ -87,6 +87,7 @@
     "loading-screen.spec.ts": 20,
     "money.spec.ts": 32,
     "plan-mode.spec.ts": 60,
+    "plan-panel.spec.ts": 120,
     "population.spec.ts": 160,
     "presets-forest.spec.ts": 112,
     "presets.spec.ts": 80,

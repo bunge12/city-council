@@ -9,7 +9,6 @@ import {
   CONNECTION_BALANCE,
   ECONOMY,
   ITEM_BUILDING_GONE,
-  ITEM_NEEDS_RAMP,
   ITEM_ROAD_GONE,
   NONE,
   TIME_BALANCE,
@@ -359,12 +358,16 @@ describe("previewPlan", () => {
   it("flags a road the sim would refuse now, with the sim's reason", () => {
     const state = paused();
     // Along the street it would lie on.
-    const id = plan(state, [avenue(4250, 4450, 4450, 4450), avenue(4300, 4300, 4300, 4200, { levels: ["ground", "elevated1"] } as Partial<PlanItemInput>)]);
+    // And a ramp too short for the climb to elevated level 2 (issue #471).
+    const id = plan(state, [avenue(4250, 4450, 4450, 4450), avenue(4300, 4300, 4300, 4200, { levels: ["ground", "elevated2"] } as Partial<PlanItemInput>)]);
     const p = preview(state, id);
     const along = previewBuildRoad(state, { from: { x: 4250, z: 4450 }, to: { x: 4450, z: 4450 }, type: "avenue" });
     expect(along.ok).toBe(false);
     expect(p.items[0]?.reason).toBe(along.ok ? null : along.reason);
-    expect(p.items[1]?.reason).toBe(ITEM_NEEDS_RAMP);
+    const ramp = previewBuildRoad(state, { from: { x: 4300, z: 4300 }, to: { x: 4300, z: 4200 }, type: "avenue", toLevel: "elevated2" });
+    expect(ramp.ok).toBe(false);
+    expect(p.items[1]?.reason).toBe(ramp.ok ? null : ramp.reason);
+    expect(p.items[1]?.reason).toMatch(/^Too short for its ramp: an avenue needs at least 116 m/);
     expect(p.construction.total).toBe(0);
     expect(p.netCost).toBe(0);
   });

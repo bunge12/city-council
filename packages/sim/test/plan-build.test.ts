@@ -27,6 +27,7 @@ import {
   readItem,
   replayFrom,
   reservedCells,
+  reservedSlots,
   segmentEnds,
   serialize,
   step,
@@ -434,6 +435,11 @@ describe("a reserved corridor", () => {
     ok(state, "SetPlanReserved", { plan: id, reserved: true });
     const cells = reservedCells(state);
     expect(cells.length).toBeGreaterThan(20);
+    // The same cells as slots in `state.cells`, as the client's zoning overlay hatches them (M5-05).
+    expect(reservedSlots(state)).toEqual(cells.map((key) => {
+      const seg = Math.floor(key / 2_097_152);
+      return (state.cells.offset[seg] ?? 0) + key - seg * 2_097_152;
+    }));
     grow(state, 30);
     grow(open, 30);
     expect(buildingsOn(open, cells).length).toBeGreaterThan(0);
