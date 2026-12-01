@@ -12,6 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
+import { createTraffic } from "./traffic/traffic";
 import { unzonedCells } from "./zoning/cells";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
@@ -226,6 +227,10 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // The bump keeps a save holding such a record from an older build, which
   // would read it as a road command's and refund it on the wrong line.
   42: (old) => ({ ...old, version: 43 }),
+  // Version 44 adds the traffic on the roads (M5-13). A city saved before it
+  // has had no assignment: every segment is empty at its free-flow time, and
+  // stamped 0, as if no command had touched it since.
+  43: (old) => ({ ...old, version: 44, traffic: createTraffic((old["roads"] as { segFlags: Uint8Array }).segFlags.length) }),
 };
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */

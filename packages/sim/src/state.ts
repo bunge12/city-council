@@ -9,6 +9,7 @@ import type { LogEntry } from "./log";
 import { createPlans, type PlanState } from "./plans/plans";
 import { createPops, type PopState } from "./pops/pops";
 import { createJobs, type JobsState } from "./jobs/jobs";
+import { createTraffic, type TrafficState } from "./traffic/traffic";
 import { createMilestones } from "./progression/milestones";
 import { createStats, type StatsState } from "./stats/stats";
 import { seedRng } from "./rng";
@@ -23,7 +24,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 43;
+export const SNAPSHOT_VERSION = 44;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -181,6 +182,13 @@ export interface SimState {
    * never changed in place.
    */
   jobs: JobsState;
+  /**
+   * The traffic on the roads: each segment's volume, freight, congested
+   * time and the time the last pass routed on in each period, as the last
+   * assignment landed them, and the tick each segment last changed
+   * (traffic/traffic.ts, M5-13). Replaced, never changed in place.
+   */
+  traffic: TrafficState;
 }
 
 /**
@@ -192,6 +200,8 @@ export function createState(seed: number): SimState {
   const state = createBareState(seed);
   state.connections = placeConnections(state.roads, terrainOf(seed), seed);
   state.cells = unzonedCells(state.roads);
+  // Its stubs, stamped 0 like every segment no command has touched.
+  state.traffic = createTraffic(state.roads.segFlags.length);
   return state;
 }
 
@@ -245,8 +255,10 @@ export function createBareState(seed: number): SimState {
     milestones: createMilestones(),
     // After them, where the version 41 migration puts them.
     plans: createPlans(),
-    // Last, where the version 42 migration puts it.
+    // After the plans, where the version 42 migration puts it.
     jobs: createJobs(),
+    // Last, where the version 44 migration puts it.
+    traffic: createTraffic(0),
   };
 }
 

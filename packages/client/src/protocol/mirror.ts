@@ -72,6 +72,8 @@ import {
   checkBudget,
   checkMilestones,
   checkPlans,
+  checkTrafficDelta,
+  applyTrafficDelta,
   creditLeft,
   creditLimit,
   loanRefusal,
@@ -913,6 +915,11 @@ export class SimMirror {
       this.outOfStep();
       return;
     }
+    // And the traffic, when it changed (M5-13).
+    if (delta.traffic && checkTrafficDelta(delta.traffic, delta.tick) !== null) {
+      this.outOfStep();
+      return;
+    }
     // Roads first: a delta whose rows do not fit the copy changes nothing.
     let roadChunks: readonly number[] = [];
     let roadNodes: readonly number[] = [];
@@ -980,6 +987,7 @@ export class SimMirror {
     if (delta.milestones) state.milestones = delta.milestones.slice();
     if (delta.plans) state.plans = delta.plans;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
+    if (delta.traffic) state.traffic = applyTrafficDelta(state.traffic, delta.traffic);
     if (undo) state.undo = undo;
     state.rng.set(delta.rng);
     state.centre = { ...delta.centre };

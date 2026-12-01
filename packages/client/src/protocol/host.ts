@@ -49,6 +49,7 @@ import {
   copyBudget,
   copyDemand,
   hashableJobs,
+  trafficDelta,
   jobsLandingNext,
   withJobOutputs,
   type JobsState,
@@ -164,6 +165,8 @@ export class SimHost {
   private readonly jobs: HostJobs;
   /** The jobs as the last delta or snapshot left them, the state's own: they are replaced, never changed in place. */
   private sentJobs: JobsState;
+  /** The traffic as the last delta or snapshot left it, the state's own: it is replaced, never changed in place (M5-13). */
+  private sentTraffic: SimState["traffic"];
   private sentJobReports: number;
   private sentJobWorker: JobWorkerStatus;
   /** True after a snapshot: the next delta carries the job reports and the worker's status, whether or not they changed, for the copy the snapshot started. */
@@ -226,6 +229,7 @@ export class SimHost {
     this.lastPump = now();
     this.jobs = jobs ?? new HostJobs(null, now);
     this.sentJobs = state.jobs;
+    this.sentTraffic = state.traffic;
     this.sentJobReports = this.jobs.reportVersion;
     this.sentJobWorker = this.jobs.workerStatus;
     // An `advance` a late job held up goes on once the output is in.
@@ -591,6 +595,8 @@ export class SimHost {
     const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
     const jobs = this.state.jobs !== this.sentJobs ? hashableJobs(this.state.jobs) : undefined;
+    // The stamps commands changed, and every figure when an assignment landed.
+    const traffic = trafficDelta(this.sentTraffic, this.state.traffic);
     const reportsChanged = this.jobs.reportVersion !== this.sentJobReports;
     const workerChanged = this.jobs.workerStatus !== this.sentJobWorker;
     // Owed after a snapshot, they go with the next delta but do not call for one.
@@ -599,6 +605,7 @@ export class SimHost {
     const changed =
       plans !== undefined ||
       jobs !== undefined ||
+      traffic !== undefined ||
       reportsChanged ||
       workerChanged ||
       budget !== undefined ||
@@ -657,6 +664,7 @@ export class SimHost {
       ...(plans ? { plans } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       ...(jobs ? { jobs } : {}),
+      ...(traffic ? { traffic } : {}),
       steps: this.stepsSinceDelta,
       timings: this.lastTimings,
       ...(jobReports ? { jobReports } : {}),
@@ -678,6 +686,7 @@ export class SimHost {
     if (milestones) this.sentMilestones = milestones.slice();
     this.sentPlans = this.state.plans;
     this.sentJobs = this.state.jobs;
+    this.sentTraffic = this.state.traffic;
     this.sentJobReports = this.jobs.reportVersion;
     this.sentJobWorker = this.jobs.workerStatus;
     this.jobReportsOwed = false;

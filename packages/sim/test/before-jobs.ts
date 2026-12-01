@@ -6,8 +6,13 @@
 
 type Loose = Record<string, unknown>;
 
+// It takes out version 44's traffic as well.
+
+import { withoutTraffic } from "./before-traffic";
+
 /** `state` with the field version 42 added taken out. Leaves a state that has none as it is. */
-export function withoutJobs<T extends object>(state: T): T {
+export function withoutJobs<T extends object>(input: T): T {
+  const state = withoutTraffic(input);
   if (!("jobs" in state)) return state;
   const out: Loose = { ...(state as Loose) };
   delete out["jobs"];

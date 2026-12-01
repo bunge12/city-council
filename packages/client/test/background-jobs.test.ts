@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   JOBS_BALANCE,
+  assignmentInput,
   PROTOCOL_VERSION,
   createState,
   deserialize,
@@ -19,6 +20,7 @@ import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { HostJobs, jobBuffers, ownBuffers, serveJobs, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { bundleJobThread, startJobThread } from "./job-threads";
+import { trafficTown, withAssignment } from "./traffic-town";
 
 const LAND = JOBS_BALANCE.sum.landAfterTicks;
 
@@ -171,6 +173,30 @@ describe("the test job in a worker thread", () => {
     const inline = runJob("sum", input());
     const bytes = (data: JobData) => Object.entries(data).map(([key, array]) => [key, array.constructor.name, Array.from(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))]);
     expect(bytes(outputs[0] as JobData)).toEqual(bytes(inline));
+  });
+});
+
+describe("the assignment job in a worker thread (#477)", () => {
+  it("gives the same output as the inline run, byte for byte", async () => {
+    const state = withAssignment(() => {
+      const town = trafficTown();
+      // Two days of assignments first, so the job starts from congested times and volumes.
+      for (let k = 0; k < 200; k++) step(town);
+      return town;
+    });
+    expect(state.traffic.from).toBeGreaterThan(0);
+    const port = jobThread();
+    const outputs: JobData[] = [];
+    port.onMessage((message) => {
+      if (message.type === "done") outputs.push(message.output);
+    });
+    const sent = assignmentInput(state);
+    port.post({ type: "run", id: 0, kind: "assignment", input: sent }, jobBuffers(sent));
+    await until(() => outputs.length === 1, "the worker's output");
+    const inline = runJob("assignment", assignmentInput(state));
+    const bytes = (data: JobData) => Object.entries(data).map(([key, array]) => [key, array.constructor.name, Array.from(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))]);
+    expect(bytes(outputs[0] as JobData)).toEqual(bytes(inline));
+    expect((inline["volume"] as Float64Array).some((v) => v > 0)).toBe(true);
   });
 });
 

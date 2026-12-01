@@ -304,7 +304,7 @@ export class HostJobs implements JobRunner {
     const tracked = this.tracked.get(id);
     if (!tracked) return;
     const kind = BACKGROUND_JOB_KINDS[tracked.report.kind];
-    const problem = kind ? kind.checkOutput(output) : "its kind is unknown";
+    const problem = kind ? kind.checkOutput(output, tracked.report.start) : "its kind is unknown";
     if (problem !== null) {
       this.fail(`job ${id} came back with a malformed output: ${problem}`);
       return;
