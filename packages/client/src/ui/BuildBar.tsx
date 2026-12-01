@@ -209,6 +209,32 @@ export function BuildBar() {
                 >
                   Upgrade <kbd>V</kbd>
                 </button>
+                {/* The level the road is drawn at (M5-08), in this row so the menu keeps its height over the map. */}
+                {active && (
+                  <span className="road-levels" id="road-levels" role="group" aria-label="Level">
+                    <button
+                      type="button"
+                      id="road-level-down"
+                      disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
+                      title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel. Part way through a road it makes a ramp from the start."
+                      onClick={() => roadTool.stepLevel(-1)}
+                    >
+                      Lower <kbd>4</kbd>
+                    </button>
+                    <span className="road-level" id="road-level" data-level={roadLevel}>
+                      {LEVEL_LABELS[roadLevel] ?? roadLevel}
+                    </span>
+                    <button
+                      type="button"
+                      id="road-level-up"
+                      disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
+                      title="Raise (5): the road being drawn goes up a level, to elevated level 1 and then 2. Part way through a road it makes a ramp from the start."
+                      onClick={() => roadTool.stepLevel(1)}
+                    >
+                      Raise <kbd>5</kbd>
+                    </button>
+                  </span>
+                )}
               </MenuGroup>
               {roadTypes}
               {(active || gridding) && (
@@ -235,31 +261,6 @@ export function BuildBar() {
                     onClick={grid}
                   >
                     Grid <kbd>G</kbd>
-                  </button>
-                </MenuGroup>
-              )}
-              {active && (
-                <MenuGroup label="Level" id="road-levels">
-                  <button
-                    type="button"
-                    id="road-level-down"
-                    disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
-                    title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel. Part way through a road it makes a ramp from the start."
-                    onClick={() => roadTool.stepLevel(-1)}
-                  >
-                    Lower <kbd>4</kbd>
-                  </button>
-                  <span className="road-level" id="road-level" data-level={roadLevel}>
-                    {LEVEL_LABELS[roadLevel] ?? roadLevel}
-                  </span>
-                  <button
-                    type="button"
-                    id="road-level-up"
-                    disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
-                    title="Raise (5): the road being drawn goes up a level, to elevated level 1 and then 2. Part way through a road it makes a ramp from the start."
-                    onClick={() => roadTool.stepLevel(1)}
-                  >
-                    Raise <kbd>5</kbd>
                   </button>
                 </MenuGroup>
               )}

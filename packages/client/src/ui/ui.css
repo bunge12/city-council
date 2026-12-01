@@ -935,6 +935,16 @@ kbd {
   padding-inline: 6px;
 }
 
+/* The level controls beside Upgrade (M5-08), set apart from it by a rule. */
+.build-bar .road-levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+
 /* The level the road is drawn at, between its two keys (M5-08). */
 .build-bar .road-level {
   align-self: center;

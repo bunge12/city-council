@@ -40,11 +40,11 @@ test("the dock shows only the road button until a road tool is on, and opens the
   await expect(page.locator("#build-bar .hint")).toHaveCount(0);
   await attach(page, testInfo, "1 the dock with no tool on");
 
-  // The road tool: five groups, in a menu that sits above the road button.
+  // The road tool: four groups, in a menu that sits above the road button, the level beside Upgrade (M5-08).
   await page.locator("#road-tool").click();
   await expect(page.locator("#road-menu")).toBeVisible();
   await expect(page.locator("#build-bar .hint")).toHaveCount(0);
-  expect(await groups(page, "#road-menu")).toEqual(["Actions", "Road type", "Build mode", "Level", "Snapping"]);
+  expect(await groups(page, "#road-menu")).toEqual(["Actions", "Road type", "Build mode", "Snapping"]);
   const menu = await page.locator("#road-menu").boundingBox();
   const button = await page.locator("#road-tool").boundingBox();
   const dock = await page.getByRole("group", { name: "Tools" }).boundingBox();
