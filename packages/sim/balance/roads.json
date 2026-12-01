@@ -1,5 +1,5 @@
 {
-  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, with where each capacity comes from in `capacitySource` (M5-10), slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water.",
+  "_about": "Road types. Lengths and widths are metres, speeds km/h, capacity vehicles per hour per lane, with where each capacity comes from in `capacitySource` (M5-10), slopes rise over run. Prices are whole dollars in their source year; `escalation` brings them to 2026. A type's place in `types` is its id in saves, so append new types and never reorder. `upkeepShare` is the share of a road's build cost, the bridge multiplier included on a bridge, that it costs to keep each year (PRD, \"Upkeep is a share of build cost\"). `demolitionCostPerMetre` is what bulldozing a metre costs, times the bridge multiplier on a bridge. A type's `bridge` sets the longest bridge it can make, in metres, and how many times its price per metre a bridge costs. Speeds, capacities, widths and limits are starting values to tune. Issue 47 relaxed the grades and curve radii of the buildable types and raised every bridge limit to the longest bridge over water. Issue #523 gave the highway the avenue's grade and curve radius, so a highway fits wherever an avenue does.",
   "escalation": {
     "toYear": 2026,
     "annualFactor": 1.1085,
@@ -224,8 +224,8 @@
       },
       "width": 30,
       "zonable": false,
-      "maxSlope": 0.06,
-      "minCurveRadius": 300,
+      "maxSlope": 0.13,
+      "minCurveRadius": 25,
       "buildCostPerMetre": {
         "amount": 18000,
         "sourceYear": 2026,

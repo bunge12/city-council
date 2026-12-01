@@ -20,6 +20,7 @@ import { BudgetLegend, BudgetReadout } from "./Budget";
 import { BudgetPanel } from "./BudgetPanel";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
+import { PlanPanel } from "./PlanPanel";
 import { closeOverlay, setPanel, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
@@ -137,7 +138,7 @@ function useShortcuts(): void {
             refocus(top);
             return;
           }
-          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape()) roadTool.escape();
+          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape() && !planMode.escape()) roadTool.escape();
           return;
         }
         case "undo":
@@ -163,6 +164,7 @@ function Shell() {
         <ZoneLegend />
         <LandValueLegend />
         <BudgetLegend />
+        <PlanPanel />
         <Notes />
       </div>
       {/* Top right: settings and statistics, and the panels they open, under their buttons. */}

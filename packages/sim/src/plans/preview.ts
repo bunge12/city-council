@@ -759,6 +759,23 @@ export function pricePlan(state: SimState, rehearsal: PlanRehearsal, people: Peo
 }
 
 /**
+ * Why `BuildPlan` refuses to build what `preview` priced, or null when it
+ * builds it: the first item flagged, then money the treasury and the
+ * overdraft cannot cover. The command checks with this, and the cost
+ * panel (#469) shows it, so the two say the same (M5-05).
+ */
+export function planBuildRefusal(preview: Pick<PlanPreview, "items" | "refusal">): string | null {
+  const first = preview.items.find((i) => i.reason !== null);
+  if (first) return `Item ${first.id} cannot be built: ${first.reason ?? ""}`;
+  return preview.refusal;
+}
+
+/** Why `BuildPlan` refuses a plan with nothing in it. */
+export function nothingToBuild(plan: number): string {
+  return `Plan ${plan} has nothing to build`;
+}
+
+/**
  * The share of construction each open cost-sharing program pays: for each
  * line it covers, built or upgraded, its share of the line's cost, floored.
  * A line two programs cover takes the larger share. None open, none.

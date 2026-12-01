@@ -49,6 +49,12 @@ export interface PlanModeState {
   planHidden: readonly number[];
   /** Why the last plan command was refused, or null. */
   planNote: string | null;
+  /** The items of the chosen plan picked on the map for a build of part of it (M5-05), ascending. Never sent to the sim but in `BuildPlan`. */
+  planSelected: readonly number[];
+  /** Clicks and drags on the map pick planned items instead of moving the camera (M5-05). Off while a tool is on. */
+  planSelecting: boolean;
+  /** A second plan whose costs the panel shows beside the chosen one's, or null (M5-05). */
+  planCompare: number | null;
 }
 
 export const INITIAL_PLAN_MODE: PlanModeState = {
@@ -56,6 +62,9 @@ export const INITIAL_PLAN_MODE: PlanModeState = {
   planChosen: null,
   planHidden: [],
   planNote: null,
+  planSelected: [],
+  planSelecting: false,
+  planCompare: null,
 };
 
 /** What a tool needs to draft into a plan. Left out of a tool's host, the tool always builds. */
@@ -191,7 +200,53 @@ export class PlanDrafter implements PlanSink {
 
   /** Turns the Plan switch on or off. A road being drawn carries on; only where its click goes changes. */
   toggle(): void {
-    this.host.set({ planOn: !this.host.get().planOn, planNote: null });
+    const on = !this.host.get().planOn;
+    this.host.set(on ? { planOn: true, planNote: null } : { planOn: false, planNote: null, planSelecting: false });
+  }
+
+  /** Makes plan `id` the one clicks draw into and the panel prices, letting go of what was picked in another. */
+  choose(id: number): void {
+    const s = this.host.get();
+    if (s.planChosen === id) return;
+    this.host.set({ planChosen: id, planSelected: [], planCompare: s.planCompare === id ? null : s.planCompare, planNote: null });
+  }
+
+  /** Chooses no plan, so the next click makes a new one. */
+  startNew(): void {
+    this.host.set({ planChosen: null, planSelected: [], planNote: null });
+  }
+
+  /** Shows plan `id`'s costs beside the chosen plan's, or stops, with null. */
+  setCompare(id: number | null): void {
+    this.host.set({ planCompare: id !== null && id === this.host.get().planChosen ? null : id });
+  }
+
+  /** Turns picking items on the map on or off. */
+  setSelecting(on: boolean): void {
+    if (this.host.get().planSelecting !== on) this.host.set({ planSelecting: on });
+  }
+
+  /** Escape: ends picking items on the map. Returns whether it did anything. */
+  escape(): boolean {
+    if (!this.host.get().planSelecting) return false;
+    this.host.set({ planSelecting: false });
+    return true;
+  }
+
+  /** Picks item `item` of the chosen plan, or lets it go if it is picked: a click on the map. */
+  toggleSelected(item: number): void {
+    const picked = this.host.get().planSelected;
+    this.host.set({ planSelected: picked.includes(item) ? picked.filter((i) => i !== item) : [...picked, item].sort((a, b) => a - b) });
+  }
+
+  /** Picks item `item` of the chosen plan, leaving it picked if it is: a drag over it. */
+  addSelected(item: number): void {
+    const picked = this.host.get().planSelected;
+    if (!picked.includes(item)) this.host.set({ planSelected: [...picked, item].sort((a, b) => a - b) });
+  }
+
+  clearSelection(): void {
+    if (this.host.get().planSelected.length > 0) this.host.set({ planSelected: [] });
   }
 
   /**
@@ -240,7 +295,7 @@ export class PlanDrafter implements PlanSink {
       if (!result.ok) return { reason: result.reason };
       const id = findPlan(this.host.plans(), name, this.host.player());
       if (id === null) return { reason: PLAN_NOT_FOUND };
-      this.host.set({ planChosen: id });
+      this.host.set({ planChosen: id, planSelected: [] });
       return id;
     });
     this.making = making;

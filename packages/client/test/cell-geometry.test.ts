@@ -46,6 +46,19 @@ describe("cell chunk geometry", () => {
     expect(Array.from(g.positions.subarray(0, 3))).toEqual([0, 10, 0]);
   });
 
+  it("hatches a cell under a reserved corridor, zoned or not, and a zoned cell no lot fits on (M5-05, M2-15)", () => {
+    // The first cell zoned and reserved, the second unzoned and reserved.
+    const reserved = buildCellChunk(twoCells(), [1, 0, 1], [2, 0, 2], flat, null, Uint8Array.of(2, 2, 0));
+    expect(reserved.marked).toBe(2);
+    expect(reserved.reserved).toBe(2);
+    expect(Array.from(reserved.marks)).toEqual([2, 2, 2, 2, 2, 2, 2, 2]);
+    // No lot fits: only a zoned cell is hatched for that.
+    const noLot = buildCellChunk(twoCells(), [1, 0, 1], [2, 0, 2], flat, null, Uint8Array.of(1, 1, 0));
+    expect(noLot.marked).toBe(1);
+    expect(noLot.reserved).toBe(0);
+    expect(Array.from(noLot.marks)).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
+  });
+
   it("draws each open cell as a quad on the ground, and no blocked cell", () => {
     const g = buildCellChunk(twoCells(), [1, 0, 1], [2, 0, 2], (x, z) => x + z);
     expect(g.zoned).toBe(1);

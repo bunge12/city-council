@@ -42,7 +42,7 @@ import {
   type PlanRow,
   type PlanState,
 } from "./plans";
-import { buildEntries, pricePlan, rehearsePlan, rehearseToBuild } from "./preview";
+import { buildEntries, nothingToBuild, planBuildRefusal, pricePlan, rehearsePlan, rehearseToBuild } from "./preview";
 
 /** What a `BuildPlan` took out of its plan and charged, kept on its undo record so the undo can put it back. Plain data, made once. */
 export interface PlanBuilt {
@@ -74,7 +74,7 @@ function readPayload(state: SimState, payload: unknown): { plan: number; items: 
   if (!isPlan(state.plans, plan)) return { reason: `There is no plan ${plan}` };
   const list = payload["items"];
   if (list === undefined) {
-    if (planItemCount(state.plans, plan) === 0) return { reason: `Plan ${plan} has nothing to build` };
+    if (planItemCount(state.plans, plan) === 0) return { reason: nothingToBuild(plan) };
     return { plan, items: undefined };
   }
   if (!Array.isArray(list) || list.length === 0) return { reason: "BuildPlan needs a list of one or more item ids, or none to build the whole plan" };
@@ -169,9 +169,9 @@ export const BuildPlan: CommandDef = {
     if ("reason" in asked) return asked.reason;
     const preview = rehearsePlan(state, asked.plan, asked.items);
     if (!preview.ok) return preview.reason;
-    const first = preview.items.find((i) => i.reason !== null);
-    if (first) return `Item ${first.id} cannot be built: ${first.reason ?? ""}`;
-    return pricePlan(state, preview).refusal;
+    // Flagged items first, so a plan short of money and with an item flagged is refused for the item, unpriced.
+    if (preview.items.some((i) => i.reason !== null)) return planBuildRefusal({ items: preview.items, refusal: null });
+    return planBuildRefusal(pricePlan(state, preview));
   },
   apply: (state, command) => void buildPlan(state, command),
   applyIfValid: buildPlan,

@@ -177,6 +177,11 @@ export function BuildingReadout() {
       <div className="money" id="building-money">
         {moneyLine(b, o)}
       </div>
+      {hover.plan ? (
+        <div className="state plan-take" id="building-plan" data-compensation={String(hover.plan.compensation)}>
+          {hover.plan.name} takes it · {formatMoneyShort(hover.plan.compensation)} compensation
+        </div>
+      ) : null}
     </div>
   );
 }

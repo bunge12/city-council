@@ -531,6 +531,47 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(asked()).toBe(before + 2);
   });
 
+  it("asks again about a plan changed while the city is paused, when the tick stands still (M5-05)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    let now = 0;
+    const state = createBareState(2026);
+    const host = new SimHost(state, hostEnd, () => now);
+    const mirror = new SimMirror(client, "p1");
+    const pump = (times = 1) => {
+      for (let i = 0; i < times; i++) {
+        now += PUMP_INTERVAL_MS;
+        host.pump();
+      }
+    };
+    pump(5);
+    expect(await mirror.sendCommand("SetSpeed", { speed: 0 })).toEqual({ ok: true });
+    expect(await mirror.sendCommand("CreatePlan", { name: "Bypass" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.planFlags.length !== 1; i++) pump();
+    const tick = mirror.state?.tick;
+    // Asked and answered for the empty plan: this transport answers at once.
+    const empty = mirror.planPreview(0);
+    expect(empty?.current).toBe(true);
+    expect(empty?.preview.ok && empty.preview.items).toEqual([]);
+    // An item drawn while paused: the same tick, and still a change after the answer.
+    expect(await mirror.sendCommand("AddPlanItems", { plan: 0, items: [{ kind: "road", from: { x: 4200, z: 4300 }, to: { x: 4400, z: 4300 }, type: "avenue" }] })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.itemPlan.length !== 1; i++) pump();
+    expect(mirror.state?.tick).toBe(tick);
+    // Shown as not current until the answer to the question this asks comes, which here is at once.
+    const drawn = mirror.planPreview(0);
+    expect(drawn?.current).toBe(true);
+    expect(drawn?.preview.ok && drawn.preview.items.map((i) => i.id)).toEqual([0]);
+    // A second plan drawn and renamed: the first plan's items did not change, so its answer holds and nothing is asked again.
+    let questions = 0;
+    const stop = mirror.subscribePlans(() => questions++);
+    expect(await mirror.sendCommand("CreatePlan", { name: "Other" })).toEqual({ ok: true });
+    expect(await mirror.sendCommand("RenamePlan", { plan: 0, name: "Bypass east" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && mirror.state?.plans.planFlags.length !== 2; i++) pump();
+    pump(3);
+    expect(mirror.planPreview(0)?.current).toBe(true);
+    expect(questions).toBe(0);
+    stop();
+  });
+
   it("keeps the host's full log after live state pages entries out", () => {
     const { host, mirror, run } = setup();
     const count = LOG_LIVE_LIMIT + 200;

@@ -28,8 +28,9 @@ export interface CellArrays {
   /** u, v per vertex, 0 or 255: u along the road, v back from it. */
   corners: Uint8Array;
   /**
-   * 1 per vertex of a cell where no building type fits, 0 elsewhere. A
-   * float, since WebGPU has no vertex format for a single byte.
+   * 1 per vertex of a cell where no building type fits, 2 of a cell a
+   * plan's reserved corridor covers (M5-05), 0 elsewhere. A float, since
+   * WebGPU has no vertex format for a single byte.
    */
   marks: Float32Array;
   indices: Uint16Array | Uint32Array;
@@ -40,6 +41,8 @@ export interface CellArrays {
   unzoned: number;
   /** Cells drawn with the hatch. */
   marked: number;
+  /** Of those, the cells hatched as a reserved corridor. */
+  reserved: number;
 }
 
 /** The fill colour of zone `zone` (1-based, as `state.cells.zone` holds it) at density `density`, as sRGB hex. */
@@ -76,7 +79,8 @@ const CORNER_UV = [0, 0, 255, 0, 255, 255, 0, 255] as const;
  * `built`, by the order of `shapes`, is the building on each cell, or -1
  * for none (`buildingsOnSlots`); a cell with a building is not drawn.
  * `marks`, by the same order, is 1 for a cell where no building type fits
- * (`lotMarksInChunk`), drawn hatched.
+ * (`lotMarksInChunk`), drawn hatched, and 2 for one under a reserved
+ * corridor (M5-05), hatched in the plan colour, zoned or not.
  */
 export function buildCellChunk(
   shapes: ChunkCellShapes,
@@ -99,6 +103,7 @@ export function buildCellChunk(
   const densities = ZONING_BALANCE.densities.length;
   let zoned = 0;
   let marked = 0;
+  let reserved = 0;
   let n = 0;
   for (let k = 0; k < statuses.length; k++) {
     if (!shown(k)) continue;
@@ -108,8 +113,10 @@ export function buildCellChunk(
     const d = density[slot] ?? DENSITY_NONE;
     const filled = z !== ZONE_NONE && d !== DENSITY_NONE;
     if (filled) zoned++;
-    const mark = filled && (marks?.[k] ?? 0) !== 0 ? 1 : 0;
+    const given = marks?.[k] ?? 0;
+    const mark = given === 2 ? 2 : filled && given !== 0 ? 1 : 0;
     if (mark) marked++;
+    if (mark === 2) reserved++;
     const p = (filled ? (z - 1) * densities + d - 1 : UNZONED) * 3;
     const v0 = n * 4;
     for (let c = 0; c < 4; c++) {
@@ -130,7 +137,7 @@ export function buildCellChunk(
     indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], n * 6);
     n++;
   }
-  return { positions, fills, corners: uv, marks: hatch, indices, cells: drawnCells, zoned, unzoned: drawn - zoned, marked };
+  return { positions, fills, corners: uv, marks: hatch, indices, cells: drawnCells, zoned, unzoned: drawn - zoned, marked, reserved };
 }
 
 /** One chunk's zoned cells for the city band: a quad per run, flat colour, no lines. */

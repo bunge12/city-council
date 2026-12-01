@@ -78,8 +78,10 @@ export interface CellStats {
   /** Cells drawn filled, and as outlines only. */
   zoned: number;
   unzoned: number;
-  /** Zoned cells hatched because no building type fits there. */
+  /** Zoned cells hatched because no building type fits there, and cells hatched under a reserved corridor (M5-05). */
   marked: number;
+  /** Of those, the cells under a reserved corridor. */
+  reserved: number;
   /** The city band's quads, each a run of zoned cells, and its meshes, each a group of chunks. */
   cityRuns: number;
   cityGroups: number;
@@ -176,11 +178,18 @@ function overlayMaterial(): { material: MeshBasicNodeMaterial; hatching: { value
   const rgb = sRGBTransferEOTF(fill.rgb) as unknown as typeof fill.rgb;
   const shaded = mix(rgb, rgb.mul(mix(float(1), float(CELLS.lineShade), zoned)), line);
   // Free ground no building fits on: diagonal stripes across the world, so neighbouring cells join up.
+  // A mark of 1 is that; 2 is ground a plan's corridor reserves (M5-05), striped the other way in the plan colour.
   const mark = attribute<"float">("cellMark", "float");
+  const reservedMark = step(float(1.5), mark);
+  const noLotMark = step(float(0.5), mark).mul(reservedMark.oneMinus());
   const stripe = step(fract(positionLocal.x.add(positionLocal.z).div(CELLS.noLot.stripeMetres)), float(CELLS.noLot.stripeShare));
   const hatch = sRGBTransferEOTF(vec3(...hexRgb(CELLS.noLot.colour))) as unknown as typeof fill.rgb;
-  const colour = mix(shaded, hatch, stripe.mul(mark).mul(line.oneMinus()).mul(hatching));
-  m.colorNode = vec4(colour, max(zoned, line));
+  const reservedStripe = step(fract(positionLocal.x.sub(positionLocal.z).div(CELLS.reserved.stripeMetres)), float(CELLS.reserved.stripeShare));
+  const reservedHatch = sRGBTransferEOTF(vec3(...hexRgb(CELLS.reserved.colour))) as unknown as typeof fill.rgb;
+  const reservedShown = reservedStripe.mul(reservedMark).mul(line.oneMinus()).mul(hatching);
+  const colour = mix(mix(shaded, hatch, stripe.mul(noLotMark).mul(line.oneMinus()).mul(hatching)), reservedHatch, reservedShown);
+  // A reserved cell's stripes show on unzoned ground too, where only the outline would.
+  m.colorNode = vec4(colour, max(max(zoned, line), reservedShown));
   m.alphaTest = 0.5;
   m.side = DoubleSide;
   m.polygonOffset = true;
@@ -301,6 +310,7 @@ interface ChunkMesh {
   zoned: number;
   unzoned: number;
   marked: number;
+  reserved: number;
 }
 
 export function createCellLayer(parent: Object3D, source: CellSource, height: (x: number, z: number) => number): CellLayer {
@@ -328,7 +338,7 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
   const dirty = new Set<number>(chunks.keys());
   /** Chunks built already whose colours are to be written again, in place (issue M3-18). Never one in `dirty`. */
   const stale = new Set<number>();
-  let stats: CellStats = { visible: false, colouring, totalRecoloured: 0, chunks: 0, zoned: 0, unzoned: 0, marked: 0, cityRuns: 0, cityGroups: 0, pending: dirty.size, lastRebuilt: 0, totalRebuilt: 0, lastBuildMs: 0, firstMarksMs: 0, firstFrameMs: 0, slowestMarksMs: 0, slowestFrameMs: 0 };
+  let stats: CellStats = { visible: false, colouring, totalRecoloured: 0, chunks: 0, zoned: 0, unzoned: 0, marked: 0, reserved: 0, cityRuns: 0, cityGroups: 0, pending: dirty.size, lastRebuilt: 0, totalRebuilt: 0, lastBuildMs: 0, firstMarksMs: 0, firstFrameMs: 0, slowestMarksMs: 0, slowestFrameMs: 0 };
 
   function clear(c: number): void {
     if (cityParts[c]) cityDirty.add(cityGroupOf(c));
@@ -409,7 +419,7 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     detail.add(mesh);
-    chunks[c] = { mesh, shapes, cells: arrays.cells, hasMarks, underBuildings, zoned: arrays.zoned, unzoned: arrays.unzoned, marked: arrays.marked };
+    chunks[c] = { mesh, shapes, cells: arrays.cells, hasMarks, underBuildings, zoned: arrays.zoned, unzoned: arrays.unzoned, marked: arrays.marked, reserved: arrays.reserved };
     if (colouring !== "zoning") paint(c);
   }
 
@@ -446,21 +456,23 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
   let batch = 0;
   let batchMs = 0;
 
-  function count(): Pick<CellStats, "chunks" | "zoned" | "unzoned" | "marked" | "cityRuns" | "cityGroups"> {
+  function count(): Pick<CellStats, "chunks" | "zoned" | "unzoned" | "marked" | "reserved" | "cityRuns" | "cityGroups"> {
     let n = 0;
     let zoned = 0;
     let unzoned = 0;
     let marked = 0;
+    let reserved = 0;
     for (const c of chunks) {
       if (!c) continue;
       n++;
       zoned += c.zoned;
       unzoned += c.unzoned;
       marked += c.marked;
+      reserved += c.reserved;
     }
     let cityRuns = 0;
     for (const m of cityMeshes.values()) cityRuns += Number(m.userData["runs"] ?? 0);
-    return { chunks: n, zoned, unzoned, marked, cityRuns, cityGroups: cityMeshes.size };
+    return { chunks: n, zoned, unzoned, marked, reserved, cityRuns, cityGroups: cityMeshes.size };
   }
 
   /**
@@ -599,6 +611,7 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
         zoned: 0,
         unzoned: 1,
         marked: 0,
+        reserved: 0,
       });
       // And one city band run, for the coarse material.
       const run = cityGeometryOf([{ positions: new Float32Array(12), fills: new Uint8Array(16), indices: Uint32Array.of(0, 1, 2, 0, 2, 3), firsts: new Int32Array(1), runs: 1, cells: 1 }]);
