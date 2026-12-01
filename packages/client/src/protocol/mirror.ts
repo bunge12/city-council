@@ -859,6 +859,9 @@ export class SimMirror {
           kept.asked = null;
         }
         this.asked.clear();
+        // So may a trip question (M5-25): it is answered with a refusal, for its asker to ask again.
+        for (const answer of this.tripQuestions.values()) answer({ tick: message.state.tick, result: { ok: false, reason: "the sim sent a new snapshot before it answered: ask again" } });
+        this.tripQuestions.clear();
         this.settleFromSnapshot(message.state);
         this.skipSeqs(message.state);
         this.current = message.state;

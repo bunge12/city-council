@@ -395,14 +395,14 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan, items: [...(raw.items as number[])] };
     }
     case "askSegmentTrips": {
-      // Whole numbers here; the sim says whether they name a road and a period.
+      // Numbers here; whether they are whole and name a road and a period is the sim's to say, in its answer.
       if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askSegmentTrips must carry its id";
-      if (!Number.isSafeInteger(raw.segment) || !Number.isSafeInteger(raw.period)) return "askSegmentTrips must carry a segment id and a period";
-      return { v: PROTOCOL_VERSION, type: "askSegmentTrips", id: raw.id as number, segment: raw.segment as number, period: raw.period as number };
+      if (typeof raw.segment !== "number" || typeof raw.period !== "number") return "askSegmentTrips must carry a segment id and a period";
+      return { v: PROTOCOL_VERSION, type: "askSegmentTrips", id: raw.id as number, segment: raw.segment, period: raw.period };
     }
     case "askTripPops": {
       if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askTripPops must carry its id";
-      if (![raw.origin, raw.destination, raw.period, raw.count].every((v) => Number.isSafeInteger(v))) return "askTripPops must carry an origin, a destination, a period and a count";
+      if (![raw.origin, raw.destination, raw.period, raw.count].every((v) => typeof v === "number")) return "askTripPops must carry an origin, a destination, a period and a count";
       return {
         v: PROTOCOL_VERSION,
         type: "askTripPops",

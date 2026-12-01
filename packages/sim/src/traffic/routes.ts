@@ -7,11 +7,24 @@
 // No route is kept for any pair: storing one for every pair of about 2,300
 // zones would be far too large. State keeps instead the times the last pass
 // routed on (`TrafficState.routed`), and every answer here searches again,
-// with the pass's own search and edge prices (assign.ts), on those times. On
-// a network no command has touched since that job started, that gives back
-// exactly the routes the pass loaded. Where a segment changed since, it
-// reads its free-flow time, as the next job will start from, and the answer
-// is the route on the roads as they stand.
+// with the pass's own search and edge prices (assign.ts), on those times.
+// What it cannot keep is everything else the pass read on its start tick:
+// the answers read the zones and the junctions as they are now. So an
+// answer gives back the route the pass loaded while the city is as it was
+// then, and drifts from it as the city changes before the next job lands:
+//
+// - A segment a command touched since reads its free-flow time, as the
+//   next job will start from.
+// - A zone's centre is the middle of its buildings, which grow and go with
+//   no command, so its joins' start times move, and with them, at a near
+//   tie, the join a route leaves or arrives at. The test town, growing,
+//   shows none of this between a job's start and the next landing
+//   (assigned-trips.test.ts).
+// - A node's junction type follows its roads, so a road built at a node
+//   reprices the edges into it.
+// - `segmentTrips` and `tripPops` build the trips from the pops as they are
+//   now, so their cars drift from the pass's as pops move in, out and
+//   between jobs.
 //
 // - `assignedRoute` reads only the roads, the buildings' lots and the
 //   traffic, which a client's copy holds exactly, so it runs on the mirror
@@ -178,10 +191,12 @@ function routedInput(state: SimState): AssignmentInput {
  * `segment`, with their cars: every origin with trips routed again on the
  * times the last pass routed on, with its search. A trip inside one zone is
  * on the segment when it is one of the zone's own streets, with its share
- * of them by length, as the pass loads it. So the cars add up to the
- * segment's volume in that pass, before the blend: not the blended volume
- * the city has. The trips are the pops' as they are now. About one pass of
- * searches. Changes nothing.
+ * of them by length, as the pass loads it. So while the pops and the city
+ * are as the pass found them, the cars add up to the segment's volume in
+ * that pass, before the blend: not the blended volume the city has. The
+ * trips are the pops' as they are now (see the top of the file). About one
+ * pass of searches, run where it is asked, which on the sim worker holds up
+ * the steps. Changes nothing.
  */
 export function segmentTrips(state: SimState, segment: number, period: number): SegmentTrips | TripQueryRefusal {
   if (!whole(segment) || !isRoadSegment(state.roads, segment)) return { ok: false, reason: "the segment is not a road" };
@@ -295,8 +310,8 @@ const SALT_SHOP = 2;
  * `destination`, picked in proportion to the cars each puts on the pair
  * with priority sampling: each candidate's cars over a draw in (0, 1] from
  * its id, its trip and the tick, the highest first, the lower id on a tie.
- * A pop on the pair two ways, to work and to the shops, counts once, by its
- * likelier trip. A pop commutes on the pair when its home and its workplace
+ * A pop on the pair two ways, to work and to the shops, counts once, by
+ * whichever of its trips draws the higher priority. A pop commutes on the pair when its home and its workplace
  * are in the pair's zones, either way round, and the trip table has the
  * pair's commutes; it shops on the pair when its home is in the origin and
  * the table sends the origin's shoppers to the destination, its share the

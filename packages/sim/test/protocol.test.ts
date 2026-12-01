@@ -42,7 +42,7 @@ describe("parseToSimMessage", () => {
     }
   });
 
-  it("takes the two trip questions with their id and whole numbers, and refuses a malformed one (M5-25)", () => {
+  it("takes the two trip questions with their id and numbers, and refuses a malformed one (M5-25)", () => {
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0, extra: 1 })).toEqual({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0 });
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 2, origin: 5, destination: 9, period: 2, count: 4 })).toEqual({
       v: PROTOCOL_VERSION,
@@ -57,10 +57,11 @@ describe("parseToSimMessage", () => {
       expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id, segment: 0, period: 0 })).toMatch(/id/);
       expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id, origin: 0, destination: 1, period: 0, count: 1 })).toMatch(/id/);
     }
-    // Whole numbers only here: whether they name a road, a zone and a period is the sim's to say.
+    // Any number passes, so the sim answers it with why it is refused rather than leave the question unanswered.
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 1, segment: 1.5, period: -1 })).toMatchObject({ type: "askSegmentTrips", segment: 1.5, period: -1 });
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 1, origin: 0, destination: 1, period: 0, count: 0.5 })).toMatchObject({ type: "askTripPops", count: 0.5 });
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 1, segment: "3", period: 0 })).toMatch(/segment/);
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 1, segment: 3 })).toMatch(/period/);
-    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 1, origin: 0, destination: 1, period: 0, count: 0.5 })).toMatch(/count/);
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 1, origin: 0, period: 0, count: 1 })).toMatch(/destination/);
   });
 });

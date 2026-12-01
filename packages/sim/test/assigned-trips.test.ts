@@ -3,8 +3,9 @@ import { cloneState } from "../src/state";
 import { hashState, step, type SimState } from "../src/index";
 import { BUILDING_TYPES } from "../src/buildings/balance";
 import { NO_HOME, NO_WORK, POP_ALIVE } from "../src/pops/pops";
-import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { applyAssignment, assignmentInput, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
+import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
+import { applyAssignment, arrivalNode, assignmentInput, congestedEdges, passOf, prepareAssignment, routeOrigins, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, segmentTrips, tripPops } from "../src/traffic/routes";
 import { isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -78,6 +79,20 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
   return route;
 }
 
+/** By pair, "origin:destination", the segments of the route the full pass gave it in `period` on `from`, in order: every origin searched to all its destinations at once, as the job does. */
+function passRoutes(from: AssignmentInput, period: number): Map<string, number[]> {
+  const work = prepareAssignment(from);
+  const routes = new Map<string, number[]>();
+  routeOrigins(work, period, congestedEdges(work, period), (o, _cars, _freight, dests) => {
+    for (const d of dests ?? []) {
+      if (d === o) continue;
+      const node = arrivalNode(work.search, work.zones, from, d);
+      if (node !== NONE) routes.set(`${o}:${d}`, [...work.search.routeTo(from, node).segments]);
+    }
+  });
+  return routes;
+}
+
 describe("assignedRoute (#489)", () => {
   it("gives each pair the route the last pass loaded, segment by segment", () => {
     for (const period of [MORNING, EVENING]) {
@@ -85,10 +100,14 @@ describe("assignedRoute (#489)", () => {
       expect(pairs.some(([, d]) => d >= OUTSIDE_DESTINATION), "a pair to an outside connection").toBe(true);
       expect(pairs.length).toBeGreaterThan(5);
       const routes = new AssignedRoutes(town);
+      const full = passRoutes(input, period);
+      expect(full.size).toBe(pairs.length);
       for (const [o, d] of pairs) {
         const route = routes.route(o, d, period);
         expect(route, `${o} to ${d}`).not.toBeNull();
         if (!route) continue;
+        // The full pass's route, in order, and the segments it loads for the pair alone.
+        expect([...route.segments], `${o} to ${d} in period ${period}`).toEqual(full.get(`${o}:${d}`));
         expect([...route.segments].sort((a, b) => a - b), `${o} to ${d} in period ${period}`).toEqual(loadedRoute(o, d, period));
         // The segments run end to end, from the first node to the last.
         expect(route.nodes.length).toBe(route.segments.length + 1);
@@ -101,6 +120,35 @@ describe("assignedRoute (#489)", () => {
         expect(assignedRoute(town, o, d, period)).toEqual(route);
       }
     }
+  });
+
+  it("gives the routes of a job that landed on its own tick while the town ran on", () => {
+    // The job's own input, from its start tick: the town steps, grows and moves in between.
+    const state = cloneState(town);
+    const last: { input: AssignmentInput | null } = { input: null };
+    const runner: JobRunner = {
+      start: (job, data) => {
+        if (job.kind === "assignment") last.input = data as AssignmentInput;
+        INLINE_JOBS.start(job, data);
+      },
+      take: INLINE_JOBS.take,
+    };
+    let compared = 0;
+    for (let day = 0; day < 3; day++) {
+      last.input = null;
+      untilLanded(state, runner);
+      const started = last.input as AssignmentInput | null;
+      if (started === null) continue;
+      const routes = new AssignedRoutes(state);
+      for (const period of [MORNING, EVENING]) {
+        for (const [pair, segments] of passRoutes(started, period)) {
+          const [o, d] = pair.split(":").map(Number) as [number, number];
+          expect([...(routes.route(o, d, period)?.segments ?? [])], `${pair} in period ${period}`).toEqual(segments);
+          compared++;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(100);
   });
 
   it("routes on the times the last pass routed on, not the times it worked out", () => {

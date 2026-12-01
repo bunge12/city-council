@@ -71,7 +71,16 @@ async function askAboutTrips(): Promise<void> {
   expect(pops).toEqual({ tick: state.tick, result: tripPops(state, o, d, 0, 3) });
   expect(await mirror.tripPops(o, d, 0, 0)).toMatchObject({ result: { ok: false } });
   expect(await mirror.segmentTrips(-1, 0)).toMatchObject({ result: { ok: false } });
+  expect(await mirror.segmentTrips(seg, 1.5)).toMatchObject({ result: { ok: false } });
   expect(hashState(state)).toBe(before);
+
+  // A question lost before the host listened is answered, with a refusal, when the next snapshot comes, rather than left waiting.
+  const held = memoryTransportPair();
+  const late = new SimMirror(held.client, "p1");
+  const unanswered = late.segmentTrips(seg, 0);
+  new SimHost(state, held.host, () => 0).hold();
+  late.requestSnapshot();
+  expect(await unanswered).toMatchObject({ result: { ok: false, reason: expect.stringMatching(/ask again/) } });
   host.advance(1);
   expect(hashMirrored(copy())).toBe(hashMirrored(state));
 }
