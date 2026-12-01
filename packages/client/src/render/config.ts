@@ -670,6 +670,18 @@ export const BUILDINGS = {
   /** What the simple form leaves out of a model, in metres (theme/model.ts, `simplify`). */
   simplify: { minSpan: 1.5, minSize: 3, keepHeight: 6 },
   /**
+   * How the box form cuts a simplified model into boxes, one a storey of its
+   * shape (issue #507, building-lod.ts, `massesOf`): at most `most` a
+   * building, the largest kept; a part reaching `reach` metres past what it
+   * stands on, as a cornice or an eave does, still stands on it; and one
+   * covering `similar` of that footprint carries its box up, where a smaller
+   * one, a tower on its podium or a set-back, starts its own. A box standing
+   * under `low` metres above the ground or under `thin` wide goes: a stoop,
+   * a porch roof, a spire, each under a pixel past `simpleRadius`. Four
+   * boxes hold a tower's podium and three tiers.
+   */
+  boxes: { most: 4, reach: 0.6, similar: 0.8, low: 1, thin: 1 },
+  /**
    * How windows draw their glass (issue #137, building-meshes.ts,
    * `patterned`): each pane's shade varies by up to `variation` of its
    * tint, the top of a pane takes up to `skyMix` of the sky's colour,
