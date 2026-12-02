@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { generateTerrain, heightAt, serialize, type SimState } from "../packages/sim/src/index";
 import { QUIET, carsTown, segmentNear, volumes } from "./cars-town";
-import { openCity } from "./helpers";
+import { loadReport, openCity } from "./helpers";
 
 // Issue M5-19 (#483): cars on screen. The cars town is grown in Node until
 // a morning peak's assignment has landed: an avenue that carries every
@@ -218,10 +218,16 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     }
     if (!car) {
       // What the cars were doing, so a failure on CI says why none would do.
-      const cars = await page.evaluate(() =>
-        window.cityCouncil.cars().cars.map((c) => ({ id: c.id, trip: c.trip, left: Math.round(c.duration - c.seconds), leader: c.leader, rate: Math.round(c.rate * 100) / 100 })),
-      );
-      throw new Error(`no car on a short trip to work could be clicked; cars: ${JSON.stringify(cars)}`);
+      const sample = () =>
+        page.evaluate(() => {
+          const c = window.cityCouncil.cars();
+          return { asks: c.asks, asking: c.asking, target: c.target, cars: c.cars.map((c) => ({ id: c.id, trip: c.trip, seconds: Math.round(c.seconds * 10) / 10, left: Math.round(c.duration - c.seconds), leader: c.leader, rate: Math.round(c.rate * 100) / 100 })) };
+        });
+      const first = await sample();
+      await page.waitForTimeout(1_000);
+      // A second look a second later says whether the cars still move.
+      const second = await sample();
+      throw new Error(`no car on a short trip to work could be clicked; cars: ${JSON.stringify(first)}; a second later: ${JSON.stringify(second)}; page: ${await loadReport(page)}`);
     }
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
