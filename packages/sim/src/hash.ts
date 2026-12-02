@@ -189,12 +189,14 @@ function withoutJobOutputs(value: unknown): unknown {
  * out. A client's copy holds pop rows only as of its last snapshot, since
  * deltas carry each building's people and jobs filled and not the rows
  * (M3-05). It lets go of `travelLast` on the first delta, since only job
- * matching in the sim reads it and no delta carries it (#313). So this is
+ * matching in the sim reads it and no delta carries it (#313), and of
+ * `travelBasis` for the same reason: only the sim's travel table reads it
+ * (M5-15). So this is
  * what a copy must agree with the sim on after deltas, a travel rebuild
  * included. Straight after a snapshot the full `hashState` agrees too.
  */
-export function hashMirrored(state: { readonly pops: unknown; readonly travelLast?: unknown } | null): string {
-  return hashState({ ...state, pops: null, travelLast: null });
+export function hashMirrored(state: { readonly pops: unknown; readonly travelLast?: unknown; readonly travelBasis?: unknown } | null): string {
+  return hashState({ ...state, pops: null, travelLast: null, travelBasis: null });
 }
 
 /** 64-bit FNV-1a of raw bytes, as 16 hex digits. Exposed for tests. */

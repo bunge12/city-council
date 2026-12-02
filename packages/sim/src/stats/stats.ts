@@ -71,6 +71,10 @@ const BUILDINGS_BY_ZONE = ZONING_BALANCE.zones.map((zone) => ZONING_BALANCE.dens
  * count as unemployed yet (#361). Jobs are split by kind with `jobsByKind`, offered
  * from a building's jobs and filled from its jobs filled, so a mixed
  * building counts commercial jobs, and office jobs too at density 3.
+ * `commuteSeconds` is the sum over the pops with a commute (pops.ts,
+ * M5-15) of their workers times its seconds, and `commuteWorkers` their
+ * workers, so one over the other is the city's average commute weighted by
+ * workers (`averageCommute`).
  */
 export const STAT_TOTALS: readonly string[] = [
   "population",
@@ -86,6 +90,8 @@ export const STAT_TOTALS: readonly string[] = [
   ...FILLED_BY_KIND,
   "popsWithChildren",
   ...BUILDINGS_BY_ZONE.flat(),
+  "commuteSeconds",
+  "commuteWorkers",
 ];
 
 /**
@@ -196,6 +202,12 @@ function addPop(t: StatTotals, p: PopState, b: BuildingState, id: number, sign: 
   const grace = p.graceDays as Uint8Array | undefined;
   if (jobless && (grace?.[id] ?? 0) > 0) bump(t, "workersUnemployedNew", sign * workers);
   if (children) bump(t, "popsWithChildren", sign);
+  // Pops from a save before version 45 have no commutes: the migrations before it count none.
+  const commute = (p.commute as Uint16Array | undefined)?.[id] ?? 0;
+  if (commute > 0) {
+    bump(t, "commuteSeconds", sign * workers * commute);
+    bump(t, "commuteWorkers", sign * workers);
+  }
 }
 
 /**
@@ -332,6 +344,19 @@ export function countBuildings(state: SimState, ids: readonly number[], sign: 1 
   for (let zone = 0; zone < zones; zone++) {
     for (let density = 0; density < densities; density++) bump(t, BUILDINGS_BY_ZONE[zone]?.[density], sign * (byZone[zone * densities + density] as number));
   }
+}
+
+/** Adds `seconds` to the summed commutes and `workers` to the workers who have one, or takes them away when negative (M5-15). */
+export function countCommutes(state: SimState, seconds: number, workers: number): void {
+  const t = state.stats.totals;
+  bump(t, "commuteSeconds", seconds);
+  bump(t, "commuteWorkers", workers);
+}
+
+/** The city's average commute in seconds, weighted by workers, from running totals `t`: 0 while nobody has one (M5-15). */
+export function averageCommute(t: Readonly<StatTotals>): number {
+  const workers = t["commuteWorkers"] ?? 0;
+  return workers > 0 ? (t["commuteSeconds"] ?? 0) / workers : 0;
 }
 
 /** Adds `by` to the residents' summed satisfaction: a pop's people times the change in its score (M3-10). */

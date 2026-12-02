@@ -4,7 +4,8 @@
 // `unfilledHomesMax`, `residentsPerUnfilledHome` and `homeFullShare`, which
 // the grower reads for homes (M3-08, a count since M3-21, scaled with the
 // city since #420), `fillDays`, which arrivals read (M3-21),
-// `openJobsShareMax`, which it reads for workplaces, and `jobMatching`,
+// `openJobsShareMax`, which it reads for workplaces, `commute`, which
+// the residential bar and satisfaction read (M5-15), and `jobMatching`,
 // which job matching reads (M3-09), `departuresPerYearAtFullDemand`, which
 // satisfaction reads to send people away while the residential bar is below
 // zero (M3-10), `vacancy`, which the vacancy check reads (M3-24),
@@ -22,7 +23,7 @@ export interface DemandBalance {
   /** How far each bar moves toward its new value a game day, from 0 to 1. */
   dailyShare: number;
   /** Each bar's `tax` is the bar points its zone's tax rate is worth at the top of its range, 0 at the default rate (M4-07). */
-  residential: { openJobs: number; unemployment: number; satisfaction: number; tax: number };
+  residential: { openJobs: number; unemployment: number; satisfaction: number; commute: number; tax: number };
   commercial: { spendingPower: number; availableWorkers: number; shopSurplus: number; tax: number };
   office: { educatedWorkers: number; serviceBuyers: number; tax: number };
   industrial: { unemployedWorkers: number; goodsNeeded: number; openOfficeJobs: number; tax: number };
@@ -42,6 +43,12 @@ export interface DemandBalance {
   departuresPerYearAtFullDemand: number;
   /** The average satisfaction at which residents neither raise nor lower the residential bar (M3-10). */
   satisfactionNeutral: number;
+  /**
+   * The city's average commute (M5-15): at `neutralSeconds` it neither raises nor lowers the residential bar, and the
+   * bar's `commute` part is its weight times the average less `neutralSeconds` over `scaleSeconds`, held from -1 to 1.
+   * A pop's satisfaction loses points for each minute of its own commute past `neutralSeconds` (pops.json).
+   */
+  commute: { neutralSeconds: number; scaleSeconds: number };
   /** New homes wait while this many homes newcomers can reach, or more, are still filling (M3-21, replacing M3-08's share of empty room). */
   unfilledHomesMax: number;
   /** One more home may fill at once for every this many residents, above `unfilledHomesMax` (#420). */
@@ -82,7 +89,7 @@ const LOWERS: NumberRule = { min: -1000, max: 0 };
 
 /** Each bar's inputs, and whether each raises the bar or lowers it (PRD, "Four demand bars"). */
 const BARS: Readonly<Record<string, Readonly<Record<string, NumberRule>>>> = {
-  residential: { openJobs: RAISES, unemployment: LOWERS, satisfaction: RAISES, tax: LOWERS },
+  residential: { openJobs: RAISES, unemployment: LOWERS, satisfaction: RAISES, commute: LOWERS, tax: LOWERS },
   commercial: { spendingPower: RAISES, availableWorkers: RAISES, shopSurplus: LOWERS, tax: LOWERS },
   office: { educatedWorkers: RAISES, serviceBuyers: RAISES, tax: LOWERS },
   industrial: { unemployedWorkers: RAISES, goodsNeeded: RAISES, openOfficeJobs: LOWERS, tax: LOWERS },
@@ -112,7 +119,7 @@ const TOP: Readonly<Record<string, NumberRule>> = {
 export function checkDemandBalance(data: unknown): string[] {
   if (!isRecord(data)) return ["the demand balance is not an object"];
   const errors: string[] = [];
-  const others = ["spendingByWealth", "outsidePull", "jobMatching", "vacancy", "redevelopment", "buildingsPerDayAtFullDemand", "buildingsPerDayPer100kResidents"];
+  const others = ["spendingByWealth", "outsidePull", "commute", "jobMatching", "vacancy", "redevelopment", "buildingsPerDayAtFullDemand", "buildingsPerDayPer100kResidents"];
   for (const key of [...Object.keys(BARS), ...others]) if (!(key in data)) errors.push(`${key} is missing`);
   for (const [key, rule] of Object.entries(TOP)) {
     const problem = numberProblem(data, key, rule, "");
@@ -126,6 +133,10 @@ export function checkDemandBalance(data: unknown): string[] {
   }
   if ("outsidePull" in data) {
     errors.push(...numberProblems(data["outsidePull"], { bar: { min: 0, max: 100 }, untilResidents: { min: 0, whole: true } }, "outsidePull"));
+  }
+  if ("commute" in data) {
+    const rules = { neutralSeconds: { min: 0, max: 36000 }, scaleSeconds: { min: 1, max: 36000 } };
+    errors.push(...numberProblems(data["commute"], rules, "commute"));
   }
   if ("jobMatching" in data) {
     const rules = { halfWeightSeconds: { min: 1, max: 36000 }, falloffPower: { min: 1, max: 8, whole: true } };

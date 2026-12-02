@@ -64,7 +64,7 @@ import { RNG_WORDS } from "./rng";
 import { checkConnections } from "./roads/connections";
 import { checkRoadNetwork, type RoadNetwork } from "./roads/network";
 import { SNAPSHOT_VERSION, SPEEDS, type SimState } from "./state";
-import { checkTravelLast } from "./travel-times";
+import { checkTravelBasis, checkTravelLast } from "./travel-times";
 import { checkUndoHistory, heldIds, type UndoRecord } from "./undo";
 import { checkCells } from "./zoning/cells";
 
@@ -756,7 +756,7 @@ function isCentre(value: unknown): boolean {
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -810,6 +810,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (jobProblem !== null) throw corrupt(`its background jobs are malformed: ${jobProblem}`);
   const trafficProblem = checkTraffic(traffic, tick as number);
   if (trafficProblem !== null) throw corrupt(`its traffic is malformed: ${trafficProblem}`);
+  const basisProblem = checkTravelBasis(travelBasis);
+  if (basisProblem !== null) throw corrupt(`its copy of the congested times is malformed: ${basisProblem}`);
 }
 
 /**

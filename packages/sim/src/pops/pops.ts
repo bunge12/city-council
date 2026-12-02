@@ -40,7 +40,7 @@ import { homeRoom, isAbandoned, isBuilding, type BuildingState } from "../buildi
 import { buildingJobs } from "../buildings/jobs";
 import { capacityOf, resized, type AnyTypedArray } from "../roads/network";
 import type { SimState } from "../state";
-import { countEmployment, countFilled, countHomeDensity, countNewcomersUnemployed, countPop, countSatisfaction } from "../stats/stats";
+import { countCommutes, countEmployment, countFilled, countHomeDensity, countNewcomersUnemployed, countPop, countSatisfaction } from "../stats/stats";
 import { DAYS_LOW_LIMIT, GRACE_DAYS_LIMIT, POPS_BALANCE } from "./balance";
 import { notePopBuilding } from "./changes";
 import { jobsProblem } from "./open-jobs";
@@ -110,6 +110,13 @@ export interface PopState {
   displacedBy: Uint8Array;
   displacedTick: Int32Array;
   displacedWith: Uint16Array;
+  /**
+   * Seconds from its home's travel zone to its workplace's in the travel
+   * table, as the daily sweep last read them (satisfaction.ts, M5-15), or 0
+   * for none: no job, no home, no route, or not read since it took its job.
+   * The city's average commute is kept from it in the running totals.
+   */
+  commute: Uint16Array;
   /** Removed ids, the next one to reuse last. */
   free: Int32Array;
   /**
@@ -150,7 +157,7 @@ export interface PopState {
 export const NO_LEAVING = -1;
 
 /** The per-pop arrays, in the order a new state has them. */
-export const POP_ARRAYS = ["flags", "home", "work", "size", "education", "wealth", "children", "satisfaction", "daysLow", "graceDays", "displacedBy", "displacedTick", "displacedWith"] as const;
+export const POP_ARRAYS = ["flags", "home", "work", "size", "education", "wealth", "children", "satisfaction", "daysLow", "graceDays", "displacedBy", "displacedTick", "displacedWith", "commute"] as const;
 
 type PopKey = (typeof POP_ARRAYS)[number];
 
@@ -168,6 +175,7 @@ const ARRAY_TYPES: Readonly<Record<PopKey | "free", new (n: number) => AnyTypedA
   displacedBy: Uint8Array,
   displacedTick: Int32Array,
   displacedWith: Uint16Array,
+  commute: Uint16Array,
   free: Int32Array,
 };
 
@@ -190,6 +198,7 @@ export function createPops(): PopState {
     displacedBy: new Uint8Array(0),
     displacedTick: new Int32Array(0),
     displacedWith: new Uint16Array(0),
+    commute: new Uint16Array(0),
     free: new Int32Array(0),
     sweep: 0,
     owed: 0,
@@ -470,6 +479,7 @@ function insertPop(state: SimState, spec: NewPop, splitFrom: number): number {
   p.displacedBy[id] = spec.displaced?.by ?? DISPLACED_BY_NONE;
   p.displacedTick[id] = spec.displaced?.tick ?? 0;
   p.displacedWith[id] = spec.displaced?.with ?? 0;
+  p.commute[id] = 0;
   linkHome(index, p, id);
   countPop(state, id, 1);
   return id;
@@ -553,6 +563,7 @@ function clearRow(p: PopState, id: number): void {
   p.displacedBy[id] = 0;
   p.displacedTick[id] = 0;
   p.displacedWith[id] = 0;
+  p.commute[id] = 0;
 }
 
 /**
@@ -640,9 +651,11 @@ export function setPopHousehold(state: SimState, id: number, size: number, child
   recount(state, id, work, NO_WORK);
 }
 
-/** Takes the job of pop `id`, unlinked from its workplace, if it no longer has anyone who works. */
+/** Takes the job of pop `id`, unlinked from its workplace, if it no longer has anyone who works, and its commute with it. Between `uncount` and `recount`. */
 function keepJobIfWorking(p: PopState, id: number): void {
-  if (popWorkers(p, id) === 0) p.work[id] = NO_WORK;
+  if (popWorkers(p, id) !== 0) return;
+  p.work[id] = NO_WORK;
+  p.commute[id] = 0;
 }
 
 /**
@@ -679,6 +692,8 @@ export function takeCheckedWork(state: SimState, id: number, work: number): void
 function moveWork(state: SimState, index: PopIndex, id: number, work: number): void {
   const p = state.pops;
   const before = p.work[id] ?? NO_WORK;
+  // A commute read for the old workplace is not the new one's (M5-15).
+  if (work !== before) setPopCommute(state, id, 0);
   // Only the jobs filled and whether the pop's workers are employed change,
   // so only those totals move: job matching calls this for a slice of the
   // pops every tick (M3-09).
@@ -755,6 +770,23 @@ export function setPopDaysLow(state: SimState, id: number, days: number): void {
   state.pops.daysLow[id] = days;
 }
 
+/**
+ * Sets pop `id`'s commute in seconds, 0 for none, keeping the running
+ * totals of commutes current (M5-15). Throws if it is not a whole number
+ * from 0 to 65535, or is above 0 for a pop with no job.
+ */
+export function setPopCommute(state: SimState, id: number, seconds: number): void {
+  livePop(state, id);
+  const p = state.pops;
+  const old = p.commute[id] ?? 0;
+  if (old === seconds) return;
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 0xffff) throw new RangeError(`a commute is a whole number of seconds from 0 to 65535, not ${seconds}`);
+  if (seconds > 0 && p.work[id] === NO_WORK) throw new RangeError(`pop ${id} has no job to commute to`);
+  const workers = popWorkers(p, id);
+  countCommutes(state, workers * (seconds - old), old === 0 ? workers : seconds === 0 ? -workers : 0);
+  p.commute[id] = seconds;
+}
+
 /** Takes the mark of its last displacement off pop `id`, once it is a game year old (satisfaction.ts). */
 export function clearPopDisplaced(state: SimState, id: number): void {
   livePop(state, id);
@@ -790,9 +822,10 @@ export function displaceBuildingPops(state: SimState, ids: readonly number[], by
     if ((index.workHead[building] ?? -1) >= 0) {
       countFilled(state, building, -1);
       // Only its workers' employment moves: the building's jobs filled are already out of the totals.
-      const { all, newcomers } = emptyWork(index, p, building);
+      const { all, newcomers, commuteSeconds, commuteWorkers } = emptyWork(index, p, building);
       countEmployment(state, all - newcomers, -1, false);
       countEmployment(state, newcomers, -1, true);
+      countCommutes(state, -commuteSeconds, -commuteWorkers);
     }
     // Only the residents of the home's density move in the totals: its pops are still the city's people.
     const people = index.people[building] ?? 0;
@@ -903,7 +936,10 @@ export function checkPops(value: unknown, buildings: BuildingState, tick = Numbe
     if ((p.displacedTick[id] ?? 0) > tick) return `pop ${id} was displaced after the city's tick`;
     if (home !== NO_HOME) people[home] = (people[home] ?? 0) + size;
     const work = p.work[id] ?? NO_WORK;
-    if (work === NO_WORK) continue;
+    if (work === NO_WORK) {
+      if ((p.commute[id] ?? 0) !== 0) return `pop ${id} has a commute and no job`;
+      continue;
+    }
     if (!isBuilding(buildings, work) || buildingJobs(buildings, work) <= 0) return `pop ${id} works at a building with no jobs`;
   }
   for (let b = 0; b < buildings.flags.length; b++) {

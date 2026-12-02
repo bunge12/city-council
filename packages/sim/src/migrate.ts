@@ -231,7 +231,53 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // has had no assignment: every segment is empty at its free-flow time, and
   // stamped 0, as if no command had touched it since.
   43: (old) => ({ ...old, version: 44, traffic: createTraffic((old["roads"] as { segFlags: Uint8Array }).segFlags.length) }),
+  // Version 45 adds commutes (M5-15): each pop's, none until the sweep reads
+  // it, the running totals of them at 0 with a history of zeros, the
+  // residential bar's commute part at 0, and the copy of congested times the
+  // travel table's last rebuild read, none, so the table reads free-flow
+  // times until the next rebuild starts.
+  44: (old) => ({
+    ...old,
+    version: 45,
+    pops: popsWithCommutes(old["pops"]),
+    stats: statsWithCommutes(old["stats"]),
+    demand: demandWithCommute(old["demand"]),
+    travelBasis: null,
+  }),
 };
+
+/** A version 44 set of pops with the commutes version 45 adds, none, in the order a new state has them. */
+function popsWithCommutes(value: unknown): Record<string, unknown> {
+  const pops = value as Record<string, unknown> & { flags: Uint8Array };
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(createPops())) {
+    if (key === "commute") out[key] = pops[key] ?? new Uint16Array(pops.flags.length);
+    else if (key in pops) out[key] = pops[key];
+  }
+  return out;
+}
+
+/** Version 44 statistics with the commute totals, at 0, and a history of zeros for each. Totals and history keep `STAT_TOTALS` order. */
+function statsWithCommutes(value: unknown): Record<string, unknown> {
+  const stats = value as Record<string, unknown> & { totals: Record<string, number>; history: Record<string, Int32Array> };
+  const length = stats.history["population"]?.length ?? 0;
+  const totals: Record<string, number> = {};
+  const history: Record<string, Int32Array> = {};
+  for (const name of STAT_TOTALS) {
+    totals[name] = stats.totals[name] ?? 0;
+    history[name] = stats.history[name] ?? new Int32Array(length);
+  }
+  return { ...stats, totals, history };
+}
+
+/** Version 44 demand bars with the residential bar's commute part, at 0, in `DEMAND_PARTS` order. */
+function demandWithCommute(value: unknown): Record<string, unknown> {
+  const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
+  const residential = demand["residential"] as { value: number; parts: Record<string, number> };
+  const parts: Record<string, number> = {};
+  for (const name of DEMAND_PARTS.residential) parts[name] = residential.parts[name] ?? 0;
+  return { ...demand, residential: { ...residential, parts } };
+}
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */
 const RATES_BEFORE_M4_19 = [0.01, 0.02, 0.01, 0.01];

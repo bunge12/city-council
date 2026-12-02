@@ -81,6 +81,8 @@ function pair() {
     if (traffic) copy.traffic = applyTrafficDelta(copy.traffic, traffic);
     // And the jobs in flight, as the undo records: the daily assignment starts on its tick since #478, and a mirror leaves them out (hashMirrored).
     copy.jobs = sim.jobs;
+    // And the copy of congested times the travel table read, which a mirror leaves out too (hashMirrored, M5-15).
+    copy.travelBasis = sim.travelBasis;
     return cells;
   };
   return { sim, copy, run, send };

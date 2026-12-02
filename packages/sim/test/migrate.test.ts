@@ -28,6 +28,7 @@ import { addPop, setPopWork } from "../src/pops/pops";
 import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
+import { withoutCommutes } from "./before-commutes";
 
 /**
  * `state` as an older version: its fields minus the ones that version did
@@ -47,8 +48,33 @@ import { withoutVacancy } from "./before-vacancy";
  * drops them, so the city a test compares the migrated one with, or steps
  * beside it, is the one the migration means.
  */
+/**
+ * Takes `state`'s commutes, their totals, the residential bar's commute
+ * part and the travel table's copy of congested times to what the version
+ * 45 migration gives a city saved before it: none of each, in place. A test
+ * that compares a migrated city with `state` calls it on `state` first.
+ */
+function withNoCommutes(state: SimState): SimState {
+  state.pops.commute.fill(0);
+  for (const name of ["commuteSeconds", "commuteWorkers"]) {
+    state.stats.totals[name] = 0;
+    state.stats.history[name]?.fill(0);
+  }
+  state.demand.residential.parts["commute"] = 0;
+  state.travelBasis = null;
+  return state;
+}
+
 function older(state: SimState, version: number, ...drop: (keyof SimState)[]): { version: number } & Record<string, unknown> {
   const gone: string[] = [...drop];
+  // Before version 45 no pop had a commute, no total counted them, the
+  // residential bar had no commute part and the travel table no copy of
+  // congested times (M5-15), and its migration gives none of each. `state`
+  // gets the same in place.
+  if (version < 45) {
+    withNoCommutes(state);
+    gone.push("travelBasis");
+  }
   // Before version 37 no city had milestones (M4-12), and its migration
   // credits every one its highest population passed, without grants.
   // `state` gets the same in place.
@@ -104,6 +130,7 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 42) gone.push("jobs");
   if (version < 41) gone.push("plans");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
+  if (version < 45) kept = withoutCommutes(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -305,7 +332,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(44);
+    expect(SNAPSHOT_VERSION).toBe(45);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -334,6 +361,7 @@ describe("migrateState", () => {
       plans: createPlans(),
       jobs: createJobs(),
       traffic: fresh.traffic,
+      travelBasis: null,
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -367,6 +395,7 @@ describe("migrateState", () => {
       plans: createPlans(),
       jobs: createJobs(),
       traffic: fresh.traffic,
+      travelBasis: null,
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -605,6 +634,7 @@ describe("migrateState", () => {
     const rects = [{ from: { x: 4202, z: 4583 }, to: { x: 4390, z: 4583 }, width: 20 }];
     expect(submit(state, { seq: 2, playerId: "p1", type: "ZoneCells", payload: { zone: "residential", density: 1, rects } })).toEqual({ ok: true });
     while (state.tick < 250) step(state);
+    withNoCommutes(state);
     const v20 = older(structuredClone(withOldMoney(state)), 20);
     v20["growth"] = { quota: 40, day: 2, deadline: 30, free: 48, used: 3 };
     const migrated = migrateState(v20);
@@ -625,6 +655,7 @@ describe("migrateState", () => {
     expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4200, z: 4600 }, to: { x: 4392, z: 4600 }, type: "street" } })).toEqual({ ok: true });
     while (state.tick < 20) step(state);
     expect(state.travelLast).toBeNull();
+    withNoCommutes(state);
     const v26 = older(structuredClone(withOldMoney(state)), 26);
     expect("travelLast" in v26).toBe(false);
     const migrated = migrateState(v26);
@@ -649,6 +680,7 @@ describe("migrateState", () => {
     for (let id = 0; id < state.buildings.flags.length; id++) if (state.buildings.flags[id] && (state.buildings.residents[id] ?? 0) > 0) homes.push(id);
     for (const home of homes) addPop(state, { home, size: 1, education: 0, wealth: 0, children: 0, satisfaction: 60 });
     expect(popCount(state.pops)).toBeGreaterThan(0);
+    withNoCommutes(state);
     const v24 = older(structuredClone(withOldMoney(state)), 24);
     expect("displaced" in (v24["pops"] as object)).toBe(false);
     const migrated = migrateState(v24);
@@ -669,6 +701,7 @@ describe("migrateState", () => {
     while (state.tick < 450) step(state);
     const built = Array.from(state.buildings.flags).filter((f) => f !== 0).length;
     expect(built).toBeGreaterThan(1);
+    withNoCommutes(state);
     const v23 = older(structuredClone(withOldMoney(state)), 23);
     expect("statusSince" in (v23["buildings"] as object)).toBe(false);
     const migrated = migrateState(v23);
@@ -694,6 +727,7 @@ describe("migrateState", () => {
     for (let id = 0; id < state.buildings.flags.length; id++) if (state.buildings.flags[id] && (state.buildings.residents[id] ?? 0) > 0) homes.push(id);
     expect(homes.length).toBeGreaterThan(0);
     for (const [i, home] of homes.entries()) addPop(state, { home, size: 1, education: 0, wealth: 0, children: 0, satisfaction: 10 + i, daysLow: 3 });
+    withNoCommutes(state);
     const v22 = older(structuredClone(withOldMoney(state)), 22);
     expect("daysLow" in (v22["pops"] as object)).toBe(false);
     const migrated = migrateState(v22);
@@ -756,7 +790,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length) });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 
@@ -831,6 +865,7 @@ describe("migrateState", () => {
     expect(sampleCount(state.stats)).toBe(2);
     // A version 29 city never paid for its street: no command moved money before version 31.
     withNoSpending(state);
+    withNoCommutes(state);
     const v29 = older(structuredClone(state), 29);
     expect("budget" in v29).toBe(false);
     expect("money" in (v29["stats"] as object)).toBe(false);
@@ -872,6 +907,7 @@ describe("migrateState", () => {
     // The street cost money under this build; a version 30 city kept no record of it.
     expect(state.logSpent[0]).toBeGreaterThan(0);
     withNoSpending(state);
+    withNoCommutes(state);
     const v30 = older(structuredClone(state), 30);
     expect("logSpent" in v30).toBe(false);
     for (const record of v30["undo"] as Record<string, unknown>[]) expect("spent" in record).toBe(false);
@@ -899,6 +935,7 @@ describe("migrateState", () => {
       // A bar the waiting part was holding down: the first part pulls 30 and the waiting part takes 20 of it.
       state.demand[bar] = { value: 10, parts: Object.fromEntries(names.map((name, i) => [name, i === 0 ? 30 : name === WAITING_PART[bar] ? -20 : 0])) };
     }
+    withNoCommutes(state);
     const v31 = older(structuredClone(state), 31);
     const saved = v31["demand"] as Record<string, { value: number; parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) {
@@ -928,6 +965,7 @@ describe("migrateState", () => {
     expect(state.budget.lastMonth[LINE.chargeResidential]).toBeGreaterThan(0);
     // A version 32 city with other rates set: the migration gives the defaults.
     state.budget.chargeRates.fill(0);
+    withNoCommutes(state);
     const v32 = older(structuredClone(state), 32);
     // The city the migration means: this one with the rates at their defaults.
     withNoCharges(state);
@@ -949,6 +987,7 @@ describe("migrateState", () => {
     expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4200, z: 4600 }, to: { x: 4392, z: 4600 }, type: "street" } })).toEqual({ ok: true });
     step(state);
     state.expropriations = [{ tick: 0, x: 4300, z: 4620, people: 4, jobs: 0, playerId: "p1" }];
+    withNoCommutes(state);
     const v33 = older(structuredClone(state), 33);
     expect("expropriations" in v33).toBe(false);
     const migrated = migrateState(v33);
@@ -967,6 +1006,7 @@ describe("migrateState", () => {
     // A few days in, so the bars have parts other than 0.
     while (state.tick < 6 * TIME_BALANCE.ticksPerDay) step(state);
     expect(state.demand.residential.parts["outsidePull"]).toBeGreaterThan(0);
+    withNoCommutes(state);
     const v34 = older(structuredClone(state), 34);
     const demand = v34["demand"] as Record<string, { parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) expect("tax" in (demand[bar]?.parts ?? {})).toBe(false);
@@ -996,6 +1036,7 @@ describe("migrateState", () => {
     state.pops.displacedTick[pop] = 1;
     state.pops.displacedWith[pop] = 3;
     state.expropriations = [{ tick: 1, x: 4300, z: 4620, people: 3, jobs: 0, playerId: "p1" }];
+    withNoCommutes(state);
     const v35 = older(structuredClone(state), 35);
     expect("displacedBy" in (v35["pops"] as object)).toBe(false);
     const migrated = migrateState(v35);
