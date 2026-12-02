@@ -42,6 +42,16 @@ describe("parseToSimMessage", () => {
     }
   });
 
+  it("takes a question about many pairs with its pairs, and refuses a malformed one (#541)", () => {
+    const ask = { v: PROTOCOL_VERSION, type: "askTripPopsMany", id: 3, pairs: [[5, 9], [2, 2]], period: 1, count: 20 };
+    expect(parseToSimMessage({ ...ask, extra: 1 })).toEqual(ask);
+    // Any numbers pass, as many as sent: the sim says in its answer which it refuses.
+    expect(parseToSimMessage({ ...ask, pairs: [[-1, 0.5]], count: 0 })).toMatchObject({ pairs: [[-1, 0.5]], count: 0 });
+    for (const id of [undefined, -1, 1.5, "1"]) expect(parseToSimMessage({ ...ask, id })).toMatch(/id/);
+    for (const pairs of [undefined, 4, [5, 9], [[5]], [[5, 9, 1]], [["5", 9]]]) expect(parseToSimMessage({ ...ask, pairs })).toMatch(/pairs/);
+    expect(parseToSimMessage({ ...ask, period: undefined })).toMatch(/period/);
+  });
+
   it("takes the two trip questions with their id and numbers, and refuses a malformed one (M5-25)", () => {
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0, extra: 1 })).toEqual({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0 });
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 2, origin: 5, destination: 9, period: 2, count: 4 })).toEqual({

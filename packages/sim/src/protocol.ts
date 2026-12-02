@@ -19,11 +19,11 @@ import type { RoadDelta } from "./roads/delta";
 import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
-import type { SegmentTrips, TripPops, TripQueryRefusal } from "./traffic/routes";
+import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 40;
 
 // ---- Client to sim ----
 
@@ -96,7 +96,22 @@ export interface AskTripPopsMessage {
   count: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage;
+/**
+ * Asks `tripPops` for each of `pairs`, each an origin and a destination, in
+ * one question (#541, protocol version 40, `tripPopsMany`): the sim builds
+ * the trip table once for all of them. `id` is the client's own, echoed in
+ * the answer.
+ */
+export interface AskTripPopsManyMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askTripPopsMany";
+  id: number;
+  pairs: [number, number][];
+  period: number;
+  count: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage;
 
 // ---- Sim to client ----
 
@@ -364,7 +379,19 @@ export interface TripPopsMessage {
   result: TripPops | TripQueryRefusal;
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage;
+/**
+ * The answer to an `AskTripPopsManyMessage`: `tripPopsMany` on the sim's
+ * state at `tick`, between two steps, or why it could not be asked.
+ */
+export interface TripPopsManyMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "tripPopsMany";
+  id: number;
+  tick: number;
+  result: TripPopsMany | TripQueryRefusal;
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -411,6 +438,21 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
         destination: raw.destination as number,
         period: raw.period as number,
         count: raw.count as number,
+      };
+    }
+    case "askTripPopsMany": {
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askTripPopsMany must carry its id";
+      if (typeof raw.period !== "number" || typeof raw.count !== "number") return "askTripPopsMany must carry a period and a count";
+      const pairs = raw.pairs;
+      if (!Array.isArray(pairs) || !pairs.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number"))) return "askTripPopsMany must carry a list of [origin, destination] pairs";
+      // How many, and whether each names a pair of zones, is the sim's to say, in its answer.
+      return {
+        v: PROTOCOL_VERSION,
+        type: "askTripPopsMany",
+        id: raw.id as number,
+        pairs: (pairs as [number, number][]).map(([o, d]) => [o, d]),
+        period: raw.period,
+        count: raw.count,
       };
     }
     case "command": {
