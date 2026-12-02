@@ -68,6 +68,24 @@ export function roadsTests() {
   return [...tests].sort();
 }
 
+/**
+ * The walkthrough project's tests, as `{ file, title }`, as Playwright lists
+ * them. scripts/check-e2e-timeouts.mjs checks the runners of
+ * scripts/ci-plan.mjs against them.
+ */
+export function walkthroughTests() {
+  const report = listTests(["--project", "walkthrough", "--no-deps"]);
+  const tests = [];
+  const walk = (suite, file) => {
+    for (const child of suite.suites ?? []) walk(child, file);
+    for (const spec of suite.specs ?? []) {
+      for (const t of spec.tests) if (t.projectName === "walkthrough") tests.push({ file, title: spec.title });
+    }
+  };
+  for (const file of report.suites) walk(file, file.title);
+  return tests.sort((a, b) => (a.title < b.title ? -1 : 1));
+}
+
 /** Playwright's JSON list of the tests these arguments select. */
 function listTests(args) {
   const bin = fileURLToPath(new URL("node_modules/.bin/playwright", root));

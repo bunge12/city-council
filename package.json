@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm --filter @city-council/client dev",
     "test": "pnpm -r --parallel --if-present test",
-    "lint": "eslint . --max-warnings 0 && node scripts/check-lint-rules.mjs && node scripts/check-node-version.mjs && node scripts/check-e2e-timeouts.mjs",
+    "lint": "eslint . --max-warnings 0 && node scripts/check-lint-rules.mjs && node scripts/check-node-version.mjs && node scripts/check-e2e-timeouts.mjs && node scripts/ci-plan.mjs --check",
     "typecheck": "tsc -b && tsc -p tsconfig.tooling.json",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
     "verify:ci": "pnpm verify && pnpm soak && pnpm bench",

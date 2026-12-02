@@ -168,13 +168,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Each runner's minutes against its plan, and every test that needed a
-  # retry, as in ci.yml's `e2e-summary`.
-  e2e-summary:
-    needs: e2e
+  # The run's summary: each runner's minutes against its plan and every test
+  # that needed a retry, as ci.yml's `check` job writes it, and when perf
+  # ran, this run's figures next to those of the last perf run on main that
+  # wrote any. The two were jobs of their own until #558. The token only
+  # reads: on a pull request this runs its scripts.
+  summary:
+    needs: [plan, e2e]
     if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -183,7 +186,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - env:
+      # It gates nothing and cannot fail the job. On main a failed table
+      # below opens the issue, as before; a failed e2e summary never did.
+      - name: e2e times in the run summary
+        continue-on-error: true
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -191,20 +198,9 @@ jobs:
           gh run download "$RUN_ID" --pattern 'e2e-times-*' --dir e2e-times || echo "No e2e job uploaded its times."
           mkdir -p e2e-times
           node scripts/e2e-report.mjs e2e-times | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # This run's figures next to those of the last perf run on main that wrote
-  # any, in the job summary.
-  table:
-    needs: [plan, e2e]
-    if: always() && needs.plan.outputs.perf == 'true' && needs.e2e.result != 'skipped' && needs.e2e.result != 'cancelled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
+      - name: Perf figures next to main's
+        if: needs.plan.outputs.perf == 'true' && needs.e2e.result != 'cancelled'
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -231,10 +227,10 @@ jobs:
   # comments on the one already open, so a slow night does not open one
   # issue per run. It blocks nothing: the required check is ci.yml's.
   report:
-    needs: [plan, e2e, table]
+    needs: [plan, e2e, summary]
     if: >-
       always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      (needs.plan.result == 'failure' || needs.e2e.result == 'failure' || needs.e2e.result == 'cancelled' || needs.table.result == 'failure')
+      (needs.plan.result == 'failure' || needs.e2e.result == 'failure' || needs.e2e.result == 'cancelled' || needs.summary.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
