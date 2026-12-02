@@ -1034,6 +1034,8 @@ export class SimMirror {
     // The last whole travel-time table is the sim's, for job matching
     // (#313), and no delta carries it: let go of the one a snapshot brought.
     state.travelLast = null;
+    // And the copy of congested times the sim's travel table reads (M5-15).
+    state.travelBasis = null;
     state.demand = copyDemand(delta.demand);
     state.redevelopedToday = delta.redevelopedToday;
     if (delta.budget) state.budget = copyBudget(delta.budget);

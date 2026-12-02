@@ -32,6 +32,19 @@
 // displacement if it carries a mark, take points off the target from the
 // job along with the tax, faded over the year.
 //
+// Since M5-15 commute time and congestion on the pop's street are the
+// fourth and fifth inputs (PRD, "Satisfaction": "Commute time, and
+// congestion on its street, M5 to M7"). On each visit the sweep first reads
+// the pop's commute again from the travel table (travel-times.ts), the
+// seconds from its home's zone to its workplace's at the morning peak, or
+// the last whole table while a rebuild runs, and keeps it in the pop's row
+// (pops.ts), which the city's average commute is kept from. The target then
+// loses `commute.pointsPerMinute` for each minute past
+// `commute.neutralSeconds` in demand.json, at most `commute.most`, and
+// `streetCongestion.pointsPerLoad` for each whole volume over capacity past
+// `fromLoad` on the segment its home fronts at the morning peak
+// (traffic.ts), at most `streetCongestion.most`.
+//
 // The one other rule is the residential bar below zero. A bar of b below
 // zero sends ceil(-b / 100 × `departuresPerYearAtFullDemand` / days a year)
 // people away a day (demand.json), the least satisfied first. On the day's
@@ -56,6 +69,11 @@
 // 6), and nothing here draws from the generator.
 
 import { yearDays, TIME_BALANCE } from "../calendar";
+import { NO_BUILDING, buildingChunks } from "../buildings/where";
+import { NONE } from "../roads/network";
+import { ROUTING_BALANCE } from "../roads/routing";
+import { MORNING_PEAK, trafficLoad } from "../traffic/traffic";
+import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-times";
 import { buildingJobs } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
 import { demandPull } from "../demand/pull";
@@ -68,7 +86,7 @@ import { EDUCATION_LEVELS } from "../buildings/balance";
 import { POPS_BALANCE } from "./balance";
 import { clearOldMark, displacementLoss, displacementView, type DisplacementView } from "./displacement";
 import { jobsUpToLevel } from "./open-jobs";
-import { NO_LEAVING, NO_WORK, POP_ALIVE, SATISFACTION_MAX, popWorkers, removePop, setPopDaysLow, setPopGraceDays, setPopSatisfaction } from "./pops";
+import { NO_HOME, NO_LEAVING, NO_WORK, POP_ALIVE, SATISFACTION_MAX, popWorkers, removePop, setPopCommute, setPopDaysLow, setPopGraceDays, setPopSatisfaction } from "./pops";
 import { popSlice } from "./sweep";
 import { popIndexOf } from "./where";
 
@@ -117,15 +135,69 @@ export function targetAfterTax(job: number, loss: number): number {
   return target < 0 ? 0 : target > SATISFACTION_MAX ? SATISFACTION_MAX : target;
 }
 
+/** The points a commute of `seconds` takes off a target: `commute.pointsPerMinute` a minute past the neutral figure, at most `commute.most` (M5-15). */
+export function commuteLoss(seconds: number): number {
+  const { pointsPerMinute, most } = POPS_BALANCE.satisfaction.commute;
+  const past = seconds - DEMAND_BALANCE.commute.neutralSeconds;
+  if (seconds === 0 || past <= 0) return 0;
+  const loss = (past / 60) * pointsPerMinute;
+  return loss > most ? most : loss;
+}
+
+/** The points volume over capacity `load` on a pop's home street takes off its target: `streetCongestion.pointsPerLoad` a whole load past `fromLoad`, at most `most` (M5-15). */
+export function streetLoss(load: number): number {
+  const { fromLoad, pointsPerLoad, most } = POPS_BALANCE.satisfaction.streetCongestion;
+  if (!(load > fromLoad)) return 0;
+  const loss = (load - fromLoad) * pointsPerLoad;
+  return loss > most ? most : loss;
+}
+
+/** Volume over capacity at the morning peak on the segment pop `id`'s home fronts, 0 for a pop with no home. */
+export function homeStreetLoad(state: SimState, id: number): number {
+  const home = state.pops.home[id] ?? NO_HOME;
+  if (home === NO_HOME) return 0;
+  return trafficLoad(state, state.buildings.firstSeg[home] ?? 0, MORNING_PEAK);
+}
+
 /**
  * Where pop `id`'s score heads today: its job's target, less what the
- * residential tax rate takes off for its wealth (M4-07) and what
- * displacement takes off (M4-10). `losses` is `taxLosses` of today's rate
- * and `view` the tick's `displacementView`, each worked out once a tick;
- * left out, they are. Reads state only.
+ * residential tax rate takes off for its wealth (M4-07), what
+ * displacement takes off (M4-10), and what its commute and its home
+ * street's congestion take off (M5-15). `losses` is `taxLosses` of today's
+ * rate and `view` the tick's `displacementView`, each worked out once a
+ * tick; left out, they are. Reads state only: the commute as the pop's row
+ * holds it.
  */
 export function satisfactionTarget(state: SimState, id: number, losses: readonly number[] = taxLosses(residentialRate(state)), view: DisplacementView = displacementView(state)): number {
-  return targetAfterTax(jobTarget(state, id), (losses[state.pops.wealth[id] ?? 0] ?? 0) + displacementLoss(state, id, view));
+  const traffic = commuteLoss(state.pops.commute[id] ?? 0) + streetLoss(homeStreetLoad(state, id));
+  return targetAfterTax(jobTarget(state, id), (losses[state.pops.wealth[id] ?? 0] ?? 0) + displacementLoss(state, id, view) + traffic);
+}
+
+/** What a tick's commutes read: the travel table job matching reads, and each building's travel zone. */
+interface CommuteTable {
+  table: Uint16Array;
+  sources: Int32Array;
+  chunks: readonly number[];
+}
+
+/**
+ * Pop `id`'s commute in seconds as `travel` gives it: the time from its
+ * home's travel zone to its workplace's, `sameZoneSeconds` within one zone,
+ * and 0 with no job, no home or no route.
+ */
+export function commuteSeconds(state: SimState, id: number, travel: CommuteTable): number {
+  const p = state.pops;
+  const home = p.home[id] ?? NO_HOME;
+  const work = p.work[id] ?? NO_WORK;
+  if (home === NO_HOME || work === NO_WORK) return 0;
+  const from = travel.chunks[home] ?? NO_BUILDING;
+  const to = travel.chunks[work] ?? NO_BUILDING;
+  if (from === NO_BUILDING || to === NO_BUILDING || travel.sources[from] === NONE || travel.sources[to] === NONE) return 0;
+  if (from === to) return ROUTING_BALANCE.travelTimes.sameZoneSeconds;
+  const seconds = travel.table[from * TRAVEL_ZONES + to] ?? NO_ROUTE_SECONDS;
+  if (seconds === NO_ROUTE_SECONDS) return 0;
+  // 0 is no commute: two sources less than half a second apart still take one.
+  return seconds < 1 ? 1 : seconds;
 }
 
 /** A score one day on from `score` toward `target`: `dailyShare` of the way, rounded to the nearest point, at least one and never past the target. */
@@ -190,6 +262,9 @@ export function updateSatisfaction(state: SimState): void {
   const p = state.pops;
   const losses = taxLosses(residentialRate(state));
   const view = displacementView(state);
+  // Read once a tick, and only for a slice with someone in it. None while a
+  // city saved mid-rebuild before version 27 holds no whole table: each pop keeps the commute it has.
+  let travel: CommuteTable | null | undefined;
   for (let id = from; id < to; id += step) {
     if (((p.flags[id] ?? 0) & POP_ALIVE) === 0) continue;
     const score = p.satisfaction[id] ?? 0;
@@ -200,6 +275,11 @@ export function updateSatisfaction(state: SimState): void {
     const grace = p.graceDays[id] ?? 0;
     if (grace > 0) setPopGraceDays(state, id, grace - 1);
     clearOldMark(state, id);
+    if (travel === undefined) {
+      const readable = readableTravelTimes(state);
+      travel = readable ? { ...readable, chunks: buildingChunks(state) } : null;
+    }
+    if (travel) setPopCommute(state, id, commuteSeconds(state, id, travel));
     const target = satisfactionTarget(state, id, losses, view);
     const next = stepScore(score, target);
     setPopSatisfaction(state, id, next);

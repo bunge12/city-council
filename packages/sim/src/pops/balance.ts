@@ -51,6 +51,18 @@ export interface PopsBalance {
       /** Points a pop the city displaced takes: `base` plus `perPerson` for each person its old home held, at most `most`; `byOwnerShare` of that when its owner redeveloped it. */
       own: { base: number; perPerson: number; most: number; byOwnerShare: number };
     };
+    /**
+     * What a long commute takes off a target (M5-15): `pointsPerMinute` for
+     * each minute of the pop's commute past `commute.neutralSeconds` in
+     * demand.json, at most `most`.
+     */
+    commute: { pointsPerMinute: number; most: number };
+    /**
+     * What congestion on the pop's home street takes off a target (M5-15):
+     * `pointsPerLoad` for each whole volume over capacity past `fromLoad` on
+     * the segment its home fronts at the morning peak, at most `most`.
+     */
+    streetCongestion: { fromLoad: number; pointsPerLoad: number; most: number };
   };
   /** Yearly rates, applied a 365th a game day. */
   turnover: {
@@ -147,7 +159,11 @@ export function checkPopsBalance(data: unknown): string[] {
       else errors.push(...displacementProblems(sat["displacement"]));
       if (!("taxByWealth" in sat)) errors.push("satisfaction.taxByWealth is missing");
       else errors.push(...numberProblems(sat["taxByWealth"], Object.fromEntries(EDUCATION_LEVELS.map((level) => [level, { min: 0, max: 100 }])), "satisfaction.taxByWealth"));
-      errors.push(...unknownKeys(sat, [...Object.keys(rules), "target", "taxByWealth", "displacement"], "satisfaction"));
+      if (!("commute" in sat)) errors.push("satisfaction.commute is missing");
+      else errors.push(...numberProblems(sat["commute"], { pointsPerMinute: { min: 0, max: 100 }, most: { min: 0, max: 100 } }, "satisfaction.commute"));
+      if (!("streetCongestion" in sat)) errors.push("satisfaction.streetCongestion is missing");
+      else errors.push(...numberProblems(sat["streetCongestion"], { fromLoad: { min: 0, max: 10 }, pointsPerLoad: { min: 0, max: 1000 }, most: { min: 0, max: 100 } }, "satisfaction.streetCongestion"));
+      errors.push(...unknownKeys(sat, [...Object.keys(rules), "target", "taxByWealth", "displacement", "commute", "streetCongestion"], "satisfaction"));
     }
   }
 

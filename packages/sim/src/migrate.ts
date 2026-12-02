@@ -237,6 +237,19 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // gave them, so they start empty, as before any job lands, and the part at
   // 0, just before the tax part.
   44: (old) => ({ ...old, version: 45, traffic: { ...(old["traffic"] as object), ...noZoneFigures() }, demand: demandWithFreightDelay(old["demand"]) }),
+  // Version 46 adds commutes (M5-15): each pop's, none until the sweep reads
+  // it, the running totals of them at 0 with a history of zeros, the
+  // residential bar's commute part at 0, and the copy of congested times the
+  // travel table's last rebuild read, none, so the table reads free-flow
+  // times until the next rebuild starts.
+  45: (old) => ({
+    ...old,
+    version: 46,
+    pops: popsWithCommutes(old["pops"]),
+    stats: statsWithCommutes(old["stats"]),
+    demand: demandWithCommute(old["demand"]),
+    travelBasis: null,
+  }),
 };
 
 /** Version 44 demand bars with the commercial and industrial bars' freight delay part, at 0, just before their tax part, as version 45 has it. */
@@ -252,6 +265,39 @@ function demandWithFreightDelay(value: unknown): Record<string, unknown> {
     out[bar] = { value: state.value, parts };
   }
   return out;
+}
+
+/** A version 45 set of pops with the commutes version 46 adds, none, in the order a new state has them. */
+function popsWithCommutes(value: unknown): Record<string, unknown> {
+  const pops = value as Record<string, unknown> & { flags: Uint8Array };
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(createPops())) {
+    if (key === "commute") out[key] = pops[key] ?? new Uint16Array(pops.flags.length);
+    else if (key in pops) out[key] = pops[key];
+  }
+  return out;
+}
+
+/** Version 45 statistics with the commute totals, at 0, and a history of zeros for each. Totals and history keep `STAT_TOTALS` order. */
+function statsWithCommutes(value: unknown): Record<string, unknown> {
+  const stats = value as Record<string, unknown> & { totals: Record<string, number>; history: Record<string, Int32Array> };
+  const length = stats.history["population"]?.length ?? 0;
+  const totals: Record<string, number> = {};
+  const history: Record<string, Int32Array> = {};
+  for (const name of STAT_TOTALS) {
+    totals[name] = stats.totals[name] ?? 0;
+    history[name] = stats.history[name] ?? new Int32Array(length);
+  }
+  return { ...stats, totals, history };
+}
+
+/** Version 45 demand bars with the residential bar's commute part, at 0, in `DEMAND_PARTS` order. */
+function demandWithCommute(value: unknown): Record<string, unknown> {
+  const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
+  const residential = demand["residential"] as { value: number; parts: Record<string, number> };
+  const parts: Record<string, number> = {};
+  for (const name of DEMAND_PARTS.residential) parts[name] = residential.parts[name] ?? 0;
+  return { ...demand, residential: { ...residential, parts } };
 }
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */

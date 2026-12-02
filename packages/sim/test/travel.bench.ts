@@ -13,6 +13,12 @@ import { ROUTING_BALANCE } from "../src/roads/routing";
 import { terrainOf } from "../src/terrain/cache";
 import { rebuildTravelTimesNow, travelTimesBytes, travelZoneSources } from "../src/travel-times";
 import { loadScaleCity } from "./scale-fixture";
+import { assignmentOff } from "./assignment-switch";
+
+// No daily assignment: since #479 a morning peak's landing starts a rebuild
+// of its own, which would land in the middle of the rebuild this measures
+// after one BuildRoad. Off before the load, for good: the bench is all one file.
+assignmentOff();
 
 const LINE = 96;
 const SPAN = 6 * LINE;

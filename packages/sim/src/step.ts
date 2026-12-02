@@ -20,7 +20,9 @@ import { applyPending, type DroppedCommand } from "./commands";
 import { catchUpDerived } from "./derived";
 import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
-import { endTravelStep, stepTravel } from "./travel-times";
+import { endTravelStep, stepTravel, travelAfterAssignment } from "./travel-times";
+import { assignmentPeriod } from "./traffic/assign";
+import { MORNING_PEAK } from "./traffic/traffic";
 import { settleCells } from "./zoning/cell-index";
 
 /** One part of the per-tick update. Systems run in array order. */
@@ -115,6 +117,9 @@ export const BUILDINGS_SYSTEM = "buildings";
  * (jobs/jobs.ts, M5-11), so every system in `SYSTEMS` reads what landed.
  * The commands, the cells and the travel rebuild come before it and read
  * the city as the tick before left it.
+ * A landing of the morning peak's assignment then starts a rebuild of the
+ * travel times, if none is running (travel-times.ts, #479), so job matching
+ * on that tick reads the last whole table while it runs.
  * `jobs` is where their work runs; Node tests and replays leave it to
  * `INLINE_JOBS`. A host with a worker must not call `step` on a land tick
  * before it holds the output (`jobsLandingNext`).
@@ -140,7 +145,11 @@ export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INL
   // Paused or not, like the cells: a change made while paused still rebuilds.
   timed(timer, TRAVEL_SYSTEM, () => stepTravel(state));
   if (state.speed === 0) return dropped;
+  const trafficFrom = state.traffic.from;
   timed(timer, BACKGROUND_SYSTEM, () => stepJobs(state, jobs));
+  // An assignment of the morning peak that landed starts a rebuild of the
+  // travel times on its congested times, unless one is running (#479).
+  if (state.traffic.from !== trafficFrom && assignmentPeriod(state.traffic.from) === MORNING_PEAK) timed(timer, TRAVEL_SYSTEM, () => travelAfterAssignment(state));
   for (const system of SYSTEMS) {
     timed(timer, system.name, () => system.run(state));
   }
