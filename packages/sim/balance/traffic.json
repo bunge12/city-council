@@ -67,8 +67,8 @@
     "source": "Bureau of Public Roads, Traffic Assignment Manual (1964): the standard volume delay curve, with 0.15 and 4."
   },
   "assignment": {
-    "_about": "How assignment runs (#475, #477). `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. `routeStepSeconds` is the step the search prices each edge to: 1 over a whole power of two. `enabled` turns the daily job on. It is off until issue #478 brings the job inside its window on the scale cities: one job takes about 3, 12 and 22 s of worker time on the cities of 50,000, 200,000 and 500,000 residents, against 1.25 s between start and land at 4x (#477). Nothing reads the volumes before issue #479. The job starts at tick `startTick` of each game day (0 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Issue #475 measures how far after the start the Low reference class finishes, and may move it.",
-    "enabled": false,
+    "_about": "How assignment runs (#475, #477, #478). `enabled` turns the daily job on. The job starts at tick `startTick` of each game day (1 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Each job routes one period, in turn by game day: the morning peak on a day whose number is a multiple of 4, then midday, the evening peak and night, so each period is routed every fourth game day and the other three keep their figures (#478). `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. `routeStepSeconds` is the step the search prices each edge to: 1 over a whole power of two. A trip to a destination within `nearZones` zones of its origin along both axes is near and is routed from its origin zone alone. A longer trip shares one search with every long trip from the square group of `groupZones` by `groupZones` zones its origin is in, started from all the group's joins at once: it drives from its own zone to the join that search leaves the group from, then on the search's route (#478).",
+    "enabled": true,
     "blendShare": {
       "value": 0.5,
       "sourceYear": 2026,
@@ -87,10 +87,19 @@
       "source": "Design figure (#477). The search prices each edge to the nearest eighth of a second, so two routes whose congested times differ by less than that tie and the lower ids win, as on free-flow roads. Without it a fixed blend share flips a pair between two near-equal routes every day on differences of microseconds, and the volumes never settle. A whole power of two of a second, so every sum of edges is exact."
     },
     "landAfterTicks": {
-      "value": 50,
+      "value": 99,
       "sourceYear": 2026,
-      "source": "Placeholder. Half a game day, 1.25 s at 4x, until issue #475 measures the worker on the Low reference class.",
-      "placeholder": true
+      "source": "Design figure (#478). As long as a job can take without overlapping the next: 2.475 s at 4x, a job started on tick 10 landing on tick 9 of the next game day, the tick before the next job starts. The bench holds the job's worker time on the 500,000 city to half of that, for the Low reference class (budgets.json, `assignment.job`)."
+    },
+    "groupZones": {
+      "value": 3,
+      "sourceYear": 2026,
+      "source": "Design figure (#478). Groups of 3 by 3 zones, 750 m across, take the searches for long trips on the 500,000 city from about 1,220 a period to about 160, and each zone keeps a short search of its own for its near trips and its way out of the group."
+    },
+    "nearZones": {
+      "value": 2,
+      "sourceYear": 2026,
+      "source": "Design figure (#478). A destination up to 2 zones away along both axes, at least 500 m past the origin zone's edge, is routed from the origin zone itself. A wider ring routes more trips from their own zone and makes each zone's search longer."
     }
   },
   "sparse": {

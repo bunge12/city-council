@@ -1,27 +1,32 @@
 // Assignment (M5-13, PRD "Assignment"): the trips load onto the roads as
 // flows, and each road segment gets a volume and a congested time in each
-// period, once a game day.
+// period.
 //
-// A background job (jobs/jobs.ts, M5-11). On its start tick `input` copies
-// the trips' input (trips.ts), the node lists the search walks, and the
+// A background job (jobs/jobs.ts, M5-11), once a game day. On its start
+// tick `input` copies the trips' input (trips.ts), the node lists, and the
 // volumes and times in state as they hold for each segment (traffic.ts).
-// `run` builds the traffic zones and the trip table from that copy, then
-// for each period:
+// Each job routes one period, in turn by game day (`assignmentPeriod`,
+// #478), and the other three keep their figures. `run` builds the traffic
+// zones and the trip table from the copy, then for that period:
 //
-// 1. routes each origin zone with trips, one search started from all its
-//    joining nodes at once, each at its start time (zones.ts), on the
-//    congested graph: a road edge costs the segment's time in state plus
-//    the delay of the junction it enters (roads/junctions.ts), to the
-//    nearest `routeStepSeconds`, an eighth of a second: a difference in
-//    congestion smaller than that never moves a route, which a fixed blend
-//    share would otherwise flip between near-equal routes every day. The search
-//    runs until every node its destinations can arrive at is settled.
-//    A destination zone is reached at the join where the drive to it plus
-//    the join's start time is least, the lower node on a tie; an outside
-//    connection at its node;
+// 1. routes the trips on the congested graph: a road edge costs the
+//    segment's time in state plus the delay of the junction it enters
+//    (roads/junctions.ts), in whole route steps of `routeStepSeconds`, an
+//    eighth of a second: a difference in congestion smaller than that never
+//    moves a route, which a fixed blend share would otherwise flip between
+//    near-equal routes every day. A trip to a destination within
+//    `nearZones` of its origin is routed by a search from its origin zone's
+//    joins, each at its start time (zones.ts). A longer trip shares one
+//    search with every long trip from its group of `groupZones` by
+//    `groupZones` zones, started from all the group's joins at once, and
+//    drives from its own zone to the join that search's route leaves the
+//    group from (#478, `assignPeriod`). A search runs until every node its
+//    destinations can arrive at is settled. A destination zone is reached at
+//    the join where the drive to it plus the join's start time is least,
+//    the lower node on a tie; an outside connection at its node;
 // 2. puts each pair's cars, commutes, shopping and freight together, on
 //    every segment of its route: an all-or-nothing pass. The routes from
-//    one origin form a tree, so the cars are carried back up it from each
+//    one search form a tree, so the cars are carried back up it from each
 //    destination's node, in whole thousandths of a car, and sum exactly in
 //    any order. A trip inside one zone goes on the zone's own streets,
 //    those of a joining type on the ground at its joining nodes, shared
@@ -37,11 +42,13 @@
 // touched since the job started (traffic.ts), and the rest read as empty
 // at free-flow time until the next job.
 //
-// The search breaks every tie by id as M1's does (routing.ts): of two
-// nodes at the same time the lower is settled first, and of two ways into
-// a node at the same time the one over the lower segment wins. So the
-// route, and with it the output, never depends on the machine or on where
-// the job ran. Exact arithmetic only (CLAUDE.md rule 6).
+// The search breaks every tie by id as M1's does (routing.ts): of two ways
+// into a node at the same time the one over the lower segment wins, and
+// every edge costs at least a step, so the order it settles nodes due at
+// the same time changes nothing. So the route, and with it the output,
+// never depends on the machine or on where the job ran. Nothing is kept
+// from one job to the next but state. Exact arithmetic only (CLAUDE.md
+// rule 6).
 
 import { ROAD_TYPES } from "../roads/balance";
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
@@ -51,9 +58,9 @@ import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { TRAFFIC_PERIODS, isRoadSegment, trafficFreight, trafficTime, trafficVolume } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
-import { TRAFFIC_ZONES, type TrafficZones } from "./zones";
+import { TRAFFIC_PERIODS } from "./traffic";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
+import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
 
@@ -64,24 +71,32 @@ export interface AssignmentInput extends TripsInput {
   segNextA: Int32Array;
   segNextB: Int32Array;
   segLength: Float64Array;
-  /** By segment and period: the volume, its freight part and the time as they hold now (traffic.ts), 0 for a segment that is not a live road. */
+  /**
+   * By segment, in the period the job routes: the volume, its freight part
+   * and the time, as they hold now (traffic.ts), 0 for a segment that is
+   * not a live road. Only that period's: the start tick's step copies them,
+   * so the fewer bytes the better (#478).
+   */
   volume: Float64Array;
   freight: Float64Array;
   time: Float64Array;
   /** The start tick. */
   start: Float64Array;
+  /** The period this job routes: the start's game day, in turn (`assignmentPeriod`). */
+  period: Float64Array;
 }
 
 /**
  * The roads a search walks and prices: the job's copy, or a network itself
  * with its outside connections (routes.ts, #489).
  */
-export type RouteGraph = Pick<AssignmentInput, "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "connections">;
+export type RouteGraph = Pick<AssignmentInput, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segFlags" | "connections">;
 
-/** What the job gives: by segment and period, for every segment id when it started. */
+/** What the job gives: by segment, for every segment id when it started, in the period it routed. `apply` keeps the other periods' figures. */
 export interface AssignmentOutput extends JobData {
-  /** The start tick, for `apply` to tell which segments changed since. */
+  /** The start tick, for `apply` to tell which segments changed since, and the period routed. */
   start: Float64Array;
+  period: Float64Array;
   volume: Float64Array;
   freight: Float64Array;
   time: Float64Array;
@@ -89,20 +104,40 @@ export interface AssignmentOutput extends JobData {
   routed: Float64Array;
 }
 
-/** Copies what the job reads out of `state` as it is now. Fresh arrays; writes nothing. */
-export function assignmentInput(state: SimState): AssignmentInput {
+/** The period the job started on `tick` routes: one a game day, in the order of PERIODS, the morning peak on each fourth day from the first. */
+export function assignmentPeriod(tick: number): number {
+  return Math.floor(tick / TIME.ticksPerDay) % P;
+}
+
+/**
+ * Copies what the job reads out of `state` as it is now, to route period
+ * `period`: the one the start's game day falls on unless given. Fresh
+ * arrays; writes nothing.
+ */
+export function assignmentInput(state: SimState, period = assignmentPeriod(state.tick)): AssignmentInput {
   const net = state.roads;
   const segs = segmentIdLimit(net);
-  const volume = new Float64Array(segs * P);
-  const freight = new Float64Array(segs * P);
-  const time = new Float64Array(segs * P);
-  for (let seg = 0; seg < segs; seg++) {
-    if (!isRoadSegment(net, seg)) continue;
-    for (let p = 0; p < P; p++) {
-      volume[seg * P + p] = trafficVolume(state, seg, p);
-      freight[seg * P + p] = trafficFreight(state, seg, p);
-      time[seg * P + p] = trafficTime(state, seg, p);
-    }
+  const volume = new Float64Array(segs);
+  const freight = new Float64Array(segs);
+  const time = new Float64Array(segs);
+  // As trafficVolume, trafficFreight and trafficTime read them, in that
+  // period. `isRoadSegment` and `trafficHolds` written out over locals: as
+  // calls, the loop alone took 1.5 ms of the start tick's step on the
+  // 200,000 city (#478).
+  const t = state.traffic;
+  const { segFlags, segNetwork } = net;
+  const { stamp, from } = t;
+  const figures = t.volume.length;
+  const stamps = stamp.length;
+  const end = Math.min(segs, segFlags.length);
+  for (let seg = 0; seg < end; seg++) {
+    if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    if (from >= 0 && (seg + 1) * P <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from) {
+      const i = seg * P + period;
+      volume[seg] = t.volume[i] ?? 0;
+      freight[seg] = t.freight[i] ?? 0;
+      time[seg] = t.time[i] ?? 0;
+    } else time[seg] = freeFlowTime(net, seg, true);
   }
   return {
     ...tripsInput(state),
@@ -114,6 +149,7 @@ export function assignmentInput(state: SimState): AssignmentInput {
     freight,
     time,
     start: Float64Array.of(state.tick),
+    period: Float64Array.of(period),
   };
 }
 
@@ -129,36 +165,68 @@ const OWN_STREET = Uint8Array.from(ROAD_TYPES, (t) => (TRAFFIC_BALANCE.zones.joi
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
 const STEPS_PER_SECOND = 1 / ROUTE_STEP;
 
-/** `seconds` to the nearest route step, half a step up: what the search prices an edge at. At least one step, so no edge is free. */
-export function routeSeconds(seconds: number): number {
+/** `seconds` in whole route steps, to the nearest, half a step up: what the search prices an edge at. At least one step, so no edge is free. */
+export function routeSteps(seconds: number): number {
   const steps = Math.floor(seconds * STEPS_PER_SECOND + 0.5);
-  return (steps < 1 ? 1 : steps) * ROUTE_STEP;
+  return steps < 1 ? 1 : steps;
 }
 
-/** A join's start time to the nearest route step, which may be none. */
-function startSeconds(seconds: number): number {
-  return Math.floor(seconds * STEPS_PER_SECOND + 0.5) * ROUTE_STEP;
+/** `seconds` to the nearest route step: `routeSteps` in seconds. */
+export function routeSeconds(seconds: number): number {
+  return routeSteps(seconds) * ROUTE_STEP;
+}
+
+/** A join's start time in whole route steps, to the nearest, which may be none. */
+function startSteps(seconds: number): number {
+  return Math.floor(seconds * STEPS_PER_SECOND + 0.5);
 }
 
 /** By period: its hours. */
 const HOURS = PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
 
-const NO_EDGE = -1;
-
 // ---- The work ----
 
-/** What every period's pass shares: the trips, the zones and the roads. */
-export interface AssignmentWork {
-  input: AssignmentInput;
+/**
+ * What routing reads, whoever asks: the job's pass, or a question about
+ * the routes it gave (routes.ts, #489), so both route by the same rules.
+ */
+export interface Router {
+  graph: RouteGraph;
+  /** The roads as the search walks them. */
+  rows: RouteRows;
   zones: TrafficZones;
-  table: TripTable;
   /** By node: the delay of the junction there. */
   delay: Float64Array;
+  /** By outside connection: the zone its node is in. */
+  connectionZone: Int32Array;
+  /** The group searches, and each zone's own. */
+  search: ZoneSearch;
+  local: ZoneSearch;
+}
+
+/** A router over `graph`, whose zones are `zones` and junction delays `delay`. */
+export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array): Router {
+  const nodes = graph.nodeFlags.length;
+  const piece = piecesOf(graph);
+  return {
+    graph,
+    rows: routeRowsOf(graph),
+    zones,
+    delay,
+    connectionZone: Int32Array.from(graph.connections, (node) => (node >= 0 ? trafficZoneAt(graph.nodeX[node] ?? 0, graph.nodeZ[node] ?? 0) : NO_ZONE)),
+    search: new ZoneSearch(nodes, piece),
+    local: new ZoneSearch(nodes, piece),
+  };
+}
+
+/** What every period's pass shares: the trips, the zones and the roads. */
+export interface AssignmentWork extends Router {
+  input: AssignmentInput;
+  table: TripTable;
   /** By zone: its own streets are `ownFirst[z]` up to `ownFirst[z + 1]` in `ownSeg`, ascending, each with its share of the zone's length. */
   ownFirst: Int32Array;
   ownSeg: Int32Array;
   ownShare: Float64Array;
-  search: ZoneSearch;
   output: AssignmentOutput;
 }
 
@@ -166,7 +234,6 @@ export interface AssignmentWork {
 export function prepareAssignment(input: AssignmentInput): AssignmentWork {
   const zones = tripZonesOf(input);
   const table = tripsOf(input, zones);
-  const nodes = input.nodeFlags.length;
   const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
   const delay = junctionDelays(input as unknown as RoadNetwork);
@@ -196,14 +263,24 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
     ownFirst[z + 1] = own.length;
   }
 
+  // A segment that is not a live road keeps 0 everywhere; `assignPeriod` writes the rest.
   const output: AssignmentOutput = {
     start: input.start.slice(),
-    volume: new Float64Array(segs * P),
-    freight: new Float64Array(segs * P),
-    time: new Float64Array(segs * P),
+    period: input.period.slice(),
+    volume: input.volume.slice(),
+    freight: input.freight.slice(),
+    time: input.time.slice(),
     routed: input.time.slice(),
   };
-  return { input, zones, table, delay, ownFirst, ownSeg: Int32Array.from(own), ownShare: Float64Array.from(share), search: new ZoneSearch(nodes), output };
+  return {
+    ...routerOf(input, zones, delay),
+    input,
+    table,
+    ownFirst,
+    ownSeg: Int32Array.from(own),
+    ownShare: Float64Array.from(share),
+    output,
+  };
 }
 
 /** By node of `net`: the delay of the junction there, 0 where there is none. */
@@ -227,132 +304,314 @@ function ownStreet(input: AssignmentInput, seg: number): boolean {
 }
 
 /**
- * By edge, `2 * seg` from A to B and `2 * seg + 1` back: the congested cost
- * in period `period`, the segment's time and the delay of the junction the
- * edge enters to the nearest route step, or NO_EDGE.
+ * By way of `router.rows`: the congested cost in whole route steps, the
+ * segment's time plus the delay of the junction the way enters. `time`
+ * holds `periods` figures a segment, and the one read is `period`'s: a
+ * job's input holds one, state's traffic every period.
  */
-export function congestedEdges(work: AssignmentWork, period: number): Float64Array {
-  return routeEdges(work.input, work.input.time, work.delay, period);
-}
-
-/**
- * `congestedEdges` on any roads: `time` holds each segment's seconds by
- * segment and period, `delay` each node's junction delay.
- */
-export function routeEdges(graph: RouteGraph, time: Float64Array, delay: Float64Array, period: number): Float64Array {
-  const segs = graph.segFlags.length;
-  const edge = new Float64Array(2 * segs).fill(NO_EDGE);
-  for (let seg = 0; seg < segs; seg++) {
-    if (((graph.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || graph.segNetwork[seg] !== NETWORK_ROAD) continue;
-    const t = time[seg * P + period] ?? 0;
-    edge[2 * seg] = routeSeconds(t + (delay[graph.segB[seg] ?? 0] ?? 0));
-    if (ONE_WAY[graph.segType[seg] ?? 0] !== 1) edge[2 * seg + 1] = routeSeconds(t + (delay[graph.segA[seg] ?? 0] ?? 0));
+export function wayCosts(router: Router, time: Float64Array, period = 0, periods = 1): Float64Array {
+  const { delay, rows } = router;
+  const cost = new Float64Array(rows.to.length);
+  for (let w = 0; w < cost.length; w++) {
+    const seg = rows.seg[w] ?? 0;
+    cost[w] = routeSteps((time[seg * periods + period] ?? 0) + (delay[rows.to[w] ?? 0] ?? 0));
   }
-  return edge;
+  return cost;
 }
 
-/** Adds `trips`' row for `origin` into `into`: thousandths of a car in `period` by destination. */
-function rowOf(trips: ClassTrips, origin: number, period: number, into: Map<number, number>): void {
-  for (let i = trips.first[origin] ?? 0; i < (trips.first[origin + 1] ?? 0); i++) {
-    const cars = trips.cars[i * P + period] ?? 0;
-    if (cars === 0) continue;
-    const to = trips.to[i] ?? 0;
-    into.set(to, (into.get(to) ?? 0) + cars);
+/** The zone destination `d` is in: its own, or for an outside connection the zone its node is in. */
+function zoneOfDestination(work: Router, d: number): number {
+  return d >= OUTSIDE_DESTINATION ? (work.connectionZone[d - OUTSIDE_DESTINATION] ?? NO_ZONE) : d;
+}
+
+/** Whether destination `d` is near origin zone `o`: within `nearZones` zones of it along both axes. */
+export function nearTrip(work: Router, o: number, d: number): boolean {
+  const z = zoneOfDestination(work, d);
+  if (z === NO_ZONE) return false;
+  const dr = Math.floor(z / TRAFFIC_ZONES_PER_SIDE) - Math.floor(o / TRAFFIC_ZONES_PER_SIDE);
+  const dc = (z % TRAFFIC_ZONES_PER_SIDE) - (o % TRAFFIC_ZONES_PER_SIDE);
+  const r = TRAFFIC_BALANCE.assignment.nearZones.value;
+  return dr <= r && dr >= -r && dc <= r && dc >= -r;
+}
+
+/** Groups along each side of the map, and the zones of group `g`, ascending. */
+const GROUP_SIDE = (): number => TRAFFIC_BALANCE.assignment.groupZones.value;
+const groupsPerSide = (): number => Math.ceil(TRAFFIC_ZONES_PER_SIDE / GROUP_SIDE());
+function groupZones(g: number): number[] {
+  const side = GROUP_SIDE();
+  const per = groupsPerSide();
+  const r0 = Math.floor(g / per) * side;
+  const c0 = (g % per) * side;
+  const out: number[] = [];
+  for (let r = r0; r < Math.min(r0 + side, TRAFFIC_ZONES_PER_SIDE); r++) for (let c = c0; c < Math.min(c0 + side, TRAFFIC_ZONES_PER_SIDE); c++) out.push(r * TRAFFIC_ZONES_PER_SIDE + c);
+  return out;
+}
+
+/** The group zone `zone` is in. */
+export function groupOf(zone: number): number {
+  const side = GROUP_SIDE();
+  return Math.floor(Math.floor(zone / TRAFFIC_ZONES_PER_SIDE) / side) * groupsPerSide() + Math.floor((zone % TRAFFIC_ZONES_PER_SIDE) / side);
+}
+
+/** Begins a group search: from every join of group `g`'s zones at once, at no start time. Aim it, then `go`. */
+function beginGroup(work: Router, search: ZoneSearch, g: number): void {
+  const { zones } = work;
+  search.begin();
+  for (const z of groupZones(g)) for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) search.start(zones.node[k] ?? NONE, 0);
+}
+
+/** One origin zone's trips in a period: by destination, ascending, its cars and their freight part in thousandths, whether it is near, and for a long trip where the group search arrives and leaves the group. */
+interface OriginRow {
+  o: number;
+  to: Int32Array;
+  cars: Float64Array;
+  freight: Float64Array;
+  near: Uint8Array;
+  arrive: Int32Array;
+  leave: Int32Array;
+}
+
+/** Zone `o`'s trips in period `period`, every class together, into a row; `scratch` is by destination, zero, and left zero. */
+function originRow(work: AssignmentWork, o: number, period: number, scratch: { cars: Float64Array; freight: Float64Array }): OriginRow {
+  const dests: number[] = [];
+  const add = (trips: ClassTrips, into: Float64Array, list: boolean): void => {
+    for (let i = trips.first[o] ?? 0; i < (trips.first[o + 1] ?? 0); i++) {
+      const cars = trips.cars[i * P + period] ?? 0;
+      if (cars === 0) continue;
+      const to = trips.to[i] ?? 0;
+      if (list && (scratch.cars[to] ?? 0) === 0) dests.push(to);
+      into[to] = (into[to] ?? 0) + cars;
+    }
+  };
+  for (const c of TRIP_CLASSES) add(work.table[c], scratch.cars, true);
+  add(work.table.freight, scratch.freight, false);
+  dests.sort((x, y) => x - y);
+  const n = dests.length;
+  const row: OriginRow = { o, to: Int32Array.from(dests), cars: new Float64Array(n), freight: new Float64Array(n), near: new Uint8Array(n), arrive: new Int32Array(n).fill(NONE), leave: new Int32Array(n).fill(NONE) };
+  for (let k = 0; k < n; k++) {
+    const d = dests[k] ?? 0;
+    row.cars[k] = scratch.cars[d] ?? 0;
+    row.freight[k] = scratch.freight[d] ?? 0;
+    scratch.cars[d] = 0;
+    scratch.freight[d] = 0;
+    row.near[k] = d === o || nearTrip(work, o, d) ? 1 : 0;
   }
-}
-
-/**
- * Each origin zone with trips in `period`, in ascending order, routed on
- * `edge`: `visit` gets the origin, its cars and its freight by destination
- * in thousandths of a car, and its destinations ascending when any lies
- * outside the zone, in which case `work.search` holds the routes to them
- * until `visit` returns. Null when every trip stays inside the zone, and no
- * search ran. What the pass loads (`passOf`) and what a query asks of it
- * (routes.ts, #489) walk the same origins, the same way.
- */
-export function routeOrigins(
-  work: AssignmentWork,
-  period: number,
-  edge: Float64Array,
-  visit: (origin: number, cars: ReadonlyMap<number, number>, freight: ReadonlyMap<number, number>, dests: readonly number[] | null) => void,
-): void {
-  const { input, zones, table, search } = work;
-  const all = new Map<number, number>();
-  const cargo = new Map<number, number>();
-  for (let o = 0; o < TRAFFIC_ZONES; o++) {
-    all.clear();
-    cargo.clear();
-    for (const c of TRIP_CLASSES) rowOf(table[c], o, period, all);
-    rowOf(table.freight, o, period, cargo);
-    if (all.size === 0) continue;
-    if (all.size === 1 && all.has(o)) {
-      visit(o, all, cargo, null);
-      continue;
-    }
-    const dests = [...all.keys()].sort((a, b) => a - b);
-    search.run(input, edge, zones, o, dests);
-    visit(o, all, cargo, dests);
-  }
-}
-
-/** One period's all-or-nothing pass, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
-export function passOf(work: AssignmentWork, period: number): { cars: Float64Array; freight: Float64Array } {
-  const { input, zones, search } = work;
-  const segs = input.segFlags.length;
-  const pass = new Float64Array(segs);
-  const passFreight = new Float64Array(segs);
-  routeOrigins(work, period, congestedEdges(work, period), (o, all, cargo, dests) => {
-    // A trip inside the zone goes on its own streets.
-    const inside = all.get(o) ?? 0;
-    if (inside > 0) {
-      const insideFreight = cargo.get(o) ?? 0;
-      for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
-        const seg = work.ownSeg[k] ?? 0;
-        const s = work.ownShare[k] ?? 0;
-        pass[seg] = (pass[seg] ?? 0) + inside * s;
-        passFreight[seg] = (passFreight[seg] ?? 0) + insideFreight * s;
-      }
-    }
-    if (dests === null) return;
-    for (const d of dests) {
-      if (d === o) continue;
-      const node = arrivalNode(search, zones, input, d);
-      if (node === NONE) continue;
-      search.load(node, all.get(d) ?? 0, cargo.get(d) ?? 0);
-    }
-    search.carry(input, pass, passFreight);
-  });
-  return { cars: pass, freight: passFreight };
+  return row;
 }
 
 /**
  * One period's pass: routes and loads every origin's trips, then blends
  * the pass into the volumes and works out the times, into `work.output`.
- * The passes of different periods share nothing but the input.
+ *
+ * Group by group, each the zones of a square of `groupZones` on a side:
+ *
+ * 1. One search from every join of the group's zones at once, aimed at
+ *    every destination of the group's long trips. Each long trip arrives
+ *    as any trip does, and leaves the group at the join the search's route
+ *    to it starts from.
+ * 2. For each zone of the group with trips: a trip inside it goes on its
+ *    own streets; then one search from its joins at their start times,
+ *    aimed at its near destinations and at the joins its long trips leave
+ *    the group from. A near trip is routed on it to its destination, and a
+ *    long trip to the join it leaves from and then on the group's route. A
+ *    long trip whose join this search cannot reach (a one-way the wrong
+ *    way) is routed from the zone alone, by one more search.
+ *
+ * `routePairs` walks every pair this way, for the pass (`passOf`) and for
+ * a question about it (routes.ts, #489), and `pairRoute` routes one pair by
+ * the same rules.
  */
-export function assignPeriod(work: AssignmentWork, period: number): void {
+export function assignPeriod(work: AssignmentWork): void {
+  const { cars, freight } = passOf(work);
+  blendPeriod(work, cars, freight);
+}
+
+/** What `routePairs` tells a walker, pair by pair. */
+export interface PairWalker {
+  /** A search has just run; its routes hold until it runs again. */
+  searched?(search: ZoneSearch): void;
+  /** Zone `o`'s trips inside it, in thousandths of a car and of freight: they go on its own streets. */
+  inside(o: number, cars: number, freight: number): void;
+  /**
+   * The trips from `o` to `d`, in thousandths of a car and of freight, on
+   * their route: in `local` to `node`, and for a long trip on from there in
+   * `group` to `arrive`, where it reaches its destination.
+   */
+  route(o: number, d: number, cars: number, freight: number, local: ZoneSearch, node: number, group: ZoneSearch | null, arrive: number): void;
+  /** Every pair on `search`'s routes has been told. */
+  done?(search: ZoneSearch): void;
+}
+
+/**
+ * Walks every pair of zones with trips in `period`, routed on `cost`
+ * (`wayCosts`), group by group as `assignPeriod` describes. A pair no route
+ * joins is not told.
+ */
+export function routePairs(work: AssignmentWork, period: number, cost: Float64Array, walker: PairWalker): void {
+  const { input, zones, search, local } = work;
+  const space = OUTSIDE_DESTINATION + input.connections.length;
+  const scratch = { cars: new Float64Array(space), freight: new Float64Array(space) };
+  const groups = groupsPerSide() * groupsPerSide();
+  for (let g = 0; g < groups; g++) {
+    const rows = groupZones(g).map((o) => originRow(work, o, period, scratch));
+    // 1. The group's long trips.
+    const anyLong = rows.some((row) => row.near.includes(0));
+    if (anyLong) {
+      beginGroup(work, search, g);
+      for (const row of rows) for (let k = 0; k < row.to.length; k++) if (row.near[k] === 0) search.aimAt(input, zones, row.to[k] ?? 0);
+      search.go(work.rows, cost);
+      search.findRoots();
+      walker.searched?.(search);
+      for (const row of rows) {
+        for (let k = 0; k < row.to.length; k++) {
+          if (row.near[k] === 1) continue;
+          const arrive = arrivalNode(search, zones, input, row.to[k] ?? 0);
+          row.arrive[k] = arrive;
+          if (arrive !== NONE) row.leave[k] = search.rootOf(arrive);
+        }
+      }
+    }
+    // 2. Each zone's own search.
+    for (const row of rows) {
+      const { o, to, cars, freight, near, arrive, leave } = row;
+      let aims = 0;
+      let alone = 0;
+      for (let k = 0; k < to.length; k++) {
+        if ((to[k] ?? 0) === o) walker.inside(o, cars[k] ?? 0, freight[k] ?? 0);
+        else if (near[k] === 1 || leave[k] !== NONE) aims++;
+      }
+      if (aims === 0) continue;
+      local.begin();
+      local.startFrom(zones, o);
+      for (let k = 0; k < to.length; k++) {
+        const d = to[k] ?? 0;
+        if (d === o) continue;
+        if (near[k] === 1) local.aimAt(input, zones, d);
+        else if (leave[k] !== NONE) local.aim(leave[k] ?? NONE);
+      }
+      local.go(work.rows, cost);
+      walker.searched?.(local);
+      for (let k = 0; k < to.length; k++) {
+        const d = to[k] ?? 0;
+        if (d === o) continue;
+        if (near[k] === 1) {
+          const node = arrivalNode(local, zones, input, d);
+          if (node !== NONE) walker.route(o, d, cars[k] ?? 0, freight[k] ?? 0, local, node, null, NONE);
+        } else if (leave[k] !== NONE) {
+          if (local.reached(leave[k] ?? NONE)) walker.route(o, d, cars[k] ?? 0, freight[k] ?? 0, local, leave[k] ?? NONE, search, arrive[k] ?? NONE);
+          else {
+            // A join this zone cannot reach: the trip is routed from the zone alone.
+            near[k] = 2;
+            alone++;
+          }
+        }
+      }
+      walker.done?.(local);
+      if (alone === 0) continue;
+      local.begin();
+      local.startFrom(zones, o);
+      for (let k = 0; k < to.length; k++) if (near[k] === 2) local.aimAt(input, zones, to[k] ?? 0);
+      local.go(work.rows, cost);
+      walker.searched?.(local);
+      for (let k = 0; k < to.length; k++) {
+        if (near[k] !== 2) continue;
+        const node = arrivalNode(local, zones, input, to[k] ?? 0);
+        if (node !== NONE) walker.route(o, to[k] ?? 0, cars[k] ?? 0, freight[k] ?? 0, local, node, null, NONE);
+      }
+      walker.done?.(local);
+    }
+    if (anyLong) walker.done?.(search);
+  }
+}
+
+/** The all-or-nothing pass of the period the job routes, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
+export function passOf(work: AssignmentWork): { cars: Float64Array; freight: Float64Array } {
+  const segs = work.input.segFlags.length;
+  const period = work.input.period[0] ?? 0;
+  const pass = new Float64Array(segs);
+  const passFreight = new Float64Array(segs);
+  routePairs(work, period, wayCosts(work, work.input.time), {
+    inside: (o, cars, freight) => {
+      for (let j = work.ownFirst[o] ?? 0; j < (work.ownFirst[o + 1] ?? 0); j++) {
+        const seg = work.ownSeg[j] ?? 0;
+        const share = work.ownShare[j] ?? 0;
+        pass[seg] = (pass[seg] ?? 0) + cars * share;
+        passFreight[seg] = (passFreight[seg] ?? 0) + freight * share;
+      }
+    },
+    route: (_o, _d, cars, freight, local, node, group, arrive) => {
+      local.load(node, cars, freight);
+      group?.load(arrive, cars, freight);
+    },
+    done: (search) => search.carry(pass, passFreight),
+  });
+  return { cars: pass, freight: passFreight };
+}
+
+/** Blends the pass into the volumes of the period the job routes, then works out each segment's time from the BPR curve, into `work.output`. */
+export function blendPeriod(work: AssignmentWork, pass: Float64Array, passFreight: Float64Array): void {
   const { input, output } = work;
   const segs = input.segFlags.length;
-  const { cars: pass, freight: passFreight } = passOf(work, period);
-
   // Blend, then the BPR curve.
   const share = TRAFFIC_BALANCE.assignment.blendShare.value;
   const alpha = TRAFFIC_BALANCE.congestion.alpha;
-  const hours = HOURS[period] ?? 0;
+  const hours = HOURS[input.period[0] ?? 0] ?? 0;
   const net = input as unknown as RoadNetwork;
   for (let seg = 0; seg < segs; seg++) {
     if (((input.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || input.segNetwork[seg] !== NETWORK_ROAD) continue;
-    const i = seg * P + period;
-    const old = input.volume[i] ?? 0;
-    const oldFreight = input.freight[i] ?? 0;
+    const old = input.volume[seg] ?? 0;
+    const oldFreight = input.freight[seg] ?? 0;
     const v = old + share * ((pass[seg] ?? 0) / CAR_UNITS - old);
     const f = oldFreight + share * ((passFreight[seg] ?? 0) / CAR_UNITS - oldFreight);
-    output.volume[i] = v;
-    output.freight[i] = f;
+    output.volume[seg] = v;
+    output.freight[seg] = f;
     const r = v / ((CAPACITY_PER_HOUR[input.segType[seg] ?? 0] ?? 1) * hours);
     const r2 = r * r;
-    output.time[i] = freeFlowTime(net, seg, true) * (1 + alpha * r2 * r2);
+    output.time[seg] = freeFlowTime(net, seg, true) * (1 + alpha * r2 * r2);
   }
+}
+
+/** A pair's route: its nodes from the origin's start join to where it reaches the destination, the segment between each two, and route steps to there from the origin zone's centre. */
+export interface PairRoute {
+  nodes: number[];
+  segments: number[];
+  steps: number;
+}
+
+/**
+ * The route the trips from zone `origin` to destination `destination` (a
+ * zone, or OUTSIDE_DESTINATION plus a connection) are given on `cost`
+ * (`wayCosts`), by the rules `routePairs` walks them by. Null for a trip
+ * inside one zone, which goes on the zone's own streets, and for a pair no
+ * route joins. Uses `router`'s searches.
+ */
+export function pairRoute(router: Router, cost: Float64Array, origin: number, destination: number): PairRoute | null {
+  const { graph, zones, search, local, rows } = router;
+  if (destination === origin) return null;
+  const alone = (): PairRoute | null => {
+    local.begin();
+    local.startFrom(zones, origin);
+    local.aimAt(graph, zones, destination);
+    local.go(rows, cost);
+    const node = arrivalNode(local, zones, graph, destination);
+    return node === NONE ? null : { ...local.routeTo(node), steps: local.stepsTo(node) };
+  };
+  if (nearTrip(router, origin, destination)) return alone();
+  beginGroup(router, search, groupOf(origin));
+  search.aimAt(graph, zones, destination);
+  search.go(rows, cost);
+  search.findRoots();
+  const arrive = arrivalNode(search, zones, graph, destination);
+  if (arrive === NONE) return null;
+  const leave = search.rootOf(arrive);
+  local.begin();
+  local.startFrom(zones, origin);
+  local.aim(leave);
+  local.go(rows, cost);
+  if (!local.reached(leave)) return alone();
+  const first = local.routeTo(leave);
+  const then = search.routeTo(arrive);
+  return { nodes: [...first.nodes, ...then.nodes.slice(1)], segments: [...first.segments, ...then.segments], steps: local.stepsTo(leave) + search.stepsTo(arrive) };
 }
 
 /** Where destination `d` is reached: an outside connection's node, or the zone's join with the least drive plus start time, the lower node on a tie. NONE when none was reached. */
@@ -366,7 +625,7 @@ export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick
   for (let k = zones.first[d] ?? 0; k < (zones.first[d + 1] ?? 0); k++) {
     const node = zones.node[k] ?? NONE;
     if (!search.reached(node)) continue;
-    const t = search.timeTo(node) + startSeconds(zones.startSeconds[k] ?? 0);
+    const t = search.stepsTo(node) + startSteps(zones.startSeconds[k] ?? 0);
     if (t < bestTime) {
       best = node;
       bestTime = t;
@@ -375,60 +634,100 @@ export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick
   return best;
 }
 
-/** The whole job's work: every period's pass on one input. A pure function of `input`. */
+/** The whole job's work: the pass of the period it routes, on one input. A pure function of `input`. */
 export function runAssignment(input: AssignmentInput): AssignmentOutput {
   const work = prepareAssignment(input);
-  for (let p = 0; p < P; p++) assignPeriod(work, p);
+  assignPeriod(work);
   return work.output;
 }
 
 /**
- * Writes `output` into state: the figures of every live road segment no
- * command touched since the job started, and empty figures at free-flow
- * time for the rest (traffic.ts). Every array is new.
+ * Writes `output` into state. A live road segment no command touched since
+ * the job started gets the job's figures in the period it routed, and in
+ * the other periods the figures it held when the job started, which are
+ * what state still holds for it: nothing writes them between landings, and
+ * one changed before the job started reads as empty at free flow
+ * (traffic.ts). Any other segment is empty at free flow in every period.
+ *
+ * Written into state's arrays where they still fit the roads, and into new
+ * ones only when the segment id limit moved. Four fresh arrays of every
+ * segment and period each game day made the sim thread's collector run a
+ * full collection every few days, and its work landed in other systems'
+ * steps (#478). Nothing outside the sim shares these arrays: a delta, a
+ * snapshot and a save each copy them.
  */
 export function applyAssignment(state: SimState, output: AssignmentOutput): void {
   const net = state.roads;
+  const old = state.traffic;
   const start = output.start[0] ?? 0;
+  const routedPeriod = output.period[0] ?? 0;
   const segs = segmentIdLimit(net);
-  const had = output.volume.length / P;
-  const volume = new Float64Array(segs * P);
-  const freight = new Float64Array(segs * P);
-  const time = new Float64Array(segs * P);
-  const routed = new Float64Array(segs * P);
-  const { stamp } = state.traffic;
+  const had = output.volume.length;
+  const fits = old.volume.length === segs * P && old.freight.length === segs * P && old.time.length === segs * P && old.routed.length === segs * P;
+  const volume = fits ? old.volume : new Float64Array(segs * P);
+  const freight = fits ? old.freight : new Float64Array(segs * P);
+  const time = fits ? old.time : new Float64Array(segs * P);
+  const routed = fits ? old.routed : new Float64Array(segs * P);
+  const { stamp } = old;
+  // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
+  const { segFlags, segNetwork } = net;
+  const oldFrom = old.from;
+  const oldFigures = old.volume.length;
+  const stamps = stamp.length;
   for (let seg = 0; seg < segs; seg++) {
-    if (!isRoadSegment(net, seg)) continue;
-    const kept = seg < had && (seg < stamp.length ? (stamp[seg] ?? 0) : 0) < start && (output.time[seg * P] ?? 0) > 0;
-    const t0 = kept ? 0 : freeFlowTime(net, seg, true);
-    for (let p = 0; p < P; p++) {
-      const i = seg * P + p;
-      if (kept) {
-        volume[i] = output.volume[i] ?? 0;
-        freight[i] = output.freight[i] ?? 0;
-        time[i] = output.time[i] ?? 0;
-        routed[i] = output.routed[i] ?? 0;
-      } else {
+    const at = seg * P;
+    if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
+      if (fits) for (let i = at; i < at + P; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
+      continue;
+    }
+    const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
+    const kept = seg < had && stamped < start && (output.time[seg] ?? 0) > 0;
+    // Read before anything below writes: `held` looks at `old.from` and the stamps, not the figures.
+    const held = kept && oldFrom >= 0 && (seg + 1) * P <= oldFigures && stamped < oldFrom;
+    if (held) {
+      // The other periods keep what they hold; only a copy into new arrays moves them.
+      if (!fits) {
+        for (let i = at; i < at + P; i++) {
+          volume[i] = old.volume[i] ?? 0;
+          freight[i] = old.freight[i] ?? 0;
+          time[i] = old.time[i] ?? 0;
+          routed[i] = old.routed[i] ?? 0;
+        }
+      }
+    } else {
+      // The free-flow time only where a figure needs it: working it out for every segment made the land tick's step slow (#478).
+      const t0 = freeFlowTime(net, seg, true);
+      for (let i = at; i < at + P; i++) {
+        volume[i] = 0;
+        freight[i] = 0;
         time[i] = t0;
         routed[i] = t0;
       }
+    }
+    if (kept) {
+      const i = at + routedPeriod;
+      volume[i] = output.volume[seg] ?? 0;
+      freight[i] = output.freight[seg] ?? 0;
+      time[i] = output.time[seg] ?? 0;
+      routed[i] = output.routed[seg] ?? 0;
     }
   }
   state.traffic = { stamp, from: start, volume, freight, time, routed };
 }
 
-const OUTPUT_KEYS = ["start", "volume", "freight", "time", "routed"] as const;
+const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick and four Float64Arrays by segment and period";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the period and four Float64Arrays by segment";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
+  const period = (o["period"] as Float64Array)[0];
+  if ((o["period"] as Float64Array).length !== 1 || !Number.isSafeInteger(period) || (period as number) < 0 || (period as number) >= P) return "its period is not a period";
   const length = (o["volume"] as Float64Array).length;
-  if (length % P !== 0) return "its arrays are not whole segments";
   for (const key of ["volume", "freight", "time", "routed"] as const) {
     const array = o[key] as Float64Array;
     if (array.length !== length) return "its arrays differ in length";
@@ -457,37 +756,151 @@ export const ASSIGNMENT_JOB: BackgroundJobKind = {
   landAfterTicks: TRAFFIC_BALANCE.assignment.landAfterTicks.value,
 };
 
+
 // ---- The search ----
 
 /**
+ * The roads the search walks, as compressed rows: node `n`'s ways out are
+ * `first[n]` up to `first[n + 1]`, each to node `to` over segment `seg`,
+ * the edge `edge` (`2 * seg` from A to B, `2 * seg + 1` back). Only edges a
+ * car may drive: live road segments, a one-way only from A to B. Built once
+ * a job from its input; the periods differ only in what each way costs.
+ */
+export interface RouteRows {
+  first: Int32Array;
+  to: Int32Array;
+  seg: Int32Array;
+  edge: Int32Array;
+  /** By node: 1 where it has one road and one way in over it, so the search reaches it only from the node at the road's other end. */
+  deadEnd: Uint8Array;
+}
+
+/** The ways out of every node of `input`'s roads, in segment order at each node. */
+export function routeRowsOf(input: RouteGraph): RouteRows {
+  const nodes = input.nodeFlags.length;
+  const segs = input.segFlags.length;
+  const first = new Int32Array(nodes + 1);
+  const drivable = (seg: number): boolean => ((input.segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && input.segNetwork[seg] === NETWORK_ROAD;
+  for (let seg = 0; seg < segs; seg++) {
+    if (!drivable(seg)) continue;
+    const a = (input.segA[seg] ?? 0) + 1;
+    first[a] = (first[a] ?? 0) + 1;
+    if (ONE_WAY[input.segType[seg] ?? 0] === 1) continue;
+    const b = (input.segB[seg] ?? 0) + 1;
+    first[b] = (first[b] ?? 0) + 1;
+  }
+  for (let n = 0; n < nodes; n++) first[n + 1] = (first[n + 1] ?? 0) + (first[n] ?? 0);
+  const ways = first[nodes] ?? 0;
+  const to = new Int32Array(ways);
+  const seg = new Int32Array(ways);
+  const edge = new Int32Array(ways);
+  const fill = first.slice(0, nodes);
+  for (let s = 0; s < segs; s++) {
+    if (!drivable(s)) continue;
+    const a = input.segA[s] ?? 0;
+    const b = input.segB[s] ?? 0;
+    let w = fill[a] ?? 0;
+    fill[a] = w + 1;
+    to[w] = b;
+    seg[w] = s;
+    edge[w] = 2 * s;
+    if (ONE_WAY[input.segType[s] ?? 0] === 1) continue;
+    w = fill[b] ?? 0;
+    fill[b] = w + 1;
+    to[w] = a;
+    seg[w] = s;
+    edge[w] = 2 * s + 1;
+  }
+  const roads = new Int32Array(nodes);
+  const waysIn = new Int32Array(nodes);
+  for (let s = 0; s < segs; s++) {
+    if (!drivable(s)) continue;
+    const a = input.segA[s] ?? 0;
+    const b = input.segB[s] ?? 0;
+    roads[a] = (roads[a] ?? 0) + 1;
+    roads[b] = (roads[b] ?? 0) + 1;
+  }
+  for (let w = 0; w < ways; w++) waysIn[to[w] ?? 0] = (waysIn[to[w] ?? 0] ?? 0) + 1;
+  const deadEnd = new Uint8Array(nodes);
+  for (let n = 0; n < nodes; n++) if (roads[n] === 1 && waysIn[n] === 1) deadEnd[n] = 1;
+  return { first, to, seg, edge, deadEnd };
+}
+
+/** Buckets in the search's ring, a power of two and a multiple of 32: 128 s of route steps. */
+const RING = 1024;
+const RING_MASK = RING - 1;
+const RING_WORDS = RING >>> 5;
+/** `next` of a node waiting in the far heap rather than in a bucket. */
+const FAR = -2;
+
+/**
  * One search per origin zone, from all its joins at their start times, to
- * every node its destinations arrive at. Dijkstra over a binary heap, with
- * M1's ties (routing.ts). Its arrays are kept from one search to the next
- * and told apart by a search number, so nothing one search leaves changes
- * the next one's answer.
+ * every node its destinations arrive at. Times are whole route steps, so
+ * the queue is Dial's: a ring of RING buckets one step wide, each a list of
+ * the nodes due at that time, holding every node due less than RING steps
+ * after the time the search is at. A node due later, past an edge congested
+ * beyond that, waits in a binary heap and moves into its bucket once the
+ * search comes within RING steps of it, so the ring never grows with the
+ * congestion. Every edge costs at least one step, so nodes due at the same
+ * time cannot reach each other, and the order the search takes them from
+ * one bucket changes no time and no route: of two ways into a node at the
+ * same time the one over the lower segment wins, as routing.ts has it. A
+ * dead end, a node with one way in and no other road, is settled as soon as
+ * its one neighbour is, since nothing can reach it sooner. Its arrays are
+ * kept from one search to the next and told apart by a search number, so
+ * nothing one search leaves changes the next one's answer.
  */
 export class ZoneSearch {
+  /** By node: route steps from the zone's centre, whole numbers. */
   private time: Float64Array;
+  /** By node: the segment and the node it was reached over, NONE at a start. */
   private via: Int32Array;
-  private stamp: Uint32Array;
-  private done: Uint8Array;
+  private parent: Int32Array;
+  /** By node: the start its route leaves from, once `findRoots` has run. */
+  private root: Int32Array;
+  /** By node: twice the search number while queued, and one more once settled. */
+  private mark: Uint32Array;
   private search = 0;
-  private heapTime = new Float64Array(64);
-  private heapNode = new Int32Array(64);
-  private size = 0;
+  /** The bucket ring: the first node due in each bucket, a bit for each bucket that holds one, and by node the next and the one before in its bucket. */
+  private head = new Int32Array(RING).fill(NONE);
+  private full = new Int32Array(RING_WORDS);
+  private next: Int32Array;
+  private prev: Int32Array;
+  /** Nodes in the ring. */
+  private inRing = 0;
+  /** The far heap: due times and nodes, earliest first. An entry whose node has since been offered sooner is passed over. */
+  private farTime = new Float64Array(64);
+  private farNode = new Int32Array(64);
+  private farSize = 0;
   /** Nodes in the order they were settled. */
   private order: Int32Array;
   private settled = 0;
+  /** Nodes aimed at and not yet settled, and the time the search is at. */
+  private left = 0;
+  private at = -1;
   /** By node: whether it is a node this search must settle, and thousandths of a car and of freight to carry from it. */
   private target: Uint32Array;
   private carsAt: Float64Array;
   private freightAt: Float64Array;
+  /**
+   * By node: the piece of road it is on, named by a node (trips.ts); and by
+   * that node, whether a start of this search is on the piece. A search
+   * aims only at nodes on a piece a start is on: one on another piece is
+   * never reached, and aiming at it would walk every road before stopping.
+   */
+  private piece: Int32Array;
+  private onPiece: Uint32Array;
 
-  constructor(nodes: number) {
+  constructor(nodes: number, piece: Int32Array) {
+    this.piece = piece;
+    this.onPiece = new Uint32Array(nodes);
     this.time = new Float64Array(nodes);
     this.via = new Int32Array(nodes);
-    this.stamp = new Uint32Array(nodes);
-    this.done = new Uint8Array(nodes);
+    this.parent = new Int32Array(nodes);
+    this.root = new Int32Array(nodes);
+    this.mark = new Uint32Array(nodes);
+    this.next = new Int32Array(nodes);
+    this.prev = new Int32Array(nodes);
     this.order = new Int32Array(nodes);
     this.target = new Uint32Array(nodes);
     this.carsAt = new Float64Array(nodes);
@@ -496,12 +909,17 @@ export class ZoneSearch {
 
   /** Whether `node` was settled by the last search. */
   reached(node: number): boolean {
-    return node >= 0 && this.stamp[node] === this.search && this.done[node] === 1;
+    return node >= 0 && this.mark[node] === 2 * this.search + 1;
+  }
+
+  /** Route steps to `node` in the last search, from the zone's centre, or Infinity. */
+  stepsTo(node: number): number {
+    return this.reached(node) ? (this.time[node] ?? 0) : Infinity;
   }
 
   /** Seconds to `node` in the last search, from the zone's centre. */
   timeTo(node: number): number {
-    return this.reached(node) ? (this.time[node] ?? Infinity) : Infinity;
+    return this.stepsTo(node) * ROUTE_STEP;
   }
 
   /** The segment the last search reached `node` over, NONE at a start. */
@@ -509,73 +927,224 @@ export class ZoneSearch {
     return this.reached(node) ? (this.via[node] ?? NONE) : NONE;
   }
 
+  /** The start the last search's route to `node` leaves from, NONE if not reached. Call `findRoots` after the search first. */
+  rootOf(node: number): number {
+    return this.reached(node) ? (this.root[node] ?? NONE) : NONE;
+  }
+
+  /** Works out the start every settled node's route leaves from, in the order they were settled: each after the node it was reached from. */
+  findRoots(): void {
+    const { order, parent, root } = this;
+    for (let i = 0; i < this.settled; i++) {
+      const node = order[i] ?? 0;
+      const from = parent[node] ?? NONE;
+      root[node] = from === NONE ? node : (root[from] ?? NONE);
+    }
+  }
+
+  /** The last search's route to settled `node`: its nodes from the start it leaves to `node`, and the segment between each two. Empty when not reached. */
+  routeTo(node: number): { nodes: number[]; segments: number[] } {
+    const nodes: number[] = [];
+    const segments: number[] = [];
+    if (!this.reached(node)) return { nodes, segments };
+    nodes.push(node);
+    for (let n = node; (this.via[n] ?? NONE) !== NONE; n = this.parent[n] ?? NONE) {
+      segments.push(this.via[n] ?? NONE);
+      nodes.push(this.parent[n] ?? NONE);
+    }
+    return { nodes: nodes.reverse(), segments: segments.reverse() };
+  }
+
   /**
    * Marks in `into`, by node, 1 for every node the last search settled
    * whose route crosses segment `seg`, and 0 for every other node it
    * settled. Nodes it did not settle are left as they were.
    */
-  crossings(graph: RouteGraph, seg: number, into: Uint8Array): void {
+  crossings(seg: number, into: Uint8Array): void {
     // A node is settled after the node its route comes from.
     for (let i = 0; i < this.settled; i++) {
       const node = this.order[i] ?? 0;
       const via = this.via[node] ?? NONE;
-      if (via === NONE) {
-        into[node] = 0;
-        continue;
-      }
-      const back = (graph.segB[via] === node ? graph.segA[via] : graph.segB[via]) ?? NONE;
-      into[node] = via === seg || into[back] === 1 ? 1 : 0;
+      into[node] = via === NONE ? 0 : via === seg || into[this.parent[node] ?? 0] === 1 ? 1 : 0;
     }
   }
 
-  /** The last search's route to settled `node`: its nodes from the start join to `node`, and the segment between each two. */
-  routeTo(graph: RouteGraph, node: number): { nodes: Int32Array; segments: Int32Array } {
-    const nodes: number[] = [node];
-    const segments: number[] = [];
-    for (let at = node, via = this.viaOf(at); via !== NONE; via = this.viaOf(at)) {
-      at = (graph.segB[via] === at ? graph.segA[via] : graph.segB[via]) ?? NONE;
-      segments.push(via);
-      nodes.push(at);
-    }
-    return { nodes: Int32Array.from(nodes.reverse()), segments: Int32Array.from(segments.reverse()) };
+  /**
+   * Searches from zone `origin`'s joins at their start times until every
+   * node `dests` arrive at is settled, or nothing is left. `cost` is each of
+   * `graph`'s ways in route steps (`wayCosts`).
+   */
+  run(input: RouteGraph, rows: RouteRows, cost: Float64Array, zones: TrafficZones, origin: number, dests: readonly number[]): void {
+    this.begin();
+    this.startFrom(zones, origin);
+    for (const d of dests) if (d !== origin) this.aimAt(input, zones, d);
+    this.go(rows, cost);
   }
 
-  /** Searches from zone `origin`'s joins until every node `dests` arrive at is settled, or nothing is left. */
-  run(input: RouteGraph, edge: Float64Array, zones: TrafficZones, origin: number, dests: readonly number[]): void {
-    this.search = (this.search + 1) >>> 0;
-    if (this.search === 0) {
-      this.stamp.fill(0);
+  /** Begins a new search: no start and no target yet, and an empty queue. */
+  begin(): void {
+    this.search++;
+    if (2 * this.search + 1 > 0xffffffff) {
+      this.mark.fill(0);
       this.target.fill(0);
+      this.onPiece.fill(0);
       this.search = 1;
     }
-    this.size = 0;
-    this.settled = 0;
-    // The nodes to settle before stopping.
-    let left = 0;
-    const mark = (node: number): void => {
-      if (node < 0 || this.target[node] === this.search) return;
-      this.target[node] = this.search;
-      left++;
-    };
-    for (const d of dests) {
-      if (d === origin) continue;
-      if (d >= OUTSIDE_DESTINATION) mark(input.connections[d - OUTSIDE_DESTINATION] ?? NONE);
-      else for (let k = zones.first[d] ?? 0; k < (zones.first[d + 1] ?? 0); k++) mark(zones.node[k] ?? NONE);
+    // The buckets the last search left nodes in, from their bits.
+    const { head, full } = this;
+    for (let word = 0; this.inRing > 0 && word < RING_WORDS; word++) {
+      for (let bits = full[word] ?? 0; bits !== 0; bits &= bits - 1) head[(word << 5) | (31 - Math.clz32(bits & -bits))] = NONE;
+      full[word] = 0;
     }
-    for (let k = zones.first[origin] ?? 0; k < (zones.first[origin + 1] ?? 0); k++) this.offer(zones.node[k] ?? NONE, startSeconds(zones.startSeconds[k] ?? 0), NONE);
-    while (left > 0) {
-      const node = this.pop();
-      if (node === NONE) break;
-      this.order[this.settled++] = node;
-      if (this.target[node] === this.search) left--;
-      const base = this.time[node] ?? 0;
-      for (let seg = input.nodeFirstSeg[node] ?? NONE; seg !== NONE; ) {
-        const forward = input.segA[seg] === node;
-        const cost = edge[forward ? 2 * seg : 2 * seg + 1] ?? NO_EDGE;
-        if (cost !== NO_EDGE) this.offer((forward ? input.segB[seg] : input.segA[seg]) ?? NONE, base + cost, seg);
-        seg = (forward ? input.segNextA[seg] : input.segNextB[seg]) ?? NONE;
+    this.inRing = 0;
+    this.farSize = 0;
+    this.left = 0;
+    this.at = -1;
+    this.settled = 0;
+  }
+
+  /** Makes `node` one the search must settle before it stops, unless no start is on its piece of road: the starts come first. */
+  aim(node: number): void {
+    if (node < 0 || this.target[node] === this.search) return;
+    const piece = this.piece[node] ?? NONE;
+    if (piece < 0 || this.onPiece[piece] !== this.search) return;
+    this.target[node] = this.search;
+    this.left++;
+  }
+
+  /** Aims at every node destination `d` can arrive at: a zone's joins, or an outside connection's node. */
+  aimAt(input: Pick<RouteGraph, "connections">, zones: TrafficZones, d: number): void {
+    if (d >= OUTSIDE_DESTINATION) this.aim(input.connections[d - OUTSIDE_DESTINATION] ?? NONE);
+    else for (let k = zones.first[d] ?? 0; k < (zones.first[d + 1] ?? 0); k++) this.aim(zones.node[k] ?? NONE);
+  }
+
+  /** Starts from zone `zone`'s joins, each at its start time. */
+  startFrom(zones: TrafficZones, zone: number): void {
+    for (let k = zones.first[zone] ?? 0; k < (zones.first[zone + 1] ?? 0); k++) this.start(zones.node[k] ?? NONE, startSteps(zones.startSeconds[k] ?? 0));
+  }
+
+  /** Starts from `node` at `steps`: the earlier time, then no segment over a segment, as routing.ts. All starts come before `go`. */
+  start(node: number, steps: number): void {
+    if (node < 0) return;
+    const seen = 2 * this.search;
+    if (this.mark[node] === seen) {
+      const old = this.time[node] ?? 0;
+      if (steps >= old) return;
+      this.dequeue(node, old);
+    }
+    this.mark[node] = seen;
+    const piece = this.piece[node] ?? NONE;
+    if (piece >= 0) this.onPiece[piece] = this.search;
+    this.via[node] = NONE;
+    this.parent[node] = NONE;
+    if (this.at < 0 || steps < this.at) {
+      // An earlier start: the ring's window moves back to it, so what is in the ring goes to the far heap and comes back as the search reaches it.
+      this.at = steps;
+      this.spill();
+    }
+    this.enqueue(node, steps);
+  }
+
+  /** Runs the search begun until every node aimed at is settled, or nothing is left. */
+  go(rows: RouteRows, cost: Float64Array): void {
+    const search = this.search;
+    const seen = 2 * search;
+    const settledMark = seen + 1;
+    const { time, via, parent, mark, head, full, next, prev, order, target } = this;
+    const { first, to, seg, deadEnd } = rows;
+    let { settled, left, at, inRing } = this;
+    while (left > 0 && (inRing > 0 || this.farSize > 0)) {
+      if (inRing === 0) at = Math.max(at, this.farTime[0] ?? at);
+      // Into the ring: every far node now due within one turn of it.
+      if (this.farSize > 0 && (this.farTime[0] ?? Infinity) < at + RING) {
+        this.inRing = inRing;
+        this.pull(at);
+        inRing = this.inRing;
+      }
+      if (inRing === 0) continue;
+      let b = at & RING_MASK;
+      let node = head[b] ?? NONE;
+      if (node === NONE) {
+        // On to the next bucket that holds a node: every node in the ring is due within one turn of it.
+        let word = b >>> 5;
+        let bits = ((full[word] ?? 0) >>> (b & 31)) << (b & 31);
+        while (bits === 0) {
+          word = (word + 1) & (RING_WORDS - 1);
+          bits = full[word] ?? 0;
+        }
+        const nb = (word << 5) | (31 - Math.clz32(bits & -bits));
+        at += (nb - b) & RING_MASK;
+        b = nb;
+        // A far node due before that bucket comes in first.
+        if (this.farSize > 0 && (this.farTime[0] ?? Infinity) < at + RING) continue;
+        node = head[b] ?? NONE;
+      }
+      // Off the front of its bucket.
+      const after = next[node] ?? NONE;
+      head[b] = after;
+      if (after !== NONE) prev[after] = NONE;
+      else full[b >>> 5] = (full[b >>> 5] ?? 0) & ~(1 << (b & 31));
+      inRing--;
+      mark[node] = settledMark;
+      order[settled++] = node;
+      if (target[node] === search) left--;
+      for (let w = first[node] ?? 0, end = first[node + 1] ?? 0; w < end; w++) {
+        const n = to[w] ?? 0;
+        const m = mark[n] ?? 0;
+        if (m === settledMark) continue;
+        const t = at + (cost[w] ?? 0);
+        const s = seg[w] ?? 0;
+        if (m === seen) {
+          const old = time[n] ?? 0;
+          if (t > old || (t === old && s >= (via[n] ?? NONE))) continue;
+          via[n] = s;
+          parent[n] = node;
+          if (t === old) continue;
+          // Out of its bucket; a far node's heap entry is left, and passed over when it comes up.
+          const before = prev[n] ?? NONE;
+          const later = next[n] ?? NONE;
+          if (later !== FAR) {
+            if (before === NONE) {
+              const ob = old & RING_MASK;
+              head[ob] = later;
+              if (later === NONE) full[ob >>> 5] = (full[ob >>> 5] ?? 0) & ~(1 << (ob & 31));
+            } else next[before] = later;
+            if (later !== NONE) prev[later] = before;
+            inRing--;
+          }
+        } else {
+          via[n] = s;
+          parent[n] = node;
+          if (deadEnd[n] === 1) {
+            // Nothing else reaches it: settled now, after the node it hangs from.
+            mark[n] = settledMark;
+            time[n] = t;
+            order[settled++] = n;
+            if (target[n] === search) left--;
+            continue;
+          }
+          mark[n] = seen;
+        }
+        if (t - at < RING) {
+          time[n] = t;
+          const nb = t & RING_MASK;
+          const h = head[nb] ?? NONE;
+          next[n] = h;
+          prev[n] = NONE;
+          if (h !== NONE) prev[h] = n;
+          else full[nb >>> 5] = (full[nb >>> 5] ?? 0) | (1 << (nb & 31));
+          head[nb] = n;
+          inRing++;
+        } else {
+          this.at = at;
+          this.enqueue(n, t);
+        }
       }
     }
+    this.settled = settled;
+    this.left = left;
+    this.at = at;
+    this.inRing = inRing;
   }
 
   /** Puts `cars` thousandths of a car, `freight` of them freight, at `node`, to carry back to the origin. */
@@ -585,97 +1154,110 @@ export class ZoneSearch {
   }
 
   /** Carries every load back up the tree of routes onto the segments it crosses, into `pass` and `passFreight`, and clears it. */
-  carry(input: RouteGraph, pass: Float64Array, passFreight: Float64Array): void {
+  carry(pass: Float64Array, passFreight: Float64Array): void {
+    const { order, carsAt, freightAt, via, parent } = this;
     for (let i = this.settled - 1; i >= 0; i--) {
-      const node = this.order[i] ?? 0;
-      const cars = this.carsAt[node] ?? 0;
+      const node = order[i] ?? 0;
+      const cars = carsAt[node] ?? 0;
       if (cars === 0) continue;
-      const freight = this.freightAt[node] ?? 0;
-      this.carsAt[node] = 0;
-      this.freightAt[node] = 0;
-      const seg = this.via[node] ?? NONE;
+      const freight = freightAt[node] ?? 0;
+      carsAt[node] = 0;
+      freightAt[node] = 0;
+      const seg = via[node] ?? NONE;
       if (seg === NONE) continue;
       pass[seg] = (pass[seg] ?? 0) + cars;
       passFreight[seg] = (passFreight[seg] ?? 0) + freight;
-      const back = (input.segB[seg] === node ? input.segA[seg] : input.segB[seg]) ?? NONE;
-      this.carsAt[back] = (this.carsAt[back] ?? 0) + cars;
-      this.freightAt[back] = (this.freightAt[back] ?? 0) + freight;
+      const back = parent[node] ?? NONE;
+      carsAt[back] = (carsAt[back] ?? 0) + cars;
+      freightAt[back] = (freightAt[back] ?? 0) + freight;
     }
   }
 
-  /** Offers `node` reached at `time` over `via` (NONE for a start): the earlier time, then the lower segment, as routing.ts. */
-  private offer(node: number, time: number, via: number): void {
-    if (node < 0) return;
-    if (this.stamp[node] === this.search) {
-      if (this.done[node]) return;
-      const old = this.time[node] ?? Infinity;
-      if (time > old || (time === old && via >= (this.via[node] ?? NONE))) return;
-      this.via[node] = via;
-      if (time === old) return;
-      this.time[node] = time;
-    } else {
-      this.stamp[node] = this.search;
-      this.done[node] = 0;
-      this.time[node] = time;
-      this.via[node] = via;
+  /** Queues `node` at `t` steps, at or after the time the search is at: in its bucket within one turn of the ring, else in the far heap. */
+  private enqueue(node: number, t: number): void {
+    this.time[node] = t;
+    if (t - this.at < RING) {
+      const b = t & RING_MASK;
+      const h = this.head[b] ?? NONE;
+      this.next[node] = h;
+      this.prev[node] = NONE;
+      if (h !== NONE) this.prev[h] = node;
+      else this.full[b >>> 5] = (this.full[b >>> 5] ?? 0) | (1 << (b & 31));
+      this.head[b] = node;
+      this.inRing++;
+      return;
     }
-    this.push(time, node);
-  }
-
-  private push(time: number, node: number): void {
-    if (this.size === this.heapTime.length) {
-      const t = new Float64Array(this.size * 2);
-      t.set(this.heapTime);
-      const n = new Int32Array(this.size * 2);
-      n.set(this.heapNode);
-      this.heapTime = t;
-      this.heapNode = n;
+    this.next[node] = FAR;
+    if (this.farSize === this.farTime.length) {
+      const times = new Float64Array(this.farSize * 2);
+      times.set(this.farTime);
+      const nodes = new Int32Array(this.farSize * 2);
+      nodes.set(this.farNode);
+      this.farTime = times;
+      this.farNode = nodes;
     }
-    let i = this.size++;
+    let i = this.farSize++;
     while (i > 0) {
-      const parent = (i - 1) >> 1;
-      const pt = this.heapTime[parent] ?? 0;
-      const pn = this.heapNode[parent] ?? 0;
-      if (!before(time, node, pt, pn)) break;
-      this.heapTime[i] = pt;
-      this.heapNode[i] = pn;
-      i = parent;
+      const up = (i - 1) >> 1;
+      const ut = this.farTime[up] ?? 0;
+      if (ut <= t) break;
+      this.farTime[i] = ut;
+      this.farNode[i] = this.farNode[up] ?? 0;
+      i = up;
     }
-    this.heapTime[i] = time;
-    this.heapNode[i] = node;
+    this.farTime[i] = t;
+    this.farNode[i] = node;
   }
 
-  private pop(): number {
-    const ht = this.heapTime;
-    const hn = this.heapNode;
-    while (this.size > 0) {
-      const time = ht[0] ?? 0;
-      const node = hn[0] ?? 0;
-      const lastTime = ht[--this.size] ?? 0;
-      const lastNode = hn[this.size] ?? 0;
+  /** Takes queued `node`, due at `old`, out of its bucket; one in the far heap is left there, and passed over when it comes up. */
+  private dequeue(node: number, old: number): void {
+    const before = this.prev[node] ?? NONE;
+    const after = this.next[node] ?? NONE;
+    if (after === FAR) return;
+    if (before === NONE) {
+      const b = old & RING_MASK;
+      this.head[b] = after;
+      if (after === NONE) this.full[b >>> 5] = (this.full[b >>> 5] ?? 0) & ~(1 << (b & 31));
+    } else this.next[before] = after;
+    if (after !== NONE) this.prev[after] = before;
+    this.inRing--;
+  }
+
+  /** Moves every node in the ring to the far heap: the window is to move back. Only while starting. */
+  private spill(): void {
+    if (this.inRing === 0) return;
+    const moved: number[] = [];
+    for (let b = 0; b < RING; b++) for (let n = this.head[b] ?? NONE; n !== NONE; n = this.next[n] ?? NONE) moved.push(n);
+    this.head.fill(NONE);
+    this.full.fill(0);
+    this.inRing = 0;
+    for (const n of moved) this.enqueue(n, this.time[n] ?? 0);
+  }
+
+  /** Moves every far node due within one turn of the ring from `at` into its bucket, passing over entries for nodes since queued sooner. */
+  private pull(at: number): void {
+    const seen = 2 * this.search;
+    this.at = at;
+    while (this.farSize > 0 && (this.farTime[0] ?? Infinity) < at + RING) {
+      const t = this.farTime[0] ?? 0;
+      const node = this.farNode[0] ?? 0;
+      // Off the top of the heap.
+      const lastTime = this.farTime[--this.farSize] ?? 0;
+      const lastNode = this.farNode[this.farSize] ?? 0;
       let i = 0;
       for (;;) {
         const l = 2 * i + 1;
-        if (l >= this.size) break;
+        if (l >= this.farSize) break;
         const r = l + 1;
-        let c = l;
-        if (r < this.size && before(ht[r] ?? 0, hn[r] ?? 0, ht[l] ?? 0, hn[l] ?? 0)) c = r;
-        if (!before(ht[c] ?? 0, hn[c] ?? 0, lastTime, lastNode)) break;
-        ht[i] = ht[c] ?? 0;
-        hn[i] = hn[c] ?? 0;
+        const c = r < this.farSize && (this.farTime[r] ?? 0) < (this.farTime[l] ?? 0) ? r : l;
+        if ((this.farTime[c] ?? 0) >= lastTime) break;
+        this.farTime[i] = this.farTime[c] ?? 0;
+        this.farNode[i] = this.farNode[c] ?? 0;
         i = c;
       }
-      ht[i] = lastTime;
-      hn[i] = lastNode;
-      if (this.done[node] || time !== this.time[node]) continue;
-      this.done[node] = 1;
-      return node;
+      this.farTime[i] = lastTime;
+      this.farNode[i] = lastNode;
+      if (this.mark[node] === seen && this.next[node] === FAR && this.time[node] === t) this.enqueue(node, t);
     }
-    return NONE;
   }
-}
-
-/** Whether (t1, n1) comes before (t2, n2): earlier time, then lower node id. */
-function before(t1: number, n1: number, t2: number, n2: number): boolean {
-  return t1 < t2 || (t1 === t2 && n1 < n2);
 }

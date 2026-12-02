@@ -1,6 +1,6 @@
 // Background jobs on a fixed tick (M5-11): the test job's start and land
 // ticks, a save between them, the hash, the checks on a save, and a replay.
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   BACKGROUND_JOB_KINDS,
   BACKGROUND_SYSTEM,
@@ -23,6 +23,7 @@ import {
   type JobRunner,
   type SimState,
 } from "../src/index";
+import { assignmentOff } from "./assignment-switch";
 
 const LAND = JOBS_BALANCE.sum.landAfterTicks;
 
@@ -46,6 +47,11 @@ function lateRunner(): JobRunner & { inputs: Map<number, JobData> } {
     },
   };
 }
+
+// These tests hold the plumbing to the test job alone. The daily
+// assignment (#477), on since #478, is a job of its own with tests of its
+// own (assignment-town.test.ts), so it is off here.
+afterAll(assignmentOff());
 
 describe("the test job", () => {
   it("starts on the next tick that advances and lands its sum landAfterTicks later, not before", () => {

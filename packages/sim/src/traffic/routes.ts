@@ -7,7 +7,10 @@
 // No route is kept for any pair: storing one for every pair of about 2,300
 // zones would be far too large. State keeps instead the times the last pass
 // routed on (`TrafficState.routed`), and every answer here searches again,
-// with the pass's own search and edge prices (assign.ts), on those times.
+// with the pass's own searches, rules and edge prices (assign.ts: a near
+// trip from its own zone, a long one through its group's search, #478), on
+// those times. With one period routed a day, each period's times are from
+// the last job that routed it.
 // What it cannot keep is everything else the pass read on its start tick:
 // the answers read the zones and the junctions as they are now. So an
 // answer gives back the route the pass loaded while the city is as it was
@@ -42,15 +45,16 @@
 import { BUILDING_TYPES } from "../buildings/balance";
 import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
 import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
-import { NONE, segmentIdLimit } from "../roads/network";
+import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { arrivalNode, assignmentInput, congestedEdges, junctionDelays, prepareAssignment, routeEdges, routeOrigins, ZoneSearch, type AssignmentInput, type RouteGraph } from "./assign";
+import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { TRAFFIC_PERIODS, isRoadSegment, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips } from "./trips";
-import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
+import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
+const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
 
 /** A question the sim cannot answer, and why. */
 export interface TripQueryRefusal {
@@ -108,32 +112,26 @@ function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
  * change. Not state.
  */
 export class AssignedRoutes {
-  private readonly graph: RouteGraph;
-  private readonly zones: TrafficZones;
-  private readonly delay: Float64Array;
+  private readonly router: Router;
   private readonly time: Float64Array;
-  private readonly edges: (Float64Array | null)[] = PERIODS.map(() => null);
-  private readonly search: ZoneSearch;
+  private readonly costs: (Float64Array | null)[] = PERIODS.map(() => null);
   private readonly landed: boolean;
 
   constructor(private readonly state: Readonly<SimState>) {
     const net = state.roads;
-    this.graph = {
+    const graph: RouteGraph = {
+      nodeX: net.nodeX,
+      nodeZ: net.nodeZ,
       nodeFlags: net.nodeFlags,
       segA: net.segA,
       segB: net.segB,
       segType: net.segType,
       segNetwork: net.segNetwork,
       segFlags: net.segFlags,
-      nodeFirstSeg: net.nodeFirstSeg,
-      segNextA: net.segNextA,
-      segNextB: net.segNextB,
       connections: state.connections,
     };
-    this.zones = buildTrafficZones(state as SimState);
-    this.delay = junctionDelays(net);
+    this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
     this.time = routedTimes(state, net.segFlags.length);
-    this.search = new ZoneSearch(net.nodeFlags.length);
     this.landed = state.traffic.from >= 0;
   }
 
@@ -147,15 +145,14 @@ export class AssignedRoutes {
     const problem = checkZonePair(this.state, origin, destination, period);
     if (problem !== null) throw new RangeError(problem);
     if (!this.landed || origin === destination) return null;
-    let edge = this.edges[period] ?? null;
-    if (edge === null) {
-      edge = routeEdges(this.graph, this.time, this.delay, period);
-      this.edges[period] = edge;
+    let cost = this.costs[period] ?? null;
+    if (cost === null) {
+      cost = wayCosts(this.router, this.time, period, P);
+      this.costs[period] = cost;
     }
-    this.search.run(this.graph, edge, this.zones, origin, [destination]);
-    const node = arrivalNode(this.search, this.zones, this.graph, destination);
-    if (node === NONE) return null;
-    return { ...this.search.routeTo(this.graph, node), seconds: this.search.timeTo(node) };
+    const route = pairRoute(this.router, cost, origin, destination);
+    if (route === null) return null;
+    return { nodes: Int32Array.from(route.nodes), segments: Int32Array.from(route.segments), seconds: route.steps * ROUTE_STEP };
   }
 }
 
@@ -179,10 +176,11 @@ export interface SegmentTrips {
   freight: Float64Array;
 }
 
-/** The assignment's input as it would be now, with the times the last pass routed on in place of the congested ones. */
-function routedInput(state: SimState): AssignmentInput {
-  const input = assignmentInput(state);
-  input.time = routedTimes(state, segmentIdLimit(state.roads));
+/** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
+function routedInput(state: SimState, period: number): AssignmentInput {
+  const input = assignmentInput(state, period);
+  const all = routedTimes(state, segmentIdLimit(state.roads));
+  input.time = Float64Array.from(input.time, (_, seg) => all[seg * P + period] ?? 0);
   return input;
 }
 
@@ -203,9 +201,8 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   const problem = checkPeriod(period);
   if (problem !== null) return { ok: false, reason: problem };
   if (state.traffic.from < 0) return { ok: false, reason: "no assignment has landed yet" };
-  const input = routedInput(state);
+  const input = routedInput(state, period);
   const work = prepareAssignment(input);
-  const crossing = new Uint8Array(input.nodeFlags.length);
   const origin: number[] = [];
   const destination: number[] = [];
   const cars: number[] = [];
@@ -216,24 +213,32 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
     cars.push(c / CAR_UNITS);
     freight.push(f / CAR_UNITS);
   };
-  routeOrigins(work, period, congestedEdges(work, period), (o, all, cargo, dests) => {
-    if (dests !== null) work.search.crossings(input, segment, crossing);
-    for (const d of dests ?? [o]) {
-      const c = all.get(d) ?? 0;
-      const f = cargo.get(d) ?? 0;
-      if (d === o) {
-        for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
-          if (work.ownSeg[k] !== segment) continue;
-          const share = work.ownShare[k] ?? 0;
-          if (share > 0) add(o, d, c * share, f * share);
-        }
-        continue;
-      }
-      const node = arrivalNode(work.search, work.zones, input, d);
-      if (node !== NONE && crossing[node] === 1) add(o, d, c, f);
+  // By search: which of the nodes it settled have a route that crosses the segment.
+  const crossing = new Map<ZoneSearch, Uint8Array>();
+  const marks = (search: ZoneSearch): Uint8Array => {
+    let into = crossing.get(search);
+    if (!into) {
+      into = new Uint8Array(input.nodeFlags.length);
+      crossing.set(search, into);
     }
+    return into;
+  };
+  routePairs(work, period, wayCosts(work, input.time), {
+    searched: (search) => search.crossings(segment, marks(search)),
+    inside: (o, c, f) => {
+      for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
+        if (work.ownSeg[k] !== segment) continue;
+        const share = work.ownShare[k] ?? 0;
+        if (share > 0) add(o, o, c * share, f * share);
+      }
+    },
+    route: (o, d, c, f, local, node, group, arrive) => {
+      if (marks(local)[node] === 1 || (group !== null && marks(group)[arrive] === 1)) add(o, d, c, f);
+    },
   });
-  return { ok: true, origin: Int32Array.from(origin), destination: Int32Array.from(destination), cars: Float64Array.from(cars), freight: Float64Array.from(freight) };
+  // By origin, then destination: the walk goes group by group.
+  const order = origin.map((_, i) => i).sort((a, b) => (origin[a] ?? 0) - (origin[b] ?? 0) || (destination[a] ?? 0) - (destination[b] ?? 0));
+  return { ok: true, origin: Int32Array.from(order, (i) => origin[i] ?? 0), destination: Int32Array.from(order, (i) => destination[i] ?? 0), cars: Float64Array.from(order, (i) => cars[i] ?? 0), freight: Float64Array.from(order, (i) => freight[i] ?? 0) };
 }
 
 // ---- The pops on a pair ----

@@ -44,7 +44,7 @@ export {
   trafficVolume,
 } from "./traffic/traffic";
 export type { TrafficDelta, TrafficState } from "./traffic/traffic";
-export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, checkAssignmentOutput, congestedEdges, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
+export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriod, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
 export { AssignedRoutes, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops } from "./traffic/routes";

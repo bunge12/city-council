@@ -41,6 +41,8 @@ const T = CONSTRUCTION.ticks;
 function newCity(age = 0): { bytes: Buffer; tick: number; buildings: number } {
   const { state } = builtFixtureCity();
   state.tick = 1000;
+  // The days in between never ran, so neither do the jobs started before them: the daily assignment (#478) would land in the past.
+  state.jobs = { ...state.jobs, flight: [] };
   state.buildings.builtAt.fill(state.tick - age);
   // In use since it was built (M3-24): a save checks it is no earlier.
   state.buildings.statusSince.fill(state.tick - age);

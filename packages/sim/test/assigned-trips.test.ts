@@ -3,9 +3,9 @@ import { cloneState } from "../src/state";
 import { hashState, step, type SimState } from "../src/index";
 import { BUILDING_TYPES } from "../src/buildings/balance";
 import { NO_HOME, NO_WORK, POP_ALIVE } from "../src/pops/pops";
-import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
+import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, arrivalNode, assignmentInput, congestedEdges, passOf, prepareAssignment, routeOrigins, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, segmentTrips, tripPops } from "../src/traffic/routes";
 import { isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -24,14 +24,18 @@ const EVENING = 2;
 
 let restore: () => void = () => undefined;
 let town: SimState;
-let input: AssignmentInput;
+/** By period, the input of the job that last routed it: one job a period since #478. */
+const inputs: AssignmentInput[] = [];
 
 beforeAll(() => {
   restore = assignmentOn();
   town = grownTown();
   untilLanded(town);
-  input = assignmentInput(town);
-  applyAssignment(town, runAssignment(input));
+  for (const period of [MORNING, EVENING]) {
+    const input = assignmentInput(town, period);
+    inputs[period] = input;
+    applyAssignment(town, runAssignment(input));
+  }
 }, 300_000);
 afterAll(() => restore());
 
@@ -50,7 +54,7 @@ function onePair(origin: number, destination: number, cars: number): TripTable {
 
 /** Every pair of different zones with cars in `period` in the job's table, ascending. */
 function pairsWithCars(period: number): [number, number][] {
-  const table = tripsOf(input);
+  const table = tripsOf(inputs[MORNING] as AssignmentInput);
   const pairs = new Map<string, [number, number]>();
   for (const c of TRIP_CLASSES) {
     const t = table[c];
@@ -66,9 +70,9 @@ function pairsWithCars(period: number): [number, number][] {
 
 /** The segments the pass loads for one pair alone, from the job's own input: the route it gave the pair. */
 function loadedRoute(origin: number, destination: number, period: number): number[] {
-  const work = prepareAssignment(input);
+  const work = prepareAssignment(inputs[period] as AssignmentInput);
   work.table = onePair(origin, destination, CAR_UNITS);
-  const { cars } = passOf(work, period);
+  const { cars } = passOf(work);
   const route: number[] = [];
   cars.forEach((v, seg) => {
     if (v === 0) return;
@@ -79,16 +83,15 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
   return route;
 }
 
-/** By pair, "origin:destination", the segments of the route the full pass gave it in `period` on `from`, in order: every origin searched to all its destinations at once, as the job does. */
-function passRoutes(from: AssignmentInput, period: number): Map<string, number[]> {
+/** By pair, "origin:destination", the segments of the route the full pass of `from` gave it, in order: every pair walked as the job walks it, near trips from their own zone and long ones through their group's search (#478). */
+function passRoutes(from: AssignmentInput): Map<string, number[]> {
   const work = prepareAssignment(from);
   const routes = new Map<string, number[]>();
-  routeOrigins(work, period, congestedEdges(work, period), (o, _cars, _freight, dests) => {
-    for (const d of dests ?? []) {
-      if (d === o) continue;
-      const node = arrivalNode(work.search, work.zones, from, d);
-      if (node !== NONE) routes.set(`${o}:${d}`, [...work.search.routeTo(from, node).segments]);
-    }
+  routePairs(work, from.period[0] ?? 0, wayCosts(work, from.time), {
+    inside: () => undefined,
+    route: (o, d, _cars, _freight, local, node, group, arrive) => {
+      routes.set(`${o}:${d}`, [...local.routeTo(node).segments, ...(group ? group.routeTo(arrive).segments : [])]);
+    },
   });
   return routes;
 }
@@ -100,7 +103,7 @@ describe("assignedRoute (#489)", () => {
       expect(pairs.some(([, d]) => d >= OUTSIDE_DESTINATION), "a pair to an outside connection").toBe(true);
       expect(pairs.length).toBeGreaterThan(5);
       const routes = new AssignedRoutes(town);
-      const full = passRoutes(input, period);
+      const full = passRoutes(inputs[period] as AssignmentInput);
       expect(full.size).toBe(pairs.length);
       for (const [o, d] of pairs) {
         const route = routes.route(o, d, period);
@@ -140,12 +143,12 @@ describe("assignedRoute (#489)", () => {
       const started = last.input as AssignmentInput | null;
       if (started === null) continue;
       const routes = new AssignedRoutes(state);
-      for (const period of [MORNING, EVENING]) {
-        for (const [pair, segments] of passRoutes(started, period)) {
-          const [o, d] = pair.split(":").map(Number) as [number, number];
-          expect([...(routes.route(o, d, period)?.segments ?? [])], `${pair} in period ${period}`).toEqual(segments);
-          compared++;
-        }
+      // The period the job routed: the others keep the routes of the jobs before it (#478).
+      const period = started.period[0] ?? 0;
+      for (const [pair, segments] of passRoutes(started)) {
+        const [o, d] = pair.split(":").map(Number) as [number, number];
+        expect([...(routes.route(o, d, period)?.segments ?? [])], `${pair} in period ${period}`).toEqual(segments);
+        compared++;
       }
     }
     expect(compared).toBeGreaterThan(100);
@@ -189,7 +192,7 @@ describe("assignedRoute (#489)", () => {
 
 describe("segmentTrips (#489)", () => {
   it("finds pairs whose cars add up to each segment's volume in the last pass", () => {
-    const pass = passOf(prepareAssignment(input), MORNING);
+    const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
     let checked = 0;
     let inside = 0;
     for (let seg = 0; seg < segmentIdLimit(town.roads); seg++) {
@@ -214,7 +217,7 @@ describe("segmentTrips (#489)", () => {
 
   it("lists exactly the pairs whose assigned route crosses the segment", () => {
     const routes = new AssignedRoutes(town);
-    const pass = passOf(prepareAssignment(input), MORNING);
+    const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
     const busiest = [...pass.cars.keys()].sort((a, b) => (pass.cars[b] ?? 0) - (pass.cars[a] ?? 0))[0] ?? 0;
     const answer = segmentTrips(town, busiest, MORNING);
     if (!answer.ok) throw new Error(answer.reason);
@@ -241,7 +244,7 @@ describe("tripPops (#489)", () => {
 
   it("gives pops whose home and workplace or shop are in the pair's zones, by the trip they make", () => {
     const zones = zoneOf();
-    const table = tripsOf(input);
+    const table = tripsOf(inputs[MORNING] as AssignmentInput);
     let commuters = 0;
     let shoppers = 0;
     for (const period of [MORNING, EVENING]) {

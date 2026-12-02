@@ -41,9 +41,9 @@ describe("traffic in deltas (#477)", () => {
     for (let day = 0; day < 3; day++) {
       for (let t = 0; t < DAY; t++) {
         const tickOfDay = state.tick % DAY;
-        // A street built between a job's start and land, and one bulldozed after.
+        // A street built between a job's start and land, and bulldozed after it lands, the next game day since #478 moved the land tick there.
         if (tickOfDay === START + 5) command(state, "BuildRoad", { from: { x: 5592 + 384, z: 960 }, to: { x: 5592 + 480, z: 960 + 8 * day }, type: "street" }, seq);
-        if (tickOfDay === START + LAND + 5) {
+        if (day > 0 && tickOfDay === (START + LAND + 5) % DAY) {
           const seg = newest(state);
           const r = state.roads;
           const a = r.segA[seg] ?? 0;

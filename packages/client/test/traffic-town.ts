@@ -1,6 +1,6 @@
 // A small town for the traffic tests (M5-13): a street in from seed 2026's
 // north outside connection, zoned R1 on its north side and C1 on its south,
-// grown for ten game days, and the switch that turns the daily assignment on.
+// grown for ten game days, and a switch that holds the daily assignment on.
 import { TRAFFIC_BALANCE, createState, step, submit, type SimState } from "@city-council/sim";
 import { holdDemandBars } from "../src/protocol/held-demand";
 
@@ -30,7 +30,7 @@ export function trafficTown(seq: { n: number } = { n: 0 }): SimState {
   return state;
 }
 
-/** Runs `body` with the daily assignment job on: it ships off until #478. Puts the switch back after. */
+/** Runs `body` with the daily assignment job on, whatever traffic.json says. Puts the switch back after. */
 export function withAssignment<T>(body: () => T): T {
   const was = TRAFFIC_BALANCE.assignment.enabled;
   TRAFFIC_BALANCE.assignment.enabled = true;

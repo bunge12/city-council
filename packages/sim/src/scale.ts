@@ -26,7 +26,11 @@ import { roadPieceByNode, segmentsReachingOutside } from "./roads/outside";
 import { growOne } from "./buildings/grower";
 import { submit, type Command } from "./commands";
 import { isStraight, segmentQuad } from "./roads/curve";
-import { LEVEL_BRIDGE, NONE, isNode, isSegment, nextSegmentAt, nodeIdLimit, otherEnd, segmentCount, segmentIdLimit, type RoadNetwork } from "./roads/network";
+import { LEVEL_BRIDGE, LEVEL_GROUND, NONE, isNode, isSegment, nextSegmentAt, nodeIdLimit, otherEnd, segmentCount, segmentIdLimit, type RoadNetwork } from "./roads/network";
+import { DIAMOND, diamondInterchange } from "./roads/interchange";
+import type { BuildRoadPayload } from "./roads/build";
+import { BUILD_LEVELS, rampLength } from "./roads/levels";
+import { ROAD_TYPES, roadTypeIndex, type RoadType } from "./roads/balance";
 import { createState, type SimState } from "./state";
 import { fundCity } from "./economy/budget";
 import { creditMilestones } from "./progression/milestones";
@@ -429,6 +433,8 @@ export interface ScaleCityTotals {
   zoneCommands: number;
   /** Roads built from the outside connections' stubs to the network. */
   joins: number;
+  /** Diamond interchanges on the highway across the middle (#478). */
+  interchanges: number;
 }
 
 export interface GeneratedScaleCity extends ScaleCity {
@@ -515,6 +521,67 @@ function joinOutside(state: SimState, run: (type: string, payload: unknown) => b
   return joins;
 }
 
+/** The gap row between tiles the highway runs along, and the gap crossings its interchanges are centred on (#478). */
+const HIGHWAY_ROW = 8;
+const INTERCHANGE_TILES = [6, 8, 10] as const;
+
+/**
+ * Builds a highway across the middle of the scale city with three diamond
+ * interchanges (#478), so that the cities the M5 checkpoints measure have
+ * the roads a city of their size would: an east-west highway along a gap
+ * between tiles, over the avenues that cross the gap, about 4.5 km long.
+ * Each interchange is issue #471's diamond (roads/interchange.ts) centred
+ * where the gap row meets a gap column, its street running down the gap
+ * column. The pieces of highway between them are joined on the ground
+ * across the gap columns, where nothing crosses them. A road's ramp starts
+ * where the road does, so a road coming down from the highway would reach
+ * the ground over the grid's first street and cross it at grade. The
+ * highway's descent is built from its ground end instead, and a one-way
+ * ramp off the highway (M5-26), which keeps its direction, as a piece at
+ * its height and a ramp just long enough to come down onto the street. On seed 2026 every interchange from tile 5 to 13 along
+ * this row builds; the ground is too steep or wet for one on most other rows.
+ * Returns the interchanges built, and throws if any road is refused, so the
+ * cities never lose their highway unnoticed.
+ */
+function buildHighway(run: (type: string, payload: unknown) => boolean): number {
+  const centre = (tile: number): number => LINE + tile * TILE + GRID_SPAN + LINE;
+  const z = centre(HIGHWAY_ROW);
+  const build = (payload: BuildRoadPayload, name: string): void => {
+    if (!run("BuildRoad", payload)) throw new Error(`the scale city's highway: ${name} was refused`);
+  };
+  for (const tile of INTERCHANGE_TILES) {
+    for (const road of diamondInterchange(centre(tile), z)) {
+      const p = road.payload;
+      const up = p.level;
+      if (up === undefined || up === "ground" || p.toLevel !== "ground") {
+        build(p, road.name);
+        continue;
+      }
+      const type = ROAD_TYPES[roadTypeIndex(p.type)] as RoadType;
+      if (!type.oneWay) {
+        // A two-way road comes down the same from either end.
+        build({ ...p, from: p.to, to: p.from, level: "ground", toLevel: up }, road.name);
+        continue;
+      }
+      // A one-way ramp keeps its direction: it runs on at its height and comes down over the last of its length, onto the street.
+      const dx = p.to.x - p.from.x;
+      const dz = p.to.z - p.from.z;
+      const length = Math.sqrt(dx * dx + dz * dz);
+      const ramp = Math.ceil(rampLength(BUILD_LEVELS[up] ?? LEVEL_GROUND, LEVEL_GROUND, type)) + 1;
+      const k = (length - ramp) / length;
+      const bend = { x: at(p.from.x + dx * k), z: at(p.from.z + dz * k) };
+      build({ ...p, to: bend, toLevel: up }, `${road.name}, at its height`);
+      build({ ...p, from: bend }, `${road.name}, its ramp`);
+    }
+  }
+  for (let k = 0; k + 1 < INTERCHANGE_TILES.length; k++) {
+    const from = centre(INTERCHANGE_TILES[k] as number) + DIAMOND.highway;
+    const to = centre(INTERCHANGE_TILES[k + 1] as number) - DIAMOND.highway;
+    build({ from: { x: from, z }, to: { x: to, z }, type: "highway" }, `the link from interchange ${k + 1}`);
+  }
+  return INTERCHANGE_TILES.length;
+}
+
 /**
  * Generates a scale city of about `residents` people (M3-20), from the M1
  * scale city's roads: `base`, a copy of `buildScaleCity(SCALE_SEGMENTS,
@@ -558,6 +625,7 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
     return state.log.length + state.logOffset > before;
   };
   const joins = joinOutside(state, run);
+  const interchanges = buildHighway(run);
   // The joins change the roads: the travel times job matching reads are rebuilt over the next ticks, with nothing zoned yet for any system to act on.
   while (!travelTimesReady(state)) step(state);
   run("SetSpeed", { speed: 0 });
@@ -688,6 +756,7 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
       workersUnemployed: totals["workersUnemployed"] ?? 0,
       zoneCommands,
       joins,
+      interchanges,
     },
   };
 }

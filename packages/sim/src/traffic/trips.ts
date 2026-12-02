@@ -215,7 +215,7 @@ function round(x: number): number {
  * NONE for a node with no live road segment. Road segments join their ends
  * either way, a one-way too.
  */
-function piecesOf(input: TripsInput): Int32Array {
+export function piecesOf(input: Pick<TripsInput, "nodeFlags" | "segA" | "segB" | "segNetwork" | "segFlags">): Int32Array {
   const { nodeFlags, segA, segB, segNetwork, segFlags } = input;
   const n = nodeFlags.length;
   const parent = new Int32Array(n);

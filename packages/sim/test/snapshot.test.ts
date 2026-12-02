@@ -1777,8 +1777,12 @@ describe("snapshots with a road network", () => {
     const v44 = { ...current, balance: "c2e7c64e123ed1c4" } as SimState;
     expect(digest(serialize(v44))).toBe("25400:56eb9030ed2b4540");
     expect(digest(serializeDetached(v44))).toBe("25376:f51e5d477b62abaa");
-    expect(digest(serialize(current))).toBe("25400:b56088acf931420a");
-    expect(digest(serializeDetached(current))).toBe("25376:2d24451482d1a62a");
+    // #478's assignment switch, land tick and long-trip groups in traffic.json moved the stamp: with #527's put back, the bytes are main's.
+    const v44b = { ...current, balance: "d1f8ccf183224754" } as SimState;
+    expect(digest(serialize(v44b))).toBe("25400:b56088acf931420a");
+    expect(digest(serializeDetached(v44b))).toBe("25376:2d24451482d1a62a");
+    expect(digest(serialize(current))).toBe("25400:68af5f0fdb3dc2d9");
+    expect(digest(serializeDetached(current))).toBe("25376:84352a791322ef82");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

@@ -87,10 +87,12 @@ export function buildEverySide(state: SimState): number[] {
 /**
  * Moves `state` on past the construction animation (issue 136), so the
  * buildings a fixture put in straight are drawn finished when it opens.
- * The tick alone moves: nothing steps.
+ * The tick alone moves: nothing steps, and no job in flight is left to land in the past.
  */
 export function finishConstruction(state: SimState): void {
   state.tick += CONSTRUCTION.ticks;
+  // The days in between never ran, so neither do the jobs started before them: the daily assignment (#478) would land in the past.
+  state.jobs = { ...state.jobs, flight: [] };
 }
 
 /** Where the pairs start, picked so every type finds a lot on the fixture's streets. */

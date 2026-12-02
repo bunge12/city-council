@@ -14,6 +14,12 @@ import { openCity } from "./helpers";
 // The test reads the tick twice and expects it unchanged while the sim
 // runs: here that is what is tested, since the sim cannot step past a land
 // tick without the output, however fast or slow the runner is.
+//
+// Since #478 the daily assignment job runs too, starting on tick 10 of each
+// game day, and holding the outputs holds its output as well. So the step
+// that waits is the first land tick of the jobs in flight when the test job
+// starts, whichever job that is, and the test job lands on its own tick
+// once the outputs are handed over.
 
 interface JobsState {
   next: number;
@@ -52,14 +58,16 @@ test("the job worker runs in the page, and the step on a land tick waits for a l
 
   await page.evaluate(() => window.cityCouncil.holdJobs());
   await page.locator("#test-job").click();
-  await expect.poll(async () => (await jobs(page))?.flight.length ?? 0, { timeout: 30_000 }).toBe(1);
-  const job = (await jobs(page))?.flight[0];
-  expect(job?.kind).toBe("sum");
+  await expect.poll(async () => (await jobs(page))?.flight.some((j) => j.kind === "sum") ?? false, { timeout: 30_000 }).toBe(true);
+  const flight = (await jobs(page))?.flight ?? [];
+  const job = flight.find((j) => j.kind === "sum");
   const land = job?.land ?? -1;
   expect(land).toBeGreaterThan(job?.start ?? Infinity);
+  // Any job started later lands later than the test job: the test job's land is 20 ticks after its start, the assignment's 99.
+  const first = Math.min(...flight.map((j) => j.land));
 
-  // The sim runs up to the land tick and stops there.
-  await expect.poll(() => tick(page), { timeout: 30_000 }).toBe(land);
+  // The sim runs up to the first land tick and stops there.
+  await expect.poll(() => tick(page), { timeout: 30_000 }).toBe(first);
   const waiting = page.locator("#job-list li[data-waiting='true']");
   await expect(waiting).toHaveCount(1, { timeout: 30_000 });
   await expect(waiting).toContainText("the step is waiting for it");
@@ -67,15 +75,15 @@ test("the job worker runs in the page, and the step on a land tick waits for a l
   await attach(page, testInfo, "1 the step on the land tick waits for the held output");
   // Real time passes, a few seconds of game time at 1x, and the tick does not move.
   await page.waitForTimeout(2_000);
-  expect(await tick(page)).toBe(land);
+  expect(await tick(page)).toBe(first);
   expect((await jobs(page))?.sumLanded).toBe(-1);
 
   await page.evaluate(() => window.cityCouncil.releaseJobs());
   // Landed on its own tick: the wait skipped none.
   await expect.poll(async () => (await jobs(page))?.sumLanded, { timeout: 30_000 }).toBe(land);
   await expect.poll(() => tick(page), { timeout: 30_000 }).toBeGreaterThan(land);
-  expect((await jobs(page))?.flight).toEqual([]);
-  const landed = page.locator("#job-list li[data-landed='true']");
+  expect((await jobs(page))?.flight.filter((j) => j.kind === "sum")).toEqual([]);
+  const landed = page.locator("#job-list li[data-landed='true']").filter({ hasText: " sum: " });
   await expect(landed).toHaveCount(1);
   await expect(landed).toContainText(/worker \d+\.\d ms, the step waited \d+\.\d ms, landed/);
   await expect(page.locator("#test-job-result")).toHaveText(new RegExp(`^sum \\d+ on tick ${land}$`));

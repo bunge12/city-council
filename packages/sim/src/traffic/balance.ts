@@ -74,13 +74,17 @@ export interface TrafficBalance {
   /** The BPR curve, t = t0 x (1 + alpha x (v/c)^beta), with beta 4. */
   congestion: Sourced & { alpha: number; beta: number };
   assignment: {
-    /** Whether the daily assignment job runs. Off until #478 makes it fast enough (#477). */
+    /** Whether the daily assignment job runs (#477, on since #478). */
     enabled: boolean;
     blendShare: SourcedValue;
     /** Seconds the search prices each edge to: 1 over a whole power of two. */
     routeStepSeconds: SourcedValue;
     startTick: SourcedValue;
     landAfterTicks: SourcedValue;
+    /** Zones along each side of a group, square, whose long trips share one search (#478). */
+    groupZones: SourcedValue;
+    /** A destination this many zones or fewer from its origin along both axes is near, and routed from the origin zone alone (#478). */
+    nearZones: SourcedValue;
   };
   sparse: {
     longestDriveSeconds: SourcedValues<"shopping" | "freight">;
@@ -231,7 +235,9 @@ function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): st
     ...valueProblems(a["routeStepSeconds"], { min: 0, max: 1, aboveMin: true }, "assignment.routeStepSeconds"),
     ...(isPowerOfTwoStep((a["routeStepSeconds"] as { value?: unknown } | undefined)?.value) ? [] : ["assignment.routeStepSeconds.value must be 1 over a whole power of two, so sums of edges are exact"]),
     ...(typeof a["enabled"] === "boolean" ? [] : ["assignment.enabled must be true or false"]),
-    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks"], "assignment"),
+    ...valueProblems(a["groupZones"], { min: 1, max: 48, whole: true }, "assignment.groupZones"),
+    ...valueProblems(a["nearZones"], { min: 0, max: 48, whole: true }, "assignment.nearZones"),
+    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "groupZones", "nearZones"], "assignment"),
   ];
 }
 

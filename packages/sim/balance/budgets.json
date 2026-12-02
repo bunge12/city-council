@@ -320,6 +320,22 @@
       "mode": "blocks",
       "source": "issue #476: 2 to 4.6 ms on the scale city of 500,000 residents on two development containers, 3.7 MB of roads, lots, pops and the travel table, so a runner twice as slow stays inside. It runs in the step on one tick a game day, the assignment job's start tick (#477)"
     },
+    "assignment.input": {
+      "name": "copying the assignment job's input out of state, in the step",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 10,
+      "mode": "blocks",
+      "source": "issue #478: about 3 ms on the scale city of 500,000 residents on the development container, 8 MB of roads, lots, pops, the travel table and each segment's traffic. It runs in the step on one tick a game day, the job's start tick, so a runner twice as slow stays well inside half the tick"
+    },
+    "assignment.job": {
+      "name": "the assignment job's work on the scale city of 500,000 residents, one period",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 1237,
+      "mode": "blocks",
+      "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container, and a runner 2.1 times as slow comes close to the budget"
+    },
     "traffic.trips": {
       "name": "building the trip table from the copy, in the job's work",
       "unit": "ms",

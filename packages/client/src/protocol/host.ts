@@ -167,7 +167,7 @@ export class SimHost {
   private readonly jobs: HostJobs;
   /** The jobs as the last delta or snapshot left them, the state's own: they are replaced, never changed in place. */
   private sentJobs: JobsState;
-  /** The traffic as the last delta or snapshot left it, the state's own: it is replaced, never changed in place (M5-13). */
+  /** The traffic as the last delta or snapshot left it, the state's own object: each landing replaces it with one of a new `from`, so the figures need no copy here (M5-13). */
   private sentTraffic: SimState["traffic"];
   private sentJobReports: number;
   private sentJobWorker: JobWorkerStatus;

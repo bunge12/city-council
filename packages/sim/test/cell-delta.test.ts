@@ -79,6 +79,8 @@ function pair() {
     // And the traffic: the stamps the commands changed (M5-13).
     const traffic = trafficDelta(copy.traffic, sim.traffic);
     if (traffic) copy.traffic = applyTrafficDelta(copy.traffic, traffic);
+    // And the jobs in flight, as the undo records: the daily assignment starts on its tick since #478, and a mirror leaves them out (hashMirrored).
+    copy.jobs = sim.jobs;
     return cells;
   };
   return { sim, copy, run, send };

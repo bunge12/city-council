@@ -65,8 +65,17 @@
 // not the work. A step on a land tick whose output has not arrived waits
 // for it, as the page's does, and the report counts every wait and how
 // long it was. A save finishes the job in flight first and the report
-// counts that too. The replay at the end runs the jobs inline, so it also
-// proves a worker and an inline run give the same city.
+// counts that too.
+//
+// Since #478 the daily assignment job runs too, in the same job worker, on
+// every game day of the hour. The soak steps faster than a live game, so its
+// waits say nothing about one; the report gives each assignment's worker
+// time against the time between its start and land ticks at 4x, and a job
+// over it would make a live game wait. The replay at the end runs its jobs
+// in a job worker of its own while it steps (`startSyncJobThread`): inline,
+// the hour's 360 assignments took about 210 s of it, and the soak no longer
+// fit its time limit. That a worker and an inline run give the same output,
+// byte for byte, is held by test/background-jobs.test.ts.
 //
 // At the end a replay of the hour's log onto the city as it began must give
 // the same state hash as the live city. Its buildings and pops were placed
@@ -124,7 +133,7 @@ import type { HostTransport } from "../src/protocol/transport";
 import type { FromMirror, MirrorQuestion, ToMirror } from "./mirror-worker";
 import { AUTOSAVE_INTERVAL_MS } from "../src/save/config";
 import { recordBudgetRow } from "../test/budget";
-import { bundleJobThread, startJobThread } from "../test/job-threads";
+import { bundleJobThread, startJobThread, startSyncJobThread } from "../test/job-threads";
 import { HostJobs } from "../src/protocol/jobs";
 
 const SPEED = 4;
@@ -146,6 +155,8 @@ const JOB_EVERY = 200;
 const JOB_OFFSET = 13;
 /** Elements each test job sums: a few milliseconds of the job worker's time, none of the step's. */
 const JOB_ELEMENTS = 5_000_000;
+/** How long a wait for a job's output sleeps before it looks again, should the output have come in before the wait listened, milliseconds. */
+const WAIT_LOOK_MS = 50;
 /**
  * Buildings one BulldozeBuilding of the soak names: 1,500 over the hour, about
  * 5% of the city of 200,000. It was 50, which cleared about 15,000, half the
@@ -355,8 +366,10 @@ interface SoakRun {
   };
   /** The treasury as the hour began, at its lowest sample and at the end, and what the months that closed in the hour filed (M4-20). */
   money: Money;
-  /** The test background jobs the hour started and landed (M5-11). */
+  /** The background jobs the hour started and landed (M5-11). */
   jobs: { started: number; landed: number };
+  /** Each assignment job that landed in the hour (#478): its job worker's time, and the time between its start and land ticks at the soak's speed, in milliseconds. */
+  assignments: { workMs: number; windowMs: number; where: string }[];
   /** Pops at the start and end of the hour, and who arrived, left, was born and died in it. */
   people: {
     start: { population: number; pops: number; buildings: number };
@@ -461,6 +474,19 @@ async function soakHour(): Promise<SoakRun> {
   const jobWaits: number[] = [];
   const saveJobWaits: number[] = [];
   let lastJobTick = -1;
+  /** Each assignment job as it lands, from the job reports: the soak runs ahead of real time, so its waits say nothing of a live game at 4x, but a job's worker time against its window does (#478). */
+  const assignments: { workMs: number; windowMs: number; where: string }[] = [];
+  const assignmentsSeen = new Set<number>();
+  let reportsSeen = -1;
+  const takeAssignments = (): void => {
+    if (jobs.reportVersion === reportsSeen) return;
+    reportsSeen = jobs.reportVersion;
+    for (const r of jobs.reports()) {
+      if (r.kind !== "assignment" || !r.landed || r.workMs === null || assignmentsSeen.has(r.id)) continue;
+      assignmentsSeen.add(r.id);
+      assignments.push({ workMs: r.workMs, windowMs: ((r.land - r.start) * TICK_MS) / SPEED, where: r.where });
+    }
+  };
   /** Real time the loop waited for job outputs, which the hour's wall time leaves out. */
   let waitedMs = 0;
   /** Waits until the job worker's output for the step on this land tick is in. */
@@ -469,7 +495,22 @@ async function soakHour(): Promise<SoakRun> {
     while (host.waitingForJob && host.jobsRunning) {
       // A failed worker never sends the output it owes: fail the soak, not spin until the job's time limit.
       if (jobs.failed !== null) throw new Error(`the job worker failed: ${jobs.failed}`);
-      await new Promise((r) => setImmediate(r));
+      // Woken by the output, as the page's host is, not by spinning on
+      // setImmediate: with the daily assignment the hour waits about a
+      // minute in all, and a promise every turn of the loop filled the sim
+      // thread's heap and its collections paused the steps after (#478).
+      // The timer catches an output that came in before the listener.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          stop();
+          resolve();
+        }, WAIT_LOOK_MS);
+        const stop = jobs.onOutput(() => {
+          clearTimeout(timer);
+          stop();
+          resolve();
+        });
+      });
     }
     const waited = performance.now() - t0;
     jobWaits.push(waited);
@@ -707,6 +748,7 @@ async function soakHour(): Promise<SoakRun> {
       }
     }
     received.length = 0;
+    takeAssignments();
     if (offset - lastSnapshotAt >= AUTOSAVE_INTERVAL_MS) {
       lastSnapshotAt = offset;
       // What an autosave does: the live part of the log only, from a copy
@@ -772,7 +814,10 @@ async function soakHour(): Promise<SoakRun> {
 
   // The live city and a replay of the hour's log onto the city as it began must agree.
   const live = deserialize(host.snapshotBytes());
-  const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick);
+  // The replay's jobs run in a job worker of their own as it steps, as the live hour's do: inline, the hour's assignments would take minutes of it (#478).
+  const replayJobs = startSyncJobThread(jobFile);
+  const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick, replayJobs.runner);
+  await replayJobs.stop();
   const pageHashes = await ask<{ roads: string; cells: string; buildings: string; room: number | null } | null>({ q: "hashes" });
   progress("replayed; stopping the threads");
   await page.stop();
@@ -864,6 +909,19 @@ async function soakHour(): Promise<SoakRun> {
         saveWaits: saveJobWaits.length,
         saveWaitMaxMs: ms(Math.max(0, ...saveJobWaits)),
         lastReports: jobs.reports(),
+      };
+    })(),
+    // The daily assignment (#478): every job's worker time against the time a live game at the soak's speed gives it.
+    assignment: (() => {
+      const work = ascending(assignments.map((a) => a.workMs));
+      return {
+        landed: assignments.length,
+        inWorker: assignments.filter((a) => a.where === "worker").length,
+        windowMs: assignments[0]?.windowMs ?? 0,
+        workMeanMs: ms(work.reduce((a, b) => a + b, 0) / Math.max(work.length, 1)),
+        workP50Ms: ms(quantile(work, 0.5)),
+        workMaxMs: ms(work.at(-1) ?? 0),
+        lateAtSpeed: assignments.filter((a) => a.workMs > a.windowMs).length,
       };
     })(),
     speed: SPEED,
@@ -963,14 +1021,16 @@ async function soakHour(): Promise<SoakRun> {
     money,
     people,
     jobs: { started: live.state.jobs.next, landed: live.state.jobs.next - live.state.jobs.flight.length },
+    assignments,
   };
 }
 
 describe("soak: one hour of game time at 4x", () => {
   let run: SoakRun;
+  // The limit of vitest.soak.config.ts (#478).
   beforeAll(async () => {
     run = await soakHour();
-  }, 600_000);
+  }, 1_080_000);
 
   test("the replay and the page agree with the live city", () => {
     const h = run.hashes;
@@ -992,6 +1052,16 @@ describe("soak: one hour of game time at 4x", () => {
     // One every two game days of the hour's 360: the replay above landed each inline on the same tick.
     expect(run.jobs.started, "test jobs started").toBeGreaterThan(15);
     expect(run.jobs.landed, "test jobs landed").toBeGreaterThanOrEqual(run.jobs.started - 1);
+  });
+
+  test("the assignment lands every game day from its worker", () => {
+    // One a game day of the hour's 360, the work in the job worker. The soak
+    // steps far faster than a live game, so a step on a land tick often
+    // waits for it here. At 4x a job has the 2.475 s between its start and
+    // land ticks, and the report gives each job's worker time against that
+    // (`assignment.lateAtSpeed`); `pnpm bench` holds the speed (#478).
+    expect(run.assignments.length, "assignment jobs landed").toBeGreaterThan(350);
+    expect(run.assignments.every((a) => a.where === "worker"), "every assignment ran in the job worker").toBe(true);
   });
 
   test("pops arrive, work, leave and turn over all hour", () => {
