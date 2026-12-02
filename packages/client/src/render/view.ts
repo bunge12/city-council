@@ -22,7 +22,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -156,8 +156,8 @@ export interface View {
   /** Building `id`'s use as drawn (building-lod.ts, `IN_USE`, `VACANT`, `ABANDONED`), or null if it is not drawn (issue M3-17). */
   buildingUse(id: number): number | null;
   /**
-   * The cars on screen (M5-19), drawn in the street band only and not in the
-   * underground view. Where they are comes from outside the renderer.
+   * The cars on screen (M5-19), drawn below `CARS.highest` and fading out
+   * above `CARS.fadeFrom` (#547), and not in the underground view. Where they are comes from outside the renderer.
    */
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
@@ -264,7 +264,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let trafficOverlay = false;
   const cars = createCarLayer(scene);
   let carsShown = 0;
-  const carsVisible = (): boolean => band === "street" && !underground;
+  // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
+  const carsVisible = (): boolean => height < CARS.highest && !underground;
+  const carsOpacity = (): number => Math.min(1, Math.max(0, (CARS.highest - height) / (CARS.highest - CARS.fadeFrom)));
 
   /** Shows what is on screen for the underground view as it is now. */
   function showUnderground(): void {
@@ -550,6 +552,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     setCars(list) {
       const on = carsVisible();
       cars.setVisible(on);
+      cars.setOpacity(carsOpacity());
       cars.draw(on ? list : []);
       // Moving cars change the frame every time; under cheap frames it is drawn.
       if (cars.count() > 0 || carsShown > 0) dirty = true;

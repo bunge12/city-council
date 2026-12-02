@@ -71,7 +71,7 @@ import { connectionMarks } from "./render/connection-marks-geometry";
 import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -1323,8 +1323,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (item >= 0) planMode.toggleSelected(item);
       return;
     }
-    // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn in the street band only.
-    if (useUi.getState().tool === null && !useUi.getState().underground && rig.zoomBand() === "street") {
+    // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn below CARS.highest only (#547).
+    if (useUi.getState().tool === null && !useUi.getState().underground && rig.heightAboveGround() < CARS.highest) {
       const pointer = controls.pointer();
       const car = pointer ? carAtPointer(pointer) : null;
       if (car) {
@@ -1961,10 +1961,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
     return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
   }
-  const moveCars = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
+  const moveCars = (seconds: number): void => {
     if (!carsOn) return;
     try {
-      carsFrame(seconds, band);
+      carsFrame(seconds);
     } catch (error) {
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
@@ -1972,7 +1972,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       view.setCars([]);
     }
   };
-  const carsFrame = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
+  const carsFrame = (seconds: number): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
     if (want !== trafficCars.followed()) {
@@ -1981,7 +1981,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
     const target = rig.pose.target;
-    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
+    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
     // The camera ends where the followed car stopped, unless the player moved it since the last frame.
     if (arrived && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
@@ -2008,7 +2008,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const band = rig.zoomBand();
     document.body.dataset["zoomBand"] = band;
     view.setZoomBand(band, rig.heightAboveGround());
-    moveCars(seconds, band);
+    moveCars(seconds);
     // The construction layer is heard in the street band only, so only there are the buildings going up looked for.
     sites.length = 0;
     const width = canvas.clientWidth;
@@ -2288,7 +2288,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number }[];
 }
 
 function carsState(): CarsState {
@@ -2313,6 +2313,8 @@ function carsState(): CarsState {
       length: c.path.length,
       endX: c.path.x[c.path.x.length - 1] ?? 0,
       endZ: c.path.z[c.path.z.length - 1] ?? 0,
+      leader: c.leader,
+      rate: c.rate,
     })),
   };
 }
