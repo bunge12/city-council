@@ -43,6 +43,7 @@ import {
   crossingsOf,
   isRaised,
   junctionAt,
+  cutLift,
   levelLift,
   nodeLift,
   raisedPierStations,
@@ -1181,6 +1182,51 @@ describe("a road on another level", () => {
   });
 });
 
+describe("a ramp off a junction", () => {
+  it("meets the junction at the junction's level where the junction cuts it back, and climbs from there", () => {
+    const x = 4300;
+    const z = 4500;
+    const state = createBareState(SEED);
+    build(state, [x - 100, z], [x + 100, z]);
+    const result = submit(state, {
+      seq: ++seq,
+      playerId: "p1",
+      type: "BuildRoad",
+      payload: { from: { x, z }, to: { x, z: z + 150 }, type: "street", toLevel: "elevated1" },
+    });
+    expect(result).toEqual({ ok: true });
+    step(state);
+    const net = state.roads;
+    const ramp = [...Array(net.segA.length).keys()].find((s) => net.segLevelA[s] !== net.segLevelB[s]) ?? -1;
+    const node = net.segA[ramp] ?? -1;
+    expect([net.nodeX[node], net.nodeZ[node]]).toEqual([x, z]);
+    const length = segPath(net, ramp).length;
+    const t0 = trimAt(junctionAt(net, node), ramp);
+    // The junction cuts the ramp back, where the sim's ramp has already climbed.
+    expect(t0).toBeGreaterThan(1);
+    expect(levelLift(net, ramp, t0, length)).toBeGreaterThan(0.1);
+    // Drawn, it runs from the ground at the cut to the level at its far end.
+    expect(cutLift(net, ramp, t0, t0, length, length)).toBe(0);
+    expect(cutLift(net, ramp, length, t0, length, length)).toBe(ROAD_LEVELS.elevated1);
+    expect(cutLift(net, ramp, (t0 + length) / 2, t0, length, length)).toBeCloseTo(ROAD_LEVELS.elevated1 / 2, 9);
+    // So the ramp's deck at the cut lies on the ground under its centre line, level with the junction.
+    const surface = buildRoadChunk(net, terrain, chunkAt(x, z + t0), [ramp], [node]).surface.positions;
+    const ground = heightAt(terrain, x, z + t0);
+    let atCut = 0;
+    for (let i = 0; i < surface.length; i += 3) {
+      const px = surface[i] ?? 0;
+      const pz = surface[i + 2] ?? 0;
+      if (Math.abs(pz - (z + t0)) > 1e-3 || Math.abs(px - x) > roadType("street").width / 2 + 1e-3) continue;
+      const y = surface[i + 1] ?? 0;
+      if (Math.abs(y - ground) < 1e-3) atCut++;
+      // Nothing at the height the sim's ramp has there: no step up from the junction.
+      expect(Math.abs(y - (ground + levelLift(net, ramp, t0, length)))).toBeGreaterThan(0.05);
+    }
+    // The deck's two edges, and the railings' feet.
+    expect(atCut).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe("a ramp leaving a highway along its length", () => {
   const x = 4300;
   const z = 4500;
@@ -1259,6 +1305,31 @@ describe("a ramp leaving a highway along its length", () => {
     }
     expect(inOpening).toBe(0);
     expect(beside).toBeGreaterThan(0);
+  });
+
+  it("dashes the highway's edge line across the gore, where traffic crosses it, and keeps the far one solid", () => {
+    const { net, node } = diverge("ground", "ground");
+    const g = junctionAt(net, node)?.gores?.[0];
+    if (!g) throw new Error("no gore");
+    const chunk = buildRoadChunk(net, terrain, chunkAt(x, z), roadSegmentsAt(net, node), [node]);
+    const { positions: p, indices } = chunk.markings;
+    const tris: number[][] = [];
+    for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
+    const edge = carriageHalf(roadType("highway")) - ROADS.markings.edgeInset;
+    /** How many of the points along the opening, on the line `edge` metres to `side`, are painted, out of how many. */
+    const painted = (side: number): [number, number] => {
+      let on = 0;
+      let all = 0;
+      for (let px = x + g.open[0] + 0.5; px < x + g.open[1] - 0.5; px += 0.25, all++) if (tris.some((t) => inside(t, px, z + side * edge))) on++;
+      return [on, all];
+    };
+    // The ramp leaves to the south (+z): its side is dashed, painted in part.
+    const [south, points] = painted(1);
+    expect(points).toBeGreaterThan(20);
+    expect(south).toBeGreaterThan(0);
+    expect(south).toBeLessThan(points * 0.6);
+    // The north edge line runs on solid.
+    expect(painted(-1)[0]).toBe(points);
   });
 
   it("follows a curved ramp's kerbs to where they leave the highway", () => {
