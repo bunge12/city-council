@@ -6,7 +6,7 @@ import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, createTraffic, trafficDelta, trafficTime, trafficVolume } from "../src/traffic/traffic";
+import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficDelta, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
@@ -39,6 +39,16 @@ function emptyClass(): ClassTrips {
 /** A trip table of commutes alone. */
 function commutes(c: ClassTrips): TripTable {
   return { commute: c, shopping: emptyClass(), freight: emptyClass(), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+}
+
+/** A trip table of freight alone. */
+function freightOnly(c: ClassTrips): TripTable {
+  return { commute: emptyClass(), shopping: emptyClass(), freight: c, droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+}
+
+/** A trip table of shopping alone, with `unserved` cars a day in thousandths that found no shop. */
+function shoppingOnly(c: ClassTrips, unserved = 0): TripTable {
+  return { commute: emptyClass(), shopping: c, freight: emptyClass(), droppedCars: new Float64Array(3), unservedCars: Float64Array.of(0, unserved, 0) };
 }
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */
@@ -115,6 +125,54 @@ describe("assignment on a hand-built network (#477)", () => {
     expect(trafficTime(state, seg, MORNING)).toBeGreaterThan(1.15 * t0);
     // An empty period keeps free-flow.
     expect(trafficTime(state, seg, 3)).toBe(t0);
+  });
+
+  it("times a zone's freight on its routes at the times routed on and at free flow, and reads their ratio as its delay (M5-16)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+    ]);
+    const seg = segs[0] as number;
+    const from = trafficZoneAt(125, 125);
+    const table = freightOnly(onePair(from, trafficZoneAt(375, 125), 18000));
+    const t0 = freeFlowTime(state.roads, seg, true);
+    // The first job routes on free-flow times: no delay.
+    let work = day(state, table);
+    expect(work.output.freightFree[from]).toBeCloseTo(18000 * routeSeconds(t0), 6);
+    expect(work.output.freightCongested[from]).toBe(work.output.freightFree[from]);
+    expect(zoneFreightDelay(state.traffic, from)).toBe(1);
+    expect(cityFreightDelay(state.traffic)).toBe(1);
+    // The second routes on the congested time the first left, on the same route.
+    const t1 = trafficTime(state, seg, MORNING);
+    expect(t1).toBeGreaterThan(1.15 * t0);
+    work = day(state, table);
+    expect(work.output.freightCongested[from]).toBeCloseTo(18000 * routeSeconds(t1), 6);
+    expect(work.output.freightFree[from]).toBeCloseTo(18000 * routeSeconds(t0), 6);
+    expect(zoneFreightDelay(state.traffic, from)).toBeCloseTo(routeSeconds(t1) / routeSeconds(t0), 12);
+    expect(cityFreightDelay(state.traffic)).toBe(zoneFreightDelay(state.traffic, from));
+    // In state by zone and period: only the morning peak's; another zone ships nothing.
+    expect(state.traffic.freightFree[from * P + MORNING]).toBe(work.output.freightFree[from]);
+    expect(state.traffic.freightFree[from * P + 1]).toBe(0);
+    expect(zoneFreightDelay(state.traffic, from + 1)).toBe(1);
+    // Commutes alone carry no freight to time.
+    expect(day(state, commutes(onePair(from, trafficZoneAt(375, 125), 9000))).output.freightFree[from]).toBe(0);
+  });
+
+  it("counts the shopping bound for each zone's shops, and the city's shopping in all with what found no shop (M5-16)", () => {
+    const state = createBareState(1);
+    line(state.roads, [
+      [125, 125],
+      [375, 125],
+    ]);
+    const to = trafficZoneAt(375, 125);
+    const work = day(state, shoppingOnly(onePair(trafficZoneAt(125, 125), to, 30), 500));
+    expect(work.output.shopTrips[to]).toBe(30 * CAR_UNITS);
+    expect(work.output.shopTripsMade[0]).toBe(30 * CAR_UNITS + 500);
+    expect(state.traffic.shopTrips[to]).toBe(30 * CAR_UNITS);
+    expect(state.traffic.shopTripsMade).toBe(30 * CAR_UNITS + 500);
+    // Nobody works there in this bare city.
+    expect(state.traffic.shopWorkers.every((w) => w === 0)).toBe(true);
   });
 
   it("shares the load between two parallel routes as the blend settles", () => {
@@ -216,12 +274,35 @@ describe("the traffic in state (#477)", () => {
     expect(checkTraffic({ ...landed, routed: new Float64Array(16).fill(Number.NaN) }, 10)).toMatch(/routed/);
     expect(checkTraffic({ ...good, volume: new Float64Array(4), freight: new Float64Array(4), time: new Float64Array(4), routed: new Float64Array(4) }, 10)).toMatch(/no job/);
     expect(checkTraffic({ ...good, extra: 1 }, 10)).toMatch(/unknown/);
+    // The figures by zone (#480): none before a job, one set a zone after.
+    const zones = { shopTrips: new Float64Array(TRAFFIC_ZONES), shopWorkers: new Float64Array(TRAFFIC_ZONES), shopTripsMade: 7, freightCongested: new Float64Array(TRAFFIC_ZONES * P), freightFree: new Float64Array(TRAFFIC_ZONES * P) };
+    expect(checkTraffic({ ...landed, ...zones }, 10)).toBeNull();
+    expect(checkTraffic({ ...good, shopTrips: zones.shopTrips }, 10)).toMatch(/no job/);
+    expect(checkTraffic({ ...landed, ...zones, freightFree: new Float64Array(TRAFFIC_ZONES) }, 10)).toMatch(/traffic zone/);
+    expect(checkTraffic({ ...landed, ...zones, shopWorkers: new Float64Array(TRAFFIC_ZONES).fill(-1) }, 10)).toMatch(/shopWorkers/);
+    expect(checkTraffic({ ...landed, ...zones, shopTripsMade: Number.NaN }, 10)).toMatch(/shopping trips made/);
+    const { shopTripsMade, ...noMade } = { ...landed, ...zones };
+    void shopTripsMade;
+    expect(checkTraffic(noMade, 10)).toMatch(/no field "shopTripsMade"/);
     // A saved output from a job started on another tick is refused.
-    const output = { start: Float64Array.of(5), period: Float64Array.of(2), volume: new Float64Array(4), freight: new Float64Array(4), time: new Float64Array(4), routed: new Float64Array(4) };
+    const output = {
+      start: Float64Array.of(5),
+      period: Float64Array.of(2),
+      volume: new Float64Array(4),
+      freight: new Float64Array(4),
+      time: new Float64Array(4),
+      routed: new Float64Array(4),
+      shopTrips: new Float64Array(TRAFFIC_ZONES),
+      shopTripsMade: Float64Array.of(0),
+      freightCongested: new Float64Array(TRAFFIC_ZONES),
+      freightFree: new Float64Array(TRAFFIC_ZONES),
+    };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
     expect(checkAssignmentOutput(output, 6)).toMatch(/job's/);
     // One period a job (#478): a period that is not one is refused.
     expect(checkAssignmentOutput({ ...output, period: Float64Array.of(P) }, 5)).toMatch(/period/);
+    expect(checkAssignmentOutput({ ...output, freightFree: new Float64Array(3) }, 5)).toMatch(/freightFree/);
+    expect(checkAssignmentOutput({ ...output, shopTripsMade: Float64Array.of(-1) }, 5)).toMatch(/shopping trips made/);
   });
 
   it("goes in a delta as the stamps that changed and, after a landing, every figure", () => {
@@ -235,7 +316,19 @@ describe("the traffic in state (#477)", () => {
     // A stamp later than the delta's tick is refused.
     expect(checkTrafficDelta(delta, 8)).toMatch(/stamp/);
     expect(hashState(applyTrafficDelta(sent, delta as NonNullable<typeof delta>))).toBe(hashState(stamped));
-    const landed = { ...stamped, from: 8, volume: new Float64Array(20).fill(2), freight: new Float64Array(20), time: new Float64Array(20).fill(4), routed: new Float64Array(20).fill(4) };
+    const landed = {
+      ...stamped,
+      from: 8,
+      volume: new Float64Array(20).fill(2),
+      freight: new Float64Array(20),
+      time: new Float64Array(20).fill(4),
+      routed: new Float64Array(20).fill(4),
+      shopTrips: new Float64Array(TRAFFIC_ZONES).fill(3),
+      shopWorkers: new Float64Array(TRAFFIC_ZONES).fill(1),
+      shopTripsMade: 9000,
+      freightCongested: new Float64Array(TRAFFIC_ZONES * P).fill(6),
+      freightFree: new Float64Array(TRAFFIC_ZONES * P).fill(5),
+    };
     const second = trafficDelta(stamped, landed);
     expect(second?.stampIds.length).toBe(0);
     expect(checkTrafficDelta(second, 10)).toBeNull();

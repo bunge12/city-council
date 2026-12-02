@@ -74,6 +74,7 @@
     "drawing-modes.spec.ts": 89,
     "dropped-commands.spec.ts": 29,
     "edit-tools.spec.ts": 110,
+    "freight-delay.spec.ts": 17,
     "frontage-ends.spec.ts": 13,
     "grid-tool.spec.ts": 72,
     "grower.spec.ts": 33,

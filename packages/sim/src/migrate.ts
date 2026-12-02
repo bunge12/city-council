@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { createTraffic } from "./traffic/traffic";
+import { createTraffic, noZoneFigures } from "./traffic/traffic";
 import { unzonedCells } from "./zoning/cells";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
@@ -231,7 +231,28 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // has had no assignment: every segment is empty at its free-flow time, and
   // stamped 0, as if no command had touched it since.
   43: (old) => ({ ...old, version: 44, traffic: createTraffic((old["roads"] as { segFlags: Uint8Array }).segFlags.length) }),
+  // Version 45 (M5-16, #480): the traffic gains, by zone, the shopping its
+  // shops receive and its freight's times, and the commercial and industrial
+  // bars a part for freight delay. A city saved before has had no job that
+  // gave them, so they start empty, as before any job lands, and the part at
+  // 0, just before the tax part.
+  44: (old) => ({ ...old, version: 45, traffic: { ...(old["traffic"] as object), ...noZoneFigures() }, demand: demandWithFreightDelay(old["demand"]) }),
 };
+
+/** Version 44 demand bars with the commercial and industrial bars' freight delay part, at 0, just before their tax part, as version 45 has it. */
+function demandWithFreightDelay(value: unknown): Record<string, unknown> {
+  const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
+  const out: Record<string, unknown> = {};
+  for (const [bar, state] of Object.entries(demand)) {
+    const parts: Record<string, number> = {};
+    for (const [name, part] of Object.entries(state.parts)) {
+      if (name === "tax" && (bar === "commercial" || bar === "industrial")) parts["freightDelay"] = 0;
+      parts[name] = part;
+    }
+    out[bar] = { value: state.value, parts };
+  }
+  return out;
+}
 
 /** The four tax rates' defaults before M4-19, in `ECONOMY_SLIDERS` order, and what version 40 moves each to. Fixed here, so a later change of defaults moves no old save. */
 const RATES_BEFORE_M4_19 = [0.01, 0.02, 0.01, 0.01];
@@ -271,15 +292,15 @@ function demandWithTax(value: unknown): Record<string, unknown> {
   return out;
 }
 
-/** Version 31 demand bars with each bar's waiting part, at 0, in `DEMAND_PARTS` order, without the tax part. */
+/** Version 31 demand bars with each bar's waiting part, at 0, in `DEMAND_PARTS` order, without the tax and freight delay parts. */
 function demandWithWaiting(value: unknown): Record<string, unknown> {
   const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
   const out: Record<string, unknown> = {};
   for (const bar of DEMAND_BARS) {
     const state = demand[bar] as { value: number; parts: Record<string, number> };
     const parts: Record<string, number> = {};
-    // Version 32's parts: today's but the tax part version 35 adds.
-    for (const name of DEMAND_PARTS[bar]) if (name !== "tax") parts[name] = state.parts[name] ?? 0;
+    // Version 32's parts: today's but the tax part version 35 adds and the freight delay part version 45 adds.
+    for (const name of DEMAND_PARTS[bar]) if (name !== "tax" && name !== "freightDelay") parts[name] = state.parts[name] ?? 0;
     out[bar] = { value: state.value, parts };
   }
   return out;
