@@ -711,7 +711,7 @@ export function markRoadsChanged(state: SimState): void {
  * the one after. The table is kept current only once something has built
  * it: a city that never asked has nothing to keep.
  */
-function beginRebuild(state: SimState, tt: TravelTimes): void {
+function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = congestedBasis(state)): void {
   const kept = tt.table !== null;
   // Copied before anything builds over it, from the table as it stood
   // before the tick's first command. A copy this tick already took, in an
@@ -731,7 +731,7 @@ function beginRebuild(state: SimState, tt: TravelTimes): void {
   } else if (held?.tick !== state.tick && tt.table && tt.sources && !tt.rebuild && !tt.waiting) {
     state.travelLast = { table: tt.table.slice(), sources: tt.sources.slice(), tick: state.tick };
   }
-  state.travelBasis = congestedBasis(state);
+  state.travelBasis = basis;
   const ticks = rebuildTicks(tt);
   tt.rebuild = null;
   tt.waiting = 0;
@@ -768,22 +768,34 @@ export function congestedBasis(state: SimState): Float32Array {
   return basis;
 }
 
+/** Whether two copies of the congested times hold the same time for every segment. */
+function sameBasis(a: Float32Array, b: Float32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let seg = 0; seg < a.length; seg++) if (a[seg] !== b[seg]) return false;
+  return true;
+}
+
 /**
  * After an assignment that routed the morning peak has landed, in the step
  * of its land tick (step.ts, #479): starts a rebuild on its congested times
  * if none is running, so job matching and the commutes follow congestion at
  * the pace a rebuild allows. One that lands while a rebuild runs starts
- * nothing, and the rebuild under way keeps the copy it took.
+ * nothing, and the rebuild under way keeps the copy it took. Nor does one
+ * whose times are the copy the last rebuild read, as on roads with no
+ * traffic: the table in use was built from them, and a rebuild would build
+ * it again, on a big city over many steps.
  */
 export function travelAfterAssignment(state: SimState): void {
   if (state.tick < state.travelReadyAt) return;
+  const basis = congestedBasis(state);
+  if (state.travelBasis && sameBasis(basis, state.travelBasis)) return;
   const tt = watched(state.roads);
   // The table as it stands is the last whole one job matching reads while
   // the rebuild runs, so it is built now if nothing has built it, as a city
   // loaded without `prepareDerived` has not; `startTravelWatch` does the same
   // before a change of roads. From the copy the last rebuild read.
   if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
-  beginRebuild(state, tt);
+  beginRebuild(state, tt, basis);
 }
 
 /** What is wrong with a saved `travelBasis`, or null. */
