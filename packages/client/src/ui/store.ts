@@ -459,3 +459,30 @@ export const useGraphics = create<GraphicsState>(() => ({
 
 /** The sound settings, kept per browser by main.ts, never in sim state. */
 export const useSound = create<SoundSettings>(() => ({ ...DEFAULT_SOUND }));
+
+/**
+ * The car the player clicked (M5-19): the pop it stands for, how many
+ * people, its home, its workplace or shop, and where it is going. Its own
+ * store. `following` is the player's Follow: the page keeps the camera on
+ * the car while it is set and clears it when the car arrives or the player
+ * moves the camera.
+ */
+export interface CarCard {
+  id: number;
+  pop: number;
+  size: number;
+  /** The trip, as the sim's TRIP_TO_WORK, TRIP_HOME or TRIP_SHOPPING. */
+  trip: number;
+  home: number;
+  place: number;
+  homeName: string;
+  placeName: string;
+  /** Where it is going, in words. */
+  going: string;
+}
+
+export const useCarPanel = create<{ car: CarCard | null; following: boolean; arrived: boolean }>(() => ({ car: null, following: false, arrived: false }));
+
+export function showCar(car: CarCard | null): void {
+  useCarPanel.setState({ car, following: false, arrived: false });
+}
