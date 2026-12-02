@@ -1639,7 +1639,12 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     commuteAsking = id;
     void mirror.homeCommute(id).then(({ tick: at, result }) => {
       if (commuteAsking === id) commuteAsking = -1;
-      commuteHere = { building: id, tick: at, commute: result.ok ? result : undefined };
+      // A refusal, such as a question a new snapshot overtook, is asked again on the next frame, not a game day later.
+      if (!result.ok) {
+        if (commuteHere?.building === id) commuteHere = null;
+        return;
+      }
+      commuteHere = { building: id, tick: at, commute: result };
     });
   };
   const occupantsOf = (b: BuildingInfo): Occupants => {

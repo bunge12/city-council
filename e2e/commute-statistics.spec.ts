@@ -107,7 +107,7 @@ test("the average commute rises in the statistics panel when the avenue jams, an
   // The residential bar's tooltip names the commute part with its sign.
   await page.locator("#demand-residential").hover();
   const tip = page.locator("#demand-residential [role=tooltip]");
-  await expect(tip).toContainText(`Commute time ${commutePart}`);
+  await expect(tip).toContainText(new RegExp(`Commute time ${commutePart}(?!\\d)`));
   await shot(page, info, "1-residential-bar");
   await page.mouse.move(640, 300);
 
