@@ -1292,15 +1292,20 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   }
   const curved = control !== null;
 
+  // A highway ramp drawn off a highway keeps the highway's level until it
+  // has left it, and changes level at its far end (see `placeRamp`). Off
+  // the ramp the road runs at the level it does not change to.
+  const rampAtEnd = level !== levelTo && isHighwayRampType(type.index) && onHighwayAt(net, start, level);
+  const flat = rampAtEnd ? level : levelTo;
   let bridged: { stops: PlanStop[]; levels: number[] } | string;
   if (level === levelTo) {
     const middle = crossings(net, start, end, road, curved, level);
     if (typeof middle === "string") return { ok: false, reason: middle };
     bridged = placeBridges(terrain, type, orderStops(start, end, middle, curved), control, level);
-  } else bridged = placeRamp(net, terrain, type, start, end, road, control, level, levelTo);
+  } else bridged = placeRamp(net, terrain, type, start, end, road, control, level, levelTo, rampAtEnd);
   if (typeof bridged === "string") return { ok: false, reason: bridged };
   const { stops, levels } = bridged;
-  const rampLevels = level === levelTo ? null : { piece: 0, levelA: level, levelB: levelTo };
+  const rampLevels = level === levelTo ? null : { piece: rampAtEnd ? stops.length - 2 : 0, levelA: level, levelB: levelTo };
   // A fixed node or segment, as at an outside connection, never gains a road.
   for (const s of stops) {
     if (s.node !== NONE && ((net.nodeFlags[s.node] ?? 0) & NODE_FIXED) !== 0) return { ok: false, reason: AT_CONNECTION };
@@ -1340,7 +1345,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
     if (i > 0) {
       const back = stopEnd(stops, i - 1);
       const isRamp = rampLevels !== null && i - 1 === rampLevels.piece;
-      const piece: PlannedSegment = { a: back, b: here, control: pieceControl(stops, control, i), layer: isRamp ? RAMP : levelTo };
+      const piece: PlannedSegment = { a: back, b: here, control: pieceControl(stops, control, i), layer: isRamp ? RAMP : flat };
       const pieceLength = piece.control ? quadLength(plannedQuad(piece)) : distance(back.x, back.z, here.x, here.z);
       if (pieceLength < ROAD_BUILD.minLength) return { ok: false, reason: stops.length === 2 ? SHORT_ROAD : SHORT_PIECE };
       if (back.node !== NONE && here.node !== NONE && joined(net, back.node, here.node)) {
@@ -1375,7 +1380,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   const angle = angleProblem(net, planned, removed, crossingKeys);
   if (angle !== null) return { ok: false, reason: angle };
   if (tangled(net, planned, removed)) return { ok: false, reason: TANGLED };
-  const passing = levelProblem(net, terrain, type, pieces, levels, removed, levelTo, rampLevels);
+  const passing = levelProblem(net, terrain, type, pieces, levels, removed, flat, rampLevels);
   if (passing !== null) return { ok: false, reason: passing };
   // Only the new road's ground is checked. A split piece follows the line of
   // the segment it came from to within a few metres, and that was checked
@@ -1391,7 +1396,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   // or buried (issue #471, `segmentCostMultiplier`).
   const price = type.buildCostPerMetre;
   const cost = Math.round(
-    groundLength * price * levelCostMultiplier(levelTo, type) +
+    groundLength * price * levelCostMultiplier(flat, type) +
       bridgeLength * price * type.bridge.costMultiplier +
       rampPieceLength * price * segmentCostMultiplier(level, levelTo, type),
   );
@@ -1424,6 +1429,12 @@ function rampPlan(net: RoadNetwork, terrain: Terrain, type: RoadType, s: Planned
  * level does, its stops worked out along that stretch and then given the
  * whole road's parameter. A landing within the minimum length of the end
  * makes the whole road the ramp instead.
+ *
+ * With `atEnd`, for a highway ramp drawn off a highway, it is the other way
+ * round: the road runs at `levelA` from `start`, and the ramp is the last
+ * `rampLength` metres, landing at `end`. A ramp off an elevated highway
+ * then leaves it at the highway's height, clear of its deck, before it
+ * goes down.
  */
 function placeRamp(
   net: RoadNetwork,
@@ -1435,12 +1446,14 @@ function placeRamp(
   control: BuildPoint | null,
   levelA: number,
   levelB: number,
+  atEnd = false,
 ): { stops: PlanStop[]; levels: number[] } | string {
   const need = rampLength(levelA, levelB, type);
   const total = quadLength(road);
   const short = rampTooShort(type, levelA, levelB, total);
   if (short !== null) return short;
   if (total - need < ROAD_BUILD.minLength) return { stops: [start, end], levels: [levelA] };
+  if (atEnd) return placeRampAtEnd(net, terrain, type, start, end, road, control, levelA, need, total);
   let t = need / total;
   if (control) {
     // The first parameter whose part of the curve measures `need` or more.
@@ -1465,6 +1478,58 @@ function placeRamp(
   // The stretch's parameter is the road's from `t` on.
   for (const stop of placed.stops) stop.t = t + stop.t * (1 - t);
   return { stops: [start, ...placed.stops], levels: [levelA, ...placed.levels] };
+}
+
+/** `placeRamp` with the ramp at the end of the road: the stretch before it at `levelA`, then the ramp, `need` metres long. */
+function placeRampAtEnd(
+  net: RoadNetwork,
+  terrain: Terrain,
+  type: RoadType,
+  start: PlanStop,
+  end: PlanStop,
+  road: Quad,
+  control: BuildPoint | null,
+  levelA: number,
+  need: number,
+  total: number,
+): { stops: PlanStop[]; levels: number[] } | string {
+  let t = (total - need) / total;
+  if (control) {
+    // The last parameter whose part of the curve to the end measures `need` or more.
+    let lo = 0;
+    let hi = 1;
+    for (let k = 0; k < 52; k++) {
+      const mid = (lo + hi) / 2;
+      if (quadLength(subQuad(road, mid, 1)) >= need) lo = mid;
+      else hi = mid;
+    }
+    t = lo;
+  }
+  const at = control ? quadPoint(road, t) : { x: start.x + (end.x - start.x) * t, z: start.z + (end.z - start.z) * t };
+  if (heightAt(terrain, at.x, at.z) <= terrain.waterLevel) return RAMP_IN_WATER;
+  const landing = newStop(at.x, at.z, 1);
+  const before = control ? subControl(road, 0, t) : null;
+  const stretch = roadQuad([start, landing], before);
+  const middle = crossings(net, start, landing, stretch, before !== null, levelA);
+  if (typeof middle === "string") return middle;
+  const placed = placeBridges(terrain, type, orderStops(start, landing, middle, before !== null), before, levelA);
+  if (typeof placed === "string") return placed;
+  // The stretch's parameter is the road's up to `t`.
+  for (const stop of placed.stops) stop.t = stop.t * t;
+  return { stops: [...placed.stops, end], levels: [...placed.levels, levelA] };
+}
+
+/** Whether `stop`, the start of a road at `level`, is on a highway at that level: at a node one meets there, or splitting one. */
+function onHighwayAt(net: RoadNetwork, stop: PlanStop, level: number): boolean {
+  if (stop.node !== NONE) {
+    let steps = 0;
+    for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE && steps <= net.segFlags.length; steps++) {
+      const here = net.segA[seg] === stop.node ? net.segLevelA[seg] : net.segLevelB[seg];
+      if (net.segType[seg] === HIGHWAY && net.segNetwork[seg] === NETWORK_ROAD && here === level) return true;
+      seg = (net.segA[seg] === stop.node ? net.segNextA[seg] : net.segNextB[seg]) ?? NONE;
+    }
+  }
+  return stop.splits.some((seg) => net.segType[seg] === HIGHWAY && net.segLevelA[seg] === level);
 }
 
 /**
