@@ -1,10 +1,15 @@
 import { TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
-import { showCar, useCarPanel, type CarCard } from "./store";
+import { useServices } from "./hooks";
+import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
 
 // The car panel (M5-19, PRD "What the player sees" under M5): the pop a
-// clicked car stands for, how many people it is, its home, its workplace or
-// shop and where the car is going, with Follow to keep the camera on it.
-// The figures come from the sim's `tripPops`; it sends nothing.
+// clicked car stands for, how many people it is, where it is going, and the
+// trip's origin and destination (its home and its workplace or shop, in the
+// order it drives between them), each a button that takes the camera there.
+// A bar shows how far along its route the car is: it appears where its
+// route enters the view, not at its origin. Follow keeps the camera on the
+// car. Escape closes the panel. The figures
+// come from the sim's `tripPops`; it sends nothing.
 
 /** What the place line is called for a trip: a shopper's shop, otherwise the workplace. */
 export function placeLabel(trip: number): string {
@@ -18,34 +23,86 @@ export function goingLabel(trip: number): string {
   return "Driving to work";
 }
 
+/** One end of a trip: the building, its name, and whether it is the home or the workplace or shop. */
+export interface TripEnd {
+  building: number;
+  name: string;
+  role: "home" | "place";
+  label: string;
+}
+
+/** Where `car`'s trip starts and ends: home to the workplace or shop, or the workplace to home on the way back. */
+export function tripEnds(car: CarCard): { origin: TripEnd; destination: TripEnd } {
+  const home: TripEnd = { building: car.home, name: car.homeName, role: "home", label: "Home" };
+  const place: TripEnd = { building: car.place, name: car.placeName, role: "place", label: placeLabel(car.trip) };
+  return car.trip === TRIP_HOME ? { origin: place, destination: home } : { origin: home, destination: place };
+}
+
+/** Whole per cent of the route driven, 0 to 100. */
+export function progressPercent(p: CarProgress): number {
+  return p.length > 0 ? Math.min(100, Math.max(0, Math.floor((100 * p.done) / p.length))) : 100;
+}
+
+/** "62% of the way, 1.4 km to go", "Arrived" once there, or "Gone" when the car is no more (a new city). */
+export function progressLabel(p: CarProgress | null, arrived: boolean): string {
+  if (arrived) return "Arrived";
+  if (!p) return "Gone";
+  const left = Math.max(0, p.length - p.done);
+  const to = left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${Math.round(left / 10) * 10} m`;
+  return `${progressPercent(p)}% of the way, ${to} to go`;
+}
+
 /** "1 person" or "80 people". */
 export function peopleLabel(n: number): string {
   return n === 1 ? "1 person" : `${n.toLocaleString("en-US")} people`;
 }
 
-function Rows({ car }: { car: CarCard }) {
+function End({ id, end }: { id: string; end: TripEnd }) {
+  const { showBuilding } = useServices();
+  return (
+    <dd>
+      <button type="button" className="car-place" id={id} data-building={String(end.building)} data-role={end.role} title={`Go to ${end.name}`} onClick={() => showBuilding(end.building)}>
+        <span className="car-place-name">{end.name}</span>
+        <span className="car-place-kind">{end.label}</span>
+      </button>
+    </dd>
+  );
+}
+
+function Progress({ progress, arrived }: { progress: CarProgress | null; arrived: boolean }) {
+  const percent = arrived ? 100 : progress ? progressPercent(progress) : null;
+  return (
+    <dd id="car-progress" data-percent={percent === null ? "" : String(percent)}>
+      <div className="car-progress-bar" role="progressbar" aria-label="Progress to the destination" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
+        <div style={{ width: `${percent ?? 0}%` }} />
+      </div>
+      <span className="car-progress-text">{progressLabel(progress, arrived)}</span>
+    </dd>
+  );
+}
+
+function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress | null; arrived: boolean }) {
+  const { origin, destination } = tripEnds(car);
   return (
     <dl>
       <dt>Who</dt>
       <dd id="car-pop" data-pop={String(car.pop)}>
         Household {car.pop.toLocaleString("en-US")}, {peopleLabel(car.size)}
       </dd>
-      <dt>Home</dt>
-      <dd id="car-home" data-building={String(car.home)}>
-        {car.homeName}
-      </dd>
-      <dt>{placeLabel(car.trip)}</dt>
-      <dd id="car-place" data-building={String(car.place)}>
-        {car.placeName}
-      </dd>
       <dt>Going</dt>
       <dd id="car-going">{car.going}</dd>
+      <dt>Origin</dt>
+      <End id="car-origin" end={origin} />
+      <dt>Destination</dt>
+      <End id="car-destination" end={destination} />
+      <dt>Progress</dt>
+      <Progress progress={progress} arrived={arrived} />
     </dl>
   );
 }
 
 export function CarPanel() {
-  const { car, following, arrived } = useCarPanel();
+  const { car, following, arrived, progress } = useCarPanel();
   if (!car) return null;
   return (
     <div className="panel car-panel" id="car-panel" role="dialog" aria-label="Car" data-car={String(car.id)} data-following={String(following)} data-arrived={String(arrived)}>
@@ -55,7 +112,7 @@ export function CarPanel() {
           ×
         </button>
       </div>
-      <Rows car={car} />
+      <Rows car={car} progress={progress} arrived={arrived} />
       <div className="actions">
         {arrived ? (
           <span className="hint" id="car-arrived">

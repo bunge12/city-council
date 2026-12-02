@@ -98,6 +98,7 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
+import { distanceAt } from "./render/car-path";
 import { buildingLines } from "./ui/BuildingReadout";
 import { goingLabel } from "./ui/CarPanel";
 
@@ -564,6 +565,8 @@ mirror.subscribe((update) => {
 });
 /** Whether Shift is held on the map, once the camera controls exist. */
 let controlsShift: () => boolean = () => false;
+/** Puts the camera's target at (x, z), once the camera is up (startCamera). */
+let panCameraTo: (x: number, z: number) => void = () => {};
 const zoneTool = new ZoneToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -667,6 +670,19 @@ const services: AppServices = {
   blockOverlay,
   setPreset: choosePresetInSettings,
   setSound,
+  showBuilding(id) {
+    const corners = mirror.building(id)?.corners;
+    if (!corners || corners.length < 2) return;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < corners.length; i += 2) {
+      x += corners[i] ?? 0;
+      z += corners[i + 1] ?? 0;
+    }
+    // Going to a place lets a followed car go, as moving the camera by hand does.
+    useCarPanel.setState({ following: false });
+    panCameraTo(x / (corners.length / 2), z / (corners.length / 2));
+  },
 };
 const uiRoot = document.getElementById("ui");
 if (!uiRoot) throw new Error("#ui is missing from index.html");
@@ -1125,6 +1141,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const rig = createCameraRig(view.camera, terrain, () => ({ width: canvas.clientWidth, height: canvas.clientHeight }));
   const controls = createCameraControls(canvas, rig, view.scene);
   controlsShift = () => controls.shiftHeld();
+  panCameraTo = (x, z) => rig.pan(x - rig.pose.target.x, z - rig.pose.target.z);
   const v = new Vector3();
   let lastSnap: Snap | null = null;
   const hooks: CameraHooks = {
@@ -1806,12 +1823,23 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       followPose = null;
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
+    // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
+    trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
+    const wasFollowed = trafficCars.followed();
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
     // The camera ends where the followed car stopped, unless the player moved it since the last frame.
-    if (arrived && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
+    if (arrived && arrived.id === wasFollowed && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
+    // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
+    const shown = useCarPanel.getState();
+    if (shown.car && !shown.arrived) {
+      const c = trafficCars.car(shown.car.id);
+      const next = c ? { done: Math.round(distanceAt(c.path, c.seconds) / 5) * 5, length: Math.round(c.path.length) } : null;
+      const was = shown.progress;
+      if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
+    }
     const id = trafficCars.followed();
     if (id === null) followPose = null;
     else if (followPose !== null && poseKey() !== followPose) {
