@@ -82,6 +82,12 @@ export interface View {
   updateRoads(nodeIds: readonly number[], segIds: readonly number[]): number[];
   /** Shows the road layers for a zoom band, with the camera `height` metres over the ground. */
   setZoomBand(band: ZoomBand, height: number): void;
+  /**
+   * The underground view on or off (M5-09): buildings, trees and street
+   * furniture hidden, the terrain faded, tunnels drawn in full and the
+   * other roads as their kerbs. The page's alone: the sim never sees it.
+   */
+  setUnderground(on: boolean): void;
   roadStats(): RoadStats | null;
   /**
    * The zoning overlay (issue M2-06). `cellSource` is where it reads cells,
@@ -218,6 +224,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let terrainRoot: {
     terrain: Terrain;
     lods: LOD[];
+    /** The terrain's material, and its faded copy for the underground view, made the first time the view opens. */
+    material: MeshLambertNodeMaterial;
+    faded: MeshLambertNodeMaterial | null;
     decor: DecorLayer;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -230,6 +239,20 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let buildingSource: BuildingSource | null = null;
   let cellsVisible = false;
   let cellColouring: CellColouring = "zoning";
+  let underground = false;
+
+  /** Shows what is on screen for the underground view as it is now. */
+  function showUnderground(): void {
+    const root = terrainRoot;
+    if (!root) return;
+    dirty = true;
+    if (underground && !root.faded) root.faded = createTerrainMaterial(root.terrain, { to: ROADS.underground.terrainFadeTo, amount: ROADS.underground.terrainFade });
+    const material = underground && root.faded ? root.faded : root.material;
+    for (const lod of root.lods) for (const level of lod.levels) if (level.object instanceof Mesh) level.object.material = material;
+    root.roads.setUnderground(underground);
+    root.buildings?.setVisible(!underground);
+    root.decor.setVisible(!underground);
+  }
 
   // Under cheap frames: set when something the frame signature does not see
   // has changed, so the next frame is drawn.
@@ -311,6 +334,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     terrainRoot = {
       terrain,
       lods,
+      material,
+      faded: null,
       decor,
       roads,
       cells,
@@ -325,9 +350,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         for (const g of geometries) g.dispose();
         waterGeometry.dispose();
         material.dispose();
+        terrainRoot?.faded?.dispose();
         waterMaterial.dispose();
       },
     };
+    if (underground) showUnderground();
   }
 
   function setCamera(position: readonly [number, number, number], target: readonly [number, number, number]): void {
@@ -498,6 +525,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       height = nextHeight;
       terrainRoot?.roads.setBand(next, nextHeight);
       terrainRoot?.cells?.setBand(next);
+    },
+    setUnderground(on) {
+      if (on === underground) return;
+      underground = on;
+      showUnderground();
     },
     roadStats: () => terrainRoot?.roads.stats() ?? null,
     setCellSource(source) {

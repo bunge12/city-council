@@ -86,8 +86,12 @@ export function forestTexture(terrain: Terrain): DataTexture {
   return t;
 }
 
-/** Builds the terrain material for a map. */
-export function createTerrainMaterial(terrain: Terrain): MeshLambertNodeMaterial {
+/**
+ * Builds the terrain material for a map. `faded` is the underground view's
+ * (M5-09): the colour washed out `amount` of the way to `to`, and still
+ * lit, so the ground's line reads under the tunnels drawn over it.
+ */
+export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; amount: number }): MeshLambertNodeMaterial {
   const waterLevel = uniform(terrain.waterLevel);
   // Colour follows the surface height, not the fragment's own, so skirts
   // take the colour of the edge they hang from.
@@ -118,8 +122,9 @@ export function createTerrainMaterial(terrain: Terrain): MeshLambertNodeMaterial
   const underwater = float(1).sub(smoothstep(-0.5, 0, above));
 
   const material = new MeshLambertNodeMaterial();
-  material.colorNode = mix(land, bed, underwater);
-  material.name = "terrain";
+  const colour = mix(land, bed, underwater);
+  material.colorNode = faded ? mix(colour, rgb(faded.to), faded.amount) : colour;
+  material.name = faded ? "terrain faded" : "terrain";
   material.addEventListener("dispose", () => forestMap.dispose());
   return material;
 }

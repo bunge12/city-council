@@ -1062,6 +1062,8 @@ export interface RoadChunkGeometry {
   markings: MeshArrays;
   /** Avenues and highways as lines, for the city band. */
   lines: MeshArrays;
+  /** Tunnel portals (M5-09): above the ground, so drawn with the roads on it even when the tunnel's own road is not. */
+  portals: MeshArrays;
   /** Segments and junctions drawn. */
   segments: number;
   junctions: number;
@@ -1481,6 +1483,7 @@ export function buildRoadChunk(
   const surface = new Mesh();
   const markings = new Mesh();
   const lines = new Mesh();
+  const portals = new Mesh();
   const normal = new Float32Array(3);
   const m = ROADS.markings;
   let segCount = 0;
@@ -1501,6 +1504,11 @@ export function buildRoadChunk(
     if (!liveRoadSegment(net, seg)) continue;
     const { f, t0, t1, isBridge, raised, bridge, deckAt, body, cross } = segmentDraw(net, terrain, seg, deck, junctions);
     const st = body;
+    const below = isBelow(net, seg);
+    const groundUnder = (t: number): number => {
+      const p = f.point(t);
+      return heightAt(terrain, p.x, p.z);
+    };
     /** A surface vertex: on the ground, or on a bridge's deck facing straight up. */
     const onRoad = (x: number, z: number, t: number): number => {
       if (!bridge) return ground(surface, x, z, rgb);
@@ -1582,7 +1590,8 @@ export function buildRoadChunk(
         for (const paint of paints) paintPiece(markings, f, piece, paint, m.width, paintFrom, paintTo);
         if (f.type.oneWay) arrows(markings, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
-        if (bridge) bridgeSides(surface, f, s0, s1, deckAt);
+        // No railings where a road dips below the ground on its way into a tunnel: the portal stands there instead.
+        if (bridge && !(below && Math.min(deckAt(s0) - groundUnder(s0), deckAt(s1) - groundUnder(s1)) < ROADS.bridges.deckDepth)) bridgeSides(surface, f, s0, s1, deckAt);
       }
     }
     if (isBridge) {
@@ -1598,6 +1607,12 @@ export function buildRoadChunk(
         // A pier only where the deck stands above the ground: none under a tunnel or a ramp's foot.
         if (chunkAt(p.x, p.z) === chunk && top - ROADS.bridges.deckDepth > ground) pier(surface, f, t, top, ground);
       }
+    }
+    // A portal where a road goes down into a tunnel meets the ground (M5-09).
+    const mouth = below ? portalAt(net, seg, f.length, t0, t1) : null;
+    if (mouth) {
+      const p = f.point(mouth.t);
+      if (chunkAt(p.x, p.z) === chunk) portal(portals, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z));
     }
     if (drew) segCount++;
   }
@@ -1656,11 +1671,95 @@ export function buildRoadChunk(
     surface: surface.done(),
     markings: markings.done(),
     lines: lines.done(),
+    portals: portals.done(),
     segments: segCount,
     junctions: junctionCount,
     signals: Float32Array.from(signals),
     yields: Float32Array.from(yields),
   };
+}
+
+/**
+ * Whether segment `seg` goes below the ground at either end: a tunnel, or a
+ * ramp down into one. The underground view (M5-09) draws these in full and
+ * the rest as outlines, so the road layer keeps them in meshes of their own.
+ */
+export function isBelow(net: RoadNet, seg: number): boolean {
+  return net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL;
+}
+
+/** Whether the junction at `node` is drawn below the ground: every road meeting there is in a tunnel. */
+export function nodeBelow(net: RoadNet, node: number): boolean {
+  return nodeLift(net, node) < 0;
+}
+
+/**
+ * The kerbs of chunk `chunk`'s roads as thin lines, for the underground view
+ * (M5-09): each road's two edges between its cuts, at the height its surface
+ * is drawn, and each junction's corners. Pairs of vertices, one line each.
+ * Roads in `segs` and junctions in `nodes` that go below the ground are left
+ * out: the view draws those in full.
+ */
+export function buildOutlineChunk(
+  net: RoadNet,
+  terrain: Terrain,
+  chunk: number,
+  segs: Iterable<number>,
+  nodes: Iterable<number>,
+  junctions: (node: number) => Junction | null = (node) => junctionAt(net, node),
+): MeshArrays {
+  const out = new Mesh();
+  const rgb = linearRgb(ROADS.underground.outline);
+  const deck = bridgeDeckLevel(terrain.waterLevel);
+  const line = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): void => {
+    out.indices.push(out.vertex(ax, ay, az, rgb), out.vertex(bx, by, bz, rgb));
+  };
+  for (const seg of [...segs].sort((a, b) => a - b)) {
+    if (!liveRoadSegment(net, seg) || isBelow(net, seg)) continue;
+    const { f, t0, t1, bridge, deckAt, body } = segmentDraw(net, terrain, seg, deck, junctions);
+    if (t1 - t0 <= 1e-3) continue;
+    const st = [t0, ...body.filter((t) => t > t0 + 1e-6 && t < t1 - 1e-6), t1];
+    const edges = (t: number): [number, number, number, number, number, number] => {
+      const { x, z, nx, nz } = f.frame(t);
+      const rx = x - nx * f.half;
+      const rz = z - nz * f.half;
+      const lx = x + nx * f.half;
+      const lz = z + nz * f.half;
+      return [rx, bridge ? deckAt(t) : heightAt(terrain, rx, rz), rz, lx, bridge ? deckAt(t) : heightAt(terrain, lx, lz), lz];
+    };
+    let prev: [number, number, number, number, number, number] | null = null;
+    for (let k = 0; k + 1 < st.length; k++) {
+      const s0 = st[k] ?? 0;
+      const s1 = st[k + 1] ?? 0;
+      const mid = f.point((s0 + s1) / 2);
+      if (chunkAt(mid.x, mid.z) !== chunk) {
+        prev = null;
+        continue;
+      }
+      const a = prev ?? edges(s0);
+      const b = edges(s1);
+      line(a[0], a[1], a[2], b[0], b[1], b[2]);
+      line(a[3], a[4], a[5], b[3], b[4], b[5]);
+      prev = b;
+    }
+  }
+  for (const node of [...nodes].sort((p, q) => p - q)) {
+    if (!liveNode(net, node) || chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0) !== chunk || nodeBelow(net, node)) continue;
+    const j = junctions(node);
+    if (!j) continue;
+    const lift = nodeLift(net, node);
+    const y = (x: number, z: number) => (lift === 0 ? heightAt(terrain, x, z) : heightAt(terrain, j.x, j.z) + lift);
+    for (const kerb of j.kerbs) {
+      for (let k = 0; k + 3 < kerb.length; k += 2) {
+        const ax = kerb[k] ?? 0;
+        const az = kerb[k + 1] ?? 0;
+        const bx = kerb[k + 2] ?? 0;
+        const bz = kerb[k + 3] ?? 0;
+        line(ax, y(ax, az), az, bx, y(bx, bz), bz);
+      }
+    }
+  }
+  return out.done();
 }
 
 /** What every pass that draws along a segment needs to know of it, worked out once and the same way for each. */
@@ -1778,8 +1877,10 @@ export function buildStreetChunk(
     }
     // No lights in a tunnel.
     if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
-    const from = (cross.a ? cross.a[1] : t0) + ROADS.lamps.clear;
-    const to = (cross.b ? cross.b[0] : t1) - ROADS.lamps.clear;
+    // None in front of a tunnel's portal at either end, which would stand in its opening.
+    const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
+    const from = (cross.a ? cross.a[1] : t0) + ROADS.lamps.clear + mouthClear(net.segA[seg] ?? NONE);
+    const to = (cross.b ? cross.b[0] : t1) - ROADS.lamps.clear - mouthClear(net.segB[seg] ?? NONE);
     for (const lamp of lampStations(f, from, to)) {
       const c = f.frame(lamp.t);
       if (chunkAt(c.x, c.z) !== chunk) continue;
@@ -2113,6 +2214,82 @@ function bridgeSides(mesh: Mesh, f: SegPath, s0: number, s1: number, deckAt: (t:
   const u = (fr: PathFrame, side: number, y: number) =>
     lit(mesh, fr.x + fr.nx * side * outer, y - b.deckDepth, fr.z + fr.nz * side * outer, under, down);
   face(mesh, u(f0, 1, y0), u(f1, 1, y1), u(f1, -1, y1), u(f0, -1, y0), down);
+}
+
+/**
+ * Where segment `seg`'s portal stands, if it goes down into a tunnel from
+ * somewhere that is not one (M5-09): `t` metres from node A, where its
+ * height over the ground under it runs through zero, kept between the
+ * junction cuts `t0` and `t1`, and which way along the road the opening
+ * faces, toward node B (1) or toward node A (-1). Null for a tunnel all the
+ * way along, or a road that never goes under.
+ */
+export function portalAt(net: RoadNet, seg: number, length: number, t0: number, t1: number): { t: number; facing: 1 | -1 } | null {
+  const a = levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND);
+  const b = levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND);
+  if ((a < 0) === (b < 0)) return null;
+  const t = Math.min(Math.max((length * a) / (a - b), t0), t1);
+  // The opening faces the end that is not underground, where the road comes from.
+  return { t, facing: a >= 0 ? -1 : 1 };
+}
+
+/**
+ * A tunnel portal on `f` at `t` metres along it, its opening facing along
+ * the road by `facing`, on ground at height `g`: a headwall across the road
+ * with a dark opening as wide as the road, and a wing wall each side
+ * sloping down to the ground along the approach. See `ROADS.portals`.
+ */
+function portal(mesh: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number): void {
+  const k = ROADS.portals;
+  const concrete = linearRgb(k.concrete);
+  const cap = linearRgb(k.cap);
+  const dark = linearRgb(k.inside);
+  const fr = f.frame(t);
+  // Out along the approach, and across the road.
+  const ox = fr.dx * facing;
+  const oz = fr.dz * facing;
+  const at = (out: number, across: number): [number, number] => [fr.x + ox * out + fr.nx * across, fr.z + oz * out + fr.nz * across];
+  const v = (out: number, across: number, y: number, rgb: readonly number[], n: readonly [number, number, number]) => {
+    const [x, z] = at(out, across);
+    return lit(mesh, x, y, z, rgb, n);
+  };
+  const toward: [number, number, number] = [ox, 0, oz];
+  const away: [number, number, number] = [-ox, 0, -oz];
+  const side = (s: number): [number, number, number] => [fr.nx * s, 0, fr.nz * s];
+  const up: [number, number, number] = [0, 1, 0];
+  const low = g - k.footing;
+  /** A block from `o0` to `o1` out along the approach, `c0` to `c1` across, `y0` to `y1` up: its four sides and its top. */
+  const block = (o0: number, o1: number, c0: number, c1: number, y0: number, y1: number): void => {
+    face(mesh, v(o1, c0, y0, concrete, toward), v(o1, c1, y0, concrete, toward), v(o1, c1, y1, concrete, toward), v(o1, c0, y1, concrete, toward), toward);
+    face(mesh, v(o0, c0, y0, concrete, away), v(o0, c1, y0, concrete, away), v(o0, c1, y1, concrete, away), v(o0, c0, y1, concrete, away), away);
+    face(mesh, v(o0, c1, y0, concrete, side(1)), v(o1, c1, y0, concrete, side(1)), v(o1, c1, y1, concrete, side(1)), v(o0, c1, y1, concrete, side(1)), side(1));
+    face(mesh, v(o0, c0, y0, concrete, side(-1)), v(o1, c0, y0, concrete, side(-1)), v(o1, c0, y1, concrete, side(-1)), v(o0, c0, y1, concrete, side(-1)), side(-1));
+    face(mesh, v(o0, c0, y1, cap, up), v(o1, c0, y1, cap, up), v(o1, c1, y1, cap, up), v(o0, c1, y1, cap, up), up);
+  };
+  const half = f.half;
+  const outer = half + k.wing;
+  const back = -k.thickness;
+  // The headwall: a pier each side of the opening and the lintel over it.
+  block(back, 0, half, outer, low, g + k.height);
+  block(back, 0, -outer, -half, low, g + k.height);
+  block(back, 0, -half, half, g + k.opening, g + k.height);
+  // The dark inside, just behind the face, hiding the road as it goes down.
+  face(mesh, v(-0.2, -half, low, dark, toward), v(-0.2, half, low, dark, toward), v(-0.2, half, g + k.opening, dark, toward), v(-0.2, -half, g + k.opening, dark, toward), toward);
+  // A wing wall each side, its top sloping from the headwall's down to the ground.
+  for (const s of [1, -1]) {
+    const c0 = s * (outer - k.wingThickness);
+    const c1 = s * outer;
+    const top0 = g + k.height;
+    const top1 = g + 0.3;
+    const w = k.wingLength;
+    face(mesh, v(0, c1, low, concrete, side(s)), v(w, c1, low, concrete, side(s)), v(w, c1, top1, concrete, side(s)), v(0, c1, top0, concrete, side(s)), side(s));
+    face(mesh, v(0, c0, low, concrete, side(-s)), v(w, c0, low, concrete, side(-s)), v(w, c0, top1, concrete, side(-s)), v(0, c0, top0, concrete, side(-s)), side(-s));
+    const slope: [number, number, number] = [ox * (top0 - top1) / w, 1, oz * (top0 - top1) / w];
+    const len = Math.hypot(slope[0], slope[1], slope[2]);
+    const n: [number, number, number] = [slope[0] / len, slope[1] / len, slope[2] / len];
+    face(mesh, v(0, c0, top0, cap, n), v(w, c0, top1, cap, n), v(w, c1, top1, cap, n), v(0, c1, top0, cap, n), n);
+    face(mesh, v(w, c0, low, concrete, toward), v(w, c1, low, concrete, toward), v(w, c1, top1, concrete, toward), v(w, c0, top1, concrete, toward), toward);
+  }
 }
 
 /**
