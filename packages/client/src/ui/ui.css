@@ -1223,11 +1223,15 @@ kbd {
 }
 
 /* The overlay buttons (issue M3-18), in the top left corner under the top bar (issue #332). */
+/* One row on a desktop: as wide as its buttons, past the column's width if need be, so a new overlay's button does not push the panels under it down. It wraps only on a narrow screen. */
 .overlay-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
 }
 
 .overlay-bar button kbd {
