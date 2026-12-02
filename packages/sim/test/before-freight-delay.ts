@@ -13,13 +13,11 @@ export function withoutFreightDelay<T extends object>(state: T): T {
   const out: Loose = { ...(state as Loose) };
   const traffic = out["traffic"] as Loose | undefined;
   if (traffic && typeof traffic === "object") {
-    const t: Loose = { ...traffic };
     for (const key of ZONE_FIELDS) {
-      const v = t[key];
+      const v = traffic[key];
       if (v !== undefined && (typeof v === "number" ? v !== 0 : (v as Float64Array).length !== 0)) throw new Error("a city from before version 45 had no figures by zone");
-      delete t[key];
     }
-    out["traffic"] = t;
+    out["traffic"] = Object.fromEntries(Object.entries(traffic).filter(([key]) => !ZONE_FIELDS.includes(key)));
   }
   const demand = out["demand"] as Record<string, Bar> | undefined;
   if (demand && typeof demand === "object") {
