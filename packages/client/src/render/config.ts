@@ -619,6 +619,8 @@ export const CARS = {
   spawnBudgetMs: 4,
   /** Metres between points of a car's path, straight or curved, so it keeps to the ground between nodes. */
   pathStep: 6,
+  /** A piece of a car's trip shorter than this, in metres, is a meeting of two legs at a node, not road driven. */
+  leastPiece: 1,
   /** Metres between points of a car's turn through a junction. */
   turnStep: 1.5,
   /** A turn's curve leaves and arrives along the roads, its handles this share of the gap between them. */

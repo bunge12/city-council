@@ -126,7 +126,10 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   const accel = options.accel ?? CARS.accel;
   const brake = options.brake ?? CARS.brake;
   const share = Math.min(1 - 1e-9, Math.max(0, lane));
-  const legs: Leg[] = pieces.map((piece) => {
+  // A piece of next to no length is where one leg of a trip meets the next at a node, on whichever road the
+  // pathfinder named there (#547). Laid out, it would turn into that road's lane and back: it is left out.
+  const driven = pieces.filter((p) => Math.abs(p.to - p.from) >= CARS.leastPiece);
+  const legs: Leg[] = (driven.length > 0 ? driven : pieces.slice(0, 1)).map((piece) => {
     const f = segPath(net, piece.seg);
     const type = roadTypeOf(net, piece.seg);
     const forward = piece.to >= piece.from;

@@ -251,6 +251,26 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     expect(rightOf(corner.x, corner.z, west.x, west.z, path.x[last] ?? 0, path.z[last] ?? 0)).toBeGreaterThan(0);
   });
 
+  it("drives straight through where one leg of its trip meets the next at a node, on a side road's name", () => {
+    const east = { x: 6200, z: 960 };
+    const west = { x: 4984, z: 960 };
+    const { net, piece } = roadsFrom([
+      { from: north, to: corner, type: "street" },
+      { from: east, to: corner, type: "avenue" },
+      { from: corner, to: west, type: "avenue" },
+    ]);
+    const side = piece(north, corner, 14);
+    // The pathfinder ends the drive from a lot at the node on the side road: none of it is driven.
+    const atNode = { ...side, from: side.to };
+    const through = [piece(east, corner, 14), atNode, piece(corner, west, 14)];
+    const path = carPath(net, through, flat, 0.25, { junction: (n) => junctionAt(net, n) });
+    const straight = carPath(net, [piece(east, corner, 14), piece(corner, west, 14)], flat, 0.25, { junction: (n) => junctionAt(net, n) });
+    expect(sharpestTurn(path)).toBeLessThan(0.01);
+    expect(path.length).toBeCloseTo(straight.length, 6);
+    // It stays in its lane, on the avenue's side the way it drives, across the junction.
+    for (let i = 0; i < path.x.length; i++) expect(Math.abs((path.z[i] ?? 0) - (straight.z[i] ?? 0))).toBeLessThan(1e-6);
+  });
+
   it("sets out from rest, keeps to the road's speed and comes to rest at the end", () => {
     const { net, seg } = straightStreet();
     const f = segPath(net, seg);
