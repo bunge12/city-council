@@ -38,7 +38,8 @@
 //   worker (protocol.ts). Both build the trip table from the pops as they
 //   are now. `segmentTrips` routes every origin again, about one pass of
 //   searches. `tripPops` picks by a hash of the pop and the tick, never the
-//   sim's generator.
+//   sim's generator. `tripPopsMany` answers many pairs from one build of the
+//   trip table and one read of the pops, as `tripPops` answers each (#541).
 //
 // None of them writes state: asking never changes the state hash.
 
@@ -50,7 +51,7 @@ import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { TRAFFIC_PERIODS, isRoadSegment, trafficRoutedTime } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
@@ -325,29 +326,94 @@ const SALT_SHOP = 2;
  * way. The trips are the pops' as they are now. Changes nothing.
  */
 export function tripPops(state: SimState, origin: number, destination: number, period: number, count: number): TripPops | TripQueryRefusal {
-  const problem = checkZonePair(state, origin, destination, period);
+  const problem = checkZonePair(state, origin, destination, period) ?? checkCount(count);
   if (problem !== null) return { ok: false, reason: problem };
-  if (!whole(count) || count < 1 || count > TRIP_POPS_LIMIT) return { ok: false, reason: `the count must be a whole number from 1 to ${TRIP_POPS_LIMIT}` };
   const input = tripsInput(state);
   const zones = tripZonesOf(input);
-  const table = tripsOf(input, zones);
-  const commuteCars = pairCars(table.commute, origin, destination, period);
-  const shoppingCars = pairCars(table.shopping, origin, destination, period);
-  const freightCars = pairCars(table.freight, origin, destination, period);
-  const answer: TripPops = {
-    ok: true,
-    cars: (commuteCars + shoppingCars + freightCars) / CAR_UNITS,
-    freight: freightCars / CAR_UNITS,
-    pop: new Int32Array(0),
-    trip: new Uint8Array(0),
-    size: new Uint8Array(0),
-    home: new Int32Array(0),
-    place: new Int32Array(0),
-  };
-  if (commuteCars === 0 && shoppingCars === 0) return answer;
+  return pickPops(state, zones.buildingZone, tripsOf(input, zones), [origin], [destination], period, count)[0] as TripPops;
+}
 
+/** The most pairs one `tripPopsMany` question may list. A limit on the question, not a balance figure. */
+export const TRIP_POPS_PAIRS_LIMIT = 200;
+
+/** A `tripPopsMany` answer: by pair listed, in the order listed, what `tripPops` gives for it. */
+export interface TripPopsMany {
+  ok: true;
+  pairs: (TripPops | TripQueryRefusal)[];
+}
+
+/**
+ * `tripPops` for each of `pairs`, each an origin and a destination, in
+ * `period`, up to `count` pops each (#541). It builds the trip table once
+ * and reads the pops once, filing each pop under every listed pair it is
+ * on, so many pairs cost about what one does. For each pair it gives
+ * exactly what `tripPops` gives, a refusal included, and a pair listed
+ * twice gets an equal answer twice, each its own copy. It refuses the question as a whole
+ * only when `pairs` is not a list of pairs or lists more than
+ * `TRIP_POPS_PAIRS_LIMIT`. Changes nothing.
+ */
+export function tripPopsMany(state: SimState, pairs: readonly (readonly [number, number])[], period: number, count: number): TripPopsMany | TripQueryRefusal {
+  // Checked as it came, from a worker port or a socket.
+  if (!Array.isArray(pairs)) return { ok: false, reason: "the pairs must be a list of [origin, destination]" };
+  // The length first, so a long list is refused before it is read.
+  if (pairs.length > TRIP_POPS_PAIRS_LIMIT) return { ok: false, reason: `a question may list at most ${TRIP_POPS_PAIRS_LIMIT} pairs` };
+  // By index, so a sparse list's holes are refused too.
+  for (let i = 0; i < pairs.length; i++) {
+    const pair: unknown = pairs[i];
+    if (!Array.isArray(pair) || pair.length !== 2) return { ok: false, reason: "the pairs must be a list of [origin, destination]" };
+  }
+  const listed = pairs as readonly (readonly [unknown, unknown])[];
+  const countProblem = checkCount(count);
+  const answers: (TripPops | TripQueryRefusal | null)[] = listed.map(([o, d]) => {
+    const problem = checkZonePair(state, o, d, period) ?? countProblem;
+    return problem === null ? null : { ok: false, reason: problem };
+  });
+  // Each pair asked about once, whatever times it is listed.
+  const slot = new Map<number, number>();
+  const origins: number[] = [];
+  const destinations: number[] = [];
+  const at = listed.map(([o, d], i) => {
+    if (answers[i] !== null) return -1;
+    const key = (o as number) * (OUTSIDE_DESTINATION + state.connections.length) + (d as number);
+    let s = slot.get(key);
+    if (s === undefined) {
+      s = origins.length;
+      slot.set(key, s);
+      origins.push(o as number);
+      destinations.push(d as number);
+    }
+    return s;
+  });
+  if (origins.length > 0) {
+    const input = tripsInput(state);
+    const zones = tripZonesOf(input);
+    const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones), origins, destinations, period, count);
+    // A pair listed twice gets an answer of its own, equal to the first.
+    const given = new Set<number>();
+    at.forEach((s, i) => {
+      if (s < 0) return;
+      const answer = picked[s] as TripPops;
+      answers[i] = given.has(s) ? { ...answer, pop: answer.pop.slice(), trip: answer.trip.slice(), size: answer.size.slice(), home: answer.home.slice(), place: answer.place.slice() } : answer;
+      given.add(s);
+    });
+  }
+  return { ok: true, pairs: answers as (TripPops | TripQueryRefusal)[] };
+}
+
+/** Null when `count` is a number of pops one question may ask for, or what is wrong with it. */
+function checkCount(count: unknown): string | null {
+  return whole(count) && count >= 1 && count <= TRIP_POPS_LIMIT ? null : `the count must be a whole number from 1 to ${TRIP_POPS_LIMIT}`;
+}
+
+/**
+ * The pops `tripPops` gives on each pair `origins[k]` to `destinations[k]`,
+ * from one read of the pops: the picking `tripPops` and `tripPopsMany`
+ * share. The pairs are checked and listed once each; `zoneOf` and `table`
+ * are the zones and the trip table of the city as it is now.
+ */
+function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {
+  const n = origins.length;
   const B = TRAFFIC_BALANCE;
-  const zoneOf = zones.buildingZone;
   const { flags, home, work, size, children, wealth } = state.pops;
   const perCommute = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
   const periodName = PERIODS[period] as (typeof PERIODS)[number];
@@ -355,71 +421,126 @@ export function tripPops(state: SimState, origin: number, destination: number, p
   const homeShare = B.periods.share.commuteHome[periodName] * perCommute;
   const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
   const perHousehold = B.trips.peoplePerHousehold.value;
-  const shopRow = rowCars(table.shopping, origin, period);
-  const shopShare = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
   const buildingType = state.buildings.type;
   const tick = state.tick;
+  const most = OUTSIDE_DESTINATION + state.connections.length;
 
-  // Every candidate trip, with its priority.
-  const candPop: number[] = [];
-  const candTrip: number[] = [];
-  const candPriority: number[] = [];
-  const offer = (p: number, trip: number, cars: number): void => {
+  const answers: TripPops[] = [];
+  // The pairs a pop's commute may be on, by origin and destination, and the pairs its shopping may be on, by origin.
+  const commutePair = new Map<number, number>();
+  const shoppingPairs = new Map<number, number[]>();
+  const shopShare = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const origin = origins[k] ?? 0;
+    const destination = destinations[k] ?? 0;
+    const commuteCars = pairCars(table.commute, origin, destination, period);
+    const shoppingCars = pairCars(table.shopping, origin, destination, period);
+    const freightCars = pairCars(table.freight, origin, destination, period);
+    answers.push({
+      ok: true,
+      cars: (commuteCars + shoppingCars + freightCars) / CAR_UNITS,
+      freight: freightCars / CAR_UNITS,
+      pop: new Int32Array(0),
+      trip: new Uint8Array(0),
+      size: new Uint8Array(0),
+      home: new Int32Array(0),
+      place: new Int32Array(0),
+    });
+    if (commuteCars > 0) commutePair.set(origin * most + destination, k);
+    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) : 0;
+    shopShare[k] = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
+    if ((shopShare[k] ?? 0) > 0) {
+      const list = shoppingPairs.get(origin);
+      if (list) list.push(k);
+      else shoppingPairs.set(origin, [k]);
+    }
+  }
+
+  // Every candidate trip on each pair, with its priority.
+  const candPop: number[][] = answers.map(() => []);
+  const candTrip: number[][] = answers.map(() => []);
+  const candPriority: number[][] = answers.map(() => []);
+  const offer = (k: number, p: number, trip: number, cars: number): void => {
     if (!(cars > 0)) return;
-    candPop.push(p);
-    candTrip.push(trip);
-    candPriority.push(cars / draw(p, trip, tick, SALT_POP));
+    (candPop[k] as number[]).push(p);
+    (candTrip[k] as number[]).push(trip);
+    (candPriority[k] as number[]).push(cars / draw(p, trip, tick, SALT_POP));
   };
-  for (let p = 0; p < flags.length; p++) {
-    if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
-    const h = home[p] ?? NO_HOME;
-    if (h === NO_HOME) continue;
-    const hz = zoneOf[h] ?? NO_ZONE;
-    const w = work[p] ?? NO_WORK;
-    if (commuteCars > 0 && w !== NO_WORK) {
-      const wz = zoneOf[w] ?? NO_ZONE;
-      const workers = workersFor(size[p] ?? 0, children[p] ?? 0);
-      if (hz === origin && wz === destination) offer(p, TRIP_TO_WORK, workers * outShare);
-      if (hz === destination && wz === origin) offer(p, TRIP_HOME, workers * homeShare);
+  if (commutePair.size > 0 || shoppingPairs.size > 0) {
+    for (let p = 0; p < flags.length; p++) {
+      if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
+      const h = home[p] ?? NO_HOME;
+      if (h === NO_HOME) continue;
+      const hz = zoneOf[h] ?? NO_ZONE;
+      if (hz === NO_ZONE) continue;
+      const w = work[p] ?? NO_WORK;
+      if (commutePair.size > 0 && w !== NO_WORK) {
+        const wz = zoneOf[w] ?? NO_ZONE;
+        if (wz !== NO_ZONE) {
+          const out = commutePair.get(hz * most + wz);
+          const back = commutePair.get(wz * most + hz);
+          if (out !== undefined || back !== undefined) {
+            const workers = workersFor(size[p] ?? 0, children[p] ?? 0);
+            if (out !== undefined) offer(out, p, TRIP_TO_WORK, workers * outShare);
+            if (back !== undefined) offer(back, p, TRIP_HOME, workers * homeShare);
+          }
+        }
+      }
+      const shopping = shoppingPairs.get(hz);
+      if (shopping) {
+        const s = size[p] ?? 0;
+        const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
+        const rate = households * (shoppingRate[wealth[p] ?? 0] ?? 0);
+        for (const k of shopping) offer(k, p, TRIP_SHOPPING, rate * (shopShare[k] ?? 0));
+      }
     }
-    if (shopShare > 0 && hz === origin) {
-      const s = size[p] ?? 0;
-      const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
-      offer(p, TRIP_SHOPPING, households * (shoppingRate[wealth[p] ?? 0] ?? 0) * shopShare);
-    }
-  }
-  const order = candPop.map((_, i) => i);
-  order.sort((a, b) => (candPriority[b] ?? 0) - (candPriority[a] ?? 0) || (candPop[a] ?? 0) - (candPop[b] ?? 0) || (candTrip[a] ?? 0) - (candTrip[b] ?? 0));
-  const picked: number[] = [];
-  const taken = new Set<number>();
-  for (const i of order) {
-    if (picked.length === count) break;
-    const p = candPop[i] ?? 0;
-    if (taken.has(p)) continue;
-    taken.add(p);
-    picked.push(i);
   }
 
-  // The destination's shops and the people working at each, for the shoppers.
-  let shops: { id: number; working: number }[] = [];
-  if (picked.some((i) => candTrip[i] === TRIP_SHOPPING)) {
+  // The most likely pops on each pair, each pop once.
+  const picked: number[][] = answers.map((_, k) => {
+    const pops = candPop[k] as number[];
+    const trips = candTrip[k] as number[];
+    const priority = candPriority[k] as number[];
+    const order = pops.map((_, i) => i);
+    order.sort((a, b) => (priority[b] ?? 0) - (priority[a] ?? 0) || (pops[a] ?? 0) - (pops[b] ?? 0) || (trips[a] ?? 0) - (trips[b] ?? 0));
+    const chosen: number[] = [];
+    const taken = new Set<number>();
+    for (const i of order) {
+      if (chosen.length === count) break;
+      const p = pops[i] ?? 0;
+      if (taken.has(p)) continue;
+      taken.add(p);
+      chosen.push(i);
+    }
+    return chosen;
+  });
+
+  // The shops and the people working at each, in the destinations with a shopper picked.
+  const shopZones = new Set<number>();
+  picked.forEach((chosen, k) => {
+    if (chosen.some((i) => candTrip[k]?.[i] === TRIP_SHOPPING)) shopZones.add(destinations[k] ?? 0);
+  });
+  const shopsIn = new Map<number, { id: number; working: number }[]>();
+  if (shopZones.size > 0) {
     const working = new Map<number, number>();
     for (let p = 0; p < flags.length; p++) {
       if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
       const w = work[p] ?? NO_WORK;
-      if (w === NO_WORK || zoneOf[w] !== destination) continue;
+      if (w === NO_WORK || !shopZones.has(zoneOf[w] ?? NO_ZONE)) continue;
       working.set(w, (working.get(w) ?? 0) + workersFor(size[p] ?? 0, children[p] ?? 0));
     }
     const bf = state.buildings.flags;
-    shops = [...working]
-      .filter(([id, n]) => n > 0 && ((bf[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) === BUILDING_ALIVE && SHOP[buildingType[id] ?? 0] === 1)
-      .map(([id, n]) => ({ id, working: n }))
-      .sort((a, b) => a.id - b.id);
+    for (const z of shopZones) shopsIn.set(z, []);
+    for (const [id, people] of working) {
+      if (!(people > 0) || ((bf[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE || SHOP[buildingType[id] ?? 0] !== 1) continue;
+      shopsIn.get(zoneOf[id] ?? NO_ZONE)?.push({ id, working: people });
+    }
+    for (const shops of shopsIn.values()) shops.sort((a, b) => a.id - b.id);
   }
-  const shopFor = (p: number): number => {
+  const shopFor = (p: number, zone: number): number => {
     let best = NO_PLACE;
     let most = -1;
-    for (const { id, working } of shops) {
+    for (const { id, working } of shopsIn.get(zone) ?? []) {
       const priority = working / draw(p, id, tick, SALT_SHOP);
       if (priority > most) {
         best = id;
@@ -429,13 +550,19 @@ export function tripPops(state: SimState, origin: number, destination: number, p
     return best;
   };
 
-  answer.pop = Int32Array.from(picked, (i) => candPop[i] ?? 0);
-  answer.trip = Uint8Array.from(picked, (i) => candTrip[i] ?? 0);
-  answer.size = Uint8Array.from(answer.pop, (p) => size[p] ?? 0);
-  answer.home = Int32Array.from(answer.pop, (p) => home[p] ?? NO_HOME);
-  answer.place = Int32Array.from(picked, (i) => {
-    const p = candPop[i] ?? 0;
-    return candTrip[i] === TRIP_SHOPPING ? shopFor(p) : (work[p] ?? NO_WORK);
+  answers.forEach((answer, k) => {
+    const chosen = picked[k] as number[];
+    if (chosen.length === 0) return;
+    const pops = candPop[k] as number[];
+    const trips = candTrip[k] as number[];
+    answer.pop = Int32Array.from(chosen, (i) => pops[i] ?? 0);
+    answer.trip = Uint8Array.from(chosen, (i) => trips[i] ?? 0);
+    answer.size = Uint8Array.from(answer.pop, (p) => size[p] ?? 0);
+    answer.home = Int32Array.from(answer.pop, (p) => home[p] ?? NO_HOME);
+    answer.place = Int32Array.from(chosen, (i) => {
+      const p = pops[i] ?? 0;
+      return trips[i] === TRIP_SHOPPING ? shopFor(p, destinations[k] ?? 0) : (work[p] ?? NO_WORK);
+    });
   });
-  return answer;
+  return answers;
 }

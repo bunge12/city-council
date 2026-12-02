@@ -578,15 +578,20 @@ export function featureOn(feature: VisualFeature, preset: Preset): boolean {
  * pattern reads, in proportion still. `most` caps the cars on screen, which
  * is what a big city meets.
  * `segments` is how many of the busiest segments in view the client asks the
- * sim which pairs of zones cross them, and `pairs` how many of those pairs it
- * asks for pops. Each question holds up the sim worker's steps while it is
- * answered (#489: about 0.5 s and 0.15 s on the 500,000 city), so these stay
- * small.
+ * sim which pairs of zones cross them, and `pairs` how many of those pairs
+ * with pops it wants. Each `segmentTrips` question holds up the sim worker's
+ * steps while it is answered (#489: about 1 s on the 500,000 city here), so
+ * `segments` stays small. The pops on every pair picked come in one
+ * `tripPopsMany` question of up to twice `pairs` pairs, which costs about
+ * what one pair does (#541: 0.19 s for 40 pairs on the 500,000 city, where
+ * 40 single questions took 4.9 s). A pair over that city's busiest highway
+ * has 2 to 5 households, so the pairs are what let the view reach its
+ * target there.
  */
 export const CAR_COUNTS = {
-  low: { share: 1, most: 120, segments: 2, pairs: 4 },
-  balanced: { share: 2, most: 300, segments: 3, pairs: 8 },
-  high: { share: 3, most: 600, segments: 4, pairs: 12 },
+  low: { share: 1, most: 120, segments: 2, pairs: 24 },
+  balanced: { share: 2, most: 300, segments: 3, pairs: 48 },
+  high: { share: 3, most: 600, segments: 4, pairs: 64 },
 } as const satisfies Record<Preset, { share: number; most: number; segments: number; pairs: number }>;
 
 /**

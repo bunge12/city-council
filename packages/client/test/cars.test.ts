@@ -1,10 +1,10 @@
 // M5-19 (#483): the cars on screen. Picking pairs by their cars, a car's
 // place along its path at a given speed and time scale, and the cars over
 // the traffic town through the real host and mirror: each stands for a pop
-// `tripPops` gave, drives from its home's lot to its workplace's, and asking
+// `tripPopsMany` gave, drives from its home's lot to its workplace's, and asking
 // changes nothing in the sim.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, frontageOf, type CarsView } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, type CarPlace } from "../src/render/car-path";
@@ -184,17 +184,22 @@ async function townCars(): Promise<void> {
   expect(state.traffic.from).toBeGreaterThanOrEqual(0);
   const before = hashState(state);
 
-  const asked: { pops: number } = { pops: 0 };
+  const asked = { batches: 0, pairs: 0 };
   const answers = new Map<number, { home: number; place: number; trip: number }>();
+  const note = (result: TripPopsMany | TripQueryRefusal): void => {
+    if (!result.ok) return;
+    for (const r of result.pairs) if (r.ok) r.pop.forEach((p, k) => answers.set(p, { home: r.home[k] ?? 0, place: r.place[k] ?? 0, trip: r.trip[k] ?? 0 }));
+  };
   const cars = createTrafficCars({
     state: () => mirror.state,
     terrain: () => null,
     building: (id) => mirror.building(id),
     segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
-    tripPops: async (origin, destination, period, count) => {
-      const answer = await mirror.tripPops(origin, destination, period, count);
-      asked.pops++;
-      if (answer.result.ok) answer.result.pop.forEach((p, k) => answers.set(p, { home: answer.result.ok ? (answer.result.home[k] ?? 0) : 0, place: answer.result.ok ? (answer.result.place[k] ?? 0) : 0, trip: answer.result.ok ? (answer.result.trip[k] ?? 0) : 0 }));
+    tripPopsMany: async (pairs, period, count) => {
+      const answer = await mirror.tripPopsMany(pairs, period, count);
+      asked.batches++;
+      asked.pairs += pairs.length;
+      note(answer.result);
       return answer;
     },
   });
@@ -208,7 +213,9 @@ async function townCars(): Promise<void> {
   expect(report.sources.length).toBeGreaterThan(0);
   expect(report.sources.length).toBeLessThanOrEqual(CAR_COUNTS.balanced.segments);
   expect(report.target).toBeGreaterThan(0);
-  expect(asked.pops).toBeGreaterThan(0);
+  // One question for the pops on every pair picked in the view (#541).
+  expect(asked.batches).toBe(1);
+  expect(asked.pairs).toBeGreaterThan(0);
   expect(cars.cars()).toHaveLength(0);
   expect(hashState(state)).toBe(before);
 
@@ -218,9 +225,9 @@ async function townCars(): Promise<void> {
     terrain: () => terrainOf(2026),
     building: (id) => mirror.building(id),
     segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
-    tripPops: async (origin, destination, period, count) => {
-      const answer = await mirror.tripPops(origin, destination, period, count);
-      if (answer.result.ok) answer.result.pop.forEach((p, k) => answers.set(p, { home: answer.result.ok ? (answer.result.home[k] ?? 0) : 0, place: answer.result.ok ? (answer.result.place[k] ?? 0) : 0, trip: answer.result.ok ? (answer.result.trip[k] ?? 0) : 0 }));
+    tripPopsMany: async (pairs, period, count) => {
+      const answer = await mirror.tripPopsMany(pairs, period, count);
+      note(answer.result);
       return answer;
     },
   });
@@ -233,7 +240,7 @@ async function townCars(): Promise<void> {
   const perPop = new Map<number, number>();
   for (const car of shown) {
     const given = answers.get(car.pop);
-    expect(given, `pop ${car.pop} came from tripPops`).toBeDefined();
+    expect(given, `pop ${car.pop} came from tripPopsMany`).toBeDefined();
     expect(car.home).toBe(given?.home);
     expect(car.place).toBe(given?.place);
     expect(car.trip).toBe(given?.trip);

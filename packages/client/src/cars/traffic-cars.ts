@@ -6,7 +6,8 @@
 // it asks. When the view settles, and again when an assignment of the
 // period shown lands, it asks the sim worker which pairs of zones cross the
 // busiest segments in view (`segmentTrips`), picks pairs in proportion to
-// their cars, and asks for the pops on each (`tripPops`). Each car then
+// their cars, and asks for the pops on all of them in one question
+// (`tripPopsMany`, #541). Each car then
 // routes on the mirror with `AssignedRoutes`, the pass's own route for its
 // pair, with the streets from its home's lot to where that route starts and
 // from where it ends to its workplace or shop found by the sim's own
@@ -25,6 +26,7 @@ import {
   TRAFFIC_BALANCE,
   TRIP_HOME,
   TRIP_POPS_LIMIT,
+  TRIP_POPS_PAIRS_LIMIT,
   assignmentPeriod,
   bridgeDeckLevel,
   findRouteBetween,
@@ -37,7 +39,7 @@ import {
   type RoadNetwork,
   type SegmentTrips,
   type Terrain,
-  type TripPops,
+  type TripPopsMany,
   type TripQueryRefusal,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
@@ -58,7 +60,7 @@ export interface CarsHost {
   terrain(): Terrain | null;
   building(id: number): BuildingInfo | null;
   segmentTrips(segment: number, period: number): Promise<{ tick: number; result: SegmentTrips | TripQueryRefusal }>;
-  tripPops(origin: number, destination: number, period: number, count: number): Promise<{ tick: number; result: TripPops | TripQueryRefusal }>;
+  tripPopsMany(pairs: readonly (readonly [number, number])[], period: number, count: number): Promise<{ tick: number; result: TripPopsMany | TripQueryRefusal }>;
 }
 
 /** The camera as the cars see it each frame. */
@@ -74,7 +76,7 @@ export interface CarsView {
   running: boolean;
 }
 
-/** A pop's trip a car may stand for, as `tripPops` gave it. */
+/** A pop's trip a car may stand for, as `tripPopsMany` gave it. */
 export interface CarTrip {
   pop: number;
   trip: number;
@@ -309,31 +311,40 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const asked = busiest.reduce((sum, s) => sum + s.weight, 0);
     const found: Source[] = [];
     try {
+      // The pairs picked on each segment, then the pops on all of them in one question (#541).
+      const picks: { source: Source; share: number; pairs: [number, number][] }[] = [];
       for (const s of busiest) {
         const answer = await within(host.segmentTrips(s.seg, period));
         if (gen !== generation) return;
         if (!answer?.result.ok) continue;
         // Each segment's share of the pairs asked about, at least one. A pair no pop drives on
-        // (a trip to an outside connection) does not count, up to twice the share in all.
+        // (a trip to an outside connection) does not count, so twice the share are asked for.
         const share = Math.max(1, Math.round((counts.pairs * s.weight) / Math.max(asked, 1e-9)));
         const pairs = answer.result;
-        const source: Source = { seg: s.seg, weight: s.weight, trips: [] };
-        let useful = 0;
-        for (const i of pickPairs(pairs, 2 * share, random)) {
-          if (useful >= share) break;
-          if (drivenCars(pairs, i) <= 0) continue;
-          const origin = pairs.origin[i] ?? 0;
-          const destination = pairs.destination[i] ?? 0;
-          const pops = await within(host.tripPops(origin, destination, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair)));
-          if (gen !== generation) return;
-          if (!pops?.result.ok) continue;
-          const r = pops.result;
-          if (r.pop.length > 0) useful++;
-          for (let k = 0; k < r.pop.length; k++) {
-            source.trips.push({ pop: r.pop[k] ?? 0, trip: r.trip[k] ?? 0, size: r.size[k] ?? 0, home: r.home[k] ?? 0, place: r.place[k] ?? 0, origin, destination, period });
+        const picked: [number, number][] = [];
+        for (const i of pickPairs(pairs, 2 * share, random)) if (drivenCars(pairs, i) > 0) picked.push([pairs.origin[i] ?? 0, pairs.destination[i] ?? 0]);
+        picks.push({ source: { seg: s.seg, weight: s.weight, trips: [] }, share, pairs: picked });
+      }
+      const listed = picks.flatMap((p) => p.pairs).slice(0, TRIP_POPS_PAIRS_LIMIT);
+      const answer = listed.length > 0 ? await within(host.tripPopsMany(listed, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair))) : null;
+      if (gen !== generation) return;
+      if (answer?.result.ok) {
+        const answers = answer.result.pairs;
+        let k = 0;
+        for (const { source, share, pairs } of picks) {
+          // The segment's pairs in the order picked, up to its share of pairs with pops.
+          let useful = 0;
+          for (const [origin, destination] of pairs) {
+            const r = k < answers.length ? answers[k] : undefined;
+            k++;
+            if (useful >= share || !r?.ok) continue;
+            if (r.pop.length > 0) useful++;
+            for (let j = 0; j < r.pop.length; j++) {
+              source.trips.push({ pop: r.pop[j] ?? 0, trip: r.trip[j] ?? 0, size: r.size[j] ?? 0, home: r.home[j] ?? 0, place: r.place[j] ?? 0, origin, destination, period });
+            }
           }
+          if (source.trips.length > 0) found.push(source);
         }
-        if (source.trips.length > 0) found.push(source);
       }
       sources = found;
       target = found.length === 0 ? 0 : Math.min(counts.most, Math.max(1, Math.round(total * counts.share)));
