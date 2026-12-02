@@ -657,8 +657,9 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   for (let seg = 0; seg < segs; seg++) {
     if (!isRoadSegment(net, seg)) continue;
     const kept = seg < had && (seg < stamp.length ? (stamp[seg] ?? 0) : 0) < start && (output.time[seg] ?? 0) > 0;
-    const t0 = freeFlowTime(net, seg, true);
     const held = kept && trafficHolds(old, seg);
+    // The free-flow time only where a figure needs it: working it out for every segment made the land tick's step slow (#478).
+    const t0 = held ? 0 : freeFlowTime(net, seg, true);
     for (let p = 0; p < P; p++) {
       const i = seg * P + p;
       if (kept && p === routedPeriod) {

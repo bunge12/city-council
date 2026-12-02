@@ -155,6 +155,8 @@ const JOB_EVERY = 200;
 const JOB_OFFSET = 13;
 /** Elements each test job sums: a few milliseconds of the job worker's time, none of the step's. */
 const JOB_ELEMENTS = 5_000_000;
+/** How long a wait for a job's output sleeps before it looks again, should the output have come in before the wait listened, milliseconds. */
+const WAIT_LOOK_MS = 50;
 /**
  * Buildings one BulldozeBuilding of the soak names: 1,500 over the hour, about
  * 5% of the city of 200,000. It was 50, which cleared about 15,000, half the
@@ -493,7 +495,22 @@ async function soakHour(): Promise<SoakRun> {
     while (host.waitingForJob && host.jobsRunning) {
       // A failed worker never sends the output it owes: fail the soak, not spin until the job's time limit.
       if (jobs.failed !== null) throw new Error(`the job worker failed: ${jobs.failed}`);
-      await new Promise((r) => setImmediate(r));
+      // Woken by the output, as the page's host is, not by spinning on
+      // setImmediate: with the daily assignment the hour waits about a
+      // minute in all, and a promise every turn of the loop filled the sim
+      // thread's heap and its collections paused the steps after (#478).
+      // The timer catches an output that came in before the listener.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          stop();
+          resolve();
+        }, WAIT_LOOK_MS);
+        const stop = jobs.onOutput(() => {
+          clearTimeout(timer);
+          stop();
+          resolve();
+        });
+      });
     }
     const waited = performance.now() - t0;
     jobWaits.push(waited);

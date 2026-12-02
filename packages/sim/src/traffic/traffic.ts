@@ -177,7 +177,8 @@ export function checkTraffic(value: unknown, tick: number): string | null {
 /**
  * How the traffic changed since a host last sent it (M5-13, protocol
  * version 37): the stamps that changed, and every figure when a job
- * landed. Plain typed arrays, copies, so a worker can move them.
+ * landed. Plain typed arrays: the stamps copies, and the figures state's
+ * own, which nothing changes in place, so they must not be moved.
  */
 export interface TrafficDelta {
   /** The stamp array's length now. */
@@ -203,7 +204,8 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     stampLength: now.stamp.length,
     stampIds,
     stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0),
-    ...(landed ? { landed: { from: now.from, volume: now.volume.slice(), freight: now.freight.slice(), time: now.time.slice(), routed: now.routed.slice() } } : {}),
+    // State's own arrays, not copies: they are replaced and never changed in place, and a host does not move them, so postMessage copies them on its way (#478).
+    ...(landed ? { landed: { from: now.from, volume: now.volume, freight: now.freight, time: now.time, routed: now.routed } } : {}),
   };
 }
 
