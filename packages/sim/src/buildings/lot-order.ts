@@ -7,19 +7,20 @@
 //
 // Derived data, kept beside the candidates and current with them, so the
 // grower never scans the city for its best cell. A cell's value is
-// `base + road + water + centre - pollution`, held to 0..100
-// (landvalue/land-value.ts). Its road and water points, `s` here, do not
-// change while the cell is a candidate, since a change of roads looks at its
-// segment again. The centre moves once a game month and pollution moves
-// with industry, so those two are read when the order is asked.
+// `base + road + water + centre - pollution - congestion - noise`, held to
+// 0..100 (landvalue/land-value.ts). Its road and water points, `s` here, do
+// not change while the cell is a candidate, since a change of roads looks at
+// its segment again. The centre moves once a game month, pollution moves
+// with industry, and congestion and noise when an assignment lands or a
+// road changes (M5-17), so those are read when the order is asked.
 //
 // The candidates of each zone are kept in squares of `TILE` metres. Each
 // square keeps the best of its own candidates, its value and key, good
-// until the centre moves, pollution changes on the square or that
+// until the centre moves, pollution, noise or congestion changes on the square or that
 // candidate leaves. A query takes the best of the squares whose best is
 // good, then looks again at the others whose bound could beat it, highest
 // bound first. A square's bound is its highest `s` plus the centre's points
-// at the square's nearest point: pollution only takes away, and the centre
+// at the square's nearest point: pollution, congestion and noise only take away, and the centre
 // gives most where it is nearest. So a query costs a pass over the zone's
 // squares and a look at the few whose best is stale.
 //
@@ -67,6 +68,8 @@ import { terrainOf } from "../terrain/cache";
 import { TERRAIN_BALANCE, mapSize } from "../terrain/terrain";
 import { LAND_VALUE_BALANCE, LAND_VALUE_MAX, falloff } from "../landvalue/balance";
 import { pollutionAt } from "../landvalue/pollution";
+import { congestionOf, noiseAt } from "../landvalue/road-noise";
+import type { LandGrids } from "../landvalue/grids";
 import { waterDistanceAt } from "../landvalue/water";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { frontCellCornersIn, nextColumnInto, type CellIndex, type Column } from "../zoning/cell-index";
@@ -587,7 +590,8 @@ function tileBound(order: LotOrder, tile: Tile): number {
 }
 
 /** Finds `tile`'s best candidate afresh, and its highest `s`. */
-function lookAgain(order: LotOrder, tile: Tile, grid: Int32Array): void {
+function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
+  const { pollution: grid, noise, congestion } = grids;
   const lv = LAND_VALUE_BALANCE;
   const { keys, s, x, z } = tile;
   const centred = order.cw !== 0;
@@ -603,8 +607,9 @@ function lookAgain(order: LotOrder, tile: Tile, grid: Int32Array): void {
     const zi = z[i] as number;
     const centre = centred ? centrePoints(Math.sqrt((xi - cx) * (xi - cx) + (zi - cz) * (zi - cz))) : 0;
     const pollution = Math.min(lv.maxPollution, Math.max(0, pollutionAt(grid, xi, zi)));
-    const value = Math.min(LAND_VALUE_MAX, Math.max(0, si + centre - pollution));
     const key = keys[i] as number;
+    const traffic = congestionOf(congestion, Math.floor(key / CELL_KEY_STRIDE)) + Math.min(lv.maxNoise, Math.max(0, noiseAt(noise, xi, zi)));
+    const value = Math.min(LAND_VALUE_MAX, Math.max(0, si + centre - pollution - traffic));
     if (value > bestValue || (value === bestValue && key < bestKey)) {
       bestValue = value;
       bestKey = key;
@@ -623,9 +628,10 @@ const staleBound: number[] = [];
 /**
  * The key of the candidate of zone number `zone`, or of every zone for 0,
  * with the highest land value, the lower key of two the same; or -1 for
- * none. `grid` is the pollution grid (buildings/where.ts).
+ * none. `grid` is the pollution and road noise grids and the congestion
+ * by segment (buildings/where.ts).
  */
-export function bestCandidate(order: LotOrder, state: SimState, index: CellIndex, zone: number, grid: Int32Array): number {
+export function bestCandidate(order: LotOrder, state: SimState, index: CellIndex, zone: number, grid: LandGrids): number {
   fileWaiting(order, state, index);
   followCentre(order, state);
   let bestValue = -1;
@@ -674,10 +680,19 @@ export function bestCandidate(order: LotOrder, state: SimState, index: CellIndex
  */
 export function notePollution(order: LotOrder, x: number, z: number, radius: number): void {
   const r = radius + LAND_VALUE_BALANCE.squareSize;
-  const tx0 = Math.max(0, Math.floor((x - r) / TILE));
-  const tx1 = Math.min(SIDE - 1, Math.floor((x + r) / TILE));
-  const tz0 = Math.max(0, Math.floor((z - r) / TILE));
-  const tz1 = Math.min(SIDE - 1, Math.floor((z + r) / TILE));
+  noteBox(order, x - r, z - r, x + r, z + r);
+}
+
+/**
+ * Tells the order that land values may have changed for cells whose
+ * centres lie in the box from (x0, z0) to (x1, z1): the squares it touches
+ * have a stale best. Road noise and congestion use it (M5-17).
+ */
+export function noteBox(order: LotOrder, x0: number, z0: number, x1: number, z1: number): void {
+  const tx0 = Math.max(0, Math.floor(x0 / TILE));
+  const tx1 = Math.min(SIDE - 1, Math.floor(x1 / TILE));
+  const tz0 = Math.max(0, Math.floor(z0 / TILE));
+  const tz1 = Math.min(SIDE - 1, Math.floor(z1 / TILE));
   for (let zone = 1; zone <= ZONES; zone++) {
     const tiles = order.tiles[zone] as Map<number, Tile>;
     if (tiles.size === 0) continue;

@@ -53,7 +53,7 @@ describe("the land value colour scale", () => {
 describe("the land value readout", () => {
   const street = ROAD_TYPES.findIndex((t) => t.id === "street");
   const avenue = ROAD_TYPES.findIndex((t) => t.id === "avenue");
-  const v = (p: Partial<LandValue>): LandValue => ({ value: 0, base: 30, road: 0, water: 0, centre: 0, pollution: 0, ...p });
+  const v = (p: Partial<LandValue>): LandValue => ({ value: 0, base: 30, road: 0, water: 0, centre: 0, pollution: 0, congestion: 0, noise: 0, ...p });
 
   it("gives the value and each part that adds or takes something, in the issue's words", () => {
     const lines = landValueLines(v({ value: 40, road: 10, water: 12, centre: 8, pollution: 20 }), street);
@@ -68,6 +68,10 @@ describe("the land value readout", () => {
 
   it("says when the parts add up past an end of the scale", () => {
     expect(landValueLines(v({ value: 0, road: 10, pollution: 60 }), street).parts).toBe("Base 30, Street +10, Industry −60, held at 0");
+  });
+
+  it("names congestion on the road the cell fronts and noise from the roads nearby (M5-17)", () => {
+    expect(landValueLines(v({ value: 37, road: 15, congestion: 5, noise: 3 }), avenue).parts).toBe("Base 30, Avenue +15, Traffic −5, Noise −3");
   });
 });
 

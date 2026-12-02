@@ -7,6 +7,7 @@ import {
   LAND_VALUE_BALANCE,
   NONE,
   POPS_BALANCE,
+  ROAD_TYPES,
   readPop,
   TIME_BALANCE,
   ZONING_BALANCE,
@@ -27,10 +28,13 @@ import landValueJson from "../balance/landvalue.json" with { type: "json" };
 import { bestCandidate, candidateSets, isCandidateSetAside, setAsideCount } from "../src/buildings/candidates";
 import { seeBuilding } from "../src/buildings/bulldoze";
 import { tryFindsLot } from "../src/buildings/grower";
-import { buildingInfo, lotCentres, pollutionGrid, segmentBuildings } from "../src/buildings/where";
+import { buildingInfo, landGrids, lotCentres, segmentBuildings } from "../src/buildings/where";
 import { drawProfile, homeWeight } from "../src/pops/arrivals";
 import { wealthMixAt } from "../src/landvalue/balance";
-import { seedRng } from "../src/rng";
+import { nextFloat, seedRng } from "../src/rng";
+import { segmentIdLimit } from "../src/roads/network";
+import { MORNING_PEAK, TRAFFIC_PERIODS } from "../src/traffic/traffic";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { CELL_KEY_STRIDE } from "../src/zoning/cell-changes";
 import { cellCorners, syncCells } from "../src/zoning/cell-index";
 import { buildingValue, buildingValues, landValueAtPoint } from "../src/landvalue/land-value";
@@ -245,7 +249,7 @@ function expectOrder(state: SimState, when: string): void {
   // A building's value, as newcomers weigh it and the building index keeps it, is the value at its lot's centre.
   const ids = [...state.buildings.flags.keys()].filter((id) => state.buildings.flags[id]);
   const { x, z } = lotCentres(state);
-  expect(Array.from(buildingValues(state, ids)), `${when}: building values`).toEqual(ids.map((id) => landValueAtPoint(state, x[id] ?? 0, z[id] ?? 0, state.roads.segType[state.buildings.firstSeg[id] ?? 0] ?? 0).value));
+  expect(Array.from(buildingValues(state, ids)), `${when}: building values`).toEqual(ids.map((id) => landValueAtPoint(state, x[id] ?? 0, z[id] ?? 0, state.roads.segType[state.buildings.firstSeg[id] ?? 0] ?? 0, state.buildings.firstSeg[id] ?? 0).value));
   for (let zone = 0; zone <= ZONES; zone++) {
     let bestValue = -1;
     let bestKey = Infinity;
@@ -260,14 +264,31 @@ function expectOrder(state: SimState, when: string): void {
         bestKey = key;
       }
     }
-    const got = bestCandidate(state, index, onCell, () => pollutionGrid(state), zone);
+    const got = bestCandidate(state, index, onCell, () => landGrids(state), zone);
     const gotKey = got ? got.segment * CELL_KEY_STRIDE + got.place * 2 + got.side : Infinity;
     expect(gotKey, `${when}, zone ${zone}`).toBe(bestKey);
   }
 }
 
+/**
+ * Lands made-up traffic as an assignment would (M5-17): each road segment
+ * gets a morning peak volume drawn from `seed`, from none to twice its
+ * capacity, so some are quiet, some noisy and some jammed.
+ */
+function landSomeTraffic(state: SimState, seed: number): void {
+  const rng = seedRng(seed);
+  const n = segmentIdLimit(state.roads);
+  const volume = new Float64Array(n * TRAFFIC_PERIODS);
+  for (let seg = 0; seg < n; seg++) {
+    const t = ROAD_TYPES[state.roads.segType[seg] ?? 0];
+    if (t) volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] = nextFloat(rng) * 2 * t.lanes * t.capacityPerLane * TRAFFIC_BALANCE.periods.hours.morningPeak;
+  }
+  const empty = () => new Float64Array(n * TRAFFIC_PERIODS);
+  state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: empty(), time: empty(), routed: empty() };
+}
+
 describe("the grower's order", () => {
-  it("is the free cell of highest value, the lower of two the same, through growth, industry, the centre moving, zoning, a bulldozer and a change of roads", () => {
+  it("is the free cell of highest value, the lower of two the same, through growth, industry, the centre moving, zoning, a bulldozer, a change of roads and traffic", () => {
     const l = layout();
     const state = l.state;
     zoneFactories(l);
@@ -289,6 +310,12 @@ describe("the grower's order", () => {
             const [home] = homesOn(l, "water");
             if (home === undefined) throw new Error("no house by the water");
             ok(state, "BulldozeBuilding", { buildings: [seeBuilding(state.buildings, home)] });
+          }
+          // Traffic lands, changes and is emptied on the new road's pieces by the road (M5-17).
+          if (day === 8 || day === 12 || day === 16) {
+            landSomeTraffic(state, day);
+            const grids = landGrids(state);
+            expect(grids.congestion.some((c) => c > 0) && grids.noise.some((n) => n > 0), `day ${day}: traffic reaches land value`).toBe(true);
           }
           if (day === 14) ok(state, "BuildRoad", { from: { x: l.xs - CELL * 20, z: l.zs - CELL * 8 }, to: { x: l.xs + CELL * 20, z: l.zs - CELL * 8 }, type: "street" });
           // Candidates already filed, rezoned and back: filed again where they were worked out before (#496).
@@ -356,7 +383,7 @@ describe("land value orders the lots", () => {
       expect(tried).toBe(15);
       runDays(state, 20);
       expect(setAsideCount(state)).toBe(tried);
-      expect(bestCandidate(state, syncCells(state), () => segmentBuildings(state), () => pollutionGrid(state), 1)).toBeNull();
+      expect(bestCandidate(state, syncCells(state), () => segmentBuildings(state), () => landGrids(state), 1)).toBeNull();
       // A city loaded from a save tries them once more, and builds the same.
       const loaded = deserialize(serialize(state)).state;
       runDays(loaded, 1);

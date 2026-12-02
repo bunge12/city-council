@@ -34,7 +34,7 @@
 // building whose back road goes is lost like one whose front road goes.
 
 import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_ARRAYS, BUILDING_LANDMARK, BUILDING_VACANT, type BuildingState } from "./buildings";
-import { noteColumns, noteFrontColumns, notePollution, segmentsNear } from "./candidates";
+import { noteColumns, noteFrontColumns, noteLandValueBox, segmentsNear } from "./candidates";
 import { noteBuildingChanged } from "./changes";
 import { buildingJobs, lotJobs } from "./jobs";
 import { propertyValue } from "../economy/value";
@@ -58,6 +58,8 @@ import { localIndex, segmentOfSlot } from "../zoning/cells";
 import { anchorSpan, measureCurve } from "../zoning/shape";
 import { readAnchor } from "../roads/network";
 import { createPollutionGrid, pollutionSourceOf, stampPollution } from "../landvalue/pollution";
+import { catchUpRoadNoise, createRoadNoise, roadNoiseBehind, type RoadNoise } from "../landvalue/road-noise";
+import type { LandGrids } from "../landvalue/grids";
 import { LAND_VALUE_BALANCE, falloff } from "../landvalue/balance";
 import { waterDistanceAt } from "../landvalue/water";
 import { CHUNKS_PER_SIDE } from "../chunks";
@@ -106,7 +108,7 @@ interface BuildingIndex {
   /** By building id: the 500 m chunk its lot's centre is in, and that chunk's `chunkEpoch` when its value was kept. */
   valueChunk: Int32Array;
   valueEpoch: Int32Array;
-  /** By chunk: bumped when pollution changes within reach of it, which makes every value kept for a building in it stale. */
+  /** By chunk: bumped when pollution, road noise or congestion changes within reach of it, which makes every value kept for a building in it stale. */
   chunkEpoch: Int32Array;
   /** By building id: the industrial density it was filed with (landvalue/pollution.ts), or 0. */
   source: number[];
@@ -115,6 +117,12 @@ interface BuildingIndex {
    * Built on first use, then stamped as buildings are filed and unfiled.
    */
   pollution: Int32Array | null;
+  /**
+   * Road noise by square and congestion by segment (M5-17), built on first
+   * use, then brought up to date when an assignment lands or a command
+   * touches a road (landvalue/road-noise.ts).
+   */
+  roadNoise: RoadNoise | null;
   /** By building id: the jobs and the room in homes it was filed with, for `sums`. */
   jobs: number[];
   room: number[];
@@ -336,10 +344,20 @@ function addSums(sums: Float64Array, x: number, z: number, jobs: number, room: n
  */
 function pollutionMoved(bi: BuildingIndex, x: number, z: number, density: number): void {
   const radius = LAND_VALUE_BALANCE.industry[density - 1]?.radius ?? 0;
-  notePollution(bi.buildings, x, z, radius);
   const r = radius + LAND_VALUE_BALANCE.squareSize;
-  const c0 = chunkAt(x - r, z - r);
-  const c1 = chunkAt(x + r, z + r);
+  valuesMoved(bi, x - r, z - r, x + r, z + r);
+}
+
+/**
+ * Land values may have changed for points in the box from (x0, z0) to
+ * (x1, z1): the grower's candidates look again there, and the chunks the box
+ * touches move to a new epoch, which makes the values kept for buildings
+ * in them stale.
+ */
+function valuesMoved(bi: BuildingIndex, x0: number, z0: number, x1: number, z1: number): void {
+  noteLandValueBox(bi.buildings, x0, z0, x1, z1);
+  const c0 = chunkAt(x0, z0);
+  const c1 = chunkAt(x1, z1);
   const side = CHUNKS_PER_SIDE;
   for (let cz = Math.floor(c0 / side); cz <= Math.floor(c1 / side); cz++) {
     for (let cx = c0 % side; cx <= c1 % side; cx++) bi.chunkEpoch[cz * side + cx] = (bi.chunkEpoch[cz * side + cx] ?? 0) + 1;
@@ -434,6 +452,7 @@ function build(b: BuildingState, cellIndex: CellIndex): BuildingIndex {
     chunkEpoch: new Int32Array(CHUNKS_PER_SIDE * CHUNKS_PER_SIDE),
     source: [],
     pollution: null,
+    roadNoise: null,
     jobs: [],
     room: [],
     sums: new Float64Array(6),
@@ -976,6 +995,55 @@ export function pollutionSets(state: SimState): { kept: Int32Array; fresh: Int32
   const { bi, cellIndex } = indexOf(state);
   const kept = pollutionOf(bi).slice();
   return { kept, fresh: pollutionOf(build(state.buildings, cellIndex)) };
+}
+
+/**
+ * `bi`'s road noise, brought up to date with `state`: built from every
+ * segment if it has none yet, else caught up with the landings and road
+ * commands since. Each change tells the grower's candidates and the values
+ * kept for buildings where it was.
+ */
+function roadNoiseOf(bi: BuildingIndex, state: SimState): RoadNoise {
+  let noise = bi.roadNoise;
+  if (!noise) {
+    noise = createRoadNoise();
+    catchUpRoadNoise(noise, state);
+    bi.roadNoise = noise;
+    // Anything worked out before had no traffic in it: all of it again.
+    valuesMoved(bi, -Infinity, -Infinity, Infinity, Infinity);
+    return noise;
+  }
+  if (roadNoiseBehind(noise, state)) catchUpRoadNoise(noise, state, (x0, z0, x1, z1) => valuesMoved(bi, x0, z0, x1, z1));
+  return noise;
+}
+
+/**
+ * The grids a land value reads, current with state: pollution from
+ * industry and road noise by square, and congestion by segment. Read only.
+ * Derived: each follows from state, whenever it is first built.
+ */
+export function landGrids(state: SimState): LandGrids {
+  // As for the pollution grid: filing follows the segment shapes alone.
+  const { bi } = indexOf(state, false);
+  const noise = roadNoiseOf(bi, state);
+  return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion };
+}
+
+/**
+ * The road noise grid and congestion as kept and as built afresh from
+ * state, for tests that check the two never part.
+ */
+export function roadNoiseSets(state: SimState): { kept: { noise: Int32Array; congestion: Uint8Array }; fresh: { noise: Int32Array; congestion: Uint8Array } } {
+  const kept = landGrids(state);
+  const fresh = createRoadNoise();
+  catchUpRoadNoise(fresh, state);
+  const n = Math.max(kept.congestion.length, fresh.congestion.length);
+  const pad = (c: Uint8Array) => {
+    const out = new Uint8Array(n);
+    out.set(c);
+    return out;
+  };
+  return { kept: { noise: kept.noise.slice(), congestion: pad(kept.congestion) }, fresh: { noise: fresh.grid, congestion: pad(fresh.congestion) } };
 }
 
 /**

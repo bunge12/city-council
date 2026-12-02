@@ -125,7 +125,7 @@ import { addBuilding } from "./buildings";
 import { bestCandidate, candidateCount, setAside } from "./candidates";
 import { clearReads, freeFrontage, lotOptions, type Lot, type LotOptions, type LotReads } from "./lots";
 import { releaseReserved } from "../plans/reserve";
-import { pollutionGrid, segmentBuildings } from "./where";
+import { landGrids, segmentBuildings } from "./where";
 import { buildingReachesOutside, homeUnfilled, newcomerRoomLeft, reachableRoom, unfilledHomesAllowed, type ReachableRoom } from "../pops/room";
 import { workplacesHeldBy, type ZoneJobs } from "../pops/open-jobs";
 import { zoneJobs } from "../pops/openings";
@@ -361,7 +361,7 @@ function setAsideTried(state: SimState, ref: CellRef): void {
  * says; or none when no free cell has a lot. Returns the id or -1.
  */
 export function growOne(state: SimState, zone = 0): number {
-  const grid = () => pollutionGrid(state);
+  const grid = () => landGrids(state);
   // Ground a plan stopped reserving brings back the cells set aside on it (plans/reserve.ts).
   releaseReserved(state);
   for (;;) {
@@ -398,7 +398,7 @@ export function growOne(state: SimState, zone = 0): number {
 export function setAsideCellsWithNoLot(state: SimState): void {
   if (!cellsSettled(state)) return;
   releaseReserved(state);
-  const grid = () => pollutionGrid(state);
+  const grid = () => landGrids(state);
   for (let zone = 1; zone <= ZONING_BALANCE.zones.length; zone++) {
     for (;;) {
       const index = syncCells(state);

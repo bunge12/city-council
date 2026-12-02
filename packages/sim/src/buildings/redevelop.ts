@@ -104,7 +104,7 @@ function lotValue(state: SimState, lot: Lot): number {
   if (!corners) return 0;
   const x = ((corners[0] ?? 0) + (corners[2] ?? 0) + (corners[4] ?? 0) + (corners[6] ?? 0)) / 4;
   const z = ((corners[1] ?? 0) + (corners[3] ?? 0) + (corners[5] ?? 0) + (corners[7] ?? 0)) / 4;
-  return landValueAtPoint(state, x, z, state.roads.segType[lot.firstSeg] ?? 0).value;
+  return landValueAtPoint(state, x, z, state.roads.segType[lot.firstSeg] ?? 0, lot.firstSeg).value;
 }
 
 /** A redevelopment that may go ahead: the lot to build, and the buildings on it, ascending. */

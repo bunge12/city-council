@@ -1,14 +1,17 @@
 // Land value (M3-13, PRD "Land value"). Every zoning cell has a value from 0
-// to 100: `base` plus four parts from landvalue.json, each a whole number
+// to 100: `base` plus six parts from landvalue.json, each a whole number
 // of points.
 //   - Road access, from the type of the road the cell fronts.
 //   - Distance to water, from the terrain (water.ts).
 //   - Distance to the city centre, from the centre in state.
 //   - Pollution from industry nearby, which subtracts: a grid of squares the
 //     building index keeps as buildings come and go (pollution.ts).
+//   - Congestion on the road the cell fronts, and noise from the roads
+//     nearby, which subtract (M5-17): from the volumes in state, kept by
+//     segment and on a grid of the same squares (road-noise.ts).
 //
 // Only the centre is state. Everything else follows from the roads, the
-// terrain and the buildings in state, so a value is worked out when it is
+// terrain, the buildings and the traffic in state, so a value is worked out when it is
 // asked for and never saved, like where a cell is. There is no pass over the
 // map to save the place of: a factory built on a tick lowers the values
 // around it from that tick, on every machine and after a reload. Pollution
@@ -25,7 +28,7 @@
 
 import { TIME_BALANCE, gameDate } from "../calendar";
 import { isBuilding } from "../buildings/buildings";
-import { jobAndHomeMiddles, lotCentres, pollutionGrid } from "../buildings/where";
+import { jobAndHomeMiddles, landGrids, lotCentres } from "../buildings/where";
 import type { Terrain } from "../terrain/terrain";
 import { ROAD_TYPES } from "../roads/balance";
 import type { SimState } from "../state";
@@ -34,7 +37,9 @@ import { terrainOf } from "../terrain/cache";
 import { cellCorners, cellsSettled, type ChunkCellShapes } from "../zoning/cell-index";
 import { segmentOfSlot, type CellRef } from "../zoning/cells";
 import { LAND_VALUE_BALANCE, LAND_VALUE_MAX, falloff } from "./balance";
+import type { LandGrids } from "./grids";
 import { pollutionAt, pollutionSide } from "./pollution";
+import { congestionOf, noiseAt } from "./road-noise";
 import { waterDistanceAt } from "./water";
 
 /** Name the timer hook reports for the land value system. */
@@ -81,7 +86,7 @@ export { falloff };
 
 /** A cell's value and the parts it is made of, each in whole points. */
 export interface LandValue {
-  /** `base + road + water + centre - pollution`, held between 0 and 100. */
+  /** `base + road + water + centre - pollution - congestion - noise`, held between 0 and 100. */
   value: number;
   base: number;
   /** From the type of road the cell fronts. */
@@ -92,27 +97,34 @@ export interface LandValue {
   centre: number;
   /** Taken off by industry nearby, up to `maxPollution`. */
   pollution: number;
+  /** Taken off for the volume over capacity of the road the cell fronts in the morning peak (M5-17). */
+  congestion: number;
+  /** Taken off by the noise of the roads nearby, up to `maxNoise` (M5-17). */
+  noise: number;
 }
 
 /**
  * The value of land at (x, z) fronting a road of type `roadType` (its place
- * in `ROAD_TYPES`), and its parts. For a cell, `landValueAt`.
+ * in `ROAD_TYPES`), and its parts. `seg` is the segment it fronts, whose
+ * congestion it takes, or -1 for none. For a cell, `landValueAt`.
  */
-export function landValueAtPoint(state: SimState, x: number, z: number, roadType: number): LandValue {
-  return valueWith(state, terrainOf(state.seed), pollutionGrid(state), x, z, roadType);
+export function landValueAtPoint(state: SimState, x: number, z: number, roadType: number, seg = -1): LandValue {
+  return valueWith(state, terrainOf(state.seed), landGrids(state), x, z, roadType, seg);
 }
 
-/** `landValueAtPoint` with the terrain and the pollution grid looked up already, for a pass over many points. */
-function valueWith(state: SimState, terrain: Terrain, grid: Int32Array, x: number, z: number, roadType: number): LandValue {
+/** `landValueAtPoint` with the terrain and the grids looked up already, for a pass over many points. */
+function valueWith(state: SimState, terrain: Terrain, grids: LandGrids, x: number, z: number, roadType: number, seg: number): LandValue {
   const lv = LAND_VALUE_BALANCE;
   const id = ROAD_TYPES[roadType]?.id;
   const road = id === undefined ? 0 : (lv.roadAccess[id] ?? 0);
   const water = falloff(lv.water, waterDistanceAt(terrain, x, z));
   const c = state.centre;
   const centre = c.weight > 0 ? falloff(lv.centre, Math.sqrt((x - c.x) * (x - c.x) + (z - c.z) * (z - c.z))) : 0;
-  const pollution = Math.min(lv.maxPollution, Math.max(0, pollutionAt(grid, x, z)));
-  const value = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + road + water + centre - pollution));
-  return { value, base: lv.base, road, water, centre, pollution };
+  const pollution = Math.min(lv.maxPollution, Math.max(0, pollutionAt(grids.pollution, x, z)));
+  const congestion = congestionOf(grids.congestion, seg);
+  const noise = Math.min(lv.maxNoise, Math.max(0, noiseAt(grids.noise, x, z)));
+  const value = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + road + water + centre - pollution - congestion - noise));
+  return { value, base: lv.base, road, water, centre, pollution, congestion, noise };
 }
 
 /**
@@ -126,7 +138,7 @@ export function landValuesOfShapes(state: SimState, shapes: ChunkCellShapes): Ui
   const { slots, corners } = shapes;
   const out = new Uint8Array(slots.length);
   const terrain = terrainOf(state.seed);
-  const grid = pollutionGrid(state);
+  const grids = landGrids(state);
   const offset = state.cells.offset;
   let seg = -1;
   for (let k = 0; k < slots.length; k++) {
@@ -134,7 +146,7 @@ export function landValuesOfShapes(state: SimState, shapes: ChunkCellShapes): Ui
     const o = k * 8;
     const x = ((corners[o] ?? 0) + (corners[o + 2] ?? 0) + (corners[o + 4] ?? 0) + (corners[o + 6] ?? 0)) / 4;
     const z = ((corners[o + 1] ?? 0) + (corners[o + 3] ?? 0) + (corners[o + 5] ?? 0) + (corners[o + 7] ?? 0)) / 4;
-    out[k] = valueWith(state, terrain, grid, x, z, state.roads.segType[seg] ?? 0).value;
+    out[k] = valueWith(state, terrain, grids, x, z, state.roads.segType[seg] ?? 0, seg).value;
   }
   return out;
 }
@@ -145,14 +157,15 @@ export function landValuesOfShapes(state: SimState, shapes: ChunkCellShapes): Ui
  * `landValueAtPoint` gives it. A building whose lot is not there, or no
  * building, is worth 0. For the arrivals system, which asks of every home
  * with room on each tick people are due: the building index keeps each
- * value until its building is filed again, pollution changes within reach
- * of it or the centre moves (buildings/where.ts), so most are read, not
+ * value until its building is filed again, pollution, road noise or
+ * congestion changes within reach of it or the centre moves (buildings/where.ts), so most are read, not
  * worked out. Written into `into` when it is long enough, for a caller that
  * keeps one between ticks rather than make one each.
  */
 export function buildingValues(state: SimState, ids: readonly number[], into?: Float64Array): Float64Array {
   const lv = LAND_VALUE_BALANCE;
-  const grid = pollutionGrid(state);
+  // The grids first: bringing them up to date makes stale the values kept where they moved.
+  const { pollution: grid, noise, congestion } = landGrids(state);
   const { x, z, water: waterPoints, value: kept, valueCentre, valueChunk, valueEpoch, chunkEpoch } = lotCentres(state);
   const b = state.buildings;
   const segType = state.roads.segType;
@@ -172,7 +185,7 @@ export function buildingValues(state: SimState, ids: readonly number[], into?: F
   for (let i = 0; i < ids.length; i++) {
     const id = ids[i] as number;
     // Nearly every home, nearly every tick: a value kept is one for a live building whose lot is there.
-    // Good while pollution has not changed within reach of its chunk since.
+    // Good while pollution, noise and congestion have not changed within reach of its chunk since.
     const known = id >= 0 && id < n && valueEpoch[id] === chunkEpoch[valueChunk[id] as number] ? (kept[id] as number) : -1;
     if (known >= 0) {
       out[i] = known;
@@ -192,8 +205,11 @@ export function buildingValues(state: SimState, ids: readonly number[], into?: F
     const sj = Math.floor(pz / q);
     const pol = si < 0 || sj < 0 || si >= side || sj >= side ? 0 : (grid[sj * side + si] as number);
     const pollution = Math.min(lv.maxPollution, Math.max(0, pol));
-    const points = road[segType[b.firstSeg[id] ?? 0] ?? 0] ?? 0;
-    const v = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + points + water + centre - pollution));
+    const seg = b.firstSeg[id] ?? 0;
+    const points = road[segType[seg] ?? 0] ?? 0;
+    const noisy = si < 0 || sj < 0 || si >= side || sj >= side ? 0 : (noise[sj * side + si] as number);
+    const traffic = congestionOf(congestion, seg) + Math.min(lv.maxNoise, Math.max(0, noisy));
+    const v = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + points + water + centre - pollution - traffic));
     kept[id] = v;
     valueEpoch[id] = chunkEpoch[valueChunk[id] as number] as number;
     out[i] = v;
@@ -230,5 +246,5 @@ export function landValueAt(state: SimState, ref: CellRef): LandValue | null {
   if (!q) return null;
   const x = ((q[0] ?? 0) + (q[2] ?? 0) + (q[4] ?? 0) + (q[6] ?? 0)) / 4;
   const z = ((q[1] ?? 0) + (q[3] ?? 0) + (q[5] ?? 0) + (q[7] ?? 0)) / 4;
-  return landValueAtPoint(state, x, z, state.roads.segType[ref.segment] ?? 0);
+  return landValueAtPoint(state, x, z, state.roads.segType[ref.segment] ?? 0, ref.segment);
 }

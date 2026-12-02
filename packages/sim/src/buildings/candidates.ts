@@ -49,12 +49,14 @@ import {
   dropSegment,
   fileWaiting,
   isSetAside,
+  noteBox,
   notePollution as notePollutionIn,
   removeCandidate,
   resetSegment,
   setAside as setAsideIn,
   type LotOrder,
 } from "./lot-order";
+import type { LandGrids } from "../landvalue/grids";
 
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 /** Zone numbers run from 1 to this. Counts at index 0 are for every zone together. */
@@ -192,6 +194,16 @@ export function noteFrontColumns(state: SimState, keys: readonly number[]): void
 export function notePollution(buildings: BuildingState, x: number, z: number, radius: number): void {
   const order = live.get(buildings)?.order;
   if (order) notePollutionIn(order, x, z, radius);
+}
+
+/**
+ * Notes that land values may have changed for cells whose centres lie in
+ * the box from (x0, z0) to (x1, z1), as road noise and congestion do
+ * (M5-17), so the land value order looks at the candidates there again.
+ */
+export function noteLandValueBox(buildings: BuildingState, x0: number, z0: number, x1: number, z1: number): void {
+  const order = live.get(buildings)?.order;
+  if (order) noteBox(order, x0, z0, x1, z1);
 }
 
 /** The zone number of column `col` of segment `seg` if it is a candidate, with the cells as they are now, else 0. */
@@ -484,13 +496,15 @@ function orderOf(c: Candidates, state: SimState): LotOrder {
  * The candidate of zone number `zone`, or of every zone for 0, the default,
  * with the highest land value, the lower in slot order of two the same,
  * leaving out those set aside (lot-order.ts, M3-25); or null for none.
- * `grid` gives the pollution grid (buildings/where.ts), which this module
- * does not build.
+ * `grid` gives the grids land value reads (buildings/where.ts,
+ * `landGrids`), which this module does not build.
  */
-export function bestCandidate(state: SimState, index: CellIndex, onCell: OnCell, grid: () => Int32Array, zone = 0): CellRef | null {
+export function bestCandidate(state: SimState, index: CellIndex, onCell: OnCell, grid: () => LandGrids, zone = 0): CellRef | null {
   const c = settleOrder(candidatesOf(state, index, onCell), state);
   if ((c.count[zone] ?? 0) === 0) return null;
-  const key = bestInOrder(orderOf(c, state), state, index, zone, grid());
+  // The grids first: bringing them up to date tells the order where values moved.
+  const grids = grid();
+  const key = bestInOrder(orderOf(c, state), state, index, zone, grids);
   if (key < 0) return null;
   const seg = Math.floor(key / CELL_KEY_STRIDE);
   const col = key - seg * CELL_KEY_STRIDE;

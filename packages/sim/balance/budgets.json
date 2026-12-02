@@ -336,6 +336,14 @@
       "mode": "blocks",
       "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container, and a runner 2.1 times as slow comes close to the budget"
     },
+    "landvalue.roadNoise": {
+      "name": "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 15,
+      "mode": "blocks",
+      "source": "issue #481: 6.8 to 7.6 ms, 7.1 mean, on the scale city of 500,000 residents on the development container, between the volumes of two morning landings. It runs in the step on the first read of a land value after a landing, so a runner twice as slow stays inside 15"
+    },
     "traffic.trips": {
       "name": "building the trip table from the copy, in the job's work",
       "unit": "ms",

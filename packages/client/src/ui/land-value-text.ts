@@ -12,7 +12,8 @@ function signed(n: number): string {
 /**
  * The readout's two lines for land worth `v` fronting a road of type
  * `roadType` (its place in `ROAD_TYPES`): "Land value 54 of 100", and
- * "Base 30, Street +10, Water +12, Centre +8, Industry −20". When the
+ * "Base 30, Street +10, Water +12, Centre +8, Industry −20, Traffic −6,
+ * Noise −4". When the
  * parts add up past either end of the scale, the second line says the
  * value is held there.
  */
@@ -22,7 +23,9 @@ export function landValueLines(v: LandValue, roadType: number): { title: string;
   if (v.water !== 0) parts.push(`Water ${signed(v.water)}`);
   if (v.centre !== 0) parts.push(`Centre ${signed(v.centre)}`);
   if (v.pollution !== 0) parts.push(`Industry ${signed(-v.pollution)}`);
-  const sum = v.base + v.road + v.water + v.centre - v.pollution;
+  if (v.congestion !== 0) parts.push(`Traffic ${signed(-v.congestion)}`);
+  if (v.noise !== 0) parts.push(`Noise ${signed(-v.noise)}`);
+  const sum = v.base + v.road + v.water + v.centre - v.pollution - v.congestion - v.noise;
   const held = sum !== v.value ? `, held at ${v.value}` : "";
   return { title: `Land value ${v.value} of ${LAND_VALUE_MAX}`, parts: parts.join(", ") + held };
 }
