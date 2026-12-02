@@ -1064,6 +1064,8 @@ export interface RoadChunkGeometry {
   lines: MeshArrays;
   /** Tunnel portals (M5-09): above the ground, so drawn with the roads on it even when the tunnel's own road is not. */
   portals: MeshArrays;
+  /** The mound of earth each portal is set into, drawn with the terrain's material. Its normals are its own; its colours are unused. */
+  cover: MeshArrays;
   /** Segments and junctions drawn. */
   segments: number;
   junctions: number;
@@ -1484,6 +1486,7 @@ export function buildRoadChunk(
   const markings = new Mesh();
   const lines = new Mesh();
   const portals = new Mesh();
+  const cover = new Mesh();
   const normal = new Float32Array(3);
   const m = ROADS.markings;
   let segCount = 0;
@@ -1612,7 +1615,10 @@ export function buildRoadChunk(
     const mouth = below ? portalAt(net, seg, f.length, t0, t1) : null;
     if (mouth) {
       const p = f.point(mouth.t);
-      if (chunkAt(p.x, p.z) === chunk) portal(portals, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z));
+      if (chunkAt(p.x, p.z) === chunk) {
+        const reach = coverReach(f.length, mouth.t, mouth.facing, (t) => groundUnder(t) - deckAt(t));
+        portal(portals, cover, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z), reach, (x, z) => heightAt(terrain, x, z));
+      }
     }
     if (drew) segCount++;
   }
@@ -1672,6 +1678,7 @@ export function buildRoadChunk(
     markings: markings.done(),
     lines: lines.done(),
     portals: portals.done(),
+    cover: cover.done(),
     segments: segCount,
     junctions: junctionCount,
     signals: Float32Array.from(signals),
@@ -2234,12 +2241,34 @@ export function portalAt(net: RoadNet, seg: number, length: number, t0: number, 
 }
 
 /**
+ * How far behind a portal's face, at `t` along a segment `length` long and
+ * facing along it by `facing`, its earth cover reaches: to where the ramp
+ * behind it is `ROADS.portals.cover.hideDepth` metres under the ground, by
+ * `depth(t)`, so the terrain hides the rest. Kept between the cover's
+ * `minLength` and `maxLength` past the headwall.
+ */
+export function coverReach(length: number, t: number, facing: 1 | -1, depth: (t: number) => number): number {
+  const c = ROADS.portals.cover;
+  const k = ROADS.portals;
+  const most = k.thickness + c.maxLength;
+  let s = 0;
+  for (; s < most; s += 1) {
+    const at = t - facing * s;
+    // Past the ramp's far end the road is in the tunnel, well under the ground.
+    if (at < 0 || at > length || depth(at) >= c.hideDepth) break;
+  }
+  return Math.min(Math.max(s, k.thickness + c.minLength), most);
+}
+
+/**
  * A tunnel portal on `f` at `t` metres along it, its opening facing along
  * the road by `facing`, on ground at height `g`: a headwall across the road
  * with a dark opening as wide as the road, and a wing wall each side
- * sloping down to the ground along the approach. See `ROADS.portals`.
+ * sloping down to the ground along the approach. It is set into a mound of
+ * earth in `cover` that reaches `reach` metres back from its face, over the
+ * ramp behind it, with `groundAt` the terrain's height. See `ROADS.portals`.
  */
-function portal(mesh: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number): void {
+function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number, reach: number, groundAt: (x: number, z: number) => number): void {
   const k = ROADS.portals;
   const concrete = linearRgb(k.concrete);
   const cap = linearRgb(k.cap);
@@ -2257,14 +2286,16 @@ function portal(mesh: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number): v
   const away: [number, number, number] = [-ox, 0, -oz];
   const side = (s: number): [number, number, number] => [fr.nx * s, 0, fr.nz * s];
   const up: [number, number, number] = [0, 1, 0];
+  const down: [number, number, number] = [0, -1, 0];
   const low = g - k.footing;
-  /** A block from `o0` to `o1` out along the approach, `c0` to `c1` across, `y0` to `y1` up: its four sides and its top. */
+  /** A block from `o0` to `o1` out along the approach, `c0` to `c1` across, `y0` to `y1` up: its four sides, its top and its underside. */
   const block = (o0: number, o1: number, c0: number, c1: number, y0: number, y1: number): void => {
     face(mesh, v(o1, c0, y0, concrete, toward), v(o1, c1, y0, concrete, toward), v(o1, c1, y1, concrete, toward), v(o1, c0, y1, concrete, toward), toward);
     face(mesh, v(o0, c0, y0, concrete, away), v(o0, c1, y0, concrete, away), v(o0, c1, y1, concrete, away), v(o0, c0, y1, concrete, away), away);
     face(mesh, v(o0, c1, y0, concrete, side(1)), v(o1, c1, y0, concrete, side(1)), v(o1, c1, y1, concrete, side(1)), v(o0, c1, y1, concrete, side(1)), side(1));
     face(mesh, v(o0, c0, y0, concrete, side(-1)), v(o1, c0, y0, concrete, side(-1)), v(o1, c0, y1, concrete, side(-1)), v(o0, c0, y1, concrete, side(-1)), side(-1));
     face(mesh, v(o0, c0, y1, cap, up), v(o1, c0, y1, cap, up), v(o1, c1, y1, cap, up), v(o0, c1, y1, cap, up), up);
+    face(mesh, v(o0, c0, y0, concrete, down), v(o1, c0, y0, concrete, down), v(o1, c1, y0, concrete, down), v(o0, c1, y0, concrete, down), down);
   };
   const half = f.half;
   const outer = half + k.wing;
@@ -2273,15 +2304,16 @@ function portal(mesh: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number): v
   block(back, 0, half, outer, low, g + k.height);
   block(back, 0, -outer, -half, low, g + k.height);
   block(back, 0, -half, half, g + k.opening, g + k.height);
-  // The dark inside, just behind the face, hiding the road as it goes down.
-  face(mesh, v(-0.2, -half, low, dark, toward), v(-0.2, half, low, dark, toward), v(-0.2, half, g + k.opening, dark, toward), v(-0.2, -half, g + k.opening, dark, toward), toward);
+  // The dark inside, at the back of the opening so its sides and lintel show their depth, hiding the road as it goes down.
+  const inside = back + 0.05;
+  face(mesh, v(inside, -half, low, dark, toward), v(inside, half, low, dark, toward), v(inside, half, g + k.opening, dark, toward), v(inside, -half, g + k.opening, dark, toward), toward);
   // A wing wall each side, its top sloping from the headwall's down to the ground.
+  const w = k.wingLength;
+  const top0 = g + k.height;
+  const top1 = g + 0.3;
   for (const s of [1, -1]) {
     const c0 = s * (outer - k.wingThickness);
     const c1 = s * outer;
-    const top0 = g + k.height;
-    const top1 = g + 0.3;
-    const w = k.wingLength;
     face(mesh, v(0, c1, low, concrete, side(s)), v(w, c1, low, concrete, side(s)), v(w, c1, top1, concrete, side(s)), v(0, c1, top0, concrete, side(s)), side(s));
     face(mesh, v(0, c0, low, concrete, side(-s)), v(w, c0, low, concrete, side(-s)), v(w, c0, top1, concrete, side(-s)), v(0, c0, top0, concrete, side(-s)), side(-s));
     const slope: [number, number, number] = [ox * (top0 - top1) / w, 1, oz * (top0 - top1) / w];
@@ -2290,6 +2322,69 @@ function portal(mesh: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number): v
     face(mesh, v(0, c0, top0, cap, n), v(w, c0, top1, cap, n), v(w, c1, top1, cap, n), v(0, c1, top0, cap, n), n);
     face(mesh, v(w, c0, low, concrete, toward), v(w, c1, low, concrete, toward), v(w, c1, top1, concrete, toward), v(w, c0, top1, concrete, toward), toward);
   }
+
+  // The earth. Its height over the ground at `out` along the approach, at the wing walls' and the headwall's outer faces and over the road behind.
+  const c = k.cover;
+  const crest = k.height - c.below;
+  const level = back - c.plateau;
+  const tail = Math.max(reach - c.plateau - k.thickness, 1);
+  const rise = (out: number): number => {
+    // Beside the wing walls, just under their sloping tops.
+    if (out > 0) return Math.min(crest, top0 - g - ((top0 - top1) * out) / w - c.below);
+    if (out >= level) return crest;
+    // Behind, falling from the crest to just under the ground, level at the top and easing out at the foot.
+    const u = Math.min((level - out) / tail, 1);
+    return crest * (1 - u) * (1 - u) * (1 + 2 * u) - c.sink * u;
+  };
+  // Near the headwall the earth sits on its ground, so it meets the wall's top evenly however the ground slopes across; further back, on the terrain.
+  const onTerrain = (out: number): number => Math.min(Math.max((back - out) / (c.plateau + k.thickness), 0), 1);
+  const outs: number[] = [];
+  for (let k2 = 0; k2 <= 4; k2++) outs.push(w - (w * k2) / 4);
+  outs.push(back);
+  for (let o = level; o > -reach; o -= c.step) outs.push(o);
+  outs.push(-reach);
+  const behind = outs.filter((o) => o <= back);
+  /** A sheet of earth: rows along `rows`, each with `cols` points across, `y` its height at a row and column. Smooth normals, facing up. */
+  const sheet = (rows: number[], cols: number, point: (out: number, j: number) => [number, number, number]): void => {
+    const pts = rows.map((o) => Array.from({ length: cols }, (_, j) => point(o, j)));
+    const ids: number[][] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const row: number[] = [];
+      for (let j = 0; j < cols; j++) {
+        const p = pts[i]?.[j] ?? [0, 0, 0];
+        const a = pts[Math.max(i - 1, 0)]?.[j] ?? p;
+        const b = pts[Math.min(i + 1, pts.length - 1)]?.[j] ?? p;
+        const l = pts[i]?.[Math.max(j - 1, 0)] ?? p;
+        const r = pts[i]?.[Math.min(j + 1, cols - 1)] ?? p;
+        const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+        const vx = r[0] - l[0], vy = r[1] - l[1], vz = r[2] - l[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        if (ny < 0) [nx, ny, nz] = [-nx, -ny, -nz];
+        const len = Math.hypot(nx, ny, nz) || 1;
+        row.push(lit(cover, p[0], p[1], p[2], concrete, [nx / len, ny / len, nz / len]));
+      }
+      ids.push(row);
+    }
+    for (let i = 0; i + 1 < ids.length; i++)
+      for (let j = 0; j + 1 < cols; j++) face(cover, ids[i]?.[j] ?? 0, ids[i + 1]?.[j] ?? 0, ids[i + 1]?.[j + 1] ?? 0, ids[i]?.[j + 1] ?? 0, up);
+  };
+  const ground = (out: number, across: number, h: number, terrainShare: number): [number, number, number] => {
+    const [x, z] = at(out, across);
+    return [x, g + (groundAt(x, z) - g) * terrainShare + h, z];
+  };
+  // Over the road behind the headwall, from one side's top edge to the other's.
+  const across = Math.max(2, Math.ceil((2 * outer) / c.step) + 1);
+  sheet(behind, across, (o, j) => ground(o, -outer + (2 * outer * j) / (across - 1), rise(o), onTerrain(o)));
+  // Each side: from that top edge, beside the headwall and its wing wall too, down to the ground.
+  const steps = 4;
+  for (const s of [1, -1])
+    sheet(outs, steps + 1, (o, j) => {
+      const h = rise(o);
+      const a = j / steps;
+      // Never narrower than a little, even where the earth is down at the ground, so the corners keep sound normals.
+      const out = outer + Math.max(h + c.sink, 1) * c.sideRun * a;
+      return ground(o, s * out, h * (1 - a) - c.sink * a, onTerrain(o) + (1 - onTerrain(o)) * a);
+    });
 }
 
 /**
