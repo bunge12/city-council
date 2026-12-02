@@ -34,6 +34,13 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     root.setAttribute("aria-labelledby", "loading-title");
     const card = document.createElement("div");
     card.className = "loading-card";
+    const brand = document.createElement("div");
+    brand.className = "loading-brand";
+    const logo = document.createElement("img");
+    logo.className = "loading-logo";
+    logo.src = `${import.meta.env.BASE_URL}logo.svg`;
+    logo.alt = "";
+    logo.width = logo.height = 40;
     const title = document.createElement("h1");
     title.id = "loading-title";
     title.textContent = "Opening the city";
@@ -48,7 +55,8 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     track.append(fill);
     step = document.createElement("p");
     step.className = "loading-step";
-    card.append(title, track, step);
+    brand.append(logo, title);
+    card.append(brand, track, step);
     root.append(card);
     parent.append(root);
   };
