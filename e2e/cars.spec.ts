@@ -51,15 +51,15 @@ declare const window: {
 const TERRAIN = generateTerrain(2026);
 const SHOTS = "test-results/cars";
 
-/** Puts the camera `height` metres over the ground at (x, z), looking at it from the south. */
-async function lookAt(page: Page, x: number, z: number, height: number): Promise<void> {
+/** Puts the camera `height` metres over the ground at (x, z), looking at it from the south, `back` metres south for each metre up. */
+async function lookAt(page: Page, x: number, z: number, height: number, back = 0.9): Promise<void> {
   const y = heightAt(TERRAIN, x, z);
   await page.evaluate(
-    async ({ x, y, z, height }) => {
+    async ({ x, y, z, height, back }) => {
       const camera = await window.cityCouncil.camera;
-      camera.rig.setPose([x, y + height, z + height * 0.9], [x, y, z]);
+      camera.rig.setPose([x, y + height, z + height * back], [x, y, z]);
     },
-    { x, y, z, height },
+    { x, y, z, height, back },
   );
 }
 
@@ -143,7 +143,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
   });
 
   await test.step("a clicked car shows the home and workplace tripPops gave its pop", async () => {
-    await lookAt(page, 5592, 960, 120);
+    // Nearly straight down: the towers beside the avenue hide cars from a low angle, and a click does not pick a car behind a building.
+    await lookAt(page, 5592, 960, 120, 0.15);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
     let car: CarRow | null = null;
     for (let attempt = 0; attempt < 40 && !car; attempt++) {
@@ -173,7 +174,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
   });
 
   await test.step("a followed car on a short trip ends at its workplace", async () => {
-    await lookAt(page, 5592, 960, 120);
+    await lookAt(page, 5592, 960, 120, 0.15);
     let car: CarRow | null = null;
     for (let attempt = 0; attempt < 80 && !car; attempt++) {
       const candidate = await carWithTime(page, 3, 40, true);
