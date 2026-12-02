@@ -182,9 +182,11 @@ jobs:
     runs-on: ubuntu-latest
     # The bench runs once on the code before the change and then on the
     # change, where a missed budget runs it once more (issue #231), so a job
-    # can take three times one bench and still pass. One bench takes about
-    # 3 minutes, and up to 5 on the slowest runners.
-    timeout-minutes: 25
+    # can take three times one bench and still pass. One bench, the sim's and
+    # the client's, takes about 9.5 minutes, and up to 13 on the slowest
+    # runners (#478, measured on the runs of #533). The limit is three of
+    # those and two minutes to install; it stops a hang and holds no speed.
+    timeout-minutes: 41
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
