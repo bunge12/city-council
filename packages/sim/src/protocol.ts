@@ -20,6 +20,7 @@ import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
 import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
+import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
@@ -444,13 +445,23 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askTripPopsMany must carry its id";
       if (typeof raw.period !== "number" || typeof raw.count !== "number") return "askTripPopsMany must carry a period and a count";
       const pairs = raw.pairs;
-      if (!Array.isArray(pairs) || !pairs.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number"))) return "askTripPopsMany must carry a list of [origin, destination] pairs";
-      // How many, and whether each names a pair of zones, is the sim's to say, in its answer.
+      const bad = "askTripPopsMany must carry a list of [origin, destination] pairs";
+      if (!Array.isArray(pairs)) return bad;
+      // A list too long for the sim is passed on unread, for the sim to refuse in its answer.
+      const read = pairs.length > TRIP_POPS_PAIRS_LIMIT ? [] : pairs;
+      const listed: [number, number][] = [];
+      // By index, so a sparse list's holes are refused too.
+      for (let i = 0; i < read.length; i++) {
+        const p: unknown = read[i];
+        if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== "number" || typeof p[1] !== "number") return bad;
+        listed.push([p[0], p[1]]);
+      }
+      // Whether each names a pair of zones is the sim's to say, in its answer.
       return {
         v: PROTOCOL_VERSION,
         type: "askTripPopsMany",
         id: raw.id as number,
-        pairs: (pairs as [number, number][]).map(([o, d]) => [o, d]),
+        pairs: read === pairs ? listed : (pairs as [number, number][]),
         period: raw.period,
         count: raw.count,
       };

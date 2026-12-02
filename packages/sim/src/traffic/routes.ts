@@ -348,14 +348,20 @@ export interface TripPopsMany {
  * and reads the pops once, filing each pop under every listed pair it is
  * on, so many pairs cost about what one does. For each pair it gives
  * exactly what `tripPops` gives, a refusal included, and a pair listed
- * twice gets the same answer twice. It refuses the question as a whole
+ * twice gets an equal answer twice, each its own copy. It refuses the question as a whole
  * only when `pairs` is not a list of pairs or lists more than
  * `TRIP_POPS_PAIRS_LIMIT`. Changes nothing.
  */
 export function tripPopsMany(state: SimState, pairs: readonly (readonly [number, number])[], period: number, count: number): TripPopsMany | TripQueryRefusal {
   // Checked as it came, from a worker port or a socket.
-  if (!Array.isArray(pairs) || !(pairs as unknown[]).every((p) => Array.isArray(p) && p.length === 2)) return { ok: false, reason: "the pairs must be a list of [origin, destination]" };
+  if (!Array.isArray(pairs)) return { ok: false, reason: "the pairs must be a list of [origin, destination]" };
+  // The length first, so a long list is refused before it is read.
   if (pairs.length > TRIP_POPS_PAIRS_LIMIT) return { ok: false, reason: `a question may list at most ${TRIP_POPS_PAIRS_LIMIT} pairs` };
+  // By index, so a sparse list's holes are refused too.
+  for (let i = 0; i < pairs.length; i++) {
+    const pair: unknown = pairs[i];
+    if (!Array.isArray(pair) || pair.length !== 2) return { ok: false, reason: "the pairs must be a list of [origin, destination]" };
+  }
   const listed = pairs as readonly (readonly [unknown, unknown])[];
   const countProblem = checkCount(count);
   const answers: (TripPops | TripQueryRefusal | null)[] = listed.map(([o, d]) => {
@@ -382,8 +388,13 @@ export function tripPopsMany(state: SimState, pairs: readonly (readonly [number,
     const input = tripsInput(state);
     const zones = tripZonesOf(input);
     const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones), origins, destinations, period, count);
+    // A pair listed twice gets an answer of its own, equal to the first.
+    const given = new Set<number>();
     at.forEach((s, i) => {
-      if (s >= 0) answers[i] = picked[s] as TripPops;
+      if (s < 0) return;
+      const answer = picked[s] as TripPops;
+      answers[i] = given.has(s) ? { ...answer, pop: answer.pop.slice(), trip: answer.trip.slice(), size: answer.size.slice(), home: answer.home.slice(), place: answer.place.slice() } : answer;
+      given.add(s);
     });
   }
   return { ok: true, pairs: answers as (TripPops | TripQueryRefusal)[] };

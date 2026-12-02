@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION, parseToSimMessage } from "../src/index";
+import { PROTOCOL_VERSION, TRIP_POPS_PAIRS_LIMIT, parseToSimMessage } from "../src/index";
 
 describe("parseToSimMessage", () => {
   it("refuses other protocol versions and unknown types", () => {
@@ -50,6 +50,12 @@ describe("parseToSimMessage", () => {
     for (const id of [undefined, -1, 1.5, "1"]) expect(parseToSimMessage({ ...ask, id })).toMatch(/id/);
     for (const pairs of [undefined, 4, [5, 9], [[5]], [[5, 9, 1]], [["5", 9]]]) expect(parseToSimMessage({ ...ask, pairs })).toMatch(/pairs/);
     expect(parseToSimMessage({ ...ask, period: undefined })).toMatch(/period/);
+    // A hole in a sparse list is refused; a list too long is passed on unread, for the sim to refuse.
+    const sparse: unknown[] = [[5, 9]];
+    sparse[2] = [1, 2];
+    expect(parseToSimMessage({ ...ask, pairs: sparse })).toMatch(/pairs/);
+    const long = Array.from({ length: TRIP_POPS_PAIRS_LIMIT + 1 }, () => "x");
+    expect(parseToSimMessage({ ...ask, pairs: long })).toMatchObject({ pairs: { length: TRIP_POPS_PAIRS_LIMIT + 1 } });
   });
 
   it("takes the two trip questions with their id and numbers, and refuses a malformed one (M5-25)", () => {

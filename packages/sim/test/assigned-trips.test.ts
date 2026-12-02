@@ -370,6 +370,19 @@ describe("tripPopsMany (#541)", () => {
     expect(tripPopsMany(town, many, MORNING, 5)).toMatchObject({ ok: false });
     expect(tripPopsMany(town, [[0, 1, 2]] as unknown as [number, number][], MORNING, 5)).toMatchObject({ ok: false });
     expect(tripPopsMany(town, "0,1" as unknown as [number, number][], MORNING, 5)).toMatchObject({ ok: false });
+    const sparse: [number, number][] = [[0, 1]];
+    sparse[2] = [0, 1];
+    expect(tripPopsMany(town, sparse, MORNING, 5)).toMatchObject({ ok: false });
+  });
+
+  it("gives a pair listed twice an answer of its own", () => {
+    const [o, d] = pairsWithCars(MORNING).find(([, dest]) => dest < OUTSIDE_DESTINATION) as [number, number];
+    const many = tripPopsMany(town, [[o, d], [o, d]], MORNING, 5);
+    if (!many.ok) throw new Error(many.reason);
+    const [first, second] = many.pairs;
+    expect(second).toEqual(first);
+    if (!first?.ok || !second?.ok) throw new Error("refused");
+    expect(second.pop).not.toBe(first.pop);
   });
 });
 
