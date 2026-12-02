@@ -1293,8 +1293,19 @@ kbd {
   box-shadow: 0 6px 24px rgb(29 39 51 / 0.12);
 }
 
+.loading-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.loading-logo {
+  flex: none;
+}
+
 .loading-card h1 {
-  margin: 0 0 14px;
+  margin: 0;
   font-size: 17px;
   font-weight: 600;
 }
