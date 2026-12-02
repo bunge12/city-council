@@ -1809,6 +1809,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const target = rig.pose.target;
     trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted });
     const arrived = trafficCars.takeArrived();
+    // The camera ends where the followed car stopped, unless the player moved it since the last frame.
+    if (arrived && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     const id = trafficCars.followed();
     if (id === null) followPose = null;

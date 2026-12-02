@@ -53,6 +53,8 @@ Fixtures live in `packages/sim/test/fixtures/replay/`. Each holds a seed, a log,
 
 Before reading a red run, make sure it is the newest. A push or "Update branch" cancels the pull request's run in flight. `check`, the one required job, does not run on a cancelled run (issue #220), and anything red on a run that a later push replaced means nothing, including a failed `check` on runs from before that change. Look at the latest run for the head commit.
 
+No run at all for your latest push usually means the pull request conflicts with `main`. GitHub does not start `pull_request` workflows until the conflict is resolved. The pull request page says so, and `gh api repos/bunge12/city-council/pulls/<number> --jq .mergeable` prints `false`.
+
 `check` fails when any of `lint-build`, `test`, `soak`, `bench` or `e2e` failed, and its log line names which. Open that job.
 
 ### Where things are
@@ -69,7 +71,17 @@ Divide the runner's minutes by its plan, from the `e2e-summary` table. Then comp
 
 For the soak and bench, a missed budget is already run a second time inside the job (issue #231), and the job fails only when the second attempt misses too.
 
-The bench job also runs the bench on the commit before your change first, on the same runner, and its table has that figure in the "Before" column (issue #319). A figure over its budget fails your change when it is more than 1.15 times what it was before, more than 1.5 times its budget, or new. One within both is marked "over, as before" and does not fail: the runner is slow, or an earlier change left it at its budget, and the issue titled "A time budget is over on main" tracks that. So a red bench nearly always means your change: compare "Measured" with "Before". The exception is a run whose summary says it has no figures from the commit before, where every budget was held as an absolute number. The soak has no base, and its counts of slow steps already allow for a runner's pauses.
+The bench job also runs the bench on the commit before your change first, on the same runner, and its table has that figure in the "Before" column (issue #319). A figure over its budget fails your change when it is more than 1.15 times what it was before, more than 1.5 times its budget, or new. One within both is marked "over, as before" and does not fail: the runner is slow, or an earlier change left it at its budget, and the issue titled "A time budget is over on main" tracks that. So a red bench nearly always means your change: compare "Measured" with "Before". The exception is a run whose summary says it has no figures from the commit before, where every budget was held as an absolute number. The soak has no base, and its counts of slow steps already allow for a runner's pauses. Its report lists the steps over the budget in `slowSteps`, each with its tick and the time of every system. Steps on the same ticks in both attempts are the code, and steps on different ticks are the runner. The two and a half game minutes the bot plays before the hour (`warmUp` in the report) are not held, since the engine is still compiling the code then (#545). See [A red soak](#a-red-soak) for reading one.
+
+### A red soak
+
+The soak's report is printed in its job log and written to `soak-report.json`. Start with `slowSteps`, the steps over the 20 ms budget, each with its tick, each system's milliseconds and any collection that ran in it.
+
+- **Compare with `main`.** The latest CI run on `main` prints the same report in its soak log. Pick one from a runner with the same CPU (`machine:`). The same systems slow at the same kinds of ticks on `main` point at the runner. A system or a pattern of ticks that `main` does not have is your change. That is how #533 found its daily job in the slow steps.
+- **Read the collection counts.** `gc` in the report counts collections on the sim thread over the hour. A jump in minor ones (from about 340 to over 5,000 in #533) means something allocates on every turn of the event loop, such as a wait that polls with `setImmediate`. A jump in major ones means the heap grows faster.
+- **Trace collections on your machine.** Copy `vitest.soak.config.ts` and add `--trace-gc` and `--trace-gc-ignore-scavenger` to its `execArgv`. Node refuses `--trace-gc` in `NODE_OPTIONS`.
+
+A step's time often hides in a loop over every segment, node or building. In #533 the daily assignment's copy and land each called `isRoadSegment` and `trafficHolds` for all 30,000 segments of the 200,000 city. Reading the flags and stamps into locals first took 0.4 to 0.7 ms off each of those steps. Building new arrays the size of the network every game day costs time too. Write into the ones state already has, where nothing outside the sim holds them.
 
 ### When a re-run is worth it
 
