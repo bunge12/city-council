@@ -97,6 +97,22 @@ export function levelLift(net: RoadNet, seg: number, s: number, length: number):
   return length > 0 ? a + ((b - a) * s) / length : a;
 }
 
+/**
+ * `levelLift` as a segment is drawn between its junction cuts, `t0` and
+ * `t1` metres from node A: on a ramp the height runs evenly from one end's
+ * level at one cut to the other's at the other, so the ramp meets the
+ * junction at each end level with it. The sim's ramp runs from node to
+ * node, and a junction cut back a few metres would otherwise leave the
+ * ramp's deck that much above or below the junction, a step at its foot.
+ */
+export function cutLift(net: RoadNet, seg: number, s: number, t0: number, t1: number, length: number): number {
+  if (t1 - t0 <= 1e-6) return levelLift(net, seg, s, length);
+  const a = levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND);
+  const b = levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND);
+  const u = (s - t0) / (t1 - t0);
+  return a + (b - a) * (u < 0 ? 0 : u > 1 ? 1 : u);
+}
+
 /** Whether segment `seg` is off the ground at either end and not a bridge: an elevated road, a tunnel or a ramp. */
 export function isRaised(net: RoadNet, seg: number): boolean {
   const a = net.segLevelA[seg] ?? LEVEL_GROUND;
@@ -1732,7 +1748,11 @@ export function buildRoadChunk(
         prev = end;
         drew = true;
         const piece: Piece = { t0: s0, t1: s1, r0: start.hr, l0: start.hl, r1: end.hr, l1: end.hl };
-        for (const paint of paints) paintPiece(markings, f, piece, paint, m.width, paintFrom, paintTo);
+        for (const paint of paints) {
+          // Where a ramp leaves or joins across a gore, the edge line on its side is dashed: traffic crosses it.
+          const merge = !paint.dashed && Math.abs(paint.offset) > carriageHalf(f.type) / 2 && opensAt(openings, paint.offset > 0 ? 1 : -1, mid);
+          paintPiece(markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
+        }
         if (f.type.oneWay) arrows(markings, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
         // No railings where a road dips below the ground on its way into a tunnel: the portal stands there instead.
@@ -1975,7 +1995,7 @@ function segmentDraw(net: RoadNet, terrain: Terrain, seg: number, deck: number, 
   const deckAt = (t: number): number => {
     if (isBridge) return bridgeDeckHeight(hA, hB, f.length, t, deck, f.type.maxSlope);
     const p = f.point(t);
-    return heightAt(terrain, p.x, p.z) + levelLift(net, seg, t, f.length);
+    return heightAt(terrain, p.x, p.z) + cutLift(net, seg, t, t0, t1, f.length);
   };
   let body = f.stations(0, f.length, ROADS.sampleStep);
   if (isBridge) {
@@ -2535,7 +2555,10 @@ export function portalAt(net: RoadNet, seg: number, length: number, t0: number, 
   const a = levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND);
   const b = levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND);
   if ((a < 0) === (b < 0)) return null;
-  const t = Math.min(Math.max((length * a) / (a - b), t0), t1);
+  // The ramp is drawn running between the cuts (`cutLift`), so it reaches the ground there.
+  const from = t1 - t0 > 1e-6 ? t0 : 0;
+  const to = t1 - t0 > 1e-6 ? t1 : length;
+  const t = Math.min(Math.max(from + ((to - from) * a) / (a - b), t0), t1);
   // The opening faces the end that is not underground, where the road comes from.
   return { t, facing: a >= 0 ? -1 : 1 };
 }
