@@ -746,8 +746,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (const c of neighbourhood(chunk)) {
         for (const s of index.chunkSegs[c] ?? []) near.add(s);
         for (const node of index.chunkNodes[c] ?? []) {
-          const ring = current(node)?.ring;
-          if (ring && ring.length >= 6) rings.push(ring);
+          const j = current(node);
+          if (j && j.ring.length >= 6) rings.push(j.ring);
+          for (const g of j?.gores ?? []) rings.push(g.points);
         }
       }
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
