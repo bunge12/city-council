@@ -1,5 +1,5 @@
-// The cars on screen (M5-19, PRD "What the player sees" under M5): in the
-// street band the client draws cars on the roads in view, each standing for
+// The cars on screen (M5-19, PRD "What the player sees" under M5): below
+// `CARS.highest` the client draws cars on the roads in view, each standing for
 // a real pop and driving the route the last assignment gave its trip.
 //
 // The client holds no pop rows and keeps no route for any pair of zones, so
@@ -19,6 +19,11 @@
 // game stops them where they are. A new assignment changes only the cars
 // spawned after it. Nothing here writes
 // state or sends a command (CLAUDE.md rules 2 and 8).
+//
+// A car turns through a junction on a curve, keeps a lane of each road and
+// slows behind the car ahead in its lane (#547). That is how it is drawn
+// along its route, not traffic: the route and the sim's volumes and times
+// stay as the assignment gave them, and nothing is fed back.
 
 import {
   AssignedRoutes,
@@ -43,11 +48,10 @@ import {
   type TripQueryRefusal,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import type { ZoomBand } from "../camera/zoom-band";
 import { CARS, CAR_COUNTS, type Preset } from "../render/config";
-import { carPath, lanesOneWay, pieceSpeed, placeAt, secondsAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
+import { carPath, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
-import { liveRoadSegment, roadHeightAlong, segPath, type RoadNet } from "../render/road-geometry";
+import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { drivenCars, generator, pickPairs, pickWeighted } from "./pick";
 
 /** The sim's state as its read-only questions take it. The cars only read the mirror's copy. */
@@ -65,7 +69,8 @@ export interface CarsHost {
 
 /** The camera as the cars see it each frame. */
 export interface CarsView {
-  band: ZoomBand;
+  /** Camera height over the ground below it, metres: no cars at `CARS.highest` and above. */
+  height: number;
   /** The ground point the camera looks at. */
   x: number;
   z: number;
@@ -97,6 +102,12 @@ export interface Car extends CarTrip {
   model: number;
   colour: number;
   at: CarPlace;
+  /** Share of its path's pace the car drives at, 1 with the road clear ahead and less behind a slower car. */
+  rate: number;
+  /** The car it is keeping its gap behind, or -1. */
+  leader: number;
+  /** Real seconds it has been held near still behind another car. */
+  waited: number;
 }
 
 /** What the cars are doing, for tests and the debug readout. */
@@ -141,6 +152,11 @@ export interface TrafficCars {
   report(): CarsReport;
 }
 
+/** Metres around the point the camera looks at that count as in view, from the camera's height. */
+export function viewRadiusFor(height: number): number {
+  return Math.min(CARS.mostViewRadius, Math.max(CARS.viewRadius, height * CARS.radiusPerHeight));
+}
+
 /** Seconds of a period, for turning its volume into vehicles on a road at once. */
 function periodSeconds(period: number): number {
   const name = PERIODS[period] ?? "morningPeak";
@@ -183,6 +199,97 @@ function routePieces(net: RoadNet, route: AssignedRoute): { seg: number; from: n
   return out;
 }
 
+/**
+ * Each car's pace for this frame. Its leader is the car ahead of it in its
+ * lane going its way, within `CARS.lookAhead`. Behind it, the car drives at
+ * the leader's speed plus what closes the gap to `CARS.minGap` and
+ * `CARS.headway` seconds over `CARS.relax` seconds, braking no harder than
+ * `CARS.brake` until the gap is under `minGap`, when it stops at once.
+ * Two cars more than half on top of each other (a turn into a lane already
+ * taken) pass through rather than each waiting on the other, and a car held
+ * `CARS.mostWait` seconds drives on, so no knot of cars stops for good.
+ * Cars are found through a grid of cells `lookAhead` wide: a frame looks at
+ * the cars near each car, not at every pair.
+ */
+export function keepGaps(list: readonly Car[], seconds: number): void {
+  const n = list.length;
+  const cell = CARS.lookAhead;
+  const cos = new Float64Array(n);
+  const sin = new Float64Array(n);
+  const free = new Float64Array(n);
+  const half = new Float64Array(n);
+  const cx = new Int32Array(n);
+  const cz = new Int32Array(n);
+  const grid = new Map<number, number[]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  for (let k = 0; k < n; k++) {
+    const c = list[k] as Car;
+    cos[k] = Math.cos(c.at.heading);
+    sin[k] = Math.sin(c.at.heading);
+    free[k] = speedAt(c.path, c.seconds);
+    half[k] = (CARS.models[c.model]?.length ?? 4.6) / 2;
+    cx[k] = Math.floor(c.at.x / cell);
+    cz[k] = Math.floor(c.at.z / cell);
+    const bucket = grid.get(key(cx[k] ?? 0, cz[k] ?? 0));
+    if (bucket) bucket.push(k);
+    else grid.set(key(cx[k] ?? 0, cz[k] ?? 0), [k]);
+  }
+  const rate = new Float64Array(n);
+  const leader = new Int32Array(n);
+  for (let k = 0; k < n; k++) {
+    const c = list[k] as Car;
+    const hx = cos[k] ?? 1;
+    const hz = sin[k] ?? 0;
+    const f = free[k] ?? 0;
+    rate[k] = 1;
+    leader[k] = -1;
+    if (!(f > 0 && f < Infinity) || c.waited >= CARS.mostWait) continue;
+    let best = -1;
+    let bestAlong = Infinity;
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        for (const m of grid.get(key((cx[k] ?? 0) + i, (cz[k] ?? 0) + j)) ?? []) {
+          if (m === k) continue;
+          const o = list[m] as Car;
+          // Its way: two cars meeting at a crossing do not wait on each other.
+          if (hx * (cos[m] ?? 0) + hz * (sin[m] ?? 0) < CARS.straightCos) continue;
+          const dx = o.at.x - c.at.x;
+          const dz = o.at.z - c.at.z;
+          const along = dx * hx + dz * hz;
+          // More than half on top of it, or behind: not a car to wait on.
+          if (along < ((half[k] ?? 0) + (half[m] ?? 0)) / 2 || along > CARS.lookAhead || along >= bestAlong) continue;
+          if (Math.abs(dz * hx - dx * hz) > CARS.laneTolerance || Math.abs(o.at.y - c.at.y) > 3) continue;
+          best = m;
+          bestAlong = along;
+        }
+      }
+    }
+    if (best < 0) continue;
+    const o = list[best] as Car;
+    const of = free[best] ?? 0;
+    const ahead = of > 0 && of < Infinity ? of * o.rate : f;
+    const gap = bestAlong - (half[k] ?? 0) - (half[best] ?? 0);
+    const want = gap < CARS.minGap ? 0 : Math.max(0, ahead + (gap - CARS.minGap - ahead * CARS.headway) / CARS.relax);
+    rate[k] = Math.min(1, want / f);
+    leader[k] = o.id;
+  }
+  for (let k = 0; k < n; k++) {
+    const c = list[k] as Car;
+    const f = free[k] ?? 0;
+    const t = rate[k] ?? 1;
+    const finite = f > 0 && f < Infinity;
+    const up = finite ? (CARS.accel * seconds) / f : 1;
+    const down = finite ? (CARS.brake * seconds) / f : 1;
+    // Under the least gap it stops at once; otherwise it brakes and speeds up no harder than a car does.
+    if (t <= 0) c.rate = 0;
+    else c.rate = t < c.rate ? Math.max(t, c.rate - down) : Math.min(t, c.rate + up);
+    c.leader = leader[k] ?? -1;
+    // Held near still, it counts the time; past CARS.mostWait it drives on until it is moving again.
+    if (c.leader >= 0 && c.rate < 0.05) c.waited += seconds;
+    else if (c.rate > 0.5) c.waited = 0;
+  }
+}
+
 export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   const random = generator(seed);
   let period: number = CARS.period;
@@ -198,6 +305,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let askedAt: { x: number; z: number } | null = null;
   let askedFrom = -2;
   let askedPeriod = -1;
+  let askedRadius = 0;
   let generation = 0;
   let asking = false;
   let asks = 0;
@@ -211,11 +319,20 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let routesFrom = -2;
   const pairRoutes = new Map<string, AssignedRoute | null>();
   const tripPiecesCache = new Map<string, PathPiece[] | null>();
+  const junctions = new Map<number, Junction | null>();
 
   function forgetRoutes(): void {
     routes = null;
     pairRoutes.clear();
     tripPiecesCache.clear();
+    junctions.clear();
+  }
+
+  /** The junction at `node` on the mirror's roads, worked out once until the roads change. */
+  function junctionOf(net: RoadNet, node: number): Junction | null {
+    if (node < 0) return null;
+    if (!junctions.has(node)) junctions.set(node, junctionAt(net, node));
+    return junctions.get(node) ?? null;
   }
 
   /**
@@ -277,11 +394,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   /** The segments in view with the vehicles each carries at once in the period shown. */
-  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number): { seg: number; weight: number }[] {
+  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number): { seg: number; weight: number }[] {
     const net = state.roads as RoadNet;
     const s = state as unknown as SimState;
     const out: { seg: number; weight: number }[] = [];
-    const r2 = CARS.viewRadius * CARS.viewRadius;
+    const r2 = radius * radius;
     const per = periodSeconds(period);
     for (let seg = 0; seg < net.segFlags.length; seg++) {
       if (!liveRoadSegment(net, seg)) continue;
@@ -298,14 +415,15 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   /** Asks the sim about the view at (x, z): the busiest segments' pairs, then the pops on the pairs picked. */
-  async function ask(state: ReadonlyDeep<SimState>, x: number, z: number, preset: Preset): Promise<void> {
+  async function ask(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, preset: Preset): Promise<void> {
     const gen = ++generation;
     asking = true;
     askedAt = { x, z };
     askedFrom = state.traffic.from;
     askedPeriod = period;
+    askedRadius = radius;
     const counts = CAR_COUNTS[preset];
-    const inView = segmentsInView(state, x, z);
+    const inView = segmentsInView(state, x, z, radius);
     const total = inView.reduce((sum, s) => sum + s.weight, 0);
     const busiest = inView.sort((p, q) => q.weight - p.weight || p.seg - q.seg).slice(0, counts.segments);
     const asked = busiest.reduce((sum, s) => sum + s.weight, 0);
@@ -374,7 +492,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   /** Spawns one car for the view at (x, z), or returns false when none could be. */
-  function spawn(state: ReadonlyDeep<SimState>, x: number, z: number, shown: Map<number, number>): boolean {
+  function spawn(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, shown: Map<number, number>): boolean {
     const usable = sources.filter((s) => s.trips.length > 0);
     const s = usable[pickWeighted(usable.map((u) => u.weight), random())];
     if (!s) return false;
@@ -391,11 +509,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!terrain) return false;
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const lanes = Math.min(...pieces.map((p) => lanesOneWay(net, p.seg)));
-    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), Math.floor(random() * lanes));
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return false;
     // Where it comes into view: anywhere in it while the view fills, then at its edge.
-    const r2 = CARS.viewRadius * CARS.viewRadius;
+    const r2 = radius * radius;
     const inside: number[] = [];
     for (let i = 0; i < path.x.length; i++) {
       const dx = (path.x[i] ?? 0) - x;
@@ -408,13 +525,32 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       return false;
     }
     // Once the view is full, near where it comes into view, a little apart from any other car doing the same.
-    const metres = filled ? (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0) : (inside[Math.floor(random() * inside.length)] ?? 0);
+    // Never on top of a car already there: a few places are tried, and none clear means no car this time.
+    const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
+    let seconds = -1;
+    for (let attempt = 0; attempt < 4 && seconds < 0; attempt++) {
+      const metres = filled ? (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0) : (inside[Math.floor(random() * inside.length)] ?? 0);
+      const t = secondsAt(path, metres);
+      placeAt(path, t, at);
+      if (clearAt(at.x, at.z)) seconds = t;
+    }
+    if (seconds < 0) return false;
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
     const colour = CARS.colours[Math.floor(random() * CARS.colours.length)] ?? 0xffffff;
-    const car: Car = { ...trip, id: nextId++, path, seconds: secondsAt(path, metres), model: Math.max(0, model), colour, at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 } };
-    placeAt(path, car.seconds, car.at);
+    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), colour, at, rate: 1, leader: -1, waited: 0 };
     list.push(car);
     shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
+    return true;
+  }
+
+  /** Whether no car on screen is within `CARS.spawnClear` of (x, z). */
+  function clearAt(x: number, z: number): boolean {
+    const r2 = CARS.spawnClear * CARS.spawnClear;
+    for (const c of list) {
+      const dx = c.at.x - x;
+      const dz = c.at.z - z;
+      if (dx * dx + dz * dz < r2) return false;
+    }
     return true;
   }
 
@@ -428,13 +564,15 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (!state) return;
       // After a hidden tab or a long frame the cars go on from where they were, not all at once.
       const seconds = Math.min(elapsed, CARS.mostSecondsPerFrame);
+      const radius = viewRadiusFor(view.height);
       // Paused, the cars stand still; the view is still asked about and filled.
       const driven = view.running ? seconds : 0;
-      // Move every car on, on its own clock.
-      const out = CARS.viewRadius + CARS.leaveMargin;
+      // Move every car on, on its own clock, at its pace behind the car ahead.
+      keepGaps(list, driven);
+      const out = radius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {
-        car.seconds += driven;
+        car.seconds += driven * car.rate;
         placeAt(car.path, car.seconds, car.at);
         const followed = car.id === followedId;
         if (car.seconds >= car.path.duration) {
@@ -451,8 +589,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       }
       list = kept;
 
-      if (view.band !== "street") {
-        // Cars vanish above the street band; what was asked is asked again on the way back down.
+      if (view.height >= CARS.highest) {
+        // Cars vanish high up; what was asked is asked again on the way back down.
         clear();
         if (asking) generation++;
         asking = false;
@@ -465,17 +603,17 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       lastPose = view.pose;
       const from = state.traffic.from;
       if (!asking && still >= CARS.settleSeconds && from >= 0) {
-        const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > CARS.askAgainMetres;
+        const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > Math.max(CARS.askAgainMetres, radius - CARS.viewRadius + CARS.askAgainMetres) || radius - askedRadius > CARS.askAgainMetres;
         // Each job routes one period (#478): only a landing of the period shown changes its routes.
         const landed = from !== askedFrom && (askedFrom < 0 || assignmentPeriod(from) === period);
-        if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, view.preset);
+        if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset);
       }
 
       const goal = Math.min(target, CAR_COUNTS[view.preset].most);
       const shown = perPop();
       // Within a few milliseconds of the frame: a route on a big city is worked out on this thread.
       const start = performance.now();
-      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, shown);
+      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, radius, shown);
       if (list.length >= goal && goal > 0) filled = true;
       // A preset with fewer cars takes the newest off.
       if (list.length > goal) list = list.filter((c, i) => i < goal || c.id === followedId);
