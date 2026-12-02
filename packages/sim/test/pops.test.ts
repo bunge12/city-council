@@ -188,10 +188,10 @@ describe("the rules a pop row follows", () => {
     expect(checkPopsBalance(popsJson)).toEqual([]);
   });
 
-  it("keeps a pop row at 23 bytes", () => {
-    expect(POP_ARRAYS).toEqual(["flags", "home", "work", "size", "education", "wealth", "children", "satisfaction", "daysLow", "graceDays", "displacedBy", "displacedTick", "displacedWith"]);
-    // The displacement mark (M4-10) takes 7: who, a byte; the tick, 4; the people, 2.
-    expect(POP_ROW_BYTES).toBe(23);
+  it("keeps a pop row at 25 bytes", () => {
+    expect(POP_ARRAYS).toEqual(["flags", "home", "work", "size", "education", "wealth", "children", "satisfaction", "daysLow", "graceDays", "displacedBy", "displacedTick", "displacedWith", "commute"]);
+    // The displacement mark (M4-10) takes 7: who, a byte; the tick, 4; the people, 2. The commute (M5-15) 2.
+    expect(POP_ROW_BYTES).toBe(25);
   });
 });
 

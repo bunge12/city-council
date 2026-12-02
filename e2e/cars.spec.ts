@@ -7,12 +7,14 @@ import { loadReport, openCity } from "./helpers";
 // Issue M5-19 (#483): cars on screen. The cars town is grown in Node until
 // a morning peak's assignment has landed: an avenue that carries every
 // morning commute and a quiet street with a few houses on it. The page
-// holds the worker's clock (`?heldclock`), so the sim stays on one tick and
-// `tripPops` gives the same pops to the spec as it gave the page; the cars
-// run on a clock of their own and keep driving. At street level over the
-// avenue the spec finds more cars on it than on the quiet street, clicks a
-// car and finds the home and workplace `tripPops` gave in its panel, and
-// follows a car on a short trip to its workplace.
+// holds the worker's clock (`?heldclock`), so the sim moves only a tick at
+// a time when the spec unpauses, and `tripPops` gives the same pops to the
+// spec as it gave the page; the cars run on a clock of their own. At street
+// level over the avenue the spec finds more cars on it than on the quiet
+// street, clicks a car and finds the home and workplace `tripPops` gave in
+// its panel, and follows a car on a short trip to its workplace. It clicks
+// cars with the game paused, so they stand still however slow the runner
+// is (#551), and checks that paused, they stay still.
 
 type Vec3 = readonly [number, number, number];
 interface CarRow {
@@ -39,6 +41,8 @@ declare const document: { querySelector(selector: string): { getAttribute(name: 
 declare function requestAnimationFrame(callback: () => void): number;
 declare const window: {
   cityCouncil: {
+    sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
+    advance(steps: number): Promise<void>;
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
     mirror: {
       building(id: number): { corners: number[] | null } | null;
@@ -112,7 +116,42 @@ function fits(car: CarRow, least: number, most: number, toWork: boolean): boolea
   return left >= least && left <= most && (!toWork || car.trip === 0);
 }
 
-/** A car that has at least `least` seconds left to drive, and at most `most`: one with the road clear ahead (#547) if there is one. */
+/**
+ * Sets the game speed by command and waits for the page to show it. The
+ * page holds the clock, so the step that applies it is the spec's own: a
+ * paused step moves no tick, and unpausing moves one.
+ */
+async function setSpeed(page: Page, speed: number): Promise<void> {
+  expect(await page.evaluate(async (speed) => {
+    const settled = window.cityCouncil.sendCommand("SetSpeed", { speed });
+    await window.cityCouncil.advance(1);
+    return settled;
+  }, speed)).toMatchObject({ ok: true });
+  await expect(page.locator("#sim-speed")).toHaveText(speed === 0 ? "paused" : `${speed}x`);
+}
+
+/**
+ * Clicks a car with between `least` and `most` seconds left to drive, with
+ * the game paused so the cars stand still: a car keeps the time it was
+ * picked with however long the click takes on a slow runner, and is where
+ * it was drawn when the click lands. Between tries the cars drive on for a
+ * moment. Returns the car with its panel open and the game still paused, or
+ * null.
+ */
+async function clickStillCar(page: Page, least: number, most: number, toWork: boolean, tries: number): Promise<CarRow | null> {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    await setSpeed(page, 0);
+    const candidate = await carWithTime(page, least, most, toWork);
+    // Cars queue (#547), so the panel may open for one drawn over the candidate: the car it opened for has to fit too.
+    const opened = candidate ? await clickCar(page, candidate.id) : null;
+    if (opened && fits(opened, least, most, toWork)) return opened;
+    await setSpeed(page, 1);
+    await page.waitForTimeout(500);
+  }
+  return null;
+}
+
+/** A car, one with the road clear ahead (#547) if there is one, that has at least `least` seconds left to drive, and at most `most`. */
 async function carWithTime(page: Page, least: number, most: number, toWork: boolean): Promise<CarRow | null> {
   return page.evaluate(
     ({ least, most, toWork }) => {
@@ -179,13 +218,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     // Nearly straight down: the towers beside the avenue hide cars from a low angle, and a click does not pick a car behind a building.
     await lookAt(page, 5592, 960, 120, 0.15);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
-    let car: CarRow | null = null;
-    for (let attempt = 0; attempt < 40 && !car; attempt++) {
-      const candidate = await carWithTime(page, 4, 1e9, false);
-      const opened = candidate ? await clickCar(page, candidate.id) : null;
-      if (opened && fits(opened, 4, 1e9, false)) car = opened;
-      else await page.waitForTimeout(250);
-    }
+    const car = await clickStillCar(page, 4, 1e9, false, 40);
     if (!car) throw new Error("no car could be clicked");
     const panel = page.locator("#car-panel");
     await expect(panel).toBeVisible();
@@ -205,19 +238,14 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await testInfo.attach("the car panel", { path: `${SHOTS}/car-panel.png`, contentType: "image/png" });
     await page.locator("#car-panel .stats-close").click();
     await expect(panel).toBeHidden();
+    await setSpeed(page, 1);
   });
 
   await test.step("a followed car on a short trip ends at its workplace", async () => {
     await lookAt(page, 5592, 960, 120, 0.15);
-    let car: CarRow | null = null;
-    for (let attempt = 0; attempt < 80 && !car; attempt++) {
-      const candidate = await carWithTime(page, 3, 40, true);
-      const opened = candidate ? await clickCar(page, candidate.id) : null;
-      if (opened && fits(opened, 3, 40, true)) car = opened;
-      else await page.waitForTimeout(250);
-    }
+    const car = await clickStillCar(page, 3, 40, true, 80);
     if (!car) {
-      // What the cars were doing, so a failure on CI says why none would do.
+      // What the cars were doing, so a failure on CI says why none would do: sampled twice, a second apart, the game running.
       const sample = () =>
         page.evaluate(() => {
           const c = window.cityCouncil.cars();
@@ -225,15 +253,15 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
         });
       const first = await sample();
       await page.waitForTimeout(1_000);
-      // A second look a second later says whether the cars still move.
       const second = await sample();
       throw new Error(`no car on a short trip to work could be clicked; cars: ${JSON.stringify(first)}; a second later: ${JSON.stringify(second)}; page: ${await loadReport(page)}`);
     }
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
-    // Its path's time left, and as much again for queueing behind other cars (#547); the limit only stops a hang.
+    // Followed while still, then on its way.
+    await setSpeed(page, 1);
     const left = car.duration - car.seconds;
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 20) * 1000 });
+    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 30) * 1000 });
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {
@@ -245,9 +273,24 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(end).not.toBeNull();
     // The road's middle, give or take a lane, is within half the avenue of the lot's front.
     expect(Math.hypot(car.endX - (end?.front.x ?? 0), car.endZ - (end?.front.z ?? 0))).toBeLessThan(20);
-    // One frame behind the car at most, with room for a slow runner's frame.
-    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(25);
+    // The camera stopped where the car did.
+    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(1);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
+  });
+
+  await test.step("paused, the cars stand still", async () => {
+    await setSpeed(page, 0);
+    const before = await page.evaluate(() => window.cityCouncil.cars().cars);
+    expect(before.length).toBeGreaterThan(0);
+    await page.waitForTimeout(1_000);
+    const after = await page.evaluate(() => window.cityCouncil.cars().cars);
+    for (const car of before) {
+      const now = after.find((c) => c.id === car.id);
+      expect(now, `car ${car.id} is still there`).toBeDefined();
+      expect([now?.x, now?.z, now?.seconds]).toEqual([car.x, car.z, car.seconds]);
+    }
+    await page.screenshot({ path: `${SHOTS}/cars-paused.png` });
+    await testInfo.attach("paused, the cars stand still", { path: `${SHOTS}/cars-paused.png`, contentType: "image/png" });
   });
 });

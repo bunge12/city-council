@@ -36,6 +36,12 @@
 // industrial bar's other parts add up to above 0 while nothing the city has
 // built reaches an outside connection: factories need a route out.
 //
+// The residential bar reads the city's average commute too (M5-15): the
+// running totals' commute seconds over the workers who have one, less
+// `commute.neutralSeconds`, over `commute.scaleSeconds`, held from -1 to 1,
+// times its weight. Commute counts twice, as the residential tax does: here,
+// and through satisfaction, which a long commute lowers (satisfaction.ts).
+//
 // Each bar has a part for its zone's tax rate (M4-07, economy/tax-rates.ts):
 // the rate's pressure, 0 at the default rate and 1 at the top of its range,
 // times the bar's `tax` weight, which is 0 or less. A rate above the default
@@ -80,7 +86,7 @@ import type { SimState } from "../state";
 import type { System } from "../step";
 import { segmentsReachingOutside } from "../roads/outside";
 import { TIME_BALANCE } from "../calendar";
-import type { StatTotals } from "../stats/stats";
+import { averageCommute, type StatTotals } from "../stats/stats";
 import { DEMAND_BALANCE, type DemandBalance } from "./balance";
 import { WAITING_PART } from "./pull";
 import { reachableRoom, unfilledHomesAllowed } from "../pops/room";
@@ -102,7 +108,7 @@ export type DemandBar = (typeof DEMAND_BARS)[number];
  * already waiting (`WAITING_PART`, #420).
  */
 export const DEMAND_PARTS = {
-  residential: ["openJobs", "unemployment", "satisfaction", "tax", "outsidePull", "homesFilling"],
+  residential: ["openJobs", "unemployment", "satisfaction", "commute", "tax", "outsidePull", "homesFilling"],
   commercial: ["spendingPower", "availableWorkers", "shopSurplus", "freightDelay", "tax", "jobsOpen"],
   office: ["educatedWorkers", "serviceBuyers", "tax", "jobsOpen"],
   industrial: ["unemployedWorkers", "goodsNeeded", "openOfficeJobs", "freightDelay", "tax", "outsideRoute", "jobsOpen"],
@@ -218,12 +224,18 @@ export function demandTargets(inputs: DemandInputs, balance: DemandBalance = DEM
   // Newcomers still in their grace are looking for work, not out of it (#361).
   const unemploymentPart = r.unemployment * per(positive(unemployed - at(t, "workersUnemployedNew")), workers);
   const satisfactionPart = residents > 0 ? (r.satisfaction * (at(t, "residentSatisfaction") / residents - balance.satisfactionNeutral)) / 100 : 0;
+  // The average commute against the neutral figure (M5-15), held from -1 to
+  // 1 of a scale: a weight of 0 or less, so a long commute takes away and a
+  // short one adds a little. A city where nobody commutes reads 0.
+  const commuteInput = (averageCommute(t) - balance.commute.neutralSeconds) / balance.commute.scaleSeconds;
+  const commutePart = at(t, "commuteWorkers") > 0 && r.commute !== 0 ? r.commute * (commuteInput > 1 ? 1 : commuteInput < -1 ? -1 : commuteInput) : 0;
   const pull = balance.outsidePull;
   const highest = Math.max(residents, inputs.highestPopulation ?? 0);
   const residential: Record<string, number> = {
     openJobs: jobsPart,
     unemployment: unemploymentPart,
     satisfaction: satisfactionPart,
+    commute: commutePart,
     tax: 0,
     outsidePull: residents === 0 || highest < pull.untilResidents ? pull.bar : 0,
   };

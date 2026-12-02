@@ -62,6 +62,7 @@ function copyPops(p: PopState): PopState {
     displacedBy: p.displacedBy.slice(),
     displacedTick: p.displacedTick.slice(),
     displacedWith: p.displacedWith.slice(),
+    commute: p.commute.slice(),
     free: p.free.slice(),
     sweep: p.sweep,
     owed: p.owed,
