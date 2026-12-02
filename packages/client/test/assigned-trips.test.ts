@@ -4,7 +4,7 @@
 // sim's routes, and the two questions the mirror asks come back as the
 // sim's own answers, without changing the state.
 import { describe, expect, it } from "vitest";
-import { AssignedRoutes, OUTSIDE_DESTINATION, TRAFFIC_BALANCE, hashMirrored, hashState, segmentTrips, tripPops, type SimState } from "@city-council/sim";
+import { AssignedRoutes, OUTSIDE_DESTINATION, TRAFFIC_BALANCE, hashMirrored, hashState, segmentTrips, tripPops, tripPopsMany, type SimState } from "@city-council/sim";
 import { trafficTown } from "./traffic-town";
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
@@ -61,7 +61,7 @@ async function askAboutTrips(): Promise<void> {
     expect(onMirror.route(o, d, period), `${o} to ${d} in period ${period}`).toEqual(route);
   }
 
-  // The two questions, through the protocol.
+  // The questions, through the protocol.
   const before = hashState(state);
   const seg = loaded[0] ?? 0;
   const trips = await mirror.segmentTrips(seg, 0);
@@ -70,6 +70,11 @@ async function askAboutTrips(): Promise<void> {
   const pops = await mirror.tripPops(o, d, 0, 3);
   expect(pops).toEqual({ tick: state.tick, result: tripPops(state, o, d, 0, 3) });
   expect(await mirror.tripPops(o, d, 0, 0)).toMatchObject({ result: { ok: false } });
+  // Many pairs in one question (#541), a refusal among them.
+  const listed: [number, number][] = [...[...pairs.values()].slice(0, 6).map(([po, pd]): [number, number] => [po, pd]), [-1, 0]];
+  const many = await mirror.tripPopsMany(listed, 0, 3);
+  expect(many).toEqual({ tick: state.tick, result: tripPopsMany(state, listed, 0, 3) });
+  expect(many.result.ok && many.result.pairs[0]).toEqual(tripPops(state, listed[0]?.[0] ?? 0, listed[0]?.[1] ?? 0, 0, 3));
   expect(await mirror.segmentTrips(-1, 0)).toMatchObject({ result: { ok: false } });
   expect(await mirror.segmentTrips(seg, 1.5)).toMatchObject({ result: { ok: false } });
   expect(hashState(state)).toBe(before);

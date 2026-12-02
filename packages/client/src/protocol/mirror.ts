@@ -51,6 +51,7 @@ import {
   type PlanRehearsal,
   type SegmentTrips,
   type TripPops,
+  type TripPopsMany,
   type TripQueryRefusal,
   upgradeClears,
   buildingTaxPerYear,
@@ -765,6 +766,15 @@ export class SimMirror {
     return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askTripPops", id, origin, destination, period, count }));
   }
 
+  /**
+   * `tripPops` for each of `pairs`, each an origin and a destination, in one
+   * question: the sim's `tripPopsMany`, asked of the sim (#541). Resolves
+   * with the answer and the tick it is as of.
+   */
+  tripPopsMany(pairs: readonly (readonly [number, number])[], period: number, count: number): Promise<{ tick: number; result: TripPopsMany | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askTripPopsMany", id, pairs: pairs.map(([o, d]) => [o, d]), period, count }));
+  }
+
   private askTrips<T>(send: (id: number) => void): Promise<T> {
     const id = this.nextTripQuestion++;
     return new Promise<T>((resolve) => {
@@ -892,7 +902,8 @@ export class SimMirror {
         this.receiveRehearsal(message);
         return;
       case "segmentTrips":
-      case "tripPops": {
+      case "tripPops":
+      case "tripPopsMany": {
         const answer = this.tripQuestions.get(message.id);
         if (!answer) return;
         this.tripQuestions.delete(message.id);
