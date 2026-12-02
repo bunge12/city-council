@@ -113,17 +113,14 @@ export function CarPanel() {
         </button>
       </div>
       <Rows car={car} progress={progress} arrived={arrived} />
-      <div className="actions">
-        {arrived ? (
-          <span className="hint" id="car-arrived">
-            Arrived
-          </span>
-        ) : (
+      {/* Once it has arrived the progress row says so, and there is nothing left to follow. */}
+      {arrived ? null : (
+        <div className="actions">
           <button type="button" id="car-follow" aria-pressed={following} onClick={() => useCarPanel.setState({ following: !following })}>
             {following ? "Stop following" : "Follow"}
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
