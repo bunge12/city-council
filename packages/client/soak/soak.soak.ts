@@ -82,6 +82,13 @@
 // by the generator, not by commands, so a replay from the seed gives only
 // its roads and zoning; scale-city-50k.test.ts checks that part.
 //
+// The bot plays for two and a half game minutes before the hour, the
+// warm-up (#545, `WARM_UP_TICKS`). An engine runs a function slowly the
+// first few times, until it has compiled it, and the steps that do so come
+// on the same ticks every run. They are reported and not counted, so each
+// source's allowance stays for the runner's pauses. The hour after it is
+// held whole.
+//
 // The hour runs once, and two tests judge it (issue #231). "the replay and
 // the page agree with the live city" holds the hashes: a failure there means
 // the sim or the page went wrong, and running it again will not help. "every
@@ -140,6 +147,39 @@ const SPEED = 4;
 /** One hour of game time. */
 const GAME_MS = 60 * 60 * 1000;
 const TICKS = GAME_MS / TICK_MS;
+/**
+ * Ticks the bot plays before the hour, with the same commands, jobs and
+ * page. Their step times are reported (`warmUp`) and held to nothing: the
+ * hour's 36,000 steps after them are each held as before (#545).
+ *
+ * An engine interprets a function until it has run enough to be worth
+ * compiling, so each kind of work is several times slower the first few
+ * times it runs. On the city of 200,000 the first assignment to land took
+ * 20 ms of its step on the development container and the fifth 2 ms, and
+ * the engine's trace (`--trace-opt`) shows `applyAssignment` compiled in
+ * between. A ZoneCells, a BuildRoad and the start of a travel rebuild begin
+ * the same way. Those steps fell on the same ticks every run, in the
+ * hour's first 400: mostly under 20 ms on the faster CI runners, and 20 to
+ * 40 ms on an EPYC 7763, where eight to twelve of them used up the two
+ * steps each source may pass the budget by, which are there for a
+ * runner's pauses. Three soaks in a row on that CPU failed, both attempts,
+ * on ZoneCells and idle steps.
+ *
+ * The first autosave is part of it. It falls about 1,170 ticks in, and is
+ * the first to finish a job early and leave its output in state, so the
+ * assignment that lands after it, up to 100 ticks on, is the first whose
+ * output comes from there. The engine dropped the compiled code of
+ * `applyAssignment` and five more functions at that save in each run
+ * traced (`--trace-deopt`), and that landing took 17 ms where the replay
+ * at the end, in the same process, took 4 ms over the same step.
+ *
+ * So 1,500 ticks: past that landing, with six rounds of the road cycle,
+ * twelve of the zoning cycle, fifteen assignments and seven test jobs
+ * before it. Not a time: it is counted in ticks, so every run warms up on
+ * the same steps. The autosave in it is left out of the autosaves' check
+ * with its steps.
+ */
+const WARM_UP_TICKS = 1500;
 /** A NoOp every this many ticks: 9,000 over the run, past the live log limit. */
 const NOOP_EVERY = 4;
 /** A road command every this many ticks, 900 over the run, offset from the NoOps. */
@@ -301,7 +341,7 @@ function quantile(sorted: Float64Array, q: number): number {
  * Puts the budget checks in the GitHub job summary, when there is one, so a
  * failed run says which source went over without opening the log.
  */
-function writeSummary(checks: readonly BudgetCheck[], over: number, steps: number): void {
+function writeSummary(checks: readonly BudgetCheck[], over: number, steps: number, warmUp: { steps: number; overBudget: number; maxMs: number }): void {
   const file = process.env["GITHUB_STEP_SUMMARY"];
   if (!file) return;
   const rows = checks.map(
@@ -315,6 +355,8 @@ function writeSummary(checks: readonly BudgetCheck[], over: number, steps: numbe
     ...rows,
     "",
     `${over} of ${steps} steps passed the budget in all. A source that passes it once or twice met a pause on the runner; one that passes it more often is slow every time it runs.`,
+    "",
+    `Before the hour, ${warmUp.overBudget} of the warm-up's ${warmUp.steps} steps passed the budget, ${warmUp.maxMs} ms at most, while the engine compiled the code. They are not held.`,
     "",
   ];
   appendFileSync(file, `${lines.join("\n")}\n`);
@@ -469,7 +511,7 @@ async function soakHour(): Promise<SoakRun> {
   if (!ready) throw new Error("the page never had its snapshot");
   for (let k = 0; k < 1000 && jobs.workerStatus !== "running"; k++) await new Promise((r) => setTimeout(r, 10));
   if (jobs.workerStatus !== "running") throw new Error("the job worker never started");
-  progress(`page ready, job worker running; the hour starts on tick ${startTick}`);
+  progress(`page ready, job worker running; the warm-up starts on tick ${startTick} and the hour on tick ${startTick + WARM_UP_TICKS}`);
   /** Every wait of a step on a land tick for a job's output, and every wait of a save for the jobs in flight, in real milliseconds. */
   const jobWaits: number[] = [];
   const saveJobWaits: number[] = [];
@@ -594,8 +636,13 @@ async function soakHour(): Promise<SoakRun> {
   let lastZoneTick = -1;
   /** The command waiting for its step: its type and the log length before it. */
   let waitingRoad: { type: string; logBefore: number } | null = null;
-  /** Every step over the budget: its tick, what it applied, and each system's time, to say where the time went. */
+  /** Every step of the hour over the budget: its tick, what it applied, and each system's time, to say where the time went. */
   const slowSteps: { tick: number; command: string | null; ms: Record<string, number>; gc?: string[] }[] = [];
+  /** The warm-up's step times, and its steps over the budget as `slowSteps` lists the hour's. Reported, not held (`WARM_UP_TICKS`). */
+  const warmUpMs: number[] = [];
+  const warmUpSlowSteps: typeof slowSteps = [];
+  /** The slowest part of each autosave taken in the warm-up. */
+  const warmUpSaveParts: number[] = [];
   /**
    * Every garbage collection on this thread, which hosts the sim, and the
    * pump each slow step ran in, so the report says which slow steps a
@@ -646,13 +693,14 @@ async function soakHour(): Promise<SoakRun> {
 
   let turnTick = -1;
   let turns = 0;
-  while (host.tick < startTick + TICKS) {
+  const hourStart = startTick + WARM_UP_TICKS;
+  while (host.tick < hourStart + TICKS) {
     const tick = host.tick;
     if (tick !== turnTick) {
       turnTick = tick;
       turns = 0;
       if ((tick - startTick) % PROGRESS_EVERY === 0) {
-        progress(`tick ${tick - startTick} of ${TICKS}, jobs in flight ${host.jobsInFlight}, waiting for a job ${host.waitingForJob}`);
+        progress(`tick ${tick - startTick} of ${WARM_UP_TICKS + TICKS}${tick < hourStart ? " (warm-up)" : ""}, jobs in flight ${host.jobsInFlight}, waiting for a job ${host.waitingForJob}`);
       }
     } else if (++turns === STUCK_TURNS) {
       progress(
@@ -669,7 +717,7 @@ async function soakHour(): Promise<SoakRun> {
       const road = await roadCommand(roadSlot++);
       if (road) {
         const stats = byCommand[road[0]];
-        if (stats) stats.sent++;
+        if (stats && tick >= hourStart) stats.sent++;
         waitingRoad = { type: road[0], logBefore: host.fullLog.length };
         command(road[0], road[1]);
       }
@@ -679,7 +727,7 @@ async function soakHour(): Promise<SoakRun> {
       const zoning = await zoneCommand(zoneSlot++);
       if (zoning) {
         const stats = byCommand[zoning[0]];
-        if (stats) stats.sent++;
+        if (stats && tick >= hourStart) stats.sent++;
         waitingRoad = { type: zoning[0], logBefore: host.fullLog.length };
         // As a player of its own: Undo takes back its sender's newest change, and a
         // ZoneCells leaves one, so on the road cycle's player the Undo would take back zoning.
@@ -710,6 +758,23 @@ async function soakHour(): Promise<SoakRun> {
     for (let i = before; i < received.length; i++) {
       const message = received[i];
       if (message?.type !== "delta" || message.steps === 0) continue;
+      // The step took the city from the tick before `host.tick`. A command
+      // is sent and applied on one tick, so it is the warm-up's or the hour's
+      // on both counts.
+      if (host.tick <= hourStart) {
+        let total = 0;
+        for (const timing of message.timings) total += timing.ms;
+        warmUpMs.push(total);
+        if (total > BUDGET_MS) {
+          const bySystem: Record<string, number> = {};
+          for (const timing of message.timings) bySystem[timing.system] = ms((bySystem[timing.system] ?? 0) + timing.ms);
+          const slow = { tick: host.tick, command: waitingRoad?.type ?? null, ms: bySystem };
+          warmUpSlowSteps.push(slow);
+          slowPumps.push({ tick: host.tick, growerMs: 0, start: pumpStart, end: pumpEnd, step: slow });
+        }
+        waitingRoad = null;
+        continue;
+      }
       let total = 0;
       let grower = 0;
       for (const timing of message.timings) {
@@ -768,7 +833,9 @@ async function soakHour(): Promise<SoakRun> {
         snapshotBytes = part.value.byteLength;
         break;
       }
-      snapshotParts.push(parts);
+      // The warm-up's save is reported with it and not held (`WARM_UP_TICKS`).
+      if (host.tick > hourStart) snapshotParts.push(parts);
+      else warmUpSaveParts.push(Math.max(0, ...parts));
       pagesStored = save.pageCount;
       // Stored, as the saver does once IndexedDB has the bytes: the next save may write into the same buffers (issue #158).
       save.release();
@@ -929,6 +996,7 @@ async function soakHour(): Promise<SoakRun> {
     ticks: host.tick,
     stepsTimed: steps,
     realMinutesAtSpeed: GAME_MS / SPEED / 60_000,
+    // The warm-up and the hour, less the waits for job outputs.
     wallSeconds: Math.round(wallMs / 100) / 10,
     logEntries: host.fullLog.length,
     stepMs: {
@@ -962,6 +1030,11 @@ async function soakHour(): Promise<SoakRun> {
     settleSteps: { count: settleSorted.length, p50: ms(quantile(settleSorted, 0.5)), p95: ms(quantile(settleSorted, 0.95)), max: ms(settleSorted.at(-1) ?? 0), overBudget: overOf(settleSorted) },
     idleSteps: { count: idleSorted.length, p99: ms(quantile(idleSorted, 0.99)), max: ms(idleSorted.at(-1) ?? 0), overBudget: overOf(idleSorted) },
     slowSteps,
+    // The steps before the hour (`WARM_UP_TICKS`, #545): reported, and held to nothing. `command` is the one sent for the step, applied or not.
+    warmUp: (() => {
+      const times = ascending(warmUpMs);
+      return { ticks: WARM_UP_TICKS, steps: times.length, p50Ms: ms(quantile(times, 0.5)), maxMs: ms(times.at(-1) ?? 0), overBudget: overOf(times), saveSlowestPartMs: warmUpSaveParts.map(ms), slowSteps: warmUpSlowSteps };
+    })(),
     // Collections on the thread that hosts the sim. A major one pauses whichever step is running.
     gc: (() => {
       const majors = collections.filter((c) => c.kind === "major").map((c) => c.ms).sort((x, y) => x - y);
@@ -993,7 +1066,7 @@ async function soakHour(): Promise<SoakRun> {
   };
   writeFileSync(REPORT, `${JSON.stringify(report, null, 2)}\n`);
   console.log(`soak report (also in ${REPORT}):\n${JSON.stringify(report, null, 2)}`);
-  writeSummary(checks, over, steps);
+  writeSummary(checks, over, steps, report.warmUp);
   return {
     hashes: {
       replay: hashState(replayed),
@@ -1001,7 +1074,7 @@ async function soakHour(): Promise<SoakRun> {
       // in the live queue and not yet in the log, so the queue is left out.
       live: hashState({ ...live.state, pending: [] }),
       tick: host.tick,
-      endTick: startTick + TICKS,
+      endTick: hourStart + TICKS,
       logEntries: host.fullLog.length,
       page: pageHashes,
       roads: hashState(live.state.roads),
