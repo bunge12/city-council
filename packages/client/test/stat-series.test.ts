@@ -1,7 +1,7 @@
 // The statistics panel's series reader and axis (issue M3-16).
 import { describe, expect, it } from "vitest";
-import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
-import { STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById } from "../src/ui/stat-series";
+import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, TRAFFIC_BALANCE, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
+import { STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById, trafficAgeText } from "../src/ui/stat-series";
 
 /** Statistics whose population history holds `months` samples, sample m being 1000 + m, written as the sim writes them. */
 function statsAfter(months: number): StatsState {
@@ -77,11 +77,11 @@ describe("the series list", () => {
     const ids = STAT_SERIES.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
     // The unemployed newcomers are the residential bar's bookkeeping (#361), already among the unemployed workers.
-    // The commute sums are the average commute's parts (M5-15): its line in the panel is issue #485's.
+    // The commute sums are the average commute's parts (M5-15), graphed as one line, the average (#485).
     const internal = ["residentSatisfaction", "workersUnemployedNew", "commuteSeconds", "commuteWorkers"];
     // And the money (M4-15): the treasury, income and expenses, one entry each. Tax income is the credit limit's, already in income.
     const money = ["treasury", "income", "expenses"];
-    expect([...ids].sort()).toEqual([...STAT_TOTALS.filter((t) => !internal.includes(t)), ...money].sort());
+    expect([...ids].sort()).toEqual([...STAT_TOTALS.filter((t) => !internal.includes(t)), ...money, "averageCommute"].sort());
     expect(money.every((m) => (MONEY_SERIES as readonly string[]).includes(m))).toBe(true);
   });
 
@@ -114,6 +114,53 @@ describe("the series list", () => {
     expect(unemployed.history({ stats, budget })?.values).toBe(stats.history["workersUnemployed"]);
     expect(unemployed.format(1)).toBe("1 worker");
     expect(population.format(12_345)).toBe("12,345 people");
+  });
+
+  it("graphs the average commute in minutes, each month the summed commutes over their workers (#485)", () => {
+    const stats = statsAfter(3);
+    stats.history["commuteSeconds"] = Int32Array.of(0, 1800, 5400);
+    stats.history["commuteWorkers"] = Int32Array.of(0, 10, 10);
+    stats.totals["commuteSeconds"] = 7560;
+    stats.totals["commuteWorkers"] = 12;
+    const commute = seriesById("averageCommute");
+    const source = { stats, budget: BUDGET };
+    expect(commute.group).toBe("Traffic");
+    expect(commute.label).toBe("Average commute");
+    expect(commute.now(source)).toBeCloseTo(10.5, 12);
+    const ring = commute.history(source);
+    // A month nobody commuted reads 0.
+    expect(ring && lastSamples(ring, 12)).toEqual([0, 3, 9]);
+    // The same ring while nothing changed, and a new one once a sample is taken.
+    expect(commute.history(source)).toBe(ring);
+    (stats.history["commuteSeconds"] as Int32Array)[0] = 600;
+    (stats.history["commuteWorkers"] as Int32Array)[0] = 5;
+    stats.next = 1;
+    const wrapped = commute.history(source);
+    expect(wrapped).not.toBe(ring);
+    expect(wrapped?.values[0]).toBe(2);
+    expect(commute.format(10.5)).toBe("10.5 minutes");
+    expect(commute.format(1)).toBe("1 minute");
+    expect(commute.short?.(9)).toBe("9 min");
+    expect(commute.short?.(9.24)).toBe("9.2 min");
+    // Nobody commuting: 0, not a division by zero.
+    const empty = statsAfter(1);
+    expect(commute.now({ stats: empty, budget: BUDGET })).toBe(0);
+  });
+
+  it("says how long ago the traffic was last worked out, in game hours or days, and the period it routed (#485)", () => {
+    const land = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+    const day = TIME_BALANCE.ticksPerDay;
+    expect(trafficAgeText(500, -1)).toBe("Traffic has not been worked out yet.");
+    // A job started on day 4, a morning peak's; the copy is one step past its land tick.
+    const from = 4 * day + 1;
+    expect(trafficAgeText(from + land + 1, from)).toBe("Traffic last updated less than an hour ago, for the morning peak.");
+    expect(trafficAgeText(from + land + 1 + day / 4, from)).toBe("Traffic last updated 6 hours ago, for the morning peak.");
+    expect(trafficAgeText(from + land + 1 + day / 24, from)).toBe("Traffic last updated 1 hour ago, for the morning peak.");
+    expect(trafficAgeText(from + land + 1 + day, from)).toBe("Traffic last updated 1 day ago, for the morning peak.");
+    expect(trafficAgeText(from + land + 1 + 3 * day, from)).toBe("Traffic last updated 3 days ago, for the morning peak.");
+    expect(trafficAgeText(from + land + 1, from + day)).toBe("Traffic last updated less than an hour ago, for midday.");
+    expect(trafficAgeText(from + land + 1, from + 2 * day)).toBe("Traffic last updated less than an hour ago, for the evening peak.");
+    expect(trafficAgeText(from + land + 1, from + 3 * day)).toBe("Traffic last updated less than an hour ago, for night.");
   });
 
   it("falls back to population for an id it does not know", () => {

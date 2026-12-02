@@ -29,6 +29,7 @@ import {
   submit,
   rehearsePlan,
   segmentTrips,
+  homeCommute,
   tripPops,
   tripPopsMany,
   type DroppedCommand,
@@ -441,6 +442,10 @@ export class SimHost {
       case "askTripPopsMany":
         // One trip table for every pair listed (#541).
         this.send({ v: PROTOCOL_VERSION, type: "tripPopsMany", id: message.id, tick: this.state.tick, result: tripPopsMany(this.state, message.pairs, message.period, message.count) });
+        return;
+      case "askHomeCommute":
+        // Between two pumps, on the sim's own state, which it only reads (#485).
+        this.send({ v: PROTOCOL_VERSION, type: "homeCommute", id: message.id, tick: this.state.tick, result: homeCommute(this.state, message.building) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,

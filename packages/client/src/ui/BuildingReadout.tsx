@@ -1,4 +1,4 @@
-import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE, type BuildingGround, type BuildingInfo } from "@city-council/sim";
+import { BUILDINGS_BALANCE, BUILDING_TYPES, LANDMARKS, ZONING_BALANCE, type BuildingGround, type BuildingInfo, type HomeCommute } from "@city-council/sim";
 import { formatMoneyShort } from "./format";
 import { useBuildingHover } from "./store";
 
@@ -19,6 +19,10 @@ export interface Occupants {
   why?: NoNewcomers;
   /** What it pays a year in tax, the sim's `buildingTaxPerYear` on the mirror (M4-16). Left out where not known. */
   tax?: number;
+  /** Its traffic zone's freight delay, the sim's `buildingFreightDelay` on the mirror (#485). Left out where not known. */
+  freightDelay?: number;
+  /** Its pops' average commute, asked of the sim (#485). Left out until the sim has answered for this building. */
+  commute?: HomeCommute;
 }
 
 /** A landmark's stage and how many it has (M4-17, protocol/landmark-stage.ts). */
@@ -105,6 +109,39 @@ function stateLine(b: BuildingInfo, home: boolean, work: boolean, occupants: Occ
   return null;
 }
 
+/** Whether a building of type `type` offers factory jobs, whose freight the traffic can hold up (#480). */
+export function shipsFreight(type: number): boolean {
+  const t = BUILDING_TYPES[type];
+  if (!t || t.jobsPerCell <= 0) return false;
+  return (BUILDINGS_BALANCE.jobMix[t.zone]?.[t.density - 1]?.industrial ?? 0) > 0;
+}
+
+/** Seconds as whole minutes, "14 min", or "under 1 min". */
+export function minutesText(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return m < 1 ? "under 1 min" : `${m.toLocaleString("en-US")} min`;
+}
+
+/**
+ * The traffic line (#485): a home's average commute, its pops' as the sim
+ * last read them, and a factory's freight delay, its traffic zone's. A
+ * mixed building can say both. Null for a building that says neither, an
+ * abandoned one, a home before the sim has answered and a home none of
+ * whose workers commutes.
+ */
+export function trafficLine(b: BuildingInfo, occupants?: Occupants): string | null {
+  if (b.landmark || b.abandoned) return null;
+  const parts: string[] = [];
+  const c = occupants?.commute;
+  if (c && c.workers > 0 && (BUILDING_TYPES[b.type]?.residents[1] ?? 0) > 0) parts.push(`Commute ${minutesText(c.seconds)} on average`);
+  const delay = occupants?.freightDelay;
+  if (delay !== undefined && shipsFreight(b.type)) {
+    const times = Math.round(delay * 10) / 10;
+    parts.push(times > 1 ? `Freight takes ${times.toFixed(1)}× as long as on empty roads` : "Freight moves at free-flow speed");
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /** The state a building's data attribute names: `abandoned`, `vacant` or `inUse`. */
 export function useName(b: BuildingInfo): "abandoned" | "vacant" | "inUse" {
   return b.abandoned ? "abandoned" : b.vacant ? "vacant" : "inUse";
@@ -141,6 +178,7 @@ export function BuildingReadout() {
   const o = hover.occupants;
   const { title, detail, state } = buildingLines(b, o, hover.stage);
   const ground = groundLine(hover.ground);
+  const traffic = trafficLine(b, o);
   return (
     <div
       className="road-readout building-readout"
@@ -164,6 +202,9 @@ export function BuildingReadout() {
       data-why={o.why ?? ""}
       data-value={String(b.value)}
       data-tax={o.tax === undefined ? "" : String(o.tax)}
+      data-freight-delay={o.freightDelay === undefined || !shipsFreight(b.type) ? "" : String(o.freightDelay)}
+      data-commute={o.commute ? String(o.commute.seconds) : ""}
+      data-commute-workers={o.commute ? String(o.commute.workers) : ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">{title}</div>
@@ -174,6 +215,11 @@ export function BuildingReadout() {
         </div>
       )}
       {ground ? <div className="detail ground">{ground}</div> : null}
+      {traffic ? (
+        <div className="traffic" id="building-traffic">
+          {traffic}
+        </div>
+      ) : null}
       <div className="money" id="building-money">
         {moneyLine(b, o)}
       </div>

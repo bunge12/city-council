@@ -1069,6 +1069,7 @@ kbd {
 .road-readout .bridge,
 .road-readout .junctions,
 .building-readout .detail,
+.building-readout .traffic,
 .building-readout .money {
   color: var(--ink-soft);
 }

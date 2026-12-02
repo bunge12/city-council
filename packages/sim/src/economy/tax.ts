@@ -72,7 +72,7 @@ import { jobsByKind, lotJobs, type JobsByKind } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
 import { spendingPower } from "../demand/demand";
 import { zoneFreightDelay, type TrafficState } from "../traffic/traffic";
-import { NO_ZONE, TRAFFIC_ZONES, trafficZoneAt } from "../traffic/zones";
+import { NO_ZONE, TRAFFIC_ZONES, buildingTrafficZone, trafficZoneAt } from "../traffic/zones";
 import { NO_BUILDING, buildingChunks, lotCentres } from "../buildings/where";
 import { buildingValues } from "../landvalue/land-value";
 import { roadReaches } from "../pops/room";
@@ -207,6 +207,17 @@ export function lotsWhere(state: SimState): LotsWhere {
 function zoneOfLot(where: LotsWhere, id: number): number {
   if ((where.chunk[id] ?? NO_BUILDING) === NO_BUILDING) return NO_ZONE;
   return trafficZoneAt(where.x[id] ?? 0, where.z[id] ?? 0);
+}
+
+/**
+ * Building `id`'s freight delay (#485): its traffic zone's, as the business
+ * tax cuts its factory output by. 1 where its lot is not filed, its zone
+ * ships nothing, or no job has routed it. A client reads it from its copy,
+ * whose traffic figures the deltas carry.
+ */
+export function buildingFreightDelay(state: SimState, id: number): number {
+  const zone = buildingTrafficZone(state, id);
+  return zone === NO_ZONE ? 1 : zoneFreightDelay(state.traffic, zone);
 }
 
 /** Sets `terms.salesPerJob` and `terms.freightShare` for live building `id` from its traffic zone's figures, for its jobs `filled`: only what they need is looked up. */

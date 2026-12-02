@@ -2,7 +2,7 @@
 // who is in a building, from its row in each state.
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, type BuildingInfo } from "@city-council/sim";
-import { buildingLines, useName } from "../src/ui/BuildingReadout";
+import { buildingLines, minutesText, shipsFreight, trafficLine, useName } from "../src/ui/BuildingReadout";
 
 /** A building row as the mirror gives it, of type `typeId`, in use unless `over` says otherwise. */
 function row(typeId: string, over: Partial<BuildingInfo> = {}): BuildingInfo {
@@ -118,5 +118,38 @@ describe("the building readout's lines (issue M3-17)", () => {
     expect(useName(row("single-family-home"))).toBe("inUse");
     expect(useName(row("single-family-home", { vacant: true }))).toBe("vacant");
     expect(useName(row("single-family-home", { abandoned: true }))).toBe("abandoned");
+  });
+});
+
+describe("the building readout's traffic line (#485)", () => {
+  const typeOf = (id: string) => BUILDING_TYPES.findIndex((t) => t.id === id);
+
+  it("gives a home's average commute in whole minutes, once the sim has answered", () => {
+    const home = row("apartments", { residents: 40 });
+    expect(trafficLine(home, { people: 30 })).toBeNull();
+    expect(trafficLine(home, { people: 30, commute: { ok: true, workers: 12, seconds: 554.4 } })).toBe("Commute 9 min on average");
+    // None of its workers commutes: nothing to say.
+    expect(trafficLine(home, { people: 30, commute: { ok: true, workers: 0, seconds: 0 } })).toBeNull();
+    expect(trafficLine({ ...home, abandoned: true }, { people: 0, commute: { ok: true, workers: 3, seconds: 600 } })).toBeNull();
+  });
+
+  it("gives a factory's freight delay to one decimal, and says when its freight moves freely", () => {
+    const factory = row("small-factory", { zone: 4, residents: 0, jobs: 6 });
+    expect(trafficLine(factory, { people: 0, freightDelay: 1.4812 })).toBe("Freight takes 1.5× as long as on empty roads");
+    expect(trafficLine(factory, { people: 0, freightDelay: 1.02 })).toBe("Freight moves at free-flow speed");
+    expect(trafficLine(factory, { people: 0 })).toBeNull();
+  });
+
+  it("says nothing of freight for a shop or an office, which ship none", () => {
+    expect(shipsFreight(typeOf("small-factory"))).toBe(true);
+    expect(shipsFreight(typeOf("tank-farm"))).toBe(true);
+    for (const id of ["corner-store", "office-tower", "apartments", "walk-up-over-shops"]) expect(shipsFreight(typeOf(id)), id).toBe(false);
+    expect(trafficLine(row("office-tower", { zone: 3, residents: 0, jobs: 200 }), { people: 0, freightDelay: 2 })).toBeNull();
+  });
+
+  it("writes minutes whole, and under a minute as such", () => {
+    expect(minutesText(29)).toBe("under 1 min");
+    expect(minutesText(30)).toBe("1 min");
+    expect(minutesText(3600)).toBe("60 min");
   });
 });

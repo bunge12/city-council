@@ -15,6 +15,7 @@ import {
   deserialize,
   findLot,
   hashState,
+  homeCommute,
   jobsFilled,
   popCount,
   popSizeCap,
@@ -34,7 +35,7 @@ import {
 import { addBuilding, removeBuilding } from "../src/buildings/buildings";
 import { checkPopsBalance } from "../src/pops/balance";
 import { withValue } from "./with-value";
-import { POP_ARRAYS, addPop, addSplitPop, checkPops, createPops, rehomePop, removePop, setPopGraceDays, setPopHousehold, setPopProfile, setPopSatisfaction, setPopSize, setPopWork, takeCheckedWork, type NewPop } from "../src/pops/pops";
+import { POP_ARRAYS, addPop, addSplitPop, checkPops, createPops, rehomePop, removePop, setPopCommute, setPopGraceDays, setPopHousehold, setPopProfile, setPopSatisfaction, setPopSize, setPopWork, takeCheckedWork, type NewPop } from "../src/pops/pops";
 import { nextInt, seedRng } from "../src/rng";
 import { cloneState } from "../src/state";
 import { recountTotals } from "../src/stats/stats";
@@ -482,6 +483,30 @@ describe("pops in state", () => {
     // past the size cap, and 60 workers where there are 36 jobs.
     expect(refuse((s) => void (s.pops.size[id] = 100))).toBe("loaded");
     expect(checkPops(createPops(), state.buildings)).toBeNull();
+  });
+});
+
+describe("a home's commute (#485)", () => {
+  it("averages its pops' commutes weighted by their workers, leaving out those with none, and refuses what is not a building", () => {
+    const { state, tower, office, house } = town();
+    // Three households: 4 people (2 workers) at 600 s, 2 people (1 worker) at 300 s, and 2 with no job.
+    const a = addPop(state, pop(tower, 4));
+    const b = addPop(state, pop(tower, 2));
+    addPop(state, pop(tower, 2));
+    setPopWork(state, a, office);
+    setPopWork(state, b, office);
+    setPopCommute(state, a, 600);
+    setPopCommute(state, b, 300);
+    const wa = popWorkers(state.pops, a);
+    const wb = popWorkers(state.pops, b);
+    expect(homeCommute(state, tower)).toEqual({ ok: true, workers: wa + wb, seconds: (wa * 600 + wb * 300) / (wa + wb) });
+    // A home nobody commutes from, and one nobody lives in.
+    expect(homeCommute(state, house)).toEqual({ ok: true, workers: 0, seconds: 0 });
+    for (const id of [-1, 1.5, 999, Number.NaN]) expect(homeCommute(state, id)).toEqual({ ok: false, reason: "not a building" });
+    // It only reads.
+    const before = hashState(state);
+    homeCommute(state, tower);
+    expect(hashState(state)).toBe(before);
   });
 });
 

@@ -13,7 +13,7 @@
 // same whatever order the pops arrived in and a fresh build gives the same
 // answers as one kept current.
 
-import { buildingIdLimit } from "../buildings/buildings";
+import { buildingIdLimit, isBuilding } from "../buildings/buildings";
 import { capacityOf } from "../roads/network";
 import type { SimState } from "../state";
 import { notePopBuilding } from "./changes";
@@ -337,6 +337,35 @@ function list(head: Int32Array, next: Int32Array, building: number): number[] {
 export function popsAtHome(state: SimState, id: number): number[] {
   const index = popIndexOf(state);
   return id >= 0 && id < index.homeHead.length ? list(index.homeHead, index.homeNext, id) : [];
+}
+
+/** A home's commute (#485): the workers living there who have one, and their average commute in seconds, weighted by workers as the city's is. */
+export interface HomeCommute {
+  ok: true;
+  workers: number;
+  /** 0 while none of its workers has a commute. */
+  seconds: number;
+}
+
+/**
+ * The average commute of the pops living in building `id`, from each pop's
+ * `commute` as the daily sweep last read it, weighted by workers as the
+ * city's `averageCommute` is (#485). Only the sim holds the pops, so a
+ * client asks the sim for it. Refused for an id that is not a building.
+ */
+export function homeCommute(state: SimState, id: number): HomeCommute | { ok: false; reason: string } {
+  if (!isBuilding(state.buildings, id)) return { ok: false, reason: "not a building" };
+  const p = state.pops;
+  let workers = 0;
+  let sum = 0;
+  for (const pop of popsAtHome(state, id)) {
+    const seconds = p.commute[pop] ?? 0;
+    if (seconds <= 0) continue;
+    const w = popWorkers(p, pop);
+    workers += w;
+    sum += w * seconds;
+  }
+  return { ok: true, workers, seconds: workers > 0 ? sum / workers : 0 };
 }
 
 /** The pops working in building `id`, ascending. */
