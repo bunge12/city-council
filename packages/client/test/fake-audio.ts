@@ -89,8 +89,8 @@ export class FakeContext {
   createBufferSource(): FakeSource {
     return this.createOscillator();
   }
-  createBiquadFilter(): FakeNode & { type: string; frequency: FakeParam } {
-    return Object.assign(new FakeNode(), { type: "", frequency: new FakeParam() });
+  createBiquadFilter(): FakeNode & { type: string; frequency: FakeParam; Q: FakeParam } {
+    return Object.assign(new FakeNode(), { type: "", frequency: new FakeParam(), Q: new FakeParam() });
   }
   createStereoPanner(): FakePanner {
     const p = new FakePanner();

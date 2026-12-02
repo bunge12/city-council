@@ -1,13 +1,15 @@
 // The ambient layers (issue M3-19): wind and open air, always, strongest in
 // the city zoom band; construction while buildings go up in view, in the
-// street band only. Both are synthesised (config.ts); there are no audio
-// files. The view calls `update` once a frame with the camera's height and
+// street band only. M5-20 adds traffic, industry and the city hum
+// (city-layers.ts). All are synthesised (config.ts); there are no audio
+// files. The view calls `update` once a frame with the camera's height,
 // where on screen the buildings the renderer is drawing under construction
-// sit, so the sim is never asked.
+// sit, and what the city layers hear, so the sim is never asked.
 
 import { ZOOM_BANDS } from "../camera/config";
 import type { ZoomBand } from "../camera/zoom-band";
-import { CONSTRUCTION_SOUND, WIND } from "./config";
+import { INDUSTRY_SOUND, CONSTRUCTION_SOUND, TRAFFIC_SOUND, WIND } from "./config";
+import { humLevel, industryLevel, panOf, startHum, startIndustry, startTraffic, trafficLevel } from "./city-layers";
 import type { AmbienceBlock, CueOutcome, SoundContext, SoundEngine } from "./engine";
 
 /** The wind layer's level for a camera `height` metres above the ground: faint in the street band, rising through the district band, full in the city band. */
@@ -47,7 +49,36 @@ export interface AmbientView {
   width: number;
   /** Whether game time runs. A paused city's buildings stand still, and so does their noise. */
   running: boolean;
+  /** What traffic, industry and the hum hear (M5-20). Without it they are silent. */
+  city?: CityHeard;
 }
+
+/** What the city layers hear from the view (M5-20). */
+export interface CityHeard {
+  /** How far across the screen, in pixels, each car drawn on screen is. */
+  cars: readonly number[];
+  /** Volume over capacity of the roads those cars are on, on average. */
+  load: number;
+  /** How far across the screen each factory on screen is, and its jobs filled, in the same order. */
+  factories: readonly number[];
+  filled: readonly number[];
+  /** People and jobs filled per hectare round the point the camera looks at. */
+  density: number;
+}
+
+/** A held city layer, for the test hook. */
+export interface CityLayerReport {
+  /** The level heard: what the view asks for while the source runs, else 0. Muted, or at zero ambience volume, it is 0. */
+  level: number;
+  /** The level the view asks for from what is in view, heard or not. */
+  wanted: number;
+  /** Whether its source runs: a level above zero, the ambience audible, and a voice free. */
+  playing: boolean;
+  /** Where it is placed, -1 left to 1 right. */
+  pan: number;
+}
+
+const NOTHING_HEARD: CityHeard = { cars: [], load: 0, factories: [], filled: [], density: 0 };
 
 /** What the ambience is doing, for the test hook. */
 export interface AmbienceReport {
@@ -64,6 +95,14 @@ export interface AmbienceReport {
     /** Where the last sound played was placed, -1 left to 1 right. */
     pan: number | null;
   };
+  /** Cars drawn on screen, and the congestion of their roads. Paused, the cars stand still and the layer is silent. */
+  traffic: CityLayerReport & { cars: number; load: number };
+  /** Factories on screen and their jobs filled. */
+  industry: CityLayerReport & { factories: number; filled: number };
+  /** People and jobs filled per hectare round the view. */
+  hum: CityLayerReport & { density: number };
+  /** Voices in use, of the cap the cues share. */
+  voices: number;
   /** Why nothing is scheduled, or null when the ambience may be heard. */
   blocked: AmbienceBlock | null;
 }
@@ -74,6 +113,9 @@ const LONGEST_FRAME = 0.5;
 export class Ambience {
   private readonly wind;
   private readonly construction;
+  private readonly traffic;
+  private readonly industry;
+  private readonly hum;
   /** Seconds until the next construction sound, while the layer plays. */
   private untilNext = 0;
   private constructionOn = false;
@@ -82,6 +124,10 @@ export class Ambience {
   private report_: AmbienceReport = {
     wind: { level: 0, playing: false },
     construction: { level: 0, sites: 0, playing: false, played: 0, last: null, pan: null },
+    traffic: { level: 0, wanted: 0, playing: false, pan: 0, cars: 0, load: 0 },
+    industry: { level: 0, wanted: 0, playing: false, pan: 0, factories: 0, filled: 0 },
+    hum: { level: 0, wanted: 0, playing: false, pan: 0, density: 0 },
+    voices: 0,
     blocked: "locked",
   };
 
@@ -91,6 +137,9 @@ export class Ambience {
   ) {
     this.wind = engine.layer("wind");
     this.construction = engine.layer("construction");
+    this.traffic = engine.layer("traffic", { panned: true });
+    this.industry = engine.layer("industry", { panned: true });
+    this.hum = engine.layer("hum");
   }
 
   update(view: AmbientView): void {
@@ -102,6 +151,9 @@ export class Ambience {
       console.warn("Ambient sound stopped after an error", error);
       try {
         this.engine.hold("wind", false, startWind);
+        this.engine.hold("traffic", false, startTraffic);
+        this.engine.hold("industry", false, startIndustry);
+        this.engine.hold("hum", false, startHum);
       } catch {
         // Nothing more to stop.
       }
@@ -136,15 +188,46 @@ export class Ambience {
         this.untilNext = constructionGap(view.sites.length, this.random());
       }
     }
+    const city = view.city ?? NOTHING_HEARD;
+    const traffic = view.running ? trafficLevel(city.cars.length, city.load, view.height) : 0;
+    const trafficPan = panOf(city.cars, view.width, TRAFFIC_SOUND.panSpread);
+    let filled = 0;
+    for (const f of city.filled) filled += f;
+    const industry = industryLevel(filled, view.height);
+    const industryPan = panOf(city.factories, view.width, INDUSTRY_SOUND.panSpread, city.filled);
+    const hum = humLevel(city.density, view.height);
+    this.traffic.setLevel(traffic);
+    this.traffic.setPan(trafficPan);
+    this.industry.setLevel(industry);
+    this.industry.setPan(industryPan);
+    this.hum.setLevel(hum);
+    // Each runs only while it can be heard, so a layer at zero costs the audio thread nothing and holds no voice.
+    const trafficPlaying = this.engine.hold("traffic", traffic > 0, startTraffic, true);
+    const industryPlaying = this.engine.hold("industry", industry > 0, startIndustry, true);
+    const humPlaying = this.engine.hold("hum", hum > 0, startHum, true);
+
     this.report_ = {
       wind: { level: wind, playing: windPlaying },
       construction: { ...c, level, sites: view.sites.length, playing: on },
+      traffic: { level: trafficPlaying ? traffic : 0, wanted: traffic, playing: trafficPlaying, pan: trafficPan, cars: city.cars.length, load: city.load },
+      industry: { level: industryPlaying ? industry : 0, wanted: industry, playing: industryPlaying, pan: industryPan, factories: city.factories.length, filled },
+      hum: { level: humPlaying ? hum : 0, wanted: hum, playing: humPlaying, pan: 0, density: city.density },
+      voices: this.engine.voices,
       blocked,
     };
   }
 
   report(): AmbienceReport {
-    return { wind: { ...this.report_.wind }, construction: { ...this.report_.construction }, blocked: this.report_.blocked };
+    const r = this.report_;
+    return {
+      wind: { ...r.wind },
+      construction: { ...r.construction },
+      traffic: { ...r.traffic },
+      industry: { ...r.industry },
+      hum: { ...r.hum },
+      voices: r.voices,
+      blocked: r.blocked,
+    };
   }
 }
 
@@ -217,4 +300,44 @@ function startWind(ctx: SoundContext, out: AudioNode): () => void {
     source.stop(end);
     for (const osc of drifts) osc.stop(end);
   };
+}
+
+/** What `layersCost` measured: milliseconds to render `seconds` of sound, and that as a share of the sound's own length. */
+export interface LayersCost {
+  seconds: number;
+  /** The wind alone, as before M5-20. */
+  wind: { ms: number; share: number };
+  /** The wind, traffic, industry and hum together, each panned as in play. */
+  all: { ms: number; share: number };
+}
+
+/**
+ * The audio thread's cost of the held layers (M5-20): renders `seconds` of
+ * the wind alone, then of every held layer at once, on offline contexts,
+ * and times each. Rendering offline runs the same nodes as the audio thread
+ * as fast as it can, so the share is the part of the audio thread they take.
+ * For the test hook; nothing in play calls it.
+ */
+export async function layersCost(seconds = 20, sampleRate = 48_000): Promise<LayersCost> {
+  const render = async (all: boolean): Promise<{ ms: number; share: number }> => {
+    const offline = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
+    const ctx = offline as unknown as SoundContext;
+    startWind(ctx, offline.destination);
+    if (all) {
+      for (const start of [startTraffic, startIndustry]) {
+        const pan = offline.createStereoPanner();
+        pan.pan.value = 0.4;
+        pan.connect(offline.destination);
+        start(ctx, pan);
+      }
+      startHum(ctx, offline.destination);
+    }
+    const from = performance.now();
+    await offline.startRendering();
+    const ms = performance.now() - from;
+    return { ms, share: ms / (seconds * 1000) };
+  };
+  const wind = await render(false);
+  const all = await render(true);
+  return { seconds, wind, all };
 }
