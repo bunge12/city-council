@@ -77,7 +77,8 @@ describe("the series list", () => {
     const ids = STAT_SERIES.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
     // The unemployed newcomers are the residential bar's bookkeeping (#361), already among the unemployed workers.
-    const internal = ["residentSatisfaction", "workersUnemployedNew"];
+    // The commute sums are the average commute's parts (M5-15): its line in the panel is issue #485's.
+    const internal = ["residentSatisfaction", "workersUnemployedNew", "commuteSeconds", "commuteWorkers"];
     // And the money (M4-15): the treasury, income and expenses, one entry each. Tax income is the credit limit's, already in income.
     const money = ["treasury", "income", "expenses"];
     expect([...ids].sort()).toEqual([...STAT_TOTALS.filter((t) => !internal.includes(t)), ...money].sort());

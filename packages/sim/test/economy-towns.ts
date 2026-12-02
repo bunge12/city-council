@@ -98,10 +98,17 @@ export const firstTown = compactTown;
 /** The compact town's job blocks as one row of blocks. */
 const JOBS_ROW = ["ccooo"];
 
-/** How many cul-de-sacs the spread-out town has a side, how far apart they leave the spine and how long each is. */
+/**
+ * How many cul-de-sacs the spread-out town has a side, how far apart they
+ * leave the spine and how long each is. 280 m since M5-15 (#479): the
+ * commute inputs move the residential bar, the grower packs the dead ends
+ * with smaller houses at 275 m, and the town held 6% fewer people than the
+ * compact one. The room comes in steps as lots fit, 1,184 at 275 m and
+ * 1,244 at 280 m, so the length is fitted to a step, not to a figure.
+ */
 const CUL_DE_SACS = 3;
 const CUL_SPACING = 360;
-const CUL_LENGTH = 275;
+const CUL_LENGTH = 280;
 
 /**
  * The cul-de-sac town on `state`: the compact town's job blocks on a row of

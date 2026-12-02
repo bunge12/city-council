@@ -22,7 +22,8 @@ import { buildingInfo } from "../src/buildings/where";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../src/chunks";
 import { roadTypeIndex } from "../src/roads/balance";
 import { NONE, addNode, addSegment, isNode, isSegment, nodeIdLimit, removeSegment, segmentIdLimit, type RoadNetwork } from "../src/roads/network";
-import { ROUTING_BALANCE, findRoute, findRouteBetween, routingGraphOf } from "../src/roads/routing";
+import { ROUTING_BALANCE, findRoute, findRouteBetween } from "../src/roads/routing";
+import { congestedGraphOf } from "../src/roads/junctions";
 import { nextFloat, seedRng } from "../src/rng";
 import { cloneState } from "../src/state";
 import { NO_ROUTE_SECONDS, markRoadsChanged, prepareTravelTimes, readableTravelTimes, travelRebuildSize, travelStepSettled, travelZoneSources } from "../src/travel-times";
@@ -131,7 +132,8 @@ describe("travel zones", () => {
 describe("the table against the pathfinder", () => {
   const state = createBareState(1);
   grid(state.roads, 1010, 1010, 16, 11, 100);
-  const graph = routingGraphOf(state.roads);
+  // No traffic: the table's edges are free-flow times plus the delay of the junction each enters, as the congested graph prices them (#479).
+  const graph = congestedGraphOf(state.roads);
   const sources = travelZoneSources(state);
   const zones = [...sources.keys()].filter((z) => sources[z] !== NONE);
 
@@ -523,10 +525,11 @@ describe("paused steps", () => {
       send(live, 22, "Undo", {});
       expect(live.tick).toBe(tick);
       send(live, 23, "SetSpeed", { speed: 1 });
-      for (let i = 0; i < 20; i++) step(live);
       expect(pushed).toBeGreaterThan(tick);
       // The undo was a small change again: readable at once, from the tick it applied on.
       expect(live.travelReadyAt).toBe(tick);
+      // On past the first assignment's landing, which starts a rebuild of its own (#479).
+      for (let i = 0; i < 20; i++) step(live);
       expect(hashState(replay(live.seed, live.log, live.tick))).toBe(hashState(live));
     });
   });

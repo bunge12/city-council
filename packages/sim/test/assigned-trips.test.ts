@@ -6,7 +6,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE } from "../src/pops/pops";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
-import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, segmentTrips, tripPops } from "../src/traffic/routes";
+import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
 import { isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, buildTrafficZones } from "../src/traffic/zones";
@@ -313,6 +313,79 @@ describe("tripPops (#489)", () => {
   });
 });
 
+describe("tripPopsMany (#541)", () => {
+  /** Every pair with cars in `period`, a pair inside one zone, one with no trips, refusals, and a few listed twice. */
+  function listOf(period: number): [number, number][] {
+    const withCars = pairsWithCars(period);
+    const known = new Set(withCars.map(([o, d]) => `${o}:${d}`));
+    const [o0, d0] = withCars[0] as [number, number];
+    let none: [number, number] = [0, 1];
+    for (let o = 0; o < TRAFFIC_ZONES && known.has(`${none[0]}:${none[1]}`); o++) none = [o, (o + 7) % TRAFFIC_ZONES];
+    const listed: [number, number][] = [...withCars, [o0, o0], none, [-1, 0], [0, OUTSIDE_DESTINATION + town.connections.length], [1.5, 0]];
+    // Listed twice: the first, one from the middle, and a refusal.
+    listed.push([o0, d0], withCars[Math.floor(withCars.length / 2)] as [number, number], [-1, 0]);
+    return listed;
+  }
+
+  it("gives for each pair exactly what tripPops gives, refusals, pairs with no pops and pairs listed twice included", () => {
+    let checked = 0;
+    let withPops = 0;
+    let empty = 0;
+    let refused = 0;
+    for (const period of [MORNING, EVENING]) {
+      for (let start = 0, all = listOf(period); start < all.length; start += TRIP_POPS_PAIRS_LIMIT) {
+        const listed = all.slice(start, start + TRIP_POPS_PAIRS_LIMIT);
+        const many = tripPopsMany(town, listed, period, 12);
+        if (!many.ok) throw new Error(many.reason);
+        expect(many.pairs).toHaveLength(listed.length);
+        listed.forEach(([o, d], i) => {
+          const one = tripPops(town, o, d, period, 12);
+          expect(many.pairs[i], `${o} to ${d}`).toEqual(one);
+          checked++;
+          if (!one.ok) refused++;
+          else if (one.pop.length === 0) empty++;
+          else withPops++;
+        });
+      }
+    }
+    expect(withPops).toBeGreaterThan(10);
+    expect(empty).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+    expect(checked).toBe(withPops + empty + refused);
+  });
+
+  it("refuses every pair as tripPops does for a count or a period out of range", () => {
+    const listed = pairsWithCars(MORNING).slice(0, 3);
+    for (const [period, count] of [[MORNING, 0], [MORNING, 101], [MORNING, 1.5], [7, 5]] as const) {
+      const many = tripPopsMany(town, listed, period, count);
+      if (!many.ok) throw new Error(many.reason);
+      listed.forEach(([o, d], i) => expect(many.pairs[i]).toEqual(tripPops(town, o, d, period, count)));
+      expect(many.pairs.every((r) => !r.ok)).toBe(true);
+    }
+  });
+
+  it("answers an empty list, and refuses a list that is too long or not of pairs", () => {
+    expect(tripPopsMany(town, [], MORNING, 5)).toEqual({ ok: true, pairs: [] });
+    const many = Array.from({ length: TRIP_POPS_PAIRS_LIMIT + 1 }, (): [number, number] => [0, 1]);
+    expect(tripPopsMany(town, many, MORNING, 5)).toMatchObject({ ok: false });
+    expect(tripPopsMany(town, [[0, 1, 2]] as unknown as [number, number][], MORNING, 5)).toMatchObject({ ok: false });
+    expect(tripPopsMany(town, "0,1" as unknown as [number, number][], MORNING, 5)).toMatchObject({ ok: false });
+    const sparse: [number, number][] = [[0, 1]];
+    sparse[2] = [0, 1];
+    expect(tripPopsMany(town, sparse, MORNING, 5)).toMatchObject({ ok: false });
+  });
+
+  it("gives a pair listed twice an answer of its own", () => {
+    const [o, d] = pairsWithCars(MORNING).find(([, dest]) => dest < OUTSIDE_DESTINATION) as [number, number];
+    const many = tripPopsMany(town, [[o, d], [o, d]], MORNING, 5);
+    if (!many.ok) throw new Error(many.reason);
+    const [first, second] = many.pairs;
+    expect(second).toEqual(first);
+    if (!first?.ok || !second?.ok) throw new Error("refused");
+    expect(second.pop).not.toBe(first.pop);
+  });
+});
+
 describe("asking changes nothing (#489)", () => {
   it("leaves the state hash as it was, and the city steps on as a copy never asked does", () => {
     const asked = cloneState(town);
@@ -323,6 +396,7 @@ describe("asking changes nothing (#489)", () => {
     assignedRoute(asked, o, d, MORNING);
     segmentTrips(asked, seg, MORNING);
     tripPops(asked, o, d, MORNING, 10);
+    tripPopsMany(asked, pairsWithCars(MORNING).slice(0, 40), MORNING, 10);
     expect(hashState(asked)).toBe(before);
     for (let k = 0; k < DAY; k++) {
       step(asked);

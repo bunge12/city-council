@@ -72,7 +72,8 @@ describe("the balance stamp", () => {
     // #527 moved it again: roads.json gained the highway ramp, and traffic.json put it in the merge and priority lists.
     // #478 moved it again: traffic.json turned the assignment on, moved its land tick to 99 and gained the long-trip groups.
     // #480 moved it again: economy.json gained the freight delay threshold, and demand.json the freight delay weights.
-    expect(BALANCE_STAMP).toBe("f9b12ad8bd65f26b");
+    // #479 moved it again: demand.json gained the residential commute weight and the commute's neutral figure and scale, and pops.json the commute and street congestion losses.
+    expect(BALANCE_STAMP).toBe("72d13d09aa57c5cd");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

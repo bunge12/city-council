@@ -441,7 +441,7 @@ const trafficCars = createTrafficCars({
   terrain: () => shownTerrain,
   building: (id) => mirror.building(id),
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
-  tripPops: (origin, destination, period, count) => mirror.tripPops(origin, destination, period, count),
+  tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
 });
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
@@ -1944,7 +1944,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   let followPose: string | null = null;
   /**
    * The cars' frame (M5-19): Follow from the car panel, the cars moved on
-   * their own clock, the followed car kept under the camera until it
+   * their own clock unless the game is paused, the followed car kept under the camera until it
    * arrives or the player moves the camera, and the cars handed to the view.
    */
   /** World point (x, y, z) on screen, or null when it is behind the camera. */
@@ -1981,8 +1981,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
     const target = rig.pose.target;
-    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted });
+    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
+    // The camera ends where the followed car stopped, unless the player moved it since the last frame.
+    if (arrived && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     const id = trafficCars.followed();
     if (id === null) followPose = null;

@@ -651,7 +651,8 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     run(21_000);
     expect(mirror.state?.demand.residential.value).toBeGreaterThan(0);
     expect(mirror.state?.demand).toEqual(sim.demand);
-    expect(mirror.state && hashState(mirror.state)).toBe(hashState(sim));
+    // Mirrored: the first assignment to land starts a travel rebuild, whose copy of congested times no delta carries (M5-15).
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(sim));
     // A delta without the office bar changes nothing, and the mirror asks again.
     const tick = mirror.state?.tick;
     spoil = true;
@@ -660,7 +661,7 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     spoil = false;
     run(1000);
     expect(mirror.state?.demand).toEqual(sim.demand);
-    expect(mirror.state && hashState(mirror.state)).toBe(hashState(sim));
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(sim));
   });
 });
 
@@ -1276,12 +1277,14 @@ describe("snapshot transfer", () => {
       ...Object.values(state.plans).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
       // The traffic's stamps and its four arrays by segment and period (M5-13).
       ...Object.values(state.traffic).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The copy of congested times the travel table read (M5-15), when there is one.
+      ...(state.travelBasis ? [state.travelBasis.buffer] : []),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     // Twenty-one building arrays, the mark of a building paid for (M4-09) among them.
     expect(buildingBuffers).toHaveLength(21);
-    // Fourteen pop arrays, the days of grace (#361) and the three of the displacement mark (M4-10) among them, and the queue of displaced pops.
-    expect(popBuffers).toHaveLength(15);
+    // Fifteen pop arrays, the days of grace (#361), the three of the displacement mark (M4-10) and the commute (M5-15) among them, and the queue of displaced pops.
+    expect(popBuffers).toHaveLength(16);
     expect(statBuffers).toHaveLength(STAT_TOTALS.length);
     expect(roadBuffers.length).toBeGreaterThan(10);
   });

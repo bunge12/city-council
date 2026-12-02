@@ -64,6 +64,7 @@ export const PART_WORDS: Record<DemandBar, Record<string, string>> = {
     openJobs: "Open jobs",
     unemployment: "Unemployment",
     satisfaction: "Satisfaction",
+    commute: "Commute time",
     tax: "Residential tax rate",
     outsidePull: "Newcomers from outside",
     homesFilling: "Homes still filling",

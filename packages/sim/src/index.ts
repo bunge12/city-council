@@ -30,6 +30,7 @@ export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
 export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripZonesOf, tripsInput, tripsOf } from "./traffic/trips";
 export {
+  MORNING_PEAK,
   TRAFFIC_PERIODS,
   applyTrafficDelta,
   checkTraffic,
@@ -39,6 +40,7 @@ export {
   trafficDelta,
   trafficFreight,
   trafficHolds,
+  trafficLoad,
   trafficRoutedTime,
   trafficStamp,
   trafficCapacity,
@@ -52,8 +54,8 @@ export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriod, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
-export { AssignedRoutes, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops } from "./traffic/routes";
-export type { AssignedRoute, SegmentTrips, TripPops, TripQueryRefusal } from "./traffic/routes";
+export { AssignedRoutes, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany } from "./traffic/routes";
+export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
@@ -61,6 +63,7 @@ export {
   TRAVEL_ZONES,
   buildingTravelTime,
   buildingTravelZone,
+  congestedBasis,
   prepareTravelTimes,
   travelTimesReady,
   travelZoneSources,
@@ -186,7 +189,7 @@ export { ARRIVALS, ARRIVALS_SYSTEM, dayArrivals, drawProfile, drawSize } from ".
 export { DISPLACED, DISPLACED_SYSTEM, placeDisplaced } from "./pops/displaced";
 export { buildingReachesOutside, homeReachesOutside, homeRoomLeft, homeUnfilled, homesAndEmptyRoom, homesWithRoom, leastNewcomers, newcomerRoomLeft, reachableRoom, reachableRoomWith, unfilledHomesAllowed, whyNoNewcomers } from "./pops/room";
 export { JOBS, JOBS_SYSTEM, jobWeight, matchJobs, partThatFits } from "./pops/matching";
-export { SATISFACTION, SATISFACTION_SYSTEM, dayDepartures, jobFits, jobTarget, satisfactionTarget, targetAfterTax, taxLosses, stepScore, updateSatisfaction } from "./pops/satisfaction";
+export { SATISFACTION, SATISFACTION_SYSTEM, commuteLoss, commuteSeconds, dayDepartures, homeStreetLoad, jobFits, jobTarget, satisfactionTarget, streetLoss, targetAfterTax, taxLosses, stepScore, updateSatisfaction } from "./pops/satisfaction";
 export { TURNOVER, TURNOVER_SYSTEM, dayChances, turnOver, turnoverEvent } from "./pops/turnover";
 export type { DayChances, TurnoverEvent } from "./pops/turnover";
 export { countZoneJobs, countZoneJobsWith, jobsUpToLevel, openJobsFor, workplacesHeld, workplacesHeldBy } from "./pops/open-jobs";
@@ -380,6 +383,7 @@ export {
   STAT_TOTALS,
   YEAR_COUNTS,
   applyStatsDelta,
+  averageCommute,
   createStats,
   encodeStatsDelta,
   historyOf,

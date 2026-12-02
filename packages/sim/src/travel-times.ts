@@ -1,20 +1,35 @@
-// Free-flow travel times between zones (M3-23, issue #177): how long it
-// takes to drive between any two parts of the city, cheap enough to ask
-// many times a game day.
+// Travel times between zones (M3-23, issue #177): how long it takes to
+// drive between any two parts of the city, cheap enough to ask many times
+// a game day. Congested since M5-15 (#479).
 //
 // The map is cut into travel zones, one per 500 m chunk. Each zone is
 // measured from its source: of the nodes in it with a road segment, the
 // one nearest its middle, the lower id on a tie. A zone with no such node
 // has no source, and every trip to or from it answers "no route". The
-// table holds, for every two zones, the free-flow seconds from one source
-// to the other by the quickest road route, rounded to the second: one
-// search from each source gives a row. Two buildings in one zone get
-// `sameZoneSeconds` from routing.json instead, so a pop can work next door.
+// table holds, for every two zones, the seconds from one source to the
+// other by the quickest road route at the morning peak, rounded to the
+// second: one search from each source gives a row. An edge costs its
+// segment's congested time in the morning peak plus the delay of the
+// junction it enters (roads/junctions.ts, #488). Two buildings in one zone
+// get `sameZoneSeconds` from routing.json instead, so a pop can work next
+// door.
+//
+// The times a rebuild reads are copied into state when it starts,
+// `state.travelBasis`, and its rows read that copy, never the times in
+// state, which a landing changes part way through. A segment the copy has
+// no time for reads its free-flow time, as does every segment of a city
+// saved before version 46, which holds no copy. A rebuild starts on a
+// change of roads and on the step an assignment of the morning peak lands
+// while none is running (`travelAfterAssignment`); one that lands while a
+// rebuild runs starts nothing. Every change of roads takes a new copy, so
+// the copy always matches the roads, and it stays in state after the
+// rebuild is done: the table in use is the one it built.
 //
 // The table is derived data (PRD, "Derived data"): never saved or hashed,
-// built from the roads alone, so a table kept current equals one built
-// afresh. Only `state.travelReadyAt` and `state.travelLast` are state. A command that changes the
-// roads gives it the tick by which the table is rebuilt, from the size of
+// built from the roads and `state.travelBasis` alone, so a table kept
+// current equals one built afresh. Only `state.travelReadyAt`,
+// `state.travelLast` and `state.travelBasis` are state. A rebuild gets the
+// tick by which the table is rebuilt, from the size of
 // the work: zones with a source times road nodes, over
 // `rebuildSettlesPerTick`. Small cities rebuild at once. A big one
 // starts over three steps (`START_STEPS`): it leaves the step after the
@@ -44,9 +59,11 @@
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
-import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, type RoadNetwork } from "./roads/network";
+import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
+import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
+import { MORNING_PEAK, isRoadSegment, trafficTime } from "./traffic/traffic";
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
@@ -152,10 +169,19 @@ interface TravelTimes {
   /** Nodes a road reaches, and zones with at least one: the rebuild's size. */
   roadNodes: number;
   roadZones: number;
+  /**
+   * By node: the delay of the junction there (roads/junctions.ts, #488),
+   * which every edge into it pays, 0 where there is none. Kept from the
+   * network's events, so a rebuild reads it and works out no junction:
+   * on the 30,000 segment city that took the step that compacts the graph
+   * from about 1.6 ms to 6 ms (#479).
+   */
+  junctionDelay: Float64Array;
   // Buffers kept between rebuilds, so a rebuild makes no garbage: the road
   // node marks, the compacted graph and the searches' scratch.
   mark: Uint8Array;
   index: Int32Array;
+
   first: Int32Array;
   cursor: Int32Array;
   to: Int32Array;
@@ -192,6 +218,7 @@ function watched(net: RoadNetwork): TravelTimes {
       zoneRoadNodes: new Int32Array(TRAVEL_ZONES),
       roadNodes: 0,
       roadZones: 0,
+      junctionDelay: new Float64Array(0),
       mark: new Uint8Array(0),
       index: new Int32Array(0),
       first: new Int32Array(0),
@@ -212,15 +239,19 @@ function watched(net: RoadNetwork): TravelTimes {
         made.touched = true;
         made.events++;
         countSegment(made, seg, 1);
+        refreshEnds(made, seg);
       },
+      // The segment is out of its nodes' lists by now, but in a restyle, which reports it added again straight after.
       segmentRemoving: (seg) => {
         made.touched = true;
         made.events++;
         countSegment(made, seg, -1);
+        refreshEnds(made, seg);
       },
     });
     const { segFlags } = net;
     for (let seg = 0; seg < segFlags.length; seg++) if (((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0) countSegment(made, seg, 1);
+    for (let node = 0; node < made.roadDegree.length; node++) if ((made.roadDegree[node] ?? 0) >= JUNCTION_MIN_ROADS) refreshDelay(made, node);
     live.set(net, made);
     tt = made;
   }
@@ -250,6 +281,22 @@ function countSegment(tt: TravelTimes, seg: number, by: 1 | -1): void {
     tt.zoneRoadNodes[zone] = inZone + by;
     if (by === 1 ? inZone === 0 : inZone === 1) tt.roadZones += by;
   }
+}
+
+/** Works out the delay of the junction at `node` again: none with fewer road segments than a junction needs. */
+function refreshDelay(tt: TravelTimes, node: number): void {
+  if (node >= tt.junctionDelay.length) {
+    const grown = new Float64Array(Math.max(64, 2 * node + 2));
+    grown.set(tt.junctionDelay);
+    tt.junctionDelay = grown;
+  }
+  tt.junctionDelay[node] = (tt.roadDegree[node] ?? 0) < JUNCTION_MIN_ROADS ? 0 : junctionDelaySeconds(junctionTypeOf(tt.net, node));
+}
+
+/** The junctions at both ends of segment `seg`, which it joins or leaves. Any segment counts: a junction's type reads the roads alone. */
+function refreshEnds(tt: TravelTimes, seg: number): void {
+  refreshDelay(tt, tt.net.segA[seg] ?? 0);
+  refreshDelay(tt, tt.net.segB[seg] ?? 0);
 }
 
 /** `a` if it holds `n`, or a bigger one of the same kind. What it held is not kept. */
@@ -343,7 +390,7 @@ function rebuildTicks(tt: TravelTimes): number {
  * passes over the segments: one counts each node's edges, one files them.
  * Into buffers kept between rebuilds, so a rebuild makes no garbage.
  */
-function compact(tt: TravelTimes, sources: Int32Array): { graph: CompactGraph; compactSources: Int32Array } {
+function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array } {
   const net = tt.net;
   const { edgeTime } = routingGraphOf(net);
   const mark = tt.mark;
@@ -352,6 +399,10 @@ function compact(tt: TravelTimes, sources: Int32Array): { graph: CompactGraph; c
   const index = tt.index;
   let n = 0;
   for (let node = 0; node < limit; node++) if (mark[node] !== 0) index[node] = n++;
+  // The delay of the junction a car enters at each node (#488), on every edge into it, kept from the network's events.
+  const delay = tt.junctionDelay;
+  const based = basis ?? new Float32Array(0);
+  const copied = based.length;
   tt.first = room(tt.first, n + 1, (k) => new Int32Array(k));
   tt.cursor = room(tt.cursor, n, (k) => new Int32Array(k));
   const first = tt.first;
@@ -384,21 +435,25 @@ function compact(tt: TravelTimes, sources: Int32Array): { graph: CompactGraph; c
   const time = tt.time;
   for (let seg = 0; seg < segFlags.length; seg++) {
     if (((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
-    const a = index[segA[seg] ?? 0] ?? 0;
-    const b = index[segB[seg] ?? 0] ?? 0;
+    const nodeA = segA[seg] ?? 0;
+    const nodeB = segB[seg] ?? 0;
+    const a = index[nodeA] ?? 0;
+    const b = index[nodeB] ?? 0;
+    // The segment's congested time as the rebuild's copy holds it, or its free-flow time where the copy has none.
+    const held = seg < copied ? (based[seg] ?? 0) : 0;
     const forward = edgeTime[2 * seg] ?? noEdge;
     if (forward !== noEdge) {
       const e = cursor[a] ?? 0;
       cursor[a] = e + 1;
       to[e] = b;
-      time[e] = forward;
+      time[e] = (held > 0 ? held : forward) + (delay[nodeB] ?? 0);
     }
     const back = edgeTime[2 * seg + 1] ?? noEdge;
     if (back !== noEdge) {
       const e = cursor[b] ?? 0;
       cursor[b] = e + 1;
       to[e] = a;
-      time[e] = back;
+      time[e] = (held > 0 ? held : back) + (delay[nodeA] ?? 0);
     }
   }
   tt.zoneOf = room(tt.zoneOf, n, (k) => new Int32Array(k));
@@ -449,11 +504,11 @@ function findStart(tt: TravelTimes): void {
  * them again: the marks `compact` reads are theirs. So does a node added
  * since, which the marks do not reach.
  */
-function startRebuild(tt: TravelTimes): void {
+function startRebuild(tt: TravelTimes, basis: Float32Array | null): void {
   if (tt.found === null || tt.foundAt !== tt.events || tt.foundLimit !== nodeIdLimit(tt.net)) findStart(tt);
   const sources = tt.found as Int32Array;
   tt.found = null;
-  const { graph, compactSources } = compact(tt, sources);
+  const { graph, compactSources } = compact(tt, sources, basis);
   const rows: number[] = [];
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((compactSources[zone] ?? -1) >= 0) rows.push(zone);
   tt.dist = room(tt.dist, graph.size, (k) => new Float64Array(k));
@@ -601,11 +656,11 @@ function advance(tt: TravelTimes, budget: number): void {
 }
 
 /** Rebuilds the whole table now, from the roads as they are. */
-function rebuildNow(tt: TravelTimes): void {
+function rebuildNow(tt: TravelTimes, basis: Float32Array | null): void {
   tt.changed = false;
   tt.waiting = 0;
   tt.found = null;
-  startRebuild(tt);
+  startRebuild(tt, basis);
   advance(tt, Infinity);
 }
 
@@ -627,7 +682,7 @@ export function startTravelWatch(state: SimState): void {
   // that has run from its first tick builds it here, on its first command,
   // with next to no roads. Not while this step's earlier command changed
   // the roads: the table is still the one from before that.
-  if (!tt.changed && state.tick >= state.travelReadyAt && (!tt.table || !tt.sources || tt.rebuild || tt.waiting)) rebuildNow(tt);
+  if (!tt.changed && state.tick >= state.travelReadyAt && (!tt.table || !tt.sources || tt.rebuild || tt.waiting)) rebuildNow(tt, state.travelBasis);
 }
 
 /** Ends the watch `startTravelWatch` began: a command that applied and touched a segment changed the roads. */
@@ -647,58 +702,110 @@ export function markRoadsChanged(state: SimState): void {
 }
 
 /**
+ * Starts a rebuild of the table for the roads as they are and the congested
+ * times as they stand (#479), as a change of roads or a landing of the
+ * morning peak's assignment asks: copies each segment's congested time into
+ * `state.travelBasis`, which the rows read, and gives `state.travelReadyAt`
+ * the tick the table is rebuilt by. A small rebuild is done at once, and a
+ * bigger one starts over the next `START_STEPS` steps and builds rows from
+ * the one after. The table is kept current only once something has built
+ * it: a city that never asked has nothing to keep.
+ */
+function beginRebuild(state: SimState, tt: TravelTimes): void {
+  const kept = tt.table !== null;
+  // Copied before anything builds over it, from the table as it stood
+  // before the tick's first command. A copy this tick already took, in an
+  // earlier paused step, is that table. One from an earlier tick, still
+  // held because the game paused on or before its ready tick, is older,
+  // and the table is whole again. A change during a rebuild keeps the
+  // copy it holds, or goes without one when it holds none (a city saved
+  // before version 27).
+  //
+  // A change during a rebuild stamps the copy with this tick: a small
+  // change can bring the ready tick back to this one, and a later paused
+  // step on it must still see the copy as this tick's, as a replay, which
+  // applies the tick's commands in one step, does.
+  const held = state.travelLast;
+  if (state.tick < state.travelReadyAt) {
+    if (held) held.tick = state.tick;
+  } else if (held?.tick !== state.tick && tt.table && tt.sources && !tt.rebuild && !tt.waiting) {
+    state.travelLast = { table: tt.table.slice(), sources: tt.sources.slice(), tick: state.tick };
+  }
+  state.travelBasis = congestedBasis(state);
+  const ticks = rebuildTicks(tt);
+  tt.rebuild = null;
+  tt.waiting = 0;
+  tt.found = null;
+  if (ticks <= 1) {
+    // Rebuilt in this step, so readable now, even while an earlier rebuild
+    // was due later. Set outright, from the roads as they end the step
+    // alone: a replay applies a tick's commands in one step, where the host
+    // may have applied them over several paused steps.
+    state.travelReadyAt = state.tick;
+    if (kept) {
+      startRebuild(tt, state.travelBasis);
+      advance(tt, Infinity);
+    }
+    return;
+  }
+  // This step and the `START_STEPS` after it build no rows, so the rows
+  // get `ticks` steps of their own after them.
+  state.travelReadyAt = state.tick + ticks + 1 + START_STEPS;
+  tt.waiting = kept ? START_STEPS : 0;
+}
+
+/**
+ * By segment id: each live road segment's congested time in the morning
+ * peak as the traffic in state holds it (traffic.ts), its free-flow time
+ * where no job's figures hold, and 0 for every other id. What a rebuild
+ * reads (#479). Rounded to a 32-bit float, about 4 bytes a segment in a save.
+ */
+export function congestedBasis(state: SimState): Float32Array {
+  const net = state.roads;
+  const segs = segmentIdLimit(net);
+  const basis = new Float32Array(segs);
+  for (let seg = 0; seg < segs; seg++) if (isRoadSegment(net, seg)) basis[seg] = trafficTime(state, seg, MORNING_PEAK);
+  return basis;
+}
+
+/**
+ * After an assignment that routed the morning peak has landed, in the step
+ * of its land tick (step.ts, #479): starts a rebuild on its congested times
+ * if none is running, so job matching and the commutes follow congestion at
+ * the pace a rebuild allows. One that lands while a rebuild runs starts
+ * nothing, and the rebuild under way keeps the copy it took.
+ */
+export function travelAfterAssignment(state: SimState): void {
+  if (state.tick < state.travelReadyAt) return;
+  const tt = watched(state.roads);
+  // The table as it stands is the last whole one job matching reads while
+  // the rebuild runs, so it is built now if nothing has built it, as a city
+  // loaded without `prepareDerived` has not; `startTravelWatch` does the same
+  // before a change of roads. From the copy the last rebuild read.
+  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
+  beginRebuild(state, tt);
+}
+
+/** What is wrong with a saved `travelBasis`, or null. */
+export function checkTravelBasis(value: unknown): string | null {
+  if (value === null) return null;
+  if (!(value instanceof Float32Array)) return "it is not a Float32Array or null";
+  for (const t of value) if (!(t >= 0 && t < Infinity)) return "it holds a time that is not a finite number of seconds of at least 0";
+  return null;
+}
+
+/**
  * Once a step, paused or not, after the commands. If the roads changed,
- * gives `state.travelReadyAt` the tick the table is rebuilt by: a small
- * rebuild is done at once, and a bigger one starts over the next
- * `START_STEPS` steps and builds rows from the one after. Otherwise settles one
- * share of the nodes of a rebuild under way, or all that is left on the
- * step before the ready tick. The table is kept current only once
- * something has built it: a city that never asked has nothing to keep.
+ * starts a rebuild (`beginRebuild`). Otherwise settles one share of the
+ * nodes of a rebuild under way, or all that is left on the step before the
+ * ready tick.
  */
 export function stepTravel(state: SimState): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
-  const kept = tt.table !== null;
   if (tt.changed) {
     tt.changed = false;
-    // Copied before anything builds over it, from the table as it stood
-    // before the tick's first command. A copy this tick already took, in an
-    // earlier paused step, is that table. One from an earlier tick, still
-    // held because the game paused on or before its ready tick, is older,
-    // and the table is whole again. A change during a rebuild keeps the
-    // copy it holds, or goes without one when it holds none (a city saved
-    // before version 27).
-    //
-    // A change during a rebuild stamps the copy with this tick: a small
-    // change can bring the ready tick back to this one, and a later paused
-    // step on it must still see the copy as this tick's, as a replay, which
-    // applies the tick's commands in one step, does.
-    const held = state.travelLast;
-    if (state.tick < state.travelReadyAt) {
-      if (held) held.tick = state.tick;
-    } else if (held?.tick !== state.tick && tt.table && tt.sources && !tt.rebuild && !tt.waiting) {
-      state.travelLast = { table: tt.table.slice(), sources: tt.sources.slice(), tick: state.tick };
-    }
-    const ticks = rebuildTicks(tt);
-    tt.rebuild = null;
-    tt.waiting = 0;
-    tt.found = null;
-    if (ticks <= 1) {
-      // Rebuilt in this step, so readable now, even while an earlier rebuild
-      // was due later. Set outright, from the roads as they end the step
-      // alone: a replay applies a tick's commands in one step, where the host
-      // may have applied them over several paused steps.
-      state.travelReadyAt = state.tick;
-      if (kept) {
-        startRebuild(tt);
-        advance(tt, Infinity);
-      }
-      return;
-    }
-    // This step and the `START_STEPS` after it build no rows, so the rows
-    // get `ticks` steps of their own after them.
-    state.travelReadyAt = state.tick + ticks + 1 + START_STEPS;
-    tt.waiting = kept ? START_STEPS : 0;
+    beginRebuild(state, tt);
     return;
   }
   const ticksLeft = state.travelReadyAt - state.tick;
@@ -707,12 +814,12 @@ export function stepTravel(state: SimState): void {
       // One part of the start is this step's share (`START_STEPS`).
       const part = tt.waiting--;
       if (part === 2) findStart(tt);
-      else if (part === 1) startRebuild(tt);
+      else if (part === 1) startRebuild(tt, state.travelBasis);
       return;
     }
     // The last step before the ready tick, as after a load part way: all of it now.
     tt.waiting = 0;
-    startRebuild(tt);
+    startRebuild(tt, state.travelBasis);
   }
   const r = tt.rebuild;
   if (!r) return;
@@ -778,13 +885,13 @@ function tableOf(state: SimState): { table: Uint16Array; sources: Int32Array } {
   // would never give it a ready tick.
   if (tt.changed) throw new Error("the roads changed in this step and the travel times have not caught up");
   // A change the step has not seen yet, or a rebuild cut short: only outside the step.
-  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt);
+  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
   return { table: tt.table as Uint16Array, sources: tt.sources as Int32Array };
 }
 
 /** Builds the whole table again now, as a load does. For the bench. */
 export function rebuildTravelTimesNow(state: SimState): void {
-  rebuildNow(watched(state.roads));
+  rebuildNow(watched(state.roads), state.travelBasis);
 }
 
 /** Builds the table now if there is none, so a host's load pays for it and not a tick. */
@@ -797,7 +904,7 @@ function checkZone(zone: number): void {
 }
 
 /**
- * Free-flow seconds to drive from zone `from` to zone `to`, or null for no
+ * Seconds to drive from zone `from` to zone `to` at the morning peak, or null for no
  * route: a zone with no road, or no way between them. Within one zone, the
  * fixed `sameZoneSeconds`. Throws while the table is still being rebuilt
  * (`travelTimesReady`).
@@ -837,7 +944,7 @@ export function travelTimeTable(state: SimState): { table: Uint16Array; sources:
   return tableOf(state);
 }
 
-/** Free-flow seconds to drive from building `from` to building `to`, read from their zones, or null for no route. */
+/** Seconds to drive from building `from` to building `to` at the morning peak, read from their zones, or null for no route. */
 export function buildingTravelTime(state: SimState, from: number, to: number): number | null {
   return zoneTravelTime(state, buildingTravelZone(state, from), buildingTravelZone(state, to));
 }
@@ -862,6 +969,6 @@ export function travelStepSettled(state: SimState): number {
 export function travelTimesBytes(state: SimState): { table: number; buffers: number } {
   const tt = live.get(state.roads);
   if (!tt) return { table: 0, buffers: 0 };
-  const buffers = [tt.mark, tt.index, tt.first, tt.cursor, tt.to, tt.time, tt.zoneOf, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
+  const buffers = [tt.mark, tt.index, tt.junctionDelay, tt.first, tt.cursor, tt.to, tt.time, tt.zoneOf, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
   return { table: (tt.table?.byteLength ?? 0) + (tt.sources?.byteLength ?? 0), buffers: buffers.reduce((sum, a) => sum + a.byteLength, 0) };
 }

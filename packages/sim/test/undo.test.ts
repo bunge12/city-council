@@ -101,6 +101,8 @@ function cityHash(state: SimState): string {
     travelReadyAt: 0,
     // The stamps say when each segment last changed, a record like the log (M5-13).
     traffic: null,
+    // The copy of congested times each change of roads takes is the travel table's, a record like the stamps (M5-15).
+    travelBasis: null,
     // The assignment job in flight is the day's, not the commands' (#478).
     jobs: null,
     // The ledger is a record of the month so far and the month before, like the history; the treasury is kept,
