@@ -27,8 +27,12 @@
 // stamps. A check that builds and takes back outside a command, as a plan's
 // preview does, stamps nothing either.
 //
-// Everything here is plain typed arrays (CLAUDE.md rule 7), replaced and
-// never changed in place, so a host tells a change by reference.
+// Everything here is plain typed arrays (CLAUDE.md rule 7). The stamps are
+// replaced, never changed in place. A landing writes the figures into the
+// arrays it finds where they still fit (assign.ts), and always into a new
+// object with the job's start as `from`, so a host tells a landing by
+// `from`. Nothing outside the sim holds the arrays: a delta, a snapshot and
+// a save each copy them.
 
 import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { freeFlowTime } from "../roads/routing";
@@ -178,7 +182,8 @@ export function checkTraffic(value: unknown, tick: number): string | null {
  * How the traffic changed since a host last sent it (M5-13, protocol
  * version 37): the stamps that changed, and every figure when a job
  * landed. Plain typed arrays: the stamps copies, and the figures state's
- * own, which nothing changes in place, so they must not be moved.
+ * own, which the next landing writes into, so they must not be moved: the
+ * transport copies them as it sends the delta.
  */
 export interface TrafficDelta {
   /** The stamp array's length now. */
@@ -190,7 +195,7 @@ export interface TrafficDelta {
   landed?: Omit<TrafficState, "stamp">;
 }
 
-/** How `now` differs from `sent`, or undefined when it does not. Both are state's own: replaced, never changed in place. */
+/** How `now` differs from `sent`, or undefined when it does not. Both are state's own traffic objects, each landing a new one with a new `from`. */
 export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>): TrafficDelta | undefined {
   if (sent === now) return undefined;
   const ids: number[] = [];
@@ -204,7 +209,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     stampLength: now.stamp.length,
     stampIds,
     stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0),
-    // State's own arrays, not copies: they are replaced and never changed in place, and a host does not move them, so postMessage copies them on its way (#478).
+    // State's own arrays, not copies: a host does not move them, so postMessage copies them on its way, before the next landing writes into them (#478).
     ...(landed ? { landed: { from: now.from, volume: now.volume, freight: now.freight, time: now.time, routed: now.routed } } : {}),
   };
 }

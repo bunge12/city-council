@@ -58,7 +58,7 @@ import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { TRAFFIC_PERIODS, isRoadSegment, trafficHolds } from "./traffic";
+import { TRAFFIC_PERIODS } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
@@ -120,11 +120,19 @@ export function assignmentInput(state: SimState, period = assignmentPeriod(state
   const volume = new Float64Array(segs);
   const freight = new Float64Array(segs);
   const time = new Float64Array(segs);
-  // As trafficVolume, trafficFreight and trafficTime read them, in that period.
+  // As trafficVolume, trafficFreight and trafficTime read them, in that
+  // period. `isRoadSegment` and `trafficHolds` written out over locals: as
+  // calls, the loop alone took 1.5 ms of the start tick's step on the
+  // 200,000 city (#478).
   const t = state.traffic;
-  for (let seg = 0; seg < segs; seg++) {
-    if (!isRoadSegment(net, seg)) continue;
-    if (trafficHolds(t, seg)) {
+  const { segFlags, segNetwork } = net;
+  const { stamp, from } = t;
+  const figures = t.volume.length;
+  const stamps = stamp.length;
+  const end = Math.min(segs, segFlags.length);
+  for (let seg = 0; seg < end; seg++) {
+    if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    if (from >= 0 && (seg + 1) * P <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from) {
       const i = seg * P + period;
       volume[seg] = t.volume[i] ?? 0;
       freight[seg] = t.freight[i] ?? 0;
@@ -640,7 +648,13 @@ export function runAssignment(input: AssignmentInput): AssignmentOutput {
  * what state still holds for it: nothing writes them between landings, and
  * one changed before the job started reads as empty at free flow
  * (traffic.ts). Any other segment is empty at free flow in every period.
- * Every array is new.
+ *
+ * Written into state's arrays where they still fit the roads, and into new
+ * ones only when the segment id limit moved. Four fresh arrays of every
+ * segment and period each game day made the sim thread's collector run a
+ * full collection every few days, and its work landed in other systems'
+ * steps (#478). Nothing outside the sim shares these arrays: a delta, a
+ * snapshot and a save each copy them.
  */
 export function applyAssignment(state: SimState, output: AssignmentOutput): void {
   const net = state.roads;
@@ -649,33 +663,53 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   const routedPeriod = output.period[0] ?? 0;
   const segs = segmentIdLimit(net);
   const had = output.volume.length;
-  const volume = new Float64Array(segs * P);
-  const freight = new Float64Array(segs * P);
-  const time = new Float64Array(segs * P);
-  const routed = new Float64Array(segs * P);
+  const fits = old.volume.length === segs * P && old.freight.length === segs * P && old.time.length === segs * P && old.routed.length === segs * P;
+  const volume = fits ? old.volume : new Float64Array(segs * P);
+  const freight = fits ? old.freight : new Float64Array(segs * P);
+  const time = fits ? old.time : new Float64Array(segs * P);
+  const routed = fits ? old.routed : new Float64Array(segs * P);
   const { stamp } = old;
+  // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
+  const { segFlags, segNetwork } = net;
+  const oldFrom = old.from;
+  const oldFigures = old.volume.length;
+  const stamps = stamp.length;
   for (let seg = 0; seg < segs; seg++) {
-    if (!isRoadSegment(net, seg)) continue;
-    const kept = seg < had && (seg < stamp.length ? (stamp[seg] ?? 0) : 0) < start && (output.time[seg] ?? 0) > 0;
-    const held = kept && trafficHolds(old, seg);
-    // The free-flow time only where a figure needs it: working it out for every segment made the land tick's step slow (#478).
-    const t0 = held ? 0 : freeFlowTime(net, seg, true);
-    for (let p = 0; p < P; p++) {
-      const i = seg * P + p;
-      if (kept && p === routedPeriod) {
-        volume[i] = output.volume[seg] ?? 0;
-        freight[i] = output.freight[seg] ?? 0;
-        time[i] = output.time[seg] ?? 0;
-        routed[i] = output.routed[seg] ?? 0;
-      } else if (held) {
-        volume[i] = old.volume[i] ?? 0;
-        freight[i] = old.freight[i] ?? 0;
-        time[i] = old.time[i] ?? 0;
-        routed[i] = old.routed[i] ?? 0;
-      } else {
+    const at = seg * P;
+    if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
+      if (fits) for (let i = at; i < at + P; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
+      continue;
+    }
+    const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
+    const kept = seg < had && stamped < start && (output.time[seg] ?? 0) > 0;
+    // Read before anything below writes: `held` looks at `old.from` and the stamps, not the figures.
+    const held = kept && oldFrom >= 0 && (seg + 1) * P <= oldFigures && stamped < oldFrom;
+    if (held) {
+      // The other periods keep what they hold; only a copy into new arrays moves them.
+      if (!fits) {
+        for (let i = at; i < at + P; i++) {
+          volume[i] = old.volume[i] ?? 0;
+          freight[i] = old.freight[i] ?? 0;
+          time[i] = old.time[i] ?? 0;
+          routed[i] = old.routed[i] ?? 0;
+        }
+      }
+    } else {
+      // The free-flow time only where a figure needs it: working it out for every segment made the land tick's step slow (#478).
+      const t0 = freeFlowTime(net, seg, true);
+      for (let i = at; i < at + P; i++) {
+        volume[i] = 0;
+        freight[i] = 0;
         time[i] = t0;
         routed[i] = t0;
       }
+    }
+    if (kept) {
+      const i = at + routedPeriod;
+      volume[i] = output.volume[seg] ?? 0;
+      freight[i] = output.freight[seg] ?? 0;
+      time[i] = output.time[seg] ?? 0;
+      routed[i] = output.routed[seg] ?? 0;
     }
   }
   state.traffic = { stamp, from: start, volume, freight, time, routed };
