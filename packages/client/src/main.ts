@@ -1,4 +1,5 @@
 import {
+  ROAD_LEVELS,
   bridgeDeckLevel,
   connectionEnd,
   createState,
@@ -65,7 +66,7 @@ import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geomet
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import type { RoadNet } from "./render/road-geometry";
+import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { BUILDINGS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
@@ -1001,6 +1002,15 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     view.setCellsVisible(on);
     cellReadout();
   };
+  // The underground view (M5-09): the page's alone, never sent to the sim or saved.
+  const showUnderground = (on: boolean) => {
+    view.setUnderground(on);
+    document.body.dataset["underground"] = String(on);
+  };
+  showUnderground(useUi.getState().underground);
+  useUi.subscribe((now, before) => {
+    if (now.underground !== before.underground) showUnderground(now.underground);
+  });
   // One overlay at a time on the same cell meshes, coloured by what it shows (issue M3-18).
   useUi.subscribe((now, before) => {
     if (now.overlay === before.overlay) return;
@@ -1122,8 +1132,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const view = { metresPerPixel: metresPerPixel(hit), free: controls.altHeld() };
     return gridTool.active() ? gridTool.snap(hit, view) : roadTool.snap(hit, view);
   };
-  /** The road segment under screen point `p` for the bulldoze and upgrade tools, or NONE. `prefer` wins while `p` is on it. */
-  function segmentAt(p: { x: number; y: number }, prefer = -1): number {
+  /** The heights over the ground roads are drawn at off it, metres: the two elevated levels and the tunnel (M5-09). */
+  const ROAD_LEVEL_HEIGHTS = [ROAD_LEVELS.elevated1, ROAD_LEVELS.elevated2, ROAD_LEVELS.tunnel];
+  /**
+   * The road segment under screen point `p` for the bulldoze and upgrade
+   * tools, or NONE. `prefer` wins while `p` is on it. With `decks`, only a
+   * raised road whose deck is under `p` (M5-09).
+   */
+  function segmentAt(p: { x: number; y: number }, prefer = -1, decks = false): number {
     const net = mirror.state?.roads;
     if (!net) return -1;
     const ground = rig.pickGround(p.x, p.y);
@@ -1131,25 +1147,48 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const deck = rig.pickLevel(p.x, p.y, deckY);
     const at = ground ?? (deck ? { ...deck, y: deckY, distance: 0 } : null);
     if (!at) return -1;
+    const underground = useUi.getState().underground;
+    // Decks go first only to win over buildings, which the underground view hides; there a deck is an outline and a tunnel under it must still be picked.
+    if (decks && underground) return -1;
+    // Where the ray crosses each raised level's height over the ground under the pointer, and the tunnel's where it is drawn, so roads drawn there are found.
+    const levels = ground
+      ? ROAD_LEVEL_HEIGHTS.filter((h) => h > 0 || underground)
+          .map((h) => rig.pickLevel(p.x, p.y, ground.y + h))
+          .filter((q): q is { x: number; z: number } => q !== null)
+      : [];
     return pickSegment(net, hooks.terrain, {
       pointer: p,
       ground,
       deck,
+      levels,
+      underground,
       metresPerPixel: metresPerPixel(at),
       project: hooks.project,
-    }, undefined, prefer);
+    }, undefined, prefer, decks);
   }
   /**
    * The stretch of segment `seg` the bulldozer and upgrade mark with the
    * pointer at screen point `p`: a short one around the point on the road
    * nearest the ground under it, or the whole while Shift is held (issue 86).
+   * A road off the ground is measured where the pointer's ray crosses its
+   * height there, not at the ground under the pointer (M5-09).
    */
   function sectionUnder(p: { x: number; y: number }, seg: number): Section | undefined {
     const net = mirror.state?.roads;
     if (!net || seg < 0) return undefined;
-    const at = rig.pickGround(p.x, p.y) ?? rig.pickLevel(p.x, p.y, bridgeDeckLevel(hooks.terrain.waterLevel));
+    const ground = rig.pickGround(p.x, p.y);
+    let at: { x: number; z: number } | null = ground ?? rig.pickLevel(p.x, p.y, bridgeDeckLevel(hooks.terrain.waterLevel));
     if (!at) return undefined;
-    return sectionAt(net, seg, alongSegment(net, seg, at.x, at.z), controls.shiftHeld());
+    let t = alongSegment(net, seg, at.x, at.z);
+    if (ground && isRaised(net, seg)) {
+      // Twice: the height along the road is taken where the last guess fell, which a ramp changes as it goes.
+      const length = segPath(net, seg).length;
+      for (let k = 0; k < 2; k++) {
+        at = rig.pickLevel(p.x, p.y, ground.y + levelLift(net, seg, t * length, length)) ?? at;
+        t = alongSegment(net, seg, at.x, at.z);
+      }
+    }
+    return sectionAt(net, seg, t, controls.shiftHeld());
   }
   const sectionsAt = (p: { x: number; y: number }) => (seg: number) => sectionUnder(p, seg);
   /** The building whose drawn box the ray through screen point `p` enters first, or -1. */
@@ -1161,8 +1200,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   /** How the bulldozer finds each kind at screen point `p`: a building by its box under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
-    (kind: BulldozeKind, prefer: number): number =>
-      kind === "building" ? buildingAtPointer(p) : segmentAt(p, prefer);
+    (kind: BulldozeKind, prefer: number, decks: boolean): number =>
+      kind === "building" ? buildingAtPointer(p) : segmentAt(p, prefer, decks);
   controls.onPick((hit) => {
     hooks.lastPick = hit;
     setViewReadout({ pick: metres(hit) });
@@ -1197,8 +1236,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (item >= 0) planMode.toggleSelected(item);
       return;
     }
-    // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives.
-    if (useUi.getState().tool === null) {
+    // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives. Not while the underground view hides it.
+    if (useUi.getState().tool === null && !useUi.getState().underground) {
       const pointer = controls.pointer();
       const id = pointer ? buildingAtPointer(pointer) : -1;
       const picked = id >= 0 ? mirror.building(id) : hit ? mirror.buildingAt(hit.x, hit.z) : null;
@@ -1428,7 +1467,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const c = view.camera.position;
     const key =
       bulldozeTool.active() && pointer
-        ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${ui.bulldozeFilters.building},${ui.bulldozeFilters.road},${ui.bulldozeDrag?.kind ?? "-"},${ui.bulldozeDrag?.ids.at(-1) ?? "-"},${worldVersion},${view.buildingStats()?.totalWrites ?? 0},${view.buildingFormVersion()},${ui.bulldozePending.length},${controls.shiftHeld()}`
+        ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${ui.bulldozeFilters.building},${ui.bulldozeFilters.road},${ui.bulldozeDrag?.kind ?? "-"},${ui.bulldozeDrag?.ids.at(-1) ?? "-"},${worldVersion},${view.buildingStats()?.totalWrites ?? 0},${view.buildingFormVersion()},${ui.bulldozePending.length},${controls.shiftHeld()},${ui.underground}`
         : "";
     if (key !== targetKey) {
       targetKey = key;
@@ -1507,7 +1546,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   let hoverGround: BuildingGround | null = null;
   let hoverStage: Stage | null = null;
   const buildingUnder = (cursor: { x: number; z: number } | null): BuildingInfo | null => {
-    const key = useUi.getState().tool === null && cursor ? `${cursor.x.toFixed(1)},${cursor.z.toFixed(1)},${worldVersion}` : "";
+    // Not in the underground view, which hides the buildings (M5-09).
+    const key = useUi.getState().tool === null && !useUi.getState().underground && cursor ? `${cursor.x.toFixed(1)},${cursor.z.toFixed(1)},${worldVersion}` : "";
     if (key !== hoverKey) {
       hoverKey = key;
       hoverBuilding = key === "" || !cursor ? null : mirror.buildingAt(cursor.x, cursor.z);

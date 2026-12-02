@@ -1,3 +1,5 @@
+<img src="packages/client/public/logo.svg" alt="" width="96" height="96">
+
 # City Council
 
 A city builder that runs in a desktop browser. Free-form roads, zoning along them, demand, traffic, transit and services, with one city that several people can build together from a shared link.

@@ -10,6 +10,14 @@
 //   the camera while it is below `ROADS.markingsBelow`
 // - city: avenues and highways only, as lines of a fixed screen width
 //
+// The underground view (M5-09) hides every layer above but the roads that
+// go below the ground, tunnels and the ramps down into them, which are kept
+// in meshes of their own for it and drawn in every band over the terrain,
+// with no depth test, and draws the rest as thin lines along their kerbs.
+// The kerbs are built only while the view is on, a few chunks a frame,
+// nearest the camera first, as the sidewalks are: built all at once, a
+// 30,000 segment city held the page for about 2.5 s when the view opened.
+//
 // Sidewalks and street lights are a second pass per chunk, built only for
 // chunks near the camera, a few each frame, and freed when it moves away
 // (issue 151). A big city has millions of sidewalk vertices, and building
@@ -27,6 +35,8 @@ import {
   CylinderGeometry,
   Group,
   InstancedMesh,
+  LineBasicNodeMaterial,
+  LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
@@ -39,8 +49,11 @@ import { ROADS } from "./config";
 import {
   PROP_STRIDE,
   RoadChunks,
+  buildOutlineChunk,
   buildRoadChunk,
   buildStreetChunk,
+  isBelow,
+  nodeBelow,
   propsWithin,
   tileMesh,
   junctionAt,
@@ -77,6 +90,11 @@ export interface RoadLayer {
   apply(nodeIds: readonly number[], segIds: readonly number[]): number[];
   /** Shows the layers for zoom band `band` with the camera `height` metres over the ground. */
   setBand(band: ZoomBand, height: number): void;
+  /**
+   * The underground view on or off (M5-09): roads below the ground drawn in
+   * full in every band, the rest as their kerbs, and no street furniture.
+   */
+  setUnderground(on: boolean): void;
   /**
    * Builds the sidewalks and street lights of chunks near the camera at
    * (x, z), nearest first, for up to `budgetMs` milliseconds but at least
@@ -151,6 +169,14 @@ function markingMaterial(): MeshBasicNodeMaterial {
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
   m.polygonOffsetUnits = -4;
+  return m;
+}
+
+/** The underground view's kerbs: thin unlit lines, lifted off the ground as the surface is. */
+function outlineMaterial(): LineBasicNodeMaterial {
+  const m = new LineBasicNodeMaterial({ vertexColors: true });
+  m.name = "road outlines";
+  m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   return m;
 }
 
@@ -290,8 +316,22 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   roots.markings.name = "road markings";
   roots.lines.name = "road lines";
   roots.props.name = "road props";
-  for (const r of Object.values(roots)) parent.add(r);
+  // The roads below the ground, and the kerbs of the rest, for the underground view (M5-09).
+  const below = { surface: new Group(), markings: new Group(), lines: new Group() };
+  below.surface.name = "road surfaces below ground";
+  below.markings.name = "road markings below ground";
+  below.lines.name = "road lines below ground";
+  const outlines = new Group();
+  outlines.name = "road outlines";
+  outlines.visible = false;
+  for (const r of [...Object.values(roots), ...Object.values(below), outlines]) parent.add(r);
   const materials = { surface: surfaceMaterial(), sidewalks: sidewalkMaterial(), markings: markingMaterial(), lines: lineMaterial() };
+  // Their own, so the underground view can draw them over the terrain that hides them.
+  const belowMaterials = { surface: surfaceMaterial(), markings: markingMaterial(), lines: lineMaterial() };
+  const kerbMaterial = outlineMaterial();
+  // Portals are lit walls, not road: no lift off the ground, which would float them.
+  const portalMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  portalMaterial.name = "tunnel portals";
   const propMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
   propMaterial.name = "road props";
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
@@ -333,6 +373,13 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
 
   const index = new RoadChunks();
   const chunks: (ChunkMeshes | null)[] = new Array<ChunkMeshes | null>(CHUNKS_PER_SIDE * CHUNKS_PER_SIDE).fill(null);
+  /** Each chunk's kerbs, built while the underground view is on, null where it has none or they are not built. */
+  const kerbs: (LineSegments | null)[] = new Array<LineSegments | null>(chunks.length).fill(null);
+  /** Whether chunk `c`'s kerbs are built for the network as it is, even when it has none to draw. */
+  const kerbsBuilt: boolean[] = new Array<boolean>(chunks.length).fill(false);
+  let underground = false;
+  let band: ZoomBand = "city";
+  let height = Infinity;
   let net: RoadNet | null = null;
   /** Junctions of the network as it is now, for the decoration mask. */
   let current: (node: number) => Junction | null = () => null;
@@ -456,32 +503,122 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     const segs = index.chunkSegs[c] ?? new Set<number>();
     const nodes = index.chunkNodes[c] ?? new Set<number>();
     if (segs.size === 0 && nodes.size === 0) return;
-    const g = buildRoadChunk(net, terrain, c, segs, nodes, junctions);
+    // The roads below the ground in meshes of their own, which the underground view draws in every band (M5-09).
+    const graph = net;
+    const lowSegs = [...segs].filter((s) => isBelow(graph, s));
+    const lowNodes = [...nodes].filter((n) => nodeBelow(graph, n));
+    const hasLow = lowSegs.length > 0 || lowNodes.length > 0;
+    const g = hasLow
+      ? buildRoadChunk(net, terrain, c, [...segs].filter((s) => !isBelow(graph, s)), [...nodes].filter((n) => !nodeBelow(graph, n)), junctions)
+      : buildRoadChunk(net, terrain, c, segs, nodes, junctions);
+    const low = hasLow ? buildRoadChunk(net, terrain, c, lowSegs, lowNodes, junctions) : null;
     const meshes: Mesh[] = [];
-    for (const layer of ["surface", "markings", "lines"] as const) {
-      const geometry = geometryOf(g[layer]);
+    for (const [geometryOfLayer, parents, mats, suffix] of [
+      [g, roots, materials, ""],
+      [low, below, belowMaterials, " below"],
+    ] as const) {
+      if (!geometryOfLayer) continue;
+      for (const layer of ["surface", "markings", "lines"] as const) {
+        const geometry = geometryOf(geometryOfLayer[layer]);
+        if (!geometry) continue;
+        const mesh = new Mesh(geometry, mats[layer]);
+        mesh.name = `${layer}${suffix} ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+        mesh.matrixAutoUpdate = false;
+        // Over the terrain and the water, which draws after the terrain. Below the ground, markings after the surface they lie on.
+        mesh.renderOrder = suffix !== "" && layer === "markings" ? 3 : 2;
+        // Road surfaces take the sun's shadows. They cast none: they lie flat on the ground.
+        mesh.receiveShadow = layer === "surface";
+        parents[layer].add(mesh);
+        meshes.push(mesh);
+      }
+    }
+    // A tunnel's portals stand on the ground, so they hide with the roads on it in the underground view, which draws the tunnel's own road over everything.
+    for (const parts of [g, low]) {
+      const geometry = parts ? geometryOf(parts.portals) : null;
       if (!geometry) continue;
-      const mesh = new Mesh(geometry, materials[layer]);
-      mesh.name = `${layer} ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+      const mesh = new Mesh(geometry, portalMaterial);
+      mesh.name = `portals ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
       mesh.matrixAutoUpdate = false;
-      // Over the terrain and the water, which draws after the terrain.
-      mesh.renderOrder = 2;
-      // Road surfaces take the sun's shadows. They cast none: they lie flat on the ground.
-      mesh.receiveShadow = layer === "surface";
-      roots[layer].add(mesh);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      roots.surface.add(mesh);
       meshes.push(mesh);
     }
+    // Signals and yields at junctions in a tunnel too: hidden by the ground, but counted.
+    const joined = (kind: "signals" | "yields"): Float32Array => {
+      const a = g[kind];
+      const b = low?.[kind];
+      if (!b || b.length === 0) return a;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a);
+      out.set(b, a.length);
+      return out;
+    };
+    const signalsData = joined("signals");
+    const yieldsData = joined("yields");
     const props: InstancedMesh[] = [];
-    for (const kind of ["signals", "yields"] as const) {
-      const mesh = instanced(kind, g[kind]);
+    for (const [kind, data] of [
+      ["signals", signalsData],
+      ["yields", yieldsData],
+    ] as const) {
+      const mesh = instanced(kind, data);
       if (!mesh) continue;
       mesh.name = `${kind} ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
       roots.props.add(mesh);
       props.push(mesh);
     }
-    const signals = g.signals.length / PROP_STRIDE;
-    const yields = g.yields.length / PROP_STRIDE;
-    if (meshes.length > 0 || props.length > 0) chunks[c] = { meshes, props, segments: g.segments, signals, yields };
+    const signals = signalsData.length / PROP_STRIDE;
+    const yields = yieldsData.length / PROP_STRIDE;
+    if (meshes.length > 0 || props.length > 0) chunks[c] = { meshes, props, segments: g.segments + (low?.segments ?? 0), signals, yields };
+  }
+
+  function clearKerbs(c: number): void {
+    kerbsBuilt[c] = false;
+    const old = kerbs[c];
+    if (!old) return;
+    old.removeFromParent();
+    old.geometry.dispose();
+    kerbs[c] = null;
+  }
+
+  /** Chunks with roads whose kerbs the underground view still waits for, nearest the camera first. */
+  function kerbsWanted(): number[] {
+    if (!underground || !net) return [];
+    const out: number[] = [];
+    for (let c = 0; c < chunks.length; c++) if (!kerbsBuilt[c] && hasRoads(c)) out.push(c);
+    return out.sort((a, b) => reach(a) - reach(b) || a - b);
+  }
+
+  /** Builds chunk `c`'s kerbs for the underground view. */
+  function buildKerbs(c: number, junctions: (node: number) => Junction | null): void {
+    clearKerbs(c);
+    if (!net) return;
+    kerbsBuilt[c] = true;
+    const geometry = geometryOf(buildOutlineChunk(net, terrain, c, index.chunkSegs[c] ?? [], index.chunkNodes[c] ?? [], junctions));
+    if (!geometry) return;
+    const lines = new LineSegments(geometry, kerbMaterial);
+    lines.name = `outlines ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+    lines.matrixAutoUpdate = false;
+    // After the tunnels, which the view draws over the terrain, so a street over a tunnel still shows.
+    lines.renderOrder = 4;
+    outlines.add(lines);
+    kerbs[c] = lines;
+  }
+
+  /** Which layers show, for the band, the camera's height and the underground view. */
+  function showLayers(): void {
+    const marked = band !== "city" && height < ROADS.markingsBelow;
+    streetShown = marked;
+    roots.surface.visible = band !== "city" && !underground;
+    roots.sidewalks.visible = marked && !underground;
+    roots.markings.visible = marked && !underground;
+    roots.lines.visible = band === "city" && !underground;
+    roots.props.visible = band === "street" && !underground;
+    // A tunnel's surface in every band while the view is on, so even a street shows from the city band.
+    below.surface.visible = band !== "city" || underground;
+    below.markings.visible = marked;
+    below.lines.visible = band === "city";
+    outlines.visible = underground;
   }
 
   /** Junctions computed once per batch: the network does not change while a batch builds. */
@@ -534,6 +671,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (let c = 0; c < chunks.length; c++) {
         build(c, junctions);
         clearStreet(c);
+        // Built again over the next frames while the underground view is on.
+        clearKerbs(c);
         if (chunks[c]) built.push(c);
       }
       stats = { ...counts(), ...streetCounts(), lastRebuilt: built.length, totalRebuilt: 0, lastBuildMs: performance.now() - start };
@@ -549,6 +688,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         build(c, junctions);
         // Built again at once where it stands, so an edit near the camera never leaves a gap for a frame.
         if (street[c]) buildStreet(c);
+        if (underground) buildKerbs(c, junctions);
+        else clearKerbs(c);
       }
       stats = {
         ...counts(),
@@ -559,28 +700,44 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       };
       return dirty;
     },
-    setBand(band, height) {
-      roots.surface.visible = band !== "city";
-      streetShown = band !== "city" && height < ROADS.markingsBelow;
-      roots.sidewalks.visible = streetShown;
-      roots.markings.visible = band !== "city" && height < ROADS.markingsBelow;
-      roots.lines.visible = band === "city";
-      roots.props.visible = band === "street";
+    setBand(next, nextHeight) {
+      band = next;
+      height = nextHeight;
+      showLayers();
+    },
+    setUnderground(on) {
+      if (on === underground) return;
+      underground = on;
+      // Over the terrain while the view is on; hidden by it again once off.
+      // Writing no depth either, so nothing drawn after them shows through a hill where they lie behind it.
+      for (const m of Object.values(belowMaterials)) {
+        m.depthTest = !on;
+        m.depthWrite = !on;
+        m.needsUpdate = true;
+      }
+      // The kerbs are built over the frames after the view opens (`update`), and freed when it closes: most players never open it.
+      if (!on) for (let c = 0; c < kerbs.length; c++) clearKerbs(c);
+      showLayers();
     },
     update(x, z, budgetMs) {
       eye = { x, z };
       const keep = ROADS.sidewalks.keepWithin * ROADS.sidewalks.keepWithin;
       for (let c = 0; c < street.length; c++) if (street[c] && reach(c) > keep) clearStreet(c);
       for (const s of street) if (s) showNear(s);
-      const todo = wanted();
-      if (todo.length === 0) return;
       const start = performance.now();
-      for (const c of todo) {
+      for (const c of wanted()) {
         buildStreet(c);
         if (performance.now() - start >= budgetMs) break;
       }
+      // The underground view's kerbs, in what time is left, but at least one chunk a frame.
+      let first = true;
+      for (const c of kerbsWanted()) {
+        if (!first && performance.now() - start >= budgetMs) break;
+        buildKerbs(c, current);
+        first = false;
+      }
     },
-    pending: () => wanted().length,
+    pending: () => wanted().length + kerbsWanted().length,
     stats: () => ({ ...stats, ...streetCounts() }),
     decorMask(chunk) {
       if (!net) return null;
@@ -589,8 +746,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (const c of neighbourhood(chunk)) {
         for (const s of index.chunkSegs[c] ?? []) near.add(s);
         for (const node of index.chunkNodes[c] ?? []) {
-          const ring = current(node)?.ring;
-          if (ring && ring.length >= 6) rings.push(ring);
+          const j = current(node);
+          if (j && j.ring.length >= 6) rings.push(j.ring);
+          for (const g of j?.gores ?? []) rings.push(g.points);
         }
       }
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
@@ -599,9 +757,12 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (let c = 0; c < chunks.length; c++) {
         clear(c);
         clearStreet(c);
+        clearKerbs(c);
       }
-      for (const r of Object.values(roots)) r.removeFromParent();
-      for (const m of Object.values(materials)) m.dispose();
+      for (const r of [...Object.values(roots), ...Object.values(below), outlines]) r.removeFromParent();
+      for (const m of [...Object.values(materials), ...Object.values(belowMaterials)]) m.dispose();
+      kerbMaterial.dispose();
+      portalMaterial.dispose();
       propMaterial.dispose();
       for (const g of Object.values(propGeometries)) g.dispose();
     },

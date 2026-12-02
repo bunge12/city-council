@@ -9,6 +9,10 @@ import {
   ROAD_LEVELS,
   ROAD_TYPES,
   bridgeDeckLevel,
+  creditMilestones,
+  fundCity,
+  roadTypeIndex,
+  unlockMilestone,
   heightAt,
   applyRoadDelta,
   createBareState,
@@ -39,6 +43,7 @@ import {
   crossingsOf,
   isRaised,
   junctionAt,
+  levelLift,
   nodeLift,
   raisedPierStations,
   masked,
@@ -1173,6 +1178,126 @@ describe("a road on another level", () => {
     const { net, ground, raised } = overpass();
     expect(nodeLift(net, net.segA[raised] ?? 0)).toBe(ROAD_LEVELS.elevated1);
     expect(nodeLift(net, net.segA[ground] ?? 0)).toBe(0);
+  });
+});
+
+describe("a ramp leaving a highway along its length", () => {
+  const x = 4300;
+  const z = 4500;
+  /** A highway across the flat square at `level`, and a highway ramp off its south side from `level` to `toLevel`. */
+  function diverge(level: string, toLevel: string): { net: RoadNetwork; node: number; ramp: number } {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    const send = (from: [number, number], to: [number, number], type: string, a: string, b: string) => {
+      const result = submit(state, { seq: ++seq, playerId: "p1", type: "BuildRoad", payload: { from: { x: from[0], z: from[1] }, to: { x: to[0], z: to[1] }, type, level: a, toLevel: b } });
+      expect(result).toEqual({ ok: true });
+      do step(state);
+      while (state.pending.length > 0);
+    };
+    send([x - 150, z], [x + 250, z], "highway", level, level);
+    // About 34 degrees off the highway, as the diamond interchange's ramps leave it.
+    send([x, z], [x + 150, z + 100], "highwayRamp", level, toLevel);
+    const net = state.roads;
+    let node = -1;
+    for (let n = 0; n < net.nodeX.length; n++) if (net.nodeX[n] === x && net.nodeZ[n] === z) node = n;
+    const ramp = roadSegmentsAt(net, node).find((s) => net.segType[s] === roadTypeIndex("highwayRamp")) ?? -1;
+    return { net, node, ramp };
+  }
+
+  it("runs the highway on through the node and cuts the ramp back where it clears the highway's kerb", () => {
+    const { net, node, ramp } = diverge("ground", "ground");
+    const j = junctionAt(net, node);
+    expect(j?.gores).toHaveLength(1);
+    for (const seg of j?.segs ?? []) if (seg !== ramp) expect(trimAt(j, seg)).toBe(0);
+    // The ramp's left kerb (looking away from the node) is the last to leave the highway's 15 m half-width.
+    const hw = roadType("highway").width / 2;
+    const rw = roadType("highwayRamp").width / 2;
+    const len = Math.hypot(150, 100);
+    const sine = 100 / len;
+    const cosine = 150 / len;
+    expect(trimAt(j, ramp)).toBeCloseTo((hw + rw * cosine) / sine, 6);
+    // Highway, gore and ramp tile the ground with no gaps or overlaps.
+    expectTiled(net, x - 20, z - 20, x + 60, z + 40, 0.5);
+  });
+
+  it("meets the highway's deck and the ramp's on another level, and opens the highway's railing for it", () => {
+    const { net, node, ramp } = diverge("elevated1", "ground");
+    const j = junctionAt(net, node);
+    const g = j?.gores?.[0];
+    if (!j || !g) throw new Error("no gore");
+    const surface = buildRoadChunk(net, terrain, chunkAt(x, z), roadSegmentsAt(net, node), [node]).surface.positions;
+    const ysAt = (px: number, pz: number) => {
+      const out: number[] = [];
+      for (let i = 0; i < surface.length; i += 3) if (Math.abs((surface[i] ?? 0) - px) < 2e-3 && Math.abs((surface[i + 2] ?? 0) - pz) < 2e-3) out.push(surface[i + 1] ?? 0);
+      return out;
+    };
+    // The ramp's cut corners: the gore and the ramp's strip meet there at the ramp's deck height.
+    const f = segPath(net, ramp);
+    const trim = trimAt(j, ramp);
+    const t = net.segA[ramp] === node ? trim : f.length - trim;
+    const c = f.point(t);
+    const deck = heightAt(terrain, c.x, c.z) + levelLift(net, ramp, t, f.length);
+    // The ramp leaves the highway at its level and changes level at its far end, so the gore is level with both decks.
+    expect(levelLift(net, ramp, t, f.length)).toBe(ROAD_LEVELS.elevated1);
+    for (const k of [1, 2]) {
+      const at = ysAt(g.points[k * 2] ?? 0, g.points[k * 2 + 1] ?? 0);
+      expect(at.filter((y) => Math.abs(y - deck) < 1e-3).length).toBeGreaterThanOrEqual(2);
+    }
+    // No railing top along the highway's south kerb inside the opening.
+    const railTop = heightAt(terrain, x, z) + ROAD_LEVELS.elevated1 + ROADS.bridges.railingHeight;
+    const hw = roadType("highway").width / 2;
+    let inOpening = 0;
+    let beside = 0;
+    for (let i = 0; i < surface.length; i += 3) {
+      const px = surface[i] ?? 0;
+      const py = surface[i + 1] ?? 0;
+      const pz = surface[i + 2] ?? 0;
+      if (Math.abs(pz - (z + hw)) > 0.5 || Math.abs(py - railTop) > 0.3) continue;
+      if (px > x + g.open[0] + 0.5 && px < x + g.open[1] - 0.5) inOpening++;
+      else if (px > x + g.open[1] + 1 && px < x + g.open[1] + 40) beside++;
+    }
+    expect(inOpening).toBe(0);
+    expect(beside).toBeGreaterThan(0);
+  });
+
+  it("follows a curved ramp's kerbs to where they leave the highway", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    build(state, [x, z], [x + 140, z + 130], "highwayRamp", [x + 75, z + 45]);
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    const j = junctionAt(net, node);
+    expect(j?.gores).toHaveLength(1);
+    // More than the three corners: the gore follows the leading kerb's curve.
+    expect((j?.gores?.[0]?.points.length ?? 0) / 2).toBeGreaterThan(3);
+    expectTiled(net, x - 20, z - 20, x + 70, z + 50, 0.5);
+  });
+
+  it("leaves a ramp that would need too long or too square a gore to the usual junction", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    // Nearly square off the highway: its trailing kerb clears the highway's behind the node.
+    build(state, [x, z], [x - 15, z + 120], "highwayRamp");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(net, node)?.gores).toBeUndefined();
+    expectTiled(net, x - 30, z - 20, x + 30, z + 40, 0.5);
+  });
+
+  it("keeps the usual junction where a road crosses the highway's line or no road runs through", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 100, z], [x + 100, z], "highway");
+    build(state, [x, z - 100], [x, z + 100], "highway");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(net, node)?.gores).toBeUndefined();
   });
 });
 
