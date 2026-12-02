@@ -195,7 +195,8 @@ export default tseslint.config(
     },
   },
 
-  // Rules 2 and 8 for the renderer (issue #225): what it draws cannot change
+  // Rules 2 and 8 for the renderer (issue #225), and for the cars on screen
+  // (M5-19), which are drawn from routes the sim assigned: what it draws cannot change
   // the sim, so the state hash is the same at every graphics preset and with
   // the construction animation on or off. It may read the mirror's types but
   // not import the mirror itself, the worker's host or the save code, or
@@ -203,7 +204,7 @@ export default tseslint.config(
   // `sendCommand`. This block repeats the entry rule because a later
   // no-restricted-imports setting replaces an earlier one.
   {
-    files: ["packages/client/src/render/**/*.{ts,tsx}"],
+    files: ["packages/client/src/render/**/*.{ts,tsx}", "packages/client/src/cars/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
         "error",

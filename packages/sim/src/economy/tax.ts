@@ -26,20 +26,39 @@
 // nothing either, and neither does a workplace.
 //
 // Business tax (M4-06) is charged on the same visit, so the cost of
-// finding each building is paid once. Business tax follows activity, and M4
-// has no trips or freight, so jobs filled stand in for it: a shop pays the
-// commercial rate on its sales, its shop jobs filled times `salesPerJob`;
-// an office pays the office rate on its output, its office jobs filled
-// times `outputPerJob.office`; a factory pays the industrial rate on its
-// output in the same way, and only while its road reaches an outside
-// connection, read on the visit. A workplace nobody works in pays nothing.
-// Sales are scaled down, the same share for every shop, while the city's
-// shop jobs filled are more than its residents' spending power keeps busy
-// (`spendingPower` and `shopJobsPerSpending`, M3-06), both read from the
-// running totals, so the scale is never recounted. A mixed building pays
-// the residential and commercial rates (M4.md): the commercial rate on all
-// its jobs, its office jobs' output included at density 3. M5 swaps in
-// trips and freight for jobs filled and keeps the rates.
+// finding each building is paid once. Business tax follows activity (M5-16,
+// #480), read from what the last assignment job left in state for the
+// building's traffic zone, so the visit makes no pass of its own:
+//
+// - A shop pays the commercial rate on its sales: its share of the city's
+//   shopping trips times the residents' spending. The residents' spending
+//   is what M4 had their spending power keep busy, `spendingPower` times
+//   `shopJobsPerSpending` shop jobs at `salesPerJob` each, read from the
+//   running totals. The trips are whole zones' (traffic/trips.ts): each
+//   zone's shops receive their share of every origin's shopping, by the
+//   people working there, so each shop takes its zone's trips times its
+//   shop jobs filled over the zone's shop jobs filled when the job landed
+//   (`shopJobsByZone`): a mixed building's office jobs take no share. Shop
+//   jobs filled since then share the zone's trips at the next landing, so
+//   until then a zone that grew sells a little over its share. Its share is that over all the shopping trips the city's homes
+//   make, those with no shop in reach and no road included, so spending that
+//   finds no shop is lost. A shop job sells at most `salesPerJob`, as in M4,
+//   so a town with too few shops does not have them sell all its spending:
+//   the rest is spent elsewhere, and the commercial bar asks for shops. A
+//   shop no trips reach pays nothing.
+// - An office pays the office rate on its output, its office jobs filled
+//   times `outputPerJob.office`, as in M4.
+// - A factory pays the industrial rate on its output, its jobs filled times
+//   `outputPerJob.industrial`, only while its road reaches an outside
+//   connection, read on the visit, and cut by its zone's freight delay: the
+//   freight's time on its routes over their free-flow time. Up to
+//   `freightDelayThreshold` in economy.json nothing is cut; past it the
+//   output is the threshold over the delay, so freight twice as slow as the
+//   threshold ships half.
+//
+// A workplace nobody works in pays nothing. A mixed building pays the
+// residential and commercial rates (M4.md): the commercial rate on its
+// shops' sales and its offices' output. The rates stay as M4 set them.
 //
 // Each line's yearly figure is charged with its own exact daily share, so a
 // year of visits adds up to the yearly figure on every line. Only add,
@@ -52,6 +71,9 @@ import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildi
 import { jobsByKind, lotJobs, type JobsByKind } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
 import { spendingPower } from "../demand/demand";
+import { zoneFreightDelay, type TrafficState } from "../traffic/traffic";
+import { NO_ZONE, TRAFFIC_ZONES, trafficZoneAt } from "../traffic/zones";
+import { NO_BUILDING, buildingChunks, lotCentres } from "../buildings/where";
 import { buildingValues } from "../landvalue/land-value";
 import { roadReaches } from "../pops/room";
 import { popIndexOf } from "../pops/where";
@@ -79,12 +101,16 @@ export interface JobsFilled {
   industrial: number;
 }
 
-/** What the business tax reads beside a building's jobs filled: the rates and the city's shop sales scale. */
+/** What the business tax reads beside a building's jobs filled: the rates, and what its shops sell and its freight's delay leaves its factory. */
 export interface BusinessTaxTerms {
   /** The four tax rates, in `ECONOMY_SLIDERS` order (`BudgetState.taxRates`). */
   rates: ArrayLike<number>;
-  /** The share of a shop's sales it makes, from 0 to 1 (`shopSalesScale`). */
-  salesScale: number;
+  /** The residents' spending, whole dollars a year (`residentsSpending`): the city's. */
+  spending: number;
+  /** Sales a year for each shop job filled in the building (`shopSalesPerJob`), from its zone's shopping trips. */
+  salesPerJob: number;
+  /** The share of its output a factory's freight delay leaves it, from 0 to 1 (`freightOutputShare`). */
+  freightShare: number;
   /** Whether the building's road reaches an outside connection, which a factory needs to pay. */
   reachesOutside: boolean;
 }
@@ -109,16 +135,88 @@ function residentialTaxOfKinds(byKind: Readonly<JobsByKind>, residents: number, 
 }
 
 /**
- * The share of its sales a shop makes, from 0 to 1, from the running
- * totals: 1 while the residents' spending power keeps every shop job filled
- * busy, and spending power's shop jobs over the shop jobs filled once
- * there are more. The same for every shop in the city.
+ * The residents' spending, whole dollars a year, from the running totals:
+ * the shop jobs their spending power keeps busy (M3-06) at `salesPerJob`
+ * each, what M4 had the city's shops sell once there were enough of them.
+ * Shared out among the shops by the shopping trips they receive (#480).
  */
-export function shopSalesScale(totals: StatTotals): number {
-  const filled = totals["filledCommercial"] ?? 0;
-  const supported = spendingPower(totals) * DEMAND_BALANCE.shopJobsPerSpending;
-  if (filled <= supported) return 1;
-  return supported > 0 ? supported / filled : 0;
+export function residentsSpending(totals: StatTotals): number {
+  return spendingPower(totals) * DEMAND_BALANCE.shopJobsPerSpending * ECONOMY.business.salesPerJob;
+}
+
+/**
+ * Sales a year for each shop job filled in traffic zone `zone` (#480): the
+ * zone's share of the city's shopping trips, from the last assignment job,
+ * times `spending`, over the zone's shop jobs filled when that job landed,
+ * and at most `salesPerJob`, what a shop job sold in M4: a few shops cannot
+ * sell a whole town's spending. 0 for a zone no shopping reaches, and
+ * before any job landed.
+ */
+export function shopSalesPerJob(traffic: Readonly<TrafficState>, zone: number, spending: number): number {
+  if (zone === NO_ZONE || traffic.shopTripsMade <= 0) return 0;
+  const trips = traffic.shopTrips[zone] ?? 0;
+  const workers = traffic.shopWorkers[zone] ?? 0;
+  if (trips <= 0 || workers <= 0) return 0;
+  const perJob = (spending * trips) / traffic.shopTripsMade / workers;
+  const most = ECONOMY.business.salesPerJob;
+  return perJob < most ? perJob : most;
+}
+
+/**
+ * By traffic zone: the shop jobs filled in it now, the commercial part of
+ * each live building's jobs filled, as the tax visit multiplies its sales
+ * by. Counted from state on the assignment's land tick (#480), so it agrees
+ * with the shops the visits that day read, but for jobs filled since.
+ */
+export function shopJobsByZone(state: SimState): Float64Array {
+  const out = new Float64Array(TRAFFIC_ZONES);
+  const b = state.buildings;
+  const { filled } = popIndexOf(state);
+  const where = lotsWhere(state);
+  for (let id = 0; id < b.flags.length; id++) {
+    const people = filled[id] ?? 0;
+    if (people <= 0 || !mayPay(b.flags[id] ?? 0)) continue;
+    const shop = kindsOf(b.type[id] ?? 0, people)?.commercial ?? 0;
+    if (shop <= 0) continue;
+    const zone = zoneOfLot(where, id);
+    if (zone !== NO_ZONE) out[zone] = (out[zone] ?? 0) + shop;
+  }
+  return out;
+}
+
+/** The share of its output a factory makes with freight `delay` times as slow as at free flow: all of it up to `freightDelayThreshold`, then the threshold over the delay. */
+export function freightOutputShare(delay: number): number {
+  const threshold = ECONOMY.business.freightDelayThreshold;
+  return delay <= threshold ? 1 : threshold / delay;
+}
+
+/** Where the buildings' lots are, as the building index files them: read once a sweep, so a visit makes no object. */
+export interface LotsWhere {
+  x: ArrayLike<number>;
+  z: ArrayLike<number>;
+  chunk: ArrayLike<number>;
+}
+
+/** The lots as `state`'s building index files them now. */
+export function lotsWhere(state: SimState): LotsWhere {
+  const { x, z } = lotCentres(state);
+  return { x, z, chunk: buildingChunks(state) };
+}
+
+/** Building `id`'s traffic zone, as the trips file it: the zone its lot's centre is in, or NO_ZONE where its lot is not there. */
+function zoneOfLot(where: LotsWhere, id: number): number {
+  if ((where.chunk[id] ?? NO_BUILDING) === NO_BUILDING) return NO_ZONE;
+  return trafficZoneAt(where.x[id] ?? 0, where.z[id] ?? 0);
+}
+
+/** Sets `terms.salesPerJob` and `terms.freightShare` for live building `id` from its traffic zone's figures, for its jobs `filled`: only what they need is looked up. */
+export function setActivityTerms(state: SimState, id: number, filled: Readonly<JobsFilled>, terms: BusinessTaxTerms, where: LotsWhere): void {
+  terms.salesPerJob = 0;
+  terms.freightShare = 1;
+  if (filled.commercial <= 0 && filled.industrial <= 0) return;
+  const zone = zoneOfLot(where, id);
+  if (filled.commercial > 0) terms.salesPerJob = shopSalesPerJob(state.traffic, zone, terms.spending);
+  if (filled.industrial > 0 && zone !== NO_ZONE) terms.freightShare = freightOutputShare(zoneFreightDelay(state.traffic, zone));
 }
 
 /**
@@ -126,14 +224,15 @@ export function shopSalesScale(totals: StatTotals): number {
  * `filled` jobs filled, into `out` at the commercial, office and industrial
  * places; the residential place is left alone. A shop pays the commercial
  * rate on its sales, an office the office rate on its output, and a factory
- * the industrial rate on its output while its road reaches outside. A mixed
- * building pays the commercial rate on all its jobs, onto the commercial line.
+ * the industrial rate on its output, cut by its freight's delay, while its
+ * road reaches outside. A mixed building pays the commercial rate on all of
+ * it, onto the commercial line.
  */
 export function businessTaxOf(type: Pick<BuildingType, "zone">, filled: JobsFilled, terms: BusinessTaxTerms, out: TaxByLine = [0, 0, 0, 0]): TaxByLine {
   const b = ECONOMY.business;
-  const sales = filled.commercial * b.salesPerJob * terms.salesScale;
+  const sales = filled.commercial * terms.salesPerJob;
   const officeOutput = filled.office * b.outputPerJob.office;
-  const factoryOutput = terms.reachesOutside ? filled.industrial * b.outputPerJob.industrial : 0;
+  const factoryOutput = terms.reachesOutside ? filled.industrial * b.outputPerJob.industrial * terms.freightShare : 0;
   const rates = terms.rates;
   if (type.zone === "mixed") {
     out[COMMERCIAL] = Math.floor((sales + officeOutput + factoryOutput) * (rates[COMMERCIAL] ?? 0));
@@ -179,8 +278,10 @@ export function buildingTaxByLine(state: SimState, id: number, out: TaxByLine = 
   const rates = state.budget.taxRates;
   const filled = jobsFilled ? jobsFilled(id) : (popIndexOf(state).filled[id] ?? 0);
   if (filled > 0) {
-    const terms = { rates, salesScale: shopSalesScale(state.stats.totals), reachesOutside: roadReaches(state, outsideReachByNode(state), id) };
-    businessTaxOf(type, kindsOf(b.type[id] ?? 0, filled) ?? NO_JOBS, terms, out);
+    const kinds = kindsOf(b.type[id] ?? 0, filled) ?? NO_JOBS;
+    const terms: BusinessTaxTerms = { rates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: roadReaches(state, outsideReachByNode(state), id) };
+    setActivityTerms(state, id, kinds, terms, lotsWhere(state));
+    businessTaxOf(type, kinds, terms, out);
   }
   if ((b.residents[id] ?? 0) > 0 && (livedIn === undefined || livedIn(id) > 0)) {
     const land = buildingValues(state, [id])[0] ?? 0;
@@ -199,9 +300,11 @@ export function buildingTaxPerYear(state: SimState, id: number, jobsFilled?: Job
  * What live building `id` of `type` is charged a year, by line, into
  * `out`, as the sweep charges it on a visit: business tax on its `workers`
  * jobs filled, and residential tax at land value `land` when people live
- * in it, or none when `land` is null. `terms.rates` and `terms.salesScale`
- * are read as given; `terms.reachesOutside` is set from `reach`. For the
- * sweep and the budget overlay (M4-18), so the two never disagree.
+ * in it, or none when `land` is null. `terms.rates` and `terms.spending`
+ * are read as given; `terms.reachesOutside` is set from `reach`, and the
+ * sales and freight share from the building's traffic zone. For the sweep
+ * and the budget overlay (M4-18), so the two never disagree. `where` is
+ * `lotsWhere(state)`, read once by the caller.
  */
 export function yearlyTaxDue(
   state: SimState,
@@ -211,13 +314,16 @@ export function yearlyTaxDue(
   land: number | null,
   terms: BusinessTaxTerms,
   reach: Uint8Array,
+  where: LotsWhere,
   out: TaxByLine,
 ): TaxByLine {
   const b = state.buildings;
   out.fill(0);
   if (workers > 0) {
+    const kinds = kindsOf(b.type[id] ?? 0, workers) ?? NO_JOBS;
     terms.reachesOutside = roadReaches(state, reach, id);
-    businessTaxOf(type, kindsOf(b.type[id] ?? 0, workers) ?? NO_JOBS, terms, out);
+    setActivityTerms(state, id, kinds, terms, where);
+    businessTaxOf(type, kinds, terms, out);
   }
   // The split of its jobs by kind from the cache stats keeps, so the visit makes no object (issue #454).
   if (land !== null) out[RESIDENTIAL] = residentialTaxOfKinds(kindsOf(b.type[id] ?? 0, lotJobs(b, id)) ?? NO_JOBS, b.residents[id] ?? 0, land, terms.rates[RESIDENTIAL] ?? 0);
@@ -230,7 +336,7 @@ const homes: number[] = [];
 let landValues = new Float64Array(0);
 const yearly: TaxByLine = [0, 0, 0, 0];
 const due: TaxByLine = [0, 0, 0, 0];
-const sweepTerms: BusinessTaxTerms = { rates: [], salesScale: 1, reachesOutside: false };
+const sweepTerms: BusinessTaxTerms = { rates: [], spending: 0, salesPerJob: 0, freightShare: 1, reachesOutside: false };
 
 /**
  * The tax system's work for one tick: each building of the day's slice
@@ -260,8 +366,9 @@ export function collectTax(state: SimState): void {
   const rates = state.budget.taxRates;
   const day = Math.floor(state.tick / perDay) % yearDays();
   const reach = outsideReachByNode(state);
+  const where = lotsWhere(state);
   sweepTerms.rates = rates;
-  sweepTerms.salesScale = shopSalesScale(state.stats.totals);
+  sweepTerms.spending = residentsSpending(state.stats.totals);
   const terms = sweepTerms;
   due.fill(0);
   let h = 0;
@@ -273,7 +380,7 @@ export function collectTax(state: SimState): void {
       if (isHome) h++;
       continue;
     }
-    yearlyTaxDue(state, id, type, filled[id] ?? 0, isHome ? (land[h++] ?? 0) : null, terms, reach, yearly);
+    yearlyTaxDue(state, id, type, filled[id] ?? 0, isHome ? (land[h++] ?? 0) : null, terms, reach, where, yearly);
     for (let line = 0; line < 4; line++) if (yearly[line] !== 0) due[line] = (due[line] as number) + dailyShare(yearly[line] as number, day);
   }
   for (let line = 0; line < 4; line++) if (due[line] !== 0) moveMoney(state, TAX_LINES[line] as (typeof TAX_LINES)[number], due[line] as number);

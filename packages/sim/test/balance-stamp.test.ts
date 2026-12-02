@@ -71,7 +71,8 @@ describe("the balance stamp", () => {
         // #477 moved it again: traffic.json gained the assignment switch and route step, and a blend share of a half.
     // #527 moved it again: roads.json gained the highway ramp, and traffic.json put it in the merge and priority lists.
     // #478 moved it again: traffic.json turned the assignment on, moved its land tick to 99 and gained the long-trip groups.
-    expect(BALANCE_STAMP).toBe("29151a9458b7ad1a");
+    // #480 moved it again: economy.json gained the freight delay threshold, and demand.json the freight delay weights.
+    expect(BALANCE_STAMP).toBe("f9b12ad8bd65f26b");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

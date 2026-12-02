@@ -28,6 +28,7 @@ import { addPop, setPopWork } from "../src/pops/pops";
 import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
+import { withoutFreightDelay } from "./before-freight-delay";
 
 /**
  * `state` as an older version: its fields minus the ones that version did
@@ -104,6 +105,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 42) gone.push("jobs");
   if (version < 41) gone.push("plans");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
+  // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
+  if (version < 45) kept = withoutFreightDelay(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -305,7 +308,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(44);
+    expect(SNAPSHOT_VERSION).toBe(45);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,

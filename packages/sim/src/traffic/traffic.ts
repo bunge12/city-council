@@ -38,6 +38,7 @@ import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwo
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import { PERIODS } from "./balance";
+import { TRAFFIC_ZONES } from "./zones";
 
 /** Periods a segment has figures for: `seg * TRAFFIC_PERIODS + period`. */
 export const TRAFFIC_PERIODS = PERIODS.length;
@@ -61,11 +62,78 @@ export interface TrafficState {
   time: Float64Array;
   /** By segment and period: the seconds the last pass routed on, the times in state when its job started (#489). */
   routed: Float64Array;
+  /**
+   * By traffic zone (#480): shopping cars a day, in thousandths, bound for
+   * the zone's shops, from the last job's trip table, and the shop jobs
+   * filled in the zone when it landed, its commercial and mixed buildings'
+   * commercial jobs, whose share of the zone's trips each shop job takes.
+   * Empty before any job landed.
+   */
+  shopTrips: Float64Array;
+  shopWorkers: Float64Array;
+  /**
+   * The city's shopping cars a day, in thousandths, from the last job's trip
+   * table: those bound for a shop, those with no shop in reach and those
+   * with no road. Each shop's sales are its share of these (#480).
+   */
+  shopTripsMade: number;
+  /**
+   * By traffic zone and period, `zone * TRAFFIC_PERIODS + period`: the
+   * freight from the zone's workplaces, in vehicle-seconds, on its routes at
+   * the congested times the period's last pass routed on, and on the same
+   * routes at free-flow times (#480). Their ratio is the zone's freight
+   * delay. Empty before any job landed; a period no job has routed since is 0.
+   */
+  freightCongested: Float64Array;
+  freightFree: Float64Array;
 }
 
 /** No traffic yet: every segment of a network with `segments` ids empty at its free-flow time, and none stamped. */
 export function createTraffic(segments: number): TrafficState {
-  return { stamp: new Float64Array(segments), from: -1, volume: new Float64Array(0), freight: new Float64Array(0), time: new Float64Array(0), routed: new Float64Array(0) };
+  return {
+    stamp: new Float64Array(segments),
+    from: -1,
+    volume: new Float64Array(0),
+    freight: new Float64Array(0),
+    time: new Float64Array(0),
+    routed: new Float64Array(0),
+    ...noZoneFigures(),
+  };
+}
+
+/** The per-zone figures before any job landed (#480). */
+export function noZoneFigures(): Pick<TrafficState, ZoneFigure | "shopTripsMade"> {
+  return { shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), shopTripsMade: 0, freightCongested: new Float64Array(0), freightFree: new Float64Array(0) };
+}
+
+/**
+ * Zone `zone`'s freight delay (#480): the freight's time on its routes at
+ * congested times over the time at free-flow times, in every period
+ * together, so a period with more freight counts for more. 1 where it ships
+ * nothing or no job has routed it.
+ */
+export function zoneFreightDelay(traffic: Readonly<TrafficState>, zone: number): number {
+  const { freightCongested, freightFree } = traffic;
+  if (zone < 0 || (zone + 1) * TRAFFIC_PERIODS > freightFree.length) return 1;
+  let congested = 0;
+  let free = 0;
+  for (let i = zone * TRAFFIC_PERIODS; i < (zone + 1) * TRAFFIC_PERIODS; i++) {
+    congested += freightCongested[i] ?? 0;
+    free += freightFree[i] ?? 0;
+  }
+  return free > 0 && congested > free ? congested / free : 1;
+}
+
+/** The city's freight delay (#480): every zone's freight time at congested times over its time at free-flow times, weighted by freight. 1 with none. */
+export function cityFreightDelay(traffic: Readonly<TrafficState>): number {
+  let congested = 0;
+  let free = 0;
+  const { freightCongested, freightFree } = traffic;
+  for (let i = 0; i < freightFree.length; i++) {
+    congested += freightCongested[i] ?? 0;
+    free += freightFree[i] ?? 0;
+  }
+  return free > 0 && congested > free ? congested / free : 1;
 }
 
 /** The tick segment `seg` was last touched by a command, 0 past the end of the stamps. */
@@ -153,13 +221,19 @@ export function endTrafficWatch(state: SimState, applied: boolean): void {
 // ---- Checking a save ----
 
 const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
+/** The per-zone figures (#480), and how many each holds a zone. */
+const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
+type ZoneFigure = keyof typeof ZONE_FIGURES;
+const FIELDS: readonly string[] = ["stamp", "from", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade"];
 
 /** Null when `value` is traffic a city at `tick` can hold, or what is wrong with it. */
 export function checkTraffic(value: unknown, tick: number): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "it is not an object";
   const t = value as Record<string, unknown>;
-  const extra = Object.keys(t).find((key) => key !== "stamp" && key !== "from" && !(PER_PERIOD as readonly string[]).includes(key));
+  const extra = Object.keys(t).find((key) => !FIELDS.includes(key));
   if (extra !== undefined) return `it has an unknown field "${extra}"`;
+  const missing = FIELDS.find((key) => !(key in t));
+  if (missing !== undefined) return `it has no field "${missing}"`;
   const { stamp, from } = t;
   if (!(stamp instanceof Float64Array)) return "its stamps are not a Float64Array";
   for (const s of stamp) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
@@ -173,6 +247,15 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0) return "it has figures from no job";
+  for (const [key, per] of Object.entries(ZONE_FIGURES)) {
+    const array = t[key];
+    if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
+    if (array.length !== 0 && array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure set a traffic zone`;
+    if (from === -1 && array.length !== 0) return "it has figures from no job";
+    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+  }
+  const made = t["shopTripsMade"];
+  if (typeof made !== "number" || !(made >= 0 && made < Infinity)) return "its shopping trips made are not a finite number of at least 0";
   return null;
 }
 
@@ -181,7 +264,7 @@ export function checkTraffic(value: unknown, tick: number): string | null {
 /**
  * How the traffic changed since a host last sent it (M5-13, protocol
  * version 37): the stamps that changed, and every figure when a job
- * landed. Plain typed arrays: the stamps copies, and the figures state's
+ * landed, the per-zone ones too since protocol version 39 (#480). Plain typed arrays: the stamps copies, and the figures state's
  * own, which the next landing writes into, so they must not be moved: the
  * transport copies them as it sends the delta.
  */
@@ -210,7 +293,22 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     stampIds,
     stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0),
     // State's own arrays, not copies: a host does not move them, so postMessage copies them on its way, before the next landing writes into them (#478).
-    ...(landed ? { landed: { from: now.from, volume: now.volume, freight: now.freight, time: now.time, routed: now.routed } } : {}),
+    ...(landed
+      ? {
+          landed: {
+            from: now.from,
+            volume: now.volume,
+            freight: now.freight,
+            time: now.time,
+            routed: now.routed,
+            shopTrips: now.shopTrips,
+            shopWorkers: now.shopWorkers,
+            shopTripsMade: now.shopTripsMade,
+            freightCongested: now.freightCongested,
+            freightFree: now.freightFree,
+          },
+        }
+      : {}),
   };
 }
 

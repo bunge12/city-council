@@ -147,6 +147,24 @@ describe("each bar's sign", () => {
     expect(withOffices).toBeLessThan(without);
   });
 
+  it("lets freight stuck in traffic hold industry and shops down, by its delay less 1, and nothing on clear roads (M5-16)", () => {
+    const t = totals({ population: 1000, workersEmployed: 400, workersUnemployed: 100, residentsEducationLow: 1000, residentsWealthMedium: 1000, jobsCommercial: 50, filledCommercial: 50 });
+    const clear = demandTargets({ totals: t, segmentsOutside: 5 });
+    expect(clear.industrial["freightDelay"]).toBe(0);
+    expect(clear.commercial["freightDelay"]).toBe(0);
+    expect(demandTargets({ totals: t, segmentsOutside: 5, freightDelay: 1 }).industrial["freightDelay"]).toBe(0);
+    const slow = demandTargets({ totals: t, segmentsOutside: 5, freightDelay: 1.25 });
+    expect(slow.industrial["freightDelay"]).toBeCloseTo(DEMAND_BALANCE.industrial.freightDelay * 0.25, 9);
+    expect(slow.commercial["freightDelay"]).toBeCloseTo(DEMAND_BALANCE.commercial.freightDelay * 0.25, 9);
+    expect(slow.industrial["freightDelay"]).toBeLessThan(0);
+    // The other parts read the same totals.
+    expect(slow.industrial["unemployedWorkers"]).toBe(clear.industrial["unemployedWorkers"]);
+    // Without a road out the route part takes away what the rest add, freight's part among them.
+    const cut = demandTargets({ totals: t, segmentsOutside: 0, freightDelay: 1.25 });
+    const others = (cut.industrial["unemployedWorkers"] ?? 0) + (cut.industrial["goodsNeeded"] ?? 0) + (cut.industrial["openOfficeJobs"] ?? 0) + (cut.industrial["freightDelay"] ?? 0);
+    expect(cut.industrial["outsideRoute"]).toBeCloseTo(-others, 9);
+  });
+
   it("drops the pull from outside once the city has its set number of residents", () => {
     const until = DEMAND_BALANCE.outsidePull.untilResidents;
     const below = demandTargets({ totals: totals(city(until - 1, 0, 0)), segmentsOutside: 0 });

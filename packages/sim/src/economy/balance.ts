@@ -79,7 +79,13 @@ export interface EconomyBalanceFile {
   taxRates: Record<EconomySlider, EconomyRate>;
   developmentCharges: Record<ChargeZone, EconomyPriceRange>;
   developmentChargeGrowth: { shareAtMax: number; source: string; sourceUrl?: string; placeholder?: boolean; note?: string };
-  business: { salesPerJob: EconomyPrice; outputPerJob: Record<BusinessOutput, EconomyPrice>; source: string; placeholder?: boolean };
+  business: {
+    salesPerJob: EconomyPrice;
+    outputPerJob: Record<BusinessOutput, EconomyPrice>;
+    freightDelayThreshold: { value: number; sourceYear: number; source: string; placeholder?: boolean };
+    source: string;
+    placeholder?: boolean;
+  };
   value: {
     perSquareMetre: Record<EconomySlider, EconomyPrice>;
     landValueReference: number;
@@ -149,7 +155,8 @@ export interface Economy {
   /** The share of a zone's daily quota left with its charge at the top of its range (M4-08). */
   developmentChargeGrowth: { shareAtMax: number };
   /** Whole 2026 dollars a year for each job filled: a shop job's sales, and an office or factory job's output (M4-06). */
-  business: { salesPerJob: number; outputPerJob: Record<BusinessOutput, number> };
+  /** `freightDelayThreshold`: the freight delay, congested time over free-flow time, up to which a factory's output is not cut (#480). */
+  business: { salesPerJob: number; outputPerJob: Record<BusinessOutput, number>; freightDelayThreshold: number };
   value: { perSquareMetre: Record<EconomySlider, number>; landValueReference: number; landValueWeight: number };
   floorSpace: { perResident: number; perJob: Record<JobKind, number> };
   eminentDomain: {
@@ -346,7 +353,15 @@ export function checkEconomyBalance(data: unknown): string[] {
         for (const kind of BUSINESS_OUTPUTS) out.push(...priceProblems(perJob[kind], `business.outputPerJob.${kind}`, toYear));
         out.push(...unknownKeys(perJob, BUSINESS_OUTPUTS, "business.outputPerJob"));
       }
-      out.push(...sourceProblems(b, "business"), ...unknownKeys(b, ["salesPerJob", "outputPerJob", ...WORDS], "business"));
+      const threshold = b["freightDelayThreshold"];
+      if (!isRecord(threshold)) out.push("business.freightDelayThreshold is missing");
+      else {
+        const v = threshold["value"];
+        if (!(typeof v === "number" && Number.isFinite(v) && v >= 1)) out.push("business.freightDelayThreshold.value must be a delay of at least 1");
+        out.push(...yearProblems(threshold, "business.freightDelayThreshold", toYear, true));
+        out.push(...sourceProblems(threshold, "business.freightDelayThreshold"), ...unknownKeys(threshold, ["value", "sourceYear", ...WORDS], "business.freightDelayThreshold"));
+      }
+      out.push(...sourceProblems(b, "business"), ...unknownKeys(b, ["salesPerJob", "outputPerJob", "freightDelayThreshold", ...WORDS], "business"));
       return out;
     }),
   );
@@ -471,6 +486,7 @@ export function resolveEconomy(data: unknown): Economy {
     business: {
       salesPerJob: at(file.business.salesPerJob),
       outputPerJob: { office: at(file.business.outputPerJob.office), industrial: at(file.business.outputPerJob.industrial) },
+      freightDelayThreshold: file.business.freightDelayThreshold.value,
     },
     value: {
       perSquareMetre: sliders(file.value.perSquareMetre, (p) => at(p)),
