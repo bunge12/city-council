@@ -174,18 +174,35 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
   });
 
   await test.step("a followed car on a short trip ends at its workplace", async () => {
-    await lookAt(page, 5592, 960, 120, 0.15);
+    // The cars drive on a clock of their own while the spec clicks, so on a slow runner the car picked
+    // can reach its workplace before Follow takes. Arrived then says nothing, and another car is picked.
     let car: CarRow | null = null;
-    for (let attempt = 0; attempt < 80 && !car; attempt++) {
-      const candidate = await carWithTime(page, 3, 40, true);
-      if (candidate && (await clickCar(page, candidate.id))) car = candidate;
-      else await page.waitForTimeout(250);
+    for (let tries = 0; tries < 5 && !car; tries++) {
+      await lookAt(page, 5592, 960, 120, 0.15);
+      let clicked: CarRow | null = null;
+      for (let attempt = 0; attempt < 80 && !clicked; attempt++) {
+        const candidate = await carWithTime(page, 3, 40, true);
+        if (candidate && (await clickCar(page, candidate.id))) clicked = candidate;
+        else await page.waitForTimeout(250);
+      }
+      if (!clicked) throw new Error("no car on a short trip to work could be clicked");
+      await page.locator("#car-follow").click();
+      // Arrived is set only for the car followed. A car gone from the view with Follow off was let go before it took.
+      // The limit only stops a hang: the cars' clock runs slower than the wall's on a slow frame.
+      const left = clicked.duration - clicked.seconds;
+      const outcome = await page.waitForFunction(
+        (id) => {
+          const panel = document.querySelector("#car-panel");
+          if (panel?.getAttribute("data-arrived") === "true") return "arrived";
+          const gone = !window.cityCouncil.cars().cars.some((c) => c.id === id);
+          return gone && panel?.getAttribute("data-following") === "false" ? "missed" : null;
+        },
+        clicked.id,
+        { timeout: (2 * left + 30) * 1000 },
+      );
+      if ((await outcome.jsonValue()) === "arrived") car = clicked;
     }
-    if (!car) throw new Error("no car on a short trip to work could be clicked");
-    await page.locator("#car-follow").click();
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
-    const left = car.duration - car.seconds;
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (left + 10) * 1000 });
+    if (!car) throw new Error("every car picked reached its workplace before Follow took");
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {
@@ -197,8 +214,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(end).not.toBeNull();
     // The road's middle, give or take a lane, is within half the avenue of the lot's front.
     expect(Math.hypot(car.endX - (end?.front.x ?? 0), car.endZ - (end?.front.z ?? 0))).toBeLessThan(20);
-    // One frame behind the car at most, with room for a slow runner's frame.
-    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(25);
+    // The camera stopped where the car did.
+    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(1);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
   });
