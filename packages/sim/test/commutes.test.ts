@@ -137,6 +137,27 @@ describe("the travel table on congested times (#479)", () => {
     });
   }, 300_000);
 
+  it("gives the same city through the rebuild after a save on the tick before the landing, loaded with nothing built", () => {
+    const state = cloneState(town);
+    withSettlesPerTick(settlesFor(state, 40), () => {
+      // The land tick: the next step lands the job. A load builds no table until something asks (no prepareDerived).
+      toMorningLanding(state);
+      const loaded = deserialize(serialize(state)).state;
+      step(state);
+      step(loaded);
+      expect(state.travelReadyAt).toBeGreaterThan(state.tick);
+      // Both hold the table from before the landing for job matching, and stay the same city through the rebuild.
+      expect(loaded.travelLast).not.toBeNull();
+      expect(readableTime(loaded)).toBe(readableTime(state));
+      while (state.tick <= state.travelReadyAt) {
+        expect(hashState(loaded), `tick ${state.tick}`).toBe(hashState(state));
+        step(state);
+        step(loaded);
+      }
+      expect(hashState(loaded)).toBe(hashState(state));
+    });
+  }, 300_000);
+
   it("gives the same table on the ready tick after a save mid-rebuild, as the run that never saved", () => {
     const state = cloneState(town);
     withSettlesPerTick(settlesFor(state, 40), () => {

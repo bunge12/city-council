@@ -755,7 +755,13 @@ export function congestedBasis(state: SimState): Float32Array {
  */
 export function travelAfterAssignment(state: SimState): void {
   if (state.tick < state.travelReadyAt) return;
-  beginRebuild(state, watched(state.roads));
+  const tt = watched(state.roads);
+  // The table as it stands is the last whole one job matching reads while
+  // the rebuild runs, so it is built now if nothing has built it, as a city
+  // loaded without `prepareDerived` has not; `startTravelWatch` does the same
+  // before a change of roads. From the copy the last rebuild read.
+  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
+  beginRebuild(state, tt);
 }
 
 /** What is wrong with a saved `travelBasis`, or null. */
