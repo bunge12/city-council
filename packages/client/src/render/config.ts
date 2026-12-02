@@ -594,7 +594,8 @@ export const CAR_COUNTS = {
  * from the page's frames, never the game's: at 1x a game day is 10 s, so a
  * car at game speed would cross the map in a tick. A car drives each road
  * at its congested speed in the period shown, the segment's length over the
- * traffic's time for it, times `carTimeScale`, whatever the game speed.
+ * traffic's time for it, times `carTimeScale`, at any speed but pause,
+ * where the cars stand still.
  */
 export const CARS = {
   /** Real metres a car covers for each metre the traffic's congested speed would take it in a second. */

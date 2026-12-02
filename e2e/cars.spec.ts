@@ -12,7 +12,8 @@ import { openCity } from "./helpers";
 // run on a clock of their own and keep driving. At street level over the
 // avenue the spec finds more cars on it than on the quiet street, clicks a
 // car and finds the home and workplace `tripPops` gave in its panel, and
-// follows a car on a short trip to its workplace.
+// follows a car on a short trip to its workplace. Paused, the cars stand
+// still.
 
 type Vec3 = readonly [number, number, number];
 interface CarRow {
@@ -36,6 +37,8 @@ interface CarRow {
 declare const document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
 declare const window: {
   cityCouncil: {
+    sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
+    advance(steps: number): Promise<void>;
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
     mirror: {
       building(id: number): { corners: number[] | null } | null;
@@ -201,5 +204,26 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(25);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
+  });
+
+  await test.step("paused, the cars stand still", async () => {
+    // Paused last, as a paused step moves no tick: every step before it read the one tick the page held.
+    expect(await page.evaluate(async () => {
+      const settled = window.cityCouncil.sendCommand("SetSpeed", { speed: 0 });
+      await window.cityCouncil.advance(1);
+      return settled;
+    })).toMatchObject({ ok: true });
+    await expect(page.locator("#sim-speed")).toHaveText("paused");
+    const before = await page.evaluate(() => window.cityCouncil.cars().cars);
+    expect(before.length).toBeGreaterThan(0);
+    await page.waitForTimeout(1_000);
+    const after = await page.evaluate(() => window.cityCouncil.cars().cars);
+    for (const car of before) {
+      const now = after.find((c) => c.id === car.id);
+      expect(now, `car ${car.id} is still there`).toBeDefined();
+      expect([now?.x, now?.z, now?.seconds]).toEqual([car.x, car.z, car.seconds]);
+    }
+    await page.screenshot({ path: `${SHOTS}/cars-paused.png` });
+    await testInfo.attach("paused, the cars stand still", { path: `${SHOTS}/cars-paused.png`, contentType: "image/png" });
   });
 });

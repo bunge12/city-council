@@ -1770,7 +1770,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   let followPose: string | null = null;
   /**
    * The cars' frame (M5-19): Follow from the car panel, the cars moved on
-   * their own clock, the followed car kept under the camera until it
+   * their own clock unless the game is paused, the followed car kept under the camera until it
    * arrives or the player moves the camera, and the cars handed to the view.
    */
   /** World point (x, y, z) on screen, or null when it is behind the camera. */
@@ -1807,7 +1807,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
     const target = rig.pose.target;
-    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted });
+    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     const id = trafficCars.followed();

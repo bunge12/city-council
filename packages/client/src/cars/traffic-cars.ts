@@ -14,8 +14,9 @@
 // route is worked out once, when a car is spawned, never per frame.
 //
 // Cars run on a clock of their own, the page's frames, never the game's
-// (render/config.ts `CARS`): pausing the game does not stop them, and a new
-// assignment changes only the cars spawned after it. Nothing here writes
+// (render/config.ts `CARS`), so 4x does not speed them up, but pausing the
+// game stops them where they are. A new assignment changes only the cars
+// spawned after it. Nothing here writes
 // state or sends a command (CLAUDE.md rules 2 and 8).
 
 import {
@@ -69,6 +70,8 @@ export interface CarsView {
   /** Anything that changes when the camera moves: the view settles once it holds still. */
   pose: string;
   preset: Preset;
+  /** Whether the game runs: while it is paused the cars stand where they are. */
+  running: boolean;
 }
 
 /** A pop's trip a car may stand for, as `tripPops` gave it. */
@@ -414,11 +417,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (!state) return;
       // After a hidden tab or a long frame the cars go on from where they were, not all at once.
       const seconds = Math.min(elapsed, CARS.mostSecondsPerFrame);
+      // Paused, the cars stand still; the view is still asked about and filled.
+      const driven = view.running ? seconds : 0;
       // Move every car on, on its own clock.
       const out = CARS.viewRadius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {
-        car.seconds += seconds;
+        car.seconds += driven;
         placeAt(car.path, car.seconds, car.at);
         const followed = car.id === followedId;
         if (car.seconds >= car.path.duration) {
