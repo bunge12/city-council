@@ -35,9 +35,10 @@
 // a save each copy them.
 
 import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { ROAD_TYPES } from "../roads/balance";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
-import { PERIODS } from "./balance";
+import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 
 /** Periods a segment has figures for: `seg * TRAFFIC_PERIODS + period`. */
 export const TRAFFIC_PERIODS = PERIODS.length;
@@ -100,6 +101,21 @@ export function trafficTime(state: Readonly<SimState>, seg: number, period: numb
 /** The seconds the last pass routed segment `seg` on in period `period`, or its free-flow time where it did not (#489). */
 export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number): number {
   return trafficHolds(state.traffic, seg) ? (state.traffic.routed[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/** By road type: vehicles an hour over all its lanes, `lanes` times `capacityPerLane` in roads.json. */
+export const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
+
+/** By period: its length in hours, from traffic.json. */
+export const PERIOD_HOURS = Float64Array.from(PERIODS, (p) => TRAFFIC_BALANCE.periods.hours[p]);
+
+/**
+ * Vehicles live road segment `seg` can carry over period `period`: its
+ * capacity an hour times the period's hours, what the assignment sets the
+ * period's volume against in the BPR curve (#482).
+ */
+export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period: number): number {
+  return (CAPACITY_PER_HOUR[net.segType[seg] ?? 0] ?? 0) * (PERIOD_HOURS[period] ?? 0);
 }
 
 /** Whether `seg` is a live road segment, the only kind that carries traffic. */

@@ -113,6 +113,7 @@
     "through-lots.spec.ts": 53,
     "block-strips.spec.ts": 40,
     "tools-and-buildings.spec.ts": 80,
+    "traffic-overlay.spec.ts": 60,
     "two-tabs.spec.ts": 37,
     "ui-shell.spec.ts": 63,
     "underground.spec.ts": 60,

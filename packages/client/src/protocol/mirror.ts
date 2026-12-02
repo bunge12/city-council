@@ -25,6 +25,10 @@ import {
   buildingsInChunk,
   buildingsOnSlots,
   cellAt,
+  freeFlowTime,
+  isRoadSegment,
+  trafficCapacity,
+  trafficTime,
   cellShapesInChunk,
   cellsInChunk,
   applyExpropriationDelta,
@@ -102,6 +106,7 @@ import {
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
+import { segmentLoad, trafficColours, type SegmentLoad } from "./traffic-load";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 
@@ -596,6 +601,28 @@ export class SimMirror {
   }
 
   /** The land value of the zoning cell at (x, z), its parts, and the type of road it fronts, or null where there is no cell. */
+  /** Every segment's traffic colour in period `period` on this copy (issue #482, traffic-colours.ts), into `out` when it is large enough. Null before the first snapshot. */
+  trafficColours(period: number, out?: Float32Array): { colours: Float32Array; segments: number } | null {
+    return this.current ? trafficColours(this.current, period, out) : null;
+  }
+
+  /** Segment `seg`'s load in period `period` on this copy, or null where it has no figures (issue #482). */
+  segmentLoad(seg: number, period: number): SegmentLoad | null {
+    return this.current ? segmentLoad(this.current, seg, period) : null;
+  }
+
+  /** Seconds to drive segment `seg` in period `period`, congested as the last assignment left it, and with no traffic (issue #482). */
+  segmentTimes(seg: number, period: number): { time: number; free: number } | null {
+    const state = this.current;
+    if (!state || !isRoadSegment(state.roads, seg)) return null;
+    return { time: trafficTime(state, seg, period), free: freeFlowTime(state.roads, seg, true) };
+  }
+
+  /** Vehicles segment `seg` can carry in period `period` (issue #482). */
+  trafficCapacity(seg: number, period: number): number {
+    return this.current ? trafficCapacity(this.current.roads, seg, period) : 0;
+  }
+
   landValueAt(x: number, z: number): { value: LandValue; roadType: number } | null {
     const state = this.current;
     const cell = state ? cellAt(state, x, z) : null;

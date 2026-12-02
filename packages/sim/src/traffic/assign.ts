@@ -58,7 +58,7 @@ import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { TRAFFIC_PERIODS } from "./traffic";
+import { CAPACITY_PER_HOUR, TRAFFIC_PERIODS } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
@@ -155,8 +155,6 @@ export function assignmentInput(state: SimState, period = assignmentPeriod(state
 
 // ---- Rules read from the balance ----
 
-/** By road type: vehicles an hour over all its lanes. */
-const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
 /** By road type: whether it runs one way, A to B. */
 const ONE_WAY = Uint8Array.from(ROAD_TYPES, (t) => (t.oneWay ? 1 : 0));
 /** By road type: whether its ground segments are a zone's own streets. */

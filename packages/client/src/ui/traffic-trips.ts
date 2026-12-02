@@ -1,0 +1,115 @@
+// Where a road segment's traffic comes from and goes to (issue #482): the
+// sim's `segmentTrips` answer, the pairs of zones whose route crosses the
+// segment in the last pass with their cars, summed by origin and by
+// destination for the traffic panel and the marks on the map. A
+// destination may be an outside connection rather than a zone.
+
+import { OUTSIDE_DESTINATION, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type SegmentTrips } from "@city-council/sim";
+
+/** A zone, or an outside connection by its index in `state.connections`. */
+export type TripPlace = { kind: "zone"; zone: number } | { kind: "outside"; connection: number };
+
+/** One place on one side of the segment and the cars it sends or takes. */
+export interface TripEnd {
+  place: TripPlace;
+  cars: number;
+}
+
+/** The segment's trips summed by where they start and where they end, the most cars first, ties by place. */
+export interface TripSummary {
+  /** Cars over every pair: the segment's volume in the last pass. */
+  cars: number;
+  /** Of them, freight vehicles. */
+  freight: number;
+  origins: TripEnd[];
+  destinations: TripEnd[];
+  /** Pairs in the answer. */
+  pairs: number;
+}
+
+/** The place destination `d` of a trip names. */
+export function destinationPlace(d: number): TripPlace {
+  return d >= OUTSIDE_DESTINATION ? { kind: "outside", connection: d - OUTSIDE_DESTINATION } : { kind: "zone", zone: d };
+}
+
+/** A key that tells places apart: an outside connection after every zone. */
+function placeKey(p: TripPlace): number {
+  return p.kind === "zone" ? p.zone : OUTSIDE_DESTINATION + p.connection;
+}
+
+function ranked(by: Map<number, number>): TripEnd[] {
+  return [...by.entries()]
+    .filter(([, cars]) => cars > 0)
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .map(([key, cars]) => ({ place: destinationPlace(key), cars }));
+}
+
+/** Sums `trips` by origin and by destination. */
+export function summariseTrips(trips: SegmentTrips): TripSummary {
+  const from = new Map<number, number>();
+  const to = new Map<number, number>();
+  let cars = 0;
+  let freight = 0;
+  for (let i = 0; i < trips.origin.length; i++) {
+    const c = trips.cars[i] ?? 0;
+    const o = trips.origin[i] ?? 0;
+    const d = trips.destination[i] ?? 0;
+    cars += c;
+    freight += trips.freight[i] ?? 0;
+    from.set(o, (from.get(o) ?? 0) + c);
+    to.set(placeKey(destinationPlace(d)), (to.get(placeKey(destinationPlace(d))) ?? 0) + c);
+  }
+  return { cars, freight, origins: ranked(from), destinations: ranked(to), pairs: trips.origin.length };
+}
+
+/** Zone `zone`'s square on the ground, its corners x0, z0, ..., x3, z3 in order round it. */
+export function zoneCorners(zone: number): number[] {
+  const x0 = (zone % TRAFFIC_ZONES_PER_SIDE) * TRAFFIC_ZONE_SIZE;
+  const z0 = Math.floor(zone / TRAFFIC_ZONES_PER_SIDE) * TRAFFIC_ZONE_SIZE;
+  const x1 = x0 + TRAFFIC_ZONE_SIZE;
+  const z1 = z0 + TRAFFIC_ZONE_SIZE;
+  return [x0, z0, x1, z0, x1, z1, x0, z1];
+}
+
+/** A square `size` metres a side about (x, z), its corners in order round it, for an outside connection's mark. */
+export function squareAt(x: number, z: number, size: number): number[] {
+  const h = size / 2;
+  return [x - h, z - h, x + h, z - h, x + h, z + h, x - h, z + h];
+}
+
+/** How the panel names a place: a zone by its column and row on the zone grid, a connection by its number. */
+export function placeLabel(p: TripPlace): string {
+  if (p.kind === "outside") return `Outside connection ${p.connection + 1}`;
+  return `Zone ${(p.zone % TRAFFIC_ZONES_PER_SIDE) + 1}, ${Math.floor(p.zone / TRAFFIC_ZONES_PER_SIDE) + 1}`;
+}
+
+const COMPASS = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"] as const;
+
+/** The compass point from (x0, z0) toward (x1, z1): north is toward z 0, the map's top edge. */
+export function compassTo(x0: number, z0: number, x1: number, z1: number): string {
+  const turn = Math.atan2(z1 - z0, x1 - x0) / (Math.PI / 4);
+  return COMPASS[((Math.round(turn) % 8) + 8) % 8] ?? "east";
+}
+
+/** A distance as the panel gives it: metres to the nearest 50 under a kilometre, else kilometres to a tenth. */
+export function formatReach(metres: number): string {
+  return metres < 950 ? `${Math.max(50, Math.round(metres / 50) * 50)} m` : `${(metres / 1000).toFixed(1)} km`;
+}
+
+/** The middle of a place: a zone's centre, or the connection's edge node at (`at.x`, `at.z`). */
+export function placeCentre(p: TripPlace, connectionAt: (connection: number) => { x: number; z: number } | null): { x: number; z: number } | null {
+  if (p.kind === "outside") return connectionAt(p.connection);
+  return {
+    x: ((p.zone % TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE,
+    z: (Math.floor(p.zone / TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE,
+  };
+}
+
+/** Where a place lies from the segment's middle (x, z), as the panel says it: "this zone", "1.2 km north-west", or a connection and its way. */
+export function placeWhere(p: TripPlace, x: number, z: number, connectionAt: (connection: number) => { x: number; z: number } | null): string {
+  const c = placeCentre(p, connectionAt);
+  if (p.kind === "zone" && Math.floor(x / TRAFFIC_ZONE_SIZE) + Math.floor(z / TRAFFIC_ZONE_SIZE) * TRAFFIC_ZONES_PER_SIDE === p.zone) return "this zone";
+  if (!c) return placeLabel(p);
+  const way = `${formatReach(Math.hypot(c.x - x, c.z - z))} ${compassTo(x, z, c.x, c.z)}`;
+  return p.kind === "outside" ? `${placeLabel(p)}, ${way}` : way;
+}

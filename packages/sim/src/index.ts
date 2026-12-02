@@ -32,6 +32,8 @@ export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTable
 export {
   TRAFFIC_PERIODS,
   applyTrafficDelta,
+  CAPACITY_PER_HOUR,
+  PERIOD_HOURS,
   checkTraffic,
   checkTrafficDelta,
   createTraffic,
@@ -40,10 +42,13 @@ export {
   trafficHolds,
   trafficRoutedTime,
   trafficStamp,
+  trafficCapacity,
   trafficTime,
   trafficVolume,
+  isRoadSegment,
 } from "./traffic/traffic";
 export type { TrafficDelta, TrafficState } from "./traffic/traffic";
+export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt } from "./traffic/zones";
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriod, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";

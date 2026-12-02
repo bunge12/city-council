@@ -1657,3 +1657,118 @@ kbd {
 .plan-target {
   margin: 0 0 6px;
 }
+
+/* The traffic overlay (issue #482): its legend with the period picker, and the panel a click on a road opens. */
+.traffic-legend {
+  width: 260px;
+  flex-shrink: 0;
+}
+
+.traffic-legend th {
+  font-weight: 600;
+  text-align: left;
+}
+
+.traffic-legend .range {
+  text-align: right;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.period-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+
+.period-picker button {
+  flex: 1 1 auto;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+/* Under the legend in the left column, it gives up height before the overlay bar and the legend do, and scrolls. */
+.traffic-panel {
+  position: relative;
+  width: 320px;
+  min-height: 140px;
+  overflow-y: auto;
+  font-size: 12px;
+  flex-shrink: 1;
+}
+
+.left-column > .overlay-bar {
+  flex-shrink: 0;
+}
+
+.traffic-panel header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.traffic-panel .close {
+  min-width: 0;
+  padding: 0 6px;
+  line-height: 1.4;
+}
+
+.traffic-panel .figures {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-panel dt {
+  color: var(--ink-soft);
+}
+
+.traffic-panel dd {
+  margin: 0;
+}
+
+.traffic-panel .swatch,
+.traffic-legend .swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.traffic-panel .waiting {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.traffic-panel .legend-marks {
+  display: flex;
+  gap: 10px;
+  color: var(--ink-soft);
+}
+
+.traffic-panel h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+}
+
+.traffic-panel ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.traffic-panel li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-panel li .cars {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}

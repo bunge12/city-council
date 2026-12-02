@@ -275,6 +275,47 @@ describe("stations", () => {
   });
 });
 
+describe("segment ids for the traffic colour (#482)", () => {
+  it("names the segment each surface and city line vertex draws, and -1 for a junction's", () => {
+    const net = city([
+      [[4150, 4650], [4350, 4650], "avenue"],
+      [[4250, 4580], [4250, 4720]],
+    ]);
+    const live = [...Array(net.segFlags.length).keys()].filter((s) => ((net.segFlags[s] ?? 0) & 1) !== 0);
+    const avenues = live.filter((s) => net.segType[s] === roadTypeIndex("avenue"));
+    expect(live.length).toBe(4);
+    expect(avenues.length).toBe(2);
+    const chunks = allChunks(net);
+    const surfaceIds = new Set<number>();
+    const lineIds = new Set<number>();
+    for (const g of chunks.values()) {
+      expect(g.surface.segs.length).toBe(g.surface.positions.length / 3);
+      expect(g.lines.segs.length).toBe(g.lines.positions.length / 3);
+      // Markings keep none: they never take the traffic colour.
+      expect(g.markings.segs.length).toBe(0);
+      for (const id of g.surface.segs) surfaceIds.add(id);
+      for (const id of g.lines.segs) lineIds.add(id);
+      // A surface vertex of segment s lies on it, within its half-width of the line between its ends.
+      const p = g.surface.positions;
+      g.surface.segs.forEach((id, v) => {
+        if (id < 0) return;
+        const a = net.segA[id] ?? 0;
+        const b = net.segB[id] ?? 0;
+        const ax = net.nodeX[a] ?? 0;
+        const az = net.nodeZ[a] ?? 0;
+        const dx = (net.nodeX[b] ?? 0) - ax;
+        const dz = (net.nodeZ[b] ?? 0) - az;
+        const across = Math.abs(((p[v * 3] ?? 0) - ax) * dz - ((p[v * 3 + 2] ?? 0) - az) * dx) / Math.hypot(dx, dz);
+        expect(across).toBeLessThan((ROAD_TYPES[net.segType[id] ?? 0]?.width ?? 0) / 2 + 0.5);
+      });
+    }
+    // Every segment's surface, and the junction's, which belongs to none.
+    expect([...surfaceIds].sort((a, b) => a - b)).toEqual([-1, ...live]);
+    // Only avenues and highways are city lines; the caps where they meet belong to none.
+    expect([...lineIds].filter((id) => id >= 0).sort((a, b) => a - b)).toEqual(avenues);
+  });
+});
+
 describe("junctions", () => {
   it("fill a T, a cross and a five-way with no gaps or overlaps", () => {
     const net = city([
@@ -1319,6 +1360,7 @@ describe("drawing street furniture near the camera only (issue 264)", () => {
       colors,
       sides: new Float32Array(0),
       halves: new Float32Array(0),
+      segs: new Float32Array(0),
       indices: Uint16Array.from([0, 1, 2, 4, 5, 6, 1, 3, 2, 7, 8, 9]),
     };
   }

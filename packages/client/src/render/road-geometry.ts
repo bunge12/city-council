@@ -1149,11 +1149,18 @@ class Mesh {
   /** City lines only: the side each vertex is pushed to, and the road's half-width. */
   readonly sides: number[] = [];
   readonly halves: number[] = [];
+  /** With `withSegs`: the road segment each vertex draws, or -1 for a junction or anything else no one segment owns (issue #482). */
+  readonly segs: number[] = [];
+  /** The segment the next vertices draw. */
+  seg = -1;
   vertices = 0;
+
+  constructor(readonly withSegs = false) {}
 
   vertex(x: number, y: number, z: number, rgb: readonly number[]): number {
     this.positions.push(x, y, z);
     this.colors.push(rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0);
+    if (this.withSegs) this.segs.push(this.seg);
     return this.vertices++;
   }
 
@@ -1181,18 +1188,21 @@ class Mesh {
       colors: Float32Array.from(this.colors),
       sides: Float32Array.from(this.sides),
       halves: Float32Array.from(this.halves),
+      segs: Float32Array.from(this.segs),
       indices: this.vertices > 0xffff ? Uint32Array.from(this.indices) : Uint16Array.from(this.indices),
     };
   }
 }
 
-/** One mesh's arrays. `normals` is empty for unlit meshes; `sides` and `halves` are for city lines only. */
+/** One mesh's arrays. `normals` is empty for unlit meshes; `sides` and `halves` are for city lines only; `segs` for the surface and the city lines only. */
 export interface MeshArrays {
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array;
   sides: Float32Array;
   halves: Float32Array;
+  /** By vertex, the road segment it draws, or -1 for none, which the traffic colour reads (issue #482). Empty when the mesh keeps none. */
+  segs: Float32Array;
   indices: Uint16Array | Uint32Array;
 }
 
@@ -1293,6 +1303,7 @@ export function tileMesh(a: MeshArrays, x0: number, z0: number, size: number, pe
         colors: pick(a.colors, 3),
         sides: pick(a.sides, 2),
         halves: pick(a.halves, 1),
+        segs: pick(a.segs, 1),
         indices: used.length > 0xffff ? Uint32Array.from(indices) : Uint16Array.from(indices),
       },
     });
@@ -1624,9 +1635,9 @@ export function buildRoadChunk(
   nodes: Iterable<number>,
   junctions: (node: number) => Junction | null = (node) => junctionAt(net, node),
 ): RoadChunkGeometry {
-  const surface = new Mesh();
+  const surface = new Mesh(true);
   const markings = new Mesh();
-  const lines = new Mesh();
+  const lines = new Mesh(true);
   const portals = new Mesh();
   const cover = new Mesh();
   const normal = new Float32Array(3);
@@ -1698,8 +1709,10 @@ export function buildRoadChunk(
           lines.halves.push(f.half);
           return [r, l];
         };
+        lines.seg = seg;
         const start = prev ?? pair(s0);
         const end = pair(s1);
+        lines.seg = -1;
         // Wound to face up once the sides are pushed apart.
         lines.indices.push(start[0], end[1], end[0], start[0], start[1], end[1]);
         prev = end;
@@ -1726,8 +1739,11 @@ export function buildRoadChunk(
           const p = surface.positions;
           return { r, l, hr: p[r * 3 + 1] ?? 0, hl: p[l * 3 + 1] ?? 0 };
         };
+        // The deck's top takes the segment's traffic colour; railings and piers keep their own.
+        surface.seg = seg;
         const start = prev ?? edge(s0);
         const end = edge(s1);
+        surface.seg = -1;
         surface.quad(start.r, end.r, end.l, start.l);
         prev = end;
         drew = true;
