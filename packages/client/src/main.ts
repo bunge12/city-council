@@ -24,6 +24,7 @@ import {
   ITEM_ROAD,
   fundCity,
   isRoadSegment,
+  assignmentPeriod,
   creditMilestones,
   replayFrom,
   roadTypeLock,
@@ -1291,7 +1292,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // With the traffic overlay on and no tool, a click on a road opens its traffic panel, and anywhere else closes it (issue #482).
     if (useUi.getState().tool === null && useUi.getState().overlay === "traffic") {
       const pointer = controls.pointer();
-      const seg = pointer ? segmentAt(pointer) : -1;
+      const picked = pointer ? segmentAt(pointer) : -1;
+      const seg = picked >= 0 && mirror.state && isRoadSegment(mirror.state.roads, picked) ? picked : -1;
       setTrafficSegment(seg >= 0 ? seg : null);
       if (seg >= 0) return;
     }
@@ -1655,15 +1657,25 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const key = ui.overlay === "traffic" && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
     if (key !== trafficKey) {
       trafficKey = key;
-      trafficSegUnder = key === "" || !pointer ? -1 : segmentAt(pointer);
+      const seg = key === "" || !pointer ? -1 : segmentAt(pointer);
+      // Roads only: a rail or path segment carries no traffic.
+      trafficSegUnder = seg >= 0 && mirror.state && isRoadSegment(mirror.state.roads, seg) ? seg : -1;
     }
     return trafficSegUnder;
   };
   // The traffic panel's question (issue #482): which pairs of zones cross its
   // segment in the period shown, asked of the sim worker, which has the pops.
-  // Asked again when the segment or the period changes, or an assignment
-  // lands while it is open; an answer to an older question is dropped.
+  // It costs about a pass of searches there and holds up the steps, so it is
+  // asked only when the answer can change: another segment or period, a
+  // landing that routed the period shown, or a new snapshot, which drops any
+  // question still out. One question is out at a time; the latest wanted is
+  // asked when it answers. An answer to an older question is dropped.
   let tripsAsked = "";
+  let tripsOut = false;
+  let snapshots = 0;
+  /** By period, the start tick of the last landed job that routed it, as this page saw them land. */
+  const periodFrom = new Map<number, number>();
+  let fromSeen = -2;
   const askTrips = () => {
     const ui = useUi.getState();
     const state = mirror.state;
@@ -1678,22 +1690,34 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (useTrafficTrips.getState().trips) setTrafficTrips(null);
       return;
     }
-    const period = ui.trafficPeriod;
     const from = state.traffic.from;
-    const key = `${seg}:${period}:${from}`;
-    if (key === tripsAsked) return;
+    if (from !== fromSeen) {
+      fromSeen = from;
+      if (from >= 0) periodFrom.set(assignmentPeriod(from), from);
+    }
+    const period = ui.trafficPeriod;
+    const key = `${seg}:${period}:${periodFrom.get(period) ?? -1}:${snapshots}`;
+    if (key === tripsAsked || tripsOut) return;
     tripsAsked = key;
+    tripsOut = true;
     setTrafficTrips({ segment: seg, period, from, status: "waiting" });
     const start = performance.now();
     void mirror.segmentTrips(seg, period).then(({ tick, result }) => {
-      if (tripsAsked !== key) return;
-      setTrafficTrips({ segment: seg, period, from, status: "done", tick, ms: performance.now() - start, result });
+      tripsOut = false;
+      if (tripsAsked === key) setTrafficTrips({ segment: seg, period, from, status: "done", tick, ms: performance.now() - start, result });
+      // What was wanted while this one was out.
+      askTrips();
     });
   };
   useUi.subscribe((now, before) => {
     if (now.trafficSegment !== before.trafficSegment || now.trafficPeriod !== before.trafficPeriod) askTrips();
   });
-  mirror.subscribe(() => {
+  mirror.subscribe((update) => {
+    if (update.kind === "snapshot") {
+      snapshots++;
+      periodFrom.clear();
+      fromSeen = -2;
+    }
     if (useUi.getState().trafficSegment !== null) askTrips();
   });
   // Where the panel's segment's traffic comes from and goes to, marked on the map: the zones it lists, and an outside connection as a square at its edge node.
