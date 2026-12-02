@@ -4,7 +4,7 @@
 // `tripPops` gave, drives from its home's lot to its workplace's, and asking
 // changes nothing in the sim.
 import { describe, expect, it } from "vitest";
-import { TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, frontageOf, type CarsView } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, type CarPlace } from "../src/render/car-path";
@@ -32,7 +32,8 @@ describe("picking pairs by their cars", () => {
     freight: [0, 0, 0, 4, 0],
   };
 
-  it("counts only the cars pops drive, and none for a trip inside one zone", () => {
+  it("counts only the cars pops drive, and none for a trip inside one zone or to an outside connection", () => {
+    expect(drivenCars({ origin: [1], destination: [OUTSIDE_DESTINATION + 2], cars: [9], freight: [0] }, 0)).toBe(0);
     expect(drivenCars(pairs, 0)).toBe(30);
     expect(drivenCars(pairs, 1)).toBe(0);
     expect(drivenCars(pairs, 3)).toBe(0);
@@ -108,7 +109,9 @@ describe("a car's place along its path", () => {
     const on = f.frame(10 * speed);
     // A lane's width right of the centre line, facing the way it drives.
     const offset = laneOffset(2, false, 0);
-    expect(Math.hypot(at.x - (on.x - on.nx * offset), at.z - (on.z - on.nz * offset))).toBeLessThan(1e-6);
+    expect(Math.hypot(at.x - (on.x + on.nx * offset), at.z - (on.z + on.nz * offset))).toBeLessThan(1e-6);
+    // Right of the way it drives: forward cross up, with y up, is (-dz, dx).
+    expect((at.x - on.x) * -f.dz + (at.z - on.z) * f.dx).toBeGreaterThan(0);
     expect(at.y).toBeCloseTo(CARS.lift, 9);
     expect(at.seg).toBe(seg);
     expect(at.heading).toBeCloseTo(Math.atan2(f.dz, f.dx), 9);
@@ -244,12 +247,15 @@ async function townCars(): Promise<void> {
   }
   for (const n of perPop.values()) expect(n).toBeLessThanOrEqual(CARS.mostPerPop);
 
-  // A car follows its own clock: a second moves it a second along, whatever the sim does.
+  // A car follows its own clock: a frame's seconds move it that far along, whatever the sim does,
+  // and a long frame no more than CARS.mostSecondsPerFrame.
   const car = shown[0];
   if (!car) throw new Error("no car");
   const was = car.seconds;
-  terrainHost.update(1, view);
-  expect(car.seconds).toBeCloseTo(was + 1, 9);
+  terrainHost.update(0.2, view);
+  expect(car.seconds).toBeCloseTo(was + 0.2, 9);
+  terrainHost.update(5, view);
+  expect(car.seconds).toBeCloseTo(was + 0.2 + CARS.mostSecondsPerFrame, 9);
   expect(hashState(state)).toBe(before);
 
   // Above the street band the cars go.

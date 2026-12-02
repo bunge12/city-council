@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { generateTerrain, heightAt, serialize, type SimState } from "../packages/sim/src/index";
-import { AVENUE, QUIET, carsTown, segmentNear, volumes } from "./cars-town";
+import { QUIET, carsTown, segmentNear, volumes } from "./cars-town";
 import { openCity } from "./helpers";
 
 // Issue M5-19 (#483): cars on screen. The cars town is grown in Node until
@@ -30,7 +30,10 @@ interface CarRow {
   seg: number;
   seconds: number;
   duration: number;
+  endX: number;
+  endZ: number;
 }
+declare const document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
 declare const window: {
   cityCouncil: {
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
@@ -109,11 +112,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await page.waitForFunction(() => {
       const c = window.cityCouncil.cars();
       return c.asks > 0 && !c.asking && c.cars.length >= 2;
-    }, null, { timeout: 60_000 }).catch(async (e) => {
-      const r = await page.evaluate(() => { const c = window.cityCouncil.cars(); return { ...c, cars: c.cars.length, band: document.body.dataset["zoomBand"] }; });
-      console.log("DEBUG", JSON.stringify(r));
-      throw e;
-    });
+    }, null, { timeout: 60_000 });
     const report = await page.evaluate(() => window.cityCouncil.cars());
     // The busiest segments asked about are the avenue's.
     expect(avenueSegs).toContain(report.sources[0]?.seg);
@@ -129,6 +128,11 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(onAvenue).toBeGreaterThan(0);
     await page.screenshot({ path: `${SHOTS}/cars-street-level.png` });
     await testInfo.attach("cars at street level", { path: `${SHOTS}/cars-street-level.png`, contentType: "image/png" });
+    // Closer in, where a car is big enough to click.
+    await lookAt(page, 5700, 960, 60);
+    await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
+    await page.screenshot({ path: `${SHOTS}/cars-close.png` });
+    await testInfo.attach("cars on the avenue, close", { path: `${SHOTS}/cars-close.png`, contentType: "image/png" });
   });
 
   await test.step("above the street band the cars vanish", async () => {
@@ -182,7 +186,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     const left = car.duration - car.seconds;
     await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (left + 10) * 1000 });
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
-    // It ended at the front of its workplace's lot, and the camera with it.
+    // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {
       const c = window.cityCouncil.mirror.building(place)?.corners;
       const camera = await window.cityCouncil.camera;
@@ -190,9 +194,11 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
       return c ? { front: { x: ((c[0] ?? 0) + (c[6] ?? 0)) / 2, z: ((c[1] ?? 0) + (c[7] ?? 0)) / 2 }, camera: { x: t.x, z: t.z } } : null;
     }, car.place);
     expect(end).not.toBeNull();
-    expect(Math.hypot((end?.camera.x ?? 0) - (end?.front.x ?? 0), (end?.camera.z ?? 0) - (end?.front.z ?? 0))).toBeLessThan(20);
+    // The road's middle, give or take a lane, is within half the avenue of the lot's front.
+    expect(Math.hypot(car.endX - (end?.front.x ?? 0), car.endZ - (end?.front.z ?? 0))).toBeLessThan(20);
+    // One frame behind the car at most, with room for a slow runner's frame.
+    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(25);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
   });
-  void AVENUE;
 });

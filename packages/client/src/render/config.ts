@@ -617,8 +617,14 @@ export const CARS = {
   spawnsPerFrame: 12,
   /** Milliseconds of a frame spawning may take, past its first car: on the 500,000 city a route takes about 3 ms to work out (#489). */
   spawnBudgetMs: 4,
-  /** Metres between points of a car's path along a curve. */
+  /** Metres between points of a car's path, straight or curved, so it keeps to the ground between nodes. */
   pathStep: 6,
+  /** Once the view is full a car comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
+  entryPoints: 8,
+  /** Most real seconds the cars move on in one frame: after a hidden tab they go on, not jump. */
+  mostSecondsPerFrame: 0.25,
+  /** Seconds to wait for the sim's answer to a question before asking about the view again. */
+  answerSeconds: 30,
   /** Width of a lane, metres: a car drives this far right of the road's centre line per lane out, half a lane in. */
   laneWidth: 3.5,
   /** How far, in metres, a car's path may be from a lot's front to start or end there. */

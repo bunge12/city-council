@@ -857,7 +857,11 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const showRoads = (update: MirrorUpdate) => {
     const state = mirror.state;
     if (!state) return;
-    if (update.kind === "snapshot") view.showRoads(state.roads);
+    if (update.kind === "snapshot") {
+      view.showRoads(state.roads);
+      // A snapshot may be another city: nothing asked about the last one is used.
+      trafficCars.reset();
+    }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
     trafficCars.roadsChanged();
@@ -1261,7 +1265,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn in the street band only.
     if (useUi.getState().tool === null && !useUi.getState().underground && rig.zoomBand() === "street") {
       const pointer = controls.pointer();
-      const car = pointer ? trafficCars.pickAt(pointer.x, pointer.y, hooks.project) : null;
+      const car = pointer ? carAtPointer(pointer) : null;
       if (car) {
         showCar(carCard(car));
         return;
@@ -1769,8 +1773,32 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
    * their own clock, the followed car kept under the camera until it
    * arrives or the player moves the camera, and the cars handed to the view.
    */
+  /** World point (x, y, z) on screen, or null when it is behind the camera. */
+  const projectAhead = (x: number, y: number, z: number): { x: number; y: number } | null => {
+    v.set(x, y, z).project(view.camera);
+    if (v.z > 1) return null;
+    return { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight };
+  };
+  /** The car drawn under screen point `p`, or null, unless a building stands between it and the camera. */
+  function carAtPointer(p: { x: number; y: number }): Car | null {
+    const car = trafficCars.pickAt(p.x, p.y, projectAhead);
+    if (!car) return null;
+    const c = view.camera.position;
+    const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
+    return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
+  }
   const moveCars = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
     if (!carsOn) return;
+    try {
+      carsFrame(seconds, band);
+    } catch (error) {
+      // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
+      console.error("cars:", error);
+      trafficCars.reset();
+      view.setCars([]);
+    }
+  };
+  const carsFrame = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
     if (want !== trafficCars.followed()) {
@@ -2062,7 +2090,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number }[];
 }
 
 function carsState(): CarsState {
@@ -2085,6 +2113,8 @@ function carsState(): CarsState {
       seconds: c.seconds,
       duration: c.path.duration,
       length: c.path.length,
+      endX: c.path.x[c.path.x.length - 1] ?? 0,
+      endZ: c.path.z[c.path.z.length - 1] ?? 0,
     })),
   };
 }

@@ -2,6 +2,8 @@
 // only: the client's own generator, never the sim's, and nothing here
 // reaches state.
 
+import { OUTSIDE_DESTINATION } from "@city-council/sim";
+
 /** A generator of numbers in [0, 1) from a 32-bit seed (mulberry32). The client's own, so a test can repeat a run. */
 export function generator(seed: number): () => number {
   let a = seed >>> 0;
@@ -42,10 +44,11 @@ export interface PairCars {
 /**
  * The cars a pair puts on the road that pops drive: its cars less its
  * freight, which no pop drives. A trip inside one zone has no route of
- * its own (the sim's `assignedRoute`), so it gives none.
+ * its own (the sim's `assignedRoute`), and `tripPops` finds no pop on a
+ * trip to an outside connection, so neither gives any.
  */
 export function drivenCars(pairs: PairCars, i: number): number {
-  if (pairs.origin[i] === pairs.destination[i]) return 0;
+  if (pairs.origin[i] === pairs.destination[i] || (pairs.destination[i] ?? 0) >= OUTSIDE_DESTINATION) return 0;
   return Math.max(0, (pairs.cars[i] ?? 0) - (pairs.freight[i] ?? 0));
 }
 

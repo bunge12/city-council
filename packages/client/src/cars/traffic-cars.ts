@@ -122,7 +122,7 @@ export interface TrafficCars {
   /** The cars to draw, written into a list kept from frame to frame. */
   draws(): readonly CarDraw[];
   /** The car whose drawn place is nearest screen point (sx, sy) within a few pixels, or null. */
-  pickAt(sx: number, sy: number, project: (x: number, y: number, z: number) => { x: number; y: number }): Car | null;
+  pickAt(sx: number, sy: number, project: (x: number, y: number, z: number) => { x: number; y: number } | null): Car | null;
   /** Keeps car `id` on screen until it arrives, or none. */
   follow(id: number | null): void;
   followed(): number | null;
@@ -130,6 +130,8 @@ export interface TrafficCars {
   takeArrived(): Car | null;
   /** The roads changed: routes are worked out again for cars spawned from now. */
   roadsChanged(): void;
+  /** A new city was loaded: every car and every answer about the old one goes. */
+  reset(): void;
   setPeriod(period: number): void;
   report(): CarsReport;
 }
@@ -211,19 +213,36 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     tripPiecesCache.clear();
   }
 
+  /**
+   * Forgets the routes when a job routing the period shown has landed since
+   * they were worked out. A job lands every game day but routes one period
+   * (#478), and building the route table is tens of milliseconds on a big
+   * city, so a landing of another period keeps them.
+   */
+  function freshRoutes(state: ReadonlyDeep<SimState>): void {
+    const from = state.traffic.from;
+    if (from !== routesFrom && (routesFrom < 0 || assignmentPeriod(from) === period)) forgetRoutes();
+    routesFrom = from;
+  }
+
   function pairRoute(state: ReadonlyDeep<SimState>, origin: number, destination: number): AssignedRoute | null {
-    if (routes === null || routesFrom !== state.traffic.from) {
-      forgetRoutes();
-      routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
-      routesFrom = state.traffic.from;
-    }
+    if (routes === null) routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
     const key = `${origin}:${destination}:${period}`;
-    if (!pairRoutes.has(key)) pairRoutes.set(key, routes.route(origin, destination, period));
+    if (!pairRoutes.has(key)) {
+      let route: AssignedRoute | null = null;
+      try {
+        route = routes.route(origin, destination, period);
+      } catch {
+        // A pair from an answer about a city since replaced: no route.
+      }
+      pairRoutes.set(key, route);
+    }
     return pairRoutes.get(key) ?? null;
   }
 
   /** The pieces a car standing for `trip` drives, with their speeds, or null where there is no route. */
   function tripPieces(state: ReadonlyDeep<SimState>, trip: CarTrip): PathPiece[] | null {
+    freshRoutes(state);
     const key = `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}`;
     if (tripPiecesCache.has(key)) return tripPiecesCache.get(key) ?? null;
     const net = state.roads as RoadNet;
@@ -288,21 +307,25 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const found: Source[] = [];
     try {
       for (const s of busiest) {
-        const answer = await host.segmentTrips(s.seg, period);
+        const answer = await within(host.segmentTrips(s.seg, period));
         if (gen !== generation) return;
-        if (!answer.result.ok) continue;
-        // Each segment's share of the pairs asked about, at least one.
+        if (!answer?.result.ok) continue;
+        // Each segment's share of the pairs asked about, at least one. A pair no pop drives on
+        // (a trip to an outside connection) does not count, up to twice the share in all.
         const share = Math.max(1, Math.round((counts.pairs * s.weight) / Math.max(asked, 1e-9)));
         const pairs = answer.result;
         const source: Source = { seg: s.seg, weight: s.weight, trips: [] };
-        for (const i of pickPairs(pairs, share, random)) {
+        let useful = 0;
+        for (const i of pickPairs(pairs, 2 * share, random)) {
+          if (useful >= share) break;
           if (drivenCars(pairs, i) <= 0) continue;
           const origin = pairs.origin[i] ?? 0;
           const destination = pairs.destination[i] ?? 0;
-          const pops = await host.tripPops(origin, destination, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair));
+          const pops = await within(host.tripPops(origin, destination, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair)));
           if (gen !== generation) return;
-          if (!pops.result.ok) continue;
+          if (!pops?.result.ok) continue;
           const r = pops.result;
+          if (r.pop.length > 0) useful++;
           for (let k = 0; k < r.pop.length; k++) {
             source.trips.push({ pop: r.pop[k] ?? 0, trip: r.trip[k] ?? 0, size: r.size[k] ?? 0, home: r.home[k] ?? 0, place: r.place[k] ?? 0, origin, destination, period });
           }
@@ -316,6 +339,17 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     } finally {
       if (gen === generation) asking = false;
     }
+  }
+
+  /** `answer`, or null when the sim has not answered within `CARS.answerSeconds`, so a lost answer does not stop the asking. */
+  function within<T>(answer: Promise<T>): Promise<T | null> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), CARS.answerSeconds * 1000);
+      void answer.then((a) => {
+        clearTimeout(timer);
+        resolve(a);
+      });
+    });
   }
 
   /** Cars on screen standing for each pop. */
@@ -354,8 +388,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const dz = (path.z[i] ?? 0) - z;
       if (dx * dx + dz * dz <= r2) inside.push(path.dist[i] ?? 0);
     }
-    if (inside.length === 0) return false;
-    const metres = filled ? (inside[0] ?? 0) : (inside[Math.floor(random() * inside.length)] ?? 0);
+    if (inside.length === 0) {
+      // Its route never comes into this view: not tried again until the next ask.
+      s.trips.splice(s.trips.indexOf(trip), 1);
+      return false;
+    }
+    // Once the view is full, near where it comes into view, a little apart from any other car doing the same.
+    const metres = filled ? (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0) : (inside[Math.floor(random() * inside.length)] ?? 0);
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
     const colour = CARS.colours[Math.floor(random() * CARS.colours.length)] ?? 0xffffff;
     const car: Car = { ...trip, id: nextId++, path, seconds: secondsAt(path, metres), model: Math.max(0, model), colour, at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 } };
@@ -370,9 +409,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   return {
-    update(seconds, view) {
+    update(elapsed, view) {
       const state = host.state();
       if (!state) return;
+      // After a hidden tab or a long frame the cars go on from where they were, not all at once.
+      const seconds = Math.min(elapsed, CARS.mostSecondsPerFrame);
       // Move every car on, on its own clock.
       const out = CARS.viewRadius + CARS.leaveMargin;
       const kept: Car[] = [];
@@ -439,6 +480,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         const p = project(c.at.x, c.at.y + 0.8, c.at.z);
         // The car's half length on screen, so a near car is picked anywhere on its body.
         const q = project(c.at.x + Math.cos(c.at.heading) * 2.4, c.at.y + 0.8, c.at.z + Math.sin(c.at.heading) * 2.4);
+        if (!p || !q) continue;
         const reach = Math.hypot(q.x - p.x, q.y - p.y) + CARS.pickPixels;
         const d = Math.hypot(p.x - sx, p.y - sy);
         if (d <= reach && d < bestD) {
@@ -459,6 +501,20 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       return a;
     },
     roadsChanged() {
+      forgetRoutes();
+    },
+    reset() {
+      // A new city: nothing asked about the old one is used, and its cars go.
+      generation++;
+      asking = false;
+      askedAt = null;
+      askedFrom = -2;
+      sources = [];
+      target = 0;
+      list = [];
+      followedId = null;
+      arrived = null;
+      routesFrom = -2;
       forgetRoutes();
     },
     setPeriod(next) {

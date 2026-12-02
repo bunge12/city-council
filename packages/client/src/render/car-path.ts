@@ -89,12 +89,14 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     const height = heightOf(f);
     const lo = Math.max(0, Math.min(f.length, Math.min(piece.from, piece.to)));
     const hi = Math.max(0, Math.min(f.length, Math.max(piece.from, piece.to)));
-    const at = f.curved ? f.stations(lo, hi, CARS.pathStep) : [lo, hi];
+    // Straight or curved, a point every few metres, so the car follows the ground between its nodes.
+    const at = f.stations(lo, hi, CARS.pathStep);
     if (!forward) at.reverse();
     for (const s of at) {
       const fr = f.frame(s);
-      // The left normal faces left of A to B; a car keeps to the right of the way it drives.
-      const side = forward ? -offset : offset;
+      // The frame's normal (-dz, dx) is to the right of A to B with y up (as the junction signals
+      // take it in road-geometry.ts); a car keeps to the right of the way it drives.
+      const side = forward ? offset : -offset;
       const x = fr.x + fr.nx * side;
       const z = fr.z + fr.nz * side;
       const y = height(s) + CARS.lift;
