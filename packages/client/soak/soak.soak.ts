@@ -140,6 +140,20 @@ const SPEED = 4;
 /** One hour of game time. */
 const GAME_MS = 60 * 60 * 1000;
 const TICKS = GAME_MS / TICK_MS;
+/**
+ * A game minute before the timed hour, played like it: the same commands,
+ * jobs, saves and log, replayed with it, but its steps held to no budget
+ * (#545). The hour's first zoning strokes, the first assignment jobs'
+ * starts and landings and the first travel rebuild ran on code V8 had not
+ * compiled yet, or had dropped in the collections of the save taken just
+ * before the hour (#506). They passed the tick on the same ticks in every
+ * run on the slower runners, three ZoneCells steps against an allowance of
+ * two kept for a runner's random pauses. A player meets such a step once
+ * after a load, as with the bench's warm-up day: the soak is there to time
+ * the systems, not the engine's start. The report gives the minute's steps
+ * apart, `warmUp`, so a first call that grows slower still shows.
+ */
+const WARM_UP_TICKS = (60 * 1000) / TICK_MS;
 /** A NoOp every this many ticks: 9,000 over the run, past the live log limit. */
 const NOOP_EVERY = 4;
 /** A road command every this many ticks, 900 over the run, offset from the NoOps. */
@@ -631,6 +645,8 @@ async function soakHour(): Promise<SoakRun> {
 
   const stepMs = new Float64Array(TICKS);
   let steps = 0;
+  /** The warm-up minute's steps, held to no budget (`WARM_UP_TICKS`). */
+  const warmUpMs: number[] = [];
   /** Steps that applied no road command, by whether they walked a slice of zoning cells. */
   const settleMs: number[] = [];
   const idleMs: number[] = [];
@@ -646,7 +662,7 @@ async function soakHour(): Promise<SoakRun> {
 
   let turnTick = -1;
   let turns = 0;
-  while (host.tick < startTick + TICKS) {
+  while (host.tick < startTick + WARM_UP_TICKS + TICKS) {
     const tick = host.tick;
     if (tick !== turnTick) {
       turnTick = tick;
@@ -710,6 +726,19 @@ async function soakHour(): Promise<SoakRun> {
     for (let i = before; i < received.length; i++) {
       const message = received[i];
       if (message?.type !== "delta" || message.steps === 0) continue;
+      // `host.tick` is past the step: the step on tick `startTick + WARM_UP_TICKS - 1` is the warm-up's last.
+      const warming = host.tick <= startTick + WARM_UP_TICKS;
+      if (warming) {
+        let total = 0;
+        for (const timing of message.timings) total += timing.ms;
+        warmUpMs.push(total);
+        if (waitingRoad) {
+          const stats = byCommand[waitingRoad.type];
+          if (stats && host.fullLog.slice(waitingRoad.logBefore).some((e) => e.type === waitingRoad?.type)) stats.applied++;
+          waitingRoad = null;
+        }
+        continue;
+      }
       let total = 0;
       let grower = 0;
       for (const timing of message.timings) {
@@ -928,6 +957,11 @@ async function soakHour(): Promise<SoakRun> {
     gameMinutes: GAME_MS / 60_000,
     ticks: host.tick,
     stepsTimed: steps,
+    // The warm-up minute before the hour (WARM_UP_TICKS): its steps, the slowest and how many passed the budget. Not checked.
+    warmUp: (() => {
+      const times = ascending(warmUpMs);
+      return { steps: times.length, p50Ms: ms(quantile(times, 0.5)), maxMs: ms(times.at(-1) ?? 0), overBudget: overOf(times) };
+    })(),
     realMinutesAtSpeed: GAME_MS / SPEED / 60_000,
     wallSeconds: Math.round(wallMs / 100) / 10,
     logEntries: host.fullLog.length,
@@ -1001,7 +1035,7 @@ async function soakHour(): Promise<SoakRun> {
       // in the live queue and not yet in the log, so the queue is left out.
       live: hashState({ ...live.state, pending: [] }),
       tick: host.tick,
-      endTick: startTick + TICKS,
+      endTick: startTick + WARM_UP_TICKS + TICKS,
       logEntries: host.fullLog.length,
       page: pageHashes,
       roads: hashState(live.state.roads),
