@@ -59,7 +59,7 @@
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
-import { junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
+import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
@@ -169,12 +169,19 @@ interface TravelTimes {
   /** Nodes a road reaches, and zones with at least one: the rebuild's size. */
   roadNodes: number;
   roadZones: number;
+  /**
+   * By node: the delay of the junction there (roads/junctions.ts, #488),
+   * which every edge into it pays, 0 where there is none. Kept from the
+   * network's events, so a rebuild reads it and works out no junction:
+   * on the 30,000 segment city that took the step that compacts the graph
+   * from about 1.6 ms to 6 ms (#479).
+   */
+  junctionDelay: Float64Array;
   // Buffers kept between rebuilds, so a rebuild makes no garbage: the road
   // node marks, the compacted graph and the searches' scratch.
   mark: Uint8Array;
   index: Int32Array;
-  /** By node: the delay of the junction there, for the edges into it. */
-  delay: Float64Array;
+
   first: Int32Array;
   cursor: Int32Array;
   to: Int32Array;
@@ -211,9 +218,9 @@ function watched(net: RoadNetwork): TravelTimes {
       zoneRoadNodes: new Int32Array(TRAVEL_ZONES),
       roadNodes: 0,
       roadZones: 0,
+      junctionDelay: new Float64Array(0),
       mark: new Uint8Array(0),
       index: new Int32Array(0),
-      delay: new Float64Array(0),
       first: new Int32Array(0),
       cursor: new Int32Array(0),
       to: new Int32Array(0),
@@ -232,15 +239,19 @@ function watched(net: RoadNetwork): TravelTimes {
         made.touched = true;
         made.events++;
         countSegment(made, seg, 1);
+        refreshEnds(made, seg);
       },
+      // The segment is out of its nodes' lists by now, but in a restyle, which reports it added again straight after.
       segmentRemoving: (seg) => {
         made.touched = true;
         made.events++;
         countSegment(made, seg, -1);
+        refreshEnds(made, seg);
       },
     });
     const { segFlags } = net;
     for (let seg = 0; seg < segFlags.length; seg++) if (((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0) countSegment(made, seg, 1);
+    for (let node = 0; node < made.roadDegree.length; node++) if ((made.roadDegree[node] ?? 0) >= JUNCTION_MIN_ROADS) refreshDelay(made, node);
     live.set(net, made);
     tt = made;
   }
@@ -270,6 +281,22 @@ function countSegment(tt: TravelTimes, seg: number, by: 1 | -1): void {
     tt.zoneRoadNodes[zone] = inZone + by;
     if (by === 1 ? inZone === 0 : inZone === 1) tt.roadZones += by;
   }
+}
+
+/** Works out the delay of the junction at `node` again: none with fewer road segments than a junction needs. */
+function refreshDelay(tt: TravelTimes, node: number): void {
+  if (node >= tt.junctionDelay.length) {
+    const grown = new Float64Array(Math.max(64, 2 * node + 2));
+    grown.set(tt.junctionDelay);
+    tt.junctionDelay = grown;
+  }
+  tt.junctionDelay[node] = (tt.roadDegree[node] ?? 0) < JUNCTION_MIN_ROADS ? 0 : junctionDelaySeconds(junctionTypeOf(tt.net, node));
+}
+
+/** The junctions at both ends of segment `seg`, which it joins or leaves. Any segment counts: a junction's type reads the roads alone. */
+function refreshEnds(tt: TravelTimes, seg: number): void {
+  refreshDelay(tt, tt.net.segA[seg] ?? 0);
+  refreshDelay(tt, tt.net.segB[seg] ?? 0);
 }
 
 /** `a` if it holds `n`, or a bigger one of the same kind. What it held is not kept. */
@@ -369,16 +396,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const mark = tt.mark;
   const limit = nodeIdLimit(net);
   tt.index = room(tt.index, limit, (n) => new Int32Array(n));
-  tt.delay = room(tt.delay, limit, (n) => new Float64Array(n));
   const index = tt.index;
-  const delay = tt.delay;
   let n = 0;
-  for (let node = 0; node < limit; node++) {
-    if (mark[node] === 0) continue;
-    index[node] = n++;
-    // The delay of the junction a car enters here (#488), on every edge into it.
-    delay[node] = junctionDelaySeconds(junctionTypeOf(net, node));
-  }
+  for (let node = 0; node < limit; node++) if (mark[node] !== 0) index[node] = n++;
+  // The delay of the junction a car enters at each node (#488), on every edge into it, kept from the network's events.
+  const delay = tt.junctionDelay;
   const based = basis ?? new Float32Array(0);
   const copied = based.length;
   tt.first = room(tt.first, n + 1, (k) => new Int32Array(k));
@@ -947,6 +969,6 @@ export function travelStepSettled(state: SimState): number {
 export function travelTimesBytes(state: SimState): { table: number; buffers: number } {
   const tt = live.get(state.roads);
   if (!tt) return { table: 0, buffers: 0 };
-  const buffers = [tt.mark, tt.index, tt.delay, tt.first, tt.cursor, tt.to, tt.time, tt.zoneOf, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
+  const buffers = [tt.mark, tt.index, tt.junctionDelay, tt.first, tt.cursor, tt.to, tt.time, tt.zoneOf, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
   return { table: (tt.table?.byteLength ?? 0) + (tt.sources?.byteLength ?? 0), buffers: buffers.reduce((sum, a) => sum + a.byteLength, 0) };
 }
