@@ -32,10 +32,9 @@ export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTable
 export {
   TRAFFIC_PERIODS,
   applyTrafficDelta,
-  CAPACITY_PER_HOUR,
-  PERIOD_HOURS,
   checkTraffic,
   checkTrafficDelta,
+  cityFreightDelay,
   createTraffic,
   trafficDelta,
   trafficFreight,
@@ -46,6 +45,7 @@ export {
   trafficTime,
   trafficVolume,
   isRoadSegment,
+  zoneFreightDelay,
 } from "./traffic/traffic";
 export type { TrafficDelta, TrafficState } from "./traffic/traffic";
 export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt } from "./traffic/zones";
@@ -367,7 +367,7 @@ export {
   type TakeLoanPayload,
 } from "./economy/loans";
 export { UPKEEP_SYSTEM, buildingUpkeepPerYear, chargeUpkeep, otherSpendingPerYear, recountRoadUpkeep, roadUpkeepPerYear, segmentUpkeepPerYear } from "./economy/upkeep";
-export { TAX_SYSTEM, buildingTaxByLine, buildingTaxPerYear, businessTaxOf, collectTax, residentialTaxOf, shopSalesScale, type BusinessTaxTerms, type JobsFilled, type JobsFilledIn, type TaxByLine } from "./economy/tax";
+export { TAX_SYSTEM, buildingTaxByLine, buildingTaxPerYear, businessTaxOf, collectTax, freightOutputShare, residentialTaxOf, residentsSpending, shopSalesPerJob, type BusinessTaxTerms, type JobsFilled, type JobsFilledIn, type TaxByLine } from "./economy/tax";
 export { areaBudget, blockBudget, blockBudgets, blockBudgetsWith, budgetAreasOfSlots, chunkBudget, type AreaBudget, type BlockBudgets } from "./economy/block-budget";
 export { LAND_VALUE_BALANCE, LAND_VALUE_MAX, checkLandValueBalance } from "./landvalue/balance";
 export type { Falloff, IndustrySource, LandValueBalance } from "./landvalue/balance";

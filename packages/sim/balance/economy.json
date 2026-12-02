@@ -129,7 +129,13 @@
         "placeholder": true
       }
     },
-    "source": "Business tax follows activity (PRD, \"M4 Economy\"). M4 has no trips or freight, so a shop's sales and an office's or factory's output follow its jobs filled (M4-06): `salesPerJob` dollars a year for each shop job filled, scaled down while the city's shop jobs filled are more than its residents' spending power keeps busy (demand.json), and `outputPerJob` for each office or factory job filled, a factory's only while its road reaches an outside connection. M5 swaps in trips and freight and keeps the rates."
+    "freightDelayThreshold": {
+      "value": 1.25,
+      "sourceYear": 2026,
+      "placeholder": true,
+      "source": "Placeholder, to tune in #486. A factory's freight delay is its freight's time on its routes at the congested times over the time at free-flow times (#480). Up to this delay its output is not cut; past it the output is this over the delay, so freight twice as slow as this ships half."
+    },
+    "source": "Business tax follows activity (PRD, \"M4 Economy\" and \"M5 Traffic\"). Since M5-16 (#480) a shop's sales are its share of the city's shopping trips times the residents' spending: what their spending power keeps busy (demand.json, `shopJobsPerSpending`) at `salesPerJob` dollars a shop job, M4's sales once a city has the shops it needs. A shop job sells at most `salesPerJob`. An office's output is `outputPerJob.office` for each office job filled, as in M4. A factory's output is `outputPerJob.industrial` for each job filled, only while its road reaches an outside connection, and cut by its freight's delay past `freightDelayThreshold`. The rates stay as M4 set them."
   },
   "value": {
     "perSquareMetre": {

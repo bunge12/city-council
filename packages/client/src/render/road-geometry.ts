@@ -236,7 +236,7 @@ export class SegPath {
   }
 
   /** Distance from node A at curve parameter `t`. */
-  private distanceAt(t: number): number {
+  distanceAt(t: number): number {
     if (!this.curved) return t * this.length;
     const k = t * this.steps;
     const i = Math.min(this.steps - 1, Math.max(0, Math.floor(k)));
@@ -1978,6 +1978,22 @@ function opensAt(openings: readonly Opening[], side: number, t: number): boolean
   return openings.some((o) => o.side === side && t > o.from && t < o.to);
 }
 
+/**
+ * The height segment `f.seg`'s surface is drawn at, `t` metres from node A:
+ * a bridge's deck, or the ground under the centre line lifted by the road's
+ * level. `deck` is `bridgeDeckLevel` of the map's water.
+ */
+export function roadHeightAlong(net: RoadNet, terrain: Terrain, f: SegPath, deck: number): (t: number) => number {
+  const seg = f.seg;
+  const hA = net.nodeHeight[net.segA[seg] ?? 0] ?? 0;
+  const hB = net.nodeHeight[net.segB[seg] ?? 0] ?? 0;
+  if (net.segLevelA[seg] === LEVEL_BRIDGE) return (t) => bridgeDeckHeight(hA, hB, f.length, t, deck, f.type.maxSlope);
+  return (t) => {
+    const p = f.point(t);
+    return heightAt(terrain, p.x, p.z) + levelLift(net, seg, t, f.length);
+  };
+}
+
 function segmentDraw(net: RoadNet, terrain: Terrain, seg: number, deck: number, junctions: (node: number) => Junction | null): SegmentDraw {
   const f = segPath(net, seg);
   const a = net.segA[seg] ?? 0;
@@ -1988,11 +2004,7 @@ function segmentDraw(net: RoadNet, terrain: Terrain, seg: number, deck: number, 
   const raised = isRaised(net, seg);
   const hA = net.nodeHeight[a] ?? 0;
   const hB = net.nodeHeight[b] ?? 0;
-  const deckAt = (t: number): number => {
-    if (isBridge) return bridgeDeckHeight(hA, hB, f.length, t, deck, f.type.maxSlope);
-    const p = f.point(t);
-    return heightAt(terrain, p.x, p.z) + levelLift(net, seg, t, f.length);
-  };
+  const deckAt = roadHeightAlong(net, terrain, f, deck);
   let body = f.stations(0, f.length, ROADS.sampleStep);
   if (isBridge) {
     // A station where each ramp meets the level deck, so the kink is drawn where it is.

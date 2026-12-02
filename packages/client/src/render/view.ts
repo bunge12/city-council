@@ -25,6 +25,7 @@ import { heightAt, mapSize, type Terrain } from "@city-council/sim";
 import { BUILDINGS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
+import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createBuildingLayer, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
@@ -154,6 +155,13 @@ export interface View {
   buildingTint(id: number): { wall: number; roof: number; trim: number } | null;
   /** Building `id`'s use as drawn (building-lod.ts, `IN_USE`, `VACANT`, `ABANDONED`), or null if it is not drawn (issue M3-17). */
   buildingUse(id: number): number | null;
+  /**
+   * The cars on screen (M5-19), drawn in the street band only and not in the
+   * underground view. Where they are comes from outside the renderer.
+   */
+  setCars(cars: readonly CarDraw[]): void;
+  /** Cars drawn in the last frame. */
+  carCount(): number;
   /** Switches the lighting to a graphics preset once its shaders are compiled. */
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
@@ -254,6 +262,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   /** The traffic colours last given, for a road layer made after them. */
   let traffic: { colours: Float32Array; segments: number } | null = null;
   let trafficOverlay = false;
+  const cars = createCarLayer(scene);
+  let carsShown = 0;
+  const carsVisible = (): boolean => band === "street" && !underground;
 
   /** Shows what is on screen for the underground view as it is now. */
   function showUnderground(): void {
@@ -536,6 +547,15 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot.decor.refresh(new Set(rebuilt.flatMap(neighbourhood)));
       return rebuilt;
     },
+    setCars(list) {
+      const on = carsVisible();
+      cars.setVisible(on);
+      cars.draw(on ? list : []);
+      // Moving cars change the frame every time; under cheap frames it is drawn.
+      if (cars.count() > 0 || carsShown > 0) dirty = true;
+      carsShown = cars.count();
+    },
+    carCount: () => cars.count(),
     setZoomBand(next, nextHeight) {
       band = next;
       height = nextHeight;

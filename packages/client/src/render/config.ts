@@ -569,6 +569,83 @@ export function featureOn(feature: VisualFeature, preset: Preset): boolean {
 }
 
 /**
+ * How many cars each preset draws in the street band (M5-19, PRD "Graphics
+ * presets": fewer cars at Low). `share` is the cars drawn for each vehicle
+ * on the roads in view: a segment carries its volume over its period, so at
+ * any moment about `volume × seconds to cross ÷ period seconds` vehicles are
+ * on it. Real traffic is sparse at street level (an avenue at 500 vehicles
+ * an hour has one every 100 m), so a share above 1 thickens it until the
+ * pattern reads, in proportion still. `most` caps the cars on screen, which
+ * is what a big city meets.
+ * `segments` is how many of the busiest segments in view the client asks the
+ * sim which pairs of zones cross them, and `pairs` how many of those pairs it
+ * asks for pops. Each question holds up the sim worker's steps while it is
+ * answered (#489: about 0.5 s and 0.15 s on the 500,000 city), so these stay
+ * small.
+ */
+export const CAR_COUNTS = {
+  low: { share: 1, most: 120, segments: 2, pairs: 4 },
+  balanced: { share: 2, most: 300, segments: 3, pairs: 8 },
+  high: { share: 3, most: 600, segments: 4, pairs: 12 },
+} as const satisfies Record<Preset, { share: number; most: number; segments: number; pairs: number }>;
+
+/**
+ * The cars on screen (M5-19). They run on a clock of their own, real seconds
+ * from the page's frames, never the game's: at 1x a game day is 10 s, so a
+ * car at game speed would cross the map in a tick. A car drives each road
+ * at its congested speed in the period shown, the segment's length over the
+ * traffic's time for it, times `carTimeScale`, whatever the game speed.
+ */
+export const CARS = {
+  /** Real metres a car covers for each metre the traffic's congested speed would take it in a second. */
+  carTimeScale: 2,
+  /** The period the cars drive in until a picker chooses another (PRD: the morning peak by default). */
+  period: 0,
+  /** Metres from the point the camera looks at that count as in view: roads, spawns and despawns. */
+  viewRadius: 450,
+  /** A car leaving the view this far past `viewRadius` is taken off, unless it is followed. */
+  leaveMargin: 150,
+  /** Real seconds the camera must hold still in the street band before the client asks the sim about the view. */
+  settleSeconds: 0.6,
+  /** A settled view this far, in metres, from the one last asked about is asked about again. */
+  askAgainMetres: 200,
+  /** Most cars one pop shows as at once: a pop of 80 people is a few cars, not 80. */
+  mostPerPop: 3,
+  /** Pops asked for on each pair, of at most the sim's TRIP_POPS_LIMIT. */
+  popsPerPair: 20,
+  /** Most cars spawned in one frame, so a new view fills over a few frames. */
+  spawnsPerFrame: 12,
+  /** Milliseconds of a frame spawning may take, past its first car: on the 500,000 city a route takes about 3 ms to work out (#489). */
+  spawnBudgetMs: 4,
+  /** Metres between points of a car's path, straight or curved, so it keeps to the ground between nodes. */
+  pathStep: 6,
+  /** Once the view is full a car comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
+  entryPoints: 8,
+  /** Most real seconds the cars move on in one frame: after a hidden tab they go on, not jump. */
+  mostSecondsPerFrame: 0.25,
+  /** Seconds to wait for the sim's answer to a question before asking about the view again. */
+  answerSeconds: 30,
+  /** Width of a lane, metres: a car drives this far right of the road's centre line per lane out, half a lane in. */
+  laneWidth: 3.5,
+  /** How far, in metres, a car's path may be from a lot's front to start or end there. */
+  attachRadius: 120,
+  /** Height of a car's body above the road, metres, so it does not sink into it. */
+  lift: 0.15,
+  /** The models, instanced one mesh each: length, width and height in metres, and their share of the cars. */
+  models: [
+    { name: "sedan", length: 4.6, width: 1.8, height: 1.4, share: 0.55 },
+    { name: "suv", length: 4.8, width: 1.9, height: 1.8, share: 0.3 },
+    { name: "van", length: 5.4, width: 2.0, height: 2.3, share: 0.15 },
+  ],
+  /** Body colours, sRGB hex, picked at spawn. */
+  colours: [0xd9d9d9, 0x2b2b2b, 0x8a1c1c, 0x1f3f7a, 0x6b6f73, 0xf2f2f0, 0x3d5c3a, 0xb8860b],
+  /** The followed or picked car's colour, sRGB hex. */
+  picked: 0xffcc33,
+  /** Screen pixels around a car a click still picks it within. */
+  pickPixels: 10,
+} as const;
+
+/**
  * The fixed daylight: one sun and one ambient light. No day and night cycle.
  * Colours are sRGB hex. `sun.direction` points from the scene towards the sun.
  * Without soft ambient the fill is one flat colour, `flat`, as bright overall

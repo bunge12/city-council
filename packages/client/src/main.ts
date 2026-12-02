@@ -108,11 +108,14 @@ import {
   setTrafficTrips,
   setViewReadout,
   setZoneHover,
+  showCar,
+  useCarPanel,
   useGraphics,
   useSound,
   useTrafficTrips,
   useUi,
   type BlockLabel,
+  type CarCard,
 } from "./ui/store";
 import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
 import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
@@ -120,6 +123,9 @@ import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
+import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
+import { buildingLines } from "./ui/BuildingReadout";
+import { goingLabel } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -428,6 +434,29 @@ void requestPersistence().then((result) => {
 
 /** The map on screen, once there is one. The road tool checks previews against it. */
 let shownTerrain: Terrain | null = null;
+
+// The cars on screen (M5-19): drawn from the routes the last assignment gave, asked of the sim and the mirror. They send nothing.
+const trafficCars = createTrafficCars({
+  state: () => mirror.state,
+  terrain: () => shownTerrain,
+  building: (id) => mirror.building(id),
+  segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
+  tripPops: (origin, destination, period, count) => mirror.tripPops(origin, destination, period, count),
+});
+// The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
+trafficCars.setPeriod(useUi.getState().trafficPeriod);
+useUi.subscribe((now, before) => {
+  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
+});
+
+/** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
+function carCard(car: Car): CarCard {
+  const name = (id: number): string => {
+    const b = mirror.building(id);
+    return b ? buildingLines(b).title : "Gone";
+  };
+  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
+}
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
 const planMode = new PlanDrafter({
@@ -859,9 +888,14 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const showRoads = (update: MirrorUpdate) => {
     const state = mirror.state;
     if (!state) return;
-    if (update.kind === "snapshot") view.showRoads(state.roads);
+    if (update.kind === "snapshot") {
+      view.showRoads(state.roads);
+      // A snapshot may be another city: nothing asked about the last one is used.
+      trafficCars.reset();
+    }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
+    trafficCars.roadsChanged();
     const roads = view.roadStats();
     if (roads) {
       setViewReadout({
@@ -1289,7 +1323,16 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (item >= 0) planMode.toggleSelected(item);
       return;
     }
-    // With the traffic overlay on and no tool, a click on a road opens its traffic panel, and anywhere else closes it (issue #482).
+    // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn in the street band only.
+    if (useUi.getState().tool === null && !useUi.getState().underground && rig.zoomBand() === "street") {
+      const pointer = controls.pointer();
+      const car = pointer ? carAtPointer(pointer) : null;
+      if (car) {
+        showCar(carCard(car));
+        return;
+      }
+    }
+    // With the traffic overlay on and no tool, a click on a road opens its traffic panel, and anywhere else closes it (issue #482). A car on it is picked first.
     if (useUi.getState().tool === null && useUi.getState().overlay === "traffic") {
       const pointer = controls.pointer();
       const picked = pointer ? segmentAt(pointer) : -1;
@@ -1890,6 +1933,71 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     pickedOutlines = picked.size === 0 ? outlines : outlines.map((o) => (picked.has(o.item) ? { ...o, look: "selected" as const } : o));
     return pickedOutlines;
   };
+  /** `?nocars` leaves the cars off, so a frame time can be taken with and without them (M5-19). */
+  const carsOn = !new URLSearchParams(location.search).has("nocars");
+  /** The camera's pose as a key: any move the player makes changes it. */
+  const poseKey = (): string => {
+    const q = rig.pose;
+    return `${q.target.x},${q.target.z},${q.distance},${q.yaw},${q.pitch}`;
+  };
+  /** The pose the camera was left in after following a car last frame, or null when no car is followed. */
+  let followPose: string | null = null;
+  /**
+   * The cars' frame (M5-19): Follow from the car panel, the cars moved on
+   * their own clock, the followed car kept under the camera until it
+   * arrives or the player moves the camera, and the cars handed to the view.
+   */
+  /** World point (x, y, z) on screen, or null when it is behind the camera. */
+  const projectAhead = (x: number, y: number, z: number): { x: number; y: number } | null => {
+    v.set(x, y, z).project(view.camera);
+    if (v.z > 1) return null;
+    return { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight };
+  };
+  /** The car drawn under screen point `p`, or null, unless a building stands between it and the camera. */
+  function carAtPointer(p: { x: number; y: number }): Car | null {
+    const car = trafficCars.pickAt(p.x, p.y, projectAhead);
+    if (!car) return null;
+    const c = view.camera.position;
+    const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
+    return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
+  }
+  const moveCars = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
+    if (!carsOn) return;
+    try {
+      carsFrame(seconds, band);
+    } catch (error) {
+      // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
+      console.error("cars:", error);
+      trafficCars.reset();
+      view.setCars([]);
+    }
+  };
+  const carsFrame = (seconds: number, band: ReturnType<typeof rig.zoomBand>): void => {
+    const panel = useCarPanel.getState();
+    const want = panel.following && panel.car ? panel.car.id : null;
+    if (want !== trafficCars.followed()) {
+      trafficCars.follow(want);
+      followPose = null;
+      if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
+    }
+    const target = rig.pose.target;
+    trafficCars.update(seconds, { band, x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted });
+    const arrived = trafficCars.takeArrived();
+    if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
+    const id = trafficCars.followed();
+    if (id === null) followPose = null;
+    else if (followPose !== null && poseKey() !== followPose) {
+      // The player moved the camera: the car is let go.
+      trafficCars.follow(null);
+      followPose = null;
+      useCarPanel.setState({ following: false });
+    } else {
+      const car = trafficCars.car(id);
+      if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
+      followPose = poseKey();
+    }
+    view.setCars(trafficCars.draws());
+  };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   view.onBeforeFrame((seconds) => {
@@ -1898,6 +2006,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const band = rig.zoomBand();
     document.body.dataset["zoomBand"] = band;
     view.setZoomBand(band, rig.heightAboveGround());
+    moveCars(seconds, band);
     // The construction layer is heard in the street band only, so only there are the buildings going up looked for.
     sites.length = 0;
     const width = canvas.clientWidth;
@@ -2175,6 +2284,37 @@ function untilMirrorAt(tick: number): Promise<number> {
   });
 }
 
+/** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
+interface CarsState extends CarsReport {
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number }[];
+}
+
+function carsState(): CarsState {
+  return {
+    ...trafficCars.report(),
+    cars: trafficCars.cars().map((c) => ({
+      id: c.id,
+      pop: c.pop,
+      size: c.size,
+      trip: c.trip,
+      home: c.home,
+      place: c.place,
+      origin: c.origin,
+      destination: c.destination,
+      period: c.period,
+      x: c.at.x,
+      y: c.at.y,
+      z: c.at.z,
+      seg: c.at.seg,
+      seconds: c.seconds,
+      duration: c.path.duration,
+      length: c.path.length,
+      endX: c.path.x[c.path.x.length - 1] ?? 0,
+      endZ: c.path.z[c.path.z.length - 1] ?? 0,
+    })),
+  };
+}
+
 // For Playwright and the console. It only reads the mirror and sends
 // commands, the same as the UI does.
 declare global {
@@ -2206,6 +2346,8 @@ declare global {
       holdJobs: () => Promise<number>;
       /** Hands the job worker's outputs over again. */
       releaseJobs: () => Promise<number>;
+      /** The cars on screen and what they stand for (M5-19). Read only. */
+      cars: () => CarsState;
       /** The cues the sound engine was asked to play, oldest first, and what became of each (issue M3-02). */
       sound: {
         cues: () => CueRecord[];
@@ -2238,4 +2380,5 @@ window.cityCouncil = {
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report() },
+  cars: carsState,
 };

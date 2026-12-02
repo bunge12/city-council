@@ -8,6 +8,7 @@ import { CityMenu } from "./CityMenu";
 import { DebugPanel } from "./DebugPanel";
 import { BulldozeTag } from "./BulldozeTag";
 import { BuildingReadout } from "./BuildingReadout";
+import { CarPanel } from "./CarPanel";
 import { EditReadout } from "./EditReadout";
 import { ServicesContext, useServices, useSim } from "./hooks";
 import { MilestoneNotice } from "./MilestoneNotice";
@@ -174,6 +175,7 @@ function Shell() {
         <TrafficLegend />
         <TrafficPanel />
         <PlanPanel />
+        <CarPanel />
         <Notes />
       </div>
       {/* Top right: settings and statistics, and the panels they open, under their buttons. */}
