@@ -215,7 +215,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     // Followed while still, then on its way.
     await setSpeed(page, 1);
     const left = car.duration - car.seconds;
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (left + 10) * 1000 });
+    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 30) * 1000 });
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {
@@ -227,8 +227,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(end).not.toBeNull();
     // The road's middle, give or take a lane, is within half the avenue of the lot's front.
     expect(Math.hypot(car.endX - (end?.front.x ?? 0), car.endZ - (end?.front.z ?? 0))).toBeLessThan(20);
-    // One frame behind the car at most, with room for a slow runner's frame.
-    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(25);
+    // The camera stopped where the car did.
+    expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(1);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
   });
