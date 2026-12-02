@@ -231,9 +231,9 @@ describe("assignment in a town (#477)", () => {
 describe("routing long trips by group (#478)", () => {
   it("loads every pair on the route pairRoute gives it, near and long, outside connections included", () => {
     const state = cloneState(town);
-    const work = prepareAssignment(assignmentInput(state));
-    const { cars: pass } = passOf(work, MORNING);
-    const cost = wayCosts(work, work.input.time, MORNING);
+    const work = prepareAssignment(assignmentInput(state, MORNING));
+    const { cars: pass } = passOf(work);
+    const cost = wayCosts(work, work.input.time);
     const expected = new Float64Array(pass.length);
     let near = 0;
     let long = 0;
@@ -268,7 +268,7 @@ describe("routing long trips by group (#478)", () => {
 
   it("starts a long trip's route at its own zone and ends it at its destination", () => {
     const state = cloneState(town);
-    const work = prepareAssignment(assignmentInput(state));
+    const work = prepareAssignment(assignmentInput(state, MORNING));
     const r = state.roads;
     // A commute out through the stub: from a zone of the town to the outside connection.
     const o = work.zones.buildingZone.find((z, id) => z >= 0 && (state.buildings.flags[id] ?? 0) !== 0) as number;
@@ -276,7 +276,7 @@ describe("routing long trips by group (#478)", () => {
     const north = state.connections.reduce((best, node, c) => (Math.hypot((r.nodeX[node] ?? 0) - STUB.x, (r.nodeZ[node] ?? 0) - STUB.z) < Math.hypot((r.nodeX[state.connections[best] ?? 0] ?? 0) - STUB.x, (r.nodeZ[state.connections[best] ?? 0] ?? 0) - STUB.z) ? c : best), 0);
     const d = OUTSIDE_DESTINATION + north;
     expect(nearTrip(work, o, d)).toBe(false);
-    const route = pairRoute(work, wayCosts(work, work.input.time, MORNING), o, d)?.segments ?? [];
+    const route = pairRoute(work, wayCosts(work, work.input.time), o, d)?.segments ?? [];
     expect(route.length).toBeGreaterThan(0);
     // Each segment follows the last, from one of the origin's joins to the connection's node.
     const joins = new Set(zoneJoins(work.zones, o).map((j) => j.node));

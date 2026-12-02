@@ -147,7 +147,7 @@ export class AssignedRoutes {
     if (!this.landed || origin === destination) return null;
     let cost = this.costs[period] ?? null;
     if (cost === null) {
-      cost = wayCosts(this.router, this.time, period);
+      cost = wayCosts(this.router, this.time, period, P);
       this.costs[period] = cost;
     }
     const route = pairRoute(this.router, cost, origin, destination);
@@ -176,10 +176,11 @@ export interface SegmentTrips {
   freight: Float64Array;
 }
 
-/** The assignment's input as it would be now, with the times the last pass routed on in place of the congested ones. */
-function routedInput(state: SimState): AssignmentInput {
-  const input = assignmentInput(state);
-  input.time = routedTimes(state, segmentIdLimit(state.roads));
+/** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
+function routedInput(state: SimState, period: number): AssignmentInput {
+  const input = assignmentInput(state, period);
+  const all = routedTimes(state, segmentIdLimit(state.roads));
+  input.time = Float64Array.from(input.time, (_, seg) => all[seg * P + period] ?? 0);
   return input;
 }
 
@@ -200,7 +201,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   const problem = checkPeriod(period);
   if (problem !== null) return { ok: false, reason: problem };
   if (state.traffic.from < 0) return { ok: false, reason: "no assignment has landed yet" };
-  const input = routedInput(state);
+  const input = routedInput(state, period);
   const work = prepareAssignment(input);
   const origin: number[] = [];
   const destination: number[] = [];
@@ -222,7 +223,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
     }
     return into;
   };
-  routePairs(work, period, wayCosts(work, input.time, period), {
+  routePairs(work, period, wayCosts(work, input.time), {
     searched: (search) => search.crossings(segment, marks(search)),
     inside: (o, c, f) => {
       for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {

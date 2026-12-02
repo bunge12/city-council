@@ -15,7 +15,7 @@
 import { expect, test } from "vitest";
 import { prepareDerived } from "../src/index";
 import { PERIODS } from "../src/traffic/balance";
-import { assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { collect, hold } from "./budget";
 import { generate } from "./scale-cities";
 
@@ -27,16 +27,17 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   const { state } = generate(RESIDENTS);
   // What a host keeps current, so the copy pays only for itself.
   prepareDerived(state);
-  let input: AssignmentInput = assignmentInput(state);
-  // Two rounds of jobs, each period's output fed to the next, so the routes run on congested times.
+  // Two rounds of jobs landed in the city, one a period, so the routes run on congested times.
+  state.jobs = { ...state.jobs, flight: [] };
   for (let round = 0; round < 2; round++) {
     for (let p = 0; p < P; p++) {
-      input.period = Float64Array.of(p);
-      const output = runAssignment(input);
-      input = { ...input, volume: output.volume, freight: output.freight, time: output.time, routed: output.routed };
+      const output = runAssignment(assignmentInput(state, p));
+      state.tick += 1;
+      applyAssignment(state, output);
     }
   }
-  const congested = input;
+  // The input of each period's job, timed in turn.
+  const inputs: AssignmentInput[] = PERIODS.map((_, p) => assignmentInput(state, p));
   let next = 0;
   const cases: [string, string, () => void][] = [
     ["assignment.input", "copying the assignment job's input out of state, in the step", () => void assignmentInput(state)],
@@ -44,9 +45,8 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
       "assignment.job",
       "the assignment job's work, one period, the four in turn",
       () => {
-        congested.period = Float64Array.of(next);
+        runAssignment(inputs[next] as AssignmentInput);
         next = (next + 1) % P;
-        runAssignment(congested);
       },
     ],
   ];
@@ -65,17 +65,17 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   }
 
   // The parts, once each, for the report.
-  const work = prepareAssignment(congested);
   const parts = PERIODS.map((period, p) => {
-    const routed = passOf(work, p);
-    blendPeriod(work, p, routed.cars, routed.freight);
+    const work = prepareAssignment(inputs[p] as AssignmentInput);
+    const routed = passOf(work);
+    blendPeriod(work, routed.cars, routed.freight);
     let loaded = 0;
     for (const v of routed.cars) if (v > 0) loaded++;
     return { period, segmentsLoaded: loaded };
   });
   let inputBytes = 0;
-  for (const a of Object.values(congested)) inputBytes += a.byteLength;
-  const report = { residents: RESIDENTS, inputBytes, segments: congested.segFlags.length, nodes: congested.nodeFlags.length, parts, meanMs, maxMs };
+  for (const a of Object.values(inputs[0] as AssignmentInput)) inputBytes += a.byteLength;
+  const report = { residents: RESIDENTS, inputBytes, segments: state.roads.segFlags.length, nodes: state.roads.nodeFlags.length, parts, meanMs, maxMs };
   await annotate(JSON.stringify(report, null, 2), "M5-14 assignment");
   console.log(JSON.stringify(report, null, 2));
   expect(parts.every((part) => part.segmentsLoaded > 0)).toBe(true);

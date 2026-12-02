@@ -71,11 +71,15 @@ export interface AssignmentInput extends TripsInput {
   segNextA: Int32Array;
   segNextB: Int32Array;
   segLength: Float64Array;
-  /** By segment and period: the volume, its freight part, the time and the time the last pass routed on, as they hold now (traffic.ts), 0 for a segment that is not a live road. */
+  /**
+   * By segment, in the period the job routes: the volume, its freight part
+   * and the time, as they hold now (traffic.ts), 0 for a segment that is
+   * not a live road. Only that period's: the start tick's step copies them,
+   * so the fewer bytes the better (#478).
+   */
   volume: Float64Array;
   freight: Float64Array;
   time: Float64Array;
-  routed: Float64Array;
   /** The start tick. */
   start: Float64Array;
   /** The period this job routes: the start's game day, in turn (`assignmentPeriod`). */
@@ -88,14 +92,15 @@ export interface AssignmentInput extends TripsInput {
  */
 export type RouteGraph = Pick<AssignmentInput, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segFlags" | "connections">;
 
-/** What the job gives: by segment and period, for every segment id when it started. */
+/** What the job gives: by segment, for every segment id when it started, in the period it routed. `apply` keeps the other periods' figures. */
 export interface AssignmentOutput extends JobData {
-  /** The start tick, for `apply` to tell which segments changed since. */
+  /** The start tick, for `apply` to tell which segments changed since, and the period routed. */
   start: Float64Array;
+  period: Float64Array;
   volume: Float64Array;
   freight: Float64Array;
   time: Float64Array;
-  /** The times the pass routed on: `input.time` in the period routed, and `input.routed` in the others. */
+  /** The times the pass routed on: `input.time`. */
   routed: Float64Array;
 }
 
@@ -104,33 +109,27 @@ export function assignmentPeriod(tick: number): number {
   return Math.floor(tick / TIME.ticksPerDay) % P;
 }
 
-/** Copies what the job reads out of `state` as it is now. Fresh arrays; writes nothing. */
-export function assignmentInput(state: SimState): AssignmentInput {
+/**
+ * Copies what the job reads out of `state` as it is now, to route period
+ * `period`: the one the start's game day falls on unless given. Fresh
+ * arrays; writes nothing.
+ */
+export function assignmentInput(state: SimState, period = assignmentPeriod(state.tick)): AssignmentInput {
   const net = state.roads;
   const segs = segmentIdLimit(net);
-  const volume = new Float64Array(segs * P);
-  const freight = new Float64Array(segs * P);
-  const time = new Float64Array(segs * P);
-  const routed = new Float64Array(segs * P);
-  // As trafficVolume, trafficFreight, trafficTime and trafficRoutedTime read them, a segment at a time.
+  const volume = new Float64Array(segs);
+  const freight = new Float64Array(segs);
+  const time = new Float64Array(segs);
+  // As trafficVolume, trafficFreight and trafficTime read them, in that period.
   const t = state.traffic;
   for (let seg = 0; seg < segs; seg++) {
     if (!isRoadSegment(net, seg)) continue;
-    const i = seg * P;
     if (trafficHolds(t, seg)) {
-      for (let k = i; k < i + P; k++) {
-        volume[k] = t.volume[k] ?? 0;
-        freight[k] = t.freight[k] ?? 0;
-        time[k] = t.time[k] ?? 0;
-        routed[k] = t.routed[k] ?? 0;
-      }
-    } else {
-      const t0 = freeFlowTime(net, seg, true);
-      for (let k = i; k < i + P; k++) {
-        time[k] = t0;
-        routed[k] = t0;
-      }
-    }
+      const i = seg * P + period;
+      volume[seg] = t.volume[i] ?? 0;
+      freight[seg] = t.freight[i] ?? 0;
+      time[seg] = t.time[i] ?? 0;
+    } else time[seg] = freeFlowTime(net, seg, true);
   }
   return {
     ...tripsInput(state),
@@ -141,9 +140,8 @@ export function assignmentInput(state: SimState): AssignmentInput {
     volume,
     freight,
     time,
-    routed,
     start: Float64Array.of(state.tick),
-    period: Float64Array.of(assignmentPeriod(state.tick)),
+    period: Float64Array.of(period),
   };
 }
 
@@ -257,13 +255,14 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
     ownFirst[z + 1] = own.length;
   }
 
-  // The periods not routed keep the figures they had; `assignPeriod` writes the one it routes.
+  // A segment that is not a live road keeps 0 everywhere; `assignPeriod` writes the rest.
   const output: AssignmentOutput = {
     start: input.start.slice(),
+    period: input.period.slice(),
     volume: input.volume.slice(),
     freight: input.freight.slice(),
     time: input.time.slice(),
-    routed: input.routed.slice(),
+    routed: input.time.slice(),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -297,16 +296,17 @@ function ownStreet(input: AssignmentInput, seg: number): boolean {
 }
 
 /**
- * By way of `router.rows`: the congested cost in period `period` in whole
- * route steps, the segment's time in `time` (by segment and period) plus
- * the delay of the junction the way enters.
+ * By way of `router.rows`: the congested cost in whole route steps, the
+ * segment's time plus the delay of the junction the way enters. `time`
+ * holds `periods` figures a segment, and the one read is `period`'s: a
+ * job's input holds one, state's traffic every period.
  */
-export function wayCosts(router: Router, time: Float64Array, period: number): Float64Array {
+export function wayCosts(router: Router, time: Float64Array, period = 0, periods = 1): Float64Array {
   const { delay, rows } = router;
   const cost = new Float64Array(rows.to.length);
   for (let w = 0; w < cost.length; w++) {
     const seg = rows.seg[w] ?? 0;
-    cost[w] = routeSteps((time[seg * P + period] ?? 0) + (delay[rows.to[w] ?? 0] ?? 0));
+    cost[w] = routeSteps((time[seg * periods + period] ?? 0) + (delay[rows.to[w] ?? 0] ?? 0));
   }
   return cost;
 }
@@ -413,9 +413,9 @@ function originRow(work: AssignmentWork, o: number, period: number, scratch: { c
  * a question about it (routes.ts, #489), and `pairRoute` routes one pair by
  * the same rules.
  */
-export function assignPeriod(work: AssignmentWork, period: number): void {
-  const { cars, freight } = passOf(work, period);
-  blendPeriod(work, period, cars, freight);
+export function assignPeriod(work: AssignmentWork): void {
+  const { cars, freight } = passOf(work);
+  blendPeriod(work, cars, freight);
 }
 
 /** What `routePairs` tells a walker, pair by pair. */
@@ -516,12 +516,13 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
   }
 }
 
-/** One period's all-or-nothing pass, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
-export function passOf(work: AssignmentWork, period: number): { cars: Float64Array; freight: Float64Array } {
+/** The all-or-nothing pass of the period the job routes, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
+export function passOf(work: AssignmentWork): { cars: Float64Array; freight: Float64Array } {
   const segs = work.input.segFlags.length;
+  const period = work.input.period[0] ?? 0;
   const pass = new Float64Array(segs);
   const passFreight = new Float64Array(segs);
-  routePairs(work, period, wayCosts(work, work.input.time, period), {
+  routePairs(work, period, wayCosts(work, work.input.time), {
     inside: (o, cars, freight) => {
       for (let j = work.ownFirst[o] ?? 0; j < (work.ownFirst[o + 1] ?? 0); j++) {
         const seg = work.ownSeg[j] ?? 0;
@@ -539,28 +540,26 @@ export function passOf(work: AssignmentWork, period: number): { cars: Float64Arr
   return { cars: pass, freight: passFreight };
 }
 
-/** Blends the pass of period `period` into the volumes, then works out each segment's time from the BPR curve, into `work.output`. */
-export function blendPeriod(work: AssignmentWork, period: number, pass: Float64Array, passFreight: Float64Array): void {
+/** Blends the pass into the volumes of the period the job routes, then works out each segment's time from the BPR curve, into `work.output`. */
+export function blendPeriod(work: AssignmentWork, pass: Float64Array, passFreight: Float64Array): void {
   const { input, output } = work;
   const segs = input.segFlags.length;
   // Blend, then the BPR curve.
   const share = TRAFFIC_BALANCE.assignment.blendShare.value;
   const alpha = TRAFFIC_BALANCE.congestion.alpha;
-  const hours = HOURS[period] ?? 0;
+  const hours = HOURS[input.period[0] ?? 0] ?? 0;
   const net = input as unknown as RoadNetwork;
   for (let seg = 0; seg < segs; seg++) {
     if (((input.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || input.segNetwork[seg] !== NETWORK_ROAD) continue;
-    const i = seg * P + period;
-    const old = input.volume[i] ?? 0;
-    const oldFreight = input.freight[i] ?? 0;
+    const old = input.volume[seg] ?? 0;
+    const oldFreight = input.freight[seg] ?? 0;
     const v = old + share * ((pass[seg] ?? 0) / CAR_UNITS - old);
     const f = oldFreight + share * ((passFreight[seg] ?? 0) / CAR_UNITS - oldFreight);
-    output.volume[i] = v;
-    output.freight[i] = f;
-    output.routed[i] = input.time[i] ?? 0;
+    output.volume[seg] = v;
+    output.freight[seg] = f;
     const r = v / ((CAPACITY_PER_HOUR[input.segType[seg] ?? 0] ?? 1) * hours);
     const r2 = r * r;
-    output.time[i] = freeFlowTime(net, seg, true) * (1 + alpha * r2 * r2);
+    output.time[seg] = freeFlowTime(net, seg, true) * (1 + alpha * r2 * r2);
   }
 }
 
@@ -630,36 +629,48 @@ export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick
 /** The whole job's work: the pass of the period it routes, on one input. A pure function of `input`. */
 export function runAssignment(input: AssignmentInput): AssignmentOutput {
   const work = prepareAssignment(input);
-  assignPeriod(work, input.period[0] ?? 0);
+  assignPeriod(work);
   return work.output;
 }
 
 /**
- * Writes `output` into state: the figures of every live road segment no
- * command touched since the job started, and empty figures at free-flow
- * time for the rest (traffic.ts). Every array is new.
+ * Writes `output` into state. A live road segment no command touched since
+ * the job started gets the job's figures in the period it routed, and in
+ * the other periods the figures it held when the job started, which are
+ * what state still holds for it: nothing writes them between landings, and
+ * one changed before the job started reads as empty at free flow
+ * (traffic.ts). Any other segment is empty at free flow in every period.
+ * Every array is new.
  */
 export function applyAssignment(state: SimState, output: AssignmentOutput): void {
   const net = state.roads;
+  const old = state.traffic;
   const start = output.start[0] ?? 0;
+  const routedPeriod = output.period[0] ?? 0;
   const segs = segmentIdLimit(net);
-  const had = output.volume.length / P;
+  const had = output.volume.length;
   const volume = new Float64Array(segs * P);
   const freight = new Float64Array(segs * P);
   const time = new Float64Array(segs * P);
   const routed = new Float64Array(segs * P);
-  const { stamp } = state.traffic;
+  const { stamp } = old;
   for (let seg = 0; seg < segs; seg++) {
     if (!isRoadSegment(net, seg)) continue;
-    const kept = seg < had && (seg < stamp.length ? (stamp[seg] ?? 0) : 0) < start && (output.time[seg * P] ?? 0) > 0;
-    const t0 = kept ? 0 : freeFlowTime(net, seg, true);
+    const kept = seg < had && (seg < stamp.length ? (stamp[seg] ?? 0) : 0) < start && (output.time[seg] ?? 0) > 0;
+    const t0 = freeFlowTime(net, seg, true);
+    const held = kept && trafficHolds(old, seg);
     for (let p = 0; p < P; p++) {
       const i = seg * P + p;
-      if (kept) {
-        volume[i] = output.volume[i] ?? 0;
-        freight[i] = output.freight[i] ?? 0;
-        time[i] = output.time[i] ?? 0;
-        routed[i] = output.routed[i] ?? 0;
+      if (kept && p === routedPeriod) {
+        volume[i] = output.volume[seg] ?? 0;
+        freight[i] = output.freight[seg] ?? 0;
+        time[i] = output.time[seg] ?? 0;
+        routed[i] = output.routed[seg] ?? 0;
+      } else if (held) {
+        volume[i] = old.volume[i] ?? 0;
+        freight[i] = old.freight[i] ?? 0;
+        time[i] = old.time[i] ?? 0;
+        routed[i] = old.routed[i] ?? 0;
       } else {
         time[i] = t0;
         routed[i] = t0;
@@ -669,18 +680,19 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   state.traffic = { stamp, from: start, volume, freight, time, routed };
 }
 
-const OUTPUT_KEYS = ["start", "volume", "freight", "time", "routed"] as const;
+const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick and four Float64Arrays by segment and period";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the period and four Float64Arrays by segment";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
+  const period = (o["period"] as Float64Array)[0];
+  if ((o["period"] as Float64Array).length !== 1 || !Number.isSafeInteger(period) || (period as number) < 0 || (period as number) >= P) return "its period is not a period";
   const length = (o["volume"] as Float64Array).length;
-  if (length % P !== 0) return "its arrays are not whole segments";
   for (const key of ["volume", "freight", "time", "routed"] as const) {
     const array = o[key] as Float64Array;
     if (array.length !== length) return "its arrays differ in length";
