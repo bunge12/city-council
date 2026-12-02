@@ -47,6 +47,13 @@
 // `outsideRoute` takes away, and is part of what the systems that act on
 // demand read (`demandPull`).
 //
+// The commercial and industrial bars each have a part for freight stuck in
+// traffic (M5-16, #480): the city's freight delay, its freight's time on its
+// routes at congested times over the time at free-flow times, weighted by
+// freight (`cityFreightDelay`, from what the last assignment jobs left in
+// state), less 1, times the bar's `freightDelay` weight, 0 or less. It is 0
+// on clear roads and before any job landed.
+//
 // Each bar's last part is what is already waiting (#420): homes still
 // filling on residential, open jobs in the zone's workplaces on the others
 // (pull.ts, `WAITING_PART`). The grower holds a zone back while too many of
@@ -82,6 +89,7 @@ import { workplacesHeldBy } from "../pops/open-jobs";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { cellsSettled } from "../zoning/cell-index";
 import { taxPressures } from "../economy/tax-rates";
+import { cityFreightDelay } from "../traffic/traffic";
 
 /** The four bars, in the order state, deltas and the debug panel hold them. */
 export const DEMAND_BARS = ["residential", "commercial", "office", "industrial"] as const;
@@ -95,9 +103,9 @@ export type DemandBar = (typeof DEMAND_BARS)[number];
  */
 export const DEMAND_PARTS = {
   residential: ["openJobs", "unemployment", "satisfaction", "tax", "outsidePull", "homesFilling"],
-  commercial: ["spendingPower", "availableWorkers", "shopSurplus", "tax", "jobsOpen"],
+  commercial: ["spendingPower", "availableWorkers", "shopSurplus", "freightDelay", "tax", "jobsOpen"],
   office: ["educatedWorkers", "serviceBuyers", "tax", "jobsOpen"],
-  industrial: ["unemployedWorkers", "goodsNeeded", "openOfficeJobs", "tax", "outsideRoute", "jobsOpen"],
+  industrial: ["unemployedWorkers", "goodsNeeded", "openOfficeJobs", "freightDelay", "tax", "outsideRoute", "jobsOpen"],
 } as const satisfies Record<DemandBar, readonly string[]>;
 
 /** One bar: its value and the parts it is the sum of. */
@@ -152,6 +160,13 @@ export interface DemandInputs {
    * its default and every tax part is 0.
    */
   taxRates?: ArrayLike<number>;
+  /**
+   * The city's freight delay (M5-16, #480): its freight's time on its routes
+   * at congested times over its time at free-flow times, weighted by
+   * freight, 1 or more (`cityFreightDelay`). The commercial and industrial
+   * bars read it less 1. Left out, the roads are clear.
+   */
+  freightDelay?: number;
 }
 
 /** Each bar's parts as the inputs put them today, before the day's share is taken. */
@@ -217,6 +232,8 @@ export function demandTargets(inputs: DemandInputs, balance: DemandBalance = DEM
   // shops, against shop jobs beyond what the spending keeps busy. The
   // spending keeps at most one shop job busy per worker, so a city with
   // more shop jobs than workers does not want shops.
+  // Freight stuck in traffic holds back shops and factories alike (#480).
+  const delay = positive((inputs.freightDelay ?? 1) - 1);
   const c = balance.commercial;
   const spending = spendingPower(t, balance);
   // Shops cannot staff more jobs than the city has workers.
@@ -225,6 +242,7 @@ export function demandTargets(inputs: DemandInputs, balance: DemandBalance = DEM
     spendingPower: c.spendingPower * per(positive(servedJobs - shopJobs), servedJobs),
     availableWorkers: c.availableWorkers * per(unemployed, workers),
     shopSurplus: c.shopSurplus * per(positive(shopJobs - servedJobs), shopJobs),
+    freightDelay: delay === 0 ? 0 : c.freightDelay * delay,
     tax: 0,
   };
 
@@ -249,11 +267,13 @@ export function demandTargets(inputs: DemandInputs, balance: DemandBalance = DEM
   const unemployedPart = i.unemployedWorkers * per(unemployed * per(low + medium, residents), workers);
   const goodsPart = i.goodsNeeded * per(positive(goodsJobs - factoryJobs), goodsJobs);
   const officePart = i.openOfficeJobs * per(openOffice, workers);
-  const industrySum = unemployedPart + goodsPart + officePart;
+  const freightPart = delay === 0 ? 0 : i.freightDelay * delay;
+  const industrySum = unemployedPart + goodsPart + officePart + freightPart;
   const industrial: Record<string, number> = {
     unemployedWorkers: unemployedPart,
     goodsNeeded: goodsPart,
     openOfficeJobs: officePart,
+    freightDelay: freightPart,
     tax: 0,
     outsideRoute: inputs.segmentsOutside === 0 && industrySum > 0 ? -industrySum : 0,
   };
@@ -275,7 +295,7 @@ export function demandTargets(inputs: DemandInputs, balance: DemandBalance = DEM
       parts["tax"] = tax;
       // Without a road out, the industrial bar's route part takes away the tax part too.
       if (bar === "industrial" && inputs.segmentsOutside === 0) {
-        const others = (parts["unemployedWorkers"] ?? 0) + (parts["goodsNeeded"] ?? 0) + (parts["openOfficeJobs"] ?? 0) + tax;
+        const others = (parts["unemployedWorkers"] ?? 0) + (parts["goodsNeeded"] ?? 0) + (parts["openOfficeJobs"] ?? 0) + (parts["freightDelay"] ?? 0) + tax;
         parts["outsideRoute"] = others > 0 ? -others : 0;
       }
       fitInRange(parts, DEMAND_PARTS[bar]);
@@ -376,6 +396,7 @@ export function updateDemand(state: SimState): void {
     segmentsOutside: segmentsReachingOutside(state),
     highestPopulation: state.stats.highestPopulation,
     taxRates: state.budget.taxRates,
+    freightDelay: cityFreightDelay(state.traffic),
     ...(settled ? { waiting: waitingShares(state) } : {}),
   });
   if (!settled) for (const bar of DEMAND_BARS) targets[bar][WAITING_PART[bar]] = state.demand[bar].parts[WAITING_PART[bar]] ?? 0;

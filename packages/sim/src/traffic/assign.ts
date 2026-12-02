@@ -59,7 +59,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_PERIODS } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, shopWorkersByZone, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
@@ -102,6 +102,14 @@ export interface AssignmentOutput extends JobData {
   time: Float64Array;
   /** The times the pass routed on: `input.time`. */
   routed: Float64Array;
+  /** By traffic zone, from the trip table (#480): shopping cars a day bound for its shops, in thousandths, and the people working in its shops. */
+  shopTrips: Float64Array;
+  shopWorkers: Float64Array;
+  /** The city's shopping cars a day, in thousandths: bound for a shop, with none in reach, or with no road. One figure. */
+  shopTripsMade: Float64Array;
+  /** By traffic zone, in the period routed: its freight's vehicle-seconds on its routes at the times routed on, and on the same routes at free-flow times (#480). */
+  freightCongested: Float64Array;
+  freightFree: Float64Array;
 }
 
 /** The period the job started on `tick` routes: one a game day, in the order of PERIODS, the morning peak on each fourth day from the first. */
@@ -155,8 +163,8 @@ export function assignmentInput(state: SimState, period = assignmentPeriod(state
 
 // ---- Rules read from the balance ----
 
-/** By road type: vehicles an hour over all its lanes. */
-const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
+/** By road type: vehicles an hour over all its lanes, read from the balance on each pass, so a test may change one. */
+const capacityPerHour = (): Float64Array => Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
 /** By road type: whether it runs one way, A to B. */
 const ONE_WAY = Uint8Array.from(ROAD_TYPES, (t) => (t.oneWay ? 1 : 0));
 /** By road type: whether its ground segments are a zone's own streets. */
@@ -271,6 +279,11 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
     freight: input.freight.slice(),
     time: input.time.slice(),
     routed: input.time.slice(),
+    shopTrips: new Float64Array(TRAFFIC_ZONES),
+    shopWorkers: shopWorkersByZone(input, zones),
+    shopTripsMade: new Float64Array(1),
+    freightCongested: new Float64Array(TRAFFIC_ZONES),
+    freightFree: new Float64Array(TRAFFIC_ZONES),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -422,8 +435,30 @@ function originRow(work: AssignmentWork, o: number, period: number, scratch: { c
  * the same rules.
  */
 export function assignPeriod(work: AssignmentWork): void {
+  countShopping(work);
   const { cars, freight } = passOf(work);
   blendPeriod(work, cars, freight);
+}
+
+/**
+ * What each zone's shops receive, into `work.output` (#480): every period's
+ * shopping cars bound for the zone, the whole day's, in thousandths, and the
+ * city's shopping in all, with what found no shop in reach or no road.
+ */
+export function countShopping(work: AssignmentWork): void {
+  const { table, output } = work;
+  const { shopping } = table;
+  const shopTrips = output.shopTrips;
+  shopTrips.fill(0);
+  let received = 0;
+  for (let k = 0; k < shopping.to.length; k++) {
+    let day = 0;
+    for (let p = 0; p < P; p++) day += shopping.cars[k * P + p] ?? 0;
+    const d = shopping.to[k] ?? 0;
+    shopTrips[d] = (shopTrips[d] ?? 0) + day;
+    received += day;
+  }
+  output.shopTripsMade[0] = received + (table.unservedCars[1] ?? 0) + (table.droppedCars[1] ?? 0);
 }
 
 /** What `routePairs` tells a walker, pair by pair. */
@@ -524,12 +559,32 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
   }
 }
 
-/** The all-or-nothing pass of the period the job routes, before the blend: by segment, thousandths of a car, and of them freight. Whole numbers on routes, shares of them on a zone's own streets. */
+/**
+ * The all-or-nothing pass of the period the job routes, before the blend: by
+ * segment, thousandths of a car, and of them freight. Whole numbers on
+ * routes, shares of them on a zone's own streets.
+ *
+ * It also times each origin zone's freight on its routes into
+ * `work.output` (#480): the route steps to where each trip arrives at the
+ * times routed on, and on the same route at free-flow times, each edge's
+ * free-flow time plus its junction's delay to the nearest step, as the
+ * search prices them, both from the same start time. Each is weighted by
+ * the pair's freight, summed in whole thousandths of a vehicle times whole
+ * steps in the order the pairs are walked, and turned into vehicle-seconds
+ * once at the end. Freight inside one zone has no route and is not timed.
+ */
 export function passOf(work: AssignmentWork): { cars: Float64Array; freight: Float64Array } {
   const segs = work.input.segFlags.length;
   const period = work.input.period[0] ?? 0;
   const pass = new Float64Array(segs);
   const passFreight = new Float64Array(segs);
+  const net = work.input as unknown as RoadNetwork;
+  const segFree = new Float64Array(segs);
+  for (let seg = 0; seg < segs; seg++) if (((work.input.segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && work.input.segNetwork[seg] === NETWORK_ROAD) segFree[seg] = freeFlowTime(net, seg, true);
+  const congested = work.output.freightCongested;
+  const free = work.output.freightFree;
+  congested.fill(0);
+  free.fill(0);
   routePairs(work, period, wayCosts(work, work.input.time), {
     inside: (o, cars, freight) => {
       for (let j = work.ownFirst[o] ?? 0; j < (work.ownFirst[o + 1] ?? 0); j++) {
@@ -539,12 +594,22 @@ export function passOf(work: AssignmentWork): { cars: Float64Array; freight: Flo
         passFreight[seg] = (passFreight[seg] ?? 0) + freight * share;
       }
     },
-    route: (_o, _d, cars, freight, local, node, group, arrive) => {
+    route: (o, _d, cars, freight, local, node, group, arrive) => {
       local.load(node, cars, freight);
       group?.load(arrive, cars, freight);
+      if (freight === 0) return;
+      const atTimes = local.stepsTo(node) + (group ? group.stepsTo(arrive) : 0);
+      const atFree = local.freeStepsTo(node, segFree, work.delay) + (group ? group.freeStepsTo(arrive, segFree, work.delay) : 0);
+      congested[o] = (congested[o] ?? 0) + freight * atTimes;
+      free[o] = (free[o] ?? 0) + freight * atFree;
     },
     done: (search) => search.carry(pass, passFreight),
   });
+  const toSeconds = ROUTE_STEP / CAR_UNITS;
+  for (let z = 0; z < congested.length; z++) {
+    congested[z] = (congested[z] ?? 0) * toSeconds;
+    free[z] = (free[z] ?? 0) * toSeconds;
+  }
   return { cars: pass, freight: passFreight };
 }
 
@@ -556,6 +621,7 @@ export function blendPeriod(work: AssignmentWork, pass: Float64Array, passFreigh
   const share = TRAFFIC_BALANCE.assignment.blendShare.value;
   const alpha = TRAFFIC_BALANCE.congestion.alpha;
   const hours = HOURS[input.period[0] ?? 0] ?? 0;
+  const capacity = capacityPerHour();
   const net = input as unknown as RoadNetwork;
   for (let seg = 0; seg < segs; seg++) {
     if (((input.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || input.segNetwork[seg] !== NETWORK_ROAD) continue;
@@ -565,7 +631,7 @@ export function blendPeriod(work: AssignmentWork, pass: Float64Array, passFreigh
     const f = oldFreight + share * ((passFreight[seg] ?? 0) / CAR_UNITS - oldFreight);
     output.volume[seg] = v;
     output.freight[seg] = f;
-    const r = v / ((CAPACITY_PER_HOUR[input.segType[seg] ?? 0] ?? 1) * hours);
+    const r = v / ((capacity[input.segType[seg] ?? 0] ?? 1) * hours);
     const r2 = r * r;
     output.time[seg] = freeFlowTime(net, seg, true) * (1 + alpha * r2 * r2);
   }
@@ -712,16 +778,37 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       routed[i] = output.routed[seg] ?? 0;
     }
   }
-  state.traffic = { stamp, from: start, volume, freight, time, routed };
+  // The zones' figures (#480): the shopping from this job's table, and the freight times of the period it routed, the other periods' kept.
+  const zoneTimes = TRAFFIC_ZONES * P;
+  const freightCongested = old.freightCongested.length === zoneTimes ? old.freightCongested.slice() : new Float64Array(zoneTimes);
+  const freightFree = old.freightFree.length === zoneTimes ? old.freightFree.slice() : new Float64Array(zoneTimes);
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    freightCongested[z * P + routedPeriod] = output.freightCongested[z] ?? 0;
+    freightFree[z * P + routedPeriod] = output.freightFree[z] ?? 0;
+  }
+  state.traffic = {
+    stamp,
+    from: start,
+    volume,
+    freight,
+    time,
+    routed,
+    shopTrips: output.shopTrips,
+    shopWorkers: output.shopWorkers,
+    shopTripsMade: output.shopTripsMade[0] ?? 0,
+    freightCongested,
+    freightFree,
+  };
 }
 
-const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed"] as const;
+const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed", "shopTrips", "shopWorkers", "shopTripsMade", "freightCongested", "freightFree"] as const;
+const ZONE_KEYS = ["shopTrips", "shopWorkers", "freightCongested", "freightFree"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the period and four Float64Arrays by segment";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the period, four Float64Arrays by segment and the zones' figures";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -733,6 +820,13 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
     if (array.length !== length) return "its arrays differ in length";
     for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
+  for (const key of ZONE_KEYS) {
+    const array = o[key] as Float64Array;
+    if (array.length !== TRAFFIC_ZONES) return `its ${key} is not one figure a traffic zone`;
+    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+  }
+  const made = o["shopTripsMade"] as Float64Array;
+  if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
   return null;
 }
 
@@ -890,8 +984,14 @@ export class ZoneSearch {
    */
   private piece: Int32Array;
   private onPiece: Uint32Array;
+  /** By node: route steps to it at free-flow times along the route the search found, and the search number once worked out (`freeStepsTo`, #480). */
+  private freeAt: Float64Array;
+  private freeMark: Uint32Array;
+  private climb: number[] = [];
 
   constructor(nodes: number, piece: Int32Array) {
+    this.freeAt = new Float64Array(nodes);
+    this.freeMark = new Uint32Array(nodes);
     this.piece = piece;
     this.onPiece = new Uint32Array(nodes);
     this.time = new Float64Array(nodes);
@@ -915,6 +1015,37 @@ export class ZoneSearch {
   /** Route steps to `node` in the last search, from the zone's centre, or Infinity. */
   stepsTo(node: number): number {
     return this.reached(node) ? (this.time[node] ?? 0) : Infinity;
+  }
+
+  /**
+   * Route steps to settled `node` along the route the last search found, at
+   * free-flow times: the start time of the start it leaves from, then each
+   * edge's `segFree` seconds plus the delay of the junction it enters, to
+   * the nearest step as `wayCosts` prices them. Infinity if not reached.
+   * Worked out once a node a search, so routes sharing a stem walk it once.
+   */
+  freeStepsTo(node: number, segFree: Float64Array, delay: Float64Array): number {
+    if (!this.reached(node)) return Infinity;
+    const { via, parent, freeAt, freeMark, climb } = this;
+    const search = this.search;
+    let n = node;
+    while (freeMark[n] !== search) {
+      if ((via[n] ?? NONE) === NONE) {
+        freeAt[n] = this.time[n] ?? 0;
+        freeMark[n] = search;
+        break;
+      }
+      climb.push(n);
+      n = parent[n] ?? NONE;
+    }
+    let t = freeAt[n] ?? 0;
+    while (climb.length > 0) {
+      const c = climb.pop() as number;
+      t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[c] ?? 0));
+      freeAt[c] = t;
+      freeMark[c] = search;
+    }
+    return t;
   }
 
   /** Seconds to `node` in the last search, from the zone's centre. */
@@ -988,6 +1119,7 @@ export class ZoneSearch {
       this.mark.fill(0);
       this.target.fill(0);
       this.onPiece.fill(0);
+      this.freeMark.fill(0);
       this.search = 1;
     }
     // The buckets the last search left nodes in, from their bits.

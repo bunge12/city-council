@@ -23,7 +23,7 @@ import type { SegmentTrips, TripPops, TripQueryRefusal } from "./traffic/routes"
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 // ---- Client to sim ----
 

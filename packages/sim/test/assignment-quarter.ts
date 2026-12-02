@@ -47,10 +47,10 @@ export function queue(state: SimState, type: string, payload: unknown): void {
 /** The dog-leg the detour town is reached by instead of the straight street. */
 export const BEND = { x: 6200, z: 580 };
 
-/** The town, reached from the stub by the straight street, or by a dog-leg east of it. */
-export function grownTown(access: "direct" | "detour" = "direct"): SimState {
+/** The town, reached from the stub by the straight street, or by a dog-leg east of it; the straight road a street unless `link` says otherwise. */
+export function grownTown(access: "direct" | "detour" = "direct", link = "street"): SimState {
   const state = credited(createState(2026));
-  if (access === "direct") send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
+  if (access === "direct") send(state, "BuildRoad", { from: STUB, to: GATE, type: link });
   else {
     send(state, "BuildRoad", { from: STUB, to: BEND, type: "street" });
     send(state, "BuildRoad", { from: BEND, to: GATE, type: "street" });

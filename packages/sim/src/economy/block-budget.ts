@@ -44,7 +44,7 @@ import { outsideReachByNode } from "../roads/outside";
 import type { SimState } from "../state";
 import { CELL_RIGHT, fromLocal, segmentOfSlot } from "../zoning/cells";
 import { chunkAt } from "../zoning/cell-index";
-import { mayPay, shopSalesScale, yearlyTaxDue, type BusinessTaxTerms, type TaxByLine } from "./tax";
+import { lotsWhere, mayPay, residentsSpending, yearlyTaxDue, type BusinessTaxTerms, type TaxByLine } from "./tax";
 import { segmentUpkeepPerYear } from "./upkeep";
 
 /** One area's yearly figures, whole dollars. */
@@ -129,15 +129,16 @@ export function blockBudgetsWith(state: SimState, people: ArrayLike<number>, fil
   }
   const land = homes.length > 0 ? buildingValues(state, homes) : new Float64Array(0);
   const reach = outsideReachByNode(state);
-  const terms: BusinessTaxTerms = { rates: state.budget.taxRates, salesScale: shopSalesScale(state.stats.totals), reachesOutside: false };
+  const terms: BusinessTaxTerms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false };
   const chunks = buildingChunks(state);
+  const where = lotsWhere(state);
   let h = 0;
   for (const id of payers) {
     const isHome = homes[h] === id;
     const landValue = isHome ? (land[h++] ?? 0) : null;
     const type = BUILDING_TYPES[b.type[id] ?? 0];
     if (!type) continue;
-    yearlyTaxDue(state, id, type, filled[id] ?? 0, landValue, terms, reach, yearly);
+    yearlyTaxDue(state, id, type, filled[id] ?? 0, landValue, terms, reach, where, yearly);
     const tax = yearly[0] + yearly[1] + yearly[2] + yearly[3];
     if (tax === 0) continue;
     out.tax += tax;

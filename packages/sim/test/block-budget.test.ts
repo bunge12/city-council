@@ -16,7 +16,7 @@ import {
 } from "../src/index";
 import { BUILDING_TYPES } from "../src/buildings/balance";
 import { buildingIdLimit } from "../src/buildings/buildings";
-import { mayPay, shopSalesScale, yearlyTaxDue, type TaxByLine } from "../src/economy/tax";
+import { lotsWhere, mayPay, residentsSpending, yearlyTaxDue, type TaxByLine } from "../src/economy/tax";
 import { buildingValues } from "../src/landvalue/land-value";
 import { popIndexOf } from "../src/pops/where";
 import { outsideReachByNode } from "../src/roads/outside";
@@ -64,7 +64,8 @@ function cityTax(state: SimState): number {
   const b = state.buildings;
   const index = popIndexOf(state);
   const reach = outsideReachByNode(state);
-  const terms = { rates: state.budget.taxRates, salesScale: shopSalesScale(state.stats.totals), reachesOutside: false };
+  const terms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false };
+  const where = lotsWhere(state);
   const out: TaxByLine = [0, 0, 0, 0];
   let total = 0;
   for (let id = 0; id < buildingIdLimit(b); id++) {
@@ -73,7 +74,7 @@ function cityTax(state: SimState): number {
     if (!type) continue;
     const home = (b.residents[id] ?? 0) > 0 && (index.people[id] ?? 0) > 0;
     const land = home ? (buildingValues(state, [id])[0] ?? 0) : null;
-    yearlyTaxDue(state, id, type, index.filled[id] ?? 0, land, terms, reach, out);
+    yearlyTaxDue(state, id, type, index.filled[id] ?? 0, land, terms, reach, where, out);
     total += out[0] + out[1] + out[2] + out[3];
   }
   return total;
