@@ -252,6 +252,22 @@ describe("a tunnel's portal", () => {
     expect(top).toBeCloseTo(heightAt(terrain, 4250, Z) + ROADS.portals.height, 0);
   });
 
+  it("is set into earth that covers the ramp behind it until the ground hides it", () => {
+    const chunk = chunkAt(4250, Z);
+    const c = buildRoadChunk(net, terrain, chunk, [ramp], []).cover;
+    expect(c.indices.length).toBeGreaterThan(0);
+    // The ramp falls evenly from the ground at x = 4250 to the tunnel's level at x = 4450.
+    const fall = -(ROAD_LEVELS.tunnel ?? -10) / 200;
+    const hidden = 4250 + ROADS.portals.cover.hideDepth / fall;
+    const p = c.positions;
+    for (let x = 4252; x < hidden; x += 2) {
+      let top = -Infinity;
+      for (let i = 0; i < p.length; i += 3) if (Math.abs((p[i] ?? 0) - x) <= ROADS.portals.cover.step && Math.abs((p[i + 2] ?? 0) - Z) < 3) top = Math.max(top, p[i + 1] ?? 0);
+      // Over the road, lifted as it is drawn.
+      expect(top).toBeGreaterThan(heightAt(terrain, x, Z) - fall * (x - 4250) + ROADS.lift.base);
+    }
+  });
+
   it("keeps the street lights of the road coming in clear of its opening", () => {
     const chunk = chunkAt(4200, Z);
     const lamps = buildStreetChunk(net, terrain, chunk, [approach], []).lamps;

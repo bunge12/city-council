@@ -46,6 +46,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { ROADS } from "./config";
+import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 import {
   PROP_STRIDE,
   RoadChunks,
@@ -332,6 +333,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   // Portals are lit walls, not road: no lift off the ground, which would float them.
   const portalMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
   portalMaterial.name = "tunnel portals";
+  // The earth a portal is set into is coloured as the ground is. Made when the first portal is drawn.
+  let coverMaterial: MeshLambertNodeMaterial | null = null;
   const propMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
   propMaterial.name = "road props";
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
@@ -538,6 +541,27 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       if (!geometry) continue;
       const mesh = new Mesh(geometry, portalMaterial);
       mesh.name = `portals ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+      mesh.matrixAutoUpdate = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      roots.surface.add(mesh);
+      meshes.push(mesh);
+    }
+    for (const parts of [g, low]) {
+      const geometry = parts ? geometryOf(parts.cover) : null;
+      if (!geometry) continue;
+      // The terrain material colours by the height of the surface a vertex is on: here, its own.
+      const p = parts?.cover.positions ?? new Float32Array();
+      const heights = new Float32Array(p.length / 3);
+      for (let i = 0; i < heights.length; i++) heights[i] = p[i * 3 + 1] ?? 0;
+      geometry.setAttribute(SURFACE_HEIGHT_ATTRIBUTE, new BufferAttribute(heights, 1));
+      if (!coverMaterial) {
+        coverMaterial = createTerrainMaterial(terrain);
+        // Not "terrain": that names the ground's own material, which the page and its tests look for.
+        coverMaterial.name = "portal earth";
+      }
+      const mesh = new Mesh(geometry, coverMaterial);
+      mesh.name = `portal cover ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
       mesh.matrixAutoUpdate = false;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -763,6 +787,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (const m of [...Object.values(materials), ...Object.values(belowMaterials)]) m.dispose();
       kerbMaterial.dispose();
       portalMaterial.dispose();
+      coverMaterial?.dispose();
       propMaterial.dispose();
       for (const g of Object.values(propGeometries)) g.dispose();
     },
