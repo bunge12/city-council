@@ -75,10 +75,9 @@ The bench job also runs the bench on the commit before your change first, on the
 
 ### A red soak
 
-The soak's report, printed in its job log and written to `soak-report.json`, lists every step over the 20 ms budget in `slowSteps`. Each entry has the tick, each system's milliseconds and any collection that ran in the step. Start there.
+The soak's report is printed in its job log and written to `soak-report.json`. Start with `slowSteps`, the steps over the 20 ms budget, each with its tick, each system's milliseconds and any collection that ran in it.
 
 - **Compare with `main`.** The latest CI run on `main` prints the same report in its soak log. Pick one from a runner with the same CPU (`machine:`). The same systems slow at the same kinds of ticks on `main` point at the runner. A system or a pattern of ticks that `main` does not have is your change. That is how #533 found its daily job in the slow steps.
-- **Look at the start of the hour.** The soak sends most of its commands in the first 250 or so ticks, and `main` already uses most of its allowance of two slow steps per source there. Work that runs once a game day lands in that window too, and is often what tips it over.
 - **Read the collection counts.** `gc` in the report counts collections on the sim thread over the hour. A jump in minor ones (from about 340 to over 5,000 in #533) means something allocates on every turn of the event loop, such as a wait that polls with `setImmediate`. A jump in major ones means the heap grows faster.
 - **Trace collections on your machine.** Copy `vitest.soak.config.ts` and add `--trace-gc` and `--trace-gc-ignore-scavenger` to its `execArgv`. Node refuses `--trace-gc` in `NODE_OPTIONS`.
 
