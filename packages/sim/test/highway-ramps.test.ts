@@ -204,6 +204,41 @@ describe("where a ramp lands", () => {
   });
 });
 
+describe("a ramp off a highway at another level", () => {
+  it("leaves the highway at its level and changes level at its far end", () => {
+    const state = withHighway("elevated1");
+    ok(state, "BuildRoad", road([4300, 4500], [4300, 4200], "highwayRamp", "elevated1", "ground"));
+    const net = state.roads;
+    const off = nodeAt(state, 4300, 4500);
+    const ramps = segmentsOfType(state, RAMP);
+    expect(ramps).toHaveLength(2);
+    const first = ramps.find((s) => net.segA[s] === off) ?? -1;
+    const last = ramps.find((s) => s !== first) ?? -1;
+    // Level with the highway from the node, then the ramp down to the end.
+    expect([net.segLevelA[first], net.segLevelB[first]]).toEqual([LEVEL_ELEVATED_1, LEVEL_ELEVATED_1]);
+    expect([net.segLevelA[last], net.segLevelB[last]]).toEqual([LEVEL_ELEVATED_1, LEVEL_GROUND]);
+    expect(net.segB[last]).toBe(nodeAt(state, 4300, 4200));
+    expect(Math.abs(Math.round((net.nodeZ[net.segA[last] ?? -1] ?? 0) + NORTH - 4200))).toBe(47);
+  });
+
+  it("planned, prices the level stretch at the highway's level and the ramp by its share", () => {
+    const state = withHighway("elevated1");
+    const plan = planRoad(state.roads, terrainOf(SEED), road([4300, 4500], [4300, 4200], "highwayRamp", "elevated1", "ground"));
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(plan.plan.ramp?.piece).toBe(plan.plan.stops.length - 2);
+    expect(plan.plan.levels).toEqual([LEVEL_ELEVATED_1, LEVEL_ELEVATED_1]);
+  });
+
+  it("still climbs from its start when drawn up onto the highway from below", () => {
+    const state = withHighway("elevated1");
+    ok(state, "BuildRoad", road([4300, 4200], [4300, 4500], "highwayRamp", "ground", "elevated1"));
+    const net = state.roads;
+    const ramps = segmentsOfType(state, RAMP);
+    const first = ramps.find((s) => net.segA[s] === nodeAt(state, 4300, 4200)) ?? -1;
+    expect([net.segLevelA[first], net.segLevelB[first]]).toEqual([LEVEL_GROUND, LEVEL_ELEVATED_1]);
+  });
+});
+
 describe("what a ramp costs", () => {
   it("is the highway's price per lane-metre on the ground, and the elevated multiple raised", () => {
     const state = withHighway();
