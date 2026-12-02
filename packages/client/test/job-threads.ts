@@ -4,9 +4,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
+import { performance } from "node:perf_hooks";
+import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_threads";
 import { build } from "vite";
-import type { FromJobWorker, JobPort } from "../src/protocol/jobs";
+import type { JobData, JobRunner } from "@city-council/sim";
+import { jobBuffers, ownBuffers, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
 
 /**
  * job-thread.ts bundled for Node, so a worker thread can run it: it imports
@@ -43,5 +45,61 @@ export function startJobThread(file: string): { port: JobPort; stop(): Promise<n
       },
     },
     stop: () => worker.terminate(),
+  };
+}
+
+/** How long a synchronous wait for the job worker sleeps between looks at its port, milliseconds. */
+const LOOK_MS = 1;
+/** How long it waits for one answer before it gives up: a worker that died sends none, and an error event cannot arrive while the loop holds the thread. */
+const GIVE_UP_MS = 120_000;
+
+/**
+ * A job worker in a worker thread of its own, from the bundle at `file`,
+ * behind a `JobRunner` that a synchronous loop can use, as `replayFrom`'s
+ * is (#478). `start` posts the job's input, moved, and returns at once, so
+ * the work runs while the loop steps on; `take` blocks until the job's
+ * output is in, reading the worker's port directly. It waits for the
+ * worker to say it is ready before it returns.
+ */
+export function startSyncJobThread(file: string): { runner: JobRunner; stop(): Promise<number> } {
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(file, { workerData: { port: port2 }, transferList: [port2] });
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  const outputs = new Map<number, JobData>();
+  let ready = false;
+  /** Reads what the worker has sent until `until` holds, sleeping between looks. */
+  const waitFor = (until: () => boolean, what: string): void => {
+    const deadline = performance.now() + GIVE_UP_MS;
+    for (;;) {
+      for (let m = receiveMessageOnPort(port1); m; m = receiveMessageOnPort(port1)) {
+        const message = m.message as FromJobWorker;
+        if (message.type === "done") outputs.set(message.id, message.output);
+        else if (message.type === "failed") throw new Error(`job ${message.id} failed in the job worker: ${message.error}`);
+        else ready = true;
+      }
+      if (until()) return;
+      if (performance.now() > deadline) throw new Error(`the job worker sent nothing for ${GIVE_UP_MS / 1000} s while waiting for ${what}`);
+      Atomics.wait(sleep, 0, 0, LOOK_MS);
+    }
+  };
+  waitFor(() => ready, "it to start");
+  return {
+    runner: {
+      start: (job, input) => {
+        const own = ownBuffers(input);
+        const message: RunJobMessage = { type: "run", id: job.id, kind: job.kind, input: own };
+        port1.postMessage(message, jobBuffers(own));
+      },
+      take: (job) => {
+        waitFor(() => outputs.has(job.id), `job ${job.id} (${job.kind})`);
+        const output = outputs.get(job.id) as JobData;
+        outputs.delete(job.id);
+        return output;
+      },
+    },
+    stop: () => {
+      port1.close();
+      return worker.terminate();
+    },
   };
 }

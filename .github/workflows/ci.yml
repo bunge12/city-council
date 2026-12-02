@@ -114,8 +114,11 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # A missed budget runs the soak once more (issue #231), so a job can
-    # take twice its usual time and still pass.
-    timeout-minutes: 15
+    # take twice its usual time and still pass. 25 minutes since the daily
+    # assignment runs in the hour (#478): two hours of about 7 minutes on a
+    # typical runner, or one under the soak's 18 minute limit
+    # (packages/client/vitest.soak.config.ts) on the slowest.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0

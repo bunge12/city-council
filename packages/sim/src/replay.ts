@@ -2,6 +2,7 @@ import { enqueue } from "./commands";
 import type { LogEntry } from "./log";
 import { cloneState, createState, type SimState } from "./state";
 import { step } from "./step";
+import { INLINE_JOBS, type JobRunner } from "./jobs/jobs";
 
 /**
  * Rebuilds a city from its seed and command log. Each entry is queued on the
@@ -33,13 +34,15 @@ export function replay(seed: number, log: readonly LogEntry[], untilTick: number
  * is. For a city whose state holds more than its log rebuilds, such as a
  * generated scale city (M3-20), whose buildings and pops were placed
  * directly: the soak replays its hour onto the city it began with.
+ * `runner` runs the background jobs' work, inline unless given: the soak
+ * hands its replay a job worker, as a host does (#478).
  */
-export function replayFrom(start: SimState, log: readonly LogEntry[], untilTick: number): SimState {
-  return replayOnto(cloneState(start), log, untilTick);
+export function replayFrom(start: SimState, log: readonly LogEntry[], untilTick: number, runner: JobRunner = INLINE_JOBS): SimState {
+  return replayOnto(cloneState(start), log, untilTick, runner);
 }
 
 /** Replays `log` onto `state` itself, as `replay` says. */
-function replayOnto(state: SimState, log: readonly LogEntry[], untilTick: number): SimState {
+function replayOnto(state: SimState, log: readonly LogEntry[], untilTick: number, runner: JobRunner = INLINE_JOBS): SimState {
   if (!Number.isSafeInteger(untilTick) || untilTick < 0) {
     throw new RangeError(`untilTick must be a non-negative integer, got ${untilTick}`);
   }
@@ -55,7 +58,7 @@ function replayOnto(state: SimState, log: readonly LogEntry[], untilTick: number
       // checks each one again in order, as it did live.
       enqueue(state, entry);
     }
-    step(state);
+    step(state, undefined, runner);
     if (state.tick === tick) {
       if (next >= log.length) break;
       throw new RangeError(
