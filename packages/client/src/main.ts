@@ -23,6 +23,8 @@ import {
   ITEM_REMOVE_BUILDING,
   ITEM_ROAD,
   fundCity,
+  isRoadSegment,
+  assignmentPeriod,
   creditMilestones,
   replayFrom,
   roadTypeLock,
@@ -69,7 +71,7 @@ import { connectionMarks } from "./render/connection-marks-geometry";
 import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -91,8 +93,32 @@ import { mountUi } from "./ui/App";
 import { offsetCells } from "./ui/RoadReadout";
 import type { AppServices, DownloadedCity } from "./ui/services";
 import type { Occupants, Stage } from "./ui/BuildingReadout";
-import { setBlockLabels, setBudgetHover, setBuildingHover, setBulldozeHover, setEditHover, setLandValueHover, setLandmarkHover, setPanel, setRoadHover, setViewReadout, setZoneHover, showCar, useCarPanel, useGraphics, useSound, useUi, type BlockLabel, type CarCard } from "./ui/store";
-import { colouringOf, overlayAfterTool } from "./ui/overlays";
+import {
+  setBlockLabels,
+  setBudgetHover,
+  setBuildingHover,
+  setBulldozeHover,
+  setEditHover,
+  setLandValueHover,
+  setLandmarkHover,
+  setPanel,
+  setRoadHover,
+  setTrafficHover,
+  setTrafficSegment,
+  setTrafficTrips,
+  setViewReadout,
+  setZoneHover,
+  showCar,
+  useCarPanel,
+  useGraphics,
+  useSound,
+  useTrafficTrips,
+  useUi,
+  type BlockLabel,
+  type CarCard,
+} from "./ui/store";
+import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
+import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import type { LoadStageTime } from "./ui/loading";
@@ -416,6 +442,11 @@ const trafficCars = createTrafficCars({
   building: (id) => mirror.building(id),
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+});
+// The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
+trafficCars.setPeriod(useUi.getState().trafficPeriod);
+useUi.subscribe((now, before) => {
+  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
 });
 
 /** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
@@ -973,7 +1004,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const cellReadout = () => {
     const cells = view.cellStats();
     document.body.dataset["zoningOverlay"] = String((cells?.visible ?? false) && cells?.colouring === "zoning");
-    document.body.dataset["overlay"] = cells?.visible ? (useUi.getState().overlay ?? "") : "";
+    const overlayNow = useUi.getState().overlay;
+    document.body.dataset["overlay"] = cells?.visible || overlayNow === "traffic" ? (overlayNow ?? "") : "";
+    document.body.dataset["trafficShown"] = String(view.trafficShown());
     document.body.dataset["cellsPending"] = String(cells?.pending ?? 0);
     document.body.dataset["cellsReserved"] = String(cells?.reserved ?? 0);
     if (!cells || cells.totalRebuilt === 0) return;
@@ -1044,7 +1077,32 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     budgetDay = -1;
     refreshBudgets(true);
     view.setCellColouring(colouringOf(now.overlay));
-    setCellsVisible(now.overlay !== null);
+    view.setTrafficOverlay(now.overlay === "traffic");
+    setCellsVisible(showsCells(now.overlay));
+  });
+  // The traffic colour on the roads (issue #482): each segment's step of the
+  // scale in the period picked, written again when the copy's traffic is a
+  // new object, as a landing or a road change makes it, or the period changes.
+  let trafficSeen: unknown = null;
+  let periodSeen = -1;
+  let trafficScratch: Float32Array = new Float32Array(0);
+  const showTraffic = () => {
+    const state = mirror.state;
+    const period = useUi.getState().trafficPeriod;
+    if (!state || (state.traffic === trafficSeen && period === periodSeen)) return;
+    trafficSeen = state.traffic;
+    periodSeen = period;
+    const start = performance.now();
+    const written = mirror.trafficColours(period, trafficScratch);
+    if (!written) return;
+    trafficScratch = written.colours;
+    view.setTraffic(written.colours, written.segments);
+    document.body.dataset["trafficPeriod"] = String(period);
+    document.body.dataset["trafficFrom"] = String(state.traffic.from);
+    document.body.dataset["trafficColourMs"] = (performance.now() - start).toFixed(1);
+  };
+  useUi.subscribe((now, before) => {
+    if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
   });
   // Buildings under construction draw at the tick on screen (issue 136): the
   // mirror's, run on between deltas at the city's speed. `?noconstruction`
@@ -1063,6 +1121,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const draw = (update: MirrorUpdate) => {
     const shown = showMap();
     showRoads(update);
+    showTraffic();
     showCells(update);
     showBuildings(update);
     if (shown) markReady(shown);
@@ -1089,6 +1148,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       await painted();
       const snapshot: MirrorUpdate = { kind: "snapshot" };
       showRoads(snapshot);
+      showTraffic();
       showCells(snapshot);
       showBuildings(snapshot);
     } finally {
@@ -1112,7 +1172,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     watchClock({ kind: "snapshot" });
     drawFirst();
   }
-  setCellsVisible(useUi.getState().overlay !== null);
+  setCellsVisible(showsCells(useUi.getState().overlay));
+  view.setTrafficOverlay(useUi.getState().overlay === "traffic");
   return view;
 });
 viewReady.catch((error: unknown) => {
@@ -1270,6 +1331,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         showCar(carCard(car));
         return;
       }
+    }
+    // With the traffic overlay on and no tool, a click on a road opens its traffic panel, and anywhere else closes it (issue #482). A car on it is picked first.
+    if (useUi.getState().tool === null && useUi.getState().overlay === "traffic") {
+      const pointer = controls.pointer();
+      const picked = pointer ? segmentAt(pointer) : -1;
+      const seg = picked >= 0 && mirror.state && isRoadSegment(mirror.state.roads, picked) ? picked : -1;
+      setTrafficSegment(seg >= 0 ? seg : null);
+      if (seg >= 0) return;
     }
     // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives. Not while the underground view hides it.
     if (useUi.getState().tool === null && !useUi.getState().underground) {
@@ -1621,6 +1690,111 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return budgetHere;
   };
   let budgetFiguresSeen: unknown = null;
+  // The road under the pointer while the traffic overlay is on and no tool is (issue #482), picked again when the pointer or the camera moves or the roads change.
+  let trafficKey = "";
+  let trafficSegUnder = -1;
+  const trafficUnder = (): number => {
+    const ui = useUi.getState();
+    const pointer = controls.pointer();
+    const p = view.camera.position;
+    const key = ui.overlay === "traffic" && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
+    if (key !== trafficKey) {
+      trafficKey = key;
+      const seg = key === "" || !pointer ? -1 : segmentAt(pointer);
+      // Roads only: a rail or path segment carries no traffic.
+      trafficSegUnder = seg >= 0 && mirror.state && isRoadSegment(mirror.state.roads, seg) ? seg : -1;
+    }
+    return trafficSegUnder;
+  };
+  // The traffic panel's question (issue #482): which pairs of zones cross its
+  // segment in the period shown, asked of the sim worker, which has the pops.
+  // It costs about a pass of searches there and holds up the steps, so it is
+  // asked only when the answer can change: another segment or period, a
+  // landing that routed the period shown, or a new snapshot, which drops any
+  // question still out. One question is out at a time; the latest wanted is
+  // asked when it answers. An answer to an older question is dropped.
+  let tripsAsked = "";
+  let tripsOut = false;
+  let snapshots = 0;
+  /** By period, the start tick of the last landed job that routed it, as this page saw them land. */
+  const periodFrom = new Map<number, number>();
+  let fromSeen = -2;
+  const askTrips = () => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const seg = ui.trafficSegment;
+    if (seg !== null && state && !isRoadSegment(state.roads, seg)) {
+      // The road went: the panel goes with it.
+      setTrafficSegment(null);
+      return;
+    }
+    if (seg === null || !state) {
+      tripsAsked = "";
+      if (useTrafficTrips.getState().trips) setTrafficTrips(null);
+      return;
+    }
+    const from = state.traffic.from;
+    if (from !== fromSeen) {
+      fromSeen = from;
+      if (from >= 0) periodFrom.set(assignmentPeriod(from), from);
+    }
+    const period = ui.trafficPeriod;
+    const key = `${seg}:${period}:${periodFrom.get(period) ?? -1}:${snapshots}`;
+    if (key === tripsAsked || tripsOut) return;
+    tripsAsked = key;
+    tripsOut = true;
+    setTrafficTrips({ segment: seg, period, from, status: "waiting" });
+    const start = performance.now();
+    void mirror.segmentTrips(seg, period).then(({ tick, result }) => {
+      tripsOut = false;
+      if (tripsAsked === key) setTrafficTrips({ segment: seg, period, from, status: "done", tick, ms: performance.now() - start, result });
+      // What was wanted while this one was out.
+      askTrips();
+    });
+  };
+  useUi.subscribe((now, before) => {
+    if (now.trafficSegment !== before.trafficSegment || now.trafficPeriod !== before.trafficPeriod) askTrips();
+  });
+  mirror.subscribe((update) => {
+    if (update.kind === "snapshot") {
+      snapshots++;
+      periodFrom.clear();
+      fromSeen = -2;
+    }
+    if (useUi.getState().trafficSegment !== null) askTrips();
+  });
+  // Where the panel's segment's traffic comes from and goes to, marked on the map: the zones it lists, and an outside connection as a square at its edge node.
+  const tripZoneLayer = createZonePreviewLayer(view.scene, () => hooks.terrain, { name: "traffic zones", opacity: TRAFFIC_SCALE.marks.opacity, pendingOpacity: TRAFFIC_SCALE.marks.opacity });
+  const placeCorners = (p: TripPlace): number[] | null => {
+    if (p.kind === "zone") return zoneCorners(p.zone);
+    const state = mirror.state;
+    const node = state?.connections[p.connection];
+    if (!state || node === undefined) return null;
+    return squareAt(state.roads.nodeX[node] ?? 0, state.roads.nodeZ[node] ?? 0, TRAFFIC_SCALE.outsideMark);
+  };
+  let tripMarksFor: unknown = null;
+  let tripMarks: ZoneMark[] = [];
+  const tripMarksOf = (trips: ReturnType<typeof useTrafficTrips.getState>["trips"]): ZoneMark[] => {
+    if (trips === tripMarksFor) return tripMarks;
+    tripMarksFor = trips;
+    tripMarks = [];
+    if (trips?.status !== "done" || !trips.result.ok) return tripMarks;
+    const summary = summariseTrips(trips.result);
+    const key = (p: TripPlace) => (p.kind === "zone" ? `z${p.zone}` : `c${p.connection}`);
+    const origins = new Set(summary.origins.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
+    const destinations = new Set(summary.destinations.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
+    const seen = new Set<string>();
+    for (const e of [...summary.origins.slice(0, TRAFFIC_SCALE.listed), ...summary.destinations.slice(0, TRAFFIC_SCALE.listed)]) {
+      const k = key(e.place);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const corners = placeCorners(e.place);
+      if (!corners) continue;
+      const colour = origins.has(k) && destinations.has(k) ? TRAFFIC_SCALE.marks.both : origins.has(k) ? TRAFFIC_SCALE.marks.origin : TRAFFIC_SCALE.marks.destination;
+      tripMarks.push({ corners, colour });
+    }
+    return tripMarks;
+  };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
   let occupantsKey = "";
@@ -1937,7 +2111,29 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const budgetNow = land ? null : budgetUnder(cursor);
     setBudgetHover(budgetNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, area: budgetNow.area, budget: budgetNow.budget } : null);
     document.body.dataset["budgetHover"] = budgetNow ? String(budgetNow.budget.net) : "";
-    const under = land || budgetNow ? null : buildingUnder(cursor);
+    // And while the traffic overlay is on, the road under the pointer: its load in the period picked (issue #482).
+    const trafficSeg = land || budgetNow ? -1 : trafficUnder();
+    const trafficState = mirror.state;
+    if (trafficSeg >= 0 && trafficState && pointerNow) {
+      const period = useUi.getState().trafficPeriod;
+      const load = mirror.segmentLoad(trafficSeg, period);
+      setTrafficHover({
+        x: pointerNow.x,
+        y: pointerNow.y,
+        segment: trafficSeg,
+        roadType: trafficState.roads.segType[trafficSeg] ?? 0,
+        period,
+        volume: load ? load.volume : null,
+        capacity: mirror.trafficCapacity(trafficSeg, period),
+      });
+    } else setTrafficHover(null);
+    document.body.dataset["trafficHover"] = trafficSeg >= 0 ? String(trafficSeg) : "";
+    // The panel's zones on the map.
+    const tripsNow = useTrafficTrips.getState().trips;
+    const marksNow = tripMarksOf(tripsNow);
+    tripZoneLayer.show(() => marksNow, () => [], tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${marksNow.length}` : "");
+    document.body.dataset["trafficMarks"] = String(marksNow.length);
+    const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;

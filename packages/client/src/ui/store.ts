@@ -4,7 +4,7 @@
 // `useSim` (hooks.ts) and change it only by sending commands.
 
 import { create } from "zustand";
-import type { AreaBudget, BuildingGround, BuildingInfo, LandValue } from "@city-council/sim";
+import type { AreaBudget, BuildingGround, BuildingInfo, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
 import type { StatRange } from "./stat-series";
 import { DEFAULT_PRESET } from "../render/config";
 import type { Occupants, Stage } from "./BuildingReadout";
@@ -22,6 +22,7 @@ import { INITIAL_ROUTE_TOOL, type RouteToolState } from "../tools/route-tool";
 import type { Snap } from "../tools/snap";
 import { INITIAL_ZONE_TOOL, type ZonePreview, type ZoneToolState } from "../tools/zone-tool";
 import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
+import { DEFAULT_PERIOD, isPeriod } from "../render/traffic-colours";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
 export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, PlanModeState {
@@ -66,6 +67,14 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
    * is not in a city file. Overlays and tools work with it on or off.
    */
   underground: boolean;
+  /**
+   * The period the traffic overlay and the traffic colour on the roads show
+   * (issue #482), by its index in `PERIODS`: the morning peak until the
+   * player picks another. The viewer's own, never sent to the sim.
+   */
+  trafficPeriod: number;
+  /** The road segment whose traffic panel is open (issue #482), or null. */
+  trafficSegment: number | null;
 }
 
 export const useUi = create<UiState>(() => ({
@@ -88,6 +97,8 @@ export const useUi = create<UiState>(() => ({
   milestoneNotice: null,
   overlay: null,
   underground: false,
+  trafficPeriod: DEFAULT_PERIOD,
+  trafficSegment: null,
   ...INITIAL_ROAD_TOOL,
   ...INITIAL_GRID_TOOL,
   ...INITIAL_EDIT_TOOL,
@@ -144,6 +155,22 @@ export function toggleUnderground(): void {
 export function toggleOverlay(id: OverlayEntry["id"]): void {
   useUi.setState((s) => ({ overlay: toggledOverlay(s.overlay, id, s.tool) }));
 }
+
+/** Shows period `period` on the traffic overlay (issue #482). Anything but a period's index changes nothing. */
+export function setTrafficPeriod(period: number): void {
+  if (!isPeriod(period)) return;
+  useUi.setState((s) => (s.trafficPeriod === period ? {} : { trafficPeriod: period }));
+}
+
+/** Opens the traffic panel on road segment `segment`, or closes it with null (issue #482). */
+export function setTrafficSegment(segment: number | null): void {
+  useUi.setState((s) => (s.trafficSegment === segment ? {} : { trafficSegment: segment }));
+}
+
+// The traffic panel goes with the overlay it was opened from.
+useUi.subscribe((s, prev) => {
+  if (s.overlay !== prev.overlay && s.overlay !== "traffic" && s.trafficSegment !== null) useUi.setState({ trafficSegment: null });
+});
 
 // A tool and its menu is a window too: picking one puts it on top.
 useUi.subscribe((s, prev) => {
@@ -375,6 +402,52 @@ export interface LandValueHover {
   y: number;
   value: LandValue;
   roadType: number;
+}
+
+/** A road under the pointer while the traffic overlay is on and no tool is (issue #482): its type and load in the chosen period, or null where it has no figures yet. */
+export interface TrafficHover {
+  x: number;
+  y: number;
+  segment: number;
+  roadType: number;
+  period: number;
+  volume: number | null;
+  capacity: number;
+}
+
+/**
+ * The sim's answer for the traffic panel's segment (issue #482): asked of
+ * the sim worker, which has the pops, for the segment and period shown, and
+ * the assignment (`traffic.from`) the copy had when it was asked. Waiting
+ * until the worker answers; `ms` is how long it took to come back.
+ */
+export type TrafficTrips =
+  | { segment: number; period: number; from: number; status: "waiting" }
+  | { segment: number; period: number; from: number; status: "done"; tick: number; ms: number; result: SegmentTrips | TripQueryRefusal };
+
+export const useTrafficTrips = create<{ trips: TrafficTrips | null }>(() => ({ trips: null }));
+
+export function setTrafficTrips(trips: TrafficTrips | null): void {
+  useTrafficTrips.setState({ trips });
+}
+
+export const useTrafficHover = create<{ hover: TrafficHover | null }>(() => ({ hover: null }));
+
+export function setTrafficHover(hover: TrafficHover | null): void {
+  const current = useTrafficHover.getState().hover;
+  if (current === hover) return;
+  if (
+    current &&
+    hover &&
+    current.x === hover.x &&
+    current.y === hover.y &&
+    current.segment === hover.segment &&
+    current.period === hover.period &&
+    current.volume === hover.volume &&
+    current.capacity === hover.capacity
+  )
+    return;
+  useTrafficHover.setState({ hover });
 }
 
 export const useLandValueHover = create<{ hover: LandValueHover | null }>(() => ({ hover: null }));

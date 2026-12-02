@@ -91,6 +91,17 @@ export interface View {
   setUnderground(on: boolean): void;
   roadStats(): RoadStats | null;
   /**
+   * Each road segment's traffic colour (issue #482), as traffic-colours.ts
+   * writes them: four floats a segment id for the first `segments`. Kept,
+   * and given to the roads again when a new map is shown. Builds no geometry.
+   */
+  setTraffic(colours: Float32Array, segments: number): void;
+  /** Whether the traffic overlay is on, which shows the traffic colour in the street band too. */
+  setTrafficOverlay(on: boolean): void;
+  /** Whether the traffic colour shows on the roads now, and segment `seg`'s colour as the shaders read it. For the page and tests. */
+  trafficShown(): boolean;
+  trafficTexel(seg: number): [number, number, number, number] | null;
+  /**
    * The zoning overlay (issue M2-06). `cellSource` is where it reads cells,
    * the mirror. Set it before `showTerrain`.
    */
@@ -248,6 +259,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let cellsVisible = false;
   let cellColouring: CellColouring = "zoning";
   let underground = false;
+  /** The traffic colours last given, for a road layer made after them. */
+  let traffic: { colours: Float32Array; segments: number } | null = null;
+  let trafficOverlay = false;
   const cars = createCarLayer(scene);
   let carsShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
@@ -324,6 +338,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     scene.add(water);
 
     const roads = createRoadLayer(terrain, scene);
+    roads.setTrafficOverlay(trafficOverlay);
+    if (traffic) roads.setTraffic(traffic.colours, traffic.segments);
     roads.setBand(band, height);
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
@@ -555,6 +571,18 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       showUnderground();
     },
     roadStats: () => terrainRoot?.roads.stats() ?? null,
+    setTraffic(colours, segments) {
+      traffic = { colours, segments };
+      terrainRoot?.roads.setTraffic(colours, segments);
+      dirty = true;
+    },
+    setTrafficOverlay(on) {
+      trafficOverlay = on;
+      terrainRoot?.roads.setTrafficOverlay(on);
+      dirty = true;
+    },
+    trafficShown: () => terrainRoot?.roads.trafficShown() ?? false,
+    trafficTexel: (seg) => terrainRoot?.roads.trafficTexel(seg) ?? null,
     setCellSource(source) {
       cellSource = source;
     },
