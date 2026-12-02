@@ -692,8 +692,8 @@ export function takeCheckedWork(state: SimState, id: number, work: number): void
 function moveWork(state: SimState, index: PopIndex, id: number, work: number): void {
   const p = state.pops;
   const before = p.work[id] ?? NO_WORK;
-  // A commute read for the old workplace is not the new one's (M5-15).
-  if (work !== before) setPopCommute(state, id, 0);
+  // A commute read for the old workplace is not the new one's (M5-15). Most pops that move work have none to clear.
+  if (work !== before && (p.commute[id] ?? 0) !== 0) setPopCommute(state, id, 0);
   // Only the jobs filled and whether the pop's workers are employed change,
   // so only those totals move: job matching calls this for a slice of the
   // pops every tick (M3-09).
@@ -776,10 +776,11 @@ export function setPopDaysLow(state: SimState, id: number, days: number): void {
  * from 0 to 65535, or is above 0 for a pop with no job.
  */
 export function setPopCommute(state: SimState, id: number, seconds: number): void {
-  livePop(state, id);
   const p = state.pops;
   const old = p.commute[id] ?? 0;
-  if (old === seconds) return;
+  // Unchanged, as most are on a day's visit: no lookup at all. Satisfaction and job matching call this for every pop of a slice (#479).
+  if (old === seconds && isPop(p, id)) return;
+  livePop(state, id);
   if (!Number.isInteger(seconds) || seconds < 0 || seconds > 0xffff) throw new RangeError(`a commute is a whole number of seconds from 0 to 65535, not ${seconds}`);
   if (seconds > 0 && p.work[id] === NO_WORK) throw new RangeError(`pop ${id} has no job to commute to`);
   const workers = popWorkers(p, id);
