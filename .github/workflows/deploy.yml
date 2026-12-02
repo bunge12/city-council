@@ -1,7 +1,7 @@
 name: Deploy
 
 # Publishes the built client to GitHub Pages on every push to main, then runs
-# the M0 to M4 walkthroughs against the public address.
+# the M0 walkthrough and the newest milestone's against the public address.
 #
 # One-time setup: in the repository settings, Pages, set Source to
 # "GitHub Actions".
@@ -38,6 +38,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       playwright: ${{ steps.playwright.outputs.version }}
+      walkthroughs: ${{ steps.walkthroughs.outputs.walkthroughs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
@@ -57,6 +58,10 @@ jobs:
           version=$(grep -m1 -oP "^  '@playwright/test@\K[0-9][^']*" pnpm-lock.yaml)
           [ -n "$version" ] || { echo "No @playwright/test in pnpm-lock.yaml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The walkthrough runners, from the same list as ci.yml's (see the
+      # walkthrough job below).
+      - id: walkthroughs
+        run: node scripts/ci-plan.mjs deploy >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: build
@@ -77,11 +82,13 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  # The M0 to M4 walkthroughs against the public address, a job each,
-  # as in ci.yml's e2e job: each runs on WebGPU in software, which takes most
-  # of a runner's CPU. One after another in one job they took 17 to 30
-  # minutes. The M0 walkthrough holds the cold load to its 5 s budget here
-  # (issue #154).
+  # Two walkthroughs against the public address, a job each, as in ci.yml's
+  # e2e job: M0, on both backends, whose cold load it holds to its 5 s
+  # budget (issue #154), and the newest milestone on WebGL 2
+  # (`deployRunners` and NEWEST_MILESTONE in scripts/ci-plan.mjs). Until #558
+  # this ran every milestone, six runners. ci.yml runs all of them on both
+  # backends on the same commit; this run only has to show that the
+  # published site loads and plays.
   #
   # A newer push's deploy stops the walkthrough in flight. The public address
   # then serves the newer build or soon will, so the older run would not test
@@ -100,7 +107,8 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.build.outputs.playwright }}-noble
       options: --ipc=host
-    # The limits of ci.yml's walkthrough runners. Playwright stops its run at
+    # The limits of ci.yml's walkthrough runners, which
+    # scripts/check-e2e-timeouts.mjs checks. Playwright stops its run at
     # `limit` minutes (--global-timeout), before GitHub stops the job, so a
     # walkthrough that hangs fails with its report rather than ending as
     # cancelled, which the `report` job does not report.
@@ -108,14 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { id: m0, timeout: 35, limit: 15, grep: "M0 walkthrough" }
-          - { id: m1, timeout: 35, limit: 25, grep: "M1 walkthrough" }
-          - { id: m2, timeout: 60, limit: 48, grep: "M2 walkthrough" }
-          - { id: m3, timeout: 80, limit: 68, grep: "M3 walkthrough" }
-          # The M4 walkthrough's two variants on runners of their own, as in ci.yml.
-          - { id: m4-webgpu, timeout: 80, limit: 68, grep: "M4 walkthrough on WebGPU" }
-          - { id: m4-webgl, timeout: 80, limit: 68, grep: "M4 walkthrough on WebGL" }
+        include: ${{ fromJSON(needs.build.outputs.walkthroughs) }}
     name: walkthrough (${{ matrix.id }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,6 +134,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         # One worker: the WebGPU and WebGL 2 runs of one walkthrough side by
         # side take the CPU from each other, and fail on steps that pass alone.
+        # GREP is a pattern of the runner's test titles.
         run: BASE_URL="${PAGE_URL%/}/" node scripts/walkthrough-public.mjs xvfb-run -a pnpm e2e --project walkthrough --workers=1 -g "$GREP" --global-timeout=$((LIMIT * 60000))
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

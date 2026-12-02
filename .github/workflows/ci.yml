@@ -6,7 +6,13 @@ name: CI
 # every merge. A pull request's run tests it merged with main as main stood at
 # its last push. The run on main tests the merged result, and when it fails
 # the `report` job opens an issue naming the commit. deploy.yml also builds
-# and walks through every push to main.
+# every push to main and walks two of the walkthroughs against the site.
+#
+# A pull request runs less than main (issue #558): the soak and bench only
+# when it changes what they measure, and the older milestones' walkthroughs
+# on WebGL 2 only, on one runner. main runs everything on every push, so a
+# failure a pull request could not see shows there, on the commit after it
+# merged. scripts/ci-plan.mjs decides both.
 on:
   pull_request:
   push:
@@ -22,15 +28,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decides whether the tests need to run. A pull request or a push to main
-  # that only touches Markdown files skips them. The jobs are skipped through
-  # `if:` rather than `paths-ignore`, because a required check that never
-  # starts would block the merge.
+  # Decides what runs (scripts/ci-plan.mjs). A pull request or a push to
+  # main that only touches Markdown files skips the tests. A pull request
+  # skips the soak and bench when it changes nothing they measure, and gets
+  # the e2e runners of a pull request. The jobs are skipped through `if:`
+  # rather than `paths-ignore`, because a required check that never starts
+  # would block the merge.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      code: ${{ steps.plan.outputs.code }}
+      measure: ${{ steps.plan.outputs.measure }}
+      runners: ${{ steps.plan.outputs.runners }}
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,32 +48,34 @@ jobs:
           # The pull request merge commit and its two parents, or the pushed
           # commit and the one before it.
           fetch-depth: 2
-      - id: diff
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - id: plan
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
           # A push to main diffs against what main was before the push, which
-          # covers a push of more than one commit. A new branch has no before.
+          # covers a push of more than one commit. A new branch has no before,
+          # and then every file counts as changed.
           base=HEAD^1
+          changed=(--changed "$RUNNER_TEMP/changed.txt")
           if [ "$EVENT" = push ]; then
             if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \
               || ! git fetch --depth=1 origin "$BEFORE"; then
-              echo "No commit before the push, running the check."
-              echo "code=true" >> "$GITHUB_OUTPUT"
-              exit 0
+              echo "No commit before the push, running everything."
+              changed=()
             fi
             base=$BEFORE
           fi
-          changed=$(git diff --name-only "$base" HEAD)
-          echo "Changed files:"
-          echo "$changed"
-          if echo "$changed" | grep -qv '\.md$'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only Markdown files changed, skipping the check."
-            echo "code=false" >> "$GITHUB_OUTPUT"
+          if [ ${#changed[@]} -gt 0 ]; then
+            git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+            echo "Changed files:"
+            cat "$RUNNER_TEMP/changed.txt"
           fi
+          node scripts/ci-plan.mjs ci --event "$EVENT" "${changed[@]}" > "$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
       # The Playwright version in the lockfile, for the e2e jobs' container.
       # A job's container is chosen before its steps run, so it is read here.
       - id: playwright
@@ -109,9 +121,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
+  # On a pull request, only when it changes what the soak runs or the
+  # toolchain (`MEASURED` in scripts/ci-plan.mjs). Always on main.
   soak:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.measure == 'true'
     runs-on: ubuntu-latest
     # A missed budget runs the soak once more (issue #231), so a job can
     # take twice its usual time and still pass. 25 minutes since the daily
@@ -176,9 +190,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # As the soak: on a pull request that changes what it measures, and on
+  # every push to main. A pull request that skips it skips its comparison
+  # with the commit before, and main's run of the merge compares again.
   bench:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.measure == 'true'
     runs-on: ubuntu-latest
     # The bench runs once on the code before the change and then on the
     # change, where a missed budget runs it once more (issue #231), so a job
@@ -249,28 +266,300 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # On main only: appends the bench's and the soak's budget rows to
-  # budgets.jsonl on the `budget-history` branch, one JSON line a figure a
-  # run, with the commit, the run and the runner's CPU, so the headroom of
-  # each figure can be drawn over time per CPU model (issue #232). It runs
-  # when either job ran, passed or failed, and gates nothing: `check` does
-  # not need it. Two runs on main can push at once, so a rejected push
-  # starts again from the branch as it now stands.
-  budget-history:
-    needs: [bench, soak]
-    if: >-
-      always() && github.event_name == 'push' &&
-      (needs.bench.result == 'success' || needs.bench.result == 'failure' ||
-      needs.soak.result == 'success' || needs.soak.result == 'failure')
+  # The Playwright suite, split over runners. The runners have no GPU, so
+  # every page is drawn in software and the suite is bound by CPU: more
+  # workers on one runner do not help, more runners do.
+  #
+  # The perf and evidence projects are not here: they measure and take
+  # pictures, and run in perf.yml without blocking a merge (issue #225).
+  #
+  # Each job runs one project with `--no-deps`. The dependencies between
+  # projects in playwright.config.ts only keep them from sharing a machine,
+  # and here each has its own.
+  #
+  # The chromium runners get their spec files from scripts/e2e-shard.mjs,
+  # which deals them out by how long each took on CI (e2e/projects.json).
+  # Playwright's `--shard` deals out the same number of tests to each, and
+  # one runner took 13 to 17 minutes while another took one. The roads
+  # runners get their tests the same way, by each test's seconds. A new spec
+  # file or roads test is picked up without a change here, and fails the
+  # job until e2e/projects.json has its seconds (issue #229).
+  #
+  # Each job uploads e2e-times.json (e2e/file-times-reporter.ts), its CPU
+  # and the seconds of each file and test. The `check` job puts them in the
+  # run's summary, and the weekly e2e timings run
+  # (.github/workflows/e2e-timings.yml) turns them into the seconds in
+  # e2e/projects.json and the "Flaky tests" issue.
+  #
+  # The jobs run in the Playwright image for the version in the lockfile. It
+  # has Chromium, its system packages and xvfb, so a job installs nothing
+  # from apt: on a slow Ubuntu mirror that took up to 7.6 minutes (issue
+  # #221). The image is pinned, where ubuntu-latest moves. Chromium finds
+  # SwiftShader's Vulkan in its own build, so the headed WebGPU projects get
+  # the same software adapter as on the bare runner.
+  #
+  # The runners come from scripts/ci-plan.mjs, through the `changes` job: a
+  # push to main runs every walkthrough on both backends, a pull request the
+  # newest milestone's on both and the older ones on WebGL 2 on one runner.
+  # The weekly timings take their seconds from main's runs only, so that
+  # runner's times never reach e2e/projects.json. `node scripts/ci-plan.mjs
+  # --list pull_request` (or `push`) prints each runner and its command.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-noble
+      # Chromium's shared memory, as Playwright's Docker guide asks.
+      options: --ipc=host
+    # A runner planned at about eight to ten minutes takes twice that on a
+    # slow machine, and a test that fails once is run again. 35 minutes leaves
+    # room for both. Playwright stops the run before that (--global-timeout
+    # below), so a run that hangs still ends with its report. The longer
+    # walkthroughs take limits of their own, each with its reasons in
+    # scripts/ci-plan.mjs. scripts/check-e2e-timeouts.mjs, in `pnpm lint`,
+    # reads these limits there and fails on a test allowed more than a third
+    # of its job (issue #228).
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.runners) }}
+    name: e2e (${{ matrix.id }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The roads and walkthrough projects run headed (see
+      # playwright.config.ts), so give them a display. Only the walkthrough
+      # needs the production build served.
+      - env:
+          PROJECT: ${{ matrix.project }}
+          ARGS: ${{ matrix.args }}
+          FILES: ${{ matrix.files }}
+          LIMIT: ${{ matrix.limit }}
+          PLAN: ${{ matrix.plan }}
+          # A walkthrough runner's tests, a pattern of their titles.
+          GREP: ${{ matrix.grep }}
+          # Which runner this was and its share, for e2e-times.json.
+          E2E_RUNNER: ${{ matrix.id }}
+          E2E_SHARD: ${{ matrix.files }}
+          E2E_DEV_SERVER_ONLY: ${{ startsWith(matrix.id, 'walkthrough') && '0' || '1' }}
+          # The M0 walkthrough prints its cold load here and does not hold it
+          # to 5 s: on the slowest runners it has 1.3 times headroom, less than
+          # the spread between runners (issue #154). deploy.yml and
+          # nightly.yml hold it, where a failure does not block a merge.
+          E2E_LOAD_BUDGET: report
+          # The zone tool's 50 ms task budget on the scale town is printed, not
+          # held: the slowest runners leave it less than two times headroom.
+          # A task over 200 ms still fails (issue #163).
+          E2E_TASK_BUDGET: report
+        # Bash for the array below. The container has it; GitHub picks sh
+        # in a container only when it does not.
+        shell: bash
+        run: |
+          files=""
+          if [ -n "$FILES" ]; then
+            files=$(node scripts/e2e-shard.mjs "$FILES" --project "$PROJECT" --planned-out e2e-planned.txt)
+            echo "Spec files: $files"
+            [ ! -f e2e-test-list.txt ] || { echo "Tests:"; cat e2e-test-list.txt; }
+            E2E_PLANNED_SECONDS=$(cat e2e-planned.txt)
+            export E2E_PLANNED_SECONDS
+            limit=$(node scripts/e2e-shard.mjs "$FILES" --project "$PROJECT" --global-timeout)
+          else
+            limit=$((LIMIT * 60000))
+            # A runner of more than one walkthrough gives its planned minutes.
+            if [ -n "$PLAN" ]; then
+              export E2E_PLANNED_SECONDS=$((PLAN * 60))
+            fi
+          fi
+          echo "Playwright stops this run after $((limit / 60000)) minutes."
+          # The pattern goes to Playwright as one argument; ARGS and files
+          # are plain words.
+          grep=()
+          if [ -n "$GREP" ]; then
+            grep=(-g "$GREP")
+            echo "Tests: $GREP"
+          fi
+          # shellcheck disable=SC2086
+          xvfb-run -a pnpm e2e --project "$PROJECT" $ARGS --global-timeout="$limit" $files "${grep[@]}"
+      # Under `cancelled()` too, for a job stopped at its time limit: a
+      # reporter that never reached its end writes nothing, and the upload
+      # finds no file. An upload that fails does not fail the job: the
+      # times gate nothing.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: e2e-times-${{ matrix.id }}
+          path: e2e-times.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && startsWith(matrix.id, 'walkthrough')
+        with:
+          name: ${{ matrix.id }}
+          path: walkthrough-screenshots
+          retention-days: 30
+      # Uploaded whatever the result (issue #228): a passing run's report
+      # shows a flaky test's failed first attempt, and test-results holds
+      # its trace and screenshot, and any file a test writes. A job that
+      # GitHub stops at timeout-minutes ends as cancelled, and steps under
+      # `always()` still run then (issue #220), as they do when a newer push
+      # cancels the run, which only costs an upload.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: playwright-report-${{ matrix.id }}
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one required check. It passes when every job above passed or was
+  # skipped as `changes` decided: all of them on a Markdown only change, and
+  # the soak and bench on a pull request that changes nothing they measure.
+  # A job skipped when it should have run, or run when it should have been
+  # skipped, fails it.
+  #
+  # It does not run when the run itself was cancelled, which is what a new
+  # push or "Update branch" does to the run in flight (cancel-in-progress
+  # above). Under `always()` it ran anyway, saw the cancelled jobs and failed,
+  # leaving a red check on a run that was only replaced (issue #220). A job
+  # stopped at its time limit does not cancel the run, so this still runs
+  # and fails on it.
+  #
+  # It also puts the e2e jobs' times in the run summary: each runner's
+  # minutes against its plan, and every test that needed a retry, which
+  # otherwise leaves its job green (issue #229). That was a job of its own
+  # until #558; it gates nothing, so its steps cannot fail this one. Its
+  # token only reads, as it runs the pull request's script.
+  check:
+    needs: [changes, lint-build, test, soak, bench, e2e]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Every job passed or was skipped as planned
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          MEASURE: ${{ needs.changes.outputs.measure }}
+          LINT_BUILD: ${{ needs.lint-build.result }}
+          TEST: ${{ needs.test.result }}
+          SOAK: ${{ needs.soak.result }}
+          BENCH: ${{ needs.bench.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "changes: $CHANGES (code=$CODE, measure=$MEASURE), lint-build: $LINT_BUILD, test: $TEST, soak: $SOAK, bench: $BENCH, e2e: $E2E"
+          [ "$CHANGES" = success ] || { echo "changes did not pass."; exit 1; }
+          case "$CODE/$MEASURE" in
+            true/true | true/false | false/false) ;;
+            *) echo "changes gave code=$CODE and measure=$MEASURE, which it never should."; exit 1 ;;
+          esac
+          [ "$CODE" = true ] || exit 0
+          failed=0
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "$1 is $2, and should be $3."
+              failed=1
+            fi
+          }
+          expect lint-build "$LINT_BUILD" success
+          expect test "$TEST" success
+          expect e2e "$E2E" success
+          # Skipped by the plan only: a soak that should have run and did
+          # not fails here, as one that ran and failed does.
+          if [ "$MEASURE" = true ]; then want=success; else want=skipped; fi
+          expect soak "$SOAK" "$want"
+          expect bench "$BENCH" "$want"
+          exit "$failed"
+      # The summary, after the verdict and each step under a limit of its own,
+      # so a slow download can neither change the verdict nor run this job
+      # into its five minutes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          node-version-file: .nvmrc
+      - name: e2e times in the run summary
+        if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run download "$RUN_ID" --pattern 'e2e-times-*' --dir e2e-times || echo "No e2e job uploaded its times."
+          mkdir -p e2e-times
+          node scripts/e2e-report.mjs e2e-times | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # On main only, after the check: when it failed, open an issue that names
+  # the merge, or comment on the one already open, so a broken main does not
+  # open one issue per merge. Two pull requests that each pass alone can fail
+  # together. deploy.yml and nightly.yml report their failures the same way,
+  # through scripts/report-failure.sh (issue #233).
+  #
+  # It also appends the bench's and the soak's budget rows to budgets.jsonl
+  # on the `budget-history` branch, one JSON line a figure a run, with the
+  # commit, the run and the runner's CPU, so the headroom of each figure can
+  # be drawn over time per CPU model (issue #232). It does that when either
+  # job ran, passed or failed, and gates nothing. That was a job of its own,
+  # `budget-history`, until #558, which started as soon as the bench and soak
+  # ended; now the rows land after the e2e jobs too. Two runs on main can push
+  # at once, so a rejected push starts again from the branch as it now stands.
+  #
+  # It writes issues and a branch, so it runs on a push to main only, never
+  # on a pull request's code. Each step runs whatever the other did.
+  report:
+    needs: [check, bench, soak]
+    if: >-
+      always() && github.event_name == 'push' &&
+      (needs.check.result == 'failure' || needs.check.result == 'cancelled' ||
+      needs.bench.result == 'success' || needs.bench.result == 'failure' ||
+      needs.soak.result == 'success' || needs.soak.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       actions: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
+      # `cancelled` is a check stopped at its time limit: a cancelled run
+      # skips it, and this job with it.
+      - name: Report a failed check
+        if: ${{ !cancelled() && (needs.check.result == 'failure' || needs.check.result == 'cancelled') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          SUBJECT=$(printf '%s\n' "$MESSAGE" | head -n 1) scripts/report-failure.sh "CI failed on main" "CI Failure" "CI failed on main" \
+            "CI failed on \`main\`" \
+            "The pull request passed on its own, so it most likely conflicts with one merged since its last push. Fix it on \`main\` before merging more."
+      - name: Append the budget rows to budget-history
+        if: >-
+          ${{ always() &&
+          (needs.bench.result == 'success' || needs.bench.result == 'failure' ||
+          needs.soak.result == 'success' || needs.soak.result == 'failure') }}
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -323,7 +612,7 @@ jobs:
               printf '%s\n' \
                 "# Budget history" \
                 "" \
-                "Written by the budget-history job in .github/workflows/ci.yml on main (issue #232). Do not edit by hand." \
+                "Written by the report job in .github/workflows/ci.yml on main (issue #232). Do not edit by hand." \
                 "" \
                 "budgets.jsonl has one JSON line for each held figure on each CI run on main: date, sha, run, job, cpu, figure, case, statistic, unit, measured, budget, headroom, mode, pass and attempt." \
                 > history/README.md
@@ -344,269 +633,3 @@ jobs:
             echo "Push failed, trying again ($try)."
           done
           exit 1
-
-  # The Playwright suite, split over runners. The runners have no GPU, so
-  # every page is drawn in software and the suite is bound by CPU: more
-  # workers on one runner do not help, more runners do.
-  #
-  # The perf and evidence projects are not here: they measure and take
-  # pictures, and run in perf.yml without blocking a merge (issue #225).
-  #
-  # Each job runs one project with `--no-deps`. The dependencies between
-  # projects in playwright.config.ts only keep them from sharing a machine,
-  # and here each has its own.
-  #
-  # The chromium runners get their spec files from scripts/e2e-shard.mjs,
-  # which deals them out by how long each took on CI (e2e/projects.json).
-  # Playwright's `--shard` deals out the same number of tests to each, and
-  # one runner took 13 to 17 minutes while another took one. The roads
-  # runners get their tests the same way, by each test's seconds. A new spec
-  # file or roads test is picked up without a change here, and fails the
-  # job until e2e/projects.json has its seconds (issue #229).
-  #
-  # Each job uploads e2e-times.json (e2e/file-times-reporter.ts), its CPU
-  # and the seconds of each file and test. The `e2e-summary` job puts them in
-  # the run's summary, and the weekly e2e timings run
-  # (.github/workflows/e2e-timings.yml) turns them into the seconds in
-  # e2e/projects.json and the "Flaky tests" issue.
-  #
-  # The jobs run in the Playwright image for the version in the lockfile. It
-  # has Chromium, its system packages and xvfb, so a job installs nothing
-  # from apt: on a slow Ubuntu mirror that took up to 7.6 minutes (issue
-  # #221). The image is pinned, where ubuntu-latest moves. Chromium finds
-  # SwiftShader's Vulkan in its own build, so the headed WebGPU projects get
-  # the same software adapter as on the bare runner.
-  e2e:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-noble
-      # Chromium's shared memory, as Playwright's Docker guide asks.
-      options: --ipc=host
-    # A runner planned at about eight to ten minutes takes twice that on a
-    # slow machine, and a test that fails once is run again. 35 minutes leaves
-    # room for both. Playwright stops the run before that (--global-timeout
-    # below), so a run that hangs still ends with its report. The M2
-    # walkthrough takes its own limit (see its matrix entry).
-    # scripts/check-e2e-timeouts.mjs, in `pnpm lint`, reads these limits and
-    # fails on a test allowed more than a third of its job (issue #228).
-    timeout-minutes: ${{ matrix.timeout || 35 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # One worker each, like the roads project. With two, the heavy
-          # tests (two tabs drawing the whole map, the forest) starve the
-          # page in the other worker on a slow runner, and its locators and
-          # screenshots time out.
-          #
-          # Six shards, each planned at about eight minutes. Issue #152 went
-          # from six to eight because runners on the same image are not the
-          # same speed, and on a slow one the same files took 1.5 to 2 times
-          # as long. Issue #225 then moved the perf and evidence specs, about
-          # 2,250 planned seconds, to .github/workflows/perf.yml, which does
-          # not gate a merge. The shard script balances on seconds measured
-          # on CI, slow runners and fast ones alike.
-          - { id: chromium-1, project: chromium, files: "1/6", args: "--workers=1" }
-          - { id: chromium-2, project: chromium, files: "2/6", args: "--workers=1" }
-          - { id: chromium-3, project: chromium, files: "3/6", args: "--workers=1" }
-          - { id: chromium-4, project: chromium, files: "4/6", args: "--workers=1" }
-          - { id: chromium-5, project: chromium, files: "5/6", args: "--workers=1" }
-          - { id: chromium-6, project: chromium, files: "6/6", args: "--workers=1" }
-          # One worker: software WebGPU takes most of a runner's CPU. Its
-          # three files are dealt out test by test, by each test's seconds.
-          #
-          # A runner without `files` gives its Playwright run's time limit in
-          # `limit`, in minutes. scripts/check-e2e-timeouts.mjs holds it to
-          # every attempt of its longest test plus two minutes, and to three
-          # minutes under the job's limit. The walkthroughs took up to 2.3
-          # (M0), 7 (M1) and 19.5 (M2) minutes on CI.
-          - { id: roads-1, project: roads, files: "1/3", args: "--no-deps --workers=1" }
-          - { id: roads-2, project: roads, files: "2/3", args: "--no-deps --workers=1" }
-          - { id: roads-3, project: roads, files: "3/3", args: "--no-deps --workers=1" }
-          # The M0 to M4 walkthroughs on runners of their own: each
-          # runs on WebGPU in software, which takes most of a runner's CPU.
-          - { id: walkthrough-m0, project: walkthrough, limit: 15, args: "--no-deps -g \"M0 walkthrough\"" }
-          - { id: walkthrough-m1, project: walkthrough, limit: 25, args: "--no-deps -g \"M1 walkthrough\"" }
-          # About 7.5 minutes on software WebGPU and 3 on WebGL 2 on a 4-core
-          # container, with waits on the grower's draws in steps 3 and 5. A
-          # slow runner takes twice that and a failed test runs again, which
-          # 35 minutes does not hold.
-          - { id: walkthrough-m2, project: walkthrough, timeout: 60, limit: 48, args: "--no-deps -g \"M2 walkthrough\"" }
-          # The M3 walkthrough waits on the sim through held steps, two game
-          # years of them in step 12, and opens two more cities in steps 9 and
-          # 11. About 11 minutes on software WebGPU and 2.6 on WebGL 2 on a
-          # 4-core container, against M2's 7.5 and 3 there, which took up to
-          # 14.5 on CI. Its test limit is 26 minutes, a third of the job's.
-          - { id: walkthrough-m3, project: walkthrough, timeout: 80, limit: 68, args: "--no-deps -g \"M3 walkthrough\"" }
-          # The M4 walkthrough steps the new city through five game months
-          # at 4x with the clock held, and opens three more cities in contexts
-          # of their own: the copy step 6 compares with, the budget town of
-          # step 13 and the milestone town of steps 9 to 12, and reloads two.
-          # About 7 minutes on WebGL 2 and 16.5 on software WebGPU on a 4-core
-          # container, so its two variants run on runners of their own, each
-          # with M3's limits: the test limit of 26 minutes is a third of 80.
-          - { id: walkthrough-m4-webgpu, project: walkthrough, timeout: 80, limit: 68, args: "--no-deps -g \"M4 walkthrough on WebGPU\"" }
-          - { id: walkthrough-m4-webgl, project: walkthrough, timeout: 80, limit: 68, args: "--no-deps -g \"M4 walkthrough on WebGL\"" }
-    name: e2e (${{ matrix.id }})
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The roads and walkthrough projects run headed (see
-      # playwright.config.ts), so give them a display. Only the walkthrough
-      # needs the production build served.
-      - env:
-          PROJECT: ${{ matrix.project }}
-          ARGS: ${{ matrix.args }}
-          FILES: ${{ matrix.files }}
-          LIMIT: ${{ matrix.limit }}
-          # Which runner this was and its share, for e2e-times.json.
-          E2E_RUNNER: ${{ matrix.id }}
-          E2E_SHARD: ${{ matrix.files }}
-          E2E_DEV_SERVER_ONLY: ${{ startsWith(matrix.id, 'walkthrough') && '0' || '1' }}
-          # The M0 walkthrough prints its cold load here and does not hold it
-          # to 5 s: on the slowest runners it has 1.3 times headroom, less than
-          # the spread between runners (issue #154). deploy.yml and
-          # nightly.yml hold it, where a failure does not block a merge.
-          E2E_LOAD_BUDGET: report
-          # The zone tool's 50 ms task budget on the scale town is printed, not
-          # held: the slowest runners leave it less than two times headroom.
-          # A task over 200 ms still fails (issue #163).
-          E2E_TASK_BUDGET: report
-        run: |
-          files=""
-          if [ -n "$FILES" ]; then
-            files=$(node scripts/e2e-shard.mjs "$FILES" --project "$PROJECT" --planned-out e2e-planned.txt)
-            echo "Spec files: $files"
-            [ ! -f e2e-test-list.txt ] || { echo "Tests:"; cat e2e-test-list.txt; }
-            E2E_PLANNED_SECONDS=$(cat e2e-planned.txt)
-            export E2E_PLANNED_SECONDS
-            limit=$(node scripts/e2e-shard.mjs "$FILES" --project "$PROJECT" --global-timeout)
-          else
-            limit=$((LIMIT * 60000))
-          fi
-          echo "Playwright stops this run after $((limit / 60000)) minutes."
-          eval "xvfb-run -a pnpm e2e --project \"\$PROJECT\" $ARGS --global-timeout=$limit $files"
-      # Under `cancelled()` too, for a job stopped at its time limit: a
-      # reporter that never reached its end writes nothing, and the upload
-      # finds no file. An upload that fails does not fail the job: the
-      # times gate nothing.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        continue-on-error: true
-        with:
-          name: e2e-times-${{ matrix.id }}
-          path: e2e-times.json
-          if-no-files-found: ignore
-          retention-days: 30
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && startsWith(matrix.id, 'walkthrough')
-        with:
-          name: ${{ matrix.id }}
-          path: walkthrough-screenshots
-          retention-days: 30
-      # Uploaded whatever the result (issue #228): a passing run's report
-      # shows a flaky test's failed first attempt, and test-results holds
-      # its trace and screenshot, and any file a test writes. A job that
-      # GitHub stops at timeout-minutes ends as cancelled, and steps under
-      # `always()` still run then (issue #220), as they do when a newer push
-      # cancels the run, which only costs an upload.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: playwright-report-${{ matrix.id }}
-          path: |
-            playwright-report
-            test-results
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # The e2e jobs' times in the run summary: each runner's minutes against
-  # its plan, and every test that needed a retry, which otherwise leaves its
-  # job green (issue #229). It runs when a job failed or hit its time limit
-  # too, and gates nothing.
-  e2e-summary:
-    needs: e2e
-    if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          gh run download "$RUN_ID" --pattern 'e2e-times-*' --dir e2e-times || echo "No e2e job uploaded its times."
-          mkdir -p e2e-times
-          node scripts/e2e-report.mjs e2e-times | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # The one required check. It passes when every job above passed, or when
-  # the change is Markdown only and they were skipped.
-  #
-  # It does not run when the run itself was cancelled, which is what a new
-  # push or "Update branch" does to the run in flight (cancel-in-progress
-  # above). Under `always()` it ran anyway, saw the cancelled jobs and failed,
-  # leaving a red check on a run that was only replaced (issue #220). A job
-  # stopped at its time limit does not cancel the run, so this still runs
-  # and fails on it.
-  check:
-    needs: [changes, lint-build, test, soak, bench, e2e]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          LINT_BUILD: ${{ needs.lint-build.result }}
-          TEST: ${{ needs.test.result }}
-          SOAK: ${{ needs.soak.result }}
-          BENCH: ${{ needs.bench.result }}
-          E2E: ${{ needs.e2e.result }}
-        run: |
-          echo "changes: $CHANGES (code=$CODE), lint-build: $LINT_BUILD, test: $TEST, soak: $SOAK, bench: $BENCH, e2e: $E2E"
-          [ "$CHANGES" = success ] || exit 1
-          if [ "$CODE" = true ]; then
-            for result in "$LINT_BUILD" "$TEST" "$SOAK" "$BENCH" "$E2E"; do
-              [ "$result" = success ] || exit 1
-            done
-          fi
-
-  # On main only: when the check fails, open an issue that names the merge, or
-  # comment on the one already open so a broken main does not open one issue
-  # per merge. Two pull requests that each pass alone can fail together.
-  # deploy.yml and nightly.yml report their failures the same way, through
-  # scripts/report-failure.sh (issue #233).
-  report:
-    needs: check
-    if: always() && github.event_name == 'push' && needs.check.result == 'failure'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          MESSAGE: ${{ github.event.head_commit.message }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          SUBJECT=$(printf '%s\n' "$MESSAGE" | head -n 1) scripts/report-failure.sh "CI failed on main" "CI Failure" "CI failed on main" \
-            "CI failed on \`main\`" \
-            "The pull request passed on its own, so it most likely conflicts with one merged since its last push. Fix it on \`main\` before merging more."

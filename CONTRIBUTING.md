@@ -55,19 +55,23 @@ Before reading a red run, make sure it is the newest. A push or "Update branch" 
 
 No run at all for your latest push usually means the pull request conflicts with `main`. GitHub does not start `pull_request` workflows until the conflict is resolved. The pull request page says so, and `gh api repos/bunge12/city-council/pulls/<number> --jq .mergeable` prints `false`.
 
-`check` fails when any of `lint-build`, `test`, `soak`, `bench` or `e2e` failed, and its log line names which. Open that job.
+`check` fails when any of `lint-build`, `test`, `soak`, `bench` or `e2e` failed, and its log names which. Open that job.
+
+### What a pull request runs
+
+`scripts/ci-plan.mjs` decides, in the `changes` job (issue #558). A pull request runs lint and build, the unit tests, the six chromium and three roads runners, the newest milestone's walkthrough on both backends, and the older milestones' walkthroughs on WebGL 2 only, together on one runner. The soak and bench run only when it changes something they measure: the sim, the client but its panels and sounds, a `package.json`, the lockfile, a `tsconfig`, the Node version, a workflow or the budget scripts. `check` passes when they were skipped for that reason, and fails when one was skipped that should have run. A push to `main` runs everything, every walkthrough on both backends, so a WebGPU failure in an older walkthrough shows first on `main`. `node scripts/ci-plan.mjs --list pull_request` (or `push`, or `deploy`) prints each runner, its limits and the command that runs it on your machine.
 
 ### Where things are
 
 - **The CPU.** The soak, bench and e2e jobs print `machine:` with the runner's core count, CPU model and memory near the top. Read it first: the same commit takes twice as long on the slowest runners as on the fastest (see below).
-- **e2e times.** Each e2e job prints `e2e file seconds: {...}` at the end of its test step, and uploads the same figures as `e2e-times-<runner>`. The `e2e-summary` job's run summary has a table of every runner with its CPU, planned minutes, minutes taken and the ratio, and lists every test that needed a retry, since with `retries: 1` a test that fails once and then passes leaves its job green.
+- **e2e times.** Each e2e job prints `e2e file seconds: {...}` at the end of its test step, and uploads the same figures as `e2e-times-<runner>`. The `check` job's run summary has a table of every runner with its CPU, planned minutes, minutes taken and the ratio, and lists every test that needed a retry, since with `retries: 1` a test that fails once and then passes leaves its job green.
 - **The plan.** `e2e/projects.json` holds the seconds each spec file (and each roads test) took on CI, which `scripts/e2e-shard.mjs` uses to deal them out to runners, and the `globalTimeout` rule. `node scripts/e2e-shard.mjs --list 6` prints every chromium runner's files and planned minutes.
 - **Budgets.** The soak and bench jobs put a table of every held figure, its budget and its headroom in their job summary (`scripts/budget-table.mjs`). A figure under its headroom gets a warning annotation before it fails.
 - **Reports.** Every e2e job uploads `playwright-report-<runner>`; see [Reading an e2e failure](#reading-an-e2e-failure).
 
 ### A slow runner or a regression
 
-Divide the runner's minutes by its plan, from the `e2e-summary` table. Then compare with the table below for that runner's CPU. A ratio near the CPU's usual figure is that runner, not your change. A ratio well above it, on a fast CPU, or the same test slow on several runners with different CPUs, is your change. A test that fails on an assertion, not a time limit, is your change whatever the runner.
+Divide the runner's minutes by its plan, from the run summary's e2e table. Then compare with the table below for that runner's CPU. A ratio near the CPU's usual figure is that runner, not your change. A ratio well above it, on a fast CPU, or the same test slow on several runners with different CPUs, is your change. A test that fails on an assertion, not a time limit, is your change whatever the runner.
 
 For the soak and bench, a missed budget is already run a second time inside the job (issue #231), and the job fails only when the second attempt misses too.
 
@@ -121,7 +125,7 @@ To run one e2e runner's share the way CI does, with one worker, the dev server o
 pnpm e2e:shard 3/6
 ```
 
-CI has six chromium runners. Add `--project roads` (three runners), `--project perf` (three) or `--project evidence` (two) for the others; those get `--no-deps`, so the rest of the suite does not run first. Any other argument goes to Playwright, for example `--trace off` or `--list`. To run a single roads, perf or evidence spec without the dealer, give it `--no-deps` yourself:
+CI has six chromium runners. Add `--project roads` (three runners), `--project perf` (three) or `--project evidence` (two) for the others; those get `--no-deps`, so the rest of the suite does not run first. The walkthrough runners have no share to deal: `node scripts/ci-plan.mjs --list pull_request` prints the command for each. Any other argument goes to Playwright, for example `--trace off` or `--list`. To run a single roads, perf or evidence spec without the dealer, give it `--no-deps` yourself:
 
 ```bash
 xvfb-run -a pnpm e2e --project roads --no-deps --workers=1 e2e/roads.spec.ts
@@ -131,11 +135,11 @@ xvfb-run -a pnpm e2e --project roads --no-deps --workers=1 e2e/roads.spec.ts
 
 Every e2e job uploads `playwright-report-<runner>`, whatever its result. In it, `test-results/` holds a screenshot of each failed attempt and the trace of each test that failed its first attempt: its steps, console, network and source, with no screenshots or DOM snapshots, which would slow every test by about half on a runner drawing in software. Open the trace with `npx playwright show-trace <path>/trace.zip`, or open `playwright-report/index.html`. A test still running when Playwright's time limit stops the run gets a screenshot but no trace.
 
-Each runner's Playwright run stops at three times its planned minutes, with a ten minute floor (`globalTimeout` in `e2e/projects.json`), and never before its plan plus every attempt of its longest test, so a retry still fits. It then fails with its report, before GitHub's job limit would stop it with none. The walkthrough runners have nothing to deal and set their limit in minutes as `limit:` in `ci.yml`. `pnpm lint` runs `scripts/check-e2e-timeouts.mjs`, which fails when a test's limit is over a third of its CI job's: a test that times out runs again, and the runner's other files need the rest. It also fails when a `limit:` cannot hold every attempt of its runner's longest test with two minutes to spare, or leaves less than three minutes of the job. The perf project does not retry, so a perf test may take half of its job; its one limit is described under [Time limits are not speed checks](#time-limits-are-not-speed-checks).
+Each runner's Playwright run stops at three times its planned minutes, with a ten minute floor (`globalTimeout` in `e2e/projects.json`), and never before its plan plus every attempt of its longest test, so a retry still fits. It then fails with its report, before GitHub's job limit would stop it with none. The walkthrough runners have nothing to deal and set their limit in minutes as `limit` in `scripts/ci-plan.mjs`, which `ci.yml` and `deploy.yml` take their runners from. The pull request runner that holds several walkthroughs also gives its `plan`, and its limit holds that plan too. `pnpm lint` runs `scripts/check-e2e-timeouts.mjs`, which fails when a test's limit is over a third of its CI job's: a test that times out runs again, and the runner's other files need the rest. It also fails when a `limit:` cannot hold every attempt of its runner's longest test with two minutes to spare, or leaves less than three minutes of the job. The perf project does not retry, so a perf test may take half of its job; its one limit is described under [Time limits are not speed checks](#time-limits-are-not-speed-checks).
 
 ### Deploy runs
 
-`.github/workflows/deploy.yml` runs on every push to `main`. It builds, deploys to GitHub Pages, then runs the M0, M1, M2 and M3 walkthroughs against the public address, a job each. Read a Deploy run like this:
+`.github/workflows/deploy.yml` runs on every push to `main`. It builds, deploys to GitHub Pages, then runs two walkthroughs against the public address, a job each: M0 on both backends, which holds the cold load to 5 s, and the newest milestone's on WebGL 2 (`NEWEST_MILESTONE` in `scripts/ci-plan.mjs`). `ci.yml` runs every walkthrough on both backends on the same commit. Read a Deploy run like this:
 
 - **Green with a "Walkthrough replaced" notice.** A newer push deployed while the walkthrough ran, or before it started. `scripts/walkthrough-public.mjs` asks GitHub every 20 seconds which commit is deployed, and stops Playwright when it is no longer this run's. The job has no result and needs nothing: the newer run's walkthrough covers this commit's changes.
 - **Red.** A build, a deploy or a walkthrough failed, and the `report` job has opened or commented on the issue titled "Deploy failed on main", labelled `Deploy Failure`. It blocks no merge. Fix it before starting other work, and close the issue with what happened.

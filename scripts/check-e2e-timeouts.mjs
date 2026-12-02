@@ -19,21 +19,26 @@
 // - Each Vitest config sets `testTimeout` to a minute or more, not Vitest's
 //   default of 5 s.
 //
-// A runner of ci.yml's e2e job with no `files` to deal, such as a
-// walkthrough, names the minutes of its Playwright run in `limit`. That must
-// hold every attempt of its longest test with two minutes to spare, and end
-// three minutes before its job's limit, so the report is written. Runners
-// with `files` get their limit from scripts/e2e-shard.mjs, which holds the
-// same.
+// A walkthrough runner has no `files` to deal, and names the minutes of its
+// Playwright run in `limit`. That must hold its plan, if it runs more than
+// one spec file, and every attempt of its longest test with two minutes to
+// spare, and end three minutes before its job's limit, so the report is
+// written. Runners with `files` get their limit from scripts/e2e-shard.mjs,
+// which holds the same.
 //
-// The job limits come from the workflows themselves, so they cannot drift:
-// .github/workflows/ci.yml's e2e job for the chromium, roads and walkthrough
-// projects, and .github/workflows/perf.yml's for perf and evidence. Each spec
-// file's projects come from e2e/projects.json, as in scripts/e2e-shard.mjs.
-// Run by `pnpm lint`.
+// The runners and their job limits come from scripts/ci-plan.mjs, which
+// ci.yml and deploy.yml take their matrices from, and this checks that they
+// still do, so the limits cannot drift. It checks every runner of a push to
+// main, of a pull request and of deploy.yml. perf.yml's e2e job gives the
+// minutes of perf and evidence. Each spec file's projects come from
+// e2e/projects.json, as in scripts/e2e-shard.mjs, and each walkthrough
+// runner's tests from Playwright's list, so a renamed test that no runner
+// picks fails here. Run by `pnpm lint`.
 
 import { readFileSync, readdirSync } from "node:fs";
+import { deployRunners, mainRunners, pullRequestRunners } from "./ci-plan.mjs";
 import { attemptsOf, configTimeoutMs, perfLimitMs, timeouts } from "./e2e-limits.mjs";
+import { walkthroughTests } from "./e2e-plan.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
@@ -48,32 +53,40 @@ function jobBlock(workflow, job) {
 }
 
 /**
- * Each runner of ci.yml's e2e job, by its matrix id, with its job minutes,
- * its Playwright project, any `-g` title, and its `files` or `limit`. An
- * entry the check cannot read is an error, so no runner is skipped unseen.
+ * ci.yml's e2e job and deploy.yml's walkthrough job take their runners and
+ * job limits from scripts/ci-plan.mjs, or the limits checked here are not
+ * the ones CI uses. Problems as messages.
  */
-function ciRunners(workflow) {
-  const e2e = jobBlock(workflow, "e2e");
-  const fallback = /timeout-minutes: \$\{\{ matrix\.timeout \|\| (\d+) \}\}/.exec(e2e);
-  if (!fallback) throw new Error("ci.yml's e2e job has no `timeout-minutes: ${{ matrix.timeout || N }}`");
-  const runners = [];
-  for (const line of e2e.split("\n").filter((l) => /^\s*- \{ ?id:/.test(l))) {
-    const entry = /^\s*- (\{.*\})\s*(#.*)?$/.exec(line)?.[1];
-    const id = entry && /\bid: ([\w-]+)/.exec(entry)?.[1];
-    const project = entry && (/\bproject: (\w+)/.exec(entry)?.[1] ?? /--project (\w+)/.exec(entry)?.[1]);
-    if (!entry || !id || !project) throw new Error(`check-e2e-timeouts cannot read the ci.yml matrix entry: ${line.trim()}. Keep each entry on one line.`);
-    const limit = /\blimit: (\d+)/.exec(entry)?.[1];
-    runners.push({
-      id,
-      project,
-      minutes: Number(/\btimeout: (\d+)/.exec(entry)?.[1] ?? fallback[1]),
-      grep: /-g \\"([^"\\]+)\\"/.exec(entry)?.[1] ?? null,
-      files: /\bfiles: "([^"]+)"/.exec(entry)?.[1] ?? null,
-      limit: limit === undefined ? null : Number(limit),
-    });
+function workflowProblems(ci, deploy) {
+  const wants = [
+    ["ci.yml", ci, "e2e", "include: ${{ fromJSON(needs.changes.outputs.runners) }}"],
+    ["ci.yml", ci, "e2e", "timeout-minutes: ${{ matrix.timeout }}"],
+    ["deploy.yml", deploy, "walkthrough", "include: ${{ fromJSON(needs.build.outputs.walkthroughs) }}"],
+    ["deploy.yml", deploy, "walkthrough", "timeout-minutes: ${{ matrix.timeout }}"],
+  ];
+  return wants
+    .filter(([, workflow, job, line]) => !jobBlock(workflow, job).includes(line))
+    .map(([name, , job, line]) => `${name}: the ${job} job needs \`${line}\`, so its runners and their limits are those of scripts/ci-plan.mjs`);
+}
+
+/**
+ * A walkthrough runner's `limit` against its job and its tests, as
+ * messages: it holds its plan and every attempt of its longest test with
+ * two minutes to spare, and ends three minutes before its job. A runner of
+ * more than one spec file gives its plan, the minutes its tests take.
+ */
+function limitProblems(r, specs, longestMs) {
+  const problems = [];
+  if (r.limit === null) return [`e2e runner ${r.id} has no files to deal, so it needs a \`limit:\` in minutes for its Playwright run`];
+  if (specs > 1 && r.plan === null) problems.push(`e2e runner ${r.id} runs ${specs} spec files one after another, so it needs a \`plan:\` of the minutes they take`);
+  const needMs = (r.plan ?? 0) * 60_000 + attemptsOf(r.project) * longestMs + 2 * 60_000;
+  if (r.limit * 60_000 < needMs) {
+    problems.push(
+      `e2e runner ${r.id}'s limit of ${r.limit} minutes cannot hold ${r.plan ? `its plan of ${r.plan} minutes and ` : ""}every attempt of its longest test (${longestMs / 1000} s) with two minutes to spare: make it at least ${Math.ceil(needMs / 60_000)}`,
+    );
   }
-  if (runners.length === 0) throw new Error("ci.yml's e2e job lists no matrix entries");
-  return runners;
+  if (r.limit > r.minutes - 3) problems.push(`e2e runner ${r.id}'s limit of ${r.limit} minutes leaves less than three of its job's ${r.minutes} to upload the report`);
+  return problems;
 }
 
 /** The minutes perf.yml's e2e job gets. */
@@ -179,32 +192,68 @@ function selfTest() {
   if (vitestProblems("vitest.config.ts", "test: { testTimeout: 60_000 }").length !== 0) fail("a Vitest limit of a minute was refused");
   if (vitestProblems("vitest.config.ts", "test: { testTimeout: 5_000 }").length !== 1) fail("a Vitest limit of 5 s passed");
   if (vitestProblems("vitest.config.ts", "test: {}").length !== 1) fail("a Vitest config with no limit passed");
-  const workflow = (entry) => `jobs:\n  e2e:\n    timeout-minutes: \${{ matrix.timeout || 35 }}\n${entry}\n  check:\n`;
-  const runners = ciRunners(workflow('          - { id: walkthrough-m2, timeout: 60, limit: 48, args: "--project walkthrough -g \\"M2 walkthrough\\"" } # one'));
-  if (runners[0]?.minutes !== 60 || runners[0]?.limit !== 48 || runners[0]?.grep !== "M2 walkthrough") throw new Error("check-e2e-timeouts self-test: cannot read a matrix entry");
-  let threw = false;
-  try {
-    ciRunners(workflow("          - { id: roads-1,\n              args: \"--project roads\" }"));
-  } catch {
-    threw = true;
-  }
-  if (!threw) throw new Error("check-e2e-timeouts self-test: a matrix entry over two lines was skipped");
+  const runner = (limit, minutes, plan = null) => ({ id: "w", project: "walkthrough", limit, minutes, plan });
+  if (limitProblems(runner(68, 80), 1, 1_560_000).length !== 0) fail("a limit of 68 minutes for a 26 minute test in an 80 minute job was refused");
+  if (limitProblems(runner(53, 80), 1, 1_560_000).length !== 1) fail("a limit under two attempts of its longest test passed");
+  if (limitProblems(runner(78, 80), 1, 1_560_000).length !== 1) fail("a limit two minutes under its job passed");
+  if (limitProblems(runner(75, 78, 21), 4, 1_560_000).length !== 0) fail("a packed runner whose limit holds its plan and two attempts was refused");
+  if (limitProblems(runner(68, 80, 21), 4, 1_560_000).length !== 1) fail("a packed runner whose limit leaves out its plan passed");
+  if (limitProblems(runner(75, 78), 4, 1_560_000).length !== 1) fail("a runner of four spec files with no plan passed");
+  const wired = "jobs:\n  e2e:\n    timeout-minutes: ${{ matrix.timeout }}\n        include: ${{ fromJSON(needs.changes.outputs.runners) }}\n  check:\n";
+  const deployWired = "jobs:\n  walkthrough:\n    timeout-minutes: ${{ matrix.timeout }}\n        include: ${{ fromJSON(needs.build.outputs.walkthroughs) }}\n  report:\n";
+  if (workflowProblems(wired, deployWired).length !== 0) fail("workflows that take their runners from ci-plan.mjs were refused");
+  if (workflowProblems(wired.replace("matrix.timeout", "matrix.timeout || 35"), deployWired).length !== 1) fail("an e2e job with a limit of its own passed");
+  if (workflowProblems(wired, deployWired.replace("fromJSON(needs.build.outputs.walkthroughs)", "fromJSON('[]')")).length !== 1) fail("a deploy matrix of its own passed");
 }
 
 function main() {
   selfTest();
   const projects = JSON.parse(read("e2e/projects.json"));
   const defaultMs = configTimeoutMs(read("playwright.config.ts"));
-  const runners = ciRunners(read(".github/workflows/ci.yml"));
   const perf = perfMinutes(read(".github/workflows/perf.yml"));
   const walkthrough = new RegExp(projects.walkthrough);
   const projectOf = (file) =>
     projects.perf.includes(file) ? "perf" : projects.evidence.includes(file) ? "evidence" : walkthrough.test(file) ? "walkthrough" : projects.roads.includes(file) ? "roads" : "chromium";
-  /** Whether a ci.yml runner runs the file. */
-  const runs = (runner, file, source) => runner.project === projectOf(file) && (runner.grep === null || source.includes(runner.grep));
+  const problems = [
+    ...workflowProblems(read(".github/workflows/ci.yml"), read(".github/workflows/deploy.yml")),
+    ...perfLimitProblems(projects),
+    ...perfConfigProblems(read("playwright.config.ts")),
+  ];
+
+  // Every runner of scripts/ci-plan.mjs: on main, on a pull request and in
+  // deploy.yml. A walkthrough runner's spec files are those of the tests it
+  // names, which its -g must select and nothing else.
+  const listed = walkthroughTests();
+  const runners = [];
+  const seen = new Set();
+  for (const [where, list] of [["", mainRunners()], ["", pullRequestRunners()], ["deploy ", deployRunners()]]) {
+    for (const r of list) {
+      const id = `${where}${r.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const specs = new Set();
+      if (r.project === "walkthrough") {
+        const grep = new RegExp(r.grep, "i");
+        const picked = listed.filter((t) => grep.test(t.title)).map((t) => t.title);
+        for (const title of r.tests) {
+          const test = listed.find((t) => t.title === title);
+          if (test) specs.add(test.file);
+          else problems.push(`scripts/ci-plan.mjs: e2e runner ${id} names the test "${title}", which Playwright does not list`);
+        }
+        if (picked.join("\n") !== [...r.tests].sort().join("\n")) problems.push(`scripts/ci-plan.mjs: e2e runner ${id}'s -g "${r.grep}" selects ${picked.join(", ") || "nothing"}, not ${r.tests.join(", ")}`);
+      }
+      runners.push({ id, project: r.project, minutes: r.timeout, files: r.files ?? null, limit: r.limit ?? null, plan: r.plan ?? null, specs });
+    }
+  }
+  // On main every walkthrough test runs; a pull request leaves some out on purpose.
+  const onMain = mainRunners();
+  for (const t of listed) {
+    if (!onMain.some((r) => r.tests?.includes(t.title))) problems.push(`e2e/${t.file}: no runner on main runs "${t.title}". Give it a runner in MAIN_WALKTHROUGH_RUNNERS in scripts/ci-plan.mjs.`);
+  }
+  /** Whether a runner runs the file. */
+  const runs = (runner, file) => runner.project === projectOf(file) && (runner.project !== "walkthrough" || runner.specs.has(file));
 
   const perfMs = perfLimitMs(projects);
-  const problems = [...perfLimitProblems(projects), ...perfConfigProblems(read("playwright.config.ts"))];
   // The perf project does not retry, so its one limit may take half of its job.
   if (perfMs > (perf * 60_000) / (attemptsOf("perf") + 1)) {
     problems.push(`e2e/projects.json: perfLimit.testMinutes of ${perfMs / 60_000} is over half of the ${perf} minutes of perf.yml's e2e job`);
@@ -221,7 +270,7 @@ function main() {
   const sources = new Map(files.map((f) => [f, read(`e2e/${f}`)]));
   for (const [file, source] of sources) {
     const project = projectOf(file);
-    const jobs = project === "perf" || project === "evidence" ? [{ id: "perf.yml e2e", minutes: perf }] : runners.filter((r) => runs(r, file, source));
+    const jobs = project === "perf" || project === "evidence" ? [{ id: "perf.yml e2e", minutes: perf }] : runners.filter((r) => runs(r, file));
     if (jobs.length === 0) {
       problems.push(`e2e/${file}: no CI job runs it`);
       continue;
@@ -234,21 +283,8 @@ function main() {
 
   for (const r of runners) {
     if (r.files !== null) continue;
-    if (r.limit === null) {
-      problems.push(`ci.yml: e2e runner ${r.id} has no files to deal, so it needs a \`limit:\` in minutes for its Playwright run`);
-      continue;
-    }
-    const longest = Math.max(
-      defaultMs,
-      ...[...sources].filter(([f, s]) => runs(r, f, s)).flatMap(([, s]) => timeouts(s, defaultMs).map((t) => t.ms ?? 0)),
-    );
-    const needMs = attemptsOf(r.project) * longest + 2 * 60_000;
-    if (r.limit * 60_000 < needMs) {
-      problems.push(`ci.yml: e2e runner ${r.id}'s limit of ${r.limit} minutes cannot hold every attempt of its longest test (${longest / 1000} s) with two minutes to spare: make it at least ${Math.ceil(needMs / 60_000)}`);
-    }
-    if (r.limit > r.minutes - 3) {
-      problems.push(`ci.yml: e2e runner ${r.id}'s limit of ${r.limit} minutes leaves less than three of its job's ${r.minutes} to upload the report`);
-    }
+    const longest = Math.max(defaultMs, ...[...sources].filter(([f]) => runs(r, f)).flatMap(([, s]) => timeouts(s, defaultMs).map((t) => t.ms ?? 0)));
+    problems.push(...limitProblems(r, r.specs.size, longest).map((p) => `scripts/ci-plan.mjs: ${p}`));
   }
 
   if (problems.length > 0) {
