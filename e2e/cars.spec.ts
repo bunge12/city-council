@@ -36,6 +36,7 @@ interface CarRow {
   rate: number;
 }
 declare const document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
+declare function requestAnimationFrame(callback: () => void): number;
 declare const window: {
   cityCouncil: {
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
@@ -65,29 +66,59 @@ async function lookAt(page: Page, x: number, z: number, height: number, back = 0
   );
 }
 
-/** Clicks the car `id` where it is drawn now, and returns whether its panel opened. */
-async function clickCar(page: Page, id: number): Promise<boolean> {
+/**
+ * Clicks the car `id` where it is drawn now, and returns the car whose panel
+ * opened, as it is now, or null. On a slow runner the car can move on
+ * between being found and the click, and since cars queue (#547) the panel
+ * may open for the car behind it, so the caller checks the car it gets.
+ */
+async function clickCar(page: Page, id: number): Promise<CarRow | null> {
+  // A panel still open from an earlier click names its car until the new one opens. Read first: the
+  // click must follow finding where the car is drawn at once, before it drives on.
+  const before = await page.evaluate(() => document.querySelector("#car-panel")?.getAttribute("data-car") ?? null);
+  // Straight over the car, a little ahead of it, as a player would look: since cars keep to every lane (#547),
+  // one in an avenue's outer lane is often behind a tower from any slant, and a click does not pick a car
+  // behind a building. Two frames to draw the view, then where the car is drawn now.
   const at = await page.evaluate(async (id) => {
-    const car = window.cityCouncil.cars().cars.find((c) => c.id === id);
+    const find = () => window.cityCouncil.cars().cars.find((c) => c.id === id);
+    const car = find();
     if (!car) return null;
     const camera = await window.cityCouncil.camera;
-    return camera.project(car.x, car.y + 0.8, car.z);
+    camera.rig.setPose([car.x, car.y + 90, car.z + 4], [car.x, car.y, car.z]);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))));
+    const now = find();
+    return now ? camera.project(now.x, now.y + 0.8, now.z) : null;
   }, id);
-  if (!at) return false;
+  if (!at) return null;
   await page.mouse.click(at.x, at.y);
-  return page
-    .waitForFunction((id) => document.querySelector("#car-panel")?.getAttribute("data-car") === String(id), id, { timeout: 1_000 })
-    .then(() => true)
-    .catch(() => false);
+  const opened = await page
+    .waitForFunction(
+      ({ id, before }) => {
+        const now = document.querySelector("#car-panel")?.getAttribute("data-car") ?? null;
+        return now !== null && (now !== before || now === String(id)) ? now : null;
+      },
+      { id, before },
+      { timeout: 1_000 },
+    )
+    .then((h) => h.jsonValue())
+    .catch(() => null);
+  if (opened === null) return null;
+  return page.evaluate((id) => window.cityCouncil.cars().cars.find((c) => String(c.id) === id) ?? null, opened);
 }
 
-/** A car near the middle of the view with the road clear ahead (#547) that has at least `least` seconds left to drive, and at most `most`. */
+/** Whether `car` has at least `least` seconds left to drive and at most `most`, and is on its way to work if `toWork`. */
+function fits(car: CarRow, least: number, most: number, toWork: boolean): boolean {
+  const left = car.duration - car.seconds;
+  return left >= least && left <= most && (!toWork || car.trip === 0);
+}
+
+/** A car that has at least `least` seconds left to drive, and at most `most`: one with the road clear ahead (#547) if there is one. */
 async function carWithTime(page: Page, least: number, most: number, toWork: boolean): Promise<CarRow | null> {
   return page.evaluate(
     ({ least, most, toWork }) => {
       const left = (c: { duration: number; seconds: number }) => c.duration - c.seconds;
-      const cars = window.cityCouncil.cars().cars.filter((c) => c.leader < 0 && left(c) >= least && left(c) <= most && (!toWork || c.trip === 0));
-      return cars.sort((a, b) => left(a) - left(b))[0] ?? null;
+      const cars = window.cityCouncil.cars().cars.filter((c) => left(c) >= least && left(c) <= most && (!toWork || c.trip === 0));
+      return cars.sort((a, b) => Number(a.leader >= 0) - Number(b.leader >= 0) || left(a) - left(b))[0] ?? null;
     },
     { least, most, toWork },
   );
@@ -151,7 +182,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     let car: CarRow | null = null;
     for (let attempt = 0; attempt < 40 && !car; attempt++) {
       const candidate = await carWithTime(page, 4, 1e9, false);
-      if (candidate && (await clickCar(page, candidate.id))) car = candidate;
+      const opened = candidate ? await clickCar(page, candidate.id) : null;
+      if (opened && fits(opened, 4, 1e9, false)) car = opened;
       else await page.waitForTimeout(250);
     }
     if (!car) throw new Error("no car could be clicked");
@@ -180,10 +212,17 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     let car: CarRow | null = null;
     for (let attempt = 0; attempt < 80 && !car; attempt++) {
       const candidate = await carWithTime(page, 3, 40, true);
-      if (candidate && (await clickCar(page, candidate.id))) car = candidate;
+      const opened = candidate ? await clickCar(page, candidate.id) : null;
+      if (opened && fits(opened, 3, 40, true)) car = opened;
       else await page.waitForTimeout(250);
     }
-    if (!car) throw new Error("no car on a short trip to work could be clicked");
+    if (!car) {
+      // What the cars were doing, so a failure on CI says why none would do.
+      const cars = await page.evaluate(() =>
+        window.cityCouncil.cars().cars.map((c) => ({ id: c.id, trip: c.trip, left: Math.round(c.duration - c.seconds), leader: c.leader, rate: Math.round(c.rate * 100) / 100 })),
+      );
+      throw new Error(`no car on a short trip to work could be clicked; cars: ${JSON.stringify(cars)}`);
+    }
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
     // Its path's time left, and as much again for queueing behind other cars (#547); the limit only stops a hang.
