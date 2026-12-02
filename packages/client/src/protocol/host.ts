@@ -30,6 +30,7 @@ import {
   rehearsePlan,
   segmentTrips,
   tripPops,
+  tripPopsMany,
   type DroppedCommand,
   type FromSimMessage,
   type LogEntry,
@@ -436,6 +437,10 @@ export class SimHost {
           tick: this.state.tick,
           result: tripPops(this.state, message.origin, message.destination, message.period, message.count),
         });
+        return;
+      case "askTripPopsMany":
+        // One trip table for every pair listed (#541).
+        this.send({ v: PROTOCOL_VERSION, type: "tripPopsMany", id: message.id, tick: this.state.tick, result: tripPopsMany(this.state, message.pairs, message.period, message.count) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,

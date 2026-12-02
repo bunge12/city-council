@@ -415,7 +415,7 @@ const trafficCars = createTrafficCars({
   terrain: () => shownTerrain,
   building: (id) => mirror.building(id),
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
-  tripPops: (origin, destination, period, count) => mirror.tripPops(origin, destination, period, count),
+  tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
 });
 
 /** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
