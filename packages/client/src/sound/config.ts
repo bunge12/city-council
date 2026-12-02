@@ -1,13 +1,15 @@
 // Sound settings for the client (issue M3-02). Presentation numbers, not game
 // balance: sound never touches the sim (PRD, "Sound").
 
+/** The most cues and short ambient sounds at once. One asked for while this many are still sounding is dropped. */
+export const MAX_VOICES = 6;
+
 /**
- * The most sounds at once: cues, the ambience's short sounds, and the held
- * traffic, industry and hum (M5-20), one voice each while they play. A cue
- * asked for while this many are sounding is dropped. Six for the cues and
- * construction, as before, and three for the held layers.
+ * Voices on top of `MAX_VOICES` for the held traffic, industry and hum
+ * (M5-20), one each while it plays. A held layer may also take a voice the
+ * short sounds leave free, but never more than both caps together.
  */
-export const MAX_VOICES = 9;
+export const HELD_VOICES = 3;
 
 /** How many of the latest cue requests the test hook keeps. */
 export const CUE_HISTORY = 200;
@@ -248,6 +250,8 @@ export const HUM = {
   radiusPerHeight: 0.6,
   leastRadius: 300,
   mostRadius: 2000,
+  /** Seconds a layer's source runs on at zero before it stops, so cars crossing the screen's edge do not restart it again and again. */
+  linger: 1.5,
   /** Seconds between counts of the buildings round the view. The hum follows them slowly anyway. */
   countEvery: 0.5,
   gain: 0.5,

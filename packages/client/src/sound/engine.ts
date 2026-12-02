@@ -21,7 +21,7 @@
 //
 // Every cue asked for is recorded with what became of it, for the test hook.
 
-import { ATTACK, CUES, CUE_HISTORY, MASTER_GAIN, MAX_VOICES, type Cue, type CueRecipe } from "./config";
+import { ATTACK, CUES, CUE_HISTORY, HELD_VOICES, MASTER_GAIN, MAX_VOICES, type Cue, type CueRecipe } from "./config";
 import type { SoundSettings } from "./settings";
 
 /** The parts of an AudioContext the engine uses, so a test can hand it a fake. */
@@ -69,6 +69,8 @@ export interface SoundEngineOptions {
   createContext: () => SoundContext;
   settings: SoundSettings;
   maxVoices?: number;
+  /** Voices on top of `maxVoices` for held sources that take one. */
+  heldVoices?: number;
 }
 
 const QUIET = 0.0001;
@@ -123,6 +125,7 @@ class Layer implements AmbientLayer {
 export class SoundEngine {
   private readonly createContext: () => SoundContext;
   private readonly maxVoices: number;
+  private readonly heldVoices: number;
   private settings: SoundSettings;
   private started: Started | null = null;
   private failed = false;
@@ -137,6 +140,7 @@ export class SoundEngine {
     this.createContext = options.createContext;
     this.settings = { ...options.settings };
     this.maxVoices = options.maxVoices ?? MAX_VOICES;
+    this.heldVoices = options.heldVoices ?? HELD_VOICES;
   }
 
   /** Whether audio is running: started by a click or key, and not held paused by the browser. */
@@ -232,7 +236,7 @@ export class SoundEngine {
     if (!layer.stopHeld) {
       if (voice) {
         this.pruneVoices();
-        if (this.busy() >= this.maxVoices) return false;
+        if (this.busy() >= this.maxVoices + this.heldVoices) return false;
       }
       layer.heldVoice = voice;
       layer.stopHeld = start(s.ctx, this.sourceInput(layer, s.ctx));
@@ -254,7 +258,7 @@ export class SoundEngine {
     this.pruneVoices();
     const now = s.ctx.currentTime;
     layer.voiceEnds = layer.voiceEnds.filter((end) => end > now);
-    if (this.busy() >= this.maxVoices || layer.voiceEnds.length >= limit) return "capped";
+    if (this.shortFull() || layer.voiceEnds.length >= limit) return "capped";
     const start = now + LEAD;
     const panner = s.ctx.createStereoPanner();
     panner.pan.setValueAtTime(Math.min(1, Math.max(-1, pan)), start);
@@ -311,6 +315,11 @@ export class SoundEngine {
     return layer.panner;
   }
 
+  /** Whether a cue or short sound would go over its own cap, or over both caps together. */
+  private shortFull(): boolean {
+    return this.voiceEnds.length >= this.maxVoices || this.busy() >= this.maxVoices + this.heldVoices;
+  }
+
   /** Voices in use: sounds still sounding, and held sources that take one. */
   private busy(): number {
     let held = 0;
@@ -344,7 +353,7 @@ export class SoundEngine {
     if (this.settings.muted) return "muted";
     if (this.settings.interface <= 0) return "silent";
     this.pruneVoices();
-    if (this.busy() >= this.maxVoices) return "capped";
+    if (this.shortFull()) return "capped";
     const start = s.ctx.currentTime + LEAD;
     this.voiceEnds.push(start + synthesise(s, CUES[cue], start, s.interfaceBus));
     return "played";

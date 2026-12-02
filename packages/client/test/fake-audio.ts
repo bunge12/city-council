@@ -109,7 +109,7 @@ export function first(contexts: FakeContext[]): FakeContext {
   return ctx;
 }
 
-export function engineWith(settings: SoundSettings = { ...DEFAULT_SOUND }, maxVoices?: number) {
+export function engineWith(settings: SoundSettings = { ...DEFAULT_SOUND }, maxVoices?: number, heldVoices?: number) {
   const contexts: FakeContext[] = [];
   const engine = new SoundEngine({
     createContext: () => {
@@ -119,6 +119,7 @@ export function engineWith(settings: SoundSettings = { ...DEFAULT_SOUND }, maxVo
     },
     settings,
     ...(maxVoices === undefined ? {} : { maxVoices }),
+    ...(heldVoices === undefined ? {} : { heldVoices }),
   });
   return { engine, contexts };
 }

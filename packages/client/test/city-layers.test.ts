@@ -24,6 +24,8 @@ const BUSY: CityHeard = {
   density: 400,
 };
 
+const NO_CARS: CityHeard = { ...BUSY, cars: [] };
+
 function viewAt(height: number, city: CityHeard = BUSY, extra: Partial<AmbientView> = {}): AmbientView {
   return { height, band: zoomBand(height), seconds: 1 / 60, sites: [], width: 1000, running: true, city, ...extra };
 }
@@ -149,11 +151,13 @@ describe("Ambience with the city layers", () => {
     expect(r.industry).toMatchObject({ level: 0, playing: false });
     const hum = engine.layer("hum").input() as unknown as FakeGain;
     expect(hum.gain.value).toBeCloseTo(HUM.level);
-    // Pulling back in stops the hum's source.
-    const loopsBefore = first(contexts).sources.filter((s) => s.loop && s.stopped === null).length;
+    // Pulling back in, the hum is not heard, and its source stops a moment later.
+    const ctx = first(contexts);
+    const humSource = ctx.sources.filter((s) => s.loop).at(-1);
     ambience.update(viewAt(STREET));
-    expect(ambience.report().hum.playing).toBe(false);
-    expect(first(contexts).sources.filter((s) => s.loop && s.stopped === null).length).toBe(loopsBefore + 1);
+    expect(ambience.report().hum).toMatchObject({ level: 0, playing: false });
+    for (let i = 0; i < (HUM.linger + 0.5) * 60; i++) ambience.update(viewAt(STREET));
+    expect(humSource?.stopped).not.toBeNull();
   });
 
   it("keeps the hum faint beside the wind in the city band", () => {
@@ -208,7 +212,8 @@ describe("Ambience with the city layers", () => {
   });
 
   it("counts each layer toward the voice cap, and does not start one while every voice is in use", () => {
-    const { engine } = engineWith(undefined, 3);
+    // Two voices for cues and one more for the held layers.
+    const { engine } = engineWith(undefined, 2, 1);
     const ambience = new Ambience(engine);
     engine.unlock();
     expect(engine.play("bulldoze")).toBe("played");
@@ -222,6 +227,33 @@ describe("Ambience with the city layers", () => {
     expect(engine.play("road")).toBe("capped");
   });
 
+  it("does not give the cues more voices than before while the layers are silent", () => {
+    const { engine } = engineWith();
+    engine.unlock();
+    for (let i = 0; i < MAX_VOICES; i++) expect(engine.play("road")).toBe("played");
+    expect(engine.play("road")).toBe("capped");
+  });
+
+  it("keeps traffic's source running a moment after the last car leaves the screen, so cars at the edge do not restart it", () => {
+    const { engine, contexts } = engineWith();
+    const ambience = new Ambience(engine);
+    engine.unlock();
+    const ctx = first(contexts);
+    ambience.update(viewAt(STREET));
+    const started = ctx.sources.filter((s) => s.loop).length;
+    // Cars come and go faster than the linger: the one source runs on.
+    for (let k = 0; k < 10; k++) {
+      for (let i = 0; i < 20; i++) ambience.update(viewAt(STREET, NO_CARS));
+      expect(ambience.report().traffic.playing).toBe(false);
+      ambience.update(viewAt(STREET));
+      expect(ambience.report().traffic.playing).toBe(true);
+    }
+    expect(ctx.sources.filter((s) => s.loop)).toHaveLength(started);
+    // Gone for longer, it stops and frees its voice.
+    for (let i = 0; i < (HUM.linger + 0.5) * 60; i++) ambience.update(viewAt(STREET, NO_CARS));
+    expect(ctx.sources.filter((s) => s.loop && s.stopped === null)).toHaveLength(started - 1);
+  });
+
   it("leaves the cues their voices with every layer playing", () => {
     const { engine } = engineWith();
     const ambience = new Ambience(engine);
@@ -231,7 +263,7 @@ describe("Ambience with the city layers", () => {
     const r = ambience.report();
     // Between the street band's middle and top all three play at once.
     expect([r.traffic.playing, r.industry.playing, r.hum.playing]).toEqual([true, true, true]);
-    expect(MAX_VOICES - r.voices).toBeGreaterThanOrEqual(6);
-    expect(engine.play("road")).toBe("played");
+    // The cues keep every voice they had before the layers came.
+    for (let i = 0; i < MAX_VOICES; i++) expect(engine.play("road")).toBe("played");
   });
 });

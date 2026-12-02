@@ -8,7 +8,7 @@
 
 import { ZOOM_BANDS } from "../camera/config";
 import type { ZoomBand } from "../camera/zoom-band";
-import { INDUSTRY_SOUND, CONSTRUCTION_SOUND, TRAFFIC_SOUND, WIND } from "./config";
+import { HUM, INDUSTRY_SOUND, CONSTRUCTION_SOUND, TRAFFIC_SOUND, WIND } from "./config";
 import { humLevel, industryLevel, panOf, startHum, startIndustry, startTraffic, trafficLevel } from "./city-layers";
 import type { AmbienceBlock, CueOutcome, SoundContext, SoundEngine } from "./engine";
 
@@ -72,7 +72,7 @@ export interface CityLayerReport {
   level: number;
   /** The level the view asks for from what is in view, heard or not. */
   wanted: number;
-  /** Whether its source runs: a level above zero, the ambience audible, and a voice free. */
+  /** Whether it is heard: its source runs, with a level above zero. The source runs on a moment at zero before it stops. */
   playing: boolean;
   /** Where it is placed, -1 left to 1 right. */
   pan: number;
@@ -119,6 +119,8 @@ export class Ambience {
   /** Seconds until the next construction sound, while the layer plays. */
   private untilNext = 0;
   private constructionOn = false;
+  /** Seconds each city layer has been at zero, so its source runs on a little before it stops. */
+  private readonly quiet = { traffic: Infinity, industry: Infinity, hum: Infinity };
   /** Set when a Web Audio call threw: the ambience stays silent rather than stop the frame loop it runs in. */
   private failed = false;
   private report_: AmbienceReport = {
@@ -201,17 +203,22 @@ export class Ambience {
     this.industry.setLevel(industry);
     this.industry.setPan(industryPan);
     this.hum.setLevel(hum);
-    // Each runs only while it can be heard, so a layer at zero costs the audio thread nothing and holds no voice.
-    const trafficPlaying = this.engine.hold("traffic", traffic > 0, startTraffic, true);
-    const industryPlaying = this.engine.hold("industry", industry > 0, startIndustry, true);
-    const humPlaying = this.engine.hold("hum", hum > 0, startHum, true);
+    // Each runs only while it can be heard, and a moment after, so a layer at zero costs the audio thread nothing and holds no voice.
+    const frame = Math.min(LONGEST_FRAME, Math.max(0, view.seconds));
+    const wanted = (name: "traffic" | "industry" | "hum", level: number): boolean => {
+      this.quiet[name] = level > 0 ? 0 : this.quiet[name] + frame;
+      return this.quiet[name] < HUM.linger;
+    };
+    const trafficPlaying = this.engine.hold("traffic", wanted("traffic", traffic), startTraffic, true);
+    const industryPlaying = this.engine.hold("industry", wanted("industry", industry), startIndustry, true);
+    const humPlaying = this.engine.hold("hum", wanted("hum", hum), startHum, true);
 
     this.report_ = {
       wind: { level: wind, playing: windPlaying },
       construction: { ...c, level, sites: view.sites.length, playing: on },
-      traffic: { level: trafficPlaying ? traffic : 0, wanted: traffic, playing: trafficPlaying, pan: trafficPan, cars: city.cars.length, load: city.load },
-      industry: { level: industryPlaying ? industry : 0, wanted: industry, playing: industryPlaying, pan: industryPan, factories: city.factories.length, filled },
-      hum: { level: humPlaying ? hum : 0, wanted: hum, playing: humPlaying, pan: 0, density: city.density },
+      traffic: { level: trafficPlaying ? traffic : 0, wanted: traffic, playing: trafficPlaying && traffic > 0, pan: trafficPan, cars: city.cars.length, load: city.load },
+      industry: { level: industryPlaying ? industry : 0, wanted: industry, playing: industryPlaying && industry > 0, pan: industryPan, factories: city.factories.length, filled },
+      hum: { level: humPlaying ? hum : 0, wanted: hum, playing: humPlaying && hum > 0, pan: 0, density: city.density },
       voices: this.engine.voices,
       blocked,
     };

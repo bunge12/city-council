@@ -50,6 +50,7 @@ import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
 import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
 import { humRadius } from "./sound/city-layers";
+import { ZOOM_BANDS } from "./camera/config";
 import { HUM } from "./sound/config";
 import { CommandCues, moneyCue } from "./sound/command-cues";
 import { MilestoneWatch } from "./ui/milestone-watch";
@@ -1835,6 +1836,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const heard = { cars: [] as number[], load: 0, factories: [] as number[], filled: [] as number[], density: 0 } satisfies CityHeard;
   let untilCount = 0;
   const industrialZone = ZONING_BALANCE.zones.findIndex((z) => z.id === "industrial") + 1;
+  /** Metres from the point looked at, per metre of camera height, that factories are looked for in; those on screen are heard. */
+  const FACTORY_REACH_PER_HEIGHT = 5;
   /** How far across a screen `width` wide the point (x, y, z) is drawn, or null if it is not on screen. */
   const screenX = (x: number, y: number, z: number, width: number): number | null => {
     v.set(x, y, z).project(view.camera);
@@ -1870,11 +1873,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const height = rig.heightAboveGround();
     const target = rig.pose.target;
     const r = humRadius(height);
+    // Factories are heard in the street band only, but a tilted camera there sees ground well past the hum's circle.
+    const factoryReach = height < ZOOM_BANDS.streetBelow ? Math.min(HUM.mostRadius, Math.max(r, height * FACTORY_REACH_PER_HEIGHT)) : 0;
     let people = 0;
-    view.forEachBuildingNear(target.x, target.z, r, (id, x, y, z) => {
+    view.forEachBuildingNear(target.x, target.z, Math.max(r, factoryReach), (id, x, y, z) => {
       const filled = mirror.jobsFilled(id);
       if ((x - target.x) ** 2 + (z - target.z) ** 2 <= r * r) people += mirror.buildingPeople(id) + filled;
-      if (filled > 0 && state.buildings.zone[id] === industrialZone) {
+      if (factoryReach > 0 && filled > 0 && state.buildings.zone[id] === industrialZone) {
         const sx = screenX(x, y, z, width);
         if (sx !== null) {
           heard.factories.push(sx);
