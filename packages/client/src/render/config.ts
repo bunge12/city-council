@@ -601,7 +601,7 @@ export const CARS = {
   carTimeScale: 2,
   /** The period the cars drive in until a picker chooses another (PRD: the morning peak by default). */
   period: 0,
-  /** Metres from the point the camera looks at that count as in view: roads, spawns and despawns. */
+  /** Metres from the point the camera looks at that count as in view, roads, spawns and despawns, at the least: it grows with height. */
   viewRadius: 450,
   /** A car leaving the view this far past `viewRadius` is taken off, unless it is followed. */
   leaveMargin: 150,
@@ -619,6 +619,40 @@ export const CARS = {
   spawnBudgetMs: 4,
   /** Metres between points of a car's path, straight or curved, so it keeps to the ground between nodes. */
   pathStep: 6,
+  /** Metres between points of a car's turn through a junction. */
+  turnStep: 1.5,
+  /** A turn's curve leaves and arrives along the roads, its handles this share of the gap between them. */
+  turnHandle: 0.45,
+  /** Metres a second squared of sideways pull a car takes a turn at, at the traffic's speeds: sqrt(grip × radius) times `carTimeScale` is its speed. */
+  turnGrip: 3,
+  /** Two roads meeting closer to straight than this (the cosine of the angle between them) are a straight run: the car changes lane along the next road. */
+  straightCos: 0.94,
+  /** Metres of road a lane change takes, at most half the road. */
+  laneChangeMetres: 40,
+  /** Real metres a second squared a car speeds up at, and brakes at. Real, so at `carTimeScale` 2 about four times a real car's. */
+  accel: 8,
+  brake: 14,
+  /** Real seconds of gap a car keeps behind the car ahead in its lane, past `minGap`. */
+  headway: 0.7,
+  /** Real seconds over which a car closes or opens the gap to the one it keeps. */
+  relax: 1,
+  /** Real seconds a car held near still behind another waits before it drives on regardless. */
+  mostWait: 4,
+  /** Metres between a car's back and the nose of the car behind when stopped. */
+  minGap: 2.5,
+  /** Metres ahead a car looks for a car in its lane. */
+  lookAhead: 60,
+  /** Metres sideways two cars may be apart and be in one lane. */
+  laneTolerance: 1.4,
+  /** A car spawns no nearer than this, in metres, to a car on screen. */
+  spawnClear: 9,
+  /** Camera height, metres, at and above which no cars are drawn. */
+  highest: 900,
+  /** Camera height, metres, above which the cars fade out towards `highest`. */
+  fadeFrom: 700,
+  /** Metres of view radius for each metre of camera height, between `viewRadius` and `mostViewRadius`. */
+  radiusPerHeight: 1,
+  mostViewRadius: 1000,
   /** Once the view is full a car comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
   entryPoints: 8,
   /** Most real seconds the cars move on in one frame: after a hidden tab they go on, not jump. */

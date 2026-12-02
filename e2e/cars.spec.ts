@@ -32,6 +32,8 @@ interface CarRow {
   duration: number;
   endX: number;
   endZ: number;
+  leader: number;
+  rate: number;
 }
 declare const document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
 declare const window: {
@@ -79,12 +81,12 @@ async function clickCar(page: Page, id: number): Promise<boolean> {
     .catch(() => false);
 }
 
-/** A car near the middle of the view that has at least `least` seconds left to drive, and at most `most`. */
+/** A car near the middle of the view with the road clear ahead (#547) that has at least `least` seconds left to drive, and at most `most`. */
 async function carWithTime(page: Page, least: number, most: number, toWork: boolean): Promise<CarRow | null> {
   return page.evaluate(
     ({ least, most, toWork }) => {
       const left = (c: { duration: number; seconds: number }) => c.duration - c.seconds;
-      const cars = window.cityCouncil.cars().cars.filter((c) => left(c) >= least && left(c) <= most && (!toWork || c.trip === 0));
+      const cars = window.cityCouncil.cars().cars.filter((c) => c.leader < 0 && left(c) >= least && left(c) <= most && (!toWork || c.trip === 0));
       return cars.sort((a, b) => left(a) - left(b))[0] ?? null;
     },
     { least, most, toWork },
@@ -135,8 +137,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await testInfo.attach("cars on the avenue, close", { path: `${SHOTS}/cars-close.png`, contentType: "image/png" });
   });
 
-  await test.step("above the street band the cars vanish", async () => {
-    await lookAt(page, 5592, 1000, 900);
+  await test.step("above the height cars are drawn to they vanish (#547)", async () => {
+    await lookAt(page, 5592, 1000, 1500);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length === 0, null, { timeout: 10_000 });
     await lookAt(page, 5592, 1000, 220);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
@@ -184,8 +186,9 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     if (!car) throw new Error("no car on a short trip to work could be clicked");
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
+    // Its path's time left, and as much again for queueing behind other cars (#547); the limit only stops a hang.
     const left = car.duration - car.seconds;
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (left + 10) * 1000 });
+    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 20) * 1000 });
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {

@@ -21,6 +21,8 @@ export interface CarLayer {
   /** Draws these cars, and no others, until the next call. */
   draw(cars: readonly CarDraw[]): void;
   setVisible(on: boolean): void;
+  /** How much of each car shows, 0 to 1: the cars fade out as the camera climbs. */
+  setOpacity(opacity: number): void;
   /** Cars drawn by the last `draw` while visible. */
   count(): number;
   dispose(): void;
@@ -85,6 +87,16 @@ export function createCarLayer(scene: Scene): CarLayer {
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
       });
+    },
+    setOpacity(opacity) {
+      const a = Math.min(1, Math.max(0, opacity));
+      if (a === material.opacity) return;
+      const fading = a < 1;
+      if (fading !== material.transparent) {
+        material.transparent = fading;
+        material.needsUpdate = true;
+      }
+      material.opacity = a;
     },
     setVisible(on) {
       visible = on;

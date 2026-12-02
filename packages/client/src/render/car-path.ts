@@ -5,7 +5,7 @@
 // No three.js here, so this can be tested in Node.
 
 import { CARS } from "./config";
-import { roadTypeOf, segPath, type RoadNet, type SegPath } from "./road-geometry";
+import { roadTypeOf, segPath, trimAt, type Junction, type RoadNet, type SegPath } from "./road-geometry";
 
 /**
  * One stretch of a car's trip on one road segment: from `from` to `to`
@@ -39,7 +39,8 @@ export interface CarPath {
 /**
  * The real speed, metres a second, of a car on a road `metres` long that the
  * traffic takes `seconds` of game time to cross: its congested speed times
- * `scale` (CARS.carTimeScale). A road with no time gives 0, and the car waits.
+ * `scale` (CARS.carTimeScale). A road with no time gives 0, which `carPath`
+ * takes as no limit of its own.
  */
 export function pieceSpeed(metres: number, seconds: number, scale: number = CARS.carTimeScale): number {
   return seconds > 0 && metres > 0 ? (metres / seconds) * scale : 0;
@@ -68,63 +69,211 @@ export function lanesOneWay(net: RoadNet, seg: number): number {
   return type.oneWay ? Math.max(1, type.lanes) : Math.max(1, Math.floor(type.lanes / 2));
 }
 
+/** How a car's path is laid out, past its pieces and lane. */
+export interface CarPathOptions {
+  /** The junction at a node, or null. A path is cut back from a node it turns at by the junction's trim. */
+  junction?: (node: number) => Junction | null;
+  /** Real metres a second squared a car speeds up at. Infinity takes each piece at its own speed throughout, from start to end. */
+  accel?: number;
+  /** Real metres a second squared a car brakes at. */
+  brake?: number;
+}
+
+/** One piece of a path as laid out: the stretch of its segment driven, its lane and its speed. */
+interface Leg {
+  f: SegPath;
+  seg: number;
+  forward: boolean;
+  /** Metres from node A where the car starts and ends this piece, cut back at the junctions it turns at. */
+  start: number;
+  end: number;
+  offset: number;
+  /** Real metres a second, Infinity where the traffic gives the road no time. */
+  speed: number;
+  height: (s: number) => number;
+}
+
+/** Whether `s` is at node A (`atA`) or node B of a road `length` long. */
+function atNode(s: number, length: number, atA: boolean): boolean {
+  return atA ? s <= 1e-6 : s >= length - 1e-6;
+}
+
+/** The unit direction a car drives on leg `l` at `s`. */
+function legDirection(l: Leg, s: number): { x: number; z: number } {
+  const fr = l.f.frame(s);
+  return l.forward ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
+}
+
+/** Smooth from 0 to 1 over [0, 1]: a lane change that starts and ends along the road. */
+function ease(u: number): number {
+  const t = Math.min(1, Math.max(0, u));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * The path through `pieces`, in lane `lane` of each road (as far as it has
- * lanes), on the surface `heightOf` gives for each segment at a distance
- * from its node A. A piece at speed 0 is crossed at once: a road the
- * traffic has no time for is drawn, not waited on.
+ * The path through `pieces`, on the surface `heightOf` gives for each
+ * segment at a distance from its node A. `lane` is a share in [0, 1) of each
+ * road's lanes the way it is driven: the car keeps to lane
+ * floor(lane × lanes) of every road, and changes lane gently on a straight
+ * run where the count changes. Where the car turns at a node the path stops
+ * where its road meets the junction and joins the next road's lane on a
+ * curve, taken no faster than `CARS.turnGrip` allows. Speed changes at
+ * `accel` and `brake` at most, from rest at the start and to rest at the
+ * end. A piece at speed 0 has no limit of its own: a road the traffic has
+ * no time for is not waited on.
  */
-export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (path: SegPath) => (s: number) => number, lane: number): CarPath {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const zs: number[] = [];
-  const dist: number[] = [];
-  const time: number[] = [];
-  const segs: number[] = [];
-  for (const piece of pieces) {
+export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (path: SegPath) => (s: number) => number, lane: number, options: CarPathOptions = {}): CarPath {
+  const accel = options.accel ?? CARS.accel;
+  const brake = options.brake ?? CARS.brake;
+  const share = Math.min(1 - 1e-9, Math.max(0, lane));
+  const legs: Leg[] = pieces.map((piece) => {
     const f = segPath(net, piece.seg);
     const type = roadTypeOf(net, piece.seg);
     const forward = piece.to >= piece.from;
-    const offset = laneOffset(type.lanes, type.oneWay, lane);
-    const height = heightOf(f);
-    const lo = Math.max(0, Math.min(f.length, Math.min(piece.from, piece.to)));
-    const hi = Math.max(0, Math.min(f.length, Math.max(piece.from, piece.to)));
-    // Straight or curved, a point every few metres, so the car follows the ground between its nodes.
-    const at = f.stations(lo, hi, CARS.pathStep);
-    if (!forward) at.reverse();
+    const lanes = lanesOneWay(net, piece.seg);
+    return {
+      f,
+      seg: piece.seg,
+      forward,
+      start: Math.max(0, Math.min(f.length, piece.from)),
+      end: Math.max(0, Math.min(f.length, piece.to)),
+      offset: laneOffset(type.lanes, type.oneWay, Math.floor(share * lanes)),
+      speed: piece.speed > 0 ? piece.speed : Infinity,
+      height: heightOf(f),
+    };
+  });
+
+  // Cut each piece back from a node it turns at, by the junction's trim, so the turn is made in the junction.
+  for (let i = 0; i < legs.length; i++) {
+    const l = legs[i] as Leg;
+    const length = l.f.length;
+    const endNode = l.forward ? net.segB[l.seg] : net.segA[l.seg];
+    const startNode = l.forward ? net.segA[l.seg] : net.segB[l.seg];
+    const cutEnd = i < legs.length - 1 && atNode(l.end, length, !l.forward) && options.junction ? trimAt(options.junction(endNode ?? -1), l.seg) : 0;
+    const cutStart = i > 0 && atNode(l.start, length, l.forward) && options.junction ? trimAt(options.junction(startNode ?? -1), l.seg) : 0;
+    // A short piece keeps at least a fifth of itself.
+    const room = Math.abs(l.end - l.start) * 0.8;
+    const scale = cutStart + cutEnd > room && cutStart + cutEnd > 0 ? room / (cutStart + cutEnd) : 1;
+    const dir = l.forward ? 1 : -1;
+    l.start += dir * cutStart * scale;
+    l.end -= dir * cutEnd * scale;
+  }
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const zs: number[] = [];
+  const segs: number[] = [];
+  const limit: number[] = [];
+  const push = (x: number, y: number, z: number, seg: number, speed: number): void => {
+    const last = xs.length - 1;
+    if (last >= 0 && Math.hypot(x - (xs[last] ?? 0), z - (zs[last] ?? 0)) < 1e-6) return;
+    xs.push(x);
+    ys.push(y);
+    zs.push(z);
+    segs.push(seg);
+    limit.push(speed);
+  };
+
+  let prev: Leg | null = null;
+  for (const l of legs) {
+    // On a straight run the car eases from its last road's lane to this one's; at a turn the curve joins them.
+    let from = l.offset;
+    if (prev) {
+      const d0 = legDirection(prev, prev.end);
+      const d1 = legDirection(l, l.start);
+      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos) from = prev.offset;
+    }
+    const lo = Math.min(l.start, l.end);
+    const hi = Math.max(l.start, l.end);
+    const at = l.f.stations(lo, hi, CARS.pathStep);
+    if (!l.forward) at.reverse();
+    const span = Math.min(CARS.laneChangeMetres, (hi - lo) / 2);
+    const first = xs.length;
     for (const s of at) {
-      const fr = f.frame(s);
+      const fr = l.f.frame(s);
+      const u = span > 0 ? Math.abs(s - l.start) / span : 1;
+      const offset = from + (l.offset - from) * ease(u);
       // The frame's normal (-dz, dx) is to the right of A to B with y up (as the junction signals
       // take it in road-geometry.ts); a car keeps to the right of the way it drives.
-      const side = forward ? offset : -offset;
+      const side = l.forward ? offset : -offset;
       const x = fr.x + fr.nx * side;
       const z = fr.z + fr.nz * side;
-      const y = height(s) + CARS.lift;
-      const last = xs.length - 1;
-      if (last >= 0) {
-        const d = Math.hypot(x - (xs[last] ?? 0), z - (zs[last] ?? 0));
-        if (d < 1e-6) continue;
-        dist.push((dist[last] ?? 0) + d);
-        time.push((time[last] ?? 0) + (piece.speed > 0 ? d / piece.speed : 0));
-      } else {
-        dist.push(0);
-        time.push(0);
-      }
-      xs.push(x);
-      ys.push(y);
-      zs.push(z);
-      segs.push(piece.seg);
+      const y = l.height(s) + CARS.lift;
+      if (prev && xs.length === first) turn(prev, l, x, y, z);
+      push(x, y, z, l.seg, l.speed);
+    }
+    prev = l;
+  }
+
+  /** The curve from the last point laid out, on `a`, to (x, y, z), the first on `b`. */
+  function turn(a: Leg, b: Leg, x: number, y: number, z: number): void {
+    const last = xs.length - 1;
+    if (last < 0) return;
+    const x0 = xs[last] ?? 0;
+    const y0 = ys[last] ?? 0;
+    const z0 = zs[last] ?? 0;
+    const chord = Math.hypot(x - x0, z - z0);
+    if (chord < 0.3) return;
+    const d0 = legDirection(a, a.end);
+    const d1 = legDirection(b, b.start);
+    const cos = Math.max(-1, Math.min(1, d0.x * d1.x + d0.z * d1.z));
+    const angle = Math.acos(cos);
+    // The radius of the arc through both ends that leaves along one direction and arrives along the other.
+    const sinHalf = Math.sin(angle / 2);
+    const radius = sinHalf > 1e-3 ? chord / (2 * sinHalf) : Infinity;
+    const speed = Math.min(a.speed, b.speed, Math.sqrt(CARS.turnGrip * radius) * CARS.carTimeScale);
+    // A cubic between the two ends, its handles along the way the car leaves and the way it arrives.
+    const k = chord * CARS.turnHandle;
+    const c1x = x0 + d0.x * k;
+    const c1z = z0 + d0.z * k;
+    const c2x = x - d1.x * k;
+    const c2z = z - d1.z * k;
+    const steps = Math.max(2, Math.ceil(chord / CARS.turnStep));
+    for (let j = 1; j < steps; j++) {
+      const t = j / steps;
+      const u = 1 - t;
+      const px = u * u * u * x0 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x;
+      const pz = u * u * u * z0 + 3 * u * u * t * c1z + 3 * u * t * t * c2z + t * t * t * z;
+      push(px, y0 + (y - y0) * t, pz, t < 0.5 ? a.seg : b.seg, speed);
+    }
+    // The end of the road before the turn is reached at the turn's speed.
+    limit[last] = Math.min(limit[last] ?? Infinity, speed);
+  }
+
+  const n = xs.length;
+  const dist = new Float64Array(n);
+  for (let i = 1; i < n; i++) dist[i] = (dist[i - 1] ?? 0) + Math.hypot((xs[i] ?? 0) - (xs[i - 1] ?? 0), (zs[i] ?? 0) - (zs[i - 1] ?? 0));
+  const time = new Float64Array(n);
+  if (accel === Infinity) {
+    // Each stretch at the speed of the point it ends at.
+    for (let i = 1; i < n; i++) {
+      const v = limit[i] ?? Infinity;
+      time[i] = (time[i - 1] ?? 0) + (v < Infinity ? ((dist[i] ?? 0) - (dist[i - 1] ?? 0)) / v : 0);
+    }
+  } else {
+    // The fastest speed at each point that keeps under every limit, speeding up and braking no harder than allowed.
+    const v = Float64Array.from(limit);
+    if (n > 0) {
+      v[0] = 0;
+      v[n - 1] = 0;
+    }
+    for (let i = 1; i < n; i++) v[i] = Math.min(v[i] ?? 0, Math.sqrt((v[i - 1] ?? 0) ** 2 + 2 * accel * ((dist[i] ?? 0) - (dist[i - 1] ?? 0))));
+    for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i] ?? 0, Math.sqrt((v[i + 1] ?? 0) ** 2 + 2 * brake * ((dist[i + 1] ?? 0) - (dist[i] ?? 0))));
+    for (let i = 1; i < n; i++) {
+      const sum = (v[i - 1] ?? 0) + (v[i] ?? 0);
+      const d = (dist[i] ?? 0) - (dist[i - 1] ?? 0);
+      time[i] = (time[i - 1] ?? 0) + (sum > 0 && sum < Infinity ? (2 * d) / sum : 0);
     }
   }
   return {
     x: Float64Array.from(xs),
     y: Float64Array.from(ys),
     z: Float64Array.from(zs),
-    dist: Float64Array.from(dist),
-    time: Float64Array.from(time),
+    dist,
+    time,
     seg: Int32Array.from(segs),
-    length: dist[dist.length - 1] ?? 0,
-    duration: time[time.length - 1] ?? 0,
+    length: n > 0 ? (dist[n - 1] ?? 0) : 0,
+    duration: n > 0 ? (time[n - 1] ?? 0) : 0,
   };
 }
 
@@ -206,4 +355,15 @@ export function secondsAt(path: CarPath, metres: number): number {
   const t0 = path.time[lo] ?? 0;
   const t1 = path.time[lo + 1] ?? t0;
   return d1 > d0 ? t0 + ((t1 - t0) * (m - d0)) / (d1 - d0) : t0;
+}
+
+/** Real metres a second a car `seconds` into `path` is driving: the stretch it is on, Infinity on a stretch taken at once. */
+export function speedAt(path: CarPath, seconds: number): number {
+  const n = path.x.length;
+  if (n < 2) return 0;
+  const t = Math.max(0, Math.min(path.duration, seconds));
+  const i = Math.min(n - 2, pointBefore(path, t));
+  const dt = (path.time[i + 1] ?? 0) - (path.time[i] ?? 0);
+  const dd = (path.dist[i + 1] ?? 0) - (path.dist[i] ?? 0);
+  return dt > 0 ? dd / dt : Infinity;
 }

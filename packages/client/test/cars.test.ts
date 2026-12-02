@@ -2,14 +2,16 @@
 // place along its path at a given speed and time scale, and the cars over
 // the traffic town through the real host and mirror: each stands for a pop
 // `tripPops` gave, drives from its home's lot to its workplace's, and asking
-// changes nothing in the sim.
+// changes nothing in the sim. #547: turns through a junction on a curve,
+// speeding up and braking, a lane of each road, and a gap behind the car
+// ahead.
 import { describe, expect, it } from "vitest";
 import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
-import { createTrafficCars, frontageOf, type CarsView } from "../src/cars/traffic-cars";
-import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, type CarPlace } from "../src/render/car-path";
+import { createTrafficCars, frontageOf, keepGaps, viewRadiusFor, type Car, type CarsView } from "../src/cars/traffic-cars";
+import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
 import { CARS, CAR_COUNTS } from "../src/render/config";
-import { liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
+import { junctionAt, liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
@@ -99,7 +101,8 @@ describe("a car's place along its path", () => {
     const f = segPath(net, seg);
     const flat = () => () => 0;
     const speed = pieceSpeed(f.length, 76, 2);
-    const path = carPath(net, [{ seg, from: 0, to: f.length, speed }], flat, 0);
+    // Without speeding up or braking, the whole way at the piece's speed.
+    const path = carPath(net, [{ seg, from: 0, to: f.length, speed }], flat, 0, { accel: Infinity });
     expect(path.length).toBeCloseTo(f.length, 6);
     expect(path.duration).toBeCloseTo(f.length / speed, 6);
     expect(distanceAt(path, 10)).toBeCloseTo(10 * speed, 6);
@@ -133,12 +136,15 @@ describe("a car's place along its path", () => {
       ],
       flat,
       0,
+      { accel: Infinity },
     );
-    // The turn moves the car across the road between lanes, a few metres more.
+    // The turn moves the car across the road between lanes on a curve, a few metres more.
     const across = 2 * laneOffset(2, false, 0);
-    expect(path.length).toBeCloseTo(600 + across, 6);
-    expect(distanceAt(path, 20)).toBeCloseTo(400, 6);
-    expect(path.duration).toBeCloseTo(20 + (200 + across) / 5, 6);
+    expect(path.length).toBeGreaterThan(600 + across);
+    expect(path.length).toBeLessThan(600 + 3 * across);
+    expect(distanceAt(path, 19)).toBeCloseTo(380, 6);
+    // The way back takes at least its 200 m at 5 m/s, and the turn more.
+    expect(path.duration).toBeGreaterThan(20 + 200 / 5);
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     placeAt(path, 10, at);
     // Halfway along the first piece, driving from B towards A.
@@ -149,10 +155,216 @@ describe("a car's place along its path", () => {
     const { net, seg } = straightStreet();
     const f = segPath(net, seg);
     const flat = () => () => 0;
-    const slow = carPath(net, [{ seg, from: 0, to: f.length, speed: pieceSpeed(f.length, 76, 1) }], flat, 0);
-    const fast = carPath(net, [{ seg, from: 0, to: f.length, speed: pieceSpeed(f.length, 76, 3) }], flat, 0);
+    const slow = carPath(net, [{ seg, from: 0, to: f.length, speed: pieceSpeed(f.length, 76, 1) }], flat, 0, { accel: Infinity });
+    const fast = carPath(net, [{ seg, from: 0, to: f.length, speed: pieceSpeed(f.length, 76, 3) }], flat, 0, { accel: Infinity });
     expect(slow.duration / fast.duration).toBeCloseTo(3, 9);
     expect(distanceAt(fast, 5)).toBeCloseTo(3 * distanceAt(slow, 5), 6);
+  });
+});
+
+/** A city with these roads built, and the piece of each driven from `from` to `to`. */
+function roadsFrom(roads: { from: { x: number; z: number }; to: { x: number; z: number }; type: string }[]): { net: RoadNet; piece: (from: { x: number; z: number }, to: { x: number; z: number }, speed: number) => PathPiece } {
+  const state = createState(2026);
+  roads.forEach((r, k) => {
+    const result = submit(state, { seq: k + 1, playerId: "p1", type: "BuildRoad", payload: r });
+    expect(result.ok).toBe(true);
+  });
+  step(state);
+  const net = state.roads as RoadNet;
+  const near = (node: number, p: { x: number; z: number }) => Math.hypot((net.nodeX[node] ?? 0) - p.x, (net.nodeZ[node] ?? 0) - p.z) < 1;
+  return {
+    net,
+    piece(from, to, speed) {
+      for (let seg = 0; seg < net.segFlags.length; seg++) {
+        if (!liveRoadSegment(net, seg)) continue;
+        const a = net.segA[seg] ?? -1;
+        const b = net.segB[seg] ?? -1;
+        const length = segPath(net, seg).length;
+        if (near(a, from) && near(b, to)) return { seg, from: 0, to: length, speed };
+        if (near(b, from) && near(a, to)) return { seg, from: length, to: 0, speed };
+      }
+      throw new Error("no segment between those points");
+    },
+  };
+}
+
+/** The most the way a car faces turns between two points of its path, radians. */
+function sharpestTurn(path: CarPath): number {
+  let most = 0;
+  for (let i = 2; i < path.x.length; i++) {
+    const a = Math.atan2((path.z[i - 1] ?? 0) - (path.z[i - 2] ?? 0), (path.x[i - 1] ?? 0) - (path.x[i - 2] ?? 0));
+    const b = Math.atan2((path.z[i] ?? 0) - (path.z[i - 1] ?? 0), (path.x[i] ?? 0) - (path.x[i - 1] ?? 0));
+    let d = Math.abs(b - a);
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    most = Math.max(most, d);
+  }
+  return most;
+}
+
+/** How far right of the line from (ax, az) towards (bx, bz) the point (x, z) is, metres, with y up. */
+function rightOf(ax: number, az: number, bx: number, bz: number, x: number, z: number): number {
+  const l = Math.hypot(bx - ax, bz - az);
+  return ((x - ax) * -(bz - az) + (z - az) * (bx - ax)) / l;
+}
+
+describe("a car through a junction, along its lanes and behind other cars (#547)", () => {
+  const flat = () => () => 0;
+  const corner = { x: 5592, z: 960 };
+  const north = { x: 5592, z: 400 };
+  const west = { x: 4984, z: 960 };
+  const south = { x: 5592, z: 1500 };
+
+  it("turns on a curve inside the junction, not about its node, and slows for it", () => {
+    const { net, piece } = roadsFrom([
+      { from: north, to: corner, type: "street" },
+      { from: corner, to: west, type: "street" },
+      { from: corner, to: south, type: "street" },
+    ]);
+    const node = (() => {
+      for (let n = 0; n < net.nodeX.length; n++) if (Math.hypot((net.nodeX[n] ?? 0) - corner.x, (net.nodeZ[n] ?? 0) - corner.z) < 1) return n;
+      return -1;
+    })();
+    const junction = junctionAt(net, node);
+    expect(junction).not.toBeNull();
+    // South down the first road, then right, west.
+    const pieces = [piece(north, corner, 14), piece(corner, west, 14)];
+    const path = carPath(net, pieces, flat, 0, { junction: (n) => junctionAt(net, n) });
+    // A right turn keeps to the corner, well off the node: the old path drove to the node, a lane off it.
+    let nearest = Infinity;
+    for (let i = 0; i < path.x.length; i++) nearest = Math.min(nearest, Math.hypot((path.x[i] ?? 0) - corner.x, (path.z[i] ?? 0) - corner.z));
+    expect(nearest).toBeGreaterThan(3);
+    // A quarter turn, made in steps of a few degrees and not in one.
+    expect(sharpestTurn(path)).toBeLessThan(0.35);
+    // Through the turn it goes slower than along the roads either side.
+    const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
+    let slowest = Infinity;
+    for (let t = 0; t < path.duration; t += 0.05) {
+      placeAt(path, t, at);
+      if (Math.hypot(at.x - corner.x, at.z - corner.z) < 12) slowest = Math.min(slowest, speedAt(path, t));
+    }
+    expect(slowest).toBeLessThan(14);
+    expect(speedAt(path, secondsAt(path, 200))).toBeCloseTo(14, 6);
+    // It keeps right of each road the way it drives.
+    const first = 10;
+    expect(rightOf(north.x, north.z, corner.x, corner.z, path.x[first] ?? 0, path.z[first] ?? 0)).toBeGreaterThan(0);
+    const last = path.x.length - 10;
+    expect(rightOf(corner.x, corner.z, west.x, west.z, path.x[last] ?? 0, path.z[last] ?? 0)).toBeGreaterThan(0);
+  });
+
+  it("sets out from rest, keeps to the road's speed and comes to rest at the end", () => {
+    const { net, seg } = straightStreet();
+    const f = segPath(net, seg);
+    const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
+    expect(speedAt(path, 0)).toBeLessThan(6);
+    expect(speedAt(path, path.duration / 2)).toBeCloseTo(20, 6);
+    expect(speedAt(path, path.duration - 1e-6)).toBeLessThan(6);
+    // From 0 to 20 m/s at CARS.accel takes 20 / accel seconds and 200 / accel metres, give or take a point's step.
+    expect(path.duration).toBeGreaterThan(f.length / 20);
+    expect(path.duration).toBeLessThan(f.length / 20 + 20 / CARS.accel + 20 / CARS.brake + 1);
+  });
+
+  it("keeps a lane of each road, the outer of an avenue's and the only one of a street's, changing gently between them", () => {
+    const middle = { x: 5592, z: 700 };
+    const { net, piece } = roadsFrom([
+      { from: north, to: middle, type: "avenue" },
+      { from: middle, to: corner, type: "street" },
+    ]);
+    const pieces = [piece(north, middle, 14), piece(middle, corner, 14)];
+    const path = carPath(net, pieces, flat, 0.75, { junction: (n) => junctionAt(net, n) });
+    const side = (i: number) => rightOf(north.x, north.z, corner.x, corner.z, path.x[i] ?? 0, path.z[i] ?? 0);
+    // The avenue's outer lane going its way, then the street's lane.
+    expect(side(5)).toBeCloseTo(laneOffset(4, false, 1), 6);
+    expect(side(path.x.length - 3)).toBeCloseTo(laneOffset(2, false, 0), 6);
+    // No step sideways of more than a metre between points.
+    for (let i = 1; i < path.x.length; i++) expect(Math.abs(side(i) - side(i - 1))).toBeLessThan(1);
+    // The inner lane of the avenue for a share under a half.
+    const inner = carPath(net, pieces, flat, 0.25, { junction: (n) => junctionAt(net, n) });
+    expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(4, false, 0), 6);
+  });
+
+  it("slows behind the car ahead in its lane, stops short of a stopped one, and goes at its own pace with the road clear", () => {
+    const { net, seg } = straightStreet();
+    const f = segPath(net, seg);
+    const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
+    const car = (id: number, metres: number): Car => {
+      const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
+      const seconds = secondsAt(path, metres);
+      placeAt(path, seconds, at);
+      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds, model: 0, colour: 0, at, rate: 1, leader: -1, waited: 0 };
+    };
+    const length = CARS.models[0].length;
+    // Within the least gap of a stopped car: it stops at once.
+    const ahead = car(1, 300);
+    ahead.rate = 0;
+    const close = car(2, 300 - length - CARS.minGap + 0.5);
+    keepGaps([ahead, close], 0.1);
+    expect(close.rate).toBe(0);
+    expect(close.leader).toBe(1);
+    // Further back it brakes, no harder than CARS.brake, to the pace that closes the gap over CARS.relax.
+    const near = car(3, 300 - length - CARS.minGap - 5);
+    const free = speedAt(path, near.seconds);
+    keepGaps([ahead, near], 0.1);
+    expect(near.rate).toBeCloseTo(1 - (CARS.brake * 0.1) / free, 9);
+    for (let k = 0; k < 50; k++) {
+      ahead.rate = 0;
+      keepGaps([ahead, near], 0.1);
+    }
+    expect(near.rate * free).toBeCloseTo(5 / CARS.relax, 6);
+    // Behind a car at its own pace, a gap of the headway: it keeps that pace.
+    const leading = car(4, 500);
+    const keeping = car(5, 500 - length - CARS.minGap - 20 * CARS.headway);
+    keepGaps([leading, keeping], 0.1);
+    expect(keeping.rate).toBeCloseTo(1, 6);
+    expect(keeping.leader).toBe(4);
+    // Nothing within its look ahead, or only cars behind it: its own pace.
+    const alone = car(6, 100);
+    keepGaps([ahead, alone], 0.1);
+    expect(alone.rate).toBe(1);
+    expect(alone.leader).toBe(-1);
+    // A car the other way is no car to wait on.
+    const other = car(7, 280);
+    other.at.heading += Math.PI;
+    const follower = car(8, 270);
+    keepGaps([other, follower], 0.1);
+    expect(follower.rate).toBe(1);
+    // With the road clear again it speeds back up no harder than CARS.accel.
+    const was = near.rate;
+    keepGaps([near], 0.1);
+    expect(near.rate).toBeCloseTo(Math.min(1, was + (CARS.accel * 0.1) / free), 9);
+  });
+
+  it("lets two cars on top of each other pass through, and a car held too long drive on", () => {
+    const { net, seg } = straightStreet();
+    const f = segPath(net, seg);
+    const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
+    const car = (id: number, x: number, z: number, heading: number): Car => ({
+      id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds: secondsAt(path, 300), model: 0, colour: 0,
+      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0,
+    });
+    // Each a little ahead of the other along its own heading, as a car turning into a taken lane can be.
+    const a = car(1, 0, 0, 0);
+    const b = car(2, 0.1, 0.8, (-15 * Math.PI) / 180);
+    for (let k = 0; k < 10; k++) keepGaps([a, b], 0.1);
+    expect(a.rate).toBe(1);
+    expect(b.rate).toBe(1);
+    // Stopped behind a car that never moves, it waits CARS.mostWait and then drives on.
+    const stuck = car(3, 100, 0, 0);
+    stuck.rate = 0;
+    const behind = car(4, 100 - CARS.models[0].length - 1, 0, 0);
+    keepGaps([stuck, behind], 0.1);
+    expect(behind.rate).toBe(0);
+    for (let t = 0; t < CARS.mostWait + 1; t += 0.5) {
+      stuck.rate = 0;
+      keepGaps([stuck, behind], 0.5);
+    }
+    expect(behind.rate).toBeGreaterThan(0);
+  });
+
+  it("are drawn higher up than the street band, from further around the view", () => {
+    expect(CARS.highest).toBeGreaterThan(500);
+    expect(viewRadiusFor(100)).toBe(CARS.viewRadius);
+    expect(viewRadiusFor(800)).toBeGreaterThan(CARS.viewRadius);
+    expect(viewRadiusFor(100_000)).toBe(CARS.mostViewRadius);
   });
 });
 
@@ -198,7 +410,7 @@ async function townCars(): Promise<void> {
       return answer;
     },
   });
-  const view: CarsView = { band: "street", x: 5700, z: 960, pose: "still", preset: "balanced" };
+  const view: CarsView = { height: 200, x: 5700, z: 960, pose: "still", preset: "balanced" };
   // Still for long enough, the view is asked about; no map yet, so nothing spawns.
   for (let k = 0; k < 10; k++) cars.update(0.1, view);
   await settle();
@@ -249,8 +461,9 @@ async function townCars(): Promise<void> {
 
   // A car follows its own clock: a frame's seconds move it that far along, whatever the sim does,
   // and a long frame no more than CARS.mostSecondsPerFrame.
-  const car = shown[0];
-  if (!car) throw new Error("no car");
+  // A car with the road clear ahead of it: one behind another car keeps its gap instead.
+  const car = shown.find((c) => c.leader < 0 && c.rate === 1);
+  if (!car) throw new Error("no car with the road clear");
   const was = car.seconds;
   terrainHost.update(0.2, view);
   expect(car.seconds).toBeCloseTo(was + 0.2, 9);
@@ -258,7 +471,7 @@ async function townCars(): Promise<void> {
   expect(car.seconds).toBeCloseTo(was + 0.2 + CARS.mostSecondsPerFrame, 9);
   expect(hashState(state)).toBe(before);
 
-  // Above the street band the cars go.
-  terrainHost.update(0.1, { ...view, band: "district" });
+  // High up the cars go.
+  terrainHost.update(0.1, { ...view, height: CARS.highest });
   expect(terrainHost.cars()).toHaveLength(0);
 }
