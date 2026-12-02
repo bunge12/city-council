@@ -14,7 +14,7 @@ import { deserialize, hashState, serialize, step, type SimState } from "../src/i
 import { assignmentPeriod } from "../src/traffic/assign";
 import { MORNING_PEAK, TRAFFIC_PERIODS, trafficHolds, trafficLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
-import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
+import { NO_ROUTE_SECONDS, TRAVEL_ZONES, congestedBasis, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
 import { averageCommute, recountTotals } from "../src/stats/stats";
 import { POP_ALIVE, NO_HOME, NO_WORK } from "../src/pops/pops";
 import { homeStreetLoad, satisfactionTarget } from "../src/pops/satisfaction";
@@ -64,6 +64,22 @@ function toMorningLanding(state: SimState): void {
     step(state);
   }
   throw new Error("no morning assignment landed in six game days");
+}
+
+/**
+ * Steps to the land tick of the next job routing the morning peak whose
+ * congested times differ from the copy the table was built from, so that
+ * landing it starts a rebuild: one whose times are the copy starts none.
+ */
+function toChangingMorningLanding(state: SimState): void {
+  for (let k = 0; k < 6; k++) {
+    toMorningLanding(state);
+    const probe = cloneState(state);
+    step(probe);
+    if (probe.travelReadyAt > probe.tick) return;
+    step(state);
+  }
+  throw new Error("no morning assignment changed the congested times in six landings");
 }
 
 /** The avenue's segment leaving the homes' grid: the town's only way to work until a bypass. */
@@ -137,11 +153,28 @@ describe("the travel table on congested times (#479)", () => {
     });
   }, 300_000);
 
+  it("starts no rebuild when the morning peak's assignment lands with the times the table was built from", () => {
+    const state = cloneState(town);
+    withSettlesPerTick(settlesFor(state, 40), () => {
+      // The town's first landing routes the same trips as the assignment it was filled with.
+      toMorningLanding(state);
+      expect(state.tick).toBeGreaterThanOrEqual(state.travelReadyAt);
+      const readyAt = state.travelReadyAt;
+      const basis = state.travelBasis;
+      expect(basis).not.toBeNull();
+      step(state);
+      expect(congestedBasis(state)).toEqual(basis);
+      expect(state.travelReadyAt).toBe(readyAt);
+      expect(state.travelBasis).toBe(basis);
+      expect(state.travelLast).toBeNull();
+    });
+  }, 300_000);
+
   it("gives the same city through the rebuild after a save on the tick before the landing, loaded with nothing built", () => {
     const state = cloneState(town);
     withSettlesPerTick(settlesFor(state, 40), () => {
       // The land tick: the next step lands the job. A load builds no table until something asks (no prepareDerived).
-      toMorningLanding(state);
+      toChangingMorningLanding(state);
       const loaded = deserialize(serialize(state)).state;
       step(state);
       step(loaded);
@@ -161,7 +194,7 @@ describe("the travel table on congested times (#479)", () => {
   it("gives the same table on the ready tick after a save mid-rebuild, as the run that never saved", () => {
     const state = cloneState(town);
     withSettlesPerTick(settlesFor(state, 40), () => {
-      toMorningLanding(state);
+      toChangingMorningLanding(state);
       step(state);
       expect(state.travelReadyAt).toBeGreaterThan(state.tick + 10);
       for (let k = 0; k < 10; k++) step(state);
