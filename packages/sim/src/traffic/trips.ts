@@ -777,29 +777,6 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   return { commute: commutes.done(), shopping: shopping.done(), freight: freight.done(), droppedCars: dropped, unservedCars: unserved };
 }
 
-/**
- * By traffic zone: the people working in its shops, commercial and mixed
- * buildings, as `tripsOf` weighs the zone's share of shopping by them. Each
- * shop takes its people's share of what its zone receives (#480).
- */
-export function shopWorkersByZone(input: TripsInput, zones: TrafficZones): Float64Array {
-  const { popFlags, popWork, popSize, popChildren, buildingFlags, buildingType } = input;
-  const working = new Float64Array(buildingFlags.length);
-  for (let p = 0; p < popFlags.length; p++) {
-    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
-    const work = popWork[p] ?? NO_WORK;
-    if (work === NO_WORK) continue;
-    working[work] = (working[work] ?? 0) + workersFor(popSize[p] ?? 0, popChildren[p] ?? 0);
-  }
-  const out = new Float64Array(TRAFFIC_ZONES);
-  for (let id = 0; id < buildingFlags.length; id++) {
-    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE || SHOP[buildingType[id] ?? 0] !== 1) continue;
-    const zone = zones.buildingZone[id] ?? NO_ZONE;
-    if (zone !== NO_ZONE) out[zone] = (out[zone] ?? 0) + (working[id] ?? 0);
-  }
-  return out;
-}
-
 /** Bytes the table's arrays hold. */
 export function tripTableBytes(table: TripTable): number {
   let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength;

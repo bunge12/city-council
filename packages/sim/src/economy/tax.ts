@@ -37,8 +37,10 @@
 //   running totals. The trips are whole zones' (traffic/trips.ts): each
 //   zone's shops receive their share of every origin's shopping, by the
 //   people working there, so each shop takes its zone's trips times its
-//   shop jobs filled over the people working in the zone's shops when the
-//   job ran. Its share is that over all the shopping trips the city's homes
+//   shop jobs filled over the zone's shop jobs filled when the job landed
+//   (`shopJobsByZone`): a mixed building's office jobs take no share. Shop
+//   jobs filled since then share the zone's trips at the next landing, so
+//   until then a zone that grew sells a little over its share. Its share is that over all the shopping trips the city's homes
 //   make, those with no shop in reach and no road included, so spending that
 //   finds no shop is lost. A shop job sells at most `salesPerJob`, as in M4,
 //   so a town with too few shops does not have them sell all its spending:
@@ -70,7 +72,7 @@ import { jobsByKind, lotJobs, type JobsByKind } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
 import { spendingPower } from "../demand/demand";
 import { zoneFreightDelay, type TrafficState } from "../traffic/traffic";
-import { NO_ZONE, trafficZoneAt } from "../traffic/zones";
+import { NO_ZONE, TRAFFIC_ZONES, trafficZoneAt } from "../traffic/zones";
 import { NO_BUILDING, buildingChunks, lotCentres } from "../buildings/where";
 import { buildingValues } from "../landvalue/land-value";
 import { roadReaches } from "../pops/room";
@@ -145,7 +147,7 @@ export function residentsSpending(totals: StatTotals): number {
 /**
  * Sales a year for each shop job filled in traffic zone `zone` (#480): the
  * zone's share of the city's shopping trips, from the last assignment job,
- * times `spending`, over the people working in its shops when that job ran,
+ * times `spending`, over the zone's shop jobs filled when that job landed,
  * and at most `salesPerJob`, what a shop job sold in M4: a few shops cannot
  * sell a whole town's spending. 0 for a zone no shopping reaches, and
  * before any job landed.
@@ -158,6 +160,28 @@ export function shopSalesPerJob(traffic: Readonly<TrafficState>, zone: number, s
   const perJob = (spending * trips) / traffic.shopTripsMade / workers;
   const most = ECONOMY.business.salesPerJob;
   return perJob < most ? perJob : most;
+}
+
+/**
+ * By traffic zone: the shop jobs filled in it now, the commercial part of
+ * each live building's jobs filled, as the tax visit multiplies its sales
+ * by. Counted from state on the assignment's land tick (#480), so it agrees
+ * with the shops the visits that day read, but for jobs filled since.
+ */
+export function shopJobsByZone(state: SimState): Float64Array {
+  const out = new Float64Array(TRAFFIC_ZONES);
+  const b = state.buildings;
+  const { filled } = popIndexOf(state);
+  const where = lotsWhere(state);
+  for (let id = 0; id < b.flags.length; id++) {
+    const people = filled[id] ?? 0;
+    if (people <= 0 || !mayPay(b.flags[id] ?? 0)) continue;
+    const shop = kindsOf(b.type[id] ?? 0, people)?.commercial ?? 0;
+    if (shop <= 0) continue;
+    const zone = zoneOfLot(where, id);
+    if (zone !== NO_ZONE) out[zone] = (out[zone] ?? 0) + shop;
+  }
+  return out;
 }
 
 /** The share of its output a factory makes with freight `delay` times as slow as at free flow: all of it up to `freightDelayThreshold`, then the threshold over the delay. */

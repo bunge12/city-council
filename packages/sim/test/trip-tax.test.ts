@@ -138,6 +138,25 @@ describe("shops and the shopping trips they receive", () => {
     for (const id of shops) expect(shopSalesPerJob(town.traffic, buildingTrafficZone(town, id), spending)).toBeLessThanOrEqual(ECONOMY.business.salesPerJob);
   });
 
+  it("shares each zone's trip share of the spending among its shops by their shop jobs filled when the job landed, all of it and no more", () => {
+    // Read on the land tick, with spending a tenth as busy so no shop job is at the most it can sell.
+    const state = cloneState(town);
+    withValue(DEMAND_BALANCE, "shopJobsPerSpending", DEMAND_BALANCE.shopJobsPerSpending / 10, () => {
+      const spending = residentsSpending(state.stats.totals);
+      const byZone = new Map<number, number>();
+      for (const id of workplaces(state, "commercial").concat(workplaces(state, "mixed"))) {
+        const filled = kindsOf(state.buildings.type[id] ?? 0, jobsFilled(state, id))?.commercial ?? 0;
+        const zone = buildingTrafficZone(state, id);
+        byZone.set(zone, (byZone.get(zone) ?? 0) + filled * shopSalesPerJob(state.traffic, zone, spending));
+      }
+      expect(byZone.size).toBeGreaterThan(0);
+      for (const [zone, sales] of byZone) {
+        const share = (spending * (state.traffic.shopTrips[zone] ?? 0)) / state.traffic.shopTripsMade;
+        expect(sales, `zone ${zone}`).toBeCloseTo(share, 3);
+      }
+    });
+  });
+
   it("charges a shop no shopping trips reach nothing, and its neighbours elsewhere as before", () => {
     const state = cloneState(town);
     const shops = workplaces(state, "commercial");

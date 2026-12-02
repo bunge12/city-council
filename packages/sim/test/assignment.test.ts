@@ -293,7 +293,6 @@ describe("the traffic in state (#477)", () => {
       time: new Float64Array(4),
       routed: new Float64Array(4),
       shopTrips: new Float64Array(TRAFFIC_ZONES),
-      shopWorkers: new Float64Array(TRAFFIC_ZONES),
       shopTripsMade: Float64Array.of(0),
       freightCongested: new Float64Array(TRAFFIC_ZONES),
       freightFree: new Float64Array(TRAFFIC_ZONES),

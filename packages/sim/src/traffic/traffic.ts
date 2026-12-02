@@ -63,10 +63,11 @@ export interface TrafficState {
   /** By segment and period: the seconds the last pass routed on, the times in state when its job started (#489). */
   routed: Float64Array;
   /**
-   * By traffic zone, from the last job's trip table (#480): shopping cars a
-   * day, in thousandths, bound for the zone's shops, and the people working
-   * in its shops when the job started, whose share of the zone's trips each
-   * shop takes. Empty before any job landed.
+   * By traffic zone (#480): shopping cars a day, in thousandths, bound for
+   * the zone's shops, from the last job's trip table, and the shop jobs
+   * filled in the zone when it landed, its commercial and mixed buildings'
+   * commercial jobs, whose share of the zone's trips each shop job takes.
+   * Empty before any job landed.
    */
   shopTrips: Float64Array;
   shopWorkers: Float64Array;

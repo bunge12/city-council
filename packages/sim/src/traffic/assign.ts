@@ -58,8 +58,9 @@ import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { shopJobsByZone } from "../economy/tax";
 import { TRAFFIC_PERIODS } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, shopWorkersByZone, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
@@ -102,9 +103,8 @@ export interface AssignmentOutput extends JobData {
   time: Float64Array;
   /** The times the pass routed on: `input.time`. */
   routed: Float64Array;
-  /** By traffic zone, from the trip table (#480): shopping cars a day bound for its shops, in thousandths, and the people working in its shops. */
+  /** By traffic zone, from the trip table (#480): shopping cars a day bound for its shops, in thousandths. */
   shopTrips: Float64Array;
-  shopWorkers: Float64Array;
   /** The city's shopping cars a day, in thousandths: bound for a shop, with none in reach, or with no road. One figure. */
   shopTripsMade: Float64Array;
   /** By traffic zone, in the period routed: its freight's vehicle-seconds on its routes at the times routed on, and on the same routes at free-flow times (#480). */
@@ -280,7 +280,6 @@ export function prepareAssignment(input: AssignmentInput): AssignmentWork {
     time: input.time.slice(),
     routed: input.time.slice(),
     shopTrips: new Float64Array(TRAFFIC_ZONES),
-    shopWorkers: shopWorkersByZone(input, zones),
     shopTripsMade: new Float64Array(1),
     freightCongested: new Float64Array(TRAFFIC_ZONES),
     freightFree: new Float64Array(TRAFFIC_ZONES),
@@ -794,15 +793,16 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
     time,
     routed,
     shopTrips: output.shopTrips,
-    shopWorkers: output.shopWorkers,
+    // Counted from state on the land tick, as the tax visit reads each shop's (#480).
+    shopWorkers: shopJobsByZone(state),
     shopTripsMade: output.shopTripsMade[0] ?? 0,
     freightCongested,
     freightFree,
   };
 }
 
-const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed", "shopTrips", "shopWorkers", "shopTripsMade", "freightCongested", "freightFree"] as const;
-const ZONE_KEYS = ["shopTrips", "shopWorkers", "freightCongested", "freightFree"] as const;
+const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree"] as const;
+const ZONE_KEYS = ["shopTrips", "freightCongested", "freightFree"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
