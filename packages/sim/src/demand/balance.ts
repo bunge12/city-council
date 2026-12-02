@@ -24,9 +24,9 @@ export interface DemandBalance {
   dailyShare: number;
   /** Each bar's `tax` is the bar points its zone's tax rate is worth at the top of its range, 0 at the default rate (M4-07). */
   residential: { openJobs: number; unemployment: number; satisfaction: number; commute: number; tax: number };
-  commercial: { spendingPower: number; availableWorkers: number; shopSurplus: number; tax: number };
+  commercial: { spendingPower: number; availableWorkers: number; shopSurplus: number; freightDelay: number; tax: number };
   office: { educatedWorkers: number; serviceBuyers: number; tax: number };
-  industrial: { unemployedWorkers: number; goodsNeeded: number; openOfficeJobs: number; tax: number };
+  industrial: { unemployedWorkers: number; goodsNeeded: number; openOfficeJobs: number; freightDelay: number; tax: number };
   /** What one resident at each wealth level counts for in spending power. Weights of 0 or more, not shares: they need not add to 1. */
   spendingByWealth: Record<EducationLevel, number>;
   /** Shop jobs one unit of spending power keeps busy. */
@@ -90,9 +90,9 @@ const LOWERS: NumberRule = { min: -1000, max: 0 };
 /** Each bar's inputs, and whether each raises the bar or lowers it (PRD, "Four demand bars"). */
 const BARS: Readonly<Record<string, Readonly<Record<string, NumberRule>>>> = {
   residential: { openJobs: RAISES, unemployment: LOWERS, satisfaction: RAISES, commute: LOWERS, tax: LOWERS },
-  commercial: { spendingPower: RAISES, availableWorkers: RAISES, shopSurplus: LOWERS, tax: LOWERS },
+  commercial: { spendingPower: RAISES, availableWorkers: RAISES, shopSurplus: LOWERS, freightDelay: LOWERS, tax: LOWERS },
   office: { educatedWorkers: RAISES, serviceBuyers: RAISES, tax: LOWERS },
-  industrial: { unemployedWorkers: RAISES, goodsNeeded: RAISES, openOfficeJobs: LOWERS, tax: LOWERS },
+  industrial: { unemployedWorkers: RAISES, goodsNeeded: RAISES, openOfficeJobs: LOWERS, freightDelay: LOWERS, tax: LOWERS },
 };
 
 const TOP: Readonly<Record<string, NumberRule>> = {

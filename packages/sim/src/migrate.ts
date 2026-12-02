@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { createTraffic } from "./traffic/traffic";
+import { createTraffic, noZoneFigures } from "./traffic/traffic";
 import { unzonedCells } from "./zoning/cells";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
@@ -231,14 +231,20 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // has had no assignment: every segment is empty at its free-flow time, and
   // stamped 0, as if no command had touched it since.
   43: (old) => ({ ...old, version: 44, traffic: createTraffic((old["roads"] as { segFlags: Uint8Array }).segFlags.length) }),
-  // Version 45 adds commutes (M5-15): each pop's, none until the sweep reads
+  // Version 45 (M5-16, #480): the traffic gains, by zone, the shopping its
+  // shops receive and its freight's times, and the commercial and industrial
+  // bars a part for freight delay. A city saved before has had no job that
+  // gave them, so they start empty, as before any job lands, and the part at
+  // 0, just before the tax part.
+  44: (old) => ({ ...old, version: 45, traffic: { ...(old["traffic"] as object), ...noZoneFigures() }, demand: demandWithFreightDelay(old["demand"]) }),
+  // Version 46 adds commutes (M5-15): each pop's, none until the sweep reads
   // it, the running totals of them at 0 with a history of zeros, the
   // residential bar's commute part at 0, and the copy of congested times the
   // travel table's last rebuild read, none, so the table reads free-flow
   // times until the next rebuild starts.
-  44: (old) => ({
+  45: (old) => ({
     ...old,
-    version: 45,
+    version: 46,
     pops: popsWithCommutes(old["pops"]),
     stats: statsWithCommutes(old["stats"]),
     demand: demandWithCommute(old["demand"]),
@@ -246,7 +252,22 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   }),
 };
 
-/** A version 44 set of pops with the commutes version 45 adds, none, in the order a new state has them. */
+/** Version 44 demand bars with the commercial and industrial bars' freight delay part, at 0, just before their tax part, as version 45 has it. */
+function demandWithFreightDelay(value: unknown): Record<string, unknown> {
+  const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
+  const out: Record<string, unknown> = {};
+  for (const [bar, state] of Object.entries(demand)) {
+    const parts: Record<string, number> = {};
+    for (const [name, part] of Object.entries(state.parts)) {
+      if (name === "tax" && (bar === "commercial" || bar === "industrial")) parts["freightDelay"] = 0;
+      parts[name] = part;
+    }
+    out[bar] = { value: state.value, parts };
+  }
+  return out;
+}
+
+/** A version 45 set of pops with the commutes version 46 adds, none, in the order a new state has them. */
 function popsWithCommutes(value: unknown): Record<string, unknown> {
   const pops = value as Record<string, unknown> & { flags: Uint8Array };
   const out: Record<string, unknown> = {};
@@ -257,7 +278,7 @@ function popsWithCommutes(value: unknown): Record<string, unknown> {
   return out;
 }
 
-/** Version 44 statistics with the commute totals, at 0, and a history of zeros for each. Totals and history keep `STAT_TOTALS` order. */
+/** Version 45 statistics with the commute totals, at 0, and a history of zeros for each. Totals and history keep `STAT_TOTALS` order. */
 function statsWithCommutes(value: unknown): Record<string, unknown> {
   const stats = value as Record<string, unknown> & { totals: Record<string, number>; history: Record<string, Int32Array> };
   const length = stats.history["population"]?.length ?? 0;
@@ -270,7 +291,7 @@ function statsWithCommutes(value: unknown): Record<string, unknown> {
   return { ...stats, totals, history };
 }
 
-/** Version 44 demand bars with the residential bar's commute part, at 0, in `DEMAND_PARTS` order. */
+/** Version 45 demand bars with the residential bar's commute part, at 0, in `DEMAND_PARTS` order. */
 function demandWithCommute(value: unknown): Record<string, unknown> {
   const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
   const residential = demand["residential"] as { value: number; parts: Record<string, number> };
@@ -317,15 +338,15 @@ function demandWithTax(value: unknown): Record<string, unknown> {
   return out;
 }
 
-/** Version 31 demand bars with each bar's waiting part, at 0, in `DEMAND_PARTS` order, without the tax part. */
+/** Version 31 demand bars with each bar's waiting part, at 0, in `DEMAND_PARTS` order, without the tax and freight delay parts. */
 function demandWithWaiting(value: unknown): Record<string, unknown> {
   const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
   const out: Record<string, unknown> = {};
   for (const bar of DEMAND_BARS) {
     const state = demand[bar] as { value: number; parts: Record<string, number> };
     const parts: Record<string, number> = {};
-    // Version 32's parts: today's but the tax part version 35 adds.
-    for (const name of DEMAND_PARTS[bar]) if (name !== "tax") parts[name] = state.parts[name] ?? 0;
+    // Version 32's parts: today's but the tax part version 35 adds and the freight delay part version 45 adds.
+    for (const name of DEMAND_PARTS[bar]) if (name !== "tax" && name !== "freightDelay") parts[name] = state.parts[name] ?? 0;
     out[bar] = { value: state.value, parts };
   }
   return out;

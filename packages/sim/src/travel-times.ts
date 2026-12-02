@@ -18,7 +18,7 @@
 // `state.travelBasis`, and its rows read that copy, never the times in
 // state, which a landing changes part way through. A segment the copy has
 // no time for reads its free-flow time, as does every segment of a city
-// saved before version 45, which holds no copy. A rebuild starts on a
+// saved before version 46, which holds no copy. A rebuild starts on a
 // change of roads and on the step an assignment of the morning peak lands
 // while none is running (`travelAfterAssignment`); one that lands while a
 // rebuild runs starts nothing. Every change of roads takes a new copy, so

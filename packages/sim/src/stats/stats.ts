@@ -202,7 +202,7 @@ function addPop(t: StatTotals, p: PopState, b: BuildingState, id: number, sign: 
   const grace = p.graceDays as Uint8Array | undefined;
   if (jobless && (grace?.[id] ?? 0) > 0) bump(t, "workersUnemployedNew", sign * workers);
   if (children) bump(t, "popsWithChildren", sign);
-  // Pops from a save before version 45 have no commutes: the migrations before it count none.
+  // Pops from a save before version 46 have no commutes: the migrations before it count none.
   const commute = (p.commute as Uint16Array | undefined)?.[id] ?? 0;
   if (commute > 0) {
     bump(t, "commuteSeconds", sign * workers * commute);

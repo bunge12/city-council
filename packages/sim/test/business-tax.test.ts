@@ -16,7 +16,9 @@ import {
   createState,
   hashState,
   jobsFilled,
-  shopSalesScale,
+  freightOutputShare,
+  residentsSpending,
+  shopSalesPerJob,
   spendingPower,
   step,
   type BuildingType,
@@ -32,9 +34,13 @@ import { yearDays } from "../src/calendar";
 import jobsJson from "./fixtures/replay/jobs.json";
 import { replayFixture, type ReplayFixture } from "./replay-helper";
 import { withValue } from "./with-value";
+import { NO_ZONE, TRAFFIC_ZONES, buildingTrafficZone } from "../src/traffic/zones";
 
 // Issue M4-06: shops, offices and factories pay tax on what they do, which
-// in M4 follows their jobs filled.
+// in M4 followed their jobs filled. Since M5-16 (#480) a shop's sales follow
+// the shopping trips it receives and a factory's output its freight's delay
+// (trip-tax.test.ts has them in a town); an office's output still follows its
+// jobs filled.
 
 const DAY = TIME_BALANCE.ticksPerDay;
 const CELL = ZONING_BALANCE.cellSize;
@@ -50,7 +56,7 @@ const type = (id: string): BuildingType => {
   return t;
 };
 
-const terms = (over: Partial<BusinessTaxTerms> = {}): BusinessTaxTerms => ({ rates: RATES, salesScale: 1, reachesOutside: true, ...over });
+const terms = (over: Partial<BusinessTaxTerms> = {}): BusinessTaxTerms => ({ rates: RATES, spending: 0, salesPerJob: SALES, freightShare: 1, reachesOutside: true, ...over });
 const none = { commercial: 0, office: 0, industrial: 0 };
 
 describe("a business's yearly tax", () => {
@@ -76,11 +82,14 @@ describe("a business's yearly tax", () => {
     expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ reachesOutside: false }))).toEqual(businessTaxOf(store, { ...none, commercial: 2 }, terms()));
   });
 
-  it("scales a shop's sales by the city's sales scale, and nothing else", () => {
+  it("sells a shop's jobs filled at its zone's sales a job, and cuts a factory's output by its freight's share, and nothing else", () => {
     const store = type("corner-store");
-    expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ salesScale: 0.5 }))[C]).toBe(Math.floor(2 * SALES * 0.5 * RATES[C]));
+    expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ salesPerJob: 1000 }))[C]).toBe(Math.floor(2 * 1000 * RATES[C]));
+    expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ salesPerJob: 0 }))[C]).toBe(0);
+    const factory = BUILDING_TYPES.find((t) => t.zone === "industrial") as BuildingType;
+    expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ freightShare: 0.5 }))[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * 0.5 * RATES[I]));
     const office = BUILDING_TYPES.find((t) => t.zone === "office") as BuildingType;
-    expect(businessTaxOf(office, { ...none, office: 10 }, terms({ salesScale: 0.5 }))[O]).toBe(Math.floor(10 * OFFICE_OUTPUT * RATES[O]));
+    expect(businessTaxOf(office, { ...none, office: 10 }, terms({ salesPerJob: 0, freightShare: 0.5 }))[O]).toBe(Math.floor(10 * OFFICE_OUTPUT * RATES[O]));
   });
 
   it("charges a mixed building the commercial rate on all its jobs, onto the commercial line", () => {
@@ -90,16 +99,36 @@ describe("a business's yearly tax", () => {
   });
 });
 
-describe("the shop sales scale", () => {
-  const wealthy = (residents: number, filled: number) => ({ ...zeroTotals(), residentsWealthMedium: residents, filledCommercial: filled });
+describe("what a shop sells and a factory ships (M5-16)", () => {
+  it("takes the residents' spending as the shop jobs their spending power keeps busy, at the sales a job M4 had", () => {
+    const totals = { ...zeroTotals(), residentsWealthMedium: 1000 };
+    expect(residentsSpending(totals)).toBe(spendingPower(totals) * DEMAND_BALANCE.shopJobsPerSpending * SALES);
+    expect(residentsSpending(zeroTotals())).toBe(0);
+  });
 
-  it("is 1 while spending power keeps every shop job filled busy, and their ratio once there are more", () => {
-    const supported = spendingPower(wealthy(1000, 0)) * DEMAND_BALANCE.shopJobsPerSpending;
-    expect(supported).toBeGreaterThan(0);
-    expect(shopSalesScale(wealthy(1000, 0))).toBe(1);
-    expect(shopSalesScale(wealthy(1000, Math.floor(supported)))).toBe(1);
-    expect(shopSalesScale(wealthy(1000, 4 * supported))).toBeCloseTo(0.25, 12);
-    expect(shopSalesScale(wealthy(0, 10))).toBe(0);
+  it("gives a zone's shop jobs its share of the city's shopping trips times the spending, over the people working in its shops", () => {
+    const traffic = createState(1).traffic;
+    expect(shopSalesPerJob(traffic, 5, 1e6)).toBe(0);
+    const shopTrips = new Float64Array(TRAFFIC_ZONES);
+    const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+    shopTrips[5] = 300;
+    shopWorkers[5] = 4;
+    shopTrips[6] = 100;
+    const t = { ...traffic, shopTrips, shopWorkers, shopTripsMade: 1000 };
+    expect(shopSalesPerJob(t, 5, 1e6)).toBe((1e6 * 300) / 1000 / 4);
+    // At most what a shop job sold in M4.
+    expect(shopSalesPerJob(t, 5, 1e12)).toBe(SALES);
+    // No people working there, no trips, or no zone: nothing.
+    expect(shopSalesPerJob(t, 6, 1e6)).toBe(0);
+    expect(shopSalesPerJob(t, 7, 1e6)).toBe(0);
+    expect(shopSalesPerJob(t, NO_ZONE, 1e6)).toBe(0);
+  });
+
+  it("leaves a factory all its output up to the threshold, and the threshold over the delay past it", () => {
+    const threshold = ECONOMY.business.freightDelayThreshold;
+    expect(freightOutputShare(1)).toBe(1);
+    expect(freightOutputShare(threshold)).toBe(1);
+    expect(freightOutputShare(2 * threshold)).toBe(0.5);
   });
 });
 
@@ -179,24 +208,21 @@ describe("business tax in the jobs town", () => {
     expect((gained[C] ?? 0) + (gained[O] ?? 0) + (gained[I] ?? 0)).toBeGreaterThan(0);
   });
 
-  it("scales each shop's sales down when the city has more shop jobs filled than spending power keeps busy", () => {
+  it("moves each shop's sales with the residents' spending, and offices' and factories' tax not at all", () => {
     const shops = workplaces(state, "commercial");
     const full = shops.map((id) => buildingTaxByLine(state, id)[C]);
+    expect(full.some((c) => c > 0)).toBe(true);
     const others = [...workplaces(state, "office"), ...workplaces(state, "industrial")];
     expect(others.length).toBeGreaterThan(0);
     const othersFull = others.map((id) => buildingTaxByLine(state, id));
-    expect(shopSalesScale(state.stats.totals)).toBe(1);
-    // A tenth of the shop jobs filled are kept busy.
-    const supported = (state.stats.totals["filledCommercial"] ?? 0) / 10;
-    const per = supported / spendingPower(state.stats.totals);
-    withValue(DEMAND_BALANCE, "shopJobsPerSpending", per, () => {
-      const scale = shopSalesScale(state.stats.totals);
-      expect(scale).toBeCloseTo(0.1, 9);
+    // Spending power a tenth as busy: a tenth of the spending, shared the same way.
+    withValue(DEMAND_BALANCE, "shopJobsPerSpending", DEMAND_BALANCE.shopJobsPerSpending / 10, () => {
       shops.forEach((id, i) => {
         const filled = kindsOf(state.buildings.type[id] ?? 0, jobsFilled(state, id))?.commercial ?? 0;
+        const perJob = shopSalesPerJob(state.traffic, buildingTrafficZone(state, id), residentsSpending(state.stats.totals));
         const scaled = buildingTaxByLine(state, id)[C];
-        expect(scaled).toBe(Math.floor(filled * SALES * scale * RATES[C]));
-        expect(scaled).toBeLessThan(full[i] as number);
+        expect(scaled).toBe(Math.floor(filled * perJob * RATES[C]));
+        if ((full[i] as number) > 10) expect(scaled).toBeLessThan(full[i] as number);
       });
       // Offices and factories do not sell to residents, so they pay the same.
       others.forEach((id, i) => expect(buildingTaxByLine(state, id)).toEqual(othersFull[i]));

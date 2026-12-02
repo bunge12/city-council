@@ -1,13 +1,13 @@
-// A state as it was before version 45 (M5-15): no commutes on the pops, no
+// A state as it was before version 46 (M5-15): no commutes on the pops, no
 // running totals of them, no commute part on the residential bar, and no
 // copy of the congested times the travel table read. For the migration and
-// snapshot tests, which check that a version 44 save loads to the same city
+// snapshot tests, which check that a version 45 save loads to the same city
 // with only those added. Every older `without...` helper takes them out
-// too, through `withoutTraffic`.
+// too, through `withoutFreightDelay`.
 
 type Loose = Record<string, unknown>;
 
-/** `state` with the fields version 45 added taken out. Leaves a state that has none as it is. */
+/** `state` with the fields version 46 added taken out. Leaves a state that has none as it is. */
 export function withoutCommutes<T extends object>(state: T): T {
   const out: Loose = { ...(state as Loose) };
   delete out["travelBasis"];

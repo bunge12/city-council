@@ -1,4 +1,5 @@
-// The tax sweep on the scale city of 500,000 residents (M4-05, with business tax from M4-06). Run with
+// The tax sweep on the scale city of 500,000 residents (M4-05, with business tax from M4-06,
+// following the trips and freight of a landed assignment since M5-16). Run with
 // `pnpm bench`, kept out of `pnpm test`. Vitest does the timing; nothing
 // here reads the clock (CLAUDE.md rule 3).
 //
@@ -12,6 +13,8 @@ import { expect, test } from "vitest";
 import { LINE, TIME_BALANCE, buildingCount, collectTax, prepareDerived } from "../src/index";
 import { collect, hold } from "./budget";
 import { generate } from "./scale-cities";
+import { applyAssignment, assignmentInput, runAssignment } from "../src/traffic/assign";
+import { PERIODS } from "../src/traffic/balance";
 
 const RESIDENTS = 500_000;
 const DAY = TIME_BALANCE.ticksPerDay;
@@ -19,6 +22,13 @@ const DAY = TIME_BALANCE.ticksPerDay;
 test("the tax sweep on the scale city of 500,000 residents", async ({ bench, annotate }) => {
   const { state } = generate(RESIDENTS);
   prepareDerived(state);
+  // One job landed a period, so shops have shopping trips and factories freight times to read (M5-16).
+  state.jobs = { ...state.jobs, flight: [] };
+  for (let p = 0; p < PERIODS.length; p++) {
+    const output = runAssignment(assignmentInput(state, p));
+    state.tick += 1;
+    applyAssignment(state, output);
+  }
   const firstDay = Math.ceil(state.tick / DAY) * DAY;
   const lines = [LINE.taxResidential, LINE.taxCommercial, LINE.taxOffice, LINE.taxIndustrial];
   const before = lines.map((line) => state.budget.month[line] as number);

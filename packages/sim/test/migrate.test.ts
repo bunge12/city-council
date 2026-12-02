@@ -29,6 +29,7 @@ import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
 import { withoutCommutes } from "./before-commutes";
+import { withoutFreightDelay } from "./before-freight-delay";
 
 /**
  * `state` as an older version: its fields minus the ones that version did
@@ -51,7 +52,7 @@ import { withoutCommutes } from "./before-commutes";
 /**
  * Takes `state`'s commutes, their totals, the residential bar's commute
  * part and the travel table's copy of congested times to what the version
- * 45 migration gives a city saved before it: none of each, in place. A test
+ * 46 migration gives a city saved before it: none of each, in place. A test
  * that compares a migrated city with `state` calls it on `state` first.
  */
 function withNoCommutes(state: SimState): SimState {
@@ -67,11 +68,11 @@ function withNoCommutes(state: SimState): SimState {
 
 function older(state: SimState, version: number, ...drop: (keyof SimState)[]): { version: number } & Record<string, unknown> {
   const gone: string[] = [...drop];
-  // Before version 45 no pop had a commute, no total counted them, the
+  // Before version 46 no pop had a commute, no total counted them, the
   // residential bar had no commute part and the travel table no copy of
   // congested times (M5-15), and its migration gives none of each. `state`
   // gets the same in place.
-  if (version < 45) {
+  if (version < 46) {
     withNoCommutes(state);
     gone.push("travelBasis");
   }
@@ -130,7 +131,10 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 42) gone.push("jobs");
   if (version < 41) gone.push("plans");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
-  if (version < 45) kept = withoutCommutes(kept);
+  // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
+  if (version < 45) kept = withoutFreightDelay(kept);
+  // Before version 46 no pop had a commute, nor the bar its part, nor the travel table a copy of congested times (M5-15).
+  if (version < 46) kept = withoutCommutes(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -332,7 +336,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(45);
+    expect(SNAPSHOT_VERSION).toBe(46);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
