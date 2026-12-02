@@ -3,6 +3,10 @@
 // freight delay. For the migration and snapshot tests, which check that a
 // version 44 save loads to the same city with only those added.
 
+// It takes out version 46's commutes as well.
+
+import { withoutCommutes } from "./before-commutes";
+
 type Loose = Record<string, unknown>;
 type Bar = { value: number; parts: Record<string, number> };
 
@@ -10,7 +14,7 @@ const ZONE_FIELDS = ["shopTrips", "shopWorkers", "shopTripsMade", "freightConges
 
 /** `state` with what version 45 added taken out. Leaves a state that has none of it as it is. */
 export function withoutFreightDelay<T extends object>(state: T): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutCommutes(state) as Loose) };
   const traffic = out["traffic"] as Loose | undefined;
   if (traffic && typeof traffic === "object") {
     for (const key of ZONE_FIELDS) {

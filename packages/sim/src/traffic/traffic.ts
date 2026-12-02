@@ -35,13 +35,22 @@
 // a save each copy them.
 
 import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { ROAD_TYPES } from "../roads/balance";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
-import { PERIODS } from "./balance";
+import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
 
 /** Periods a segment has figures for: `seg * TRAFFIC_PERIODS + period`. */
 export const TRAFFIC_PERIODS = PERIODS.length;
+
+/** The morning peak's period id: the times the travel table and a pop's commute read (#479). */
+export const MORNING_PEAK = PERIODS.indexOf("morningPeak");
+
+/** By road type: vehicles an hour over all its lanes. */
+const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
+/** By period: its length in hours. */
+const PERIOD_HOURS = PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
 
 /** The traffic part of state. */
 export interface TrafficState {
@@ -163,6 +172,17 @@ export function trafficFreight(state: Readonly<SimState>, seg: number, period: n
 /** Seconds to travel live road segment `seg` in period `period`: the congested time, or the free-flow time for one changed since its job started. */
 export function trafficTime(state: Readonly<SimState>, seg: number, period: number): number {
   return trafficHolds(state.traffic, seg) ? (state.traffic.time[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/**
+ * Volume over capacity on live road segment `seg` in period `period`: its
+ * cars over its capacity across the period's hours, as the BPR curve reads
+ * them (assign.ts). 0 for one changed since its job started.
+ */
+export function trafficLoad(state: Readonly<SimState>, seg: number, period: number): number {
+  const volume = trafficVolume(state, seg, period);
+  if (volume === 0) return 0;
+  return volume / ((CAPACITY_PER_HOUR[state.roads.segType[seg] ?? 0] ?? 1) * (PERIOD_HOURS[period] ?? 1));
 }
 
 /** The seconds the last pass routed segment `seg` on in period `period`, or its free-flow time where it did not (#489). */

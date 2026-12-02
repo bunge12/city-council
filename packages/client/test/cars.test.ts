@@ -203,7 +203,7 @@ async function townCars(): Promise<void> {
       return answer;
     },
   });
-  const view: CarsView = { band: "street", x: 5700, z: 960, pose: "still", preset: "balanced" };
+  const view: CarsView = { band: "street", x: 5700, z: 960, pose: "still", preset: "balanced", running: true };
   // Still for long enough, the view is asked about; no map yet, so nothing spawns.
   for (let k = 0; k < 10; k++) cars.update(0.1, view);
   await settle();
@@ -263,6 +263,16 @@ async function townCars(): Promise<void> {
   expect(car.seconds).toBeCloseTo(was + 0.2, 9);
   terrainHost.update(5, view);
   expect(car.seconds).toBeCloseTo(was + 0.2 + CARS.mostSecondsPerFrame, 9);
+
+  // Paused, no car moves, while the seconds still pass for the view.
+  const paused = terrainHost.cars().map((c) => ({ c, seconds: c.seconds, x: c.at.x, z: c.at.z }));
+  for (let k = 0; k < 20; k++) terrainHost.update(0.1, { ...view, running: false });
+  for (const p of paused) {
+    expect(p.c.seconds).toBe(p.seconds);
+    expect([p.c.at.x, p.c.at.z]).toEqual([p.x, p.z]);
+  }
+  terrainHost.update(0.1, view);
+  expect(car.seconds).toBeCloseTo(was + 0.2 + CARS.mostSecondsPerFrame + 0.1, 9);
   expect(hashState(state)).toBe(before);
 
   // Above the street band the cars go.

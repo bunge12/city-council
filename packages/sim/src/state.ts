@@ -24,7 +24,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 45;
+export const SNAPSHOT_VERSION = 46;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -189,6 +189,14 @@ export interface SimState {
    * (traffic/traffic.ts, M5-13). Replaced, never changed in place.
    */
   traffic: TrafficState;
+  /**
+   * By segment id: the congested seconds of each road segment at the
+   * morning peak, copied when the travel table's last rebuild started, which
+   * its rows read (travel-times.ts, M5-15). Null for a city that has started
+   * no rebuild since version 46, which reads free-flow times. Replaced,
+   * never changed in place.
+   */
+  travelBasis: Float32Array | null;
 }
 
 /**
@@ -257,8 +265,10 @@ export function createBareState(seed: number): SimState {
     plans: createPlans(),
     // After the plans, where the version 42 migration puts it.
     jobs: createJobs(),
-    // Last, where the version 44 migration puts it.
+    // After the jobs, where the version 44 migration puts it.
     traffic: createTraffic(0),
+    // Last, where the version 46 migration puts it.
+    travelBasis: null,
   };
 }
 
