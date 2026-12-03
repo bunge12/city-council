@@ -23,7 +23,7 @@ import { createPollutionGrid, pollutionSide } from "../src/landvalue/pollution";
 import { landGrids, roadNoiseSets } from "../src/buildings/where";
 import { isBuilding } from "../src/buildings/buildings";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment } from "../src/traffic/traffic";
+import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { AVENUE_NORTH, AVENUE_SOUTH, commuteTown, send as sendTown } from "./commute-town";
 import { untilPeriodLanded } from "./assignment-quarter";
@@ -319,5 +319,22 @@ describe("the grids through a session and at load", () => {
       step(loaded);
     }
     expect(roadNoiseSets(loaded).kept.noise).toEqual(roadNoiseSets(state).kept.noise);
+
+    // Two road commands on one tick, with no landing since the grids were
+    // last brought up to date: only the segments whose stamps moved are
+    // looked at again (#583), and the grids still match ones built afresh.
+    landGrids(state);
+    const before = landGrids(state).noise.slice();
+    const busy = [...segmentsOf(state, "avenue")].filter((seg) => trafficVolume(state, seg, MORNING_PEAK) > 0);
+    expect(busy.length).toBeGreaterThanOrEqual(2);
+    const from = state.traffic;
+    for (const seg of busy.slice(0, 2)) expect(submit(state, { seq: 900_000 + seg, playerId: "p1", type: "BulldozeRoad", payload: { segments: [seg] } })).toEqual({ ok: true });
+    step(state);
+    while (state.pending.length > 0) step(state);
+    expect(state.traffic.volume).toBe(from.volume);
+    expect(state.traffic.from).toBe(from.from);
+    const bulldozed = roadNoiseSets(state);
+    expect(bulldozed.kept).toEqual(bulldozed.fresh);
+    expect(bulldozed.kept.noise).not.toEqual(before);
   }, 600_000);
 });

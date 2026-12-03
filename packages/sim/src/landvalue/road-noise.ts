@@ -19,7 +19,8 @@
 // assignment lands, or a command touches a segment, which empties it until
 // the next landing (traffic/traffic.ts). Either puts a new traffic object
 // in state, so a look at it tells whether anything can have changed, and
-// only then are the segments walked.
+// only then are the segments walked: every one after a landing, and after
+// road commands alone only those whose stamp moved.
 //
 // Distances use add, multiply, divide and `Math.sqrt` only (CLAUDE.md
 // rule 6). A curve is measured as a chain of straight pieces, the same
@@ -270,50 +271,79 @@ export function roadNoiseBehind(noise: RoadNoise, state: SimState): boolean {
  */
 export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteBox): void {
   if (!roadNoiseBehind(noise, state)) return;
+  const was = noise.traffic;
   noise.traffic = state.traffic;
   const net = state.roads;
   const limit = segmentIdLimit(net);
   grow(noise, limit);
-  const { grid, congestion, strength, shape, seen } = noise;
-  // Read once: this walks every segment id on each landing and each road command (CONTRIBUTING, "A red soak").
+  const seen = noise.seen;
+  // Read once: a landing walks every segment id (CONTRIBUTING, "A red soak").
   const { volume, stamp, from } = state.traffic;
   const stamps = stamp.length;
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
-  // Cells stand up to the zone depth from their road; a cell reads the square its centre is in.
-  const depth = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
-  for (let seg = 0; seg < strength.length; seg++) {
+  // A landing brings new volumes or a new `from`, as `trafficDelta` tells one, and any segment may have moved.
+  if (!was || was.volume !== volume || was.from !== from) {
+    for (let seg = 0; seg < seen.length; seg++) {
+      const live = seg < limit && isRoadSegment(net, seg);
+      // `trafficVolume`, inline.
+      const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
+      if (v === seen[seg]) continue;
+      seen[seg] = v;
+      rework(noise, state, seg, live, note);
+    }
+    return;
+  }
+  // Road commands since, and no landing: each gave state a new stamp array
+  // and nothing else, and stamped every segment it added, removed or
+  // reshaped. A segment whose stamp did not move reads the same volume, so
+  // only those whose stamp moved are looked at. Walking every segment id
+  // here cost 2 to 5 ms on each road command on the 200,000 city, and put
+  // its BuildRoad steps over the soak's tick budget (#583).
+  const old = was.stamp;
+  for (let seg = 0; seg < stamps; seg++) {
+    if (seg < old.length && old[seg] === stamp[seg]) continue;
     const live = seg < limit && isRoadSegment(net, seg);
-    // `trafficVolume`, inline.
-    const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
+    // A stamp that moved is at or past `from`, so a live segment reads no volume.
+    const v = live && seg < covered && (stamp[seg] as number) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
     if (v === seen[seg]) continue;
     seen[seg] = v;
-    const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
-    if (c !== congestion[seg]) {
-      congestion[seg] = c;
-      if (note && live) {
-        const ax = net.nodeX[net.segA[seg] ?? 0] ?? 0;
-        const az = net.nodeZ[net.segA[seg] ?? 0] ?? 0;
-        const bx = net.nodeX[net.segB[seg] ?? 0] ?? 0;
-        const bz = net.nodeZ[net.segB[seg] ?? 0] ?? 0;
-        const cx = net.segCX[seg] ?? 0;
-        const cz = net.segCZ[seg] ?? 0;
-        note(Math.min(ax, bx, cx) - depth, Math.min(az, bz, cz) - depth, Math.max(ax, bx, cx) + depth, Math.max(az, bz, cz) + depth);
-      }
+    rework(noise, state, seg, live, note);
+  }
+}
+
+/** Cells stand up to the zone depth from their road; a cell reads the square its centre is in. */
+const DEPTH = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
+
+/** Works out again the congestion and noise of segment `seg`, whose morning volume moved, for `catchUpRoadNoise`. */
+function rework(noise: RoadNoise, state: SimState, seg: number, live: boolean, note: NoteBox | undefined): void {
+  const net = state.roads;
+  const { grid, congestion, strength, shape } = noise;
+  const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
+  if (c !== congestion[seg]) {
+    congestion[seg] = c;
+    if (note && live) {
+      const ax = net.nodeX[net.segA[seg] ?? 0] ?? 0;
+      const az = net.nodeZ[net.segA[seg] ?? 0] ?? 0;
+      const bx = net.nodeX[net.segB[seg] ?? 0] ?? 0;
+      const bz = net.nodeZ[net.segB[seg] ?? 0] ?? 0;
+      const cx = net.segCX[seg] ?? 0;
+      const cz = net.segCZ[seg] ?? 0;
+      note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
-    const s = live ? noiseOf(state, seg, fresh, 0) : 0;
-    const was = strength[seg] as number;
-    const o = seg * STRIDE;
-    if (s === was && (s === 0 || sameShape(shape, o))) continue;
-    if (was > 0) {
-      const box = stampNoise(grid, shape, o, was, -1);
-      if (note) note(box[0], box[1], box[2], box[3]);
-    }
-    strength[seg] = s;
-    if (s > 0) {
-      shape.set(fresh, o);
-      const box = stampNoise(grid, shape, o, s, 1);
-      if (note) note(box[0], box[1], box[2], box[3]);
-    }
+  }
+  const s = live ? noiseOf(state, seg, fresh, 0) : 0;
+  const was = strength[seg] as number;
+  const o = seg * STRIDE;
+  if (s === was && (s === 0 || sameShape(shape, o))) return;
+  if (was > 0) {
+    const box = stampNoise(grid, shape, o, was, -1);
+    if (note) note(box[0], box[1], box[2], box[3]);
+  }
+  strength[seg] = s;
+  if (s > 0) {
+    shape.set(fresh, o);
+    const box = stampNoise(grid, shape, o, s, 1);
+    if (note) note(box[0], box[1], box[2], box[3]);
   }
 }
 
