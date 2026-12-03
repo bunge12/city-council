@@ -62,9 +62,9 @@ import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
 import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
-import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
+import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { BACKWARD, FORWARD, MORNING_PEAK, isRoadSegment, trafficTime } from "./traffic/traffic";
+import { FORWARD, MORNING_PEAK, trafficHolds, trafficIndex } from "./traffic/traffic";
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
@@ -768,10 +768,20 @@ export function congestedBasis(state: SimState): Float32Array {
   const net = state.roads;
   const segs = segmentIdLimit(net);
   const basis = new Float32Array(2 * segs);
+  // `trafficTime` each way, over locals: one check of whether the figures
+  // hold and at most one free-flow time a segment. Two calls a segment ran
+  // both twice on every road command's step, and made it 1.4 ms slower on
+  // the 200,000 city (#568).
+  const traffic = state.traffic;
+  const { time } = traffic;
+  const { segFlags, segNetwork } = net;
   for (let seg = 0; seg < segs; seg++) {
-    if (!isRoadSegment(net, seg)) continue;
-    basis[2 * seg] = trafficTime(state, seg, MORNING_PEAK, FORWARD);
-    basis[2 * seg + 1] = trafficTime(state, seg, MORNING_PEAK, BACKWARD);
+    if (((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    if (trafficHolds(traffic, seg)) {
+      const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
+      basis[2 * seg] = time[at] ?? 0;
+      basis[2 * seg + 1] = time[at + 1] ?? 0;
+    } else basis[2 * seg] = basis[2 * seg + 1] = freeFlowTime(net, seg, true);
   }
   return basis;
 }
