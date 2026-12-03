@@ -134,32 +134,37 @@ async function setSpeed(page: Page, speed: number): Promise<void> {
  * Clicks a car with between `least` and `most` seconds left to drive, with
  * the game paused so the cars stand still: a car keeps the time it was
  * picked with however long the click takes on a slow runner, and is where
- * it was drawn when the click lands. Between tries the cars drive on for a
- * moment. Returns the car with its panel open and the game still paused, or
- * null.
+ * it was drawn when the click lands. With `drive`, the cars drive on for a
+ * moment between tries; unpausing steps a tick, so without it the game
+ * stays paused on one tick and each try clicks a car not tried yet.
+ * Returns the car with its panel open and the game still paused, or null.
  */
-async function clickStillCar(page: Page, least: number, most: number, toWork: boolean, tries: number): Promise<CarRow | null> {
+async function clickStillCar(page: Page, least: number, most: number, toWork: boolean, tries: number, drive = true): Promise<CarRow | null> {
+  const tried: number[] = [];
   for (let attempt = 0; attempt < tries; attempt++) {
     await setSpeed(page, 0);
-    const candidate = await carWithTime(page, least, most, toWork);
+    const candidate = await carWithTime(page, least, most, toWork, drive ? [] : tried);
+    if (candidate) tried.push(candidate.id);
     // Cars queue (#547), so the panel may open for one drawn over the candidate: the car it opened for has to fit too.
     const opened = candidate ? await clickCar(page, candidate.id) : null;
     if (opened && fits(opened, least, most, toWork)) return opened;
-    await setSpeed(page, 1);
-    await page.waitForTimeout(500);
+    if (drive) {
+      await setSpeed(page, 1);
+      await page.waitForTimeout(500);
+    }
   }
   return null;
 }
 
 /** A car, one with the road clear ahead (#547) if there is one, that has at least `least` seconds left to drive, and at most `most`. */
-async function carWithTime(page: Page, least: number, most: number, toWork: boolean): Promise<CarRow | null> {
+async function carWithTime(page: Page, least: number, most: number, toWork: boolean, skip: readonly number[] = []): Promise<CarRow | null> {
   return page.evaluate(
-    ({ least, most, toWork }) => {
+    ({ least, most, toWork, skip }) => {
       const left = (c: { duration: number; seconds: number }) => c.duration - c.seconds;
-      const cars = window.cityCouncil.cars().cars.filter((c) => left(c) >= least && left(c) <= most && (!toWork || c.trip === 0));
+      const cars = window.cityCouncil.cars().cars.filter((c) => left(c) >= least && left(c) <= most && (!toWork || c.trip === 0) && !skip.includes(c.id));
       return cars.sort((a, b) => Number(a.leader >= 0) - Number(b.leader >= 0) || left(a) - left(b))[0] ?? null;
     },
-    { least, most, toWork },
+    { least, most, toWork, skip },
   );
 }
 
@@ -218,7 +223,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     // Nearly straight down: the towers beside the avenue hide cars from a low angle, and a click does not pick a car behind a building.
     await lookAt(page, 5592, 960, 120, 0.15);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
-    const car = await clickStillCar(page, 4, 1e9, false, 40);
+    // Paused on one tick throughout: `tripPops` picks by the tick, so the spec's question must come on the tick the page asked on.
+    const car = await clickStillCar(page, 4, 1e9, false, 40, false);
     if (!car) throw new Error("no car could be clicked");
     const panel = page.locator("#car-panel");
     await expect(panel).toBeVisible();
