@@ -81,10 +81,11 @@ jobs:
               ids=$(gh run list --workflow "$workflow" --status completed --limit 500 --created ">=$since" "${branch[@]}" \
                 --json databaseId,event --jq ".[] | $filter | .databaseId")
               echo "$workflow, $where: $(echo "$ids" | grep -c . || true) runs"
-              for id in $ids; do
-                # A run from before issue #229, or with no e2e jobs, has none.
-                gh run download "$id" --pattern 'e2e-times-*' --dir "runs/$where/$id" 2>/dev/null || true
-              done
+              # A run from before issue #229, or with no e2e jobs, has none.
+              # Eight at a time: one by one, a busy week of runs takes longer
+              # than the job's time limit (#494).
+              echo "$ids" | { grep . || true; } | xargs -r -P 8 -I{} sh -c \
+                'gh run download "$1" --pattern "e2e-times-*" --dir "runs/$2/$1" 2>/dev/null || true' _ {} "$where"
             done
           done
           echo "main: $(find runs/main -name e2e-times.json | wc -l) files, pull requests: $(find runs/pr -name e2e-times.json | wc -l)"
