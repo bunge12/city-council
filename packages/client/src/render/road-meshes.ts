@@ -129,7 +129,7 @@ export interface RoadLayer {
    * `segments` ids (traffic-colours.ts). Builds no geometry.
    */
   setTraffic(colours: Float32Array, segments: number): void;
-  /** Whether the traffic overlay is on: the colour shows in the street band only then, and in the district and city bands always. */
+  /** Whether the traffic overlay is on: the colour shows on the roads, in every band, only then. */
   setTrafficOverlay(on: boolean): void;
   /** Whether the traffic colour shows now, for the page and tests. */
   trafficShown(): boolean;
@@ -719,8 +719,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     below.markings.visible = marked;
     below.lines.visible = band === "city";
     outlines.visible = underground;
-    // Traffic shows as colour on the road in the district band and on the lines in the city band, and in the street band with the overlay on (PRD, "Zoom bands").
-    traffic.on.value = trafficOverlay || band !== "street" ? 1 : 0;
+    // Traffic shows as colour on the roads, and on the city band's lines, only with the overlay on (PRD, "Zoom bands").
+    traffic.on.value = trafficOverlay ? 1 : 0;
   }
 
   /** Junctions computed once per batch: the network does not change while a batch builds. */
