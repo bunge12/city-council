@@ -20,8 +20,11 @@
 // this machine's cores give it, as the page runs them (#569), so a step
 // holds what the page's does: the copy of a job's input and the apply of
 // its output, not the work. The days run faster than a live game, so a
-// land tick that waits for a job here would not wait at 4x: the wait is
-// taken out of the step and reported apart. Run inline, a game day's
+// land tick here can wait for a job that at 4x would have had the whole
+// window between its start and land ticks: the part of the wait the 4x
+// steps would have covered is taken out of the step and reported apart.
+// What is left, the job running past its window at 4x, stays in the step,
+// as the page's land tick would wait for it. Run inline, a game day's
 // assignment on the 500,000 city took about 2 s of its land tick, 10 ms
 // of the mean step, which a server pays (`assignment.jobInline` in the
 // sim's budgets.json) and the page does not.
@@ -91,7 +94,7 @@ import { jobHelperCount } from "../src/protocol/jobs";
 import { bundleJobThread, startSyncJobThread } from "./job-threads";
 import { availableParallelism } from "node:os";
 import { hold } from "./budget";
-import { SimHost } from "../src/protocol/host";
+import { SimHost, stepIntervalMs } from "../src/protocol/host";
 import { memoryTransportPair } from "../src/protocol/transport";
 
 /** Two game days. */
@@ -215,9 +218,12 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   const shares = new Map(Object.keys(SHARES).map((name) => [name, shareMs(name)]));
   let started = 0;
   let stepMs = 0;
-  // A land tick's wait for the job worker, taken out of its step: see the top of the file.
+  // The part of a land tick's wait for the job worker that 4x would not have waited, taken out of its step: see the top of the file.
   let waitMs = 0;
   let waitTotalMs = 0;
+  let lateTotalMs = 0;
+  /** When each job in flight started here, by id. */
+  const startedAt = new Map<number, number>();
   const timer: SystemTimer = {
     start: () => void (started = performance.now()),
     end: (name) => {
@@ -236,11 +242,20 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
     },
   };
   const jobs: JobRunner = {
-    start: (job, input) => runner.start(job, input),
+    start: (job, input) => {
+      startedAt.set(job.id, performance.now());
+      runner.start(job, input);
+    },
     take: (job) => {
       const w0 = performance.now();
       const output = runner.take(job);
-      waitMs += performance.now() - w0;
+      const waited = performance.now() - w0;
+      // At 4x the land tick comes a window after the start: the job, done `waited` after this take, would keep it waiting only past that.
+      const since = w0 - (startedAt.get(job.id) ?? w0);
+      const late = Math.max(0, since + waited - (job.land - job.start) * stepIntervalMs(4));
+      startedAt.delete(job.id);
+      waitMs += waited - Math.min(waited, late);
+      lateTotalMs += Math.min(waited, late);
       return output;
     },
   };
@@ -259,7 +274,7 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
       worstTick = tick;
     }
   }
-  console.log(`${residents.toLocaleString("en")} residents: the land ticks waited ${waitTotalMs.toFixed(0)} ms in all for the job worker, taken out of their steps.`);
+  console.log(`${residents.toLocaleString("en")} residents: the land ticks waited ${waitTotalMs.toFixed(0)} ms in all for the job worker that 4x would not have, taken out of their steps, and ${lateTotalMs.toFixed(0)} ms for jobs past their window at 4x, kept in.`);
   return {
     residents,
     population: totals.population,

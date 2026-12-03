@@ -12,14 +12,18 @@
 // worker that took it builds the trip table once and routes its share of
 // the periods while helpers route the rest. The Low class's four cores and
 // eight threads get three helpers (`jobHelperCount` in the client), so each
-// of a day's three periods has a worker, and what must fit the window is
-// the table and one period. That is timed a day of each kind in turn, on a
+// of a day's three periods has a worker. What must fit the window is the
+// longest of the paths through the job: the worker that took it builds the
+// table, copies each helper's share and routes its own period; each helper
+// starts once its share is copied, rebuilds what it reads from the share
+// and routes its period, and the worker then puts its answer in and
+// finishes. Each path is timed on its own, a day of each kind in turn, on a
 // city whose volumes and times two rounds of jobs have already congested,
-// and the mean held. A machine with four threads, as the development
-// container and CI's runners, gets one helper and routes two periods on
-// the worker that took the job: the soak holds that case to the window.
-// A third case times the whole day's job on one thread, as Node, a replay
-// and the first server run it inline, for the report only.
+// and the longest mean is held. A machine with four threads, as the
+// development container and CI's runners, gets one helper and routes two
+// periods on the worker that took the job: the soak holds that case to the
+// window. Another case times the whole day's job on one thread, as Node, a
+// replay and the first server run it inline, for the report only.
 //
 // A third part is what land value pays when a morning peak's job lands
 // (M5-17): bringing road noise and congestion up to date with the new
@@ -80,18 +84,38 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   const day = Math.floor(state.tick / TIME.ticksPerDay) * TIME.ticksPerDay;
   const days: AssignmentInput[] = [assignmentInput(state, assignmentPeriods(day)), assignmentInput(state, assignmentPeriods(day + TIME.ticksPerDay))];
   let next = 0;
-  const cases: [string, string, () => void][] = [
+  /**
+   * One path through the job as the Low class runs it, worker `w` of the
+   * deal: 0 the worker that took it, which builds the table, copies every
+   * helper's share and routes its own period; a helper's, the table, the
+   * shares copied up to its own, the helper rebuilding what it reads from
+   * the share and routing its period, and the worker putting its answer in.
+   * The job finishes on each. Each path alternates the kinds of day.
+   */
+  const path = (w: number): (() => void) => {
+    let day = 0;
+    return () => {
+      const work = PARTS.prepare(days[day] as AssignmentInput);
+      const deal = dealParts(PARTS.count(work), WORKERS);
+      if (w === 0) {
+        for (let h = 1; h < deal.length; h++) if ((deal[h] ?? []).length > 0) PARTS.share(work, deal[h] ?? []);
+        PARTS.runHere(work, deal[0] ?? []);
+      } else {
+        let shared = {};
+        for (let h = 1; h <= w; h++) if ((deal[h] ?? []).length > 0) shared = PARTS.share(work, deal[h] ?? []);
+        if ((deal[w] ?? []).length > 0) PARTS.takeShare(work, deal[w] ?? [], PARTS.runShare(shared));
+      }
+      PARTS.finish(work);
+      day = 1 - day;
+    };
+  };
+  // A day's three periods go to the worker and two helpers: the third has none.
+  const paths = [0, 1, 2].map((w) => `assignment job path ${w}`);
+  const cases: [string | null, string, () => void][] = [
     ["assignment.input", "copying the assignment job's input out of state, in the step", () => void assignmentInput(state)],
-    [
-      "assignment.job",
-      "the assignment job's work on the worker that took it, one period a worker as on the Low class, each kind of day in turn",
-      () => {
-        // What the worker that took the job does before it can finish: the trip table, then its share. The other share runs alongside.
-        const work = PARTS.prepare(days[next] as AssignmentInput);
-        PARTS.runHere(work, dealParts(PARTS.count(work), WORKERS)[0] ?? []);
-        next = 1 - next;
-      },
-    ],
+    [null, paths[0] as string, path(0)],
+    [null, paths[1] as string, path(1)],
+    [null, paths[2] as string, path(2)],
     [
       "assignment.jobInline",
       "the assignment job's work on one thread, as a server runs it inline, a game day's periods, each kind of day in turn",
@@ -154,5 +178,7 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   await annotate(JSON.stringify(report, null, 2), "M5-14 assignment");
   console.log(JSON.stringify(report, null, 2));
   expect(parts.every((part) => part.segmentsLoaded > 0)).toBe(true);
-  for (const [key, name] of cases) hold(key, name, { mean: meanMs[name] ?? Infinity });
+  for (const [key, name] of cases) if (key !== null) hold(key, name, { mean: meanMs[name] ?? Infinity });
+  // The job lands when its longest path is done.
+  hold("assignment.job", "the assignment job's work, its longest path as on the Low class, each kind of day in turn", { mean: Math.max(...paths.map((name) => meanMs[name] ?? Infinity)) });
 }, 900_000);
