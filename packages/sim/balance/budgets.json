@@ -165,12 +165,12 @@
       "source": "M0 tick budget, M3-12"
     },
     "jobs.tick": {
-      "name": "the job matching system's worst tick on the scale town: 150,000 pops looking and every job open, the day's first slice of 1,500; half the tick, for a case a city meets only when every pop looks at once",
+      "name": "the job matching system's worst tick on the scale town: 150,000 pops looking and every job open, the day's first slice of 1,500; about two thirds of the tick, for a case a city meets only when every pop looks at once",
       "unit": "ms",
       "statistic": "mean",
-      "budget": 10,
+      "budget": 13,
       "mode": "blocks",
-      "source": "M3-09"
+      "source": "M3-09 at 10 ms; 13 ms since #575: M5-15 (#546) made matching weigh peak-hour times, so a draw needs about 4.8 tries where it needed 2.6, and the fastest CI runners measure 6 to 6.7 ms, which the slowest take twice"
     },
     "satisfaction.tick": {
       "name": "the satisfaction system's ticks on the scale town in an exodus: 150,000 pops, every pop in the day's slice of 1,500 moving out at once; a fifth of the tick, for a case a city meets only when every pop leaves together",
