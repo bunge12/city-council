@@ -11,10 +11,17 @@
 // is timed a period at a time in turn, on a city whose volumes and times
 // two rounds of jobs have already congested, and the mean held. The parts
 // of the job by period, as issue #478 asks for them, are in its pull request.
+//
+// A third part is what land value pays when a morning peak's job lands
+// (M5-17): bringing road noise and congestion up to date with the new
+// volumes, on the first read of a land value after it, in the step. It is
+// timed between the volumes of two morning landings in turn.
 
 import { expect, test } from "vitest";
 import { prepareDerived } from "../src/index";
 import { PERIODS } from "../src/traffic/balance";
+import { landGrids } from "../src/buildings/where";
+import type { TrafficState } from "../src/traffic/traffic";
 import { applyAssignment, assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { collect, hold } from "./budget";
 import { generate } from "./scale-cities";
@@ -29,13 +36,20 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   prepareDerived(state);
   // Two rounds of jobs landed in the city, one a period, so the routes run on congested times.
   state.jobs = { ...state.jobs, flight: [] };
+  // The traffic after each round's morning peak landed: a landing writes into the arrays it finds, so each is copied.
+  const mornings: TrafficState[] = [];
   for (let round = 0; round < 2; round++) {
     for (let p = 0; p < P; p++) {
       const output = runAssignment(assignmentInput(state, p));
       state.tick += 1;
       applyAssignment(state, output);
+      if (p === 0) mornings.push({ ...state.traffic, volume: state.traffic.volume.slice() });
     }
   }
+  const landed = state.traffic;
+  // Built once, as a host's load builds it, so the timing is a landing's catch-up alone.
+  landGrids(state);
+  let morning = 0;
   // The input of each period's job, timed in turn.
   const inputs: AssignmentInput[] = PERIODS.map((_, p) => assignmentInput(state, p));
   let next = 0;
@@ -47,6 +61,15 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
       () => {
         runAssignment(inputs[next] as AssignmentInput);
         next = (next + 1) % P;
+      },
+    ],
+    [
+      "landvalue.roadNoise",
+      "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",
+      () => {
+        morning = 1 - morning;
+        state.traffic = mornings[morning] as TrafficState;
+        landGrids(state);
       },
     ],
   ];
@@ -64,6 +87,7 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
     maxMs[name] = round(result.latency.max);
   }
 
+  state.traffic = landed;
   // The parts, once each, for the report.
   const parts = PERIODS.map((period, p) => {
     const work = prepareAssignment(inputs[p] as AssignmentInput);

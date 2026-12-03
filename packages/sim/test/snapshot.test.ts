@@ -1830,8 +1830,12 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(v45))).toBe("26104:8244b9f2e1ca2070");
     expect(digest(serializeDetached(v45))).toBe("26080:3e46d233dacdc313");
     // M5-15's commutes, version 46, and the commute figures in demand.json and pops.json moved them again: with the commutes taken out and version 45 and #480's stamp put back, the bytes are main's.
-    expect(digest(serialize(current))).toBe("26744:0f664da183a990a2");
-    expect(digest(serializeDetached(current))).toBe("26720:0fa82b1732d97b8c");
+    const v46 = { ...current, balance: "72d13d09aa57c5cd" } as SimState;
+    expect(digest(serialize(v46))).toBe("26744:0f664da183a990a2");
+    expect(digest(serializeDetached(v46))).toBe("26720:0fa82b1732d97b8c");
+    // #481's congestion and road noise in landvalue.json moved the stamp: with #479's put back, the bytes are main's.
+    expect(digest(serialize(current))).toBe("26744:0aa477eb7b70bffe");
+    expect(digest(serializeDetached(current))).toBe("26720:bbff53a65bca313c");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

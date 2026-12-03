@@ -12,7 +12,7 @@
 
 import { candidateCount, candidatesBuilt, prepareCandidates } from "./buildings/candidates";
 import { setAsideCellsWithNoLot } from "./buildings/grower";
-import { pollutionGrid, prepareBuildingIndex, segmentBuildings } from "./buildings/where";
+import { landGrids, prepareBuildingIndex, segmentBuildings } from "./buildings/where";
 import { reserveBuildingRoom } from "./buildings/buildings";
 import { blockIndexOf, existingBlockIndex, listBlocks, settleBlocks } from "./roads/blocks";
 import { popIndexOf } from "./pops/where";
@@ -68,7 +68,7 @@ export function prepareDerived(state: SimState, onStage: (stage: DerivedStage) =
   onStage("buildings");
   prepareBuildingIndex(state);
   prepareWaterMap(terrainOf(state.seed));
-  pollutionGrid(state);
+  landGrids(state);
   prepareLandValues(state);
   prepareCandidates(state, index, () => segmentBuildings(state));
   popIndexOf(state);

@@ -21,6 +21,37 @@ export interface IndustrySource {
   radius: number;
 }
 
+/** How much noise a road type makes (M5-17). */
+export interface NoiseSource {
+  /** Points taken off the ground beside a segment of the type at `fullVolume` cars an hour or more. */
+  points: number;
+  /** Metres from the segment at which it takes none, on the ground. */
+  radius: number;
+  /** Cars an hour in the morning peak at which the segment makes all its noise. */
+  fullVolume: number;
+}
+
+/** Road noise (M5-17). */
+export interface RoadNoiseBalance {
+  /** By road type id: every type in roads.json. */
+  byType: Record<string, NoiseSource>;
+  /** An elevated road's noise reaches this many times as far as the same road's on the ground. */
+  elevatedReach: number;
+  /** Metres from the open end of a ramp into a tunnel that make noise, its mouth. */
+  mouthLength: number;
+}
+
+/**
+ * Congestion on the road a cell fronts (M5-17): none at or below `from`
+ * volume over capacity in the morning peak, `points` from `full` on, a
+ * straight line between, rounded down.
+ */
+export interface CongestionLoss {
+  from: number;
+  full: number;
+  points: number;
+}
+
 /** The wealth mix of newcomers to homes worth `from` points or more, up to the next band's `from` (M3-25). */
 export interface WealthBand extends EducationShares {
   from: number;
@@ -46,8 +77,14 @@ export interface LandValueBalance {
   industry: IndustrySource[];
   /** The most points pollution takes off one cell. */
   maxPollution: number;
-  /** Side of the squares pollution is counted on, metres. */
+  /** Side of the squares pollution and road noise are counted on, metres. */
   squareSize: number;
+  /** Congestion on the road a cell fronts (M5-17). */
+  congestion: CongestionLoss;
+  /** Noise from the roads nearby (M5-17). */
+  noise: RoadNoiseBalance;
+  /** The most points road noise takes off one cell. */
+  maxNoise: number;
   /** How land value shapes who moves in (M3-25). */
   newcomers: NewcomerValue;
   /** What a building is worth to its owner, for redevelopment (M3-14). */
@@ -82,6 +119,7 @@ const POINTS: NumberRule = { min: 0, max: LAND_VALUE_MAX, whole: true };
 const TOP: Readonly<Record<string, NumberRule>> = {
   base: POINTS,
   maxPollution: POINTS,
+  maxNoise: POINTS,
   squareSize: { min: 8, max: 500, whole: true },
 };
 
@@ -95,7 +133,7 @@ function falloffProblems(value: unknown, where: string, farMax: number): string[
 export function checkLandValueBalance(data: unknown): string[] {
   if (!isRecord(data)) return ["the land value balance is not an object"];
   const errors: string[] = [];
-  const others = ["roadAccess", "water", "centre", "industry", "newcomers", "redevelopment"];
+  const others = ["roadAccess", "water", "centre", "industry", "congestion", "noise", "newcomers", "redevelopment"];
   for (const key of others) if (!(key in data)) errors.push(`${key} is missing`);
   for (const [key, rule] of Object.entries(TOP)) {
     const problem = numberProblem(data, key, rule, "");
@@ -117,8 +155,46 @@ export function checkLandValueBalance(data: unknown): string[] {
       });
     }
   }
+  if ("congestion" in data) {
+    const c = data["congestion"];
+    errors.push(...numberProblems(c, { from: { min: 0, max: 10 }, full: { min: 0, max: 10 }, points: POINTS }, "congestion"));
+    if (isRecord(c) && typeof c["from"] === "number" && typeof c["full"] === "number" && c["full"] <= c["from"]) errors.push("congestion.full must be more than congestion.from");
+  }
+  if ("noise" in data) errors.push(...noiseProblems(data["noise"]));
   if ("newcomers" in data) errors.push(...newcomerProblems(data["newcomers"]));
   if ("redevelopment" in data) errors.push(...worthProblems(data["redevelopment"]));
+  return errors;
+}
+
+/**
+ * The farthest a road's noise may reach, metres, elevated or not: a 500 m
+ * chunk's neighbours hold all of it, which the client's overlay counts on
+ * when it colours again the chunks round a changed road.
+ */
+export const NOISE_REACH_MAX = 500;
+
+function noiseProblems(n: unknown): string[] {
+  if (!isRecord(n)) return ["noise must be an object"];
+  const errors = unknownKeys(n, ["byType", "elevatedReach", "mouthLength"], "noise");
+  for (const [key, rule] of [["elevatedReach", { min: 1, max: 4 }], ["mouthLength", { min: 0, max: 500 }]] as const) {
+    const problem = numberProblem(n, key, rule, "noise");
+    if (problem) errors.push(problem);
+  }
+  const by = n["byType"];
+  if (!isRecord(by)) return [...errors, "noise.byType must be an object"];
+  errors.push(...unknownKeys(by, ROAD_TYPES.map((t) => t.id), "noise.byType"));
+  for (const t of ROAD_TYPES) {
+    if (!(t.id in by)) errors.push(`noise.byType.${t.id} is missing`);
+    else {
+      const found = numberProblems(by[t.id], { points: POINTS, radius: { min: 0, max: NOISE_REACH_MAX, aboveMin: true }, fullVolume: { min: 0, aboveMin: true } }, `noise.byType.${t.id}`);
+      errors.push(...found);
+      const reach = n["elevatedReach"];
+      const radius = (by[t.id] as Record<string, unknown>)["radius"];
+      if (found.length === 0 && typeof reach === "number" && typeof radius === "number" && radius * reach > NOISE_REACH_MAX) {
+        errors.push(`noise.byType.${t.id}.radius times noise.elevatedReach must be at most ${NOISE_REACH_MAX}`);
+      }
+    }
+  }
   return errors;
 }
 

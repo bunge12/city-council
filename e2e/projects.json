@@ -98,6 +98,7 @@
     "raise-lower.spec.ts": 60,
     "render.spec.ts": 23,
     "replay.spec.ts": 67,
+    "road-noise.spec.ts": 20,
     "road-tool.spec.ts": 40,
     "roads-scale.spec.ts": 179,
     "route-tool.spec.ts": 18,

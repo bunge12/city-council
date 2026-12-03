@@ -21,10 +21,11 @@ import {
   ITEM_GEOM,
   ITEM_REF,
   ITEM_REMOVE_BUILDING,
+  MORNING_PEAK,
+  assignmentPeriod,
   ITEM_ROAD,
   fundCity,
   isRoadSegment,
-  assignmentPeriod,
   creditMilestones,
   replayFrom,
   roadTypeLock,
@@ -1037,6 +1038,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   };
   /** The city centre land value was last drawn from, to see when it moves. */
   let centreKey = "";
+  /** The assignment land value's congestion and noise were last drawn from, its start tick, to see when one lands (M5-17). */
+  let trafficFrom = -1;
   /**
    * The game day the budget overlay's figures were last worked out on, or
    * -1 for not since it was turned on (issue M4-18). They move as people
@@ -1059,17 +1062,23 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     refreshBudgets(update.kind === "snapshot" || update.roadChunks.length > 0);
     const c = mirror.state?.centre;
     const centre = c ? `${c.x},${c.z},${c.weight}` : "";
-    const moved = centre !== centreKey;
+    // A morning peak's landing moves congestion and noise anywhere on the map, as a move of the centre moves every value.
+    // The other periods' landings move neither: land value reads the morning peak alone.
+    const from = mirror.state?.traffic.from ?? -1;
+    const morning = from !== trafficFrom && from >= 0 && assignmentPeriod(from) === MORNING_PEAK;
+    const moved = centre !== centreKey || morning;
     centreKey = centre;
+    trafficFrom = from;
     if (update.kind === "snapshot") {
       view.showCells();
       return;
     }
     // Cells a building came onto or left are drawn again, without it or with it.
     if (update.cellChunks.length > 0 || update.buildingChunks.length > 0) view.updateCells([...new Set([...update.cellChunks, ...update.buildingChunks])]);
-    // Land value follows the centre, which moves once a game month, and the
-    // roads and buildings nearby. An industrial building's reach (400 m at
-    // most) is inside the chunks next to its own.
+    // Land value follows the centre, which moves once a game month, the
+    // traffic, which moves when an assignment lands, and the roads and
+    // buildings nearby. An industrial building's reach (400 m at most) and
+    // a road's noise (360 m at most) are inside the chunks next to its own.
     if (moved) view.revalueCells();
     else if (update.roadChunks.length > 0 || update.buildingChunks.length > 0) {
       view.revalueCells([...new Set([...update.roadChunks, ...update.buildingChunks].flatMap(withNeighbours))]);

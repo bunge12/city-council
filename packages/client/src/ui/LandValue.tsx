@@ -62,6 +62,8 @@ export function LandValueReadout() {
       data-water={String(v.water)}
       data-centre={String(v.centre)}
       data-pollution={String(v.pollution)}
+      data-congestion={String(v.congestion)}
+      data-noise={String(v.noise)}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">{title}</div>
