@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { CARS } from "../packages/client/src/render/config";
 import { generateTerrain, heightAt, serialize, type SimState } from "../packages/sim/src/index";
 import { GATE, QUIET, carsTown, segmentNear, volumes } from "./cars-town";
 import { loadReport, openCity } from "./helpers";
@@ -45,6 +46,8 @@ declare const window: {
     sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
     advance(steps: number): Promise<void>;
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
+    holdCars(held: boolean): void;
+    driveCars(seconds: number): void;
     mirror: {
       building(id: number): { corners: number[] | null; density: number } | null;
       tripPops(origin: number, destination: number, period: number, count: number): Promise<{ tick: number; result: { ok: boolean; pop: ArrayLike<number>; home: ArrayLike<number>; place: ArrayLike<number> } }>;
@@ -57,6 +60,10 @@ declare const window: {
 };
 
 const TERRAIN = generateTerrain(2026);
+/** One cycle of the lights where the street meets the avenue, in car seconds: the street's phase and the avenue's, each green, amber and all-red. */
+const LIGHTS_CYCLE = 2 * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
+/** The step the spec drives the cars' clock in, seconds: a frame at 30 frames a second, as the unit tests drive them. */
+const DRIVE_STEP = 1 / 30;
 const SHOTS = "test-results/cars";
 
 /** Puts the camera `height` metres over the ground at (x, z), looking at it from the south, `back` metres south for each metre up. */
@@ -222,15 +229,35 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
 
   await test.step("cars wait their turn at the lights where the street meets the avenue", async () => {
     // Both ends of the avenue's busy stretch meet a street, and an avenue among the roads gives each junction signals.
-    // Cars run on the page's clock, so in time a red light holds one short of a junction however fast the runner is.
+    // The cars run on a clock of their own that a frame moves by its length, at most `CARS.mostSecondsPerFrame`, so a
+    // slow page drives fewer car seconds in the same wall time, in bigger steps, and different cars meet the red. The
+    // spec holds the cars and drives their clock itself in fixed steps until a red holds one short of the junction:
+    // the same car seconds on any runner. The avenue is red half of each cycle, and cars keep coming along it.
     await lookAt(page, GATE.x, GATE.z, 220);
-    await page.waitForFunction(() => window.cityCouncil.cars().cars.some((c) => c.stoppedAt >= 0 && c.rate < 0.05), null, { timeout: 90_000 });
-    // The camera moves to it without pausing: a speed change would step the held sim clock.
-    const held = await page.evaluate(() => window.cityCouncil.cars().cars.find((c) => c.stoppedAt >= 0 && c.rate < 0.05) ?? null);
-    expect(held).not.toBeNull();
-    await lookAt(page, held?.x ?? GATE.x, held?.z ?? GATE.z, 70, 0.5);
-    await page.screenshot({ path: `${SHOTS}/cars-at-lights.png` });
-    await testInfo.attach("a car held at the lights", { path: `${SHOTS}/cars-at-lights.png`, contentType: "image/png" });
+    await page.evaluate(() => window.cityCouncil.holdCars(true));
+    try {
+      let held: CarRow | null = null;
+      let driven = 0;
+      // Between drives the page draws, and fills the view with cars from the sim's answers.
+      while (!held && driven < 8 * LIGHTS_CYCLE) {
+        held = await page.evaluate(
+          ({ seconds, step }) => {
+            const find = () => window.cityCouncil.cars().cars.find((c) => c.stoppedAt >= 0 && c.rate < 0.05) ?? null;
+            for (let t = 0; t < seconds && !find(); t += step) window.cityCouncil.driveCars(step);
+            return find();
+          },
+          { seconds: LIGHTS_CYCLE / 4, step: DRIVE_STEP },
+        );
+        driven += LIGHTS_CYCLE / 4;
+      }
+      if (!held) throw new Error(`no car was held at the lights in ${driven} car seconds; cars: ${JSON.stringify(await page.evaluate(() => window.cityCouncil.cars()))}`);
+      // Held still, the car is where the red stopped it when the camera gets there.
+      await lookAt(page, held.x, held.z, 70, 0.5);
+      await page.screenshot({ path: `${SHOTS}/cars-at-lights.png` });
+      await testInfo.attach("a car held at the lights", { path: `${SHOTS}/cars-at-lights.png`, contentType: "image/png" });
+    } finally {
+      await page.evaluate(() => window.cityCouncil.holdCars(false));
+    }
   });
 
   await test.step("a clicked car shows the home and workplace tripPops gave its pop", async () => {

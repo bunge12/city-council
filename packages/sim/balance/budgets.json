@@ -344,6 +344,14 @@
       "mode": "blocks",
       "source": "issue #481: 6.8 to 7.6 ms, 7.1 mean, on the scale city of 500,000 residents on the development container, between the volumes of two morning landings. It runs in the step on the first read of a land value after a landing, so a runner twice as slow stays inside 15"
     },
+    "landvalue.roadNoiseCommand": {
+      "name": "bringing road noise and congestion up to date after a road command, in the step",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 1,
+      "mode": "blocks",
+      "source": "issue #583: 0.07 to 0.13 ms on the scale city of 500,000 residents on the development container, with 12 segments stamped as a BuildRoad across three streets stamps them. The walk over every segment id it replaced took 2.4 to 2.8 ms there and about 3 ms of each road command's step on an EPYC 7763 in the soak. A runner twice as slow stays well inside 1 ms, and a change that brings back a walk over every id does not"
+    },
     "traffic.trips": {
       "name": "building the trip table from the copy, in the job's work",
       "unit": "ms",
