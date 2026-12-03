@@ -1,7 +1,14 @@
 // The traffic on the roads, as state (M5-13, PRD "Assignment"): for each
-// road segment and period, the blended volume, the freight part of it, the
-// congested time, and the time the last pass routed on, and for each
-// segment the tick it last changed.
+// road segment, period and direction (M5-29, #568), the blended volume, the
+// freight part of it, the congested time, and the time the last pass routed
+// on, and for each segment the tick it last changed.
+//
+// A direction is the way a car drives the segment: `FORWARD`, from node A to
+// node B, or `BACKWARD`. Each has its own lanes, half a two-way road's, and
+// so its own capacity and time, and a full inbound side reads full while the
+// outbound side stays clear. A one-way has one direction, A to B: its other
+// direction carries nothing and keeps its free-flow time. The figures of a
+// segment, period and direction are at `trafficIndex(seg, period, dir)`.
 //
 // The assignment job (assign.ts) writes the four per-period arrays on its
 // land tick and nothing else writes them, so between two landings they
@@ -41,16 +48,33 @@ import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
 
-/** Periods a segment has figures for: `seg * TRAFFIC_PERIODS + period`. */
+/** Periods a segment has figures for. */
 export const TRAFFIC_PERIODS = PERIODS.length;
+
+/** Directions a segment has figures for in each period (#568): `FORWARD`, A to B, and `BACKWARD`, B to A. */
+export const TRAFFIC_DIRECTIONS = 2;
+export const FORWARD = 0;
+export const BACKWARD = 1;
+
+/** Figures a segment has in the per-period arrays: one for each period and direction. */
+export const TRAFFIC_FIGURES = TRAFFIC_PERIODS * TRAFFIC_DIRECTIONS;
+
+/** Where segment `seg`'s figure in period `period` and direction `dir` is in the per-period arrays. */
+export function trafficIndex(seg: number, period: number, dir: number): number {
+  return (seg * TRAFFIC_PERIODS + period) * TRAFFIC_DIRECTIONS + dir;
+}
 
 /** The morning peak's period id: the times the travel table and a pop's commute read (#479). */
 export const MORNING_PEAK = PERIODS.indexOf("morningPeak");
 
-/** By road type: vehicles an hour over all its lanes. */
-const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
-/** By period: its length in hours. */
-const PERIOD_HOURS = PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
+/**
+ * Lanes a road of type `type` has in direction `dir` (#568): half of a
+ * two-way road's each way, and all of a one-way's from A to B, none back.
+ */
+export function directionLanes(type: Readonly<{ lanes: number; oneWay: boolean }>, dir: number): number {
+  if (type.oneWay) return dir === FORWARD ? type.lanes : 0;
+  return type.lanes / 2;
+}
 
 /** The traffic part of state. */
 export interface TrafficState {
@@ -63,13 +87,13 @@ export interface TrafficState {
   stamp: Float64Array;
   /** The start tick of the assignment job whose output the arrays below hold, or -1 before any landed. */
   from: number;
-  /** By segment and period: cars in the period, the pass blended into the volumes before it. */
+  /** By segment, period and direction (`trafficIndex`): cars in the period, the pass blended into the volumes before it. */
   volume: Float64Array;
-  /** By segment and period: the freight part of `volume`, in vehicles, blended apart (#480). */
+  /** By segment, period and direction: the freight part of `volume`, in vehicles, blended apart (#480). */
   freight: Float64Array;
-  /** By segment and period: seconds to travel the segment, from `volume` with the BPR curve. A junction's delay is not in it. */
+  /** By segment, period and direction: seconds to travel the segment that way, from that direction's `volume` with the BPR curve. A junction's delay is not in it. */
   time: Float64Array;
-  /** By segment and period: the seconds the last pass routed on, the times in state when its job started (#489). */
+  /** By segment, period and direction: the seconds the last pass routed on, the times in state when its job started (#489). */
   routed: Float64Array;
   /**
    * By traffic zone (#480): shopping cars a day, in thousandths, bound for
@@ -156,50 +180,93 @@ export function trafficStamp(traffic: Readonly<TrafficState>, seg: number): numb
  * since that job started.
  */
 export function trafficHolds(traffic: Readonly<TrafficState>, seg: number): boolean {
-  return traffic.from >= 0 && (seg + 1) * TRAFFIC_PERIODS <= traffic.volume.length && trafficStamp(traffic, seg) < traffic.from;
+  return traffic.from >= 0 && (seg + 1) * TRAFFIC_FIGURES <= traffic.volume.length && trafficStamp(traffic, seg) < traffic.from;
 }
 
-/** Cars on live road segment `seg` in period `period`, as the last assignment left them: 0 for one changed since its job started. */
-export function trafficVolume(state: Readonly<SimState>, seg: number, period: number): number {
-  return trafficHolds(state.traffic, seg) ? (state.traffic.volume[seg * TRAFFIC_PERIODS + period] ?? 0) : 0;
+/** Cars on live road segment `seg` in period `period` driving it in direction `dir`, as the last assignment left them: 0 for one changed since its job started. */
+export function trafficVolume(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.volume[trafficIndex(seg, period, dir)] ?? 0) : 0;
+}
+
+/** Cars on live road segment `seg` in period `period`, both directions together: what makes its noise (M5-17). */
+export function trafficRoadVolume(state: Readonly<SimState>, seg: number, period: number): number {
+  return trafficVolume(state, seg, period, FORWARD) + trafficVolume(state, seg, period, BACKWARD);
 }
 
 /** The freight part of `trafficVolume`. */
-export function trafficFreight(state: Readonly<SimState>, seg: number, period: number): number {
-  return trafficHolds(state.traffic, seg) ? (state.traffic.freight[seg * TRAFFIC_PERIODS + period] ?? 0) : 0;
+export function trafficFreight(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.freight[trafficIndex(seg, period, dir)] ?? 0) : 0;
 }
 
-/** Seconds to travel live road segment `seg` in period `period`: the congested time, or the free-flow time for one changed since its job started. */
-export function trafficTime(state: Readonly<SimState>, seg: number, period: number): number {
-  return trafficHolds(state.traffic, seg) ? (state.traffic.time[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+/** Seconds to travel live road segment `seg` in period `period` in direction `dir`: the congested time, or the free-flow time for one changed since its job started. */
+export function trafficTime(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.time[trafficIndex(seg, period, dir)] ?? 0) : freeFlowTime(state.roads, seg, true);
 }
 
 /**
- * Volume over capacity on live road segment `seg` in period `period`: its
- * cars over its capacity across the period's hours, as the BPR curve reads
- * them (assign.ts). 0 for one changed since its job started.
+ * Volume over capacity on live road segment `seg` in period `period` in
+ * direction `dir`: that direction's cars over its capacity across the
+ * period's hours, as the BPR curve reads them (assign.ts). 0 for one changed
+ * since its job started, and for the way back along a one-way.
  */
-export function trafficLoad(state: Readonly<SimState>, seg: number, period: number): number {
-  const volume = trafficVolume(state, seg, period);
+export function trafficLoad(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return loadOf(state.roads, seg, period, dir, trafficVolume(state, seg, period, dir));
+}
+
+/**
+ * By road type and direction, `2 * type + dir`: vehicles an hour over the
+ * lanes that way, `directionLanes` times `capacityPerLane` (#568). Worked
+ * out on first use rather than at load, where the modules that import each
+ * other may not all be ready.
+ */
+let capacityPerHour: Float64Array | null = null;
+/** By period: its length in hours. */
+let periodHours: number[] | null = null;
+
+/**
+ * `trafficLoad` for segment `seg` carrying `volume` cars in period `period`
+ * in direction `dir`, for a caller that has read the volume already. The
+ * capacity is `trafficCapacity`'s, multiplied in the same order, so the two
+ * agree to the bit; 0 the way back along a one-way.
+ */
+export function loadOf(net: Readonly<RoadNetwork>, seg: number, period: number, dir: number, volume: number): number {
   if (volume === 0) return 0;
-  return volume / ((CAPACITY_PER_HOUR[state.roads.segType[seg] ?? 0] ?? 1) * (PERIOD_HOURS[period] ?? 1));
-}
-
-/** The seconds the last pass routed segment `seg` on in period `period`, or its free-flow time where it did not (#489). */
-export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number): number {
-  return trafficHolds(state.traffic, seg) ? (state.traffic.routed[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
+  capacityPerHour ??= Float64Array.from({ length: 2 * ROAD_TYPES.length }, (_, k) => {
+    const t = ROAD_TYPES[k >> 1];
+    return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
+  });
+  periodHours ??= PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
+  const capacity = (capacityPerHour[2 * (net.segType[seg] ?? 0) + dir] ?? 0) * (periodHours[period] ?? 1);
+  return capacity > 0 ? volume / capacity : 0;
 }
 
 /**
- * Vehicles live road segment `seg` can carry over period `period`: its
- * capacity an hour times the period's hours, what the assignment sets the
- * period's volume against in the BPR curve (#482).
+ * The fuller of the two directions' `trafficLoad`: how jammed segment
+ * `seg` is in period `period` to someone beside it, who lives or trades
+ * there and is held up whichever way the jam runs (M5-17, #568).
  */
-export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period: number): number {
+export function trafficWorstLoad(state: Readonly<SimState>, seg: number, period: number): number {
+  const forward = trafficLoad(state, seg, period, FORWARD);
+  const backward = trafficLoad(state, seg, period, BACKWARD);
+  return forward > backward ? forward : backward;
+}
+
+/** The seconds the last pass routed segment `seg` on in period `period` in direction `dir`, or its free-flow time where it did not (#489). */
+export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.routed[trafficIndex(seg, period, dir)] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/**
+ * Vehicles live road segment `seg` can carry over period `period` in
+ * direction `dir`: the lanes that way times `capacityPerLane` times the
+ * period's hours, what the assignment sets that direction's volume against
+ * in the BPR curve (#482, #568). 0 the way back along a one-way.
+ */
+export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period: number, dir: number): number {
   // Read from the balance on each call, as the assignment reads it, so a test that changes a capacity sees it here too.
   const type = ROAD_TYPES[net.segType[seg] ?? 0];
   const name = PERIODS[period];
-  return type && name ? type.lanes * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
+  return type && name ? directionLanes(type, dir) * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
 }
 
 /** Whether `seg` is a live road segment, the only kind that carries traffic. */
@@ -275,8 +342,8 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
     if (length === -1) length = array.length;
-    if (array.length !== length || length % TRAFFIC_PERIODS !== 0) return "its per-period arrays differ in length or are not whole segments";
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0) return "it has figures from no job";
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
@@ -284,21 +351,37 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
     if (array.length !== 0 && array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure set a traffic zone`;
     if (from === -1 && array.length !== 0) return "it has figures from no job";
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   const made = t["shopTripsMade"];
   if (typeof made !== "number" || !(made >= 0 && made < Infinity)) return "its shopping trips made are not a finite number of at least 0";
   return null;
 }
 
+/**
+ * Whether every figure in `array` is a finite number of at least 0. An
+ * indexed loop: `for...of` over a typed array boxed each figure, and on the
+ * sim thread the check of each landing's output alone came to about a
+ * gigabyte of garbage an hour of the soak once the figures went by
+ * direction, enough to add a third more full collections (#568).
+ */
+export function finiteFigures(array: Float64Array): boolean {
+  for (let i = 0; i < array.length; i++) {
+    const v = array[i] as number;
+    if (!(v >= 0 && v < Infinity)) return false;
+  }
+  return true;
+}
+
 // ---- Deltas ----
 
 /**
  * How the traffic changed since a host last sent it (M5-13, protocol
- * version 37): the stamps that changed, and every figure when a job
- * landed, the per-zone ones too since protocol version 39 (#480). Plain typed arrays: the stamps copies, and the figures state's
- * own, which the next landing writes into, so they must not be moved: the
- * transport copies them as it sends the delta.
+ * version 37, each direction's figures since version 43, #568): the stamps
+ * that changed, and every figure when a job landed, the per-zone ones too
+ * since protocol version 39 (#480). Plain typed arrays: the stamps copies,
+ * and the figures state's own, which the next landing writes into, so they
+ * must not be moved: the transport copies them as it sends the delta.
  */
 export interface TrafficDelta {
   /** The stamp array's length now. */

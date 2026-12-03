@@ -26,9 +26,13 @@
 //
 // Traffic (issue #482) shows as colour on the road surfaces and the city
 // band's lines, without building any geometry again: each of their vertices
-// carries the id of the segment it draws (`trafficSeg`, -1 for a junction),
-// and their shaders read that segment's colour from one float texture of
-// RGBA texels, one per segment id, `TRAFFIC_SCALE.textureWidth` to a row.
+// carries the id of the segment it draws (`trafficSeg`, -1 for a junction)
+// and which side of it it is on (`trafficSide`, 1 where cars drive from A to
+// B, -1 the other side), and their shaders read that side's colour from one
+// float texture of RGBA texels, two per segment id, one a direction (#568),
+// `TRAFFIC_SCALE.textureWidth` to a row. The side is interpolated across the
+// road and changes sign on its centre line, so each half shows its own
+// direction's load.
 // A texel's alpha is how much of it covers the road's own colour: 1 for a
 // segment with figures, 0 for one without. A new assignment, a new period
 // or a road change writes the texture again and uploads it, one texel per
@@ -124,7 +128,7 @@ export interface RoadLayer {
   /** Where decoration must not stand in `chunk`, or null if no road is near. See `roadMask`. */
   decorMask(chunk: number): Uint8Array | null;
   /**
-   * Each segment's traffic colour (issue #482): four floats a segment id,
+   * Each segment's traffic colours (issue #482): two texels a segment id, the direction from A to B first (#568), four floats each,
    * linear RGB and how much it covers the road's own colour, for the first
    * `segments` ids (traffic-colours.ts). Builds no geometry.
    */
@@ -133,8 +137,8 @@ export interface RoadLayer {
   setTrafficOverlay(on: boolean): void;
   /** Whether the traffic colour shows now, for the page and tests. */
   trafficShown(): boolean;
-  /** Segment `seg`'s colour as the shaders read it, linear RGB and cover, or null past the texture. For tests. */
-  trafficTexel(seg: number): [number, number, number, number] | null;
+  /** Segment `seg`'s colour in direction `dir`, A to B unless given (#568), as the shaders read it, linear RGB and cover, or null past the texture. For tests. */
+  trafficTexel(seg: number, dir?: number): [number, number, number, number] | null;
   dispose(): void;
 }
 
@@ -196,7 +200,9 @@ function trafficNodes(): TrafficNodes {
   const texture = trafficTexture(1);
   // The id is the same at every corner of a triangle; rounded, so a value interpolated a hair off still names it.
   const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
-  const safe = max(id, 0);
+  // The texel of the side the fragment is on (#568): A to B's where the side is 0 or more, the other's below it.
+  const back = step(0, attribute<"float">("trafficSide", "float")).mul(-1).add(1);
+  const safe = max(id, 0).mul(2).add(back);
   const row = floor(safe.div(TEXTURE_WIDTH));
   const col = safe.sub(row.mul(TEXTURE_WIDTH));
   const texel = textureLoad(texture, ivec2(int(col), int(row)));
@@ -375,7 +381,10 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
     g.setAttribute("lineSide", new BufferAttribute(a.sides, 2));
     g.setAttribute("lineHalfWidth", new BufferAttribute(a.halves, 1));
   }
-  if (a.segs.length > 0) g.setAttribute("trafficSeg", new BufferAttribute(a.segs, 1));
+  if (a.segs.length > 0) {
+    g.setAttribute("trafficSeg", new BufferAttribute(a.segs, 1));
+    g.setAttribute("trafficSide", new BufferAttribute(a.trafficSides, 1));
+  }
   g.setIndex(new BufferAttribute(a.indices, 1));
   g.computeBoundingSphere();
   if (g.boundingSphere) g.boundingSphere.radius += SHADER_REACH;
@@ -856,7 +865,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
     },
     setTraffic(colours, segments) {
-      const rows = Math.max(1, Math.ceil(segments / TEXTURE_WIDTH));
+      const rows = Math.max(1, Math.ceil((segments * 2) / TEXTURE_WIDTH));
       if (rows > traffic.texture.image.height) {
         const old = traffic.texture;
         // Room to grow, so a growing city does not make a texture a road.
@@ -865,9 +874,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         old.dispose();
       }
       const data = traffic.texture.image.data as Float32Array;
-      data.set(colours.subarray(0, segments * 4));
+      data.set(colours.subarray(0, segments * 8));
       // Ids past the end, freed since, read clear.
-      if (trafficSegments > segments) data.fill(0, segments * 4, trafficSegments * 4);
+      if (trafficSegments > segments) data.fill(0, segments * 8, trafficSegments * 8);
       trafficSegments = segments;
       traffic.texture.needsUpdate = true;
     },
@@ -876,11 +885,13 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       showLayers();
     },
     trafficShown: () => traffic.on.value === 1,
-    trafficTexel(seg) {
+    trafficTexel(seg, dir = 0) {
       const data = traffic.texture.image.data as Float32Array;
-      if (seg < 0 || (seg + 1) * 4 > data.length) return null;
-      return [data[seg * 4] ?? 0, data[seg * 4 + 1] ?? 0, data[seg * 4 + 2] ?? 0, data[seg * 4 + 3] ?? 0];
+      const at = (seg * 2 + dir) * 4;
+      if (seg < 0 || at + 4 > data.length) return null;
+      return [data[at] ?? 0, data[at + 1] ?? 0, data[at + 2] ?? 0, data[at + 3] ?? 0];
     },
+
     dispose() {
       traffic.texture.dispose();
       for (let c = 0; c < chunks.length; c++) {

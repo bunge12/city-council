@@ -6,7 +6,7 @@ import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
@@ -18,6 +18,8 @@ import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 const STREET = roadTypeIndex("street");
 const AVENUE = roadTypeIndex("avenue");
 const P = TRAFFIC_PERIODS;
+const F = TRAFFIC_FIGURES;
+const ONE_WAY = roadTypeIndex("oneWay");
 const MORNING = 0;
 const SHARE = TRAFFIC_BALANCE.assignment.blendShare.value;
 const ALPHA = TRAFFIC_BALANCE.congestion.alpha;
@@ -67,10 +69,10 @@ function day(state: SimState, table: TripTable): AssignmentWork {
   return work;
 }
 
-/** The capacity of one segment of road type `type` over the morning peak. */
+/** The capacity of one direction of a two-way segment of road type `type` over the morning peak: half its lanes (#568). */
 function capacity(type: number): number {
   const t = ROAD_TYPES[type] as { lanes: number; capacityPerLane: number };
-  return t.lanes * t.capacityPerLane * MORNING_HOURS;
+  return (t.lanes / 2) * t.capacityPerLane * MORNING_HOURS;
 }
 
 function bpr(t0: number, v: number, c: number): number {
@@ -98,12 +100,14 @@ describe("assignment on a hand-built network (#477)", () => {
     const to = trafficZoneAt(625, 125);
     const table = commutes(onePair(from, to, 600));
     day(state, table);
-    for (const seg of segs) expect(trafficVolume(state, seg, MORNING)).toBe(SHARE * 600);
+    // East, from each segment's A to its B: none the other way (#568).
+    for (const seg of segs) expect(trafficVolume(state, seg, MORNING, FORWARD)).toBe(SHARE * 600);
+    for (const seg of segs) expect(trafficVolume(state, seg, MORNING, BACKWARD)).toBe(0);
     // The next day blends the same pass into what the first left.
     day(state, table);
-    for (const seg of segs) expect(trafficVolume(state, seg, MORNING)).toBe(SHARE * 600 + SHARE * (600 - SHARE * 600));
+    for (const seg of segs) expect(trafficVolume(state, seg, MORNING, FORWARD)).toBe(SHARE * 600 + SHARE * (600 - SHARE * 600));
     // No car in another period.
-    for (const seg of segs) expect(trafficVolume(state, seg, 1)).toBe(0);
+    for (const seg of segs) expect(trafficRoadVolume(state, seg, 1)).toBe(0);
   });
 
   it("works out a bottleneck's time from its blended volume with the BPR curve", () => {
@@ -117,14 +121,15 @@ describe("assignment on a hand-built network (#477)", () => {
     const t0 = freeFlowTime(state.roads, seg, true);
     for (let k = 0; k < 4; k++) {
       day(state, table);
-      const v = trafficVolume(state, seg, MORNING);
-      expect(trafficTime(state, seg, MORNING)).toBe(bpr(t0, v, capacity(STREET)));
+      const v = trafficVolume(state, seg, MORNING, FORWARD);
+      expect(trafficTime(state, seg, MORNING, FORWARD)).toBe(bpr(t0, v, capacity(STREET)));
     }
-    // Over capacity, the time is well past free-flow.
-    expect(trafficVolume(state, seg, MORNING)).toBeGreaterThan(capacity(STREET));
-    expect(trafficTime(state, seg, MORNING)).toBeGreaterThan(1.15 * t0);
-    // An empty period keeps free-flow.
-    expect(trafficTime(state, seg, 3)).toBe(t0);
+    // Over its direction's capacity, the time that way is well past free-flow.
+    expect(trafficVolume(state, seg, MORNING, FORWARD)).toBeGreaterThan(capacity(STREET));
+    expect(trafficTime(state, seg, MORNING, FORWARD)).toBeGreaterThan(1.15 * t0);
+    // The other way is empty, and keeps free-flow (#568), as does an empty period.
+    expect(trafficTime(state, seg, MORNING, BACKWARD)).toBe(t0);
+    expect(trafficTime(state, seg, 3, FORWARD)).toBe(t0);
   });
 
   it("times a zone's freight on its routes at the times routed on and at free flow, and reads their ratio as its delay (M5-16)", () => {
@@ -144,7 +149,7 @@ describe("assignment on a hand-built network (#477)", () => {
     expect(zoneFreightDelay(state.traffic, from)).toBe(1);
     expect(cityFreightDelay(state.traffic)).toBe(1);
     // The second routes on the congested time the first left, on the same route.
-    const t1 = trafficTime(state, seg, MORNING);
+    const t1 = trafficTime(state, seg, MORNING, FORWARD);
     expect(t1).toBeGreaterThan(1.15 * t0);
     work = day(state, table);
     expect(work.output.freightCongested[from]).toBeCloseTo(18000 * routeSeconds(t1), 6);
@@ -175,24 +180,70 @@ describe("assignment on a hand-built network (#477)", () => {
     expect(state.traffic.shopWorkers.every((w) => w === 0)).toBe(true);
   });
 
-  it("gives a segment's capacity in a period as the BPR curve reads it, for the traffic overlay (#482)", () => {
+  it("gives each direction's capacity in a period as the BPR curve reads it, for the traffic overlay (#482, #568)", () => {
     const state = createBareState(1);
     const { segs } = line(state.roads, [
       [125, 125],
       [375, 125],
     ]);
     const seg = segs[0] as number;
-    expect(trafficCapacity(state.roads, seg, MORNING)).toBe(capacity(STREET));
+    // Half a two-way street's lanes each way.
+    expect(trafficCapacity(state.roads, seg, MORNING, FORWARD)).toBe(capacity(STREET));
+    expect(trafficCapacity(state.roads, seg, MORNING, BACKWARD)).toBe(capacity(STREET));
     const hours = TRAFFIC_BALANCE.periods.hours;
     const street = ROAD_TYPES[STREET] as { lanes: number; capacityPerLane: number };
-    expect(trafficCapacity(state.roads, seg, 3)).toBe(street.lanes * street.capacityPerLane * hours.night);
+    expect(trafficCapacity(state.roads, seg, 3, FORWARD)).toBe((street.lanes / 2) * street.capacityPerLane * hours.night);
     // An avenue's lanes carry more.
     const { segs: wide } = line(state.roads, [
       [125, 625],
       [375, 625],
     ], AVENUE);
-    expect(trafficCapacity(state.roads, wide[0] as number, MORNING)).toBe(capacity(AVENUE));
+    expect(trafficCapacity(state.roads, wide[0] as number, MORNING, BACKWARD)).toBe(capacity(AVENUE));
     expect(capacity(AVENUE)).toBeGreaterThan(capacity(STREET));
+    // A one-way has all its lanes from A to B and none back.
+    const { segs: one } = line(state.roads, [
+      [125, 875],
+      [375, 875],
+    ], ONE_WAY);
+    const oneWay = ROAD_TYPES[ONE_WAY] as { lanes: number; capacityPerLane: number };
+    expect(trafficCapacity(state.roads, one[0] as number, MORNING, FORWARD)).toBe(oneWay.lanes * oneWay.capacityPerLane * MORNING_HOURS);
+    expect(trafficCapacity(state.roads, one[0] as number, MORNING, BACKWARD)).toBe(0);
+  });
+
+  it("loads each direction apart and prices each by its own volume and lanes (#568)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+    ]);
+    const seg = segs[0] as number;
+    const west = trafficZoneAt(125, 125);
+    const east = trafficZoneAt(375, 125);
+    // 9,000 cars east and 300 west, in one table.
+    const first = new Int32Array(TRAFFIC_ZONES + 1);
+    for (let z = Math.min(west, east) + 1; z <= TRAFFIC_ZONES; z++) first[z] = 1;
+    for (let z = Math.max(west, east) + 1; z <= TRAFFIC_ZONES; z++) first[z] = 2;
+    const cars = new Uint32Array(2 * P);
+    cars[MORNING] = 9000 * CAR_UNITS;
+    cars[P + MORNING] = 300 * CAR_UNITS;
+    const table = commutes({ first, to: Int32Array.of(east, west), cars });
+    const t0 = freeFlowTime(state.roads, seg, true);
+    for (let k = 0; k < 4; k++) day(state, table);
+    const east0 = trafficVolume(state, seg, MORNING, FORWARD);
+    const west0 = trafficVolume(state, seg, MORNING, BACKWARD);
+    expect(east0).toBeCloseTo(9000 * (1 - (1 - SHARE) ** 4), 6);
+    expect(west0).toBeCloseTo(300 * (1 - (1 - SHARE) ** 4), 6);
+    // East is over its half of the lanes and slow; west is nearly empty and nearly free-flow.
+    expect(east0).toBeGreaterThan(capacity(STREET));
+    expect(trafficTime(state, seg, MORNING, FORWARD)).toBe(bpr(t0, east0, capacity(STREET)));
+    expect(trafficTime(state, seg, MORNING, BACKWARD)).toBe(bpr(t0, west0, capacity(STREET)));
+    expect(trafficTime(state, seg, MORNING, BACKWARD)).toBeLessThan(1.001 * t0);
+    // The congested graph prices each way by its own time: east costs more than west.
+    const work = workOn(state, table);
+    const cost = wayCosts(work, work.input.time);
+    const ways = { east: -1, west: -1 };
+    for (let w = 0; w < work.rows.seg.length; w++) if (work.rows.seg[w] === seg) ways[(work.rows.edge[w] ?? 0) % 2 === 0 ? "east" : "west"] = cost[w] ?? 0;
+    expect(ways.east).toBeGreaterThan(ways.west);
   });
 
   it("shares the load between two parallel routes as the blend settles", () => {
@@ -214,11 +265,11 @@ describe("assignment on a hand-built network (#477)", () => {
     const southMiddle = southSegs[1] as number;
     // The first pass finds the two the same and takes the lower segment's: the north.
     day(state, table);
-    expect(trafficVolume(state, northMiddle, MORNING)).toBe(SHARE * cars);
-    expect(trafficVolume(state, southMiddle, MORNING)).toBe(0);
+    expect(trafficVolume(state, northMiddle, MORNING, FORWARD)).toBe(SHARE * cars);
+    expect(trafficRoadVolume(state, southMiddle, MORNING)).toBe(0);
     for (let k = 0; k < 12; k++) day(state, table);
-    const n = trafficVolume(state, northMiddle, MORNING);
-    const s = trafficVolume(state, southMiddle, MORNING);
+    const n = trafficVolume(state, northMiddle, MORNING, FORWARD);
+    const s = trafficVolume(state, southMiddle, MORNING, FORWARD);
     // Every car is on one route or the other, and each carries a good share.
     expect(n + s).toBeCloseTo(cars * (1 - (1 - SHARE) ** 13), 6);
     expect(n / (n + s)).toBeGreaterThan(0.3);
@@ -259,7 +310,7 @@ describe("assignment on a hand-built network (#477)", () => {
     expect(junctionDelaySeconds("priority")).toBeGreaterThan(0);
   });
 
-  it("loads a trip inside one zone onto the zone's own streets, shared out by length", () => {
+  it("loads a trip inside one zone onto the zone's own streets, shared out by length and half each way", () => {
     const state = createBareState(1);
     const net = state.roads;
     // Two streets in zone 0 from one node, one twice the other's length, and one out to zone 1.
@@ -274,9 +325,10 @@ describe("assignment on a hand-built network (#477)", () => {
     const ll = net.segLength[long] as number;
     const lo = net.segLength[out] as number;
     const all = ls + ll + lo;
-    expect(trafficVolume(state, short, MORNING)).toBeCloseTo((total * ls) / all, 9);
-    expect(trafficVolume(state, long, MORNING)).toBeCloseTo((total * ll) / all, 9);
-    expect(trafficVolume(state, out, MORNING)).toBeCloseTo((total * lo) / all, 9);
+    expect(trafficRoadVolume(state, short, MORNING)).toBeCloseTo((total * ls) / all, 9);
+    expect(trafficRoadVolume(state, long, MORNING)).toBeCloseTo((total * ll) / all, 9);
+    expect(trafficRoadVolume(state, out, MORNING)).toBeCloseTo((total * lo) / all, 9);
+    for (const seg of [short, long, out]) expect(trafficVolume(state, seg, MORNING, FORWARD)).toBe(trafficVolume(state, seg, MORNING, BACKWARD));
   });
 });
 
@@ -290,9 +342,11 @@ describe("the traffic in state (#477)", () => {
     expect(checkTraffic({ ...good, stamp: Float64Array.of(11) }, 10)).toMatch(/stamp/);
     expect(checkTraffic({ ...good, stamp: Float64Array.of(0.5) }, 10)).toMatch(/stamp/);
     expect(checkTraffic({ ...landed, time: new Float64Array(15) }, 10)).toMatch(/length/);
+    // Each segment has a figure for each period and direction (#568).
+    expect(checkTraffic({ ...landed, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12) }, 10)).toMatch(/whole segments/);
     expect(checkTraffic({ ...landed, volume: new Float64Array(16).fill(-1) }, 10)).toMatch(/volume/);
     expect(checkTraffic({ ...landed, routed: new Float64Array(16).fill(Number.NaN) }, 10)).toMatch(/routed/);
-    expect(checkTraffic({ ...good, volume: new Float64Array(4), freight: new Float64Array(4), time: new Float64Array(4), routed: new Float64Array(4) }, 10)).toMatch(/no job/);
+    expect(checkTraffic({ ...good, volume: new Float64Array(F), freight: new Float64Array(F), time: new Float64Array(F), routed: new Float64Array(F) }, 10)).toMatch(/no job/);
     expect(checkTraffic({ ...good, extra: 1 }, 10)).toMatch(/unknown/);
     // The figures by zone (#480): none before a job, one set a zone after.
     const zones = { shopTrips: new Float64Array(TRAFFIC_ZONES), shopWorkers: new Float64Array(TRAFFIC_ZONES), shopTripsMade: 7, freightCongested: new Float64Array(TRAFFIC_ZONES * P), freightFree: new Float64Array(TRAFFIC_ZONES * P) };
@@ -322,6 +376,8 @@ describe("the traffic in state (#477)", () => {
     // One period a job (#478): a period that is not one is refused.
     expect(checkAssignmentOutput({ ...output, period: Float64Array.of(P) }, 5)).toMatch(/period/);
     expect(checkAssignmentOutput({ ...output, freightFree: new Float64Array(3) }, 5)).toMatch(/freightFree/);
+    // By edge, two directions a segment (#568).
+    expect(checkAssignmentOutput({ ...output, volume: new Float64Array(3), freight: new Float64Array(3), time: new Float64Array(3), routed: new Float64Array(3) }, 5)).toMatch(/two directions/);
     expect(checkAssignmentOutput({ ...output, shopTripsMade: Float64Array.of(-1) }, 5)).toMatch(/shopping trips made/);
   });
 
@@ -339,10 +395,11 @@ describe("the traffic in state (#477)", () => {
     const landed = {
       ...stamped,
       from: 8,
-      volume: new Float64Array(20).fill(2),
-      freight: new Float64Array(20),
-      time: new Float64Array(20).fill(4),
-      routed: new Float64Array(20).fill(4),
+      volume: new Float64Array(5 * F).fill(2),
+      freight: new Float64Array(5 * F),
+      time: new Float64Array(5 * F).fill(4),
+      routed: new Float64Array(5 * F).fill(4),
+
       shopTrips: new Float64Array(TRAFFIC_ZONES).fill(3),
       shopWorkers: new Float64Array(TRAFFIC_ZONES).fill(1),
       shopTripsMade: 9000,

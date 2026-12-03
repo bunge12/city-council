@@ -1432,6 +1432,7 @@ describe("drawing street furniture near the camera only (issue 264)", () => {
       sides: new Float32Array(0),
       halves: new Float32Array(0),
       segs: new Float32Array(0),
+      trafficSides: new Float32Array(0),
       indices: Uint16Array.from([0, 1, 2, 4, 5, 6, 1, 3, 2, 7, 8, 9]),
     };
   }

@@ -4,7 +4,7 @@ import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
 import { BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
-import { LEVEL_BRIDGE, NO_TIER, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
+import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
 import { createPlans } from "../src/plans/plans";
 import { checkUndoHistory } from "../src/undo";
@@ -17,7 +17,9 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { createTraffic } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, trafficIndex } from "../src/traffic/traffic";
+import { ROAD_TYPES } from "../src/roads/balance";
+import { freeFlowTime } from "../src/roads/routing";
 import { assignmentOff } from "./assignment-switch";
 import { MONEY_SERIES, STAT_TOTALS, createStats, emptyMoney, recountTotals, sampleCount, statsFor } from "../src/stats/stats";
 import { CHARGE_ZONES, ECONOMY } from "../src/economy/balance";
@@ -29,6 +31,7 @@ import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
 import { withoutCommutes } from "./before-commutes";
+import { withEvenDirections, withoutDirections } from "./before-directions";
 import { withoutFreightDelay } from "./before-freight-delay";
 
 /**
@@ -72,6 +75,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   // residential bar had no commute part and the travel table no copy of
   // congested times (M5-15), and its migration gives none of each. `state`
   // gets the same in place.
+  // Before version 47 the traffic held each figure both ways together (#568), and its migration splits it evenly. `state` gets the same in place.
+  if (version < 47) withEvenDirections(state);
   if (version < 46) {
     withNoCommutes(state);
     gone.push("travelBasis");
@@ -135,6 +140,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 45) kept = withoutFreightDelay(kept);
   // Before version 46 no pop had a commute, nor the bar its part, nor the travel table a copy of congested times (M5-15).
   if (version < 46) kept = withoutCommutes(kept);
+  // Before version 47 the traffic figures and the travel table's copy of congested times were by segment, not by direction (#568).
+  if (version < 47) kept = withoutDirections(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -336,7 +343,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(46);
+    expect(SNAPSHOT_VERSION).toBe(47);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1057,6 +1064,73 @@ describe("migrateState", () => {
     state.pops.displacedWith[pop] = 0;
     expect(migrated).toEqual(state);
     expect(hashState(migrated)).toBe(hashState(state));
+  });
+
+  it("upgrades a version 46 city by splitting each traffic figure evenly between a two-way road's directions, all A to B on a one-way, and the travel basis to both directions (#568)", () => {
+    const state = createState(2026);
+    let seq = 0;
+    for (const [type, z] of [
+      ["street", 960],
+      ["oneWay", 1200],
+    ] as const) {
+      expect(submit(state, { seq: ++seq, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z }, to: { x: 5700, z }, type } }).ok).toBe(true);
+      step(state);
+    }
+    const net = state.roads;
+    const live = [...Array(net.segFlags.length).keys()].filter((s) => isSegment(net, s));
+    const street = live.find((s) => ROAD_TYPES[net.segType[s] ?? 0]?.id === "street") ?? -1;
+    const oneWay = live.find((s) => ROAD_TYPES[net.segType[s] ?? 0]?.id === "oneWay") ?? -1;
+    const segs = net.segFlags.length;
+    const P = TRAFFIC_PERIODS;
+    // Version 46 figures: by segment and period, both ways together.
+    const volume = new Float64Array(segs * P);
+    const freight = new Float64Array(segs * P);
+    const time = new Float64Array(segs * P);
+    const routed = new Float64Array(segs * P);
+    volume[street * P] = 901;
+    freight[street * P] = 37;
+    time[street * P] = 41.5;
+    routed[street * P] = 40.25;
+    volume[oneWay * P + 2] = 700;
+    freight[oneWay * P + 2] = 12;
+    time[oneWay * P + 2] = 33;
+    routed[oneWay * P + 2] = 32;
+    const basis = new Float32Array(segs);
+    basis[street] = 41.5;
+    basis[oneWay] = 30;
+    const v46 = { ...state, version: 46, traffic: { ...state.traffic, from: 7, volume, freight, time, routed }, travelBasis: basis };
+    const migrated = migrateState(v46);
+    expect(migrated.version).toBe(SNAPSHOT_VERSION);
+    const t = migrated.traffic;
+    expect(t.volume.length).toBe(segs * TRAFFIC_FIGURES);
+    expect(t.from).toBe(7);
+    // The street: half each way, both directions at the old time.
+    expect(t.volume[trafficIndex(street, 0, FORWARD)]).toBe(450.5);
+    expect(t.volume[trafficIndex(street, 0, BACKWARD)]).toBe(450.5);
+    expect(t.freight[trafficIndex(street, 0, FORWARD)]).toBe(18.5);
+    expect(t.freight[trafficIndex(street, 0, BACKWARD)]).toBe(18.5);
+    expect(t.time[trafficIndex(street, 0, BACKWARD)]).toBe(41.5);
+    expect(t.routed[trafficIndex(street, 0, BACKWARD)]).toBe(40.25);
+    // The one-way: all of it A to B, and nobody the other way, at the free-flow time where a pass has landed.
+    const t0 = freeFlowTime(net, oneWay, true);
+    expect(t.volume[trafficIndex(oneWay, 2, FORWARD)]).toBe(700);
+    expect(t.freight[trafficIndex(oneWay, 2, FORWARD)]).toBe(12);
+    expect(t.time[trafficIndex(oneWay, 2, FORWARD)]).toBe(33);
+    expect(t.volume[trafficIndex(oneWay, 2, BACKWARD)]).toBe(0);
+    expect(t.time[trafficIndex(oneWay, 2, BACKWARD)]).toBe(t0);
+    expect(t.routed[trafficIndex(oneWay, 2, BACKWARD)]).toBe(t0);
+    expect(t.time[trafficIndex(oneWay, 0, BACKWARD)]).toBe(0);
+    // Each period's cars both ways add back to the old figure.
+    for (let seg = 0; seg < segs; seg++) {
+      for (let p = 0; p < P; p++) {
+        expect((t.volume[trafficIndex(seg, p, FORWARD)] ?? 0) + (t.volume[trafficIndex(seg, p, BACKWARD)] ?? 0)).toBe(volume[seg * P + p]);
+      }
+    }
+    // The travel table's copy, by edge: the same time both ways.
+    expect(Array.from(migrated.travelBasis ?? []).slice(2 * street, 2 * street + 2)).toEqual([41.5, 41.5]);
+    expect(Array.from(migrated.travelBasis ?? []).slice(2 * oneWay, 2 * oneWay + 2)).toEqual([30, 30]);
+    expect(migrateState({ ...v46, travelBasis: null }).travelBasis).toBe(null);
+    expect(() => hashState(migrated)).not.toThrow();
   });
 
   it("leaves a current state as it is", () => {

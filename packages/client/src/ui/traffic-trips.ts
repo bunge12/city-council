@@ -1,10 +1,11 @@
 // Where a road segment's traffic comes from and goes to (issue #482): the
 // sim's `segmentTrips` answer, the pairs of zones whose route crosses the
 // segment in the last pass with their cars, summed by origin and by
-// destination for the traffic panel and the marks on the map. A
-// destination may be an outside connection rather than a zone.
+// destination, each direction apart (#568), for the traffic panel and the
+// marks on the map. A destination may be an outside connection rather than
+// a zone.
 
-import { OUTSIDE_DESTINATION, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type SegmentTrips } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, TRAFFIC_DIRECTIONS, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type SegmentTrips } from "@city-council/sim";
 
 /** A zone, or an outside connection by its index in `state.connections`. */
 export type TripPlace = { kind: "zone"; zone: number } | { kind: "outside"; connection: number };
@@ -15,16 +16,25 @@ export interface TripEnd {
   cars: number;
 }
 
-/** The segment's trips summed by where they start and where they end, the most cars first, ties by place. */
+/** One direction's trips summed by where they start and where they end, the most cars first, ties by place. */
+export interface WayTrips {
+  /** `FORWARD`, from the segment's node A to its node B, or `BACKWARD`. */
+  dir: number;
+  /** Cars over the direction's pairs: its volume in the last pass. */
+  cars: number;
+  origins: TripEnd[];
+  destinations: TripEnd[];
+}
+
+/** The segment's trips: over both directions, and each direction's apart, A to B first (#568). */
 export interface TripSummary {
-  /** Cars over every pair: the segment's volume in the last pass. */
+  /** Cars over every pair: the segment's volume both ways in the last pass. */
   cars: number;
   /** Of them, freight vehicles. */
   freight: number;
-  origins: TripEnd[];
-  destinations: TripEnd[];
-  /** Pairs in the answer. */
+  /** Pairs in the answer, a pair once a direction it drives. */
   pairs: number;
+  ways: WayTrips[];
 }
 
 /** The place destination `d` of a trip names. */
@@ -44,22 +54,29 @@ function ranked(by: Map<number, number>): TripEnd[] {
     .map(([key, cars]) => ({ place: destinationPlace(key), cars }));
 }
 
-/** Sums `trips` by origin and by destination. */
+/** Sums `trips` by direction, and in each by origin and by destination. */
 export function summariseTrips(trips: SegmentTrips): TripSummary {
-  const from = new Map<number, number>();
-  const to = new Map<number, number>();
+  const from = Array.from({ length: TRAFFIC_DIRECTIONS }, () => new Map<number, number>());
+  const to = Array.from({ length: TRAFFIC_DIRECTIONS }, () => new Map<number, number>());
+  const wayCars = new Array<number>(TRAFFIC_DIRECTIONS).fill(0);
   let cars = 0;
   let freight = 0;
   for (let i = 0; i < trips.origin.length; i++) {
     const c = trips.cars[i] ?? 0;
     const o = trips.origin[i] ?? 0;
-    const d = trips.destination[i] ?? 0;
+    const d = placeKey(destinationPlace(trips.destination[i] ?? 0));
+    const dir = trips.dir[i] ?? 0;
+    const f = from[dir];
+    const t = to[dir];
+    if (!f || !t) continue;
     cars += c;
     freight += trips.freight[i] ?? 0;
-    from.set(o, (from.get(o) ?? 0) + c);
-    to.set(placeKey(destinationPlace(d)), (to.get(placeKey(destinationPlace(d))) ?? 0) + c);
+    wayCars[dir] = (wayCars[dir] ?? 0) + c;
+    f.set(o, (f.get(o) ?? 0) + c);
+    t.set(d, (t.get(d) ?? 0) + c);
   }
-  return { cars, freight, origins: ranked(from), destinations: ranked(to), pairs: trips.origin.length };
+  const ways = from.map((f, dir) => ({ dir, cars: wayCars[dir] ?? 0, origins: ranked(f), destinations: ranked(to[dir] ?? new Map<number, number>()) }));
+  return { cars, freight, pairs: trips.origin.length, ways };
 }
 
 /** Zone `zone`'s square on the ground, its corners x0, z0, ..., x3, z3 in order round it. */
