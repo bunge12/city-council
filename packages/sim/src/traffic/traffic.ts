@@ -180,9 +180,13 @@ export function trafficTime(state: Readonly<SimState>, seg: number, period: numb
  * them (assign.ts). 0 for one changed since its job started.
  */
 export function trafficLoad(state: Readonly<SimState>, seg: number, period: number): number {
-  const volume = trafficVolume(state, seg, period);
+  return loadOf(state.roads, seg, period, trafficVolume(state, seg, period));
+}
+
+/** `trafficLoad` for segment `seg` carrying `volume` cars in period `period`, for a caller that has read the volume already. */
+export function loadOf(net: Readonly<RoadNetwork>, seg: number, period: number, volume: number): number {
   if (volume === 0) return 0;
-  return volume / ((CAPACITY_PER_HOUR[state.roads.segType[seg] ?? 0] ?? 1) * (PERIOD_HOURS[period] ?? 1));
+  return volume / ((CAPACITY_PER_HOUR[net.segType[seg] ?? 0] ?? 1) * (PERIOD_HOURS[period] ?? 1));
 }
 
 /** The seconds the last pass routed segment `seg` on in period `period`, or its free-flow time where it did not (#489). */
