@@ -59,7 +59,7 @@
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
-import { carriagewaysOf } from "./roads/carriageways";
+import { MAY_SPLIT, carriagewaysOf } from "./roads/carriageways";
 import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
@@ -392,8 +392,8 @@ function rebuildTicks(tt: TravelTimes): number {
  * nodes `findSources` has just marked, so the caller runs it first. Two
  * passes over the segments: one counts each node's edges, one files them.
  * Into buffers kept between rebuilds, so the graph itself makes no
- * garbage; the carriageway split (roads/carriageways.ts) allocates two
- * byte arrays of the segment ends a rebuild.
+ * garbage; the carriageway split (roads/carriageways.ts) allocates a
+ * little for each node a highway reaches.
  */
 function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array } {
   const net = tt.net;
@@ -410,8 +410,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const split = sides.nodes;
   const second = new Map<number, number>();
   for (const node of split) if (mark[node] !== 0) second.set(node, n++);
-  const from = (node: number, end: number): number => ((sides.leave[end] ?? 0) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
-  const into = (node: number, end: number): number => ((sides.arrive[end] ?? 0) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
+  // Only for a segment of a type a split node holds: the rest go straight from node to node.
+  const from = (node: number, end: number): number => (sides.leave.get(end) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
+  const into = (node: number, end: number): number => (sides.arrive.get(end) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
+  const splits = split.length > 0;
+  const { segType } = net;
   // The delay of the junction a car enters at each node (#488), on every edge into it, kept from the network's events.
   const delay = tt.junctionDelay;
   const based = basis ?? new Float32Array(0);
@@ -429,11 +432,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   for (let seg = 0; seg < segFlags.length; seg++) {
     if (((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
     if ((edgeTime[2 * seg] ?? noEdge) !== noEdge) {
-      const i = (split.length > 0 ? from(segA[seg] ?? 0, 2 * seg) : (index[segA[seg] ?? 0] ?? 0)) + 1;
+      const i = (splits && MAY_SPLIT[segType[seg] ?? 0] === 1 ? from(segA[seg] ?? 0, 2 * seg) : (index[segA[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
     if ((edgeTime[2 * seg + 1] ?? noEdge) !== noEdge) {
-      const i = (split.length > 0 ? from(segB[seg] ?? 0, 2 * seg + 1) : (index[segB[seg] ?? 0] ?? 0)) + 1;
+      const i = (splits && MAY_SPLIT[segType[seg] ?? 0] === 1 ? from(segB[seg] ?? 0, 2 * seg + 1) : (index[segB[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
   }
@@ -453,10 +456,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
     const a = index[nodeA] ?? 0;
     const b = index[nodeB] ?? 0;
     // Where each way leaves and arrives: the node, or at a split node its carriageway.
-    const outA = split.length > 0 ? from(nodeA, 2 * seg) : a;
-    const outB = split.length > 0 ? from(nodeB, 2 * seg + 1) : b;
-    const inA = split.length > 0 ? into(nodeA, 2 * seg) : a;
-    const inB = split.length > 0 ? into(nodeB, 2 * seg + 1) : b;
+    const sided = splits && MAY_SPLIT[segType[seg] ?? 0] === 1;
+    const outA = sided ? from(nodeA, 2 * seg) : a;
+    const outB = sided ? from(nodeB, 2 * seg + 1) : b;
+    const inA = sided ? into(nodeA, 2 * seg) : a;
+    const inB = sided ? into(nodeB, 2 * seg + 1) : b;
     // The segment's congested time as the rebuild's copy holds it, or its free-flow time where the copy has none.
     const held = seg < copied ? (based[seg] ?? 0) : 0;
     const forward = edgeTime[2 * seg] ?? noEdge;

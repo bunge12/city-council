@@ -53,7 +53,7 @@
 import { ROAD_TYPES } from "../roads/balance";
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
 import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
-import { carriagewaysOf } from "../roads/carriageways";
+import { MAY_SPLIT, carriagewaysOf } from "../roads/carriageways";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
@@ -95,7 +95,10 @@ export interface AssignmentInput extends TripsInput {
  * The roads a search walks and prices: the job's copy, or a network itself
  * with its outside connections (routes.ts, #489).
  */
-export type RouteGraph = Pick<AssignmentInput, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags" | "connections">;
+export type RouteGraph = Pick<
+  AssignmentInput,
+  "nodeX" | "nodeZ" | "nodeFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags" | "connections"
+>;
 
 /** What the job gives: by segment, for every segment id when it started, in the period it routed. `apply` keeps the other periods' figures. */
 export interface AssignmentOutput extends JobData {
@@ -905,8 +908,12 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
     real[nodes + k] = node;
   });
   // The node a way over segment end `end` at `node` leaves from, and the one it arrives at.
-  const from = (node: number, end: number): number => ((sides.leave[end] ?? 0) === 1 ? (second[node] ?? node) : node);
-  const into = (node: number, end: number): number => ((sides.arrive[end] ?? 0) === 1 ? (second[node] ?? node) : node);
+  // Only a segment of a type a split node holds has an end at one.
+  const splits = sides.nodes.length > 0;
+  const from = (node: number, end: number): number =>
+    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.leave.get(end) === 1 ? (second[node] ?? node) : node;
+  const into = (node: number, end: number): number =>
+    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.arrive.get(end) === 1 ? (second[node] ?? node) : node;
   const first = new Int32Array(total + 1);
   const drivable = (seg: number): boolean => ((input.segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && input.segNetwork[seg] === NETWORK_ROAD;
   for (let seg = 0; seg < segs; seg++) {

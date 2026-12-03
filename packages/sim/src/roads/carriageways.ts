@@ -163,44 +163,45 @@ export interface Carriageways {
   /** The split nodes, ascending. */
   nodes: Int32Array;
   /**
-   * By segment end, `2 * seg` at its node A and `2 * seg + 1` at its node B:
-   * the carriageway, 0 or 1, a way over the segment arrives on at that end,
-   * and the one a way over it leaves from. 0 at a node not split.
+   * By segment end at a split node, `2 * seg` at its node A and `2 * seg + 1`
+   * at its node B: the carriageway, 0 or 1, a way over the segment arrives
+   * on at that end, and the one a way over it leaves from. Only a segment of
+   * a type `maySplit` allows has an end here.
    */
-  arrive: Uint8Array;
-  leave: Uint8Array;
+  arrive: Map<number, number>;
+  leave: Map<number, number>;
 }
 
-/** The carriageways of every node of `roads`: two passes over the segments, and one more over the nodes a highway reaches. */
-export function carriagewaysOf(roads: CarriagewayRoads): Carriageways {
+/** By road type: 1 for the types a split node holds, whose ends are the only ones `Carriageways` lists. A caller tests this before a lookup. */
+export const MAY_SPLIT = Uint8Array.from(ROAD_TYPES, (_, i) => (i === HIGHWAY || (i === RAMP && RAMP_ONE_WAY) ? 1 : 0));
+
+/**
+ * The carriageways of every node of `roads`: one pass over the segments'
+ * types, then a walk of the segments at each end of a highway segment. Its
+ * size and work follow the highways, not the network.
+ */
+export function carriagewaysOf(roads: CarriagewayNodeRoads): Carriageways {
   const segs = roads.segFlags.length;
-  const arrive = new Uint8Array(2 * segs);
-  const leave = new Uint8Array(2 * segs);
-  // The nodes at an end of a highway, each with its live road segments, ascending.
-  const at = new Map<number, number[]>();
+  const tried = new Set<number>();
+  const found: [number, NodeCarriageways][] = [];
   for (let seg = 0; seg < segs; seg++) {
-    if (!liveRoad(roads, seg) || roads.segType[seg] !== HIGHWAY) continue;
-    at.set(roads.segA[seg] ?? NONE, []);
-    at.set(roads.segB[seg] ?? NONE, []);
-  }
-  if (at.size > 0) {
-    for (let seg = 0; seg < segs; seg++) {
-      if (!liveRoad(roads, seg)) continue;
-      at.get(roads.segA[seg] ?? NONE)?.push(seg);
-      const b = roads.segB[seg] ?? NONE;
-      if (b !== roads.segA[seg]) at.get(b)?.push(seg);
+    if (roads.segType[seg] !== HIGHWAY || !liveRoad(roads, seg)) continue;
+    for (const node of [roads.segA[seg] ?? NONE, roads.segB[seg] ?? NONE]) {
+      if (tried.has(node)) continue;
+      tried.add(node);
+      const split = carriagewaysAt(roads, node);
+      if (split) found.push([node, split]);
     }
   }
-  const nodes: number[] = [];
-  for (const node of [...at.keys()].sort((a, b) => a - b)) {
-    const split = classify(roads, node, at.get(node) ?? []);
-    if (!split) continue;
-    nodes.push(node);
+  found.sort((a, b) => a[0] - b[0]);
+  const arrive = new Map<number, number>();
+  const leave = new Map<number, number>();
+  for (const [node, split] of found) {
     split.segments.forEach((seg, k) => {
       const end = roads.segA[seg] === node ? 2 * seg : 2 * seg + 1;
-      arrive[end] = split.arrive[k] ?? 0;
-      leave[end] = split.leave[k] ?? 0;
+      arrive.set(end, split.arrive[k] ?? 0);
+      leave.set(end, split.leave[k] ?? 0);
     });
   }
-  return { nodes: Int32Array.from(nodes), arrive, leave };
+  return { nodes: Int32Array.from(found, (f) => f[0]), arrive, leave };
 }

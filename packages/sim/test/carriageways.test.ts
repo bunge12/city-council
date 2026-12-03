@@ -99,8 +99,8 @@ describe("carriageways at a merge", () => {
     expect(Array.from(all.nodes)).toEqual([node]);
     for (const seg of [west, east, on, off]) {
       const end = state.roads.segA[seg] === node ? 2 * seg : 2 * seg + 1;
-      expect(all.arrive[end], `arrive ${seg}`).toBe(sides?.arrive[at(seg)]);
-      expect(all.leave[end], `leave ${seg}`).toBe(sides?.leave[at(seg)]);
+      expect(all.arrive.get(end), `arrive ${seg}`).toBe(sides?.arrive[at(seg)]);
+      expect(all.leave.get(end), `leave ${seg}`).toBe(sides?.leave[at(seg)]);
     }
   });
 
