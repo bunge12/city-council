@@ -2,8 +2,9 @@ import { TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
 import { useServices } from "./hooks";
 import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
 
-// The car panel (M5-19, PRD "What the player sees" under M5): the pop a
-// clicked car stands for, how many people it is, where it is going, and the
+// The car panel (M5-19, PRD "What the player sees" under M5): who is in a
+// clicked car (M5-28: a house's household, or one of a denser home's block
+// of residents), where it is going, and the
 // trip's origin and destination (its home and its workplace or shop, in the
 // order it drives between them), each a button that takes the camera there.
 // A bar shows how far along its route the car is: it appears where its
@@ -52,9 +53,18 @@ export function progressLabel(p: CarProgress | null, arrived: boolean): string {
   return `${progressPercent(p)}% of the way, ${to} to go`;
 }
 
-/** "1 person" or "80 people". */
-export function peopleLabel(n: number): string {
-  return n === 1 ? "1 person" : `${n.toLocaleString("en-US")} people`;
+/**
+ * Who is in the car (M5-28). A pop in a density 1 home is one household:
+ * "Household of 3". A pop in a denser home is a block of residents who
+ * share a workplace and drive many cars, so the car is one of them:
+ * "Commuter, one of 76 residents of this block", or "Shopper" on a shopping
+ * trip. A home that is gone, density null, reads as a block, since only a
+ * house's pop is one household. The pop's number is not shown.
+ */
+export function whoLabel(car: Pick<CarCard, "size" | "trip" | "homeDensity">): string {
+  if (car.homeDensity === 1) return `Household of ${car.size.toLocaleString("en-US")}`;
+  const who = car.trip === TRIP_SHOPPING ? "Shopper" : "Commuter";
+  return car.size === 1 ? `${who}, the only resident of this block` : `${who}, one of ${car.size.toLocaleString("en-US")} residents of this block`;
 }
 
 function End({ id, end }: { id: string; end: TripEnd }) {
@@ -86,8 +96,8 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
   return (
     <dl>
       <dt>Who</dt>
-      <dd id="car-pop" data-pop={String(car.pop)}>
-        Household {car.pop.toLocaleString("en-US")}, {peopleLabel(car.size)}
+      <dd id="car-pop" data-pop={String(car.pop)} data-home-density={car.homeDensity === null ? "" : String(car.homeDensity)}>
+        {whoLabel(car)}
       </dd>
       <dt>Going</dt>
       <dd id="car-going">{car.going}</dd>

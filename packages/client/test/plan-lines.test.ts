@@ -3,6 +3,7 @@
 // do not cover it, and why a build would be refused.
 import { describe, expect, it } from "vitest";
 import {
+  ITEM_ROAD_GONE,
   LEVEL_ELEVATED_1,
   LEVEL_GROUND,
   createState,
@@ -15,7 +16,7 @@ import {
   type PlanPreview,
   type SimState,
 } from "@city-council/sim";
-import { buildRefusal, constructionLabel, flaggedItems, noUndoWarning, planLines } from "../src/ui/plan-lines";
+import { buildRefusal, constructionLabel, flaggedItems, noUndoWarning, planItemReadout, planLines } from "../src/ui/plan-lines";
 
 const AVENUE = roadTypeIndex("avenue");
 const STREET = roadTypeIndex("street");
@@ -173,5 +174,50 @@ describe("planLines from the sim's own preview", () => {
     expect(byId(poor).get("short")?.amount).toBe(poor.shortBy);
     expect(buildRefusal(poor)).toBe(poor.refusal);
     expect(poor.refusal).not.toBeNull();
+  });
+});
+
+describe("planItemReadout (#513)", () => {
+  it("names the item, its plan and who drew it, gives its own cost, and once its road is gone its reason", () => {
+    const state: SimState = createState(2026);
+    fundCity(state, 10_000_000);
+    let seq = 0;
+    const run = (type: string, payload: unknown, player = "p1") => {
+      expect(submit(state, { seq: ++seq, playerId: player, type, payload })).toEqual({ ok: true });
+      while (state.pending.length > 0 || state.log.at(-1)?.seq !== seq) step(state);
+    };
+    run("BuildRoad", { from: { x: 4200, z: 4450 }, to: { x: 4500, z: 4450 }, type: "street" });
+    const street = state.roads.segFlags.length - 1;
+    run("SetSpeed", { speed: 0 });
+    run("CreatePlan", { name: "Bypass" }, "drawer");
+    run(
+      "AddPlanItems",
+      {
+        plan: 0,
+        items: [
+          { kind: "road", from: { x: 4200, z: 4300 }, to: { x: 4400, z: 4300 }, type: "avenue" },
+          { kind: "upgrade", segment: street, ends: segmentEnds(state.roads, street), seen: "street", type: "avenue" },
+        ],
+      },
+      "drawer",
+    );
+    // Before the sim's first answer it says what the item is and whose plan, and that it is being checked.
+    expect(planItemReadout(state.plans, 0, null)).toMatchObject({ item: 0, plan: 0, kind: "road", title: "Planned avenue", planName: "Bypass", player: "drawer", state: "checking", cost: null });
+    const p = previewPlan(state, 0);
+    if (!p.ok) throw new Error(p.reason);
+    const road = planItemReadout(state.plans, 0, { preview: p, current: true });
+    expect(road).toMatchObject({ state: "ok", reason: null, current: true, cost: p.items[0]?.cost, length: p.items[0]?.length, buildings: 0 });
+    expect(road?.cost).toBeGreaterThan(0);
+    expect(planItemReadout(state.plans, 1, { preview: p, current: true })).toMatchObject({ title: "Planned upgrade to avenue", kind: "upgrade", state: "ok", cost: p.items[1]?.cost });
+    // An item's cost includes the compensation for the buildings it takes: the hand-made preview's item 0 takes building 7.
+    expect(planItemReadout(state.plans, 0, { preview: preview(), current: false })).toMatchObject({ state: "ok", cost: 300_000 + 420_000, buildings: 1, current: false });
+    // The street the upgrade names is bulldozed: the upgrade is flagged with the sim's reason and costs nothing.
+    run("BulldozeRoad", { segments: [street], ends: [segmentEnds(state.roads, street)], types: ["street"] });
+    const after = previewPlan(state, 0);
+    if (!after.ok) throw new Error(after.reason);
+    expect(planItemReadout(state.plans, 1, { preview: after, current: true })).toMatchObject({ state: "flagged", cost: null, reason: ITEM_ROAD_GONE });
+    // A plan the sim could not price gives its reason, and an item that is gone gives nothing.
+    expect(planItemReadout(state.plans, 0, { preview: { ok: false, reason: "No such plan" }, current: true })).toMatchObject({ state: "flagged", reason: "No such plan" });
+    expect(planItemReadout(state.plans, 99, { preview: after, current: true })).toBeNull();
   });
 });

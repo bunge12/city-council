@@ -13,9 +13,9 @@ import { loadReport, openCity } from "./helpers";
 // spec as it gave the page; the cars run on a clock of their own. At street
 // level over the avenue the spec finds more cars on it than on the quiet
 // street, clicks a car and finds the home and workplace `tripPops` gave in
-// its panel, and follows a car on a short trip to its workplace. It clicks
-// cars with the game paused, so they stand still however slow the runner
-// is (#551), and checks that paused, they stay still.
+// its panel with who is in it (M5-28), and follows a car on a short trip to
+// its workplace. It clicks cars with the game paused, so they stand still
+// however slow the runner is (#551), and checks that paused, they stay still.
 
 type Vec3 = readonly [number, number, number];
 interface CarRow {
@@ -49,7 +49,7 @@ declare const window: {
     holdCars(held: boolean): void;
     driveCars(seconds: number): void;
     mirror: {
-      building(id: number): { corners: number[] | null } | null;
+      building(id: number): { corners: number[] | null; density: number } | null;
       tripPops(origin: number, destination: number, period: number, count: number): Promise<{ tick: number; result: { ok: boolean; pop: ArrayLike<number>; home: ArrayLike<number>; place: ArrayLike<number> } }>;
     };
     camera: Promise<{
@@ -277,6 +277,10 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     }, car);
     expect(given, `pop ${car.pop} is one tripPops gives on its pair`).not.toBeNull();
     await expect(page.locator("#car-pop")).toHaveAttribute("data-pop", String(car.pop));
+    // Who is in it (M5-28): a house's pop is a household, a denser home's a block the car is one of. The pop's number is not shown.
+    const density = await page.evaluate((home) => window.cityCouncil.mirror.building(home)?.density ?? null, car.home);
+    await expect(page.locator("#car-pop")).toHaveAttribute("data-home-density", String(density));
+    await expect(page.locator("#car-pop")).toHaveText(density === 1 ? /^Household of \d+$/ : /^(Commuter|Shopper), (one of [\d,]+ residents|the only resident) of this block$/);
     await expect(page.locator('#car-panel [data-role="home"]')).toHaveAttribute("data-building", String(given?.home));
     await expect(page.locator('#car-panel [data-role="place"]')).toHaveAttribute("data-building", String(given?.place));
     await expect(page.locator("#car-going")).not.toBeEmpty();

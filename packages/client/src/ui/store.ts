@@ -23,6 +23,7 @@ import type { Snap } from "../tools/snap";
 import { INITIAL_ZONE_TOOL, type ZonePreview, type ZoneToolState } from "../tools/zone-tool";
 import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
 import { DEFAULT_PERIOD, isPeriod } from "../render/traffic-colours";
+import type { PlanItemReadout } from "./plan-lines";
 import type { TrafficWay } from "../protocol/traffic-load";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
@@ -393,6 +394,26 @@ export function setBuildingHover(hover: BuildingHover | null): void {
 }
 
 /**
+ * The planned item under the pointer (#513): the pointer in CSS pixels over
+ * the canvas and what the readout says, or null when there is none or a
+ * tool's own readout wins. Its own store, like the road readout's.
+ */
+export interface PlanItemHover {
+  x: number;
+  y: number;
+  readout: PlanItemReadout;
+}
+
+export const usePlanItemHover = create<{ hover: PlanItemHover | null }>(() => ({ hover: null }));
+
+export function setPlanItemHover(hover: PlanItemHover | null): void {
+  const current = usePlanItemHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.readout === hover.readout) return;
+  usePlanItemHover.setState({ hover });
+}
+
+/**
  * The land under the pointer while the land value overlay is on (issue
  * M3-18): the pointer in CSS pixels over the canvas, the cell's value and
  * its parts, and the type of road the cell fronts. Its own store, like the
@@ -538,7 +559,8 @@ export const useSound = create<SoundSettings>(() => ({ ...DEFAULT_SOUND }));
 
 /**
  * The car the player clicked (M5-19): the pop it stands for, how many
- * people, its home, its workplace or shop, and where it is going. Its own
+ * people, its home and that home's density, its workplace or shop, and
+ * where it is going. Its own
  * store. `following` is the player's Follow: the page keeps the camera on
  * the car while it is set and clears it when the car arrives or the player
  * moves the camera.
@@ -551,6 +573,8 @@ export interface CarCard {
   trip: number;
   home: number;
   place: number;
+  /** The home's density, 1 for a house, or null when the home is gone: the card calls a density 1 pop a household and a denser one a block (M5-28). */
+  homeDensity: number | null;
   homeName: string;
   placeName: string;
   /** Where it is going, in words. */
