@@ -11,7 +11,8 @@ import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
 import { FORWARD, TRAFFIC_DIRECTIONS, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
-import { BEND, DAY, GATE, LAND, MORNING, P, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
+import { BEND, DAY, GATE, LAND, MORNING, P, PARTS, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
+import { roadNoiseSets } from "../src/buildings/where";
 
 // M5-13 (#477): assignment in a town that runs. A small town grown on seed
 // 2026 south of its north outside connection, as the trips' (trips.test.ts):
@@ -36,8 +37,8 @@ describe("assignment in a town (#477)", () => {
     step(state);
     const job = state.jobs.flight.find((j) => j.kind === "assignment");
     expect(job?.start).toBe(state.tick - 1);
-    expect(job?.land).toBe(state.tick - 1 + LAND);
-    while (state.tick <= (job?.land ?? 0)) step(state);
+    expect(job?.land).toBe(state.tick - 1 + LAND - PARTS + 1);
+    while (state.tick <= (job?.start ?? 0) + LAND) step(state);
     expect(state.traffic.from).toBe(job?.start);
     expect(state.jobs.flight.some((j) => j.kind === "assignment")).toBe(false);
     // It routed the period of its start's game day, and only that one.
@@ -103,6 +104,84 @@ describe("assignment in a town (#477)", () => {
     expect(bypasses.at(-1) as number).toBeGreaterThan(olds.at(-1) as number);
   });
 
+  it("lands in parts on the ticks fixed when it started, every fourth segment id a tick, and the whole of it on the last (#592)", () => {
+    const state = cloneState(town);
+    // A morning peak's job, the one land value reads.
+    while (assignmentPeriod(state.tick) !== MORNING || state.tick % DAY > START) step(state);
+    toStartTick(state);
+    step(state);
+    const job = state.jobs.flight.find((j) => j.kind === "assignment");
+    const start = job?.start as number;
+    expect(PARTS).toBe(4);
+    expect(job?.land).toBe(start + LAND - PARTS + 1);
+    // The output it lands, worked out on the side from the same copy, and every segment it gives a volume.
+    const whole = cloneState(state);
+    whole.jobs = { ...whole.jobs, flight: [] };
+    applyAssignment(whole, runAssignment(assignmentInput(state, MORNING)));
+    const full = morning(whole);
+    const old = morning(state);
+    const changed = [...full.keys()].filter((seg) => full[seg] !== old[seg]);
+    for (let r = 0; r < PARTS; r++) expect(changed.some((seg) => seg % PARTS === r), `segments of part ${r}`).toBe(true);
+    while (state.tick < start + LAND - PARTS + 1) step(state);
+    expect(morning(state)).toEqual(old);
+    const oldFrom = state.traffic.from;
+    for (let part = 0; part < PARTS; part++) {
+      expect(state.tick).toBe(start + LAND - PARTS + 1 + part);
+      step(state);
+      // Each part a tick, as the job started: the ids of the parts landed read the new figures, the rest the old, and `from` moves on the last.
+      const now = morning(state);
+      for (const seg of changed) expect(now[seg], `segment ${seg} after part ${part}`).toBe(seg % PARTS <= part ? full[seg] : old[seg]);
+      expect(state.traffic.from).toBe(part < PARTS - 1 ? oldFrom : start);
+      expect(state.jobs.flight.some((j) => j.kind === "assignment"), `in flight after part ${part}`).toBe(part < PARTS - 1);
+    }
+    expect(state.traffic.volume).toEqual(whole.traffic.volume);
+    expect(state.traffic.time).toEqual(whole.traffic.time);
+    // The road noise and congestion it caught up with part by part are those built afresh.
+    const sets = roadNoiseSets(state);
+    expect(sets.kept).toEqual(sets.fresh);
+  });
+
+  it("gives the same city saved and loaded on any tick of its landing, and its road noise caught up part by part is the one built afresh (#592)", () => {
+    const base = cloneState(town);
+    while (assignmentPeriod(base.tick) !== MORNING || base.tick % DAY > START) step(base);
+    toStartTick(base);
+    step(base);
+    const start = base.tick - 1;
+    while (base.tick < start + LAND - PARTS) step(base);
+    const live = cloneState(base);
+    const ticks = PARTS + 2;
+    for (let k = 0; k < ticks; k++) {
+      step(live);
+      // Land value read on every tick, as the tax sweep does on a city with homes.
+      const sets = roadNoiseSets(live);
+      expect(sets.kept, `tick ${live.tick}`).toEqual(sets.fresh);
+    }
+    for (let at = 0; at <= ticks; at++) {
+      const saved = cloneState(base);
+      for (let k = 0; k < at; k++) step(saved);
+      const loaded = deserialize(serialize(saved)).state;
+      for (let k = at; k < ticks; k++) step(loaded);
+      expect(hashState(loaded), `saved after ${at} steps`).toBe(hashState(live));
+    }
+  });
+
+  it("refuses a save with figures from no job unless an assignment is part way through landing (#592)", () => {
+    const base = cloneState(town);
+    while (assignmentPeriod(base.tick) !== MORNING || base.tick % DAY > START) step(base);
+    toStartTick(base);
+    step(base);
+    const job = base.jobs.flight.find((j) => j.kind === "assignment") as NonNullable<(typeof base.jobs.flight)[number]>;
+    // As a city's first landing leaves it part way: the parts in the arrays, no job's start in `from` yet, no zones' figures.
+    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0) } });
+    while (base.tick < job.land + 1) step(base);
+    expect(() => deserialize(serialize(noJob(base)))).not.toThrow();
+    // Before the land tick's step, or with no job, figures from no job are damage.
+    const before = cloneState(base);
+    before.tick = job.land;
+    expect(() => deserialize(serialize(noJob(before)))).toThrow(/figures from no job/);
+    expect(() => deserialize(serialize(noJob({ ...base, jobs: { ...base.jobs, flight: [] } })))).toThrow(/figures from no job/);
+  });
+
   it("lands nothing on a segment changed between a job's start and land ticks, nor on one that took its id", () => {
     const state = cloneState(town);
     untilPeriodLanded(state, MORNING);
@@ -138,7 +217,7 @@ describe("assignment in a town (#477)", () => {
     // Before the land tick, the changed segment reads empty at free-flow, whatever the arrays still hold for its id.
     expect(trafficRoadVolume(state, split, MORNING)).toBe(0);
     expect(state.tick).toBeLessThan(job?.land as number);
-    while (state.tick <= (job?.land as number)) step(state);
+    while (state.tick <= (job?.start as number) + LAND) step(state);
     expect(state.traffic.from).toBe(job?.start);
     // After the land tick: the new piece on the old id is empty at its free-flow time, and so is what the arrays hold for it.
     expect(trafficRoadVolume(state, split, MORNING)).toBe(0);

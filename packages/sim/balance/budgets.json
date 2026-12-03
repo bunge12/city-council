@@ -332,9 +332,17 @@
       "name": "the assignment job's work on the scale city of 500,000 residents, one period",
       "unit": "ms",
       "statistic": "mean",
-      "budget": 1237,
+      "budget": 1200,
       "mode": "blocks",
-      "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container, and a runner 2.1 times as slow comes close to the budget"
+      "source": "issue #478, #592: half the 2.4 s the worker has at 4x, the 96 ticks from the job's start to the first of its landing parts (landAfterTicks 99 less landTicks 4 plus 1, in traffic.json); 1237 before #592, half of 2.475 s when the whole output landed on tick 99. The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container, and a runner 2.1 times as slow comes close to the budget"
+    },
+    "assignment.landPart": {
+      "name": "one part of a morning peak's landing in the step, its apply and the road noise's catch-up, timed as the parts of a whole landing",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 10,
+      "mode": "blocks",
+      "source": "issue #592, new: 4.2 ms mean, 4.7 ms at most, on the scale city of 500,000 residents on the development container while another session loaded it, when the whole landing's catch-up (landvalue.roadNoise) read 11.5 against its 7.1 on a quiet container, so about 2.6 ms quiet. A landing pays it on each of its landTicks ticks in place of the whole catch-up and apply on one, so a runner twice as slow as a quiet container stays well inside 10"
     },
     "landvalue.roadNoise": {
       "name": "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",

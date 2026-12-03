@@ -41,9 +41,11 @@
 //    multiplications and c the lanes that way times `capacityPerLane` over
 //    the period's hours (#568).
 //
-// `apply` writes the output on the land tick to every segment no command
-// touched since the job started (traffic.ts), and the rest read as empty
-// at free-flow time until the next job.
+// `apply` writes the output to every segment no command touched since the
+// job started (traffic.ts), and the rest read as empty at free-flow time
+// until the next job. It lands in `landTicks` parts, one a tick, each every
+// `landTicks`th segment id, the last `landAfterTicks` after the start
+// (#592), so no one step carries the whole of it.
 //
 // The search breaks every tie by id as M1's does (routing.ts): of two ways
 // into a node at the same time the one over the lower segment wins, and
@@ -62,7 +64,8 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex } from "./traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex, type TrafficState } from "./traffic";
+import { congestedBasis } from "../travel-times";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
@@ -739,22 +742,119 @@ export function runAssignment(input: AssignmentInput): AssignmentOutput {
   return work.output;
 }
 
+/** `array` at length `size`: itself when it has it, else a new array with as much of it as fits. */
+function sized(array: Float64Array, size: number): Float64Array {
+  if (array.length === size) return array;
+  const out = new Float64Array(size);
+  out.set(array.length > size ? array.subarray(0, size) : array);
+  return out;
+}
+
+/** Writes `output` into state at once, in one part (`applyAssignmentPart`). */
+export function applyAssignment(state: SimState, output: AssignmentOutput): void {
+  applyAssignmentPart(state, output, 0, 1);
+}
+
 /**
- * Writes `output` into state. A live road segment no command touched since
+ * Writes part `part` of `parts` of `output` into state (#592): the figures
+ * of every segment id `seg` with `seg % parts === part`, one part a tick on
+ * the job's `landTicks` ticks. A live road segment no command touched since
  * the job started gets the job's figures in the period it routed, and in
  * the other periods the figures it held when the job started, which are
  * what state still holds for it: nothing writes them between landings, and
  * one changed before the job started reads as empty at free flow
  * (traffic.ts). Any other segment is empty at free flow in every period.
  *
+ * Until the last part `from` stays the last job's start, so each segment
+ * reads its own figures throughout: one whose part has landed the new ones,
+ * the rest the old. A segment that a command touched after the last job
+ * started and before this one reads as empty at free flow until the last
+ * part, on which `from` becomes this job's start and the zones' figures
+ * land. Each part puts a new traffic object in state, so road noise and
+ * congestion catch up with it (landvalue/road-noise.ts), and a host sends
+ * that part's segments' figures on its tick (`trafficDelta` in traffic.ts).
+ *
  * Written into state's arrays where they still fit the roads, and into new
- * ones only when the segment id limit moved. Four fresh arrays of every
- * segment and period each game day made the sim thread's collector run a
- * full collection every few days, and its work landed in other systems'
- * steps (#478). Nothing outside the sim shares these arrays: a delta, a
- * snapshot and a save each copy them.
+ * ones only when the segment id limit moved: on the first part, or past
+ * their end on a later one. Four fresh arrays of every segment and period
+ * each game day made the sim thread's collector run a full collection every
+ * few days, and its work landed in other systems' steps (#478). Nothing
+ * outside the sim shares these arrays: a delta, a snapshot and a save each
+ * copy them.
  */
-export function applyAssignment(state: SimState, output: AssignmentOutput): void {
+export function applyAssignmentPart(state: SimState, output: AssignmentOutput, part: number, parts: number): void {
+  const old = state.traffic;
+  const start = output.start[0] ?? 0;
+  const routedPeriod = output.period[0] ?? 0;
+  const { volume, freight, time, routed } = landFigures(state, output, part, parts);
+  if (part < parts - 1) {
+    // A new object with the old `from`: this part's segments read the new figures, the rest the old.
+    state.traffic = { ...old, volume, freight, time, routed };
+    return;
+  }
+  // The zones' figures (#480): the shopping from this job's table, and the freight times of the period it routed, the other periods' kept.
+  const zoneTimes = TRAFFIC_ZONES * P;
+  const freightCongested = old.freightCongested.length === zoneTimes ? old.freightCongested.slice() : new Float64Array(zoneTimes);
+  const freightFree = old.freightFree.length === zoneTimes ? old.freightFree.slice() : new Float64Array(zoneTimes);
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    freightCongested[z * P + routedPeriod] = output.freightCongested[z] ?? 0;
+    freightFree[z * P + routedPeriod] = output.freightFree[z] ?? 0;
+  }
+  state.traffic = {
+    stamp: old.stamp,
+    from: start,
+    volume,
+    freight,
+    time,
+    routed,
+    shopTrips: output.shopTrips,
+    // Counted from state on the last part's tick, as the tax visit reads each shop's (#480).
+    shopWorkers: shopJobsByZone(state),
+    shopTripsMade: output.shopTripsMade[0] ?? 0,
+    freightCongested,
+    freightFree,
+  };
+}
+
+/**
+ * The per-segment figures of `state` as the whole of `output` leaves them,
+ * written into copies, with `from` at the job's start: what a landing under
+ * way, whose job's output is `output`, gives once its last part lands. For
+ * a rebuild of the travel times started part way through a landing
+ * (travel-times.ts, #592). The zones' figures are left as they are.
+ */
+export function trafficAfterLanding(state: SimState, output: AssignmentOutput): TrafficState {
+  const t = state.traffic;
+  const copy = { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() };
+  const figures = landFigures({ ...state, traffic: copy }, output, 0, 1);
+  return { ...copy, ...figures, from: output.start[0] ?? 0 };
+}
+
+/**
+ * The congested times a rebuild of the travel times reads when it starts
+ * part way through a morning peak's landing (#592): those the whole landing
+ * leaves, as the remaining parts will write them. Null when no such landing
+ * is under way: no part has landed yet, or the last one has, or the job
+ * routed another period, whose landing leaves the morning's times as they
+ * read. The travel system runs before the jobs in a step, so the parts
+ * landed are those of the steps before this tick's.
+ */
+export function landingBasis(state: SimState): Float32Array | null {
+  for (const job of state.jobs.flight) {
+    if (job.kind !== "assignment" || job.land >= state.tick || job.output === null) continue;
+    const output = job.output as AssignmentOutput;
+    if ((output.period[0] ?? 0) !== MORNING_PEAK) return null;
+    return congestedBasis({ ...state, traffic: trafficAfterLanding(state, output) });
+  }
+  return null;
+}
+
+/**
+ * Writes the figures of part `part` of `parts` of `output` into the arrays
+ * of `state.traffic`, or into new ones where they no longer fit the roads,
+ * and returns the arrays (`applyAssignmentPart`).
+ */
+function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed"> {
   const net = state.roads;
   const old = state.traffic;
   const start = output.start[0] ?? 0;
@@ -762,11 +862,13 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   const segs = segmentIdLimit(net);
   const had = output.volume.length >> 1;
   const size = segs * FIGURES;
-  const fits = old.volume.length === size && old.freight.length === size && old.time.length === size && old.routed.length === size;
-  const volume = fits ? old.volume : new Float64Array(size);
-  const freight = fits ? old.freight : new Float64Array(size);
-  const time = fits ? old.time : new Float64Array(size);
-  const routed = fits ? old.routed : new Float64Array(size);
+  // Sized to the roads on the first part. A later part only grows them, for
+  // a segment a command made past their end since.
+  const resize = part === 0 ? old.volume.length !== size : old.volume.length < size;
+  const volume = resize ? sized(old.volume, size) : old.volume;
+  const freight = resize ? sized(old.freight, size) : old.freight;
+  const time = resize ? sized(old.time, size) : old.time;
+  const routed = resize ? sized(old.routed, size) : old.routed;
   const { stamp } = old;
   // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
   const { segFlags, segNetwork } = net;
@@ -777,29 +879,19 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   // objects, eight a segment since #568, they made the land tick's step
   // about a millisecond slower on the 200,000 city.
   const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted } = output;
-  const { volume: oldVolume, freight: oldFreight, time: oldTime, routed: oldRouted } = old;
   const at0 = trafficIndex(0, routedPeriod, FORWARD);
-  for (let seg = 0; seg < segs; seg++) {
+  for (let seg = part; seg < segs; seg += parts) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
-      if (fits) for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
+      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
       continue;
     }
     const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
     const kept = seg < had && stamped < start && (outTime[2 * seg] as number) > 0;
     // Read before anything below writes: `held` looks at `old.from` and the stamps, not the figures.
     const held = kept && oldFrom >= 0 && (seg + 1) * FIGURES <= oldFigures && stamped < oldFrom;
-    if (held) {
-      // The other periods keep what they hold; only a copy into new arrays moves them.
-      if (!fits) {
-        for (let i = at; i < at + FIGURES; i++) {
-          volume[i] = oldVolume[i] ?? 0;
-          freight[i] = oldFreight[i] ?? 0;
-          time[i] = oldTime[i] ?? 0;
-          routed[i] = oldRouted[i] ?? 0;
-        }
-      }
-    } else {
+    // A held segment's other periods keep what they hold, which a new array copied.
+    if (!held) {
       // The free-flow time only where a figure needs it: working it out for every segment made the land tick's step slow (#478).
       const t0 = freeFlowTime(net, seg, true);
       for (let i = at; i < at + FIGURES; i++) {
@@ -823,28 +915,7 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       routed[i + 1] = outRouted[e + 1] as number;
     }
   }
-  // The zones' figures (#480): the shopping from this job's table, and the freight times of the period it routed, the other periods' kept.
-  const zoneTimes = TRAFFIC_ZONES * P;
-  const freightCongested = old.freightCongested.length === zoneTimes ? old.freightCongested.slice() : new Float64Array(zoneTimes);
-  const freightFree = old.freightFree.length === zoneTimes ? old.freightFree.slice() : new Float64Array(zoneTimes);
-  for (let z = 0; z < TRAFFIC_ZONES; z++) {
-    freightCongested[z * P + routedPeriod] = output.freightCongested[z] ?? 0;
-    freightFree[z * P + routedPeriod] = output.freightFree[z] ?? 0;
-  }
-  state.traffic = {
-    stamp,
-    from: start,
-    volume,
-    freight,
-    time,
-    routed,
-    shopTrips: output.shopTrips,
-    // Counted from state on the land tick, as the tax visit reads each shop's (#480).
-    shopWorkers: shopJobsByZone(state),
-    shopTripsMade: output.shopTripsMade[0] ?? 0,
-    freightCongested,
-    freightFree,
-  };
+  return { volume, freight, time, routed };
 }
 
 const OUTPUT_KEYS = ["start", "period", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree"] as const;
@@ -892,9 +963,10 @@ export const ASSIGNMENT_JOB: BackgroundJobKind = {
   input: assignmentInput,
   started: () => undefined,
   run: (input) => runAssignment(input as AssignmentInput),
-  apply: (state, output) => applyAssignment(state, output as AssignmentOutput),
+  apply: (state, output, part, parts) => applyAssignmentPart(state, output as AssignmentOutput, part, parts),
   checkOutput: checkAssignmentOutput,
   landAfterTicks: TRAFFIC_BALANCE.assignment.landAfterTicks.value,
+  landTicks: TRAFFIC_BALANCE.assignment.landTicks.value,
 };
 
 

@@ -53,7 +53,7 @@ import { checkBudget } from "./economy/budget";
 import { checkExpropriations } from "./economy/compensation";
 import { checkPlans } from "./plans/plans";
 import { checkMilestones } from "./progression/milestones";
-import { checkBackgroundJobs } from "./jobs/jobs";
+import { checkBackgroundJobs, type JobsState } from "./jobs/jobs";
 import { checkTraffic } from "./traffic/traffic";
 import { replaysUnderThisBalance } from "./balance-stamp";
 import { checkDemand } from "./demand/demand";
@@ -808,7 +808,9 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (planProblem !== null) throw corrupt(`its plans are malformed: ${planProblem}`);
   const jobProblem = checkBackgroundJobs(jobs, tick as number);
   if (jobProblem !== null) throw corrupt(`its background jobs are malformed: ${jobProblem}`);
-  const trafficProblem = checkTraffic(traffic, tick as number);
+  // Figures from no job only while an assignment is part way through landing: a step on its land tick has landed its first part (#592).
+  const landing = (jobs as JobsState).flight.some((job) => job.kind === "assignment" && job.land < (tick as number));
+  const trafficProblem = checkTraffic(traffic, tick as number, landing);
   if (trafficProblem !== null) throw corrupt(`its traffic is malformed: ${trafficProblem}`);
   const basisProblem = checkTravelBasis(travelBasis);
   if (basisProblem !== null) throw corrupt(`its copy of the congested times is malformed: ${basisProblem}`);

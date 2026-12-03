@@ -17,7 +17,7 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, trafficIndex } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, trafficIndex, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
@@ -346,7 +346,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(47);
+    expect(SNAPSHOT_VERSION).toBe(48);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1182,6 +1182,39 @@ describe("migrateState", () => {
     // The rest of the output, and the job, as they were.
     expect(landed.shopTrips).toBe(output.shopTrips);
     expect(migrated.jobs.flight[0]).toMatchObject({ id: 0, kind: "assignment", start: job.start, land: job.land });
+  });
+
+  it("upgrades a version 47 city as it is, and an assignment in flight there lands whole on its land tick, in one part (#592)", () => {
+    const state = createState(2026);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
+    step(state);
+    // The job started a tick after the street, so the street holds its figures.
+    step(state);
+    const net = state.roads;
+    const street = [...Array(net.segFlags.length).keys()].find((s) => isSegment(net, s)) ?? -1;
+    const segs = net.segFlags.length;
+    const bySegment = () => new Float64Array(2 * segs);
+    const output = { start: Float64Array.of(state.tick - 1), period: Float64Array.of(1), volume: bySegment(), freight: bySegment(), time: bySegment(), routed: bySegment(), shopTrips: new Float64Array(TRAFFIC_ZONES), shopTripsMade: Float64Array.of(0), freightCongested: new Float64Array(TRAFFIC_ZONES), freightFree: new Float64Array(TRAFFIC_ZONES) };
+    output.volume.set([900, 300], 2 * street);
+    output.time.set([41.5, 40], 2 * street);
+    output.routed.set([40.25, 39], 2 * street);
+    // Saved by a build before #592: the land tick is the job's last, `landAfterTicks` after its start.
+    const start = state.tick - 1;
+    const land = start + ASSIGNMENT_JOB.landAfterTicks;
+    const job = { id: 0, kind: "assignment", start, land, output };
+    const v47 = { ...state, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } };
+    const migrated = migrateState(v47);
+    expect(migrated).toEqual({ ...v47, version: 48 });
+    expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
+    // Nothing lands before that tick, and the whole of it lands on it.
+    while (migrated.tick < land) step(migrated);
+    expect(migrated.traffic.from).toBe(-1);
+    expect(migrated.traffic.volume.length).toBe(0);
+    step(migrated);
+    expect(migrated.traffic.from).toBe(start);
+    expect(migrated.jobs.flight).toEqual([]);
+    expect(trafficVolume(migrated, street, 1, FORWARD)).toBe(900);
+    expect(trafficVolume(migrated, street, 1, BACKWARD)).toBe(300);
   });
 
   it("leaves a current state as it is", () => {

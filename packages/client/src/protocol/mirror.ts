@@ -1019,7 +1019,7 @@ export class SimMirror {
       return;
     }
     // And the traffic, when it changed (M5-13).
-    if (delta.traffic && checkTrafficDelta(delta.traffic, delta.tick) !== null) {
+    if (delta.traffic && checkTrafficDelta(delta.traffic, delta.tick, state.traffic) !== null) {
       this.outOfStep();
       return;
     }
