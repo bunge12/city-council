@@ -19,6 +19,20 @@ export interface PathPiece {
   speed: number;
 }
 
+/**
+ * Where a car's path crosses a junction of three or more roads: the node,
+ * the road it comes in on and the one it leaves on, and the metres along the
+ * path where it enters the junction (its road's cut, the stop line) and
+ * where it leaves it.
+ */
+export interface Crossing {
+  node: number;
+  from: number;
+  to: number;
+  entry: number;
+  exit: number;
+}
+
 /** A car's path: its points, in order, with the distance and the real seconds from the start to each. */
 export interface CarPath {
   x: Float64Array;
@@ -34,6 +48,8 @@ export interface CarPath {
   length: number;
   /** Real seconds from end to end. */
   duration: number;
+  /** The junctions it crosses, in the order driven. */
+  crossings: Crossing[];
 }
 
 /**
@@ -177,6 +193,8 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     limit.push(speed);
   };
 
+  // Where the path crosses a junction, as indices of its points until the distances are known.
+  const marks: { node: number; from: number; to: number; entry: number; exit: number }[] = [];
   let prev: Leg | null = null;
   for (const l of legs) {
     // On a straight run the car eases from its last road's lane to this one's; at a turn the curve joins them.
@@ -191,7 +209,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     const at = l.f.stations(lo, hi, CARS.pathStep);
     if (!l.forward) at.reverse();
     const span = Math.min(CARS.laneChangeMetres, (hi - lo) / 2);
-    const first = xs.length;
+    let joined = prev === null;
     for (const s of at) {
       const fr = l.f.frame(s);
       const u = span > 0 ? Math.abs(s - l.start) / span : 1;
@@ -202,7 +220,16 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       const x = fr.x + fr.nx * side;
       const z = fr.z + fr.nz * side;
       const y = l.height(s) + CARS.lift;
-      if (prev && xs.length === first) turn(prev, l, x, y, z);
+      if (prev && !joined) {
+        joined = true;
+        const node = (prev.forward ? net.segB[prev.seg] : net.segA[prev.seg]) ?? -1;
+        const j = options.junction?.(node) ?? null;
+        const entry = xs.length - 1;
+        turn(prev, l, x, y, z);
+        push(x, y, z, l.seg, l.speed);
+        if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: prev.seg, to: l.seg, entry, exit: xs.length - 1 });
+        continue;
+      }
       push(x, y, z, l.seg, l.speed);
     }
     prev = l;
@@ -277,6 +304,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     seg: Int32Array.from(segs),
     length: n > 0 ? (dist[n - 1] ?? 0) : 0,
     duration: n > 0 ? (time[n - 1] ?? 0) : 0,
+    crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
   };
 }
 

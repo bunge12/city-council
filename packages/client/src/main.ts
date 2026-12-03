@@ -2379,7 +2379,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number }[];
 }
 
 function carsState(): CarsState {
@@ -2406,6 +2406,7 @@ function carsState(): CarsState {
       endZ: c.path.z[c.path.z.length - 1] ?? 0,
       leader: c.leader,
       rate: c.rate,
+      stoppedAt: c.stoppedAt,
     })),
   };
 }

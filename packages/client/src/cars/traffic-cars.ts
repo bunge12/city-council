@@ -21,9 +21,12 @@
 // state or sends a command (CLAUDE.md rules 2 and 8).
 //
 // A car turns through a junction on a curve, keeps a lane of each road and
-// slows behind the car ahead in its lane (#547). That is how it is drawn
-// along its route, not traffic: the route and the sim's volumes and times
-// stay as the assignment gave them, and nothing is fed back.
+// slows behind the car ahead in its lane (#547). At a junction with signals
+// or yield signs the cars take turns: a light cycle gives each road its
+// green in turn, and at yield signs the car that came first goes first. That
+// is how it is drawn along its route, not traffic: the route and the sim's
+// volumes and times stay as the assignment gave them, and nothing is fed
+// back.
 
 import {
   AssignedRoutes,
@@ -35,6 +38,7 @@ import {
   assignmentPeriod,
   bridgeDeckLevel,
   findRouteBetween,
+  junctionTypeOf,
   routingGraphOf,
   trafficTime,
   trafficVolume,
@@ -49,7 +53,7 @@ import {
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { CARS, CAR_COUNTS, type Preset } from "../render/config";
-import { carPath, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
+import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { drivenCars, generator, pickPairs, pickWeighted } from "./pick";
@@ -108,6 +112,191 @@ export interface Car extends CarTrip {
   leader: number;
   /** Real seconds it has been held near still behind another car. */
   waited: number;
+  /** The index in its path's crossings of the next junction it crosses. */
+  crossing: number;
+  /** The junction clock when it came within `CARS.junctionApproach` of that junction, or -1. */
+  queued: number;
+  /** Whether it may go through that junction: once let through, it is not stopped again. */
+  cleared: boolean;
+  /** Real seconds it has been held at that junction. */
+  held: number;
+  /** The junction node it is told to stop at this frame, or -1. */
+  stoppedAt: number;
+}
+
+/** A car's fields for the junctions as it sets out. */
+export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleared" | "held" | "stoppedAt"> {
+  return { crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+}
+
+/**
+ * How the cars take turns at a junction. Signals give each phase its green
+ * in turn, a phase being a road and any road straight across from it; the
+ * cycle starts at `offset` seconds so neighbouring junctions are not in step.
+ * Yield signs let the car that came first go first.
+ */
+export interface JunctionControl {
+  kind: "signals" | "priority";
+  /** For signals, the phase of each road at the junction. */
+  phase: Map<number, number>;
+  phases: number;
+  offset: number;
+}
+
+/** The light a road into a signal junction shows at `clock` real seconds. */
+export function lightAt(control: JunctionControl, seg: number, clock: number): "green" | "amber" | "red" {
+  const per = CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed;
+  const cycle = per * control.phases;
+  const u = (((clock + control.offset) % cycle) + cycle) % cycle;
+  const slot = Math.floor(u / per);
+  const phase = control.phase.get(seg);
+  // A road the junction was not worked out with (the roads changed under a car's path) is not held.
+  if (phase === undefined) return "green";
+  if (slot !== phase) return "red";
+  const within = u - slot * per;
+  return within < CARS.signalGreen ? "green" : within < CARS.signalGreen + CARS.signalAmber ? "amber" : "red";
+}
+
+/**
+ * How the cars take turns at `node`, from the type the sim gives it: lights
+ * at signals, first come first served at yield signs, and nothing at a
+ * merge or where the roads do not make a junction. `segs` are the roads at
+ * the node.
+ */
+export function junctionControl(net: RoadNet, node: number, segs: readonly number[]): JunctionControl | null {
+  const type = junctionTypeOf(net as unknown as RoadNetwork, node);
+  if (type !== "signals" && type !== "priority") return null;
+  const phase = new Map<number, number>();
+  let phases = 0;
+  if (type === "signals") {
+    // Each road's way out of the node; a road nearly straight across from a road alone in its phase joins it.
+    const away = segs.map((seg) => {
+      const f = segPath(net, seg);
+      const atA = net.segA[seg] === node;
+      const fr = f.frame(atA ? 0 : f.length);
+      return atA ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
+    });
+    const members: number[][] = [];
+    const order = segs.map((_, i) => i).sort((a, b) => (segs[a] ?? 0) - (segs[b] ?? 0));
+    for (const i of order) {
+      const d = away[i] ?? { x: 1, z: 0 };
+      let joined = -1;
+      for (let p = 0; p < members.length && joined < 0; p++) {
+        const m = members[p] ?? [];
+        const o = away[m[0] ?? 0] ?? { x: 1, z: 0 };
+        if (m.length === 1 && d.x * o.x + d.z * o.z < -CARS.signalOppositeCos) joined = p;
+      }
+      if (joined < 0) {
+        joined = members.length;
+        members.push([]);
+      }
+      members[joined]?.push(i);
+      phase.set(segs[i] ?? 0, joined);
+    }
+    phases = Math.max(1, members.length);
+  }
+  // Golden-ratio steps put each junction's cycle at its own point.
+  const cycle = phases * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
+  const offset = ((node * 0.6180339887) % 1) * cycle;
+  return { kind: type, phase, phases, offset };
+}
+
+/**
+ * Which cars wait at the junction ahead of them this frame, as the metres
+ * along each car's path it must stop short of (Infinity where it may go).
+ * `clock` is the junctions' real seconds, which stand still while the game is
+ * paused. A car comes up to a junction `CARS.junctionApproach` before its
+ * stop line, and from then on:
+ *
+ * - at signals it goes on green, or on amber or red if it is too near to stop,
+ *   but not while a car let through from another phase is still in the box;
+ * - at yield signs it goes once no car from another road is in the box and
+ *   no car from another road came up before it.
+ *
+ * A car let through stays let through, and a car held `CARS.junctionMostWait`
+ * goes regardless. Cars on one road follow each other through by keeping
+ * their gaps.
+ */
+export function holdAtJunctions(list: readonly Car[], seconds: number, clock: number, controlOf: (node: number) => JunctionControl | null): Float64Array {
+  const n = list.length;
+  const stops = new Float64Array(n).fill(Infinity);
+  const along = new Float64Array(n);
+  /** Each node's cars coming up to it or in it, by index in `list`. */
+  const at = new Map<number, number[]>();
+  for (let k = 0; k < n; k++) {
+    const c = list[k] as Car;
+    const d = distanceAt(c.path, c.seconds);
+    along[k] = d;
+    c.stoppedAt = -1;
+    const crossings = c.path.crossings;
+    let i = c.crossing;
+    while (i < crossings.length && (crossings[i]?.exit ?? 0) <= d) i++;
+    if (i !== c.crossing) {
+      c.crossing = i;
+      c.queued = -1;
+      c.cleared = false;
+      c.held = 0;
+    }
+    const x = crossings[i];
+    if (!x || x.entry - d > CARS.junctionApproach || !controlOf(x.node)) continue;
+    if (c.queued < 0) c.queued = clock;
+    const group = at.get(x.node);
+    if (group) group.push(k);
+    else at.set(x.node, [k]);
+  }
+  for (const [node, group] of at) {
+    const control = controlOf(node);
+    if (!control) continue;
+    const half = (k: number) => (CARS.models[(list[k] as Car).model]?.length ?? 4.6) / 2;
+    const inBox = (k: number) => {
+      const c = list[k] as Car;
+      return (along[k] ?? 0) + half(k) > (c.path.crossings[c.crossing]?.entry ?? Infinity);
+    };
+    const from = (k: number) => {
+      const c = list[k] as Car;
+      return c.path.crossings[c.crossing]?.from ?? -1;
+    };
+    // In arrival order, so a car let through this frame counts for the cars after it.
+    const order = [...group].sort((a, b) => (list[a] as Car).queued - (list[b] as Car).queued || (list[a] as Car).id - (list[b] as Car).id);
+    for (const k of order) {
+      const c = list[k] as Car;
+      if (c.cleared) continue;
+      const x = c.path.crossings[c.crossing];
+      if (!x) continue;
+      const road = x.from;
+      const toLine = x.entry - (along[k] ?? 0) - half(k);
+      const v = speedAt(c.path, c.seconds) * c.rate;
+      const canStop = Number.isFinite(v) && (v * v) / (2 * CARS.brake) <= Math.max(0, toLine);
+      const cycle = control.phases * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
+      const mostWait = control.kind === "signals" ? cycle + CARS.junctionMostWait : CARS.junctionMostWait;
+      if (inBox(k) || c.held >= mostWait) {
+        c.cleared = true;
+        continue;
+      }
+      if (control.kind === "signals") {
+        // Let through only once it is too near to stop: a car on green further back still stops if the light turns.
+        const light = lightAt(control, road, clock);
+        // A car of another phase let through, in the box or still on its way to it after running the amber.
+        const otherPhase = order.some((m) => m !== k && (list[m] as Car).cleared && control.phase.get(from(m)) !== control.phase.get(road));
+        const go = light === "green" ? !otherPhase : !canStop;
+        if (go && !canStop) c.cleared = true;
+        if (go) continue;
+      } else {
+        // A car from another road in the box or let through ahead of it, or one that came up first: it waits its turn.
+        const wait = order.some((m) => m !== k && from(m) !== road && ((list[m] as Car).cleared || (list[m] as Car).queued < c.queued || ((list[m] as Car).queued === c.queued && (list[m] as Car).id < c.id)));
+        if (!wait) {
+          c.cleared = true;
+          continue;
+        }
+      }
+      stops[k] = x.entry;
+      c.stoppedAt = node;
+      // Only the first car of its road counts its wait: one behind it waits on it, not on the junction.
+      const first = !order.some((m) => m !== k && from(m) === road && (along[m] ?? 0) > (along[k] ?? 0));
+      if (c.rate < 0.05 && first) c.held += seconds;
+    }
+  }
+  return stops;
 }
 
 /** What the cars are doing, for tests and the debug readout. */
@@ -212,8 +401,14 @@ function routePieces(net: RoadNet, route: AssignedRoute): { seg: number; from: n
  * `CARS.mostWait` seconds drives on, so no knot of cars stops for good.
  * Cars are found through a grid of cells `lookAhead` wide: a frame looks at
  * the cars near each car, not at every pair.
+ *
+ * `stops` holds, for each car, the metres along its path it must stop short
+ * of, its junction's stop line (holdAtJunctions), or Infinity. It closes on
+ * the line as on a stopped car, `CARS.stopShort` from it. A car queued behind
+ * one held at a junction is waiting its turn, not knotted, and does not count
+ * towards `CARS.mostWait`.
  */
-export function keepGaps(list: readonly Car[], seconds: number): void {
+export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64Array): void {
   const n = list.length;
   const cell = CARS.lookAhead;
   const cos = new Float64Array(n);
@@ -238,6 +433,7 @@ export function keepGaps(list: readonly Car[], seconds: number): void {
   }
   const rate = new Float64Array(n);
   const leader = new Int32Array(n);
+  const ahead = new Int32Array(n).fill(-1);
   for (let k = 0; k < n; k++) {
     const c = list[k] as Car;
     const hx = cos[k] ?? 1;
@@ -245,7 +441,15 @@ export function keepGaps(list: readonly Car[], seconds: number): void {
     const f = free[k] ?? 0;
     rate[k] = 1;
     leader[k] = -1;
-    if (!(f > 0 && f < Infinity) || c.waited >= CARS.mostWait) continue;
+    if (!(f > 0 && f < Infinity)) continue;
+    const stop = stops?.[k] ?? Infinity;
+    if (stop < Infinity) {
+      // The stop line ahead, as a stopped car whose back is on it.
+      const gap = stop - distanceAt(c.path, c.seconds) - (half[k] ?? 0);
+      const want = gap < CARS.stopShort ? 0 : (gap - CARS.stopShort) / CARS.relax;
+      rate[k] = Math.min(1, want / f);
+    }
+    if (c.waited >= CARS.mostWait) continue;
     let best = -1;
     let bestAlong = Infinity;
     for (let i = -1; i <= 1; i++) {
@@ -269,12 +473,26 @@ export function keepGaps(list: readonly Car[], seconds: number): void {
     if (best < 0) continue;
     const o = list[best] as Car;
     const of = free[best] ?? 0;
-    const ahead = of > 0 && of < Infinity ? of * o.rate : f;
+    const pace = of > 0 && of < Infinity ? of * o.rate : f;
     const gap = bestAlong - (half[k] ?? 0) - (half[best] ?? 0);
-    const want = gap < CARS.minGap ? 0 : Math.max(0, ahead + (gap - CARS.minGap - ahead * CARS.headway) / CARS.relax);
-    rate[k] = Math.min(1, want / f);
+    const want = gap < CARS.minGap ? 0 : Math.max(0, pace + (gap - CARS.minGap - pace * CARS.headway) / CARS.relax);
+    rate[k] = Math.min(rate[k] ?? 1, want / f);
     leader[k] = o.id;
+    ahead[k] = best;
   }
+  // Whether each car is held at a junction, or queued behind one that is.
+  const queued = new Int8Array(n).fill(-1);
+  const isQueued = (k: number): boolean => {
+    let m = k;
+    for (let depth = 0; depth < n && m >= 0; depth++) {
+      const known = queued[m] ?? -1;
+      if (known >= 0) return known === 1;
+      if ((stops?.[m] ?? Infinity) < Infinity) return true;
+      m = ahead[m] ?? -1;
+    }
+    return false;
+  };
+  for (let k = 0; k < n; k++) queued[k] = isQueued(k) ? 1 : 0;
   for (let k = 0; k < n; k++) {
     const c = list[k] as Car;
     const f = free[k] ?? 0;
@@ -286,8 +504,8 @@ export function keepGaps(list: readonly Car[], seconds: number): void {
     if (t <= 0) c.rate = 0;
     else c.rate = t < c.rate ? Math.max(t, c.rate - down) : Math.min(t, c.rate + up);
     c.leader = leader[k] ?? -1;
-    // Held near still, it counts the time; past CARS.mostWait it drives on until it is moving again.
-    if (c.leader >= 0 && c.rate < 0.05) c.waited += seconds;
+    // Held near still behind another car, it counts the time; past CARS.mostWait it drives on until it is moving again.
+    if (c.leader >= 0 && c.rate < 0.05 && queued[k] !== 1) c.waited += seconds;
     else if (c.rate > 0.5) c.waited = 0;
   }
 }
@@ -325,12 +543,27 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   const pairRoutes = new Map<string, AssignedRoute | null>();
   const tripPiecesCache = new Map<string, PathPiece[] | null>();
   const junctions = new Map<number, Junction | null>();
+  const controls = new Map<number, JunctionControl | null>();
+  /** Real seconds the junctions' lights have run, standing still while the game is paused. */
+  let clock = 0;
 
   function forgetRoutes(): void {
     routes = null;
     pairRoutes.clear();
     tripPiecesCache.clear();
     junctions.clear();
+    controls.clear();
+  }
+
+  /** How the cars take turns at `node` on the mirror's roads, worked out once until the roads change. */
+  function controlOf(node: number): JunctionControl | null {
+    if (!controls.has(node)) {
+      const state = host.state();
+      const net = state?.roads as RoadNet | undefined;
+      const j = net ? junctionOf(net, node) : null;
+      controls.set(node, net && j ? junctionControl(net, node, j.segs) : null);
+    }
+    return controls.get(node) ?? null;
   }
 
   /** The junction at `node` on the mirror's roads, worked out once until the roads change. */
@@ -542,7 +775,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (seconds < 0) return false;
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
     const colour = CARS.colours[Math.floor(random() * CARS.colours.length)] ?? 0xffffff;
-    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), colour, at, rate: 1, leader: -1, waited: 0 };
+    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), colour, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
     list.push(car);
     shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
     return true;
@@ -572,8 +805,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const radius = viewRadiusFor(view.height);
       // Paused, the cars stand still; the view is still asked about and filled.
       const driven = view.running ? seconds : 0;
-      // Move every car on, on its own clock, at its pace behind the car ahead.
-      keepGaps(list, driven);
+      // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
+      clock += driven;
+      keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf));
       const out = radius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {
