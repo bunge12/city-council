@@ -59,6 +59,7 @@
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
+import { carriagewaysOf } from "./roads/carriageways";
 import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
@@ -89,7 +90,7 @@ const LONGEST = 0xfffe;
 
 /** The road graph of a rebuild, compacted to the nodes with a road segment, as it was when the rebuild started. */
 interface CompactGraph {
-  /** Compact nodes, in ascending node id. */
+  /** Compact nodes, in ascending node id, then a second for each split carriageway node (roads/carriageways.ts). */
   readonly size: number;
   /** Edges out of compact node `i` are `first[i]` up to `first[i + 1]`. */
   readonly first: Int32Array;
@@ -97,7 +98,7 @@ interface CompactGraph {
   readonly to: Int32Array;
   /** Seconds along each edge. */
   readonly time: Float64Array;
-  /** For each compact node, the zone it is the source of, or -1. */
+  /** For each compact node, the zone it is the source of, or -1. Both of a split source node's carriageways are. */
   readonly zoneOf: Int32Array;
 }
 
@@ -112,6 +113,8 @@ interface Rebuild {
   readonly sources: Int32Array;
   /** Each zone's source as a compact node, or -1. */
   readonly compactSources: Int32Array;
+  /** Each zone's source's second carriageway as a compact node, where the source is split, or -1. A row starts from both. */
+  readonly secondSources: Int32Array;
   /** The zones with a source, ascending: the rows to build. */
   readonly rows: Int32Array;
   /** How many of `rows` are built. */
@@ -390,7 +393,7 @@ function rebuildTicks(tt: TravelTimes): number {
  * passes over the segments: one counts each node's edges, one files them.
  * Into buffers kept between rebuilds, so a rebuild makes no garbage.
  */
-function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array } {
+function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array } {
   const net = tt.net;
   const { edgeTime } = routingGraphOf(net);
   const mark = tt.mark;
@@ -399,6 +402,14 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const index = tt.index;
   let n = 0;
   for (let node = 0; node < limit; node++) if (mark[node] !== 0) index[node] = n++;
+  // A node where a highway ramp meets a highway is two, one for each
+  // carriageway (roads/carriageways.ts): its second after every node.
+  const sides = carriagewaysOf(net);
+  const split = sides.nodes;
+  const second = new Map<number, number>();
+  for (const node of split) if (mark[node] !== 0) second.set(node, n++);
+  const from = (node: number, end: number): number => ((sides.leave[end] ?? 0) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
+  const into = (node: number, end: number): number => ((sides.arrive[end] ?? 0) === 1 ? second.get(node) : undefined) ?? index[node] ?? 0;
   // The delay of the junction a car enters at each node (#488), on every edge into it, kept from the network's events.
   const delay = tt.junctionDelay;
   const based = basis ?? new Float32Array(0);
@@ -416,11 +427,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   for (let seg = 0; seg < segFlags.length; seg++) {
     if (((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
     if ((edgeTime[2 * seg] ?? noEdge) !== noEdge) {
-      const i = (index[segA[seg] ?? 0] ?? 0) + 1;
+      const i = (split.length > 0 ? from(segA[seg] ?? 0, 2 * seg) : (index[segA[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
     if ((edgeTime[2 * seg + 1] ?? noEdge) !== noEdge) {
-      const i = (index[segB[seg] ?? 0] ?? 0) + 1;
+      const i = (split.length > 0 ? from(segB[seg] ?? 0, 2 * seg + 1) : (index[segB[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
   }
@@ -439,20 +450,25 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
     const nodeB = segB[seg] ?? 0;
     const a = index[nodeA] ?? 0;
     const b = index[nodeB] ?? 0;
+    // Where each way leaves and arrives: the node, or at a split node its carriageway.
+    const outA = split.length > 0 ? from(nodeA, 2 * seg) : a;
+    const outB = split.length > 0 ? from(nodeB, 2 * seg + 1) : b;
+    const inA = split.length > 0 ? into(nodeA, 2 * seg) : a;
+    const inB = split.length > 0 ? into(nodeB, 2 * seg + 1) : b;
     // The segment's congested time as the rebuild's copy holds it, or its free-flow time where the copy has none.
     const held = seg < copied ? (based[seg] ?? 0) : 0;
     const forward = edgeTime[2 * seg] ?? noEdge;
     if (forward !== noEdge) {
-      const e = cursor[a] ?? 0;
-      cursor[a] = e + 1;
-      to[e] = b;
+      const e = cursor[outA] ?? 0;
+      cursor[outA] = e + 1;
+      to[e] = inB;
       time[e] = (held > 0 ? held : forward) + (delay[nodeB] ?? 0);
     }
     const back = edgeTime[2 * seg + 1] ?? noEdge;
     if (back !== noEdge) {
-      const e = cursor[b] ?? 0;
-      cursor[b] = e + 1;
-      to[e] = a;
+      const e = cursor[outB] ?? 0;
+      cursor[outB] = e + 1;
+      to[e] = inA;
       time[e] = (held > 0 ? held : back) + (delay[nodeA] ?? 0);
     }
   }
@@ -460,14 +476,19 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const zoneOf = tt.zoneOf;
   zoneOf.fill(-1, 0, n);
   const compactSources = new Int32Array(TRAVEL_ZONES).fill(-1);
+  const secondSources = new Int32Array(TRAVEL_ZONES).fill(-1);
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) {
     const s = sources[zone] ?? NONE;
     if (s === NONE) continue;
     const c = index[s] ?? -1;
     compactSources[zone] = c;
     zoneOf[c] = zone;
+    const other = second.get(s);
+    if (other === undefined) continue;
+    secondSources[zone] = other;
+    zoneOf[other] = zone;
   }
-  return { graph: { size: n, first, to, time, zoneOf }, compactSources };
+  return { graph: { size: n, first, to, time, zoneOf }, compactSources, secondSources };
 }
 
 /**
@@ -508,7 +529,7 @@ function startRebuild(tt: TravelTimes, basis: Float32Array | null): void {
   if (tt.found === null || tt.foundAt !== tt.events || tt.foundLimit !== nodeIdLimit(tt.net)) findStart(tt);
   const sources = tt.found as Int32Array;
   tt.found = null;
-  const { graph, compactSources } = compact(tt, sources, basis);
+  const { graph, compactSources, secondSources } = compact(tt, sources, basis);
   const rows: number[] = [];
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((compactSources[zone] ?? -1) >= 0) rows.push(zone);
   tt.dist = room(tt.dist, graph.size, (k) => new Float64Array(k));
@@ -519,7 +540,7 @@ function startRebuild(tt: TravelTimes, basis: Float32Array | null): void {
   // Built in place over the table in use: nothing reads it until the rebuild is done (`tableOf`).
   tt.table ??= new Uint16Array(TRAVEL_ZONES * TRAVEL_ZONES);
   tt.sources = null;
-  tt.rebuild = { graph, sources, compactSources, rows: Int32Array.from(rows), done: 0, open: false, heapSize: 0, left: 0, reachedCount: 0, table: tt.table };
+  tt.rebuild = { graph, sources, compactSources, secondSources, rows: Int32Array.from(rows), done: 0, open: false, heapSize: 0, left: 0, reachedCount: 0, table: tt.table };
 }
 
 /**
@@ -541,6 +562,16 @@ function openRow(tt: TravelTimes, r: Rebuild): void {
   tt.heapTime[0] = 0;
   tt.heapNode[0] = start;
   r.heapSize = 1;
+  // A source where a ramp meets a highway starts from both carriageways.
+  const other = r.secondSources[zone] ?? -1;
+  if (other >= 0) {
+    dist[other] = 0;
+    reached[1] = other;
+    r.reachedCount = 2;
+    tt.heapTime[1] = 0;
+    tt.heapNode[1] = other;
+    r.heapSize = 2;
+  }
   r.left = r.rows.length;
   const row = zone * TRAVEL_ZONES;
   r.table.fill(UNREACHED, row, row + TRAVEL_ZONES);
@@ -591,7 +622,8 @@ function searchRow(tt: TravelTimes, r: Rebuild, budget: number): number {
     dist[u] = -1 - t;
     settled++;
     const target = zoneOf[u] ?? -1;
-    if (target >= 0) {
+    // A split source's second carriageway, settled after the first, finds its zone done.
+    if (target >= 0 && table[row + target] === UNREACHED) {
       const seconds = Math.floor(t + 0.5);
       table[row + target] = seconds > LONGEST ? LONGEST : seconds;
       if (--left === 0) break;
