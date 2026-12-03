@@ -66,7 +66,6 @@ import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
 import { BACKWARD, FORWARD, MORNING_PEAK, isRoadSegment, trafficTime } from "./traffic/traffic";
 
-
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 

@@ -109,7 +109,7 @@ import {
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
-import { segmentLoads, segmentWays, trafficColours, type SegmentLoad, type TrafficWay } from "./traffic-load";
+import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 
@@ -607,11 +607,6 @@ export class SimMirror {
   /** Every segment's traffic colour in period `period` on this copy (issue #482, traffic-colours.ts), into `out` when it is large enough. Null before the first snapshot. */
   trafficColours(period: number, out?: Float32Array): { colours: Float32Array; segments: number } | null {
     return this.current ? trafficColours(this.current, period, out) : null;
-  }
-
-  /** Segment `seg`'s load in period `period` each way it is driven on this copy, A to B first, empty where it has no figures (issue #482, #568). */
-  segmentLoads(seg: number, period: number): SegmentLoad[] {
-    return this.current ? segmentLoads(this.current, seg, period) : [];
   }
 
   /** Each way segment `seg` is driven in period `period` on this copy, with its name, cars and capacity, A to B first (#568). */

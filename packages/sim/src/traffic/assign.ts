@@ -62,7 +62,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobData } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, trafficIndex } from "./traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
@@ -854,12 +854,12 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   for (const key of ["volume", "freight", "time", "routed"] as const) {
     const array = o[key] as Float64Array;
     if (array.length !== length) return "its arrays differ in length";
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   for (const key of ZONE_KEYS) {
     const array = o[key] as Float64Array;
     if (array.length !== TRAFFIC_ZONES) return `its ${key} is not one figure a traffic zone`;
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   const made = o["shopTripsMade"] as Float64Array;
   if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
@@ -1125,16 +1125,18 @@ export class ZoneSearch {
   }
 
   /**
-   * Marks in `into`, by node, 1 for every node the last search settled
-   * whose route crosses segment `seg`, and 0 for every other node it
-   * settled. Nodes it did not settle are left as they were.
+   * Marks in `into`, by node, for every node the last search settled whose
+   * route crosses segment `seg`, 1 plus the direction it drives it (#568):
+   * 1 from A to B, 2 back. A route crosses a segment once at most. Every
+   * other node it settled gets 0, and nodes it did not settle are left as
+   * they were.
    */
   crossings(seg: number, into: Uint8Array): void {
     // A node is settled after the node its route comes from.
     for (let i = 0; i < this.settled; i++) {
       const node = this.order[i] ?? 0;
       const via = this.via[node] ?? NONE;
-      into[node] = via === NONE ? 0 : via === seg || into[this.parent[node] ?? 0] === 1 ? 1 : 0;
+      into[node] = via === NONE ? 0 : via === seg ? 1 + (this.viaDir[node] ?? 0) : (into[this.parent[node] ?? 0] ?? 0);
     }
   }
 

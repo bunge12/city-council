@@ -147,7 +147,7 @@ export function TrafficReadout() {
 }
 
 /** One side of the panel's breakdown: where the segment's cars come from, or go to. */
-function TripEnds({ title, id, ends, total, at, more }: { title: string; id: string; ends: TripEnd[]; total: number; at: { x: number; z: number }; more: number }) {
+function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind: string; ends: TripEnd[]; total: number; at: { x: number; z: number }; more: number }) {
   const { mirror } = useServices();
   const connectionAt = (k: number) => {
     const state = mirror.state;
@@ -155,8 +155,8 @@ function TripEnds({ title, id, ends, total, at, more }: { title: string; id: str
     return state && node !== undefined ? { x: state.roads.nodeX[node] ?? 0, z: state.roads.nodeZ[node] ?? 0 } : null;
   };
   return (
-    <div className="trip-ends" id={id}>
-      <h3>{title}</h3>
+    <div className={`trip-ends ${kind}`}>
+      <h4>{title}</h4>
       {ends.length === 0 ? (
         <p className="hint">None.</p>
       ) : (
@@ -196,6 +196,7 @@ export function TrafficPanel() {
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
   const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.volume === null ? null : trafficRatio(w.volume, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
   const fuller = fullerWay(ways);
+  const wayName = (w: { bound: string }) => (ways.length > 1 ? `${w.bound[0]?.toUpperCase() ?? ""}${w.bound.slice(1)}` : "One way");
   const roads = state.roads;
   const a = roads.segA[segment] ?? 0;
   const b = roads.segB[segment] ?? 0;
@@ -229,7 +230,7 @@ export function TrafficPanel() {
             <td />
             {ways.map((w) => (
               <th key={w.dir} scope="col" data-dir={String(w.dir)}>
-                {ways.length > 1 ? `${w.bound[0]?.toUpperCase() ?? ""}${w.bound.slice(1)}` : "One way"}
+                {wayName(w)}
               </th>
             ))}
           </tr>
@@ -276,7 +277,7 @@ export function TrafficPanel() {
         </tbody>
       </table>
       <p className="hint source">
-        Where it comes from and goes to is from the last day's routing of the {periodLabel.toLowerCase()}, both ways together, with the city's people as they are now. The cars above blend that
+        Where it comes from and goes to is from the last day's routing of the {periodLabel.toLowerCase()}, each way apart, with the city's people as they are now. The cars above blend that
         day with the days before, so the two can differ.
       </p>
       {current?.status !== "done" ? (
@@ -304,8 +305,20 @@ export function TrafficPanel() {
               <span className="swatch" style={{ background: hex(TRAFFIC_SCALE.marks.both) }} /> both
             </span>
           </div>
-          <TripEnds title="Comes from" id="traffic-origins" ends={summary.origins.slice(0, listed)} total={summary.cars} at={at} more={Math.max(0, summary.origins.length - listed)} />
-          <TripEnds title="Goes to" id="traffic-destinations" ends={summary.destinations.slice(0, listed)} total={summary.cars} at={at} more={Math.max(0, summary.destinations.length - listed)} />
+          {/* Each way the road is driven lists its own origins and destinations (#568), in the table's order. */}
+          {ways.map((w) => {
+            const trips = summary.ways[w.dir];
+            if (!trips) return null;
+            return (
+              <div key={w.dir} className="traffic-way-trips" id={`traffic-trips-${w.dir}`} data-dir={String(w.dir)} data-cars={String(trips.cars)}>
+                <h3>
+                  {wayName(w)}, {formatCars(trips.cars)} cars
+                </h3>
+                <TripEnds title="Comes from" kind="traffic-origins" ends={trips.origins.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.origins.length - listed)} />
+                <TripEnds title="Goes to" kind="traffic-destinations" ends={trips.destinations.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.destinations.length - listed)} />
+              </div>
+            );
+          })}
         </>
       ) : null}
     </section>

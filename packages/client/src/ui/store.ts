@@ -449,7 +449,6 @@ export function setTrafficHover(hover: TrafficHover | null): void {
     current.period === hover.period &&
     sameWays(current.ways, hover.ways)
   )
-
     return;
   useTrafficHover.setState({ hover });
 }

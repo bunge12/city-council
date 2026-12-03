@@ -198,29 +198,33 @@ describe("assignedRoute (#489)", () => {
 });
 
 describe("segmentTrips (#489)", () => {
-  it("finds pairs whose cars add up to each segment's volume in the last pass", () => {
-    const routed = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
-    const pass = { cars: bySegment(routed.cars), freight: bySegment(routed.freight) };
+  it("finds pairs whose cars add up to each direction's volume in the last pass", () => {
+    // By edge, `2 * seg + dir` (#568).
+    const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
     let checked = 0;
     let inside = 0;
+    let backward = 0;
     for (let seg = 0; seg < segmentIdLimit(town.roads); seg++) {
       if (!isRoadSegment(town.roads, seg)) continue;
       const answer = segmentTrips(town, seg, MORNING);
       if (!answer.ok) throw new Error(answer.reason);
-      const cars = answer.cars.reduce((s, c) => s + c, 0);
-      const freight = answer.freight.reduce((s, c) => s + c, 0);
-      expect(cars, `segment ${seg}`).toBeCloseTo((pass.cars[seg] ?? 0) / CAR_UNITS, 9);
-      expect(freight, `segment ${seg}`).toBeCloseTo((pass.freight[seg] ?? 0) / CAR_UNITS, 9);
-      // By origin, then destination, each pair once.
-      for (let i = 1; i < answer.origin.length; i++) {
-        const before = (answer.origin[i - 1] ?? 0) * 4096 + (answer.destination[i - 1] ?? 0);
-        expect((answer.origin[i] ?? 0) * 4096 + (answer.destination[i] ?? 0)).toBeGreaterThan(before);
+      for (let dir = 0; dir < 2; dir++) {
+        const cars = answer.cars.reduce((s, c, i) => (answer.dir[i] === dir ? s + c : s), 0);
+        const freight = answer.freight.reduce((s, c, i) => (answer.dir[i] === dir ? s + c : s), 0);
+        expect(cars, `segment ${seg} direction ${dir}`).toBeCloseTo((pass.cars[2 * seg + dir] ?? 0) / CAR_UNITS, 9);
+        expect(freight, `segment ${seg} direction ${dir}`).toBeCloseTo((pass.freight[2 * seg + dir] ?? 0) / CAR_UNITS, 9);
       }
+      // By origin, then destination, then direction, each pair once a direction.
+      const key = (i: number) => ((answer.origin[i] ?? 0) * 4096 + (answer.destination[i] ?? 0)) * 2 + (answer.dir[i] ?? 0);
+      for (let i = 1; i < answer.origin.length; i++) expect(key(i)).toBeGreaterThan(key(i - 1));
+      const cars = answer.cars.reduce((s, c) => s + c, 0);
+      if (answer.dir.some((d, i) => d === 1 && (answer.cars[i] ?? 0) > 0)) backward++;
       if (cars > 0) checked++;
       if (answer.origin.some((o, i) => o === answer.destination[i])) inside++;
     }
     expect(checked).toBeGreaterThan(20);
     expect(inside, "a segment that carries trips inside one zone").toBeGreaterThan(0);
+    expect(backward, "a segment driven from B to A").toBeGreaterThan(0);
   });
 
   it("lists exactly the pairs whose assigned route crosses the segment", () => {

@@ -50,7 +50,8 @@ import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
-import { TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
+import { ROAD_TYPES } from "../roads/balance";
+import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
@@ -168,13 +169,19 @@ export function assignedRoute(state: Readonly<SimState>, origin: number, destina
 
 // ---- The pairs on a segment ----
 
-/** The pairs whose route in the last pass crosses a segment, by origin then destination ascending, with their cars and the freight part of them. */
+/**
+ * The pairs whose route in the last pass crosses a segment, by origin then
+ * destination ascending, then direction, with their cars, the freight part
+ * of them and the direction they drive it (#568): `FORWARD`, from node A to
+ * node B, or `BACKWARD`.
+ */
 export interface SegmentTrips {
   ok: true;
   origin: Int32Array;
   destination: Int32Array;
   cars: Float64Array;
   freight: Float64Array;
+  dir: Uint8Array;
 }
 
 /** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
@@ -193,8 +200,10 @@ function routedInput(state: SimState, period: number): AssignmentInput {
  * on the segment when it is one of the zone's own streets, with its share
  * of them by length, as the pass loads it. So while the pops and the city
  * are as the pass found them, the cars add up to the segment's volume in
- * that pass, both directions together (#568), before the blend: not the blended volume the city has. The
- * trips are the pops' as they are now (see the top of the file). About one
+ * that pass, each direction's pairs to that direction's (#568), before the
+ * blend: not the blended volume the city has. A trip inside one zone goes
+ * half each way on a two-way street and all from A to B on a one-way, as the
+ * pass loads it. The trips are the pops' as they are now (see the top of the file). About one
  * pass of searches, run where it is asked, which on the sim worker holds up
  * the steps. Changes nothing.
  */
@@ -209,12 +218,15 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   const destination: number[] = [];
   const cars: number[] = [];
   const freight: number[] = [];
-  const add = (o: number, d: number, c: number, f: number): void => {
+  const dirs: number[] = [];
+  const add = (o: number, d: number, c: number, f: number, dir: number): void => {
     origin.push(o);
     destination.push(d);
     cars.push(c / CAR_UNITS);
     freight.push(f / CAR_UNITS);
+    dirs.push(dir);
   };
+  const oneWay = ROAD_TYPES[input.segType[segment] ?? 0]?.oneWay === true;
   // By search: which of the nodes it settled have a route that crosses the segment.
   const crossing = new Map<ZoneSearch, Uint8Array>();
   const marks = (search: ZoneSearch): Uint8Array => {
@@ -231,16 +243,28 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
       for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
         if (work.ownSeg[k] !== segment) continue;
         const share = work.ownShare[k] ?? 0;
-        if (share > 0) add(o, o, c * share, f * share);
+        if (share <= 0) continue;
+        // Half each way on a two-way street, all of it A to B on a one-way, as the pass loads it.
+        if (oneWay) add(o, o, c * share, f * share, FORWARD);
+        else for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) add(o, o, c * share * 0.5, f * share * 0.5, dir);
       }
     },
     route: (o, d, c, f, local, node, group, arrive) => {
-      if (marks(local)[node] === 1 || (group !== null && marks(group)[arrive] === 1)) add(o, d, c, f);
+      // 1 plus the direction where the route crosses the segment, 0 where it does not.
+      const mark = (marks(local)[node] ?? 0) || (group !== null ? (marks(group)[arrive] ?? 0) : 0);
+      if (mark !== 0) add(o, d, c, f, mark - 1);
     },
   });
   // By origin, then destination: the walk goes group by group.
-  const order = origin.map((_, i) => i).sort((a, b) => (origin[a] ?? 0) - (origin[b] ?? 0) || (destination[a] ?? 0) - (destination[b] ?? 0));
-  return { ok: true, origin: Int32Array.from(order, (i) => origin[i] ?? 0), destination: Int32Array.from(order, (i) => destination[i] ?? 0), cars: Float64Array.from(order, (i) => cars[i] ?? 0), freight: Float64Array.from(order, (i) => freight[i] ?? 0) };
+  const order = origin.map((_, i) => i).sort((a, b) => (origin[a] ?? 0) - (origin[b] ?? 0) || (destination[a] ?? 0) - (destination[b] ?? 0) || (dirs[a] ?? 0) - (dirs[b] ?? 0));
+  return {
+    ok: true,
+    origin: Int32Array.from(order, (i) => origin[i] ?? 0),
+    destination: Int32Array.from(order, (i) => destination[i] ?? 0),
+    cars: Float64Array.from(order, (i) => cars[i] ?? 0),
+    freight: Float64Array.from(order, (i) => freight[i] ?? 0),
+    dir: Uint8Array.from(order, (i) => dirs[i] ?? 0),
+  };
 }
 
 // ---- The pops on a pair ----

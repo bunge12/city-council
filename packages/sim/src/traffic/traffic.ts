@@ -319,7 +319,7 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
     if (length === -1) length = array.length;
     if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0) return "it has figures from no job";
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
@@ -327,22 +327,37 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
     if (array.length !== 0 && array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure set a traffic zone`;
     if (from === -1 && array.length !== 0) return "it has figures from no job";
-    for (const v of array) if (!(v >= 0 && v < Infinity)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   const made = t["shopTripsMade"];
   if (typeof made !== "number" || !(made >= 0 && made < Infinity)) return "its shopping trips made are not a finite number of at least 0";
   return null;
 }
 
+/**
+ * Whether every figure in `array` is a finite number of at least 0. An
+ * indexed loop: `for...of` over a typed array boxed each figure, and on the
+ * sim thread the check of each landing's output alone came to about a
+ * gigabyte of garbage an hour of the soak once the figures went by
+ * direction, enough to add a third more full collections (#568).
+ */
+export function finiteFigures(array: Float64Array): boolean {
+  for (let i = 0; i < array.length; i++) {
+    const v = array[i] as number;
+    if (!(v >= 0 && v < Infinity)) return false;
+  }
+  return true;
+}
+
 // ---- Deltas ----
 
 /**
  * How the traffic changed since a host last sent it (M5-13, protocol
- * version 37; each direction's figures since version 43, #568):
- the stamps that changed, and every figure when a job
- * landed, the per-zone ones too since protocol version 39 (#480). Plain typed arrays: the stamps copies, and the figures state's
- * own, which the next landing writes into, so they must not be moved: the
- * transport copies them as it sends the delta.
+ * version 37, each direction's figures since version 43, #568): the stamps
+ * that changed, and every figure when a job landed, the per-zone ones too
+ * since protocol version 39 (#480). Plain typed arrays: the stamps copies,
+ * and the figures state's own, which the next landing writes into, so they
+ * must not be moved: the transport copies them as it sends the delta.
  */
 export interface TrafficDelta {
   /** The stamp array's length now. */

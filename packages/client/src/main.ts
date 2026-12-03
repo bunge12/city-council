@@ -1826,12 +1826,15 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     tripMarksFor = trips;
     tripMarks = [];
     if (trips?.status !== "done" || !trips.result.ok) return tripMarks;
+    // The places each direction lists (#568), marked once whichever lists they are on.
     const summary = summariseTrips(trips.result);
     const key = (p: TripPlace) => (p.kind === "zone" ? `z${p.zone}` : `c${p.connection}`);
-    const origins = new Set(summary.origins.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
-    const destinations = new Set(summary.destinations.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
+    const fromList = summary.ways.flatMap((w) => w.origins.slice(0, TRAFFIC_SCALE.listed));
+    const toList = summary.ways.flatMap((w) => w.destinations.slice(0, TRAFFIC_SCALE.listed));
+    const origins = new Set(fromList.map((e) => key(e.place)));
+    const destinations = new Set(toList.map((e) => key(e.place)));
     const seen = new Set<string>();
-    for (const e of [...summary.origins.slice(0, TRAFFIC_SCALE.listed), ...summary.destinations.slice(0, TRAFFIC_SCALE.listed)]) {
+    for (const e of [...fromList, ...toList]) {
       const k = key(e.place);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -2130,7 +2133,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         heard.cars.push(sx);
         // The sim's read-only question, on the mirror's copy, as the cars ask it (traffic-cars.ts): the load the way the car drives (#568).
         const s = state as unknown as Parameters<typeof trafficLoad>[0];
-        load += trafficLoad(s, c.at.seg, c.period, headingDirection(s, c.at.seg, c.at.heading));
+        load += trafficLoad(s, c.at.seg, c.period, headingDirection(s, c.at.seg, c.at.heading, c.at.x, c.at.z));
       }
       heard.load = heard.cars.length > 0 ? load / heard.cars.length : 0;
     }

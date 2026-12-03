@@ -321,7 +321,6 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
       }
     }
     const s = live ? noiseOf(state, seg, v0 + v1, fresh, 0) : 0;
-
     const was = strength[seg] as number;
     const o = seg * STRIDE;
     if (s === was && (s === 0 || sameShape(shape, o))) continue;

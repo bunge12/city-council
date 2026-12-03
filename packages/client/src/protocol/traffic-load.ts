@@ -5,7 +5,7 @@
 // each, for the road shaders (road-meshes.ts). The sim's assignment wrote
 // the figures; nothing here changes them.
 
-import { BACKWARD, FORWARD, ROAD_TYPES, TRAFFIC_DIRECTIONS, isRoadSegment, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, ROAD_TYPES, TRAFFIC_DIRECTIONS, isRoadSegment, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
 import type { TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
 
@@ -32,23 +32,6 @@ export function segmentLoad(state: Readonly<SimState>, seg: number, period: numb
   const capacity = trafficCapacity(state.roads, seg, period, dir);
   const ratio = trafficRatio(volume, capacity);
   return { dir, volume, capacity, ratio, step: trafficStep(ratio) };
-}
-
-/** Segment `seg`'s load in `period` each way it is driven: two for a two-way road, A to B first, one for a one-way. Empty where it has no figures. */
-export function segmentLoads(state: Readonly<SimState>, seg: number, period: number): SegmentLoad[] {
-  const out: SegmentLoad[] = [];
-  for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) {
-    const load = segmentLoad(state, seg, period, dir);
-    if (load) out.push(load);
-  }
-  return out;
-}
-
-/** The fuller of `loads`, the lower direction on a tie, or null for none: what a readout of the whole road leads with. */
-export function fullerLoad(loads: readonly SegmentLoad[]): SegmentLoad | null {
-  let best: SegmentLoad | null = null;
-  for (const load of loads) if (!best || load.ratio > best.ratio) best = load;
-  return best;
 }
 
 /** One way a road is driven, as the readouts list it (#568): its direction, a name for it, and its cars, null with no figures, and capacity in the period. */
@@ -83,17 +66,19 @@ export function segmentWays(state: Readonly<SimState>, seg: number, period: numb
 }
 
 /**
- * The direction a car heading `heading` radians (atan2 of z over x, as the
- * cars keep it) drives segment `seg`: `FORWARD` when it heads more toward
- * node B than node A.
+ * The direction a car at (x, z) heading `heading` radians (atan2 of z over
+ * x, as the cars keep it) drives segment `seg`: `FORWARD` when its heading
+ * runs with the segment's A-to-B tangent at the point nearest the car. The
+ * tangent there, not the chord from A to B, so a car on a hairpin reads the
+ * way it drives.
  */
-export function headingDirection(state: Readonly<SimState>, seg: number, heading: number): number {
-  const net = state.roads;
-  const a = net.segA[seg] ?? 0;
-  const b = net.segB[seg] ?? 0;
-  const dx = (net.nodeX[b] ?? 0) - (net.nodeX[a] ?? 0);
-  const dz = (net.nodeZ[b] ?? 0) - (net.nodeZ[a] ?? 0);
-  return Math.cos(heading) * dx + Math.sin(heading) * dz >= 0 ? FORWARD : BACKWARD;
+export function headingDirection(state: Readonly<SimState>, seg: number, heading: number, x: number, z: number): number {
+  const q = segmentQuad(state.roads, seg);
+  const { t } = nearestOnQuad(q, x, z);
+  // The quadratic's derivative at t, halved: (1 - t)(C - A) + t(B - C).
+  const tx = (1 - t) * (q.cx - q.ax) + t * (q.bx - q.cx);
+  const tz = (1 - t) * (q.cz - q.az) + t * (q.bz - q.cz);
+  return Math.cos(heading) * tx + Math.sin(heading) * tz >= 0 ? FORWARD : BACKWARD;
 }
 
 /**

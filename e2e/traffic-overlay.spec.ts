@@ -179,11 +179,12 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   await expect(ways.locator(`.traffic-share[data-dir="${north}"]`)).toHaveAttribute("data-step", OVER);
   const southVolume = Number(await ways.locator(`.traffic-volume[data-dir="${south}"]`).getAttribute("data-volume"));
   expect(southVolume).toBeLessThan(volume);
-  const origins = page.locator("#traffic-origins li");
-  const destinations = page.locator("#traffic-destinations li");
+  // Each direction lists its own trips (#568): the northbound ones are the morning's commute.
+  const origins = page.locator(`#traffic-trips-${north} .traffic-origins li`);
+  const destinations = page.locator(`#traffic-trips-${north} .traffic-destinations li`);
   await expect(origins.first()).toBeVisible();
   await expect(destinations.first()).toBeVisible();
-  // Most of the morning's cars come from the towers, south of the avenue, and go north, to the offices or out of the city.
+  // Most of the northbound cars come from the towers, south of the avenue, and go north, to the offices or out of the city.
   const zoneMiddleZ = (place: string): number => {
     const [kind, id] = place.split(" ");
     if (kind === "outside") return 0;
@@ -201,8 +202,9 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   expect(pairsCars).toBeGreaterThan((volume + southVolume) * 0.5);
   expect(pairsCars).toBeLessThan((volume + southVolume) * 1.5);
 
-  // Each zone listed is marked on the map, once even when it is on both lists.
-  const listed = new Set([...(await origins.evaluateAll((li) => li.map((l) => l.getAttribute("data-place")))), ...(await destinations.evaluateAll((li) => li.map((l) => l.getAttribute("data-place"))))]);
+  // Each zone listed, either way, is marked on the map, once even when it is on more than one list.
+  const everyEnd = page.locator("#traffic-panel .trip-ends li");
+  const listed = new Set(await everyEnd.evaluateAll((li) => li.map((l) => l.getAttribute("data-place"))));
   await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficMarks"] ?? 0))).toBe(listed.size);
   await page.mouse.move(5, 400);
   await look(page, mid.x, mid.z, 900);

@@ -7,7 +7,7 @@ import { BACKWARD, FORWARD, OUTSIDE_DESTINATION, PERIODS, ROAD_TYPES, TRAFFIC_FI
 import { TRAFFIC_SCALE } from "../src/render/config";
 import { DEFAULT_PERIOD, PERIOD_LABELS, isPeriod, trafficColour, trafficRatio, trafficRgb, trafficStep } from "../src/render/traffic-colours";
 import { linearRgb } from "../src/render/road-geometry";
-import { boundOf, segmentLoad, segmentLoads, segmentWays, trafficColours } from "../src/protocol/traffic-load";
+import { boundOf, headingDirection, segmentLoad, segmentWays, trafficColours } from "../src/protocol/traffic-load";
 import { OVERLAYS, showsCells, toggledOverlay } from "../src/ui/overlays";
 import { SHORTCUTS } from "../src/ui/shortcuts";
 import { setTrafficPeriod, setTrafficSegment, toggleOverlay, useUi } from "../src/ui/store";
@@ -168,8 +168,6 @@ describe("the colours the mirror writes for the road shaders", () => {
     expectRgb(morning.colours, oneWay, FORWARD, 0.6);
     expectRgb(morning.colours, oneWay, BACKWARD, 0.6);
     expect(segmentLoad(state, oneWay, 0, BACKWARD)).toBe(null);
-    expect(segmentLoads(state, oneWay, 0).map((l) => l.dir)).toEqual([FORWARD]);
-    expect(segmentLoads(state, avenue, 0).map((l) => l.dir)).toEqual([FORWARD, BACKWARD]);
     const evening = trafficColours(state, 2, morning.colours);
     // The same array, written again, the avenue's sides the other way round.
     expect(evening.colours).toBe(morning.colours);
@@ -205,6 +203,22 @@ describe("the colours the mirror writes for the road shaders", () => {
     expect(boundOf(0, 10)).toBe("southbound");
     expect(boundOf(-10, 3)).toBe("westbound");
   });
+
+  it("reads a car's direction from the road's tangent where the car is, so a hairpin's far leg reads right", () => {
+    // A hairpin from A (0, 0) out east round the control point (200, 50) and back to B (0, 100): B lies due south of A.
+    const roads = { segA: [0], segB: [1], nodeX: [0, 0], nodeZ: [0, 100], segCX: [200], segCZ: [50] };
+    const state = { roads } as unknown as SimState;
+    // Near A, A-to-B traffic heads east, away from B as the chord has it.
+    expect(headingDirection(state, 0, 0, 10, 2)).toBe(FORWARD);
+    expect(headingDirection(state, 0, Math.PI, 10, 2)).toBe(BACKWARD);
+    // Near B it heads west, back toward the start.
+    expect(headingDirection(state, 0, Math.PI, 10, 98)).toBe(FORWARD);
+    expect(headingDirection(state, 0, 0, 10, 98)).toBe(BACKWARD);
+    // On a straight road the tangent is the chord.
+    const straight = { roads: { ...roads, segCX: [0], segCZ: [50] } } as unknown as SimState;
+    expect(headingDirection(straight, 0, Math.PI / 2, 1, 40)).toBe(FORWARD);
+    expect(headingDirection(straight, 0, -Math.PI / 2, 1, 40)).toBe(BACKWARD);
+  });
 });
 
 describe("where a road's traffic comes from and goes to", () => {
@@ -214,26 +228,37 @@ describe("where a road's traffic comes from and goes to", () => {
     destination: Int32Array.of(40, OUTSIDE_DESTINATION + 1, 40, 10),
     cars: Float64Array.of(5, 20, 7, 3),
     freight: Float64Array.of(0, 2, 0, 0),
+    dir: Uint8Array.of(0, 1, 0, 1),
   };
 
-  it("sums the pairs by origin and by destination, the most cars first", () => {
+  it("sums each direction's pairs by origin and by destination, the most cars first", () => {
     const s = summariseTrips(trips);
     expect(s.cars).toBe(35);
     expect(s.freight).toBe(2);
     expect(s.pairs).toBe(4);
-    expect(s.origins).toEqual([
-      { place: { kind: "zone", zone: 10 }, cars: 25 },
+    const [ahead, back] = s.ways;
+    expect(ahead?.dir).toBe(FORWARD);
+    expect(ahead?.cars).toBe(12);
+    expect(ahead?.origins).toEqual([
       { place: { kind: "zone", zone: 12 }, cars: 7 },
+      { place: { kind: "zone", zone: 10 }, cars: 5 },
+    ]);
+    expect(ahead?.destinations).toEqual([{ place: { kind: "zone", zone: 40 }, cars: 12 }]);
+    expect(back?.dir).toBe(BACKWARD);
+    expect(back?.cars).toBe(23);
+    expect(back?.origins).toEqual([
+      { place: { kind: "zone", zone: 10 }, cars: 20 },
       { place: { kind: "zone", zone: 30 }, cars: 3 },
     ]);
-    expect(s.destinations).toEqual([
+    expect(back?.destinations).toEqual([
       { place: { kind: "outside", connection: 1 }, cars: 20 },
-      { place: { kind: "zone", zone: 40 }, cars: 12 },
       { place: { kind: "zone", zone: 10 }, cars: 3 },
     ]);
     // Every car is on one side and the other.
-    expect(s.origins.reduce((n, e) => n + e.cars, 0)).toBe(s.cars);
-    expect(s.destinations.reduce((n, e) => n + e.cars, 0)).toBe(s.cars);
+    for (const w of s.ways) {
+      expect(w.origins.reduce((n, e) => n + e.cars, 0)).toBe(w.cars);
+      expect(w.destinations.reduce((n, e) => n + e.cars, 0)).toBe(w.cars);
+    }
   });
 
   it("marks a zone by its square and says where it lies from the road", () => {
