@@ -462,7 +462,7 @@ function carCard(car: Car): CarCard {
     const b = mirror.building(id);
     return b ? buildingLines(b).title : "Gone";
   };
-  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
+  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.

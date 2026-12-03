@@ -535,7 +535,8 @@ export const useSound = create<SoundSettings>(() => ({ ...DEFAULT_SOUND }));
 
 /**
  * The car the player clicked (M5-19): the pop it stands for, how many
- * people, its home, its workplace or shop, and where it is going. Its own
+ * people, its home and that home's density, its workplace or shop, and
+ * where it is going. Its own
  * store. `following` is the player's Follow: the page keeps the camera on
  * the car while it is set and clears it when the car arrives or the player
  * moves the camera.
@@ -548,6 +549,8 @@ export interface CarCard {
   trip: number;
   home: number;
   place: number;
+  /** The home's density, 1 for a house, or null when the home is gone: the card calls a density 1 pop a household and a denser one a block (M5-28). */
+  homeDensity: number | null;
   homeName: string;
   placeName: string;
   /** Where it is going, in words. */
