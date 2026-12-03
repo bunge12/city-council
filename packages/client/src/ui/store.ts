@@ -24,6 +24,7 @@ import { INITIAL_ZONE_TOOL, type ZonePreview, type ZoneToolState } from "../tool
 import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
 import { DEFAULT_PERIOD, isPeriod } from "../render/traffic-colours";
 import type { PlanItemReadout } from "./plan-lines";
+import type { TrafficWay } from "../protocol/traffic-load";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
 export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, PlanModeState {
@@ -425,15 +426,18 @@ export interface LandValueHover {
   roadType: number;
 }
 
-/** A road under the pointer while the traffic overlay is on and no tool is (issue #482): its type and load in the chosen period, or null where it has no figures yet. */
+/** A road under the pointer while the traffic overlay is on and no tool is (issue #482): its type and its load each way it is driven in the chosen period (#568), a volume null where it has no figures yet. */
 export interface TrafficHover {
   x: number;
   y: number;
   segment: number;
   roadType: number;
   period: number;
-  volume: number | null;
-  capacity: number;
+  ways: TrafficWay[];
+}
+
+function sameWays(a: readonly TrafficWay[], b: readonly TrafficWay[]): boolean {
+  return a.length === b.length && a.every((w, i) => w.dir === b[i]?.dir && w.bound === b[i]?.bound && w.volume === b[i]?.volume && w.capacity === b[i]?.capacity);
 }
 
 /**
@@ -464,8 +468,7 @@ export function setTrafficHover(hover: TrafficHover | null): void {
     current.y === hover.y &&
     current.segment === hover.segment &&
     current.period === hover.period &&
-    current.volume === hover.volume &&
-    current.capacity === hover.capacity
+    sameWays(current.ways, hover.ways)
   )
     return;
   useTrafficHover.setState({ hover });

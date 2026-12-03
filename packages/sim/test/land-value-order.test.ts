@@ -33,7 +33,7 @@ import { drawProfile, homeWeight } from "../src/pops/arrivals";
 import { wealthMixAt } from "../src/landvalue/balance";
 import { nextFloat, seedRng } from "../src/rng";
 import { segmentIdLimit } from "../src/roads/network";
-import { MORNING_PEAK, TRAFFIC_PERIODS } from "../src/traffic/traffic";
+import { MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, trafficIndex } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { CELL_KEY_STRIDE } from "../src/zoning/cell-changes";
 import { cellCorners, syncCells } from "../src/zoning/cell-index";
@@ -278,12 +278,15 @@ function expectOrder(state: SimState, when: string): void {
 function landSomeTraffic(state: SimState, seed: number): void {
   const rng = seedRng(seed);
   const n = segmentIdLimit(state.roads);
-  const volume = new Float64Array(n * TRAFFIC_PERIODS);
+  const volume = new Float64Array(n * TRAFFIC_FIGURES);
   for (let seg = 0; seg < n; seg++) {
     const t = ROAD_TYPES[state.roads.segType[seg] ?? 0];
-    if (t) volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] = nextFloat(rng) * 2 * t.lanes * t.capacityPerLane * TRAFFIC_BALANCE.periods.hours.morningPeak;
+    if (!t) continue;
+    // One draw a segment, shared between the directions by their lanes (#568).
+    const load = nextFloat(rng) * 2 * t.capacityPerLane * TRAFFIC_BALANCE.periods.hours.morningPeak;
+    for (let dir = 0; dir < 2; dir++) volume[trafficIndex(seg, MORNING_PEAK, dir)] = load * directionLanes(t, dir);
   }
-  const empty = () => new Float64Array(n * TRAFFIC_PERIODS);
+  const empty = () => new Float64Array(n * TRAFFIC_FIGURES);
   state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: empty(), time: empty(), routed: empty() };
 }
 

@@ -8,7 +8,7 @@
 //
 // With `industry` (M5-20), factories line the quiet street's west side too,
 // for the industry sound.
-import { TRAFFIC_BALANCE, creditMilestones, createState, fundCity, step, submit, trafficVolume, type SimState } from "../packages/sim/src/index";
+import { TRAFFIC_BALANCE, creditMilestones, createState, fundCity, step, submit, trafficRoadVolume, type SimState } from "../packages/sim/src/index";
 import { segmentIdLimit } from "../packages/sim/src/roads/network";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 
@@ -83,9 +83,9 @@ export function carsTown(options: { industry?: boolean } = {}): SimState {
   }
 }
 
-/** The morning volumes on the avenue and the quiet street, for a check that the one is busier. */
+/** The morning volumes on the avenue and the quiet street, both ways together, for a check that the one is busier. */
 export function volumes(state: SimState): { avenue: number; quiet: number; avenueSeg: number; quietSeg: number } {
   const avenueSeg = segmentNear(state, 5420, 960);
   const quietSeg = segmentNear(state, 5250, 1120);
-  return { avenue: trafficVolume(state, avenueSeg, 0), quiet: trafficVolume(state, quietSeg, 0), avenueSeg, quietSeg };
+  return { avenue: trafficRoadVolume(state, avenueSeg, 0), quiet: trafficRoadVolume(state, quietSeg, 0), avenueSeg, quietSeg };
 }

@@ -6,7 +6,9 @@
 // daily assignment job on, so every period has been routed many times over.
 // Every commute from the towers crosses the one avenue between the two
 // districts, which is over capacity in the morning peak, while the back
-// streets of the towers' district are nearly empty.
+// streets of the towers' district are nearly empty. Each direction has its
+// own figures (#568): the avenue's northbound lanes, toward the offices, fill
+// in the morning while its southbound ones stay clear.
 
 import {
   TIME_BALANCE,
@@ -16,6 +18,8 @@ import {
   serialize,
   step,
   submit,
+  BACKWARD,
+  FORWARD,
   trafficCapacity,
   trafficHolds,
   trafficVolume,
@@ -94,11 +98,26 @@ export function middleOf(state: SimState, seg: number): { x: number; z: number }
   return { x: ((r.nodeX[a] ?? 0) + (r.nodeX[b] ?? 0)) / 2, z: ((r.nodeZ[a] ?? 0) + (r.nodeZ[b] ?? 0)) / 2 };
 }
 
-/** Volume over capacity of segment `seg` in `period`, or null without figures. */
-export function ratioOf(state: SimState, seg: number, period: number): number | null {
+/**
+ * Volume over capacity of segment `seg` in `period`, or null without
+ * figures: in direction `dir`, or without it in the fuller of the two, as
+ * the readout gives it (#568).
+ */
+export function ratioOf(state: SimState, seg: number, period: number, dir?: number): number | null {
   if (!trafficHolds(state.traffic, seg)) return null;
-  return trafficVolume(state, seg, period) / trafficCapacity(state.roads, seg, period);
+  const of = (d: number) => {
+    const c = trafficCapacity(state.roads, seg, period, d);
+    return c > 0 ? trafficVolume(state, seg, period, d) / c : 0;
+  };
+  return dir === undefined ? Math.max(of(FORWARD), of(BACKWARD)) : of(dir);
 }
+
+/** The direction of segment `seg` that drives it north, toward lower z: A to B where B is the northern end. */
+export function northboundOf(state: SimState, seg: number): number {
+  const r = state.roads;
+  return (r.nodeZ[r.segB[seg] ?? 0] ?? 0) < (r.nodeZ[r.segA[seg] ?? 0] ?? 0) ? FORWARD : BACKWARD;
+}
+
 
 /** A fixture's money, not a player's: two districts of towers and offices are dear, and the test is about traffic. */
 function fund(state: SimState): void {

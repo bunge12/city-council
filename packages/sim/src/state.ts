@@ -24,7 +24,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 46;
+export const SNAPSHOT_VERSION = 47;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -184,14 +184,15 @@ export interface SimState {
   jobs: JobsState;
   /**
    * The traffic on the roads: each segment's volume, freight, congested
-   * time and the time the last pass routed on in each period, as the last
-   * assignment landed them, and the tick each segment last changed
-   * (traffic/traffic.ts, M5-13). Replaced, never changed in place.
+   * time and the time the last pass routed on in each period and direction
+   * (#568), as the last assignment landed them, and the tick each segment
+   * last changed (traffic/traffic.ts, M5-13). Replaced, never changed in
+   * place.
    */
   traffic: TrafficState;
   /**
-   * By segment id: the congested seconds of each road segment at the
-   * morning peak, copied when the travel table's last rebuild started, which
+   * By edge, `2 * seg + dir` (#568): the congested seconds of each road
+   * segment at the morning peak each way, copied when the travel table's last rebuild started, which
    * its rows read (travel-times.ts, M5-15). Null for a city that has started
    * no rebuild since version 46, which reads free-flow times. Replaced,
    * never changed in place.
