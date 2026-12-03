@@ -109,6 +109,7 @@ import {
   setLandValueHover,
   setLandmarkHover,
   setPanel,
+  setPlanItemHover,
   setRoadHover,
   setTrafficHover,
   setTrafficSegment,
@@ -128,6 +129,7 @@ import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
 import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
+import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
@@ -478,7 +480,7 @@ function carCard(car: Car): CarCard {
     const b = mirror.building(id);
     return b ? buildingLines(b).title : "Gone";
   };
-  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
+  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -2022,6 +2024,33 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     pickedOutlines = picked.size === 0 ? outlines : outlines.map((o) => (picked.has(o.item) ? { ...o, look: "selected" as const } : o));
     return pickedOutlines;
   };
+  // The planned item under the pointer and what its readout says (#513). The item is looked for again when the
+  // ground under the pointer or the outlines change, and its state read again from the mirror's `planPreview`,
+  // which asks the sim worker and keeps the answer, when the copy changes or an answer comes.
+  let planUnderKey = "";
+  let planUnderOutlines: PlanOutline[] | null = null;
+  let planUnder = -1;
+  let planReadoutKey = "";
+  let planReadout: PlanItemReadout | null = null;
+  const planItemReadoutUnder = (cursor: ReturnType<typeof controls.cursor>): PlanItemReadout | null => {
+    const outlines = outlinesNow();
+    const key = cursor ? `${cursor.x.toFixed(1)},${cursor.z.toFixed(1)},${metresPerPixel(cursor).toFixed(3)}` : "";
+    if (key !== planUnderKey || outlines !== planUnderOutlines) {
+      planUnderKey = key;
+      planUnderOutlines = outlines;
+      planUnder = cursor ? planItemAt(outlines, null, cursor.x, cursor.z, metresPerPixel(cursor) * PLAN_OUTLINES.pickPixels) : -1;
+    }
+    const plans = mirror.state?.plans;
+    if (planUnder < 0 || !plans) return null;
+    const readoutKey = `${planUnder}|${mirrorVersion}|${planAnswers}`;
+    if (readoutKey !== planReadoutKey) {
+      planReadoutKey = readoutKey;
+      const next = planItemReadout(plans, planUnder, mirror.planPreview(plans.itemPlan[planUnder] ?? -1));
+      // The same object while it says the same, so the readout is not drawn again every tick.
+      if (!next || !planReadout || !sameReadout(next, planReadout)) planReadout = next;
+    }
+    return planReadout;
+  };
   /** `?nocars` leaves the cars off, so a frame time can be taken with and without them (M5-19). */
   const carsOn = !new URLSearchParams(location.search).has("nocars");
   /** The camera's pose as a key: any move the player makes changes it. */
@@ -2297,8 +2326,27 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
     const planTake = taken && plansNow ? { name: planName(plansNow, taken.plan), compensation: taken.compensation } : null;
-    setBuildingHover(under && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: under, occupants: occupantsOf(under), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
-    document.body.dataset["buildingHover"] = under ? String(under.id) : "";
+    // The planned item under the pointer (#513), with no tool on or a road tool that shows nothing of its own there,
+    // and no overlay's readout. A building's readout wins over a planned road across its lot, but not over its own removal.
+    const toolNow = useUi.getState().tool;
+    const toolSpeaks =
+      toolNow === "road"
+        ? live !== null || offsetCells(snap && !routeTool.active() ? snap : null) !== null || useUi.getState().roadLevel !== "ground"
+        : toolNow === "grid"
+          ? gridNow !== null
+          : toolNow === "upgrade"
+            ? editNow !== null
+            : toolNow === "bulldoze"
+              ? razeNow !== null
+              : toolNow !== null;
+    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || !pointerNow ? null : planItemReadoutUnder(cursor);
+    const removesUnder = planItem?.kind === "removeBuilding" && under !== null && plansNow?.itemRef[planItem.item * ITEM_REF] === under.id;
+    const planShown = planItem && (under === null || removesUnder) ? planItem : null;
+    setPlanItemHover(planShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, readout: planShown } : null);
+    document.body.dataset["planItemHover"] = planShown ? String(planShown.item) : "";
+    const underShown = planShown ? null : under;
+    setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
+    document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
     document.body.dataset["buildingsToClear"] = String((liveClears?.clears?.ids.length ?? 0) + (gridClearsNow?.clears?.ids.length ?? 0));
     buildingMarks.show(
       () => ({

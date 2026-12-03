@@ -63,7 +63,7 @@ test("the job worker runs in the page, and the step on a land tick waits for a l
   const job = flight.find((j) => j.kind === "sum");
   const land = job?.land ?? -1;
   expect(land).toBeGreaterThan(job?.start ?? Infinity);
-  // Any job started later lands later than the test job: the test job's land is 20 ticks after its start, the assignment's 99.
+  // Any job started later lands later than the test job: the test job's land is 20 ticks after its start, the assignment's first part 96 (its last 99, #592).
   const first = Math.min(...flight.map((j) => j.land));
 
   // The sim runs up to the first land tick and stops there.

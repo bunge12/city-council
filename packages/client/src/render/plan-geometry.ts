@@ -149,33 +149,83 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
   return out;
 }
 
+/** Centre-line distances closer than this, metres, count as the same: an item and a stretch of it are sampled apart. */
+const SAME_LINE = 0.25;
+
 /**
- * The item of plan `plan` drawn under ground point (x, z), or -1: the one
- * whose road, kerb to kerb and `slack` metres more, or whose lot, the point
- * is in or nearest. Only items drawn can be picked, so a hidden plan's
- * cannot (M5-05).
+ * The item of plan `plan`, or of any plan when `plan` is null, drawn under
+ * ground point (x, z), or -1: one whose road, kerb to kerb and `slack`
+ * metres more, or whose lot, the point is in or within `slack` of.
+ *
+ * An item the point is inside, kerb to kerb or in its lot, comes before one
+ * it is only near. Among those it is inside: the nearest centre line, a lot
+ * counting as on it; then the smaller outline, so a removal of a stretch is
+ * found on that stretch over an upgrade of the whole road, whichever was
+ * drawn first; then the one drawn last. Among those it is only near: the
+ * one whose kerb or lot edge is nearest. Only items drawn can be picked, so
+ * a hidden plan's cannot (M5-05, #513).
  */
-export function planItemAt(outlines: readonly PlanOutline[], plan: number, x: number, z: number, slack: number): number {
+export function planItemAt(outlines: readonly PlanOutline[], plan: number | null, x: number, z: number, slack: number): number {
   let best = -1;
-  let bestGap = Infinity;
+  let bestInside = false;
+  let bestNear = Infinity;
+  let bestSize = Infinity;
   for (const o of outlines) {
-    if (o.plan !== plan) continue;
-    let gap: number;
+    if (plan !== null && o.plan !== plan) continue;
+    let inside: boolean;
+    // Inside: how far from the centre line. Near: how far past the kerb or the lot's edge.
+    let near: number;
+    let size: number;
     if (o.quad) {
       // The curve lies inside the box of its three points: a point further than the reach from that box is not on it.
       const q = o.quad;
       const reach = o.width / 2 + slack;
       if (x < Math.min(q.ax, q.cx, q.bx) - reach || x > Math.max(q.ax, q.cx, q.bx) + reach || z < Math.min(q.az, q.cz, q.bz) - reach || z > Math.max(q.az, q.cz, q.bz) + reach) continue;
-      gap = distanceToQuad(q, x, z) - o.width / 2;
-    }
-    else if (o.corners) gap = insideLot(o.corners, x, z) ? 0 : distanceToRing(o.corners, x, z);
-    else continue;
-    if (gap <= slack && gap < bestGap) {
-      bestGap = gap;
+      const centre = distanceToQuad(q, x, z);
+      const past = centre - o.width / 2;
+      if (past > slack) continue;
+      inside = past <= 0;
+      near = inside ? centre : past;
+      size = quadLength(q) * o.width;
+    } else if (o.corners) {
+      inside = insideLot(o.corners, x, z);
+      near = inside ? 0 : distanceToRing(o.corners, x, z);
+      if (near > slack) continue;
+      size = lotArea(o.corners);
+    } else continue;
+    let better: boolean;
+    if (best < 0 || inside !== bestInside) better = best < 0 || inside;
+    else if (!inside) better = near <= bestNear;
+    else if (Math.abs(near - bestNear) > SAME_LINE) better = near < bestNear;
+    else better = size <= bestSize;
+    if (better) {
       best = o.item;
+      bestInside = inside;
+      bestNear = near;
+      bestSize = size;
     }
   }
   return best;
+}
+
+/** A road's length along its curve, in the same short pieces `distanceToQuad` measures by. */
+function quadLength(q: Quad): number {
+  const pieces = 24;
+  let length = 0;
+  let prev = quadPoint(q, 0);
+  for (let i = 1; i <= pieces; i++) {
+    const next = quadPoint(q, i / pieces);
+    length += Math.hypot(next.x - prev.x, next.z - prev.z);
+    prev = next;
+  }
+  return length;
+}
+
+/** A lot's area, square metres. */
+function lotArea(c: readonly number[]): number {
+  let twice = 0;
+  for (let i = 0, j = 3; i < 4; j = i++) twice += (c[j * 2] ?? 0) * (c[i * 2 + 1] ?? 0) - (c[i * 2] ?? 0) * (c[j * 2 + 1] ?? 0);
+  return Math.abs(twice) / 2;
 }
 
 /** How far (x, z) is from the line a to b. */

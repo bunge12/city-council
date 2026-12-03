@@ -21,7 +21,7 @@ import { catchUpDerived } from "./derived";
 import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
 import { endTravelStep, stepTravel, travelAfterAssignment } from "./travel-times";
-import { assignmentPeriod } from "./traffic/assign";
+import { assignmentPeriod, landingBasis } from "./traffic/assign";
 import { MORNING_PEAK } from "./traffic/traffic";
 import { settleCells } from "./zoning/cell-index";
 
@@ -143,7 +143,7 @@ export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INL
     catchUpDerived(state);
   });
   // Paused or not, like the cells: a change made while paused still rebuilds.
-  timed(timer, TRAVEL_SYSTEM, () => stepTravel(state));
+  timed(timer, TRAVEL_SYSTEM, () => stepTravel(state, landingBasis));
   if (state.speed === 0) return dropped;
   const trafficFrom = state.traffic.from;
   timed(timer, BACKGROUND_SYSTEM, () => stepJobs(state, jobs));

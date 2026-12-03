@@ -258,43 +258,90 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // so it splits evenly between them on a two-way road, each half against
   // half the lanes, which keeps its time; on a one-way all of it is A to B,
   // and the way back is empty at its free-flow time, as a job leaves it.
-  46: (old) => ({ ...old, version: 47, traffic: trafficByDirection(old["traffic"], old["roads"] as RoadNetwork), travelBasis: basisByDirection(old["travelBasis"]) }),
+  // An assignment in flight, whose output a save stores, splits the same way
+  // (#591): its output held one figure a segment for the period it routed.
+  46: (old) => ({
+    ...old,
+    version: 47,
+    traffic: trafficByDirection(old["traffic"], old["roads"] as RoadNetwork),
+    travelBasis: basisByDirection(old["travelBasis"]),
+    jobs: jobsByDirection(old["jobs"], old["roads"] as RoadNetwork),
+  }),
+  // Version 48 (#592) lands an assignment in parts, one a tick, from its
+  // job's land tick to its last: `land` is the first part's tick, and a
+  // save between them holds the parts landed so far and the job's output.
+  // The shape is the same, so nothing moves. A job saved before has its land
+  // tick on its last, so it lands whole, in one part. The version moves so
+  // an older build refuses a save made part way through a landing as one
+  // from a newer build, not as a damaged one.
+  47: (old) => ({ ...old, version: 48 }),
 };
+
+type Figures = { volume: Float64Array; freight: Float64Array; time: Float64Array; routed: Float64Array };
+
+/**
+ * Writes one segment's version 46 figures, both directions together, into
+ * `out` at `at` (A to B) and `at + 1` (B to A) as version 47 holds them:
+ * halved on a two-way road, all A to B on a one-way with the way back empty
+ * at its free-flow time once a pass has landed.
+ */
+function splitFigures(roads: RoadNetwork, seg: number, v: number, f: number, t: number, r: number, out: Figures, at: number): void {
+  const oneWay = isSegment(roads, seg) && roads.segNetwork[seg] === NETWORK_ROAD && (ROAD_TYPES[roads.segType[seg] ?? 0]?.oneWay ?? false);
+  if (oneWay) {
+    const t0 = freeFlowTime(roads, seg, true);
+    out.volume[at] = v;
+    out.freight[at] = f;
+    out.time[at] = t;
+    out.routed[at] = r;
+    // The way back carries nobody, at the free-flow time once a pass has landed, as an assignment leaves it.
+    out.time[at + 1] = t > 0 ? t0 : 0;
+    out.routed[at + 1] = r > 0 ? t0 : 0;
+  } else {
+    // A halving is exact, so the two halves add back to the old volume.
+    out.volume[at] = out.volume[at + 1] = v / 2;
+    out.freight[at] = out.freight[at + 1] = f / 2;
+    out.time[at] = out.time[at + 1] = t;
+    out.routed[at] = out.routed[at + 1] = r;
+  }
+}
 
 /** Version 46 traffic, by segment and period, with each figure split into the two directions version 47 holds (#568). */
 export function trafficByDirection(value: unknown, roads: RoadNetwork): Record<string, unknown> {
-  const traffic = value as Record<string, unknown> & { volume: Float64Array; freight: Float64Array; time: Float64Array; routed: Float64Array };
+  const traffic = value as Record<string, unknown> & Figures;
   const periods = TRAFFIC_PERIODS;
   const segs = Math.floor(traffic.volume.length / periods);
   const out = { volume: new Float64Array(segs * TRAFFIC_FIGURES), freight: new Float64Array(segs * TRAFFIC_FIGURES), time: new Float64Array(segs * TRAFFIC_FIGURES), routed: new Float64Array(segs * TRAFFIC_FIGURES) };
   for (let seg = 0; seg < segs; seg++) {
-    const oneWay = isSegment(roads, seg) && roads.segNetwork[seg] === NETWORK_ROAD && (ROAD_TYPES[roads.segType[seg] ?? 0]?.oneWay ?? false);
-    const t0 = oneWay ? freeFlowTime(roads, seg, true) : 0;
     for (let p = 0; p < periods; p++) {
       const from = seg * periods + p;
-      const at = trafficIndex(seg, p, FORWARD);
-      const v = traffic.volume[from] ?? 0;
-      const f = traffic.freight[from] ?? 0;
-      const t = traffic.time[from] ?? 0;
-      const r = traffic.routed[from] ?? 0;
-      if (oneWay) {
-        out.volume[at] = v;
-        out.freight[at] = f;
-        out.time[at] = t;
-        out.routed[at] = r;
-        // The way back carries nobody, at the free-flow time once a pass has landed, as an assignment leaves it.
-        out.time[at + 1] = t > 0 ? t0 : 0;
-        out.routed[at + 1] = r > 0 ? t0 : 0;
-      } else {
-        // A halving is exact, so the two halves add back to the old volume.
-        out.volume[at] = out.volume[at + 1] = v / 2;
-        out.freight[at] = out.freight[at + 1] = f / 2;
-        out.time[at] = out.time[at + 1] = t;
-        out.routed[at] = out.routed[at + 1] = r;
-      }
+      splitFigures(roads, seg, traffic.volume[from] ?? 0, traffic.freight[from] ?? 0, traffic.time[from] ?? 0, traffic.routed[from] ?? 0, out, trafficIndex(seg, p, FORWARD));
     }
   }
   return { ...traffic, ...out };
+}
+
+/**
+ * Version 46 background jobs with each assignment in flight's output split
+ * into the two directions a segment version 47's output holds (#591). Its
+ * volumes, freight and times were one figure a segment, for the one period
+ * it routed; they become one an edge, `2 * seg` from A to B and
+ * `2 * seg + 1` back, split as the city's traffic is.
+ */
+export function jobsByDirection(value: unknown, roads: RoadNetwork): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const jobs = value as Record<string, unknown>;
+  if (!Array.isArray(jobs["flight"])) return value;
+  const flight = (jobs["flight"] as unknown[]).map((job) => {
+    const j = job as Record<string, unknown> | null;
+    if (j === null || typeof j !== "object" || j["kind"] !== "assignment") return job;
+    const output = j["output"] as (Record<string, unknown> & Figures) | null;
+    if (output === null || typeof output !== "object" || !(output.volume instanceof Float64Array)) return job;
+    const segs = output.volume.length;
+    const out = { volume: new Float64Array(2 * segs), freight: new Float64Array(2 * segs), time: new Float64Array(2 * segs), routed: new Float64Array(2 * segs) };
+    for (let seg = 0; seg < segs; seg++) splitFigures(roads, seg, output.volume[seg] ?? 0, output.freight[seg] ?? 0, output.time[seg] ?? 0, output.routed[seg] ?? 0, out, 2 * seg);
+    return { ...j, output: { ...output, ...out } };
+  });
+  return { ...jobs, flight };
 }
 
 /** A version 46 copy of congested times, by segment, with each segment's time for both directions, by edge, as version 47 holds it (#568). */

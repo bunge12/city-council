@@ -35,7 +35,7 @@ import {
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
-import { buildPlanGeometry, outlinesKey, planOutlines } from "../src/render/plan-geometry";
+import { buildPlanGeometry, outlinesKey, planItemAt, planOutlines } from "../src/render/plan-geometry";
 import { BulldozeToolController, INITIAL_BULLDOZE_TOOL, type BulldozeToolState } from "../src/tools/bulldoze-tool";
 import { DEFAULT_GUIDES } from "../src/tools/config";
 import { EditToolController, INITIAL_EDIT_TOOL, PLAN_NO_REVERSE, type EditToolState } from "../src/tools/edit-tool";
@@ -496,5 +496,41 @@ describe("the plans on the map", () => {
     // The key changes when an item does, so only its chunk is built again.
     const moved = outlines.map((o, i) => (i === 0 && o.quad ? { ...o, quad: { ...o.quad, bx: o.quad.bx + 4 } } : o));
     expect(outlinesKey(moved)).not.toBe(outlinesKey(outlines));
+  });
+
+  it("finds the planned item under the pointer, of any plan shown, and nothing of a hidden plan (#513)", async () => {
+    const t = setup();
+    await t.apply();
+    const seg = street(t.copy());
+    const house = firstHouse(t.copy());
+    t.drafter.toggle();
+    t.set({ tool: "road", roadType: "avenue" });
+    t.road.click({ x: 4440, z: 4700 });
+    t.road.click({ x: 4560, z: 4700 });
+    t.set({ tool: "upgrade" });
+    t.edit.click(seg, [0.6, 0.9]);
+    t.set({ tool: "bulldoze" });
+    t.bulldoze.click({ kind: "road", id: seg, section: [0.1, 0.4] });
+    t.bulldoze.click({ kind: "building", id: house });
+    await t.apply();
+    const state = t.copy();
+    const lotOf = (id: number) => (isBuilding(state.buildings, id) ? [4300, 4560, 4310, 4560, 4310, 4570, 4300, 4570] : null);
+    const outlines = planOutlines(state.plans, state.roads, [], lotOf);
+    const [road, upgrade, removal, building] = outlines;
+    if (!road?.quad || !upgrade?.quad || !removal?.quad || !building) throw new Error("not every item is drawn");
+    const mid = (o: { quad: { ax: number; az: number; bx: number; bz: number } }) => ({ x: (o.quad.ax + o.quad.bx) / 2, z: (o.quad.az + o.quad.bz) / 2 });
+    const at = (p: { x: number; z: number }, list = outlines) => planItemAt(list, null, p.x, p.z, 2);
+    // Each by its outline, the removal by its stretch and the building by its lot.
+    expect(at(mid({ quad: road.quad }))).toBe(road.item);
+    expect(at(mid({ quad: upgrade.quad }))).toBe(upgrade.item);
+    expect(at(mid({ quad: removal.quad }))).toBe(removal.item);
+    expect(at({ x: 4305, z: 4565 })).toBe(building.item);
+    // Off every item, nothing.
+    expect(at({ x: 4440, z: 4800 })).toBe(-1);
+    // Hidden, the plan's items are not drawn, so the pointer finds none of them.
+    const plan = t.ui().planChosen ?? -1;
+    const hidden = planOutlines(state.plans, state.roads, [plan], lotOf);
+    expect(at(mid({ quad: road.quad }), hidden)).toBe(-1);
+    expect(at({ x: 4305, z: 4565 }, hidden)).toBe(-1);
   });
 });

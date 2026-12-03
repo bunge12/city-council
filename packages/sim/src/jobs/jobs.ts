@@ -9,6 +9,12 @@
 // is chosen on the start tick from `landAfterTicks` in jobs.json, never from
 // the machine, so the city is the same however fast the worker was.
 //
+// A kind may land its output over several ticks (`landTicks`, #592): `apply`
+// then runs once a tick, part by part, on the `landTicks` ticks that end
+// `landAfterTicks` after the start, and the job stays in flight, its output
+// in state, until the last. Each part is fixed when the job starts, so a
+// slow step never takes a part sooner or later (CLAUDE.md rule 5).
+//
 // State records each job in flight: its kind, its start tick and its land
 // tick. Where its work happens is the host's business, through a
 // `JobRunner`. The step hands the runner the input on the start tick and
@@ -45,12 +51,19 @@ export interface JobInFlight {
   kind: string;
   /** The tick whose step started it and took its input. */
   start: number;
-  /** The tick whose step applies its output: `start` plus the kind's `landAfterTicks`. */
+  /**
+   * The tick whose step applies its output, or its first part for a kind
+   * that lands over several ticks: `start` plus the kind's
+   * `landAfterTicks`, less its `landTicks`, plus 1. Its last part lands on
+   * `start` plus `landAfterTicks` (`lastLandTick`). A job saved before
+   * #592 lands on its last tick, in one part.
+   */
   land: number;
   /**
    * The output, once whoever holds it put it here: a save, which finishes
-   * the job first, or `INLINE_JOBS`. Null while a worker has it. Left out
-   * of the state hash (`hashableJobs`).
+   * the job first, `INLINE_JOBS`, or the step of its first part, for the
+   * parts after it. Null while a worker has it. Left out of the state hash
+   * (`hashableJobs`).
    */
   output: JobData | null;
 }
@@ -79,17 +92,23 @@ export interface BackgroundJobKind {
   started(state: SimState): void;
   /** The work. Reads only `input`, which it may not change, and gives the output. */
   run(input: JobData): JobData;
-  /** Writes `output` into state on the land tick. */
-  apply(state: SimState, output: JobData): void;
+  /**
+   * Writes `output` into state on the land tick: part `part` of `parts`,
+   * one a tick from 0 on the job's land tick, for a kind that lands over
+   * several ticks. `parts` is 1 for a kind that lands at once.
+   */
+  apply(state: SimState, output: JobData, part: number, parts: number): void;
   /** Null when `output` is an output this kind gives a job started on tick `start`, or what is wrong with it. For a save, which can come from anyone. */
   checkOutput(output: unknown, start: number): string | null;
-  /** Ticks from start to land. */
+  /** Ticks from start to land, to the last part for a kind that lands over several ticks. */
   landAfterTicks: number;
+  /** The ticks its output lands over, one part a tick: 1 for a kind that lands at once (#592). */
+  landTicks: number;
 }
 
 /** Every job kind, in the order the step starts them on one tick: the test job, then the assignment (M5-13). */
 export const BACKGROUND_JOB_KINDS: Readonly<Record<string, BackgroundJobKind>> = Object.freeze({
-  sum: { ...SUM_JOB, landAfterTicks: JOBS_BALANCE.sum.landAfterTicks },
+  sum: { ...SUM_JOB, landAfterTicks: JOBS_BALANCE.sum.landAfterTicks, landTicks: 1 },
   assignment: ASSIGNMENT_JOB,
 });
 
@@ -134,24 +153,49 @@ export function runJob(kind: string, input: JobData): JobData {
   return kindOf(kind).run(input);
 }
 
+/** The tick a job lands its last part on, and leaves the jobs in flight: `start` plus its kind's `landAfterTicks`. */
+export function lastLandTick(job: Readonly<JobInFlight>): number {
+  return job.start + kindOf(job.kind).landAfterTicks;
+}
+
+/** The tick a job of kind `name` started on `start` lands its output, or its first part, on. */
+function firstLandTick(name: string, start: number): number {
+  const kind = kindOf(name);
+  return start + kind.landAfterTicks - kind.landTicks + 1;
+}
+
+/** Whether `job` lands a part on `tick`: from its land tick to its last. */
+function landsOn(job: Readonly<JobInFlight>, tick: number): boolean {
+  return job.land <= tick && tick <= lastLandTick(job);
+}
+
 /**
- * The step's part for jobs, on a tick that advances: first every job whose
- * land tick this is has its output applied, oldest first, then every kind
- * that is due starts one. Landing first lets a kind start its next job on
- * the tick its last one landed, from the state that job left.
+ * The step's part for jobs, on a tick that advances: first every job that
+ * lands on this tick has its output, or the tick's part of it, applied,
+ * oldest first, then every kind that is due starts one. Landing first lets
+ * a kind start its next job on the tick its last one landed, from the
+ * state that job left. A job whose last part this is leaves the jobs in
+ * flight; one with parts to come keeps its output in state for them.
  */
 export function stepJobs(state: SimState, runner: JobRunner): void {
   const tick = state.tick;
-  if (state.jobs.flight.some((job) => job.land === tick)) {
-    const landing = state.jobs.flight.filter((job) => job.land === tick);
-    state.jobs = { ...state.jobs, flight: state.jobs.flight.filter((job) => job.land !== tick) };
-    for (const job of landing) kindOf(job.kind).apply(state, job.output ?? runner.take(job));
+  if (state.jobs.flight.some((job) => landsOn(job, tick))) {
+    const landing = state.jobs.flight.filter((job) => landsOn(job, tick));
+    const outputs = landing.map((job) => job.output ?? runner.take(job));
+    const flight: JobInFlight[] = [];
+    for (const job of state.jobs.flight) {
+      const i = landing.indexOf(job);
+      if (i < 0) flight.push(job);
+      else if (tick < lastLandTick(job)) flight.push(job.output === null ? { ...job, output: outputs[i] as JobData } : job);
+    }
+    state.jobs = { ...state.jobs, flight };
+    landing.forEach((job, i) => kindOf(job.kind).apply(state, outputs[i] as JobData, tick - job.land, lastLandTick(job) - job.land + 1));
   }
   for (const [name, kind] of Object.entries(BACKGROUND_JOB_KINDS)) {
     if (!kind.due(state)) continue;
     const input = kind.input(state);
     const { jobs } = state;
-    const job: JobInFlight = { id: jobs.next, kind: name, start: tick, land: tick + kind.landAfterTicks, output: null };
+    const job: JobInFlight = { id: jobs.next, kind: name, start: tick, land: firstLandTick(name, tick), output: null };
     state.jobs = { ...jobs, next: jobs.next + 1, flight: [...jobs.flight, job] };
     kind.started(state);
     runner.start(job, input);
@@ -221,9 +265,11 @@ export function checkBackgroundJobs(value: unknown, tick: number): string | null
     if (typeof kind !== "string" || !Object.hasOwn(BACKGROUND_JOB_KINDS, kind)) return `${where} is of an unknown kind`;
     const k = BACKGROUND_JOB_KINDS[kind] as BackgroundJobKind;
     if (!Number.isSafeInteger(start) || (start as number) < 0 || (start as number) >= tick) return `${where} did not start before this tick`;
-    if (land !== (start as number) + k.landAfterTicks) return `${where} does not land ${k.landAfterTicks} ticks after it started`;
-    // A job lands in the step of its land tick, so one still in flight lands on this tick or later.
-    if ((land as number) < tick) return `${where} should have landed already`;
+    const last = (start as number) + k.landAfterTicks;
+    // Its first part, or a job saved before #592, which lands whole on its last tick.
+    if (land !== firstLandTick(kind, start as number) && land !== last) return `${where} does not land ${k.landAfterTicks} ticks after it started`;
+    // A job lands its last part in the step of its last tick, so one still in flight lands on this tick or later.
+    if (last < tick) return `${where} should have landed already`;
     if (output === null) return `${where} has no output: a save finishes every job first`;
     const problem = k.checkOutput(output, start as number);
     if (problem !== null) return `${where} has a malformed output: ${problem}`;
