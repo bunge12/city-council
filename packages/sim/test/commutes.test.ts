@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
 import { assignmentPeriod } from "../src/traffic/assign";
+import { lastLandTick } from "../src/jobs/jobs";
 import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, congestedBasis, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
@@ -56,11 +57,11 @@ function settlesFor(state: SimState, ticks: number): number {
   return Math.max(1, Math.floor((nodes * zones) / ticks));
 }
 
-/** Steps to the tick the next job routing the morning peak lands on: the next step lands it. */
+/** Steps to the tick the next job routing the morning peak lands its last part on: the next step lands the whole of it (#592). */
 function toMorningLanding(state: SimState): void {
   for (let k = 0; k < 6 * DAY; k++) {
     const job = state.jobs.flight.find((j) => j.kind === "assignment" && assignmentPeriod(j.start) === MORNING_PEAK);
-    if (job && job.land === state.tick) return;
+    if (job && lastLandTick(job) === state.tick) return;
     step(state);
   }
   throw new Error("no morning assignment landed in six game days");
@@ -136,7 +137,7 @@ describe("the travel table on congested times (#479)", () => {
     withSettlesPerTick(settlesFor(state, 40), () => {
       toMorningLanding(state);
       const land = state.tick;
-      const job = state.jobs.flight.find((j) => j.land === land);
+      const job = state.jobs.flight.find((j) => j.kind === "assignment" && lastLandTick(j) === land);
       expect(job).toBeDefined();
       // The same town again, with a street off the homes' grid applied in the step before the landing's.
       const early = cloneState(town);

@@ -1853,12 +1853,17 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(v46))).toBe("26744:0f664da183a990a2");
     expect(digest(serializeDetached(v46))).toBe("26720:0fa82b1732d97b8c");
     // #481's congestion and road noise in landvalue.json moved the stamp: with #479's put back, the bytes are main's.
-    const v46b = { ...withoutDirections(current), version: 46 } as SimState;
+    const v46b = { ...withoutDirections(current), version: 46, balance: "ece5669050f774e3" } as SimState;
     expect(digest(serialize(v46b))).toBe("26744:0aa477eb7b70bffe");
     expect(digest(serializeDetached(v46b))).toBe("26720:bbff53a65bca313c");
     // M5-29's figures by direction, version 47, moved them again: with the directions taken out and version 46 put back, the bytes are main's.
-    expect(digest(serialize(current))).toBe("26744:feddb8d8adc1da7c");
-    expect(digest(serializeDetached(current))).toBe("26720:9df009aac100a204");
+    // #592's `landTicks` in traffic.json moved the stamp again: with the stamp before it put back, here and above, the bytes are main's.
+    const v47 = { ...current, balance: "ece5669050f774e3" } as SimState;
+    expect(digest(serialize(v47))).toBe("26744:feddb8d8adc1da7c");
+    expect(digest(serializeDetached(v47))).toBe("26720:9df009aac100a204");
+    // The city as it is now.
+    expect(digest(serialize(current))).toBe("26744:3d2dcee3d365af35");
+    expect(digest(serializeDetached(current))).toBe("26720:b01a4d63222e306a");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

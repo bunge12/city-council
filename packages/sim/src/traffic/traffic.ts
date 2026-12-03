@@ -269,6 +269,27 @@ export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period:
   return type && name ? directionLanes(type, dir) * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
 }
 
+/** An assignment landing in parts (assign.ts, #592): its job's start and land tick, and the parts it lands in, one a tick from the land tick. */
+export interface AssignmentLanding {
+  start: number;
+  land: number;
+  parts: number;
+}
+
+/**
+ * The assignment job in flight whose land tick `state` has reached, which
+ * is landing part by part, or null. Between its land tick and its last, a
+ * part lands in each step, so at a given tick the step may or may not have
+ * landed that tick's part yet.
+ */
+export function assignmentLanding(state: Readonly<SimState>): AssignmentLanding | null {
+  const last = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+  for (const job of state.jobs.flight) {
+    if (job.kind === "assignment" && job.land <= state.tick) return { start: job.start, land: job.land, parts: job.start + last - job.land + 1 };
+  }
+  return null;
+}
+
 /** Whether `seg` is a live road segment, the only kind that carries traffic. */
 export function isRoadSegment(net: RoadNetwork, seg: number): boolean {
   return isSegment(net, seg) && net.segNetwork[seg] === NETWORK_ROAD;
@@ -345,7 +366,7 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
-  if (from === -1 && length !== 0) return "it has figures from no job";
+  // Before any job landed the per-period arrays may still hold the first job's parts, which land before `from` moves (#592).
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
@@ -393,14 +414,29 @@ export interface TrafficDelta {
   landed?: Omit<TrafficState, "stamp">;
 }
 
-/** How `now` differs from `sent`, or undefined when it does not. Both are state's own traffic objects, each landing a new one with a new `from`. */
-export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>): TrafficDelta | undefined {
+/**
+ * Whether a part of an assignment's landing (assign.ts, #592) landed in a
+ * step taken since the city was at `sentTick`: one with parts still to come
+ * is in flight with its land tick behind. Its last part moves `from`.
+ */
+export function trafficPartLanded(state: Readonly<SimState>, sentTick: number): boolean {
+  return state.tick > sentTick && state.jobs.flight.some((job) => job.kind === "assignment" && job.land < state.tick);
+}
+
+/**
+ * How `now` differs from `sent`, or undefined when it does not. Both are
+ * state's own traffic objects, each landing a new one with a new `from`. A
+ * part of a landing writes the figures in place and keeps `from` (#592), so
+ * `partLanded` says one landed since (`trafficPartLanded`), and every figure
+ * goes with it.
+ */
+export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>, partLanded = false): TrafficDelta | undefined {
   if (sent === now) return undefined;
   const ids: number[] = [];
   if (sent.stamp !== now.stamp) {
     for (let i = 0; i < now.stamp.length; i++) if (i >= sent.stamp.length || sent.stamp[i] !== now.stamp[i]) ids.push(i);
   }
-  const landed = sent.volume !== now.volume || sent.from !== now.from;
+  const landed = sent.volume !== now.volume || sent.from !== now.from || partLanded;
   if (ids.length === 0 && !landed && sent.stamp.length === now.stamp.length) return undefined;
   const stampIds = Int32Array.from(ids);
   return {

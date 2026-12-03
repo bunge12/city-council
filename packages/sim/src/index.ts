@@ -42,6 +42,7 @@ export {
   cityFreightDelay,
   createTraffic,
   trafficDelta,
+  trafficPartLanded,
   trafficFreight,
   trafficHolds,
   trafficLoad,

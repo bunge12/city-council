@@ -346,7 +346,8 @@ describe("the traffic in state (#477)", () => {
     expect(checkTraffic({ ...landed, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12) }, 10)).toMatch(/whole segments/);
     expect(checkTraffic({ ...landed, volume: new Float64Array(16).fill(-1) }, 10)).toMatch(/volume/);
     expect(checkTraffic({ ...landed, routed: new Float64Array(16).fill(Number.NaN) }, 10)).toMatch(/routed/);
-    expect(checkTraffic({ ...good, volume: new Float64Array(F), freight: new Float64Array(F), time: new Float64Array(F), routed: new Float64Array(F) }, 10)).toMatch(/no job/);
+    // Before the first job's last part, its first parts' figures are in the arrays with no job's start in `from` (#592).
+    expect(checkTraffic({ ...good, volume: new Float64Array(F), freight: new Float64Array(F), time: new Float64Array(F), routed: new Float64Array(F) }, 10)).toBeNull();
     expect(checkTraffic({ ...good, extra: 1 }, 10)).toMatch(/unknown/);
     // The figures by zone (#480): none before a job, one set a zone after.
     const zones = { shopTrips: new Float64Array(TRAFFIC_ZONES), shopWorkers: new Float64Array(TRAFFIC_ZONES), shopTripsMade: 7, freightCongested: new Float64Array(TRAFFIC_ZONES * P), freightFree: new Float64Array(TRAFFIC_ZONES * P) };

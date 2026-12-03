@@ -50,19 +50,19 @@ describe("traffic in deltas (#477)", () => {
           const b = r.segB[seg] ?? 0;
           command(state, "BulldozeRoad", { segments: [seg], ends: [[r.nodeX[a], r.nodeZ[a], r.nodeX[b], r.nodeZ[b]]], types: ["street"] }, seq);
         }
-        const from = state.traffic.from;
-        const stamps = state.traffic.stamp;
+        const before = state.traffic;
         host.advance(1);
         const delta = received.at(-1);
         if (delta?.type === "delta" && delta.traffic?.landed) landed++;
         if (delta?.type === "delta" && delta.traffic && delta.traffic.stampIds.length > 0) stamped++;
-        // A delta carries traffic exactly when it changed.
-        const changed = state.traffic.from !== from || state.traffic.stamp !== stamps;
+        // A delta carries traffic exactly when it changed: a command stamped a segment, or a part of a landing (#592) wrote figures.
+        const changed = state.traffic !== before;
         expect(delta?.type === "delta" && delta.traffic !== undefined, `tick ${state.tick}`).toBe(changed);
         expect(hashMirrored(copy()), `tick ${state.tick}`).toBe(hashMirrored(state));
       }
     }
-    expect(landed).toBe(3);
+    // Each of the three landings, a part a tick (#592).
+    expect(landed).toBe(3 * TRAFFIC_BALANCE.assignment.landTicks.value);
     expect(stamped).toBeGreaterThanOrEqual(3);
     expect(copy().traffic.volume).toEqual(state.traffic.volume);
     expect(state.traffic.volume.some((v) => v > 0)).toBe(true);

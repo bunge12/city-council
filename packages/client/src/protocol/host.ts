@@ -54,6 +54,7 @@ import {
   copyDemand,
   hashableJobs,
   trafficDelta,
+  trafficPartLanded,
   jobsLandingNext,
   withJobOutputs,
   type JobsState,
@@ -620,8 +621,8 @@ export class SimHost {
     const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
     const jobs = this.state.jobs !== this.sentJobs ? hashableJobs(this.state.jobs) : undefined;
-    // The stamps commands changed, and every figure when an assignment landed.
-    const traffic = trafficDelta(this.sentTraffic, this.state.traffic);
+    // The stamps commands changed, and every figure when an assignment, or a part of one, landed.
+    const traffic = trafficDelta(this.sentTraffic, this.state.traffic, trafficPartLanded(this.state, this.sentTick));
     const reportsChanged = this.jobs.reportVersion !== this.sentJobReports;
     const workerChanged = this.jobs.workerStatus !== this.sentJobWorker;
     // Owed after a snapshot, they go with the next delta but do not call for one.
