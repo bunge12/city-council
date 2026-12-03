@@ -18,11 +18,12 @@ import type { AppServices } from "./services";
 import { shortcutFor, toggledSpeed } from "./shortcuts";
 import { LandValueLegend, LandValueReadout } from "./LandValue";
 import { BudgetLegend, BudgetReadout } from "./Budget";
+import { TrafficLegend, TrafficPanel, TrafficReadout } from "./Traffic";
 import { BudgetPanel } from "./BudgetPanel";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeOverlay, setPanel, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { closeOverlay, setPanel, showCar, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -140,6 +141,10 @@ function useShortcuts(): void {
             closeOverlay();
             return;
           }
+          if (top === "car") {
+            showCar(null);
+            return;
+          }
           if (top !== null && top !== "tool") {
             setPanel(top, false);
             refocus(top);
@@ -171,6 +176,8 @@ function Shell() {
         <ZoneLegend />
         <LandValueLegend />
         <BudgetLegend />
+        <TrafficLegend />
+        <TrafficPanel />
         <PlanPanel />
         <CarPanel />
         <Notes />
@@ -196,6 +203,7 @@ function Shell() {
       <BuildingReadout />
       <LandValueReadout />
       <BudgetReadout />
+      <TrafficReadout />
     </>
   );
 }

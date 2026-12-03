@@ -24,16 +24,32 @@
 // them all with the roads doubled the time a 30,000 segment city took to
 // show its roads.
 //
+// Traffic (issue #482) shows as colour on the road surfaces and the city
+// band's lines, without building any geometry again: each of their vertices
+// carries the id of the segment it draws (`trafficSeg`, -1 for a junction),
+// and their shaders read that segment's colour from one float texture of
+// RGBA texels, one per segment id, `TRAFFIC_SCALE.textureWidth` to a row.
+// A texel's alpha is how much of it covers the road's own colour: 1 for a
+// segment with figures, 0 for one without. A new assignment, a new period
+// or a road change writes the texture again and uploads it, one texel per
+// segment; a uniform turns the colour on and off for the band and the
+// overlay. The texture grows in rows as segment ids do.
+//
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, cameraPosition, max, positionLocal, vec3 } from "three/tsl";
+import { attribute, cameraPosition, floor, int, ivec2, max, mix, positionLocal, step, textureLoad, uniform, vec3, vec4 } from "three/tsl";
 import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
   CylinderGeometry,
+  DataTexture,
+  FloatType,
   Group,
+  NearestFilter,
+  RGBAFormat,
+  type UniformNode,
   InstancedMesh,
   LineBasicNodeMaterial,
   LineSegments,
@@ -45,7 +61,7 @@ import {
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
-import { ROADS } from "./config";
+import { ROADS, TRAFFIC_SCALE } from "./config";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 import {
   PROP_STRIDE,
@@ -107,6 +123,18 @@ export interface RoadLayer {
   stats(): RoadStats;
   /** Where decoration must not stand in `chunk`, or null if no road is near. See `roadMask`. */
   decorMask(chunk: number): Uint8Array | null;
+  /**
+   * Each segment's traffic colour (issue #482): four floats a segment id,
+   * linear RGB and how much it covers the road's own colour, for the first
+   * `segments` ids (traffic-colours.ts). Builds no geometry.
+   */
+  setTraffic(colours: Float32Array, segments: number): void;
+  /** Whether the traffic overlay is on: the colour shows on the roads, in every band, only then. */
+  setTrafficOverlay(on: boolean): void;
+  /** Whether the traffic colour shows now, for the page and tests. */
+  trafficShown(): boolean;
+  /** Segment `seg`'s colour as the shaders read it, linear RGB and cover, or null past the texture. For tests. */
+  trafficTexel(seg: number): [number, number, number, number] | null;
   dispose(): void;
 }
 
@@ -142,8 +170,50 @@ interface StreetMeshes {
 const distance = () => cameraPosition.distance(positionLocal);
 const lift = () => distance().mul(ROADS.lift.perMetre).add(ROADS.lift.base);
 
-function surfaceMaterial(): MeshLambertNodeMaterial {
-  const m = new MeshLambertNodeMaterial({ vertexColors: true });
+const TEXTURE_WIDTH = TRAFFIC_SCALE.textureWidth;
+
+/** A texture of `rows` rows of segment colours, all clear. */
+function trafficTexture(rows: number): DataTexture {
+  const t = new DataTexture(new Float32Array(TEXTURE_WIDTH * rows * 4), TEXTURE_WIDTH, rows, RGBAFormat, FloatType);
+  t.name = "traffic colours";
+  t.minFilter = NearestFilter;
+  t.magFilter = NearestFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** The traffic colour's texture and switch, shared by every road material that shows it. */
+interface TrafficNodes {
+  texture: DataTexture;
+  /** Reads the texel of the vertex's segment; its `value` is swapped when the texture grows. */
+  texel: ReturnType<typeof textureLoad>;
+  /** 1 while the colour shows, 0 otherwise. */
+  on: UniformNode<"float", number>;
+}
+
+function trafficNodes(): TrafficNodes {
+  const texture = trafficTexture(1);
+  // The id is the same at every corner of a triangle; rounded, so a value interpolated a hair off still names it.
+  const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
+  const safe = max(id, 0);
+  const row = floor(safe.div(TEXTURE_WIDTH));
+  const col = safe.sub(row.mul(TEXTURE_WIDTH));
+  const texel = textureLoad(texture, ivec2(int(col), int(row)));
+  return { texture, texel, on: uniform(0) };
+}
+
+/** The road's own colour, or its segment's traffic colour over it while the colour shows. A junction (id -1) keeps its own. */
+function trafficColour(t: TrafficNodes) {
+  const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
+  const cover = t.texel.a.mul(step(0, id)).mul(t.on);
+  return vec4(mix(attribute<"vec3">("color", "vec3"), t.texel.rgb, cover), 1);
+}
+
+function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
+  // The vertex colours are mixed in `colorNode`, with the traffic colour, rather than multiplied in by three.
+  const m = new MeshLambertNodeMaterial({ vertexColors: false });
+  m.colorNode = trafficColour(traffic);
   m.name = "road surface";
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
@@ -181,8 +251,9 @@ function outlineMaterial(): LineBasicNodeMaterial {
   return m;
 }
 
-function lineMaterial(): MeshBasicNodeMaterial {
-  const m = new MeshBasicNodeMaterial({ vertexColors: true });
+function lineMaterial(traffic: TrafficNodes): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial({ vertexColors: false });
+  m.colorNode = trafficColour(traffic);
   m.name = "road lines";
   const side = attribute<"vec2">("lineSide", "vec2");
   const half = attribute<"float">("lineHalfWidth", "float");
@@ -304,6 +375,7 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
     g.setAttribute("lineSide", new BufferAttribute(a.sides, 2));
     g.setAttribute("lineHalfWidth", new BufferAttribute(a.halves, 1));
   }
+  if (a.segs.length > 0) g.setAttribute("trafficSeg", new BufferAttribute(a.segs, 1));
   g.setIndex(new BufferAttribute(a.indices, 1));
   g.computeBoundingSphere();
   if (g.boundingSphere) g.boundingSphere.radius += SHADER_REACH;
@@ -326,9 +398,13 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   outlines.name = "road outlines";
   outlines.visible = false;
   for (const r of [...Object.values(roots), ...Object.values(below), outlines]) parent.add(r);
-  const materials = { surface: surfaceMaterial(), sidewalks: sidewalkMaterial(), markings: markingMaterial(), lines: lineMaterial() };
+  const traffic = trafficNodes();
+  /** Segment ids the texture has colours for, and whether the overlay is on. */
+  let trafficSegments = 0;
+  let trafficOverlay = false;
+  const materials = { surface: surfaceMaterial(traffic), sidewalks: sidewalkMaterial(), markings: markingMaterial(), lines: lineMaterial(traffic) };
   // Their own, so the underground view can draw them over the terrain that hides them.
-  const belowMaterials = { surface: surfaceMaterial(), markings: markingMaterial(), lines: lineMaterial() };
+  const belowMaterials = { surface: surfaceMaterial(traffic), markings: markingMaterial(), lines: lineMaterial(traffic) };
   const kerbMaterial = outlineMaterial();
   // Portals are lit walls, not road: no lift off the ground, which would float them.
   const portalMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
@@ -643,6 +719,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     below.markings.visible = marked;
     below.lines.visible = band === "city";
     outlines.visible = underground;
+    // Traffic shows as colour on the roads, and on the city band's lines, only with the overlay on (PRD, "Zoom bands").
+    traffic.on.value = trafficOverlay ? 1 : 0;
   }
 
   /** Junctions computed once per batch: the network does not change while a batch builds. */
@@ -777,7 +855,34 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       }
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
     },
+    setTraffic(colours, segments) {
+      const rows = Math.max(1, Math.ceil(segments / TEXTURE_WIDTH));
+      if (rows > traffic.texture.image.height) {
+        const old = traffic.texture;
+        // Room to grow, so a growing city does not make a texture a road.
+        traffic.texture = trafficTexture(rows * 2);
+        traffic.texel.value = traffic.texture;
+        old.dispose();
+      }
+      const data = traffic.texture.image.data as Float32Array;
+      data.set(colours.subarray(0, segments * 4));
+      // Ids past the end, freed since, read clear.
+      if (trafficSegments > segments) data.fill(0, segments * 4, trafficSegments * 4);
+      trafficSegments = segments;
+      traffic.texture.needsUpdate = true;
+    },
+    setTrafficOverlay(on) {
+      trafficOverlay = on;
+      showLayers();
+    },
+    trafficShown: () => traffic.on.value === 1,
+    trafficTexel(seg) {
+      const data = traffic.texture.image.data as Float32Array;
+      if (seg < 0 || (seg + 1) * 4 > data.length) return null;
+      return [data[seg * 4] ?? 0, data[seg * 4 + 1] ?? 0, data[seg * 4 + 2] ?? 0, data[seg * 4 + 3] ?? 0];
+    },
     dispose() {
+      traffic.texture.dispose();
       for (let c = 0; c < chunks.length; c++) {
         clear(c);
         clearStreet(c);

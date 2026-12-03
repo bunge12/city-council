@@ -25,6 +25,8 @@ import {
   assignmentPeriod,
   ITEM_ROAD,
   fundCity,
+  isRoadSegment,
+  assignmentPeriod,
   creditMilestones,
   replayFrom,
   roadTypeLock,
@@ -32,6 +34,7 @@ import {
   terrainOf,
   TIME_BALANCE,
   ZONING_BALANCE,
+  trafficLoad,
   type Block,
   type BuildingGround,
   type BuildingInfo,
@@ -49,7 +52,10 @@ import { ClockClient } from "./protocol/clock";
 import { createWorkerTransport } from "./protocol/transport";
 import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
-import { Ambience, type AmbienceReport } from "./sound/ambience";
+import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
+import { humRadius } from "./sound/city-layers";
+import { ZOOM_BANDS } from "./camera/config";
+import { HUM } from "./sound/config";
 import { CommandCues, moneyCue } from "./sound/command-cues";
 import { MilestoneWatch } from "./ui/milestone-watch";
 import { SoundEngine, type CueRecord } from "./sound/engine";
@@ -71,7 +77,7 @@ import { connectionMarks } from "./render/connection-marks-geometry";
 import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -93,13 +99,38 @@ import { mountUi } from "./ui/App";
 import { offsetCells } from "./ui/RoadReadout";
 import type { AppServices, DownloadedCity } from "./ui/services";
 import type { Occupants, Stage } from "./ui/BuildingReadout";
-import { setBlockLabels, setBudgetHover, setBuildingHover, setBulldozeHover, setEditHover, setLandValueHover, setLandmarkHover, setPanel, setRoadHover, setViewReadout, setZoneHover, showCar, useCarPanel, useGraphics, useSound, useUi, type BlockLabel, type CarCard } from "./ui/store";
-import { colouringOf, overlayAfterTool } from "./ui/overlays";
+import {
+  setBlockLabels,
+  setBudgetHover,
+  setBuildingHover,
+  setBulldozeHover,
+  setEditHover,
+  setLandValueHover,
+  setLandmarkHover,
+  setPanel,
+  setRoadHover,
+  setTrafficHover,
+  setTrafficSegment,
+  setTrafficTrips,
+  setViewReadout,
+  setZoneHover,
+  showCar,
+  useCarPanel,
+  useGraphics,
+  useSound,
+  useTrafficTrips,
+  useUi,
+  type BlockLabel,
+  type CarCard,
+} from "./ui/store";
+import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
+import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
+import { distanceAt } from "./render/car-path";
 import { buildingLines } from "./ui/BuildingReadout";
 import { goingLabel } from "./ui/CarPanel";
 
@@ -419,6 +450,11 @@ const trafficCars = createTrafficCars({
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
 });
+// The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
+trafficCars.setPeriod(useUi.getState().trafficPeriod);
+useUi.subscribe((now, before) => {
+  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
+});
 
 /** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
 function carCard(car: Car): CarCard {
@@ -566,6 +602,8 @@ mirror.subscribe((update) => {
 });
 /** Whether Shift is held on the map, once the camera controls exist. */
 let controlsShift: () => boolean = () => false;
+/** Puts the camera's target at (x, z), once the camera is up (startCamera). */
+let panCameraTo: (x: number, z: number) => void = () => {};
 const zoneTool = new ZoneToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -669,6 +707,19 @@ const services: AppServices = {
   blockOverlay,
   setPreset: choosePresetInSettings,
   setSound,
+  showBuilding(id) {
+    const corners = mirror.building(id)?.corners;
+    if (!corners || corners.length < 2) return;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < corners.length; i += 2) {
+      x += corners[i] ?? 0;
+      z += corners[i + 1] ?? 0;
+    }
+    // Going to a place lets a followed car go, as moving the camera by hand does.
+    useCarPanel.setState({ following: false });
+    panCameraTo(x / (corners.length / 2), z / (corners.length / 2));
+  },
 };
 const uiRoot = document.getElementById("ui");
 if (!uiRoot) throw new Error("#ui is missing from index.html");
@@ -975,7 +1026,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const cellReadout = () => {
     const cells = view.cellStats();
     document.body.dataset["zoningOverlay"] = String((cells?.visible ?? false) && cells?.colouring === "zoning");
-    document.body.dataset["overlay"] = cells?.visible ? (useUi.getState().overlay ?? "") : "";
+    const overlayNow = useUi.getState().overlay;
+    document.body.dataset["overlay"] = cells?.visible || overlayNow === "traffic" ? (overlayNow ?? "") : "";
+    document.body.dataset["trafficShown"] = String(view.trafficShown());
     document.body.dataset["cellsPending"] = String(cells?.pending ?? 0);
     document.body.dataset["cellsReserved"] = String(cells?.reserved ?? 0);
     if (!cells || cells.totalRebuilt === 0) return;
@@ -1054,7 +1107,32 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     budgetDay = -1;
     refreshBudgets(true);
     view.setCellColouring(colouringOf(now.overlay));
-    setCellsVisible(now.overlay !== null);
+    view.setTrafficOverlay(now.overlay === "traffic");
+    setCellsVisible(showsCells(now.overlay));
+  });
+  // The traffic colour on the roads (issue #482): each segment's step of the
+  // scale in the period picked, written again when the copy's traffic is a
+  // new object, as a landing or a road change makes it, or the period changes.
+  let trafficSeen: unknown = null;
+  let periodSeen = -1;
+  let trafficScratch: Float32Array = new Float32Array(0);
+  const showTraffic = () => {
+    const state = mirror.state;
+    const period = useUi.getState().trafficPeriod;
+    if (!state || (state.traffic === trafficSeen && period === periodSeen)) return;
+    trafficSeen = state.traffic;
+    periodSeen = period;
+    const start = performance.now();
+    const written = mirror.trafficColours(period, trafficScratch);
+    if (!written) return;
+    trafficScratch = written.colours;
+    view.setTraffic(written.colours, written.segments);
+    document.body.dataset["trafficPeriod"] = String(period);
+    document.body.dataset["trafficFrom"] = String(state.traffic.from);
+    document.body.dataset["trafficColourMs"] = (performance.now() - start).toFixed(1);
+  };
+  useUi.subscribe((now, before) => {
+    if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
   });
   // Buildings under construction draw at the tick on screen (issue 136): the
   // mirror's, run on between deltas at the city's speed. `?noconstruction`
@@ -1073,6 +1151,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const draw = (update: MirrorUpdate) => {
     const shown = showMap();
     showRoads(update);
+    showTraffic();
     showCells(update);
     showBuildings(update);
     if (shown) markReady(shown);
@@ -1099,6 +1178,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       await painted();
       const snapshot: MirrorUpdate = { kind: "snapshot" };
       showRoads(snapshot);
+      showTraffic();
       showCells(snapshot);
       showBuildings(snapshot);
     } finally {
@@ -1122,7 +1202,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     watchClock({ kind: "snapshot" });
     drawFirst();
   }
-  setCellsVisible(useUi.getState().overlay !== null);
+  setCellsVisible(showsCells(useUi.getState().overlay));
+  view.setTrafficOverlay(useUi.getState().overlay === "traffic");
   return view;
 });
 viewReady.catch((error: unknown) => {
@@ -1135,6 +1216,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const rig = createCameraRig(view.camera, terrain, () => ({ width: canvas.clientWidth, height: canvas.clientHeight }));
   const controls = createCameraControls(canvas, rig, view.scene);
   controlsShift = () => controls.shiftHeld();
+  panCameraTo = (x, z) => rig.pan(x - rig.pose.target.x, z - rig.pose.target.z);
   const v = new Vector3();
   let lastSnap: Snap | null = null;
   const hooks: CameraHooks = {
@@ -1280,6 +1362,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         showCar(carCard(car));
         return;
       }
+    }
+    // With the traffic overlay on and no tool, a click on a road opens its traffic panel, and anywhere else closes it (issue #482). A car on it is picked first.
+    if (useUi.getState().tool === null && useUi.getState().overlay === "traffic") {
+      const pointer = controls.pointer();
+      const picked = pointer ? segmentAt(pointer) : -1;
+      const seg = picked >= 0 && mirror.state && isRoadSegment(mirror.state.roads, picked) ? picked : -1;
+      setTrafficSegment(seg >= 0 ? seg : null);
+      if (seg >= 0) return;
     }
     // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives. Not while the underground view hides it.
     if (useUi.getState().tool === null && !useUi.getState().underground) {
@@ -1631,6 +1721,111 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return budgetHere;
   };
   let budgetFiguresSeen: unknown = null;
+  // The road under the pointer while the traffic overlay is on and no tool is (issue #482), picked again when the pointer or the camera moves or the roads change.
+  let trafficKey = "";
+  let trafficSegUnder = -1;
+  const trafficUnder = (): number => {
+    const ui = useUi.getState();
+    const pointer = controls.pointer();
+    const p = view.camera.position;
+    const key = ui.overlay === "traffic" && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
+    if (key !== trafficKey) {
+      trafficKey = key;
+      const seg = key === "" || !pointer ? -1 : segmentAt(pointer);
+      // Roads only: a rail or path segment carries no traffic.
+      trafficSegUnder = seg >= 0 && mirror.state && isRoadSegment(mirror.state.roads, seg) ? seg : -1;
+    }
+    return trafficSegUnder;
+  };
+  // The traffic panel's question (issue #482): which pairs of zones cross its
+  // segment in the period shown, asked of the sim worker, which has the pops.
+  // It costs about a pass of searches there and holds up the steps, so it is
+  // asked only when the answer can change: another segment or period, a
+  // landing that routed the period shown, or a new snapshot, which drops any
+  // question still out. One question is out at a time; the latest wanted is
+  // asked when it answers. An answer to an older question is dropped.
+  let tripsAsked = "";
+  let tripsOut = false;
+  let snapshots = 0;
+  /** By period, the start tick of the last landed job that routed it, as this page saw them land. */
+  const periodFrom = new Map<number, number>();
+  let fromSeen = -2;
+  const askTrips = () => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const seg = ui.trafficSegment;
+    if (seg !== null && state && !isRoadSegment(state.roads, seg)) {
+      // The road went: the panel goes with it.
+      setTrafficSegment(null);
+      return;
+    }
+    if (seg === null || !state) {
+      tripsAsked = "";
+      if (useTrafficTrips.getState().trips) setTrafficTrips(null);
+      return;
+    }
+    const from = state.traffic.from;
+    if (from !== fromSeen) {
+      fromSeen = from;
+      if (from >= 0) periodFrom.set(assignmentPeriod(from), from);
+    }
+    const period = ui.trafficPeriod;
+    const key = `${seg}:${period}:${periodFrom.get(period) ?? -1}:${snapshots}`;
+    if (key === tripsAsked || tripsOut) return;
+    tripsAsked = key;
+    tripsOut = true;
+    setTrafficTrips({ segment: seg, period, from, status: "waiting" });
+    const start = performance.now();
+    void mirror.segmentTrips(seg, period).then(({ tick, result }) => {
+      tripsOut = false;
+      if (tripsAsked === key) setTrafficTrips({ segment: seg, period, from, status: "done", tick, ms: performance.now() - start, result });
+      // What was wanted while this one was out.
+      askTrips();
+    });
+  };
+  useUi.subscribe((now, before) => {
+    if (now.trafficSegment !== before.trafficSegment || now.trafficPeriod !== before.trafficPeriod) askTrips();
+  });
+  mirror.subscribe((update) => {
+    if (update.kind === "snapshot") {
+      snapshots++;
+      periodFrom.clear();
+      fromSeen = -2;
+    }
+    if (useUi.getState().trafficSegment !== null) askTrips();
+  });
+  // Where the panel's segment's traffic comes from and goes to, marked on the map: the zones it lists, and an outside connection as a square at its edge node.
+  const tripZoneLayer = createZonePreviewLayer(view.scene, () => hooks.terrain, { name: "traffic zones", opacity: TRAFFIC_SCALE.marks.opacity, pendingOpacity: TRAFFIC_SCALE.marks.opacity });
+  const placeCorners = (p: TripPlace): number[] | null => {
+    if (p.kind === "zone") return zoneCorners(p.zone);
+    const state = mirror.state;
+    const node = state?.connections[p.connection];
+    if (!state || node === undefined) return null;
+    return squareAt(state.roads.nodeX[node] ?? 0, state.roads.nodeZ[node] ?? 0, TRAFFIC_SCALE.outsideMark);
+  };
+  let tripMarksFor: unknown = null;
+  let tripMarks: ZoneMark[] = [];
+  const tripMarksOf = (trips: ReturnType<typeof useTrafficTrips.getState>["trips"]): ZoneMark[] => {
+    if (trips === tripMarksFor) return tripMarks;
+    tripMarksFor = trips;
+    tripMarks = [];
+    if (trips?.status !== "done" || !trips.result.ok) return tripMarks;
+    const summary = summariseTrips(trips.result);
+    const key = (p: TripPlace) => (p.kind === "zone" ? `z${p.zone}` : `c${p.connection}`);
+    const origins = new Set(summary.origins.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
+    const destinations = new Set(summary.destinations.slice(0, TRAFFIC_SCALE.listed).map((e) => key(e.place)));
+    const seen = new Set<string>();
+    for (const e of [...summary.origins.slice(0, TRAFFIC_SCALE.listed), ...summary.destinations.slice(0, TRAFFIC_SCALE.listed)]) {
+      const k = key(e.place);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const corners = placeCorners(e.place);
+      if (!corners) continue;
+      const colour = origins.has(k) && destinations.has(k) ? TRAFFIC_SCALE.marks.both : origins.has(k) ? TRAFFIC_SCALE.marks.origin : TRAFFIC_SCALE.marks.destination;
+      tripMarks.push({ corners, colour });
+    }
+    return tripMarks;
+  };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
   let occupantsKey = "";
@@ -1816,12 +2011,23 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       followPose = null;
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
+    // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
+    trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
+    const wasFollowed = trafficCars.followed();
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
     // The camera ends where the followed car stopped, unless the player moved it since the last frame.
-    if (arrived && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
+    if (arrived && arrived.id === wasFollowed && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
+    // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
+    const shown = useCarPanel.getState();
+    if (shown.car && !shown.arrived) {
+      const c = trafficCars.car(shown.car.id);
+      const next = c ? { done: Math.round(distanceAt(c.path, c.seconds) / 5) * 5, length: Math.round(c.path.length) } : null;
+      const was = shown.progress;
+      if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
+    }
     const id = trafficCars.followed();
     if (id === null) followPose = null;
     else if (followPose !== null && poseKey() !== followPose) {
@@ -1838,6 +2044,64 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
+  /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
+  const heard = { cars: [] as number[], load: 0, factories: [] as number[], filled: [] as number[], density: 0 } satisfies CityHeard;
+  let untilCount = 0;
+  const industrialZone = ZONING_BALANCE.zones.findIndex((z) => z.id === "industrial") + 1;
+  /** Metres from the point looked at, per metre of camera height, that factories are looked for in; those on screen are heard. */
+  const FACTORY_REACH_PER_HEIGHT = 5;
+  /** How far across a screen `width` wide the point (x, y, z) is drawn, or null if it is not on screen. */
+  const screenX = (x: number, y: number, z: number, width: number): number | null => {
+    v.set(x, y, z).project(view.camera);
+    return v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1 ? ((v.x + 1) / 2) * width : null;
+  };
+  const hearCity = (seconds: number, width: number): void => {
+    const state = mirror.state;
+    heard.cars.length = 0;
+    heard.load = 0;
+    if (!state) {
+      heard.factories.length = 0;
+      heard.filled.length = 0;
+      heard.density = 0;
+      return;
+    }
+    // Only the cars drawn: none in the underground view, where the cars are hidden.
+    if (!useUi.getState().underground) {
+      let load = 0;
+      for (const c of trafficCars.cars()) {
+        const sx = screenX(c.at.x, c.at.y, c.at.z, width);
+        if (sx === null) continue;
+        heard.cars.push(sx);
+        // The sim's read-only question, on the mirror's copy, as the cars ask it (traffic-cars.ts).
+        load += trafficLoad(state as unknown as Parameters<typeof trafficLoad>[0], c.at.seg, c.period);
+      }
+      heard.load = heard.cars.length > 0 ? load / heard.cars.length : 0;
+    }
+    untilCount -= seconds;
+    if (untilCount > 0) return;
+    untilCount = HUM.countEvery;
+    heard.factories.length = 0;
+    heard.filled.length = 0;
+    const height = rig.heightAboveGround();
+    const target = rig.pose.target;
+    const r = humRadius(height);
+    // Factories are heard in the street band only, but a tilted camera there sees ground well past the hum's circle.
+    const factoryReach = height < ZOOM_BANDS.streetBelow ? Math.min(HUM.mostRadius, Math.max(r, height * FACTORY_REACH_PER_HEIGHT)) : 0;
+    let people = 0;
+    view.forEachBuildingNear(target.x, target.z, Math.max(r, factoryReach), (id, x, y, z) => {
+      const filled = mirror.jobsFilled(id);
+      if ((x - target.x) ** 2 + (z - target.z) ** 2 <= r * r) people += mirror.buildingPeople(id) + filled;
+      if (factoryReach > 0 && filled > 0 && state.buildings.zone[id] === industrialZone) {
+        const sx = screenX(x, y, z, width);
+        if (sx !== null) {
+          heard.factories.push(sx);
+          heard.filled.push(filled);
+        }
+      }
+    });
+    // People and jobs filled per hectare of the circle counted.
+    heard.density = people / ((Math.PI * r * r) / 10_000);
+  };
   view.onBeforeFrame((seconds) => {
     controls.update(seconds);
     const p = view.camera.position;
@@ -1854,7 +2118,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) sites.push(((v.x + 1) / 2) * width);
       });
     }
-    ambience.update({ height: rig.heightAboveGround(), band, seconds, sites, width, running: (mirror.state?.speed ?? 0) > 0 });
+    hearCity(seconds, width);
+    ambience.update({ height: rig.heightAboveGround(), band, seconds, sites, width, running: (mirror.state?.speed ?? 0) > 0, city: heard });
     const cursor = controls.cursor();
     const snap = snapAt(cursor);
     lastSnap = snap;
@@ -1947,7 +2212,29 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const budgetNow = land ? null : budgetUnder(cursor);
     setBudgetHover(budgetNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, area: budgetNow.area, budget: budgetNow.budget } : null);
     document.body.dataset["budgetHover"] = budgetNow ? String(budgetNow.budget.net) : "";
-    const under = land || budgetNow ? null : buildingUnder(cursor);
+    // And while the traffic overlay is on, the road under the pointer: its load in the period picked (issue #482).
+    const trafficSeg = land || budgetNow ? -1 : trafficUnder();
+    const trafficState = mirror.state;
+    if (trafficSeg >= 0 && trafficState && pointerNow) {
+      const period = useUi.getState().trafficPeriod;
+      const load = mirror.segmentLoad(trafficSeg, period);
+      setTrafficHover({
+        x: pointerNow.x,
+        y: pointerNow.y,
+        segment: trafficSeg,
+        roadType: trafficState.roads.segType[trafficSeg] ?? 0,
+        period,
+        volume: load ? load.volume : null,
+        capacity: mirror.trafficCapacity(trafficSeg, period),
+      });
+    } else setTrafficHover(null);
+    document.body.dataset["trafficHover"] = trafficSeg >= 0 ? String(trafficSeg) : "";
+    // The panel's zones on the map.
+    const tripsNow = useTrafficTrips.getState().trips;
+    const marksNow = tripMarksOf(tripsNow);
+    tripZoneLayer.show(() => marksNow, () => [], tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${marksNow.length}` : "");
+    document.body.dataset["trafficMarks"] = String(marksNow.length);
+    const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
@@ -2173,6 +2460,8 @@ declare global {
         unlocked: () => boolean;
         /** What the wind and construction layers are doing (issue M3-19). */
         ambience: () => AmbienceReport;
+        /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
+        layersCost: (seconds?: number) => Promise<LayersCost>;
       };
     };
   }
@@ -2197,6 +2486,6 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report() },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds) },
   cars: carsState,
 };

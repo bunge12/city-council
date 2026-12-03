@@ -230,12 +230,42 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     }, car);
     expect(given, `pop ${car.pop} is one tripPops gives on its pair`).not.toBeNull();
     await expect(page.locator("#car-pop")).toHaveAttribute("data-pop", String(car.pop));
-    await expect(page.locator("#car-home")).toHaveAttribute("data-building", String(given?.home));
-    await expect(page.locator("#car-place")).toHaveAttribute("data-building", String(given?.place));
+    await expect(page.locator('#car-panel [data-role="home"]')).toHaveAttribute("data-building", String(given?.home));
+    await expect(page.locator('#car-panel [data-role="place"]')).toHaveAttribute("data-building", String(given?.place));
     await expect(page.locator("#car-going")).not.toBeEmpty();
+    await expect(page.locator("#car-origin")).toBeVisible();
+    // How far along its route it is, as the page's own car says.
+    await expect(page.locator("#car-progress")).toHaveAttribute("data-percent", /^\d+$/);
+    await expect(page.locator("#car-destination")).toBeVisible();
     await panel.screenshot({ path: `${SHOTS}/car-panel.png` });
     await page.screenshot({ path: `${SHOTS}/car-panel-page.png` });
     await testInfo.attach("the car panel", { path: `${SHOTS}/car-panel.png`, contentType: "image/png" });
+    // The destination is a button that takes the camera to its lot.
+    const destination = Number(await page.locator("#car-destination").getAttribute("data-building"));
+    await page.locator("#car-destination").click();
+    const off = await page.evaluate(async (id) => {
+      const c = window.cityCouncil.mirror.building(id)?.corners ?? [];
+      let x = 0;
+      let z = 0;
+      for (let i = 0; i < c.length; i += 2) {
+        x += c[i] ?? 0;
+        z += c[i + 1] ?? 0;
+      }
+      const t = (await window.cityCouncil.camera).rig.pose.target;
+      return c.length ? Math.hypot(t.x - x / (c.length / 2), t.z - z / (c.length / 2)) : null;
+    }, destination);
+    expect(off).not.toBeNull();
+    expect(off ?? Infinity).toBeLessThan(1);
+    // The panel's car is kept though the camera left it, so its progress still shows and Follow can take the camera back.
+    await setSpeed(page, 1);
+    await page.waitForTimeout(500);
+    // Unless it got there in the meantime: then the panel says it arrived.
+    const kept = await page.evaluate((id) => window.cityCouncil.cars().cars.some((c) => c.id === id) || document.querySelector("#car-panel")?.getAttribute("data-arrived") === "true", car.id);
+    expect(kept, "the panel's car is still driving, or arrived").toBe(true);
+    await expect(page.locator("#car-progress")).toHaveAttribute("data-percent", /^\d+$/);
+    await setSpeed(page, 0);
+    await page.screenshot({ path: `${SHOTS}/car-destination.png` });
+    await testInfo.attach("the camera at the car's destination", { path: `${SHOTS}/car-destination.png`, contentType: "image/png" });
     await page.locator("#car-panel .stats-close").click();
     await expect(panel).toBeHidden();
     await setSpeed(page, 1);
@@ -263,6 +293,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     const left = car.duration - car.seconds;
     await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 30) * 1000 });
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
+    await expect(page.locator("#car-progress")).toHaveAttribute("data-percent", "100");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
     const end = await page.evaluate(async (place) => {
       const c = window.cityCouncil.mirror.building(place)?.corners;
@@ -277,6 +308,9 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     expect(Math.hypot((end?.camera.x ?? 0) - car.endX, (end?.camera.z ?? 0) - car.endZ)).toBeLessThan(1);
     await page.screenshot({ path: `${SHOTS}/car-arrived.png` });
     await testInfo.attach("a followed car at its workplace", { path: `${SHOTS}/car-arrived.png`, contentType: "image/png" });
+    // Escape closes the car panel, as it does every other window.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#car-panel")).toBeHidden();
   });
 
   await test.step("paused, the cars stand still", async () => {
