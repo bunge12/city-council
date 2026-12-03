@@ -5,9 +5,11 @@ import { freeFlowTime } from "../src/roads/routing";
 import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
+import { congestedBasis } from "../src/travel-times";
+import { segmentIdLimit } from "../src/roads/network";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 
@@ -452,5 +454,77 @@ describe("the traffic in state (#477)", () => {
     expect(checkTrafficDelta({ ...delta, parts: { ...p, time: new Float64Array(F) } }, 10)).toMatch(/time/);
     expect(checkTrafficDelta({ ...delta, parts: { ...p, volume: new Float64Array(2 * F).fill(-1) } }, 10)).toMatch(/volume/);
     expect(checkTrafficDelta({ ...final, landed: last }, 10)).toMatch(/both/);
+  });
+
+  it("keeps room in the per-period arrays for whole blocks of segment ids, and makes them again only when the id limit passes one (#592)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+      [625, 125],
+    ]);
+    const table = commutes(onePair(trafficZoneAt(125, 125), trafficZoneAt(625, 125), 600));
+    day(state, table);
+    expect(trafficSlots(segmentIdLimit(state.roads))).toBe(TRAFFIC_ROOM);
+    const arrays = state.traffic;
+    for (const key of ["volume", "freight", "time", "routed"] as const) expect(arrays[key].length).toBe(TRAFFIC_ROOM * F);
+    // More segments inside the room: the next landing writes into the same arrays, and each new segment holds its figures.
+    const more = line(state.roads, [
+      [625, 125],
+      [625, 375],
+    ]).segs;
+    day(state, table);
+    for (const key of ["volume", "freight", "time", "routed"] as const) expect(state.traffic[key]).toBe(arrays[key]);
+    for (const seg of [...segs, ...more]) expect(trafficTime(state, seg, MORNING, FORWARD)).toBeGreaterThan(0);
+    // Every id past the limit holds nothing.
+    const limit = segmentIdLimit(state.roads);
+    for (const key of ["volume", "freight", "time", "routed"] as const) expect(state.traffic[key].subarray(limit * F).every((v) => v === 0)).toBe(true);
+    // Past the room: new arrays, a whole block more.
+    const points: [number, number][] = Array.from({ length: TRAFFIC_ROOM + 2 }, (_, k) => [900 + 4 * k, 900]);
+    line(state.roads, points);
+    day(state, table);
+    expect(state.traffic.volume).not.toBe(arrays.volume);
+    expect(state.traffic.volume.length).toBe(2 * TRAFFIC_ROOM * F);
+    expect(checkTraffic(state.traffic, state.tick + 1)).toBeNull();
+  });
+
+  it("gives a rebuild part way through a morning landing the congested times the whole landing leaves (#592)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+      [625, 125],
+      [875, 125],
+    ]);
+    const table = commutes(onePair(trafficZoneAt(125, 125), trafficZoneAt(875, 125), 4000));
+    day(state, table);
+    // The next job: its output, then a segment stamped after it started, and one built after it.
+    state.tick += 100;
+    const work = workOn(state, table);
+    assignPeriod(work);
+    const output = work.output;
+    const start = output.start[0] as number;
+    const stamp = new Float64Array(segmentIdLimit(state.roads));
+    stamp.set(state.traffic.stamp);
+    stamp[segs[1] as number] = start + 5;
+    state.traffic = { ...state.traffic, stamp };
+    line(state.roads, [
+      [875, 125],
+      [875, 375],
+    ]);
+    // Its first part landed on the tick before, the rest to come.
+    state.tick = start + 97;
+    applyAssignmentPart(state, output, 0, 4);
+    state.jobs = { ...state.jobs, flight: [{ id: 9, kind: "assignment", start, land: start + 96, output }] };
+    // The times the whole output leaves: landed at once on a copy.
+    const t = state.traffic;
+    const whole: SimState = { ...state, traffic: { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() } };
+    applyAssignment(whole, output);
+    const basis = landingBasis(state);
+    expect(basis).toEqual(congestedBasis(whole));
+    expect(basis).not.toEqual(congestedBasis(state));
+    // Another period's landing leaves the morning's times as they read.
+    state.jobs = { ...state.jobs, flight: [{ id: 9, kind: "assignment", start, land: start + 96, output: { ...output, period: Float64Array.of(1) } }] };
+    expect(landingBasis(state)).toBeNull();
   });
 });

@@ -837,7 +837,7 @@ export function checkTravelBasis(value: unknown): string | null {
  * the new times and the rest the old, and the last part starts no rebuild
  * while this one runs (`travelAfterAssignment`), so a rebuild that read
  * that mix would leave job matching on it for days. It reads the times the
- * whole landing leaves instead. Passed in, as assign.ts reads this file.
+ * whole landing leaves instead. Passed in, so this file need not know the jobs.
  */
 export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
