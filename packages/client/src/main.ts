@@ -26,7 +26,6 @@ import {
   ITEM_ROAD,
   fundCity,
   isRoadSegment,
-  assignmentPeriod,
   creditMilestones,
   replayFrom,
   roadTypeLock,
