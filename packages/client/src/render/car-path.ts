@@ -209,7 +209,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     const at = l.f.stations(lo, hi, CARS.pathStep);
     if (!l.forward) at.reverse();
     const span = Math.min(CARS.laneChangeMetres, (hi - lo) / 2);
-    const first = xs.length;
+    let joined = prev === null;
     for (const s of at) {
       const fr = l.f.frame(s);
       const u = span > 0 ? Math.abs(s - l.start) / span : 1;
@@ -220,7 +220,8 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       const x = fr.x + fr.nx * side;
       const z = fr.z + fr.nz * side;
       const y = l.height(s) + CARS.lift;
-      if (prev && xs.length === first) {
+      if (prev && !joined) {
+        joined = true;
         const node = (prev.forward ? net.segB[prev.seg] : net.segA[prev.seg]) ?? -1;
         const j = options.junction?.(node) ?? null;
         const entry = xs.length - 1;

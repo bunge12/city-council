@@ -533,6 +533,29 @@ describe("cars take turns at a junction", () => {
     expect(second.waited).toBeLessThan(CARS.mostWait);
   });
 
+  it("lets the first car of a road go after CARS.junctionMostWait when a car from another road never leaves the box", () => {
+    const { control, path } = crossroads("street");
+    const across = path(west, east);
+    const stuck = carAt(1, across, -8);
+    stuck.cleared = true;
+    const front = carAt(2, path(north, south), 6);
+    const behind = carAt(3, front.path, 20);
+    const cars = [stuck, front, behind];
+    let clock = 0;
+    let wentAt = -1;
+    for (let t = 0; t < CARS.junctionMostWait + 10 && wentAt < 0; t += 0.1) {
+      clock += 0.1;
+      // The stuck car never moves, and the front car has a leader, as one across the junction can be.
+      front.leader = 99;
+      const stops = holdAtJunctions(cars, 0.1, clock, () => control);
+      front.rate = stops[1] === Infinity ? 1 : 0;
+      if (front.cleared) wentAt = t;
+    }
+    expect(wentAt).toBeGreaterThan(CARS.junctionMostWait - 1);
+    // The car behind it waits on it, not on the junction.
+    expect(behind.held).toBe(0);
+  });
+
   it("lets a car too near to stop through on red, and does nothing at a junction without signs", () => {
     const { control, path } = crossroads("avenue");
     const down = path(north, south);

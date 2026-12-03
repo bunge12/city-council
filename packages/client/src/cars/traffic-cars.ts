@@ -149,7 +149,10 @@ export function lightAt(control: JunctionControl, seg: number, clock: number): "
   const cycle = per * control.phases;
   const u = (((clock + control.offset) % cycle) + cycle) % cycle;
   const slot = Math.floor(u / per);
-  if (slot !== control.phase.get(seg)) return "red";
+  const phase = control.phase.get(seg);
+  // A road the junction was not worked out with (the roads changed under a car's path) is not held.
+  if (phase === undefined) return "green";
+  if (slot !== phase) return "red";
   const within = u - slot * per;
   return within < CARS.signalGreen ? "green" : within < CARS.signalGreen + CARS.signalAmber ? "amber" : "red";
 }
@@ -273,7 +276,8 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       if (control.kind === "signals") {
         // Let through only once it is too near to stop: a car on green further back still stops if the light turns.
         const light = lightAt(control, road, clock);
-        const otherPhase = order.some((m) => m !== k && (list[m] as Car).cleared && inBox(m) && control.phase.get(from(m)) !== control.phase.get(road));
+        // A car of another phase let through, in the box or still on its way to it after running the amber.
+        const otherPhase = order.some((m) => m !== k && (list[m] as Car).cleared && control.phase.get(from(m)) !== control.phase.get(road));
         const go = light === "green" ? !otherPhase : !canStop;
         if (go && !canStop) c.cleared = true;
         if (go) continue;
@@ -287,8 +291,9 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       }
       stops[k] = x.entry;
       c.stoppedAt = node;
-      // Only the car at the stop line counts its wait: one behind it waits on it, not on the junction.
-      if (c.rate < 0.05 && c.leader < 0) c.held += seconds;
+      // Only the first car of its road counts its wait: one behind it waits on it, not on the junction.
+      const first = !order.some((m) => m !== k && from(m) === road && (along[m] ?? 0) > (along[k] ?? 0));
+      if (c.rate < 0.05 && first) c.held += seconds;
     }
   }
   return stops;
