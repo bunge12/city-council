@@ -29,7 +29,8 @@ import {
   type SimState,
 } from "../src/index";
 import { addBuilding, removeBuilding } from "../src/buildings/buildings";
-import { addPop, removePop, setPopProfile, setPopSatisfaction, setPopSize, setPopWork, type NewPop } from "../src/pops/pops";
+import { NO_HOME, addPop, removePop, removePops, setPopCommute, setPopGraceDays, setPopProfile, setPopSatisfaction, setPopSize, setPopWork, type NewPop } from "../src/pops/pops";
+import { popIndexOf, popsAtHome } from "../src/pops/where";
 import { nextInt, seedRng } from "../src/rng";
 import { DAYS_LOW_LIMIT, POPS_BALANCE } from "../src/pops/balance";
 import { holdDemand } from "./demand-helper";
@@ -214,6 +215,67 @@ describe("the running totals", () => {
     expect(rebuilt).toBeGreaterThan(5);
     expect(state.stats.totals["workersEmployed"]).toBeGreaterThan(0);
     expect(state.stats.totals["filledIndustrial"]).toBeGreaterThan(0);
+  });
+});
+
+describe("moving many pops out together (#595)", () => {
+  /** The town with pops of every kind: with and without jobs, commutes, days of grace and children, a tower's worth displaced and queued. */
+  function peopled(): SimState {
+    const { state, house, tower, mixed, mall, office, factory } = town();
+    const rng = seedRng(595);
+    const homes = [house, tower, mixed];
+    const works = [NO_WORK, mall, office, mixed, factory];
+    for (let i = 0; i < 400; i++) {
+      try {
+        const id = addPop(state, pop(homes[i % 3] as number, 1 + nextInt(rng, 4), { children: nextInt(rng, 2), education: nextInt(rng, 3), wealth: nextInt(rng, 3), satisfaction: nextInt(rng, 101) }));
+        const work = works[nextInt(rng, works.length)] ?? NO_WORK;
+        if (work !== NO_WORK) {
+          setPopWork(state, id, work);
+          if (nextInt(rng, 2) === 0) setPopCommute(state, id, 60 + nextInt(rng, 2000));
+        } else if (nextInt(rng, 2) === 0) setPopGraceDays(state, id, 1 + nextInt(rng, 5));
+      } catch {
+        // A home or workplace full: the pop is not added, or keeps no job.
+      }
+    }
+    removeBuilding(state, tower);
+    return state;
+  }
+  const clone = (state: SimState): SimState => deserialize(serialize(state)).state;
+
+  it("leaves the state, the totals and the index as moving them out one at a time does", () => {
+    const state = peopled();
+    expect(state.pops.displaced.length).toBeGreaterThan(5);
+    const live = Array.from(state.pops.flags.keys()).filter((id) => state.pops.flags[id]);
+    // Every third live pop, from the end so the order is not ascending, some of the queue among them.
+    const ids = live.filter((_, i) => i % 3 === 0).reverse();
+    expect(ids.some((id) => state.pops.home[id] === NO_HOME)).toBe(true);
+    expect(ids.some((id) => state.pops.work[id] !== NO_WORK)).toBe(true);
+    const one = clone(state);
+    const all = clone(state);
+    for (const id of ids) removePop(one, id);
+    removePops(all, ids);
+    expect(hashState(all)).toBe(hashState(one));
+    expect(all.stats.totals).toEqual(one.stats.totals);
+    expect(all.stats.totals).toEqual(recountTotals(all));
+    expect(Array.from(all.pops.free)).toEqual(Array.from(one.pops.free));
+    expect(Array.from(all.pops.displaced)).toEqual(Array.from(one.pops.displaced));
+    const a = popIndexOf(all);
+    const b = popIndexOf(one);
+    expect(Array.from(a.peopleBySatisfaction)).toEqual(Array.from(b.peopleBySatisfaction));
+    expect(Array.from(a.people)).toEqual(Array.from(b.people));
+    expect(Array.from(a.filled)).toEqual(Array.from(b.filled));
+    for (let home = 0; home < a.people.length; home++) expect(popsAtHome(all, home)).toEqual(popsAtHome(one, home));
+  });
+
+  it("refuses a pop that is not live or is named twice, changing nothing", () => {
+    const state = peopled();
+    const live = Array.from(state.pops.flags.keys()).filter((id) => state.pops.flags[id]);
+    const before = hashState(state);
+    expect(() => removePops(state, [live[0] as number, live[1] as number, live[0] as number])).toThrow(RangeError);
+    expect(() => removePops(state, [live[0] as number, state.pops.flags.length])).toThrow(RangeError);
+    expect(hashState(state)).toBe(before);
+    removePops(state, []);
+    expect(hashState(state)).toBe(before);
   });
 });
 
