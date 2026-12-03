@@ -5,7 +5,6 @@ import { formatDuration } from "../tools/route-tool";
 import { useServices, useSim } from "./hooks";
 import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficTrips, useUi } from "./store";
 import type { TrafficWay } from "../protocol/traffic-load";
-
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;

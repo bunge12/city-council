@@ -8,7 +8,6 @@ import { TRAFFIC_SCALE } from "../src/render/config";
 import { DEFAULT_PERIOD, PERIOD_LABELS, isPeriod, trafficColour, trafficRatio, trafficRgb, trafficStep } from "../src/render/traffic-colours";
 import { linearRgb } from "../src/render/road-geometry";
 import { boundOf, segmentLoad, segmentLoads, segmentWays, trafficColours } from "../src/protocol/traffic-load";
-
 import { OVERLAYS, showsCells, toggledOverlay } from "../src/ui/overlays";
 import { SHORTCUTS } from "../src/ui/shortcuts";
 import { setTrafficPeriod, setTrafficSegment, toggleOverlay, useUi } from "../src/ui/store";

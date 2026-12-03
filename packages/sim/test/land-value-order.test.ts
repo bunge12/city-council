@@ -34,7 +34,6 @@ import { wealthMixAt } from "../src/landvalue/balance";
 import { nextFloat, seedRng } from "../src/rng";
 import { segmentIdLimit } from "../src/roads/network";
 import { MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, trafficIndex } from "../src/traffic/traffic";
-
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { CELL_KEY_STRIDE } from "../src/zoning/cell-changes";
 import { cellCorners, syncCells } from "../src/zoning/cell-index";

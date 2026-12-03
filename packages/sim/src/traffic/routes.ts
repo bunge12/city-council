@@ -51,7 +51,6 @@ import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
-
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 

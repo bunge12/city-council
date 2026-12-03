@@ -15,7 +15,6 @@ import { SNAPSHOT_VERSION, type SimState } from "./state";
 import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { freeFlowTime } from "./roads/routing";
-
 import { unzonedCells } from "./zoning/cells";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;

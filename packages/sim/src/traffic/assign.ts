@@ -70,7 +70,6 @@ const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
 const FIGURES = TRAFFIC_FIGURES;
 
-
 /** What the job copies out of state on its start tick. */
 export interface AssignmentInput extends TripsInput {
   /** The node lists the search walks (roads/network.ts). */

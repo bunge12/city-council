@@ -110,7 +110,6 @@ import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
 import { segmentLoads, segmentWays, trafficColours, type SegmentLoad, type TrafficWay } from "./traffic-load";
-
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 

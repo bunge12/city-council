@@ -3,7 +3,6 @@ import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
 import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
-
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, assignmentPeriod, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
