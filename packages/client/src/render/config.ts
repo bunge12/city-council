@@ -831,6 +831,41 @@ export const LAND_VALUE_SCALE = {
   ] as readonly LandValueStop[],
 } as const;
 
+/** One step of the traffic scale: the colour, as sRGB hex, of a road whose volume over capacity is at least `from`, and what the legend and readouts call it. */
+export interface TrafficStep {
+  from: number;
+  colour: number;
+  label: string;
+}
+
+/**
+ * The traffic overlay's scale (issue #482): a road segment's volume over
+ * its capacity in the chosen period, in steps rather than a smooth ramp, so
+ * a road over capacity reads as one at a glance and the legend names each
+ * step. Green to dark red, darker as it fills. The road's own colour shows
+ * where no car uses it in the period, or where the sim has no figures for it
+ * yet: no assignment has landed, or the segment changed since the job that
+ * would give them started. Presentation
+ * only, so not balance data.
+ */
+export const TRAFFIC_SCALE = {
+  steps: [
+    { from: 0, colour: 0x3a9b4f, label: "free" },
+    { from: 0.5, colour: 0xd8b62a, label: "busy" },
+    { from: 0.8, colour: 0xe0761f, label: "heavy" },
+    { from: 1, colour: 0xc62a28, label: "over capacity" },
+    { from: 1.5, colour: 0x6e0f1c, label: "far over capacity" },
+  ] as readonly TrafficStep[],
+  /** The zones the panel marks on the map (issue #482): where a segment's traffic comes from, goes to, or both, as sRGB hex. */
+  marks: { origin: 0x2f7fd8, destination: 0xd9468f, both: 0x8b5cf6, opacity: 0.45 },
+  /** Zones the panel lists, and marks, on each side, the most cars first. */
+  listed: 8,
+  /** Metres a side of the square an outside connection is marked by. */
+  outsideMark: 120,
+  /** The texture the road shaders read each segment's colour from is this many segments wide. */
+  textureWidth: 1024,
+} as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;

@@ -4,12 +4,13 @@
 // it on and off with itself, and so do the road and grid tools, so the
 // player sees the cells a road would bring beside the ones already there,
 // and the landmark tool, so the cells a lot would take show (M4-17).
-// Only one overlay shows at a time.
+// Only one overlay shows at a time. The traffic overlay (issue #482) colours
+// the roads, not the cells, so the cell meshes hide while it shows.
 
 import type { CellColouring } from "../render/cell-geometry";
 
 /** Every overlay: zoning, which comes with the zone, road and grid tools, and those in `OVERLAYS`. */
-export type OverlayId = "zoning" | "landValue" | "budget";
+export type OverlayId = "zoning" | "landValue" | "budget" | "traffic";
 
 export interface OverlayEntry {
   id: Exclude<OverlayId, "zoning">;
@@ -18,8 +19,8 @@ export interface OverlayEntry {
   code: string;
   key: string;
   title: string;
-  /** What the cell meshes are coloured by while it shows. */
-  colouring: CellColouring;
+  /** What the cell meshes are coloured by while it shows, or null for an overlay drawn on something else, with the cells hidden. */
+  colouring: CellColouring | null;
 }
 
 export const OVERLAYS: readonly OverlayEntry[] = [
@@ -39,11 +40,24 @@ export const OVERLAYS: readonly OverlayEntry[] = [
     title: "Budget (N): colour each block by its net income a year, its buildings' tax less its share of the roads' upkeep, and point at one to see its figures",
     colouring: "budget",
   },
+  {
+    id: "traffic",
+    label: "Traffic",
+    code: "Digit7",
+    key: "7",
+    title: "Traffic (7): colour every road by how full it is in the period picked, and click one to see where its traffic comes from and goes to",
+    colouring: null,
+  },
 ];
 
 /** What the cell meshes are coloured by while `overlay` shows. */
 export function colouringOf(overlay: OverlayId | null): CellColouring {
   return OVERLAYS.find((o) => o.id === overlay)?.colouring ?? "zoning";
+}
+
+/** Whether the cell meshes show while `overlay` does: zoning and the overlays that colour cells. */
+export function showsCells(overlay: OverlayId | null): boolean {
+  return overlay !== null && OVERLAYS.find((o) => o.id === overlay)?.colouring !== null;
 }
 
 /** The tools that bring the zoning overlay with them. */

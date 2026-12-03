@@ -190,6 +190,18 @@ export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period
   return trafficHolds(state.traffic, seg) ? (state.traffic.routed[seg * TRAFFIC_PERIODS + period] ?? 0) : freeFlowTime(state.roads, seg, true);
 }
 
+/**
+ * Vehicles live road segment `seg` can carry over period `period`: its
+ * capacity an hour times the period's hours, what the assignment sets the
+ * period's volume against in the BPR curve (#482).
+ */
+export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period: number): number {
+  // Read from the balance on each call, as the assignment reads it, so a test that changes a capacity sees it here too.
+  const type = ROAD_TYPES[net.segType[seg] ?? 0];
+  const name = PERIODS[period];
+  return type && name ? type.lanes * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
+}
+
 /** Whether `seg` is a live road segment, the only kind that carries traffic. */
 export function isRoadSegment(net: RoadNetwork, seg: number): boolean {
   return isSegment(net, seg) && net.segNetwork[seg] === NETWORK_ROAD;

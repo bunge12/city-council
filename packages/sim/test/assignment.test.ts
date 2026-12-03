@@ -6,7 +6,7 @@ import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficDelta, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
@@ -173,6 +173,26 @@ describe("assignment on a hand-built network (#477)", () => {
     expect(state.traffic.shopTripsMade).toBe(30 * CAR_UNITS + 500);
     // Nobody works there in this bare city.
     expect(state.traffic.shopWorkers.every((w) => w === 0)).toBe(true);
+  });
+
+  it("gives a segment's capacity in a period as the BPR curve reads it, for the traffic overlay (#482)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+    ]);
+    const seg = segs[0] as number;
+    expect(trafficCapacity(state.roads, seg, MORNING)).toBe(capacity(STREET));
+    const hours = TRAFFIC_BALANCE.periods.hours;
+    const street = ROAD_TYPES[STREET] as { lanes: number; capacityPerLane: number };
+    expect(trafficCapacity(state.roads, seg, 3)).toBe(street.lanes * street.capacityPerLane * hours.night);
+    // An avenue's lanes carry more.
+    const { segs: wide } = line(state.roads, [
+      [125, 625],
+      [375, 625],
+    ], AVENUE);
+    expect(trafficCapacity(state.roads, wide[0] as number, MORNING)).toBe(capacity(AVENUE));
+    expect(capacity(AVENUE)).toBeGreaterThan(capacity(STREET));
   });
 
   it("shares the load between two parallel routes as the blend settles", () => {
