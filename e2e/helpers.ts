@@ -220,10 +220,47 @@ export interface OpenCityOptions {
 /** Numbers the addresses fixtures are served at, so each is answered once and two never mix. */
 let served = 0;
 
+/** By page, the fixtures `openCity` has yet to serve it, by address, and what to note when each is asked for. */
+const unserved = new WeakMap<Page, Map<string, { bytes: Uint8Array; note: (what: string) => void }>>();
+
+/**
+ * The fixtures waiting for `page`, served by one route that stays on for
+ * the page's life (#569). A route of its own for each fixture, taken off
+ * once it answered, turned the page's request interception off between
+ * fixtures and on again for the next: with the job worker's helpers, a
+ * worker started by a worker, the third page load's fetch of its fixture
+ * then went past the route to the dev server, which answered with the page.
+ */
+async function fixtureRoute(page: Page): Promise<Map<string, { bytes: Uint8Array; note: (what: string) => void }>> {
+  const known = unserved.get(page);
+  if (known) return known;
+  const waiting = new Map<string, { bytes: Uint8Array; note: (what: string) => void }>();
+  unserved.set(page, waiting);
+  await page.route("**/e2e-fixture/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const address = [...waiting.keys()].find((a) => path.endsWith(`/${a}`));
+    const fixture = address === undefined ? undefined : waiting.get(address);
+    if (address === undefined || !fixture) {
+      await route.fallback();
+      return;
+    }
+    waiting.delete(address);
+    fixture.note(`${fixture.bytes.byteLength} bytes asked for`);
+    try {
+      await route.fulfill({ body: Buffer.from(fixture.bytes), contentType: "application/octet-stream" });
+      fixture.note("answered");
+    } catch (error) {
+      fixture.note(`not answered (${error instanceof Error ? error.message : String(error)})`);
+      throw error;
+    }
+  });
+  return waiting;
+}
+
 /**
  * Opens `city` in one page load and waits until it is drawn. The page's
- * `?load=` address names a city file that `page.route` answers with the
- * fixture's bytes, and the worker stores and opens it in place of any other,
+ * `?load=` address names a city file that the page's fixture route
+ * (`fixtureRoute`) answers with the fixture's bytes once, and the worker stores and opens it in place of any other,
  * as an import does but without the import's reload. Only city-file.spec.ts
  * and the M0 walkthrough still import through `#import-file`, since there
  * the import is what is tested. Returns the
@@ -237,21 +274,8 @@ export async function openCity(page: Page, city: SimState | Uint8Array, options:
   const answers: string[] = [];
   fixtureNotes.set(page, answers);
   const started = Date.now();
-  const note = (what: string) => answers.push(`${what} at ${Date.now() - started} ms`);
-  await page.route(
-    `**/${address}`,
-    async (route) => {
-      note(`${bytes.byteLength} bytes asked for`);
-      try {
-        await route.fulfill({ body: Buffer.from(bytes), contentType: "application/octet-stream" });
-        note("answered");
-      } catch (error) {
-        note(`not answered (${error instanceof Error ? error.message : String(error)})`);
-        throw error;
-      }
-    },
-    { times: 1 },
-  );
+  const note = (what: string) => void answers.push(`${what} at ${Date.now() - started} ms`);
+  (await fixtureRoute(page)).set(address, { bytes, note });
   const flags = query.replace(/^\/?\??/, "");
   watchErrors(page);
   restartWorkerNotes(page);
