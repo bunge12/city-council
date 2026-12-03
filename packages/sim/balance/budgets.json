@@ -82,7 +82,7 @@
       "statistic": "mean",
       "budget": 20,
       "mode": "blocks",
-      "source": "M0 tick budget, M3-20"
+      "source": "M0 tick budget, M3-20. Since #569 the jobs run in a job worker, as the page runs them, and a land tick's wait for it is left out: run inline, a game day's assignment on the 500,000 city put about 2 s on its land tick and 10 ms on the mean step, 25 ms in all, which a server pays (`assignment.jobInline`) and the page does not. In the worker the mean was 6 ms there on the development container"
     },
     "town.autosave-part": {
       "name": "one part of an autosave on the scale town, between two ticks",

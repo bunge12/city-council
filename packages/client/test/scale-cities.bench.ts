@@ -16,6 +16,16 @@
 // tick. The table goes to the log, to the GitHub job summary when there is
 // one, and to bench-results/scale-cities.md.
 //
+// The background jobs run in a job worker of their own with the helpers
+// this machine's cores give it, as the page runs them (#569), so a step
+// holds what the page's does: the copy of a job's input and the apply of
+// its output, not the work. The days run faster than a live game, so a
+// land tick that waits for a job here would not wait at 4x: the wait is
+// taken out of the step and reported apart. Run inline, a game day's
+// assignment on the 500,000 city took about 2 s of its land tick, 10 ms
+// of the mean step, which a server pays (`assignment.jobInline` in the
+// sim's budgets.json) and the page does not.
+//
 // The mean step is held to the tick (`cities.step` in the sim's
 // budgets.json). A system's worst tick is one sample of 200, so it is
 // shown against that system's share of the tick from its own figure and
@@ -31,6 +41,8 @@ import { performance } from "node:perf_hooks";
 import { expect, test } from "vitest";
 import {
   ARRIVALS_SYSTEM,
+  BACKGROUND_SYSTEM,
+  type JobRunner,
   BUILDINGS_BALANCE,
   BUILDING_TYPES,
   COMMANDS_SYSTEM,
@@ -75,6 +87,9 @@ import {
   type SystemTimer,
 } from "@city-council/sim";
 import { holdDemandBars } from "../src/protocol/held-demand";
+import { jobHelperCount } from "../src/protocol/jobs";
+import { bundleJobThread, startSyncJobThread } from "./job-threads";
+import { availableParallelism } from "node:os";
 import { hold } from "./budget";
 import { SimHost } from "../src/protocol/host";
 import { memoryTransportPair } from "../src/protocol/transport";
@@ -185,8 +200,8 @@ function warmUp(city: Generated): number {
   return buildingCount(state.buildings) - before;
 }
 
-/** Loads `city` from its bytes as a city file opens and runs it for `ticks`, every system timed. */
-function runCity(city: Generated, ticks = TICKS): CityRun {
+/** Loads `city` from its bytes as a city file opens and runs it for `ticks`, every system timed, its jobs on `runner`. */
+function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   const { residents, bytes, totals, generateMs } = city;
   collect();
   // As a city file opens: the bytes read, then the derived data the host builds.
@@ -200,10 +215,14 @@ function runCity(city: Generated, ticks = TICKS): CityRun {
   const shares = new Map(Object.keys(SHARES).map((name) => [name, shareMs(name)]));
   let started = 0;
   let stepMs = 0;
+  // A land tick's wait for the job worker, taken out of its step: see the top of the file.
+  let waitMs = 0;
+  let waitTotalMs = 0;
   const timer: SystemTimer = {
     start: () => void (started = performance.now()),
     end: (name) => {
-      const ms = performance.now() - started;
+      // Less the land tick's wait for the job worker: see the top of the file.
+      const ms = performance.now() - started - (name === BACKGROUND_SYSTEM ? waitMs : 0);
       stepMs += ms;
       const s = systems.get(name) ?? { total: 0, worst: 0, worstTick: 0, pastShare: 0 };
       s.total += ms;
@@ -216,19 +235,31 @@ function runCity(city: Generated, ticks = TICKS): CityRun {
       systems.set(name, s);
     },
   };
+  const jobs: JobRunner = {
+    start: (job, input) => runner.start(job, input),
+    take: (job) => {
+      const w0 = performance.now();
+      const output = runner.take(job);
+      waitMs += performance.now() - w0;
+      return output;
+    },
+  };
   let total = 0;
   let worst = 0;
   let worstTick = 0;
   for (let k = 0; k < ticks; k++) {
     stepMs = 0;
+    waitMs = 0;
     const tick = state.tick;
-    step(state, timer);
+    step(state, timer, jobs);
+    waitTotalMs += waitMs;
     total += stepMs;
     if (stepMs > worst) {
       worst = stepMs;
       worstTick = tick;
     }
   }
+  console.log(`${residents.toLocaleString("en")} residents: the land ticks waited ${waitTotalMs.toFixed(0)} ms in all for the job worker, taken out of their steps.`);
   return {
     residents,
     population: totals.population,
@@ -615,14 +646,17 @@ function scaleCityBase(): { shape: Omit<ScaleCity, "state">; base: Uint8Array } 
   return { shape, base: serialize(state) };
 }
 
-test("the scale cities, two game days each", () => {
+test("the scale cities, two game days each", async () => {
+  const jobFile = await bundleJobThread();
+  const worker = startSyncJobThread(jobFile, jobHelperCount(availableParallelism()));
   const { shape, base } = scaleCityBase();
   const cities = SCALE_CITY_RESIDENTS.map((residents) => generate(residents, shape, base));
   // A day on a copy of the first, untimed, so no city's ticks are the ones that compile the systems.
   const warmed = warmUp(cities[0] as Generated);
   console.log(`The warm-up day added ${warmed} buildings.`);
   expect(warmed, "the warm-up day added no buildings, so it compiled none of the grower's building paths").toBeGreaterThan(0);
-  const runs = cities.map((city) => runCity(city));
+  const runs = cities.map((city) => runCity(city, worker.runner));
+  await worker.stop();
   for (const run of runs) {
     // `cities.step` in the sim's budgets.json: the mean step inside the tick.
     hold("cities.step", `a step on the scale city of ${run.residents.toLocaleString("en")}`, { mean: run.stepMeanMs, max: run.worstStepMs });
