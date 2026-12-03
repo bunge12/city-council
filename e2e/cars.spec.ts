@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { generateTerrain, heightAt, serialize, type SimState } from "../packages/sim/src/index";
-import { QUIET, carsTown, segmentNear, volumes } from "./cars-town";
+import { GATE, QUIET, carsTown, segmentNear, volumes } from "./cars-town";
 import { loadReport, openCity } from "./helpers";
 
 // Issue M5-19 (#483): cars on screen. The cars town is grown in Node until
@@ -36,6 +36,7 @@ interface CarRow {
   endZ: number;
   leader: number;
   rate: number;
+  stoppedAt: number;
 }
 declare const document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
 declare function requestAnimationFrame(callback: () => void): number;
@@ -212,6 +213,19 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length === 0, null, { timeout: 10_000 });
     await lookAt(page, 5592, 1000, 220);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
+  });
+
+  await test.step("cars wait their turn at the lights where the street meets the avenue", async () => {
+    // Both ends of the avenue's busy stretch meet a street, and an avenue among the roads gives each junction signals.
+    // Cars run on the page's clock, so in time a red light holds one short of a junction however fast the runner is.
+    await lookAt(page, GATE.x, GATE.z, 220);
+    await page.waitForFunction(() => window.cityCouncil.cars().cars.some((c) => c.stoppedAt >= 0 && c.rate < 0.05), null, { timeout: 90_000 });
+    // The camera moves to it without pausing: a speed change would step the held sim clock.
+    const held = await page.evaluate(() => window.cityCouncil.cars().cars.find((c) => c.stoppedAt >= 0 && c.rate < 0.05) ?? null);
+    expect(held).not.toBeNull();
+    await lookAt(page, held?.x ?? GATE.x, held?.z ?? GATE.z, 70, 0.5);
+    await page.screenshot({ path: `${SHOTS}/cars-at-lights.png` });
+    await testInfo.attach("a car held at the lights", { path: `${SHOTS}/cars-at-lights.png`, contentType: "image/png" });
   });
 
   await test.step("a clicked car shows the home and workplace tripPops gave its pop", async () => {

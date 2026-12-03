@@ -652,6 +652,18 @@ export const CARS = {
   lookAhead: 60,
   /** Metres sideways two cars may be apart and be in one lane. */
   laneTolerance: 1.4,
+  /** Metres before a junction's stop line within which a car joins its turn there. */
+  junctionApproach: 30,
+  /** Metres short of the stop line a held car stops, past half its length. */
+  stopShort: 1,
+  /** Real seconds a car held at a junction waits before it goes regardless, so no junction stops for good. */
+  junctionMostWait: 20,
+  /** Two roads at a signal junction this close to straight across (cosine below the negative of this) share a green. */
+  signalOppositeCos: 0.85,
+  /** Real seconds of green, amber and all-red in each phase of a signal junction. */
+  signalGreen: 9,
+  signalAmber: 2,
+  signalAllRed: 1,
   /** A car spawns no nearer than this, in metres, to a car on screen. */
   spawnClear: 9,
   /** Camera height, metres, at and above which no cars are drawn. */

@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
-import { createTrafficCars, frontageOf, keepGaps, viewRadiusFor, type Car, type CarsView } from "../src/cars/traffic-cars";
+import { createTrafficCars, freshJunctionFields, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
 import { CARS, CAR_COUNTS } from "../src/render/config";
 import { junctionAt, liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
@@ -310,7 +310,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
       const seconds = secondsAt(path, metres);
       placeAt(path, seconds, at);
-      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds, model: 0, colour: 0, at, rate: 1, leader: -1, waited: 0 };
+      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds, model: 0, colour: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
     };
     const length = CARS.models[0].length;
     // Within the least gap of a stopped car: it stops at once.
@@ -359,7 +359,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
     const car = (id: number, x: number, z: number, heading: number): Car => ({
       id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds: secondsAt(path, 300), model: 0, colour: 0,
-      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0,
+      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1,
     });
     // Each a little ahead of the other along its own heading, as a car turning into a taken lane can be.
     const a = car(1, 0, 0, 0);
@@ -385,6 +385,167 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     expect(viewRadiusFor(100)).toBe(CARS.viewRadius);
     expect(viewRadiusFor(800)).toBeGreaterThan(CARS.viewRadius);
     expect(viewRadiusFor(100_000)).toBe(CARS.mostViewRadius);
+  });
+});
+
+describe("cars take turns at a junction", () => {
+  const flat = () => () => 0;
+  const corner = { x: 5592, z: 960 };
+  const north = { x: 5592, z: 600 };
+  const south = { x: 5592, z: 1320 };
+  const west = { x: 5232, z: 960 };
+  const east = { x: 5952, z: 960 };
+
+  /** A crossing of four roads of `type` at `corner`, the node there and its control. */
+  function crossroads(type: string) {
+    const { net, piece } = roadsFrom([
+      { from: north, to: corner, type },
+      { from: corner, to: south, type },
+      { from: west, to: corner, type },
+      { from: corner, to: east, type },
+    ]);
+    let node = -1;
+    for (let n = 0; n < net.nodeX.length; n++) if (Math.hypot((net.nodeX[n] ?? 0) - corner.x, (net.nodeZ[n] ?? 0) - corner.z) < 1) node = n;
+    const junction = junctionAt(net, node);
+    expect(junction).not.toBeNull();
+    const control = junctionControl(net, node, junction?.segs ?? []);
+    const path = (a: { x: number; z: number }, b: { x: number; z: number }) => carPath(net, [piece(a, corner, 14), piece(corner, b, 14)], flat, 0, { junction: (n) => junctionAt(net, n) });
+    return { net, node, control, path };
+  }
+
+  /** A car `back` metres short of its path's first stop line. */
+  function carAt(id: number, path: CarPath, back: number): Car {
+    const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
+    const seconds = secondsAt(path, (path.crossings[0]?.entry ?? 0) - back);
+    placeAt(path, seconds, at);
+    return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, seconds, model: 0, colour: 0, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
+  }
+
+  /** Whether `car` is in the box of its first crossing. */
+  function inBox(car: Car): boolean {
+    const d = distanceAt(car.path, car.seconds);
+    const x = car.path.crossings[0];
+    return !!x && d + CARS.models[0].length / 2 > x.entry && d < x.exit;
+  }
+
+  /** Runs the cars `seconds` from junction clock `clock`, calling `each` after every frame. */
+  function run(cars: Car[], control: JunctionControl | null, clock: number, seconds: number, each: (clock: number) => void): void {
+    const dt = 1 / 30;
+    for (let t = 0; t < seconds; t += dt) {
+      clock += dt;
+      keepGaps(cars, dt, holdAtJunctions(cars, dt, clock, () => control));
+      for (const c of cars) {
+        c.seconds = Math.min(c.path.duration, c.seconds + dt * c.rate);
+        placeAt(c.path, c.seconds, c.at);
+      }
+      each(clock);
+    }
+  }
+
+  it("marks where a path enters and leaves a junction of three or more roads, and not a bend", () => {
+    const { node, path } = crossroads("street");
+    const through = path(north, south);
+    expect(through.crossings).toHaveLength(1);
+    const x = through.crossings[0];
+    expect(x?.node).toBe(node);
+    expect(x?.from).not.toBe(x?.to);
+    // The stop line is short of the node, the exit past it, and both inside the path.
+    expect(x?.entry ?? 0).toBeGreaterThan(300);
+    expect(x?.entry ?? 0).toBeLessThan(360);
+    expect(x?.exit ?? 0).toBeGreaterThan(360);
+    expect(x?.exit ?? 0).toBeLessThan(420);
+    const { net, piece } = roadsFrom([
+      { from: north, to: corner, type: "street" },
+      { from: corner, to: west, type: "street" },
+    ]);
+    const bend = carPath(net, [piece(north, corner, 14), piece(corner, west, 14)], flat, 0, { junction: (n) => junctionAt(net, n) });
+    expect(bend.crossings).toHaveLength(0);
+  });
+
+  it("gives streets yield signs and avenues lights, a road and the one across from it sharing a green", () => {
+    expect(crossroads("street").control?.kind).toBe("priority");
+    const { net, control } = crossroads("avenue");
+    expect(control?.kind).toBe("signals");
+    expect(control?.phases).toBe(2);
+    const phaseOf = (p: { x: number; z: number }) => {
+      for (const [seg, phase] of control?.phase ?? []) {
+        const a = net.segA[seg] ?? 0;
+        const b = net.segB[seg] ?? 0;
+        const far = Math.hypot((net.nodeX[a] ?? 0) - corner.x, (net.nodeZ[a] ?? 0) - corner.z) > 1 ? a : b;
+        if (Math.hypot((net.nodeX[far] ?? 0) - p.x, (net.nodeZ[far] ?? 0) - p.z) < 1) return phase;
+      }
+      return -1;
+    };
+    expect(phaseOf(north)).toBe(phaseOf(south));
+    expect(phaseOf(west)).toBe(phaseOf(east));
+    expect(phaseOf(north)).not.toBe(phaseOf(west));
+    // Over a cycle each road is green for CARS.signalGreen seconds, and never both at once.
+    const seg = (p: number) => [...(control?.phase ?? [])].find(([, ph]) => ph === p)?.[0] ?? -1;
+    let greens = 0;
+    for (let t = 0; t < 2 * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed); t += 0.1) {
+      const a = lightAt(control as JunctionControl, seg(0), t);
+      const b = lightAt(control as JunctionControl, seg(1), t);
+      expect(a === "green" && b === "green").toBe(false);
+      if (a === "green") greens += 0.1;
+    }
+    expect(greens).toBeCloseTo(CARS.signalGreen, 0);
+  });
+
+  it("at yield signs lets one road through at a time, taking turns between roads", () => {
+    const { control, path } = crossroads("street");
+    const down = path(north, south);
+    const across = path(west, east);
+    // Three cars on each road, all in sight of the junction at once.
+    const cars = [carAt(1, down, 4), carAt(2, across, 4), carAt(3, down, 16), carAt(4, across, 16), carAt(5, down, 28), carAt(6, across, 28)];
+    const entered: number[] = [];
+    run(cars, control, 0, 60, () => {
+      const inside = cars.filter(inBox);
+      // Never a car from each road in the box together.
+      expect(new Set(inside.map((c) => c.path)).size).toBeLessThanOrEqual(1);
+      for (const c of inside) if (!entered.includes(c.id)) entered.push(c.id);
+    });
+    expect(entered).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(cars.every((c) => distanceAt(c.path, c.seconds) > (c.path.crossings[0]?.exit ?? 0))).toBe(true);
+  });
+
+  it("at lights stops on red short of the line, goes on green, and keeps the queue behind from driving through", () => {
+    const { control, path } = crossroads("avenue");
+    const down = path(north, south);
+    const road = down.crossings[0]?.from ?? -1;
+    // A clock where the road just turned red.
+    let clock = 0;
+    while (lightAt(control as JunctionControl, road, clock) !== "red" || lightAt(control as JunctionControl, road, clock - 0.1) === "red") clock += 0.1;
+    const first = carAt(1, down, 25);
+    const second = carAt(2, down, 25 + CARS.models[0].length + 8);
+    const cars = [first, second];
+    let wentOn = "";
+    let closest = Infinity;
+    run(cars, control, clock, 40, (now) => {
+      const d = distanceAt(first.path, first.seconds) + CARS.models[0].length / 2;
+      if (!wentOn && !inBox(first)) closest = Math.min(closest, (first.path.crossings[0]?.entry ?? 0) - d);
+      if (!wentOn && inBox(first)) wentOn = lightAt(control as JunctionControl, road, now);
+      // The car behind never reaches the first while it waits.
+      if (!inBox(first)) expect(distanceAt(first.path, first.seconds) - distanceAt(second.path, second.seconds)).toBeGreaterThan(CARS.models[0].length);
+    });
+    expect(wentOn).toBe("green");
+    expect(closest).toBeGreaterThan(0);
+    expect(inBox(first) || distanceAt(first.path, first.seconds) > (first.path.crossings[0]?.exit ?? 0)).toBe(true);
+    expect(second.waited).toBeLessThan(CARS.mostWait);
+  });
+
+  it("lets a car too near to stop through on red, and does nothing at a junction without signs", () => {
+    const { control, path } = crossroads("avenue");
+    const down = path(north, south);
+    const road = down.crossings[0]?.from ?? -1;
+    let clock = 0;
+    while (lightAt(control as JunctionControl, road, clock) !== "red") clock += 0.1;
+    const car = carAt(1, down, CARS.models[0].length / 2 + 0.5);
+    car.rate = 1;
+    const stops = holdAtJunctions([car], 0.1, clock, () => control);
+    expect(stops[0]).toBe(Infinity);
+    expect(car.cleared).toBe(true);
+    const free = carAt(2, down, 10);
+    expect(holdAtJunctions([free], 0.1, clock, () => null)[0]).toBe(Infinity);
   });
 });
 
