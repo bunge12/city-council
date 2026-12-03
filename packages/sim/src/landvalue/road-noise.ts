@@ -26,10 +26,10 @@
 // chain for stamping on and off.
 
 import { ROAD_TYPES } from "../roads/balance";
-import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, segmentIdLimit } from "../roads/network";
+import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, trafficLoad, trafficVolume } from "../traffic/traffic";
+import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, loadOf, trafficVolume } from "../traffic/traffic";
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -100,10 +100,10 @@ function isElevated(level: number): boolean {
  * tunnel makes it along `mouthLength` from its other end, at the ground
  * reach; an elevated road, or a ramp up to one, reaches farther.
  */
-function noiseOf(state: SimState, seg: number, out: Float64Array, o: number): number {
+function noiseOf(state: SimState, seg: number, volume: number, out: Float64Array, o: number): number {
   const net = state.roads;
   const type = net.segType[seg] ?? 0;
-  const strength = noiseStrength(type, trafficVolume(state, seg, MORNING_PEAK) / PEAK_HOURS);
+  const strength = noiseStrength(type, volume / PEAK_HOURS);
   if (strength <= 0) return 0;
   const la = net.segLevelA[seg] ?? 0;
   const lb = net.segLevelB[seg] ?? 0;
@@ -136,12 +136,15 @@ function noiseOf(state: SimState, seg: number, out: Float64Array, o: number): nu
 const px: number[] = [];
 const pz: number[] = [];
 
+/** Scratch for `stampNoise`: the chain's box, then the box a stamp may have changed, [x0, z0, x1, z1]. */
+const BOX = new Float64Array(4);
+
 /**
  * The chain of straight pieces along the stretch `shape` holds at `o`,
- * into `px` and `pz`, and its box grown by the reach: [x0, z0, x1, z1].
- * One piece for a straight segment, whose control point is its midpoint.
+ * into `px` and `pz`, and its box grown by the reach into `BOX`. One piece
+ * for a straight segment, whose control point is its midpoint.
  */
-function chain(shape: Float64Array, o: number): [number, number, number, number] {
+function chain(shape: Float64Array, o: number): void {
   const ax = shape[o] as number;
   const az = shape[o + 1] as number;
   const cx = shape[o + 2] as number;
@@ -173,7 +176,10 @@ function chain(shape: Float64Array, o: number): [number, number, number, number]
     if (z < z0) z0 = z;
     if (z > z1) z1 = z;
   }
-  return [x0 - reach, z0 - reach, x1 + reach, z1 + reach];
+  BOX[0] = x0 - reach;
+  BOX[1] = z0 - reach;
+  BOX[2] = x1 + reach;
+  BOX[3] = z1 + reach;
 }
 
 /**
@@ -189,14 +195,26 @@ function chain(shape: Float64Array, o: number): [number, number, number, number]
  * a square's side past the reach.
  */
 export function stampNoise(grid: Int32Array, shape: Float64Array, o: number, strength: number, sign: 1 | -1): [number, number, number, number] {
-  const box = chain(shape, o);
+  restamp(grid, shape, o, sign === 1 ? 0 : strength, sign === 1 ? strength : 0);
+  return [BOX[0] as number, BOX[1] as number, BOX[2] as number, BOX[3] as number];
+}
+
+/**
+ * Takes the noise of strength `was` off the stretch `shape` holds at `o`
+ * and puts it on again at strength `now`, in one pass over its squares: on
+ * each, what `stampNoise` would take off and put on, so the grid ends as
+ * the two would leave it. Either may be 0. Leaves in `BOX` the box it may
+ * have changed, as `stampNoise` returns it. Makes no object (#583).
+ */
+function restamp(grid: Int32Array, shape: Float64Array, o: number, was: number, now: number): void {
+  chain(shape, o);
   const reach = shape[o + 8] as number;
   const q = LAND_VALUE_BALANCE.squareSize;
   const side = pollutionSide();
-  const i0 = Math.max(0, Math.floor(box[0] / q));
-  const i1 = Math.min(side - 1, Math.floor(box[2] / q));
-  const j0 = Math.max(0, Math.floor(box[1] / q));
-  const j1 = Math.min(side - 1, Math.floor(box[3] / q));
+  const i0 = Math.max(0, Math.floor((BOX[0] as number) / q));
+  const i1 = Math.min(side - 1, Math.floor((BOX[2] as number) / q));
+  const j0 = Math.max(0, Math.floor((BOX[1] as number) / q));
+  const j1 = Math.min(side - 1, Math.floor((BOX[3] as number) / q));
   const last = px.length - 2;
   const reach2 = reach * reach;
   for (let j = j0; j <= j1; j++) {
@@ -225,11 +243,15 @@ export function stampNoise(grid: Int32Array, shape: Float64Array, o: number, str
         if (d2 < best) best = d2;
       }
       if (best >= reach2) continue;
-      const points = Math.floor((strength * (reach - Math.sqrt(best))) / reach);
-      if (points > 0) grid[j * side + i] = (grid[j * side + i] ?? 0) + sign * points;
+      const left = reach - Math.sqrt(best);
+      const change = Math.floor((now * left) / reach) - Math.floor((was * left) / reach);
+      if (change !== 0) grid[j * side + i] = (grid[j * side + i] ?? 0) + change;
     }
   }
-  return [box[0] - q, box[1] - q, box[2] + q, box[3] + q];
+  BOX[0] = (BOX[0] as number) - q;
+  BOX[1] = (BOX[1] as number) - q;
+  BOX[2] = (BOX[2] as number) + q;
+  BOX[3] = (BOX[3] as number) + q;
 }
 
 function grow(noise: RoadNoise, size: number): void {
@@ -301,9 +323,10 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   const { volume, from } = traffic;
   const stamps = stamp.length;
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
-  // Past the id limit no segment ever was, so each id there has stayed at nothing.
+  // `isRoadSegment`, over locals. Past the id limit no segment ever was, so each id there has stayed at nothing.
+  const { segFlags, segNetwork } = net;
   for (let seg = 0; seg < limit; seg++) {
-    const live = isRoadSegment(net, seg);
+    const live = ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
     // `trafficVolume`, inline.
     const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
     if (v !== seen[seg]) catchUpSegment(noise, state, seg, live, v, note);
@@ -339,7 +362,7 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
   const net = state.roads;
   const { grid, congestion, strength, shape, seen } = noise;
   seen[seg] = v;
-  const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
+  const c = live ? congestionPoints(loadOf(net, seg, MORNING_PEAK, v)) : 0;
   if (c !== congestion[seg]) {
     congestion[seg] = c;
     if (note && live) {
@@ -352,19 +375,26 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
       note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
   }
-  const s = live ? noiseOf(state, seg, fresh, 0) : 0;
+  const s = live ? noiseOf(state, seg, v, fresh, 0) : 0;
   const was = strength[seg] as number;
   const o = seg * STRIDE;
-  if (s === was && (s === 0 || sameShape(shape, o))) return;
-  if (was > 0) {
-    const box = stampNoise(grid, shape, o, was, -1);
-    if (note) note(box[0], box[1], box[2], box[3]);
-  }
+  const same = was > 0 && s > 0 && sameShape(shape, o);
+  if (s === was && (s === 0 || same)) return;
   strength[seg] = s;
+  if (same) {
+    // Where it was, at another strength: one pass, which changes what the two would and the same squares.
+    restamp(grid, shape, o, was, s);
+    if (note) note(BOX[0] as number, BOX[1] as number, BOX[2] as number, BOX[3] as number);
+    return;
+  }
+  if (was > 0) {
+    restamp(grid, shape, o, was, 0);
+    if (note) note(BOX[0] as number, BOX[1] as number, BOX[2] as number, BOX[3] as number);
+  }
   if (s > 0) {
     shape.set(fresh, o);
-    const box = stampNoise(grid, shape, o, s, 1);
-    if (note) note(box[0], box[1], box[2], box[3]);
+    restamp(grid, shape, o, 0, s);
+    if (note) note(BOX[0] as number, BOX[1] as number, BOX[2] as number, BOX[3] as number);
   }
 }
 
