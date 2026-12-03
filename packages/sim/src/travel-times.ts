@@ -391,7 +391,9 @@ function rebuildTicks(tt: TravelTimes): number {
  * reaches, in ascending id, with each zone's source marked. Reads the
  * nodes `findSources` has just marked, so the caller runs it first. Two
  * passes over the segments: one counts each node's edges, one files them.
- * Into buffers kept between rebuilds, so a rebuild makes no garbage.
+ * Into buffers kept between rebuilds, so the graph itself makes no
+ * garbage; the carriageway split (roads/carriageways.ts) allocates two
+ * byte arrays of the segment ends a rebuild.
  */
 function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array } {
   const net = tt.net;

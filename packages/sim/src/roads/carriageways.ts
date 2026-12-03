@@ -142,12 +142,17 @@ function classify(roads: CarriagewayRoads, node: number, segments: readonly numb
 
 /** The carriageways at `node` of a network, or null where it is not split. Walks its segments once. */
 export function carriagewaysAt(roads: CarriagewayNodeRoads, node: number): NodeCarriageways | null {
-  const segments: number[] = [];
+  // A first walk with no array: most nodes have a street, and a node along a highway no ramp.
+  let ramps = 0;
   for (let seg = roads.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = roads.segA[seg] === node ? (roads.segNextA[seg] ?? NONE) : (roads.segNextB[seg] ?? NONE)) {
     if (!liveRoad(roads, seg)) continue;
-    // Most nodes have a street, so most return here at once.
     if (!mergeRoad(roads, seg)) return null;
-    segments.push(seg);
+    if (roads.segType[seg] !== HIGHWAY) ramps++;
+  }
+  if (ramps === 0) return null;
+  const segments: number[] = [];
+  for (let seg = roads.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = roads.segA[seg] === node ? (roads.segNextA[seg] ?? NONE) : (roads.segNextB[seg] ?? NONE)) {
+    if (liveRoad(roads, seg)) segments.push(seg);
   }
   segments.sort((a, b) => a - b);
   return classify(roads, node, segments);

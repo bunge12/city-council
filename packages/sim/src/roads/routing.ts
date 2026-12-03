@@ -352,7 +352,12 @@ class Search {
     return sides.arrive[sides.segments.indexOf(seg)] === 1 ? node + this.limit : node;
   }
 
-  /** Whether a way over segment `seg` may leave place `place`: from the carriageway the segment leaves at a split node, from anywhere else. */
+  /**
+   * Whether a way over segment `seg` may leave place `place`: from the
+   * carriageway the segment leaves at a split node, from anywhere else. A
+   * rail or path segment at a split node is in neither carriageway's list
+   * and leaves from carriageway 0, as `trace` takes it.
+   */
   leaves(place: number, seg: number, sides: NodeCarriageways | null): boolean {
     if (!sides) return true;
     return (sides.leave[sides.segments.indexOf(seg)] ?? 0) === (place >= this.limit ? 1 : 0);
