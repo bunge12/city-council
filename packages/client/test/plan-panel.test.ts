@@ -54,6 +54,24 @@ describe("planItemAt", () => {
     const removal: PlanOutline = { ...road(5, 2, 60, 100, 90, 100, 10), kind: "removeRoad", look: "remove" };
     expect(planItemAt([upgrade, removal], null, 75, 101, 1)).toBe(5);
     expect(planItemAt([upgrade, removal], null, 30, 101, 1)).toBe(4);
+    // Drawn the other way round, the removal is still found on its stretch.
+    expect(planItemAt([removal, upgrade], null, 75, 101, 1)).toBe(5);
+    expect(planItemAt([removal, upgrade], null, 30, 101, 1)).toBe(4);
+  });
+
+  it("puts an item the point is inside before one it is only near (#513)", () => {
+    // A planned avenue 24 m wide along z = 0, and a building removal whose lot starts 2 m past its kerb.
+    const avenue: PlanOutline = { ...road(0, 1, 0, 0, 100, 0, 24), kind: "upgrade" };
+    const house = lot(1, 1, [40, 14, 60, 14, 60, 34, 40, 34]);
+    // 8 m from the avenue's centre line, inside it, and 6 m from the lot: the avenue.
+    expect(planItemAt([avenue, house], null, 50, 8, 8)).toBe(0);
+    expect(planItemAt([house, avenue], null, 50, 8, 8)).toBe(0);
+    // Past the kerb and nearer the lot's edge: the lot.
+    expect(planItemAt([avenue, house], null, 50, 13.5, 8)).toBe(1);
+    // Two parallel roads of different widths: inside the wide one, near the narrow one, the wide one.
+    const wide = road(2, 1, 0, 0, 100, 0, 30);
+    const narrow = road(3, 2, 0, 22, 100, 22, 8);
+    expect(planItemAt([wide, narrow], null, 50, 13, 6)).toBe(2);
   });
 });
 
