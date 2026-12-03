@@ -1,6 +1,6 @@
 # M5-22: Balance check and the traffic tuning pass
 
-Milestone: M5 Traffic. Spec: [M5.md](../M5.md). Depends on: 14, 15, 16, 17.
+Milestone: M5 Traffic. Spec: [M5.md](../M5.md). Depends on: 14, 15, 16, 17, 29, 30.
 
 ## Goal
 

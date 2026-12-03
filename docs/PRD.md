@@ -1439,6 +1439,28 @@ On the development container one job now takes about 70, 220 and 410 to 450 ms o
 
 The scale cities have a highway since #478, so the M5 checkpoints measure cities with one. It runs 4.5 km east to west across the middle, along a gap between tiles, with three of #471's diamond interchanges. Each road that comes down from the highway is built from its ground end, so its ramp sits where it meets the ground and not over the grid's first street.
 
+#### Deeper traffic
+
+Traffic stays flows on segments. Three issues make it deeper without simulating vehicles, decided in December 2026 after the car card showed a car carrying 76 people.
+
+- **The car card** (M5-28, #567). The card printed a pop's size as the car's passengers. A tower's pop is a block of up to 100 residents that sends many cars, and the card will say so.
+- **Volumes per direction** (M5-29, #568). A segment has one volume and one capacity for both directions together, so a full inbound side reads as half full. Each direction gets its own volume, capacity and time.
+- **Every period every day** (M5-30, #569). Each period is routed every fourth game day. The job is to route all four each day, one worker a period, if a measurement on the Low class allows. If not, the two peaks every day and the others on alternate days.
+
+Until 29 and 30 merge, the sections above describe traffic as built. Each of those pull requests rewrites its own part.
+
+Three more were considered and wait until those land, when it is clearer what still feels wrong. The costs are estimates from the code's structure, not measurements.
+
+| Option | What the player gets | Estimated cost |
+| --- | --- | --- |
+| Delay by turn at a junction | A left turn across traffic costs more than going straight | 2 to 3 times the search time, since routing moves from nodes to edges |
+| Traffic zones of 125 m | Smoother loading on local streets | 2 to 4 times the job's time and input |
+| A queue on each segment that blocks the one behind when full | Jams that grow backwards from a bottleneck | A new module, 10 times the job's work or more |
+
+Per-vehicle traffic stays out. Moving 200,000 cars could run in a worker, so the tick is not what rules it out. The clock is. A game day is 10 seconds at 1x, so a 20 minute commute lasts 1.4 ticks and a car living in game time has no rush hour to drive in. Cities: Skylines cuts car time loose from the calendar and has no peak as a result. This game keeps its four periods, because the peak is what breaks a road network. The cars would also be state to save, hash and send to every client, at about one more core for each large city.
+
+Two ways to buy the assignment job more time were looked at and not taken. Landing a job two game days after it starts doubles its window, and traffic then answers a new road a day later. Capping game speed at 3x gives every budget a third more room and costs the player a quarter of the fast-forward. If M5-30 or a later option needs room, the longer window comes first.
+
 #### Plan mode
 
 The road tool has three modes. Build lays a road now. Upgrade changes a road that exists. Plan draws changes without building them, so the whole cost is known before any money is spent.
@@ -1995,7 +2017,7 @@ Undo is per player and only reverses that player's own commands, and only while 
 
 ### Hosting
 
-A small city costs a few milliseconds of CPU per tick. A 500,000 resident city is heavier, because traffic assignment wants a worker thread of its own. Plan for up to one CPU core per large active city and measure the real figure at M5. Two options were considered.
+A small city costs a few milliseconds of CPU per tick. A 500,000 resident city is heavier, because traffic assignment wants a worker thread of its own. Plan for up to one CPU core per large active city and measure the real figure at M5. M5-30 (#569) would route all four periods every game day, up to four times the assignment work for each city, and records what that costs a server. Two options were considered.
 
 | Option | For | Against |
 | --- | --- | --- |
