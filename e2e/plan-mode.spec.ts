@@ -270,3 +270,128 @@ test("plan mode: every road tool draws into a plan, dashed, for nothing, and a h
     expect(await treasury(page)).toBe(before);
   });
 });
+
+// #513: the readout over a planned item names its plan and who drew it, and
+// gives its state from previewPlan: its cost, or why it cannot be built.
+// The sim stays paused, so no game time passes between what the steps read.
+test.describe("the readout over a planned item", () => {
+  // The evidence page's screenshots are taken at twice the pixels.
+  test.use({ deviceScaleFactor: EVIDENCE ? 2 : 1 });
+
+  /** The readout with room round it, for a screenshot of it over the map. */
+  async function shoot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
+    const box = await page.locator("#plan-item-readout").boundingBox();
+    if (!box) throw new Error("no readout to shoot");
+    const x = Math.max(0, Math.round(box.x - 280));
+    const y = Math.max(0, Math.round(box.y - 220));
+    const clip = { x, y, width: Math.min(1280 - x, Math.round(box.width + 560)), height: Math.min(800 - y, Math.round(box.height + 440)) };
+    const file = `readout-${name.replace(/[^a-z0-9]+/gi, "-")}.png`;
+    const path = testInfo.outputPath(file);
+    const png = await page.screenshot({ clip });
+    writeFileSync(path, png);
+    if (EVIDENCE) {
+      mkdirSync(EVIDENCE, { recursive: true });
+      writeFileSync(`${EVIDENCE}/${file}`, png);
+    }
+    await testInfo.attach(name, { path, contentType: "image/png" });
+  }
+
+  /** Hovers ground point (x, z), and waits for the readout over item `item` with the sim's current answer. */
+  async function hover(page: Page, x: number, z: number, item: number) {
+    const p = await screenAt(page, x, z);
+    await page.mouse.move(p.x, p.y, { steps: 4 });
+    const readout = page.locator("#plan-item-readout");
+    await expect(readout).toHaveAttribute("data-item", String(item));
+    await expect(readout).toHaveAttribute("data-current", "true");
+    return readout;
+  }
+
+  /** The newest item of any plan: the one the click before drew. */
+  const newestItem = (page: Page) =>
+    page.evaluate(() => {
+      const plans = Array.from(window.cityCouncil.mirror.state?.plans.itemPlan ?? []);
+      let last = -1;
+      plans.forEach((p, id) => {
+        if (p >= 0) last = id;
+      });
+      return last;
+    });
+
+  const liveSegments = (page: Page) => page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.roads.segFlags ?? []).filter((f) => (f & 1) !== 0).length);
+
+  test("names the plan and the player over a road, an upgrade and a removal, and flags an upgrade whose road is bulldozed", async ({ page }, testInfo) => {
+    await openCity(page, houseCity(), { name: "Readout town" });
+    // Paused, so nothing changes under the plan but what the test does. Commands still apply.
+    expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
+    await expect(page.locator("#sim-speed")).toHaveText("paused");
+    await look(page, 4320, 4520, 420);
+    const player = await page.evaluate(() => window.cityCouncil.mirror.playerId);
+    const drawnBy = `Plan 1 · drawn by ${player}`;
+
+    await page.keyboard.press("KeyF");
+    await page.keyboard.press("KeyR");
+    await page.keyboard.press("KeyX");
+    await page.keyboard.press("KeyT");
+    await clickAt(page, 4200, 4420);
+    await clickAt(page, 4392, 4420);
+    await expect.poll(() => drawn(page)).toBe("road:1,upgrade:0,removeRoad:0,removeBuilding:0");
+    const road = await newestItem(page);
+    await page.keyboard.press("KeyV");
+    await page.keyboard.press("KeyX");
+    await clickAt(page, 4240, 4480);
+    await expect.poll(() => drawn(page)).toBe("road:1,upgrade:1,removeRoad:0,removeBuilding:0");
+    const upgrade = await newestItem(page);
+    await page.keyboard.press("KeyB");
+    await clickAt(page, 4300, 4600);
+    await expect.poll(() => drawn(page)).toBe("road:1,upgrade:1,removeRoad:1,removeBuilding:0");
+    const removal = await newestItem(page);
+    // No tool, so the pointer reads what is under it.
+    await page.keyboard.press("KeyB");
+    await away(page);
+
+    await test.step("over the planned road", async () => {
+      const r = await hover(page, 4300, 4420, road);
+      await expect(r).toHaveAttribute("data-kind", "road");
+      await expect(r).toHaveAttribute("data-state", "ok");
+      await expect(r).toContainText("Planned avenue");
+      await expect(r.locator("#plan-item-plan")).toHaveText(drawnBy);
+      expect(Number(await r.getAttribute("data-cost"))).toBeGreaterThan(0);
+      await shoot(page, testInfo, "a planned road");
+    });
+
+    await test.step("over the upgrade", async () => {
+      const r = await hover(page, 4240, 4480, upgrade);
+      await expect(r).toHaveAttribute("data-kind", "upgrade");
+      await expect(r).toHaveAttribute("data-state", "ok");
+      await expect(r).toContainText("Planned upgrade to avenue");
+      await expect(r.locator("#plan-item-plan")).toHaveText(drawnBy);
+      await shoot(page, testInfo, "an upgrade");
+    });
+
+    await test.step("over the removal", async () => {
+      const r = await hover(page, 4300, 4600, removal);
+      await expect(r).toHaveAttribute("data-kind", "removeRoad");
+      await expect(r).toContainText("Planned removal of street");
+      await expect(r.locator("#plan-item-plan")).toHaveText(drawnBy);
+      await shoot(page, testInfo, "a removal");
+    });
+
+    await test.step("bulldozing the street the upgrade names flags the upgrade with the reason", async () => {
+      await away(page);
+      // The switch off, so the bulldozer removes the street for real.
+      await page.keyboard.press("KeyF");
+      await expect(page.locator("#plan-switch")).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.press("KeyB");
+      const before = await liveSegments(page);
+      await clickAt(page, 4240, 4480);
+      await expect.poll(() => liveSegments(page)).not.toBe(before);
+      await page.keyboard.press("KeyB");
+      const r = await hover(page, 4240, 4480, upgrade);
+      await expect(r).toHaveAttribute("data-state", "flagged");
+      await expect(r).toHaveAttribute("data-cost", "");
+      await expect(r.locator("#plan-item-reason")).toHaveText("The road this changes has been removed or changed since it was planned");
+      await expect(r.locator("#plan-item-plan")).toHaveText(drawnBy);
+      await shoot(page, testInfo, "a flagged upgrade");
+    });
+  });
+});

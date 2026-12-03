@@ -14,6 +14,7 @@ import { ServicesContext, useServices, useSim } from "./hooks";
 import { MilestoneNotice } from "./MilestoneNotice";
 import { Notes } from "./Notes";
 import { RoadReadout } from "./RoadReadout";
+import { PlanItemReadout } from "./PlanItemReadout";
 import type { AppServices } from "./services";
 import { shortcutFor, toggledSpeed } from "./shortcuts";
 import { LandValueLegend, LandValueReadout } from "./LandValue";
@@ -201,6 +202,7 @@ function Shell() {
       <ZoneReadout />
       <LandmarkReadout />
       <BuildingReadout />
+      <PlanItemReadout />
       <LandValueReadout />
       <BudgetReadout />
       <TrafficReadout />
