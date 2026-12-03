@@ -67,6 +67,7 @@
 import { ROAD_TYPES } from "../roads/balance";
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
 import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { MAY_SPLIT, carriagewaysOf } from "../roads/carriageways";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
@@ -89,6 +90,9 @@ export interface AssignmentInput extends TripsInput {
   segNextA: Int32Array;
   segNextB: Int32Array;
   segLength: Float64Array;
+  /** Each segment's control point, for the direction a ramp joins a highway in (roads/carriageways.ts). */
+  segCX: Float64Array;
+  segCZ: Float64Array;
   /**
    * By segment, period routed and direction, `figureIndex(seg, k, dir, n)`
    * for the `k`th of the `n` periods in `periods`: the volume, its freight
@@ -111,7 +115,10 @@ export interface AssignmentInput extends TripsInput {
  * The roads a search walks and prices: the job's copy, or a network itself
  * with its outside connections (routes.ts, #489).
  */
-export type RouteGraph = Pick<AssignmentInput, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segFlags" | "connections">;
+export type RouteGraph = Pick<
+  AssignmentInput,
+  "nodeX" | "nodeZ" | "nodeFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags" | "connections"
+>;
 
 /**
  * What the job gives: by `figureIndex(seg, k, dir, n)`, for every segment id
@@ -228,6 +235,8 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     segNextA: net.segNextA.slice(0, segs),
     segNextB: net.segNextB.slice(0, segs),
     segLength: net.segLength.slice(0, segs),
+    segCX: net.segCX.slice(0, segs),
+    segCZ: net.segCZ.slice(0, segs),
     volume,
     freight,
     time,
@@ -281,7 +290,7 @@ export interface Router {
   /** The roads as the search walks them. */
   rows: RouteRows;
   zones: TrafficZones;
-  /** By node: the delay of the junction there. */
+  /** By node of `rows`, a carriageway's second node included: the delay of the junction there. */
   delay: Float64Array;
   /** By outside connection: the zone its node is in. */
   connectionZone: Int32Array;
@@ -292,16 +301,19 @@ export interface Router {
 
 /** A router over `graph`, whose zones are `zones` and junction delays `delay`. */
 export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array): Router {
-  const nodes = graph.nodeFlags.length;
-  const piece = piecesOf(graph);
+  const rows = routeRowsOf(graph);
+  const { real } = rows;
+  // A carriageway's second node is on its node's piece of road and has its junction.
+  const ownPiece = piecesOf(graph);
+  const piece = Int32Array.from(real, (node) => ownPiece[node] ?? NONE);
   return {
     graph,
-    rows: routeRowsOf(graph),
+    rows,
     zones,
-    delay,
+    delay: Float64Array.from(real, (node) => delay[node] ?? 0),
     connectionZone: Int32Array.from(graph.connections, (node) => (node >= 0 ? trafficZoneAt(graph.nodeX[node] ?? 0, graph.nodeZ[node] ?? 0) : NO_ZONE)),
-    search: new ZoneSearch(nodes, piece),
-    local: new ZoneSearch(nodes, piece),
+    search: new ZoneSearch(real, piece),
+    local: new ZoneSearch(real, piece),
   };
 }
 
@@ -401,9 +413,10 @@ function ownStreet(input: AssignmentInput, seg: number): boolean {
 /**
  * By way of `router.rows`: the congested cost in whole route steps, the
  * segment's time the way it is driven plus the delay of the junction the
- * way enters. `time` holds `periods` figures a segment, each a pair of
- * directions, and the pair read is `period`'s: a job's input holds one
- * period, by edge, state's traffic every period (`trafficIndex`).
+ * way enters, which a carriageway's second node shares. `time` holds
+ * `periods` figures a segment, each a pair of directions, and the pair
+ * read is `period`'s: a job's input holds one period, by edge, state's
+ * traffic every period (`trafficIndex`).
  */
 export function wayCosts(router: Router, time: Float64Array, period = 0, periods = 1): Float64Array {
   const { delay, rows } = router;
@@ -810,11 +823,16 @@ export function runAssignment(input: AssignmentInput): AssignmentOutput {
 
 // ---- The job in parts (#569) ----
 
-/** What a part on another worker reads of the input: the roads the search walks and prices. The trips' own inputs, the lots, pops and travel table, stay where the table was built. */
-const ROAD_KEYS = ["nodeX", "nodeZ", "nodeFlags", "segA", "segB", "segType", "segNetwork", "segLevelA", "segLevelB", "segFlags", "connections", "nodeFirstSeg", "segNextA", "segNextB", "segLength"] as const;
 const ZONE_FIELDS = ["buildingZone", "buildings", "centreX", "centreZ", "outside", "first", "node", "weight", "startSeconds"] as const;
 const CLASS_FIELDS = ["first", "to", "cars"] as const;
-const LEFT_OUT = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"] as const;
+/**
+ * What a part on another worker does not need of the input: the trips' own
+ * inputs, the lots, pops and travel table, which only the trip table's build
+ * reads. Every other field goes with each share, under `in.`, so a field the
+ * search comes to read, such as the control points #580 added for where a
+ * ramp joins a highway, goes too without a list here to keep up.
+ */
+const LEFT_OUT: readonly string[] = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"];
 /** The figures a part carries by period, and what it gives back. */
 const PERIOD_FIGURES = ["volume", "freight", "time"] as const;
 const PART_OUTPUT = ["volume", "freight", "time", "routed", "freightCongested", "freightFree"] as const;
@@ -864,25 +882,27 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     const n = input.periods.length;
     const shared: JobData = {};
     // Copies, so moving them leaves the work whole.
-    for (const key of ROAD_KEYS) shared[key] = input[key].slice();
+    const own: readonly string[] = [...LEFT_OUT, ...PERIOD_FIGURES, "periods", "start"];
+    const fields = input as unknown as Record<string, JobArray>;
+    for (const key of Object.keys(fields)) if (!own.includes(key)) shared[`in.${key}`] = (fields[key] as JobArray).slice();
     for (const key of ZONE_FIELDS) shared[`zones.${key}`] = zones[key].slice();
     for (const c of TRIP_CLASSES) for (const key of CLASS_FIELDS) shared[`${c}.${key}`] = table[c][key].slice();
-    shared["droppedCars"] = table.droppedCars.slice();
-    shared["unservedCars"] = table.unservedCars.slice();
-    for (const key of PERIOD_FIGURES) shared[key] = pickPeriods(input[key], n, ks, 2);
-    shared["start"] = input.start.slice();
-    shared["periods"] = Float64Array.from(ks, (k) => input.periods[k] ?? 0);
+    shared["table.droppedCars"] = table.droppedCars.slice();
+    shared["table.unservedCars"] = table.unservedCars.slice();
+    for (const key of PERIOD_FIGURES) shared[`in.${key}`] = pickPeriods(input[key], n, ks, 2);
+    shared["in.start"] = input.start.slice();
+    shared["in.periods"] = Float64Array.from(ks, (k) => input.periods[k] ?? 0);
     return shared;
   },
   runShare: (shared) => {
     const arrays = shared as Record<string, JobArray>;
-    const input = { periods: arrays["periods"], start: arrays["start"] } as unknown as Record<string, JobArray>;
-    for (const key of [...ROAD_KEYS, ...PERIOD_FIGURES]) input[key] = arrays[key] as JobArray;
+    const input: Record<string, JobArray> = {};
+    for (const key of Object.keys(arrays)) if (key.startsWith("in.")) input[key.slice(3)] = arrays[key] as JobArray;
     // What only the trip table's build reads: it is built already.
     for (const key of LEFT_OUT) input[key] = new Uint8Array(0);
     const zones = Object.fromEntries(ZONE_FIELDS.map((key) => [key, arrays[`zones.${key}`]])) as unknown as TrafficZones;
     const classes = Object.fromEntries(TRIP_CLASSES.map((c) => [c, Object.fromEntries(CLASS_FIELDS.map((key) => [key, arrays[`${c}.${key}`]]))])) as unknown as Record<(typeof TRIP_CLASSES)[number], ClassTrips>;
-    const table: TripTable = { ...classes, droppedCars: arrays["droppedCars"] as Float64Array, unservedCars: arrays["unservedCars"] as Float64Array };
+    const table: TripTable = { ...classes, droppedCars: arrays["table.droppedCars"] as Float64Array, unservedCars: arrays["table.unservedCars"] as Float64Array };
     const work = prepareAssignment(input as unknown as AssignmentInput, { zones, table });
     for (let k = 0; k < work.input.periods.length; k++) assignPeriod(work, k);
     const { output } = work;
@@ -1193,46 +1213,76 @@ export interface RouteRows {
   edge: Int32Array;
   /** By node: 1 where it has one road and one way in over it, so the search reaches it only from the node at the road's other end. */
   deadEnd: Uint8Array;
+  /**
+   * By node of the rows: the network's node it is. The rows have the
+   * network's nodes, then a second node for each carriageway split in two,
+   * whose ids the search's routes give as the node's own.
+   */
+  real: Int32Array;
 }
 
-/** The ways out of every node of `input`'s roads, in segment order at each node. */
+/**
+ * The ways out of every node of `input`'s roads, in segment order at each
+ * node. A node where a highway ramp meets a highway is two, one for each
+ * carriageway (roads/carriageways.ts): the node itself and a second past
+ * the network's nodes, so a car keeps to the side of the highway its ramp
+ * joins and no route turns across the highway there.
+ */
 export function routeRowsOf(input: RouteGraph): RouteRows {
   const nodes = input.nodeFlags.length;
   const segs = input.segFlags.length;
-  const first = new Int32Array(nodes + 1);
+  const sides = carriagewaysOf(input);
+  const total = nodes + sides.nodes.length;
+  const real = new Int32Array(total);
+  for (let n = 0; n < nodes; n++) real[n] = n;
+  const second = new Int32Array(nodes).fill(NONE);
+  sides.nodes.forEach((node, k) => {
+    second[node] = nodes + k;
+    real[nodes + k] = node;
+  });
+  // The node a way over segment end `end` at `node` leaves from, and the one it arrives at.
+  // Only a segment of a type a split node holds has an end at one.
+  const splits = sides.nodes.length > 0;
+  const from = (node: number, end: number): number =>
+    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.leave.get(end) === 1 ? (second[node] ?? node) : node;
+  const into = (node: number, end: number): number =>
+    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.arrive.get(end) === 1 ? (second[node] ?? node) : node;
+  const first = new Int32Array(total + 1);
   const drivable = (seg: number): boolean => ((input.segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && input.segNetwork[seg] === NETWORK_ROAD;
   for (let seg = 0; seg < segs; seg++) {
     if (!drivable(seg)) continue;
-    const a = (input.segA[seg] ?? 0) + 1;
+    const a = from(input.segA[seg] ?? 0, 2 * seg) + 1;
     first[a] = (first[a] ?? 0) + 1;
     if (ONE_WAY[input.segType[seg] ?? 0] === 1) continue;
-    const b = (input.segB[seg] ?? 0) + 1;
+    const b = from(input.segB[seg] ?? 0, 2 * seg + 1) + 1;
     first[b] = (first[b] ?? 0) + 1;
   }
-  for (let n = 0; n < nodes; n++) first[n + 1] = (first[n + 1] ?? 0) + (first[n] ?? 0);
-  const ways = first[nodes] ?? 0;
+  for (let n = 0; n < total; n++) first[n + 1] = (first[n + 1] ?? 0) + (first[n] ?? 0);
+  const ways = first[total] ?? 0;
   const to = new Int32Array(ways);
   const seg = new Int32Array(ways);
   const edge = new Int32Array(ways);
-  const fill = first.slice(0, nodes);
+  const fill = first.slice(0, total);
   for (let s = 0; s < segs; s++) {
     if (!drivable(s)) continue;
     const a = input.segA[s] ?? 0;
     const b = input.segB[s] ?? 0;
-    let w = fill[a] ?? 0;
-    fill[a] = w + 1;
-    to[w] = b;
+    const fromA = from(a, 2 * s);
+    let w = fill[fromA] ?? 0;
+    fill[fromA] = w + 1;
+    to[w] = into(b, 2 * s + 1);
     seg[w] = s;
     edge[w] = 2 * s;
     if (ONE_WAY[input.segType[s] ?? 0] === 1) continue;
-    w = fill[b] ?? 0;
-    fill[b] = w + 1;
-    to[w] = a;
+    const fromB = from(b, 2 * s + 1);
+    w = fill[fromB] ?? 0;
+    fill[fromB] = w + 1;
+    to[w] = into(a, 2 * s);
     seg[w] = s;
     edge[w] = 2 * s + 1;
   }
   const roads = new Int32Array(nodes);
-  const waysIn = new Int32Array(nodes);
+  const waysIn = new Int32Array(total);
   for (let s = 0; s < segs; s++) {
     if (!drivable(s)) continue;
     const a = input.segA[s] ?? 0;
@@ -1241,9 +1291,10 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
     roads[b] = (roads[b] ?? 0) + 1;
   }
   for (let w = 0; w < ways; w++) waysIn[to[w] ?? 0] = (waysIn[to[w] ?? 0] ?? 0) + 1;
-  const deadEnd = new Uint8Array(nodes);
+  // A split node has a highway and a ramp, so it is never a dead end.
+  const deadEnd = new Uint8Array(total);
   for (let n = 0; n < nodes; n++) if (roads[n] === 1 && waysIn[n] === 1) deadEnd[n] = 1;
-  return { first, to, seg, edge, deadEnd };
+  return { first, to, seg, edge, deadEnd, real };
 }
 
 /** Buckets in the search's ring, a power of two and a multiple of 32: 128 s of route steps. */
@@ -1316,7 +1367,13 @@ export class ZoneSearch {
   private freeMark: Uint32Array;
   private climb: number[] = [];
 
-  constructor(nodes: number, piece: Int32Array) {
+  /** By node of the search: the network's node it is (`RouteRows.real`). */
+  private real: Int32Array;
+
+  /** A search over the nodes of rows whose `real` is `real`, and the piece of road each is on. */
+  constructor(real: Int32Array, piece: Int32Array) {
+    const nodes = real.length;
+    this.real = real;
     this.freeAt = new Float64Array(nodes);
     this.freeMark = new Uint32Array(nodes);
     this.piece = piece;
@@ -1401,15 +1458,16 @@ export class ZoneSearch {
     }
   }
 
-  /** The last search's route to settled `node`: its nodes from the start it leaves to `node`, and the segment between each two. Empty when not reached. */
+  /** The last search's route to settled `node`: its nodes from the start it leaves to `node`, and the segment between each two. Empty when not reached. A carriageway's second node is given as the network's node. */
   routeTo(node: number): { nodes: number[]; segments: number[] } {
     const nodes: number[] = [];
     const segments: number[] = [];
     if (!this.reached(node)) return { nodes, segments };
-    nodes.push(node);
+    nodes.push(this.real[node] ?? node);
     for (let n = node; (this.via[n] ?? NONE) !== NONE; n = this.parent[n] ?? NONE) {
       segments.push(this.via[n] ?? NONE);
-      nodes.push(this.parent[n] ?? NONE);
+      const back = this.parent[n] ?? NONE;
+      nodes.push(this.real[back] ?? back);
     }
     return { nodes: nodes.reverse(), segments: segments.reverse() };
   }
