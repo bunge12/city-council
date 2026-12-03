@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   JOBS_BALANCE,
+  TIME_BALANCE,
   assignmentInput,
   PROTOCOL_VERSION,
   createState,
@@ -14,12 +15,13 @@ import {
   submit,
   type FromSimMessage,
   type JobData,
+  type JobRunner,
   type SimState,
 } from "@city-council/sim";
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { HostJobs, jobBuffers, ownBuffers, serveJobs, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
 import { memoryTransportPair } from "../src/protocol/transport";
-import { bundleJobThread, startJobThread } from "./job-threads";
+import { bundleJobThread, startJobThread, startSyncJobThread } from "./job-threads";
 import { trafficTown, withAssignment } from "./traffic-town";
 
 const LAND = JOBS_BALANCE.sum.landAfterTicks;
@@ -33,8 +35,8 @@ afterAll(async () => {
   await Promise.all(stops.map((stop) => stop()));
 });
 
-function jobThread(): JobPort {
-  const thread = startJobThread(threadFile);
+function jobThread(helpers = 0): JobPort {
+  const thread = startJobThread(threadFile, helpers);
   stops.push(thread.stop);
   return thread.port;
 }
@@ -177,7 +179,8 @@ describe("the test job in a worker thread", () => {
 });
 
 describe("the assignment job in a worker thread (#477)", () => {
-  it("gives the same output as the inline run, byte for byte", async () => {
+  // With no helper, one, and three: the periods dealt one to each of four workers (#569).
+  it.each([0, 1, 3])("gives the same output as the inline run, byte for byte, with %i helpers, for a game day's periods and for all four", async (helpers) => {
     const state = withAssignment(() => {
       const town = trafficTown();
       // Two days of assignments first, so the job starts from congested times and volumes.
@@ -185,18 +188,43 @@ describe("the assignment job in a worker thread (#477)", () => {
       return town;
     });
     expect(state.traffic.from).toBeGreaterThan(0);
-    const port = jobThread();
+    const port = jobThread(helpers);
     const outputs: JobData[] = [];
     port.onMessage((message) => {
       if (message.type === "done") outputs.push(message.output);
     });
-    const sent = assignmentInput(state);
-    port.post({ type: "run", id: 0, kind: "assignment", input: sent }, jobBuffers(sent));
-    await until(() => outputs.length === 1, "the worker's output");
-    const inline = runJob("assignment", assignmentInput(state));
     const bytes = (data: JobData) => Object.entries(data).map(([key, array]) => [key, array.constructor.name, Array.from(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))]);
-    expect(bytes(outputs[0] as JobData)).toEqual(bytes(inline));
-    expect((inline["volume"] as Float64Array).some((v) => v > 0)).toBe(true);
+    for (const periods of [undefined, [0, 1, 2, 3]]) {
+      const sent = assignmentInput(state, periods);
+      port.post({ type: "run", id: outputs.length, kind: "assignment", input: sent }, jobBuffers(sent));
+      await until(() => outputs.length === (periods ? 2 : 1), "the worker's output");
+      const inline = runJob("assignment", assignmentInput(state, periods));
+      expect(bytes(outputs.at(-1) as JobData)).toEqual(bytes(inline));
+      expect((inline["volume"] as Float64Array).some((v) => v > 0)).toBe(true);
+    }
+  });
+});
+
+describe("a town routed for four game days (#569)", () => {
+  it("gives the same state hash every game day with one job worker, four, and inline", () => {
+    const run = (runner: JobRunner | null): string[] =>
+      withAssignment(() => {
+        const town = trafficTown();
+        const hashes: string[] = [];
+        for (let k = 1; k <= 4 * TIME_BALANCE.ticksPerDay; k++) {
+          if (runner) step(town, undefined, runner);
+          else step(town);
+          if (k % TIME_BALANCE.ticksPerDay === 0) hashes.push(hashState(town));
+        }
+        expect(town.traffic.from).toBeGreaterThan(2 * TIME_BALANCE.ticksPerDay);
+        return hashes;
+      });
+    const one = startSyncJobThread(threadFile, 0);
+    const four = startSyncJobThread(threadFile, 3);
+    stops.push(one.stop, four.stop);
+    const inline = run(null);
+    expect(run(one.runner)).toEqual(inline);
+    expect(run(four.runner)).toEqual(inline);
   });
 });
 

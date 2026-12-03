@@ -85,6 +85,12 @@ export interface TrafficBalance {
     groupZones: SourcedValue;
     /** A destination this many zones or fewer from its origin along both axes is near, and routed from the origin zone alone (#478). */
     nearZones: SourcedValue;
+    /**
+     * Which periods each game day's job routes (#569): game day `d` routes
+     * the periods of `days[d % days.length]`, each list in the order of
+     * PERIODS. A period no day lists keeps its figures for good.
+     */
+    schedule: Sourced & { days: Period[][] };
   };
   sparse: {
     longestDriveSeconds: SourcedValues<"shopping" | "freight">;
@@ -237,8 +243,35 @@ function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): st
     ...(typeof a["enabled"] === "boolean" ? [] : ["assignment.enabled must be true or false"]),
     ...valueProblems(a["groupZones"], { min: 1, max: 48, whole: true }, "assignment.groupZones"),
     ...valueProblems(a["nearZones"], { min: 0, max: 48, whole: true }, "assignment.nearZones"),
-    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "groupZones", "nearZones"], "assignment"),
+    ...scheduleProblems(a["schedule"]),
+    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "groupZones", "nearZones", "schedule"], "assignment"),
   ];
+}
+
+/** Problems with the assignment's schedule (#569): a cycle of game days, each a list of periods in the order of PERIODS, none repeated. */
+function scheduleProblems(value: unknown): string[] {
+  const where = "assignment.schedule";
+  if (!isRecord(value)) return [`${where} is missing`];
+  const errors = sourceProblems(value, where);
+  const days = value["days"];
+  if (!Array.isArray(days) || days.length === 0 || days.length > 28) errors.push(`${where}.days must be a list of 1 to 28 game days`);
+  else {
+    days.forEach((day: unknown, d) => {
+      if (!Array.isArray(day) || day.length === 0) {
+        errors.push(`${where}.days[${d}] must list at least one period`);
+        return;
+      }
+      let last = -1;
+      for (const name of day) {
+        const p = PERIODS.indexOf(name as Period);
+        if (p < 0) errors.push(`${where}.days[${d}] names "${String(name)}", which is not a period`);
+        else if (p <= last) errors.push(`${where}.days[${d}] must list its periods once each, in the order of the periods`);
+        else last = p;
+      }
+    });
+  }
+  errors.push(...unknownKeys(value, ["days", ...SOURCE_KEYS], where));
+  return errors;
 }
 
 function sparseProblems(s: Record<string, unknown>): string[] {

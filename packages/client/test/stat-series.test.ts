@@ -147,20 +147,20 @@ describe("the series list", () => {
     expect(commute.now({ stats: empty, budget: BUDGET })).toBe(0);
   });
 
-  it("says how long ago the traffic was last worked out, in game hours or days, and the period it routed (#485)", () => {
+  it("says how long ago the traffic was last worked out, in game hours or days, and the periods it routed (#485, #569)", () => {
     const land = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
     const day = TIME_BALANCE.ticksPerDay;
     expect(trafficAgeText(500, -1)).toBe("Traffic has not been worked out yet.");
-    // A job started on day 4, a morning peak's; the copy is one step past its land tick.
+    // A job started on day 4, which routes the peaks and midday; the copy is one step past its land tick.
     const from = 4 * day + 1;
-    expect(trafficAgeText(from + land + 1, from)).toBe("Traffic last updated less than an hour ago, for the morning peak.");
-    expect(trafficAgeText(from + land + 1 + day / 4, from)).toBe("Traffic last updated 6 hours ago, for the morning peak.");
-    expect(trafficAgeText(from + land + 1 + day / 24, from)).toBe("Traffic last updated 1 hour ago, for the morning peak.");
-    expect(trafficAgeText(from + land + 1 + day, from)).toBe("Traffic last updated 1 day ago, for the morning peak.");
-    expect(trafficAgeText(from + land + 1 + 3 * day, from)).toBe("Traffic last updated 3 days ago, for the morning peak.");
-    expect(trafficAgeText(from + land + 1, from + day)).toBe("Traffic last updated less than an hour ago, for midday.");
-    expect(trafficAgeText(from + land + 1, from + 2 * day)).toBe("Traffic last updated less than an hour ago, for the evening peak.");
-    expect(trafficAgeText(from + land + 1, from + 3 * day)).toBe("Traffic last updated less than an hour ago, for night.");
+    expect(trafficAgeText(from + land + 1, from)).toBe("Traffic last updated less than an hour ago, for the morning peak, midday and the evening peak.");
+    expect(trafficAgeText(from + land + 1 + day / 4, from)).toBe("Traffic last updated 6 hours ago, for the morning peak, midday and the evening peak.");
+    expect(trafficAgeText(from + land + 1 + day / 24, from)).toBe("Traffic last updated 1 hour ago, for the morning peak, midday and the evening peak.");
+    expect(trafficAgeText(from + land + 1 + day, from)).toBe("Traffic last updated 1 day ago, for the morning peak, midday and the evening peak.");
+    expect(trafficAgeText(from + land + 1 + 3 * day, from)).toBe("Traffic last updated 3 days ago, for the morning peak, midday and the evening peak.");
+    // Day 5 routes the peaks and night, day 6 the peaks and midday again.
+    expect(trafficAgeText(from + land + 1, from + day)).toBe("Traffic last updated less than an hour ago, for the morning peak, the evening peak and night.");
+    expect(trafficAgeText(from + land + 1, from + 2 * day)).toBe("Traffic last updated less than an hour ago, for the morning peak, midday and the evening peak.");
   });
 
   it("falls back to population for an id it does not know", () => {

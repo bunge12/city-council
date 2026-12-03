@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
-import { assignmentPeriod } from "../src/traffic/assign";
+import { assignmentRoutes } from "../src/traffic/assign";
 import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, congestedBasis, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
@@ -59,7 +59,7 @@ function settlesFor(state: SimState, ticks: number): number {
 /** Steps to the tick the next job routing the morning peak lands on: the next step lands it. */
 function toMorningLanding(state: SimState): void {
   for (let k = 0; k < 6 * DAY; k++) {
-    const job = state.jobs.flight.find((j) => j.kind === "assignment" && assignmentPeriod(j.start) === MORNING_PEAK);
+    const job = state.jobs.flight.find((j) => j.kind === "assignment" && assignmentRoutes(j.start, MORNING_PEAK));
     if (job && job.land === state.tick) return;
     step(state);
   }
@@ -217,12 +217,12 @@ describe("commutes and the residential bar (#479)", () => {
     const days = (n: number) => {
       for (let k = 0; k < n * DAY; k++) step(state);
     };
-    days(3);
-    // Before the first morning assignment lands: free-flow commutes, the part a little above zero.
+    days(1);
+    // Before the first assignment lands, on day 1, with the morning peak routed every day (#569): free-flow commutes, the part a little above zero.
     const free = averageCommute(state.stats.totals);
     expect(free).toBeGreaterThan(0);
     expect(state.demand.residential.parts["commute"]).toBeGreaterThanOrEqual(0);
-    days(19);
+    days(21);
     const congested = averageCommute(state.stats.totals);
     const avenue = avenueSegment(state);
     expect(trafficWorstLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(1.5);

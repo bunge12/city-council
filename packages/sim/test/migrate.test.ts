@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
-import { BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
+import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
@@ -343,7 +343,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(47);
+    expect(SNAPSHOT_VERSION).toBe(48);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1131,6 +1131,29 @@ describe("migrateState", () => {
     expect(Array.from(migrated.travelBasis ?? []).slice(2 * oneWay, 2 * oneWay + 2)).toEqual([30, 30]);
     expect(migrateState({ ...v46, travelBasis: null }).travelBasis).toBe(null);
     expect(() => hashState(migrated)).not.toThrow();
+  });
+
+  it("upgrades a version 47 city saved with an assignment in flight by naming the one period its output routed as version 48's list (#569)", () => {
+    const state = createState(2026);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
+    step(state);
+    // A version 47 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
+    const output = runAssignment(assignmentInput(state, [2]));
+    const { start, periods, ...rest } = output;
+    const old = { start, period: periods, ...rest };
+    const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };
+    const v47 = { ...state, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } };
+    const migrated = migrateState(v47);
+    expect(migrated.version).toBe(SNAPSHOT_VERSION);
+    const landed = migrated.jobs.flight[0]?.output as Record<string, Float64Array>;
+    expect(Object.keys(landed)).toEqual(Object.keys(output));
+    expect(landed["periods"]).toEqual(Float64Array.of(2));
+    for (const key of Object.keys(output)) expect(landed[key], key).toBe((old as Record<string, Float64Array>)[key === "periods" ? "period" : key]);
+    expect(checkAssignmentOutput(landed, job.start)).toBeNull();
+    // Other jobs, and a city with none in flight, are left as they were.
+    const sum = { id: 1, kind: "sum", start: 3, land: 4, output: { sum: Uint32Array.of(9) } };
+    expect(migrateState({ ...state, version: 47, jobs: { ...state.jobs, next: 2, flight: [sum] } }).jobs.flight[0]).toBe(sum);
+    expect(migrateState({ ...state, version: 47 }).jobs).toEqual(state.jobs);
   });
 
   it("leaves a current state as it is", () => {

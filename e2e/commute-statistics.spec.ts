@@ -121,7 +121,7 @@ test("the average commute rises in the statistics panel when the avenue jams, an
   const heights = await lineHeights(page);
   expect(heights).toHaveLength(3);
   expect(heights[2] ?? 0).toBeLessThan(heights[1] ?? 0);
-  await expect(page.locator("#stats-traffic-age")).toHaveText(/^Traffic last updated .+ ago, for (the morning peak|midday|the evening peak|night)\.$/);
+  await expect(page.locator("#stats-traffic-age")).toHaveText(/^Traffic last updated .+ ago, for the morning peak, (midday and the evening peak|the evening peak and night)\.$/);
   await shot(page, info, "2-average-commute");
   await page.locator("#stats-traffic-age").scrollIntoViewIfNeeded();
   await shot(page, info, "3-traffic-updated");

@@ -186,7 +186,7 @@ export interface SegmentTrips {
 
 /** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
 function routedInput(state: SimState, period: number): AssignmentInput {
-  const input = assignmentInput(state, period);
+  const input = assignmentInput(state, [period]);
   const all = routedTimes(state, segmentIdLimit(state.roads));
   // By edge, `2 * seg + dir`, as the input holds its times.
   input.time = Float64Array.from(input.time, (_, e) => all[trafficIndex(e >> 1, period, e & 1)] ?? 0);

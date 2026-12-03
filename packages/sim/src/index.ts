@@ -19,13 +19,15 @@ export {
   BACKGROUND_JOB_KINDS,
   INLINE_JOBS,
   createJobs,
+  dealParts,
   hashableJobs,
   isJobData,
+  jobParts,
   jobsLandingNext,
   runJob,
   withJobOutputs,
 } from "./jobs/jobs";
-export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobRunner, JobsState } from "./jobs/jobs";
+export type { BackgroundJobKind, JobArray, JobData, JobInFlight, JobParts, JobRunner, JobsState } from "./jobs/jobs";
 export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
 export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripZonesOf, tripsInput, tripsOf } from "./traffic/trips";
@@ -59,7 +61,7 @@ export {
 } from "./traffic/traffic";
 export type { TrafficDelta, TrafficState } from "./traffic/traffic";
 export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt } from "./traffic/zones";
-export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriod, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
+export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriods, assignmentRoutes, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
 export { AssignedRoutes, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany } from "./traffic/routes";

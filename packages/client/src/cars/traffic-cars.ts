@@ -37,7 +37,7 @@ import {
   TRIP_HOME,
   TRIP_POPS_LIMIT,
   TRIP_POPS_PAIRS_LIMIT,
-  assignmentPeriod,
+  assignmentRoutes,
   bridgeDeckLevel,
   findRouteBetween,
   junctionTypeOf,
@@ -577,13 +577,14 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
 
   /**
    * Forgets the routes when a job routing the period shown has landed since
-   * they were worked out. A job lands every game day but routes one period
-   * (#478), and building the route table is tens of milliseconds on a big
-   * city, so a landing of another period keeps them.
+   * they were worked out. A job lands every game day and routes the periods
+   * the schedule gives that day (#569), and building the route table is tens
+   * of milliseconds on a big city, so a landing that left the period shown
+   * alone keeps them.
    */
   function freshRoutes(state: ReadonlyDeep<SimState>): void {
     const from = state.traffic.from;
-    if (from !== routesFrom && (routesFrom < 0 || assignmentPeriod(from) === period)) forgetRoutes();
+    if (from !== routesFrom && (routesFrom < 0 || assignmentRoutes(from, period))) forgetRoutes();
     routesFrom = from;
   }
 
@@ -848,8 +849,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const from = state.traffic.from;
       if (!asking && still >= CARS.settleSeconds && from >= 0) {
         const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > Math.max(CARS.askAgainMetres, radius - CARS.viewRadius + CARS.askAgainMetres) || radius - askedRadius > CARS.askAgainMetres;
-        // Each job routes one period (#478): only a landing of the period shown changes its routes.
-        const landed = from !== askedFrom && (askedFrom < 0 || assignmentPeriod(from) === period);
+        // Only a landing that routed the period shown changes its routes (#569).
+        const landed = from !== askedFrom && (askedFrom < 0 || assignmentRoutes(from, period));
         if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset);
       }
 

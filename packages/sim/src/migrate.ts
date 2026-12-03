@@ -259,7 +259,26 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // half the lanes, which keeps its time; on a one-way all of it is A to B,
   // and the way back is empty at its free-flow time, as a job leaves it.
   46: (old) => ({ ...old, version: 47, traffic: trafficByDirection(old["traffic"], old["roads"] as RoadNetwork), travelBasis: basisByDirection(old["travelBasis"]) }),
+  // Version 48 (M5-30, #569) lets an assignment job route several periods:
+  // its saved output names them in `periods`, its figures laid out over
+  // them. A job saved before routed one, named in `period`, laid out by
+  // edge, which is that layout for one period: only the name changes.
+  47: (old) => ({ ...old, version: 48, jobs: jobsWithPeriods(old["jobs"]) }),
 };
+
+/** Version 47 jobs in flight, with each assignment's output naming the one period it routed as version 48's list of them (#569). */
+export function jobsWithPeriods(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null || !("period" in j.output)) return job;
+    const { start, period, ...rest } = j.output as Record<string, unknown>;
+    // In the order version 48's outputs hold their fields.
+    return { ...j, output: { start, periods: period, ...rest } };
+  });
+  return { ...jobs, flight };
+}
 
 /** Version 46 traffic, by segment and period, with each figure split into the two directions version 47 holds (#568). */
 export function trafficByDirection(value: unknown, roads: RoadNetwork): Record<string, unknown> {

@@ -329,12 +329,20 @@
       "source": "issue #478: about 3 ms on the scale city of 500,000 residents on the development container, 8 MB of roads, lots, pops, the travel table and each segment's traffic. It runs in the step on one tick a game day, the job's start tick, so a runner twice as slow stays well inside half the tick"
     },
     "assignment.job": {
-      "name": "the assignment job's work on the scale city of 500,000 residents, one period",
+      "name": "the assignment job's work on the scale city of 500,000 residents, on the worker that took it: the trip table and one of a game day's periods, as the Low class runs it",
       "unit": "ms",
       "statistic": "mean",
       "budget": 1237,
       "mode": "blocks",
-      "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container, and a runner 2.1 times as slow comes close to the budget"
+      "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container for one period. Issue #569 moved what it measures, not the budget: a job routes a game day's periods, the two peaks every day and midday and night on alternate days, the worker that took it builds the trip table once and deals the periods to itself and its helpers, three on the Low class's eight threads, so what must fit the window is the table and one period. JOB_FIGURES"
+    },
+    "assignment.jobInline": {
+      "name": "the assignment job's work on the scale city of 500,000 residents on one thread, as a server runs it inline: a game day's periods",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 2475,
+      "mode": "reports",
+      "source": "issue #569: what a server pays a game day to run the job inline on the start tick, as Node, a replay and the first server do. The budget is the 2.475 s window at 4x, which a server running the city at 4x cannot spend in one step either; it reports, as the multiplayer spike decides how a server runs the job. INLINE_FIGURES"
     },
     "landvalue.roadNoise": {
       "name": "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",

@@ -22,7 +22,8 @@ import {
   ITEM_REF,
   ITEM_REMOVE_BUILDING,
   MORNING_PEAK,
-  assignmentPeriod,
+  assignmentPeriods,
+  assignmentRoutes,
   ITEM_ROAD,
   fundCity,
   isRoadSegment,
@@ -1080,9 +1081,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const c = mirror.state?.centre;
     const centre = c ? `${c.x},${c.z},${c.weight}` : "";
     // A morning peak's landing moves congestion and noise anywhere on the map, as a move of the centre moves every value.
-    // The other periods' landings move neither: land value reads the morning peak alone.
+    // A landing that left the morning peak alone moves neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
-    const morning = from !== trafficFrom && from >= 0 && assignmentPeriod(from) === MORNING_PEAK;
+    const morning = from !== trafficFrom && from >= 0 && assignmentRoutes(from, MORNING_PEAK);
     const moved = centre !== centreKey || morning;
     centreKey = centre;
     trafficFrom = from;
@@ -1783,7 +1784,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const from = state.traffic.from;
     if (from !== fromSeen) {
       fromSeen = from;
-      if (from >= 0) periodFrom.set(assignmentPeriod(from), from);
+      if (from >= 0) for (const p of assignmentPeriods(from)) periodFrom.set(p, from);
     }
     const period = ui.trafficPeriod;
     const key = `${seg}:${period}:${periodFrom.get(period) ?? -1}:${snapshots}`;

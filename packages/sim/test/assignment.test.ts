@@ -5,7 +5,7 @@ import { freeFlowTime } from "../src/roads/routing";
 import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
+import { applyAssignment, assignPeriod, checkAssignmentOutput, assignmentInput, countShopping, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -55,7 +55,7 @@ function shoppingOnly(c: ClassTrips, unserved = 0): TripTable {
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */
 function workOn(state: SimState, table: TripTable): AssignmentWork {
-  const work = prepareAssignment(assignmentInput(state, MORNING));
+  const work = prepareAssignment(assignmentInput(state, [MORNING]));
   work.table = table;
   return work;
 }
@@ -64,6 +64,7 @@ function workOn(state: SimState, table: TripTable): AssignmentWork {
 function day(state: SimState, table: TripTable): AssignmentWork {
   state.tick += 100;
   const work = workOn(state, table);
+  countShopping(work);
   assignPeriod(work);
   applyAssignment(state, work.output);
   return work;
@@ -361,7 +362,7 @@ describe("the traffic in state (#477)", () => {
     // A saved output from a job started on another tick is refused.
     const output = {
       start: Float64Array.of(5),
-      period: Float64Array.of(2),
+      periods: Float64Array.of(2),
       volume: new Float64Array(4),
       freight: new Float64Array(4),
       time: new Float64Array(4),
@@ -373,11 +374,27 @@ describe("the traffic in state (#477)", () => {
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
     expect(checkAssignmentOutput(output, 6)).toMatch(/job's/);
-    // One period a job (#478): a period that is not one is refused.
-    expect(checkAssignmentOutput({ ...output, period: Float64Array.of(P) }, 5)).toMatch(/period/);
+    // One to four periods, ascending (#569): a period that is not one, or one twice, is refused.
+    expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(P) }, 5)).toMatch(/period/);
+    expect(checkAssignmentOutput({ ...output, periods: new Float64Array(0) }, 5)).toMatch(/period/);
+    expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(2, 2) }, 5)).toMatch(/ascending/);
     expect(checkAssignmentOutput({ ...output, freightFree: new Float64Array(3) }, 5)).toMatch(/freightFree/);
     // By edge, two directions a segment (#568).
     expect(checkAssignmentOutput({ ...output, volume: new Float64Array(3), freight: new Float64Array(3), time: new Float64Array(3), routed: new Float64Array(3) }, 5)).toMatch(/two directions/);
+    // Every period: four figures a segment each way, and the zones' freight times four a zone.
+    const four = {
+      ...output,
+      periods: Float64Array.of(0, 1, 2, 3),
+      volume: new Float64Array(16),
+      freight: new Float64Array(16),
+      time: new Float64Array(16),
+      routed: new Float64Array(16),
+      freightCongested: new Float64Array(4 * TRAFFIC_ZONES),
+      freightFree: new Float64Array(4 * TRAFFIC_ZONES),
+    };
+    expect(checkAssignmentOutput(four, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...four, freightFree: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/freightFree/);
+    expect(checkAssignmentOutput({ ...four, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12) }, 5)).toMatch(/two directions/);
     expect(checkAssignmentOutput({ ...output, shopTripsMade: Float64Array.of(-1) }, 5)).toMatch(/shopping trips made/);
   });
 
