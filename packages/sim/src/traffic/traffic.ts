@@ -210,9 +210,33 @@ export function trafficTime(state: Readonly<SimState>, seg: number, period: numb
  * since its job started, and for the way back along a one-way.
  */
 export function trafficLoad(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
-  const volume = trafficVolume(state, seg, period, dir);
+  return loadOf(state.roads, seg, period, dir, trafficVolume(state, seg, period, dir));
+}
+
+/**
+ * By road type and direction, `2 * type + dir`: vehicles an hour over the
+ * lanes that way, `directionLanes` times `capacityPerLane` (#568). Worked
+ * out on first use rather than at load, where the modules that import each
+ * other may not all be ready.
+ */
+let capacityPerHour: Float64Array | null = null;
+/** By period: its length in hours. */
+let periodHours: number[] | null = null;
+
+/**
+ * `trafficLoad` for segment `seg` carrying `volume` cars in period `period`
+ * in direction `dir`, for a caller that has read the volume already. The
+ * capacity is `trafficCapacity`'s, multiplied in the same order, so the two
+ * agree to the bit; 0 the way back along a one-way.
+ */
+export function loadOf(net: Readonly<RoadNetwork>, seg: number, period: number, dir: number, volume: number): number {
   if (volume === 0) return 0;
-  const capacity = trafficCapacity(state.roads, seg, period, dir);
+  capacityPerHour ??= Float64Array.from({ length: 2 * ROAD_TYPES.length }, (_, k) => {
+    const t = ROAD_TYPES[k >> 1];
+    return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
+  });
+  periodHours ??= PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
+  const capacity = (capacityPerHour[2 * (net.segType[seg] ?? 0) + dir] ?? 0) * (periodHours[period] ?? 1);
   return capacity > 0 ? volume / capacity : 0;
 }
 
