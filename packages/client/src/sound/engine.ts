@@ -10,7 +10,9 @@
 // set by the view (ambience.ts, issue M3-19). A layer plays two kinds of
 // sound: one held source, such as the wind, kept running only while the
 // ambience may be heard, and short sounds placed left or right, such as a
-// hammer, which take voices from the same cap as the cues.
+// hammer, which take voices from the same cap as the cues. A held source
+// can take a voice too, for as long as it runs (M5-20), and a panned layer
+// places its held source left or right as the view sets it.
 //
 // A context can also be held paused: a touch the browser does not count as a
 // gesture, or a tab it put to sleep. Its clock stops, so nothing is
@@ -19,7 +21,7 @@
 //
 // Every cue asked for is recorded with what became of it, for the test hook.
 
-import { ATTACK, CUES, CUE_HISTORY, MASTER_GAIN, MAX_VOICES, type Cue, type CueRecipe } from "./config";
+import { ATTACK, CUES, CUE_HISTORY, HELD_VOICES, MASTER_GAIN, MAX_VOICES, type Cue, type CueRecipe } from "./config";
 import type { SoundSettings } from "./settings";
 
 /** The parts of an AudioContext the engine uses, so a test can hand it a fake. */
@@ -54,6 +56,10 @@ export interface AmbientLayer {
   /** The level the view last set, 0 to 1. */
   readonly level: number;
   setLevel(level: number): void;
+  /** Where a panned layer sits, -1 left to 1 right; always 0 for one that is not. */
+  readonly pan: number;
+  /** Moves a panned layer's held source left or right. Does nothing on a layer that is not panned. */
+  setPan(pan: number): void;
   /** Where the layer's sources connect, or null until the engine has started. */
   input(): AudioNode | null;
 }
@@ -63,6 +69,8 @@ export interface SoundEngineOptions {
   createContext: () => SoundContext;
   settings: SoundSettings;
   maxVoices?: number;
+  /** Voices on top of `maxVoices` for held sources that take one. */
+  heldVoices?: number;
 }
 
 const QUIET = 0.0001;
@@ -81,13 +89,28 @@ interface Started {
 
 class Layer implements AmbientLayer {
   level = 0;
+  pan = 0;
   gain: GainNode | null = null;
+  /** Ahead of `gain` on a panned layer: where its sources connect. */
+  panner: StereoPannerNode | null = null;
   ctx: SoundContext | null = null;
+  /** Whether its held source takes a voice from the cap while it runs. */
+  heldVoice = false;
   /** What stops the layer's held source, while one runs. */
   stopHeld: (() => void) | null = null;
   /** When each of the layer's short sounds ends, in the context's seconds. */
   voiceEnds: number[] = [];
-  constructor(readonly name: string) {}
+  constructor(
+    readonly name: string,
+    readonly panned: boolean,
+  ) {}
+  setPan(pan: number): void {
+    if (!this.panned) return;
+    const next = Math.min(1, Math.max(-1, pan));
+    if (next === this.pan) return;
+    this.pan = next;
+    if (this.panner && this.ctx) this.panner.pan.setTargetAtTime(this.pan, this.ctx.currentTime, LEVEL_SMOOTHING / 3);
+  }
   setLevel(level: number): void {
     const next = Math.min(1, Math.max(0, level));
     if (next === this.level) return;
@@ -95,13 +118,14 @@ class Layer implements AmbientLayer {
     if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(this.level, this.ctx.currentTime, LEVEL_SMOOTHING / 3);
   }
   input(): AudioNode | null {
-    return this.gain;
+    return this.panner ?? this.gain;
   }
 }
 
 export class SoundEngine {
   private readonly createContext: () => SoundContext;
   private readonly maxVoices: number;
+  private readonly heldVoices: number;
   private settings: SoundSettings;
   private started: Started | null = null;
   private failed = false;
@@ -116,6 +140,7 @@ export class SoundEngine {
     this.createContext = options.createContext;
     this.settings = { ...options.settings };
     this.maxVoices = options.maxVoices ?? MAX_VOICES;
+    this.heldVoices = options.heldVoices ?? HELD_VOICES;
   }
 
   /** Whether audio is running: started by a click or key, and not held paused by the browser. */
@@ -123,10 +148,10 @@ export class SoundEngine {
     return this.started?.ctx.state === "running";
   }
 
-  /** Sounds from the voice cap sounding now: cues, and the ambience's short sounds. */
+  /** Sounds from the voice cap sounding now: cues, the ambience's short sounds, and the held sources that take a voice. */
   get voices(): number {
     this.pruneVoices();
-    return this.voiceEnds.length;
+    return this.busy();
   }
 
   /** Starts audio. Call it from a click or key handler; later calls only resume a suspended context. */
@@ -196,9 +221,10 @@ export class SoundEngine {
    * Keeps layer `name`'s held source running while `on` and the ambience may
    * be heard, starting it with `start` when it is not, and stops it
    * otherwise, so nothing is scheduled while it is muted or at zero.
-   * Returns whether it runs.
+   * With `voice`, the source takes a voice from the cap while it runs, and
+   * does not start while every voice is in use. Returns whether it runs.
    */
-  hold(name: string, on: boolean, start: HeldSource): boolean {
+  hold(name: string, on: boolean, start: HeldSource, voice = false): boolean {
     const layer = this.layerOf(name);
     const s = this.started;
     const may = on && this.ambienceBlock() === null && s !== null && layer.gain !== null;
@@ -207,7 +233,14 @@ export class SoundEngine {
       layer.stopHeld = null;
       return false;
     }
-    if (!layer.stopHeld && layer.gain) layer.stopHeld = start(s.ctx, layer.gain);
+    if (!layer.stopHeld) {
+      if (voice) {
+        this.pruneVoices();
+        if (this.busy() >= this.maxVoices + this.heldVoices) return false;
+      }
+      layer.heldVoice = voice;
+      layer.stopHeld = start(s.ctx, this.sourceInput(layer, s.ctx));
+    }
     return true;
   }
 
@@ -225,7 +258,7 @@ export class SoundEngine {
     this.pruneVoices();
     const now = s.ctx.currentTime;
     layer.voiceEnds = layer.voiceEnds.filter((end) => end > now);
-    if (this.voiceEnds.length >= this.maxVoices || layer.voiceEnds.length >= limit) return "capped";
+    if (this.shortFull() || layer.voiceEnds.length >= limit) return "capped";
     const start = now + LEAD;
     const panner = s.ctx.createStereoPanner();
     panner.pan.setValueAtTime(Math.min(1, Math.max(-1, pan)), start);
@@ -245,15 +278,15 @@ export class SoundEngine {
     this.records.length = 0;
   }
 
-  /** The ambient layer named `name`, made on first use. Its level starts at zero. */
-  layer(name: string): AmbientLayer {
-    return this.layerOf(name);
+  /** The ambient layer named `name`, made on first use. Its level starts at zero. A `panned` layer can be moved left or right. */
+  layer(name: string, options: { panned?: boolean } = {}): AmbientLayer {
+    return this.layerOf(name, options.panned ?? false);
   }
 
-  private layerOf(name: string): Layer {
+  private layerOf(name: string, panned = false): Layer {
     let layer = this.layers.get(name);
     if (!layer) {
-      layer = new Layer(name);
+      layer = new Layer(name, panned);
       this.layers.set(name, layer);
       this.wireLayer(layer);
     }
@@ -267,6 +300,31 @@ export class SoundEngine {
     gain.connect(this.started.ambienceBus);
     layer.gain = gain;
     layer.ctx = this.started.ctx;
+  }
+
+  /** Where layer `layer`'s held source connects: its gain, or on a panned layer a panner ahead of it, made when the source first starts. */
+  private sourceInput(layer: Layer, ctx: SoundContext): AudioNode {
+    if (!layer.gain) throw new Error(`layer ${layer.name} has no gain`);
+    if (!layer.panned) return layer.gain;
+    if (!layer.panner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = layer.pan;
+      panner.connect(layer.gain);
+      layer.panner = panner;
+    }
+    return layer.panner;
+  }
+
+  /** Whether a cue or short sound would go over its own cap, or over both caps together. */
+  private shortFull(): boolean {
+    return this.voiceEnds.length >= this.maxVoices || this.busy() >= this.maxVoices + this.heldVoices;
+  }
+
+  /** Voices in use: sounds still sounding, and held sources that take one. */
+  private busy(): number {
+    let held = 0;
+    for (const layer of this.layers.values()) if (layer.heldVoice && layer.stopHeld) held++;
+    return this.voiceEnds.length + held;
   }
 
   private applyGains(): void {
@@ -295,7 +353,7 @@ export class SoundEngine {
     if (this.settings.muted) return "muted";
     if (this.settings.interface <= 0) return "silent";
     this.pruneVoices();
-    if (this.voiceEnds.length >= this.maxVoices) return "capped";
+    if (this.shortFull()) return "capped";
     const start = s.ctx.currentTime + LEAD;
     this.voiceEnds.push(start + synthesise(s, CUES[cue], start, s.interfaceBus));
     return "played";

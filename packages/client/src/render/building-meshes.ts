@@ -254,6 +254,13 @@ export interface BuildingLayer {
    * places its sound.
    */
   forEachRising(fn: (x: number, y: number, z: number) => void): void;
+  /**
+   * Calls `fn` with the id and the middle of the lot, at the ground, of every
+   * building the layer knows in a chunk whose middle is within `radius`
+   * metres of (x, z), give or take a chunk (M5-20): what the industry and
+   * hum layers hear.
+   */
+  forEachNear(x: number, z: number, radius: number, fn: (id: number, x: number, y: number, z: number) => void): void;
   stats(): BuildingStats;
   /** Shows or hides every building: the underground view hides them (M5-09). A hidden building is never picked. */
   setVisible(on: boolean): void;
@@ -1953,6 +1960,24 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     },
     forEachRising(fn) {
       for (const p of young) fn(p.place.x, p.place.y, p.place.z);
+    },
+    forEachNear(x, z, radius, fn) {
+      const reach = radius + CHUNK_SIZE * Math.SQRT1_2;
+      const a = chunkOf(x - reach, z - reach);
+      const b = chunkOf(x + reach, z + reach);
+      const ci0 = a % CHUNKS_PER_SIDE;
+      const ci1 = b % CHUNKS_PER_SIDE;
+      for (let cj = (a - ci0) / CHUNKS_PER_SIDE; cj <= (b - ci1) / CHUNKS_PER_SIDE; cj++) {
+        for (let ci = ci0; ci <= ci1; ci++) {
+          if (Math.hypot((ci + 0.5) * CHUNK_SIZE - x, (cj + 0.5) * CHUNK_SIZE - z) > reach) continue;
+          const ch = chunks.get(cj * CHUNKS_PER_SIDE + ci);
+          if (!ch) continue;
+          for (const id of ch.ids) {
+            const p = placed.get(id);
+            if (p) fn(id, p.place.x, p.place.y, p.place.z);
+          }
+        }
+      }
     },
     stats: () => stats,
     setVisible(on) {

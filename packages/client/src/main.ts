@@ -32,6 +32,7 @@ import {
   terrainOf,
   TIME_BALANCE,
   ZONING_BALANCE,
+  trafficLoad,
   type Block,
   type BuildingGround,
   type BuildingInfo,
@@ -49,7 +50,10 @@ import { ClockClient } from "./protocol/clock";
 import { createWorkerTransport } from "./protocol/transport";
 import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
-import { Ambience, type AmbienceReport } from "./sound/ambience";
+import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
+import { humRadius } from "./sound/city-layers";
+import { ZOOM_BANDS } from "./camera/config";
+import { HUM } from "./sound/config";
 import { CommandCues, moneyCue } from "./sound/command-cues";
 import { MilestoneWatch } from "./ui/milestone-watch";
 import { SoundEngine, type CueRecord } from "./sound/engine";
@@ -2002,6 +2006,64 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
+  /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
+  const heard = { cars: [] as number[], load: 0, factories: [] as number[], filled: [] as number[], density: 0 } satisfies CityHeard;
+  let untilCount = 0;
+  const industrialZone = ZONING_BALANCE.zones.findIndex((z) => z.id === "industrial") + 1;
+  /** Metres from the point looked at, per metre of camera height, that factories are looked for in; those on screen are heard. */
+  const FACTORY_REACH_PER_HEIGHT = 5;
+  /** How far across a screen `width` wide the point (x, y, z) is drawn, or null if it is not on screen. */
+  const screenX = (x: number, y: number, z: number, width: number): number | null => {
+    v.set(x, y, z).project(view.camera);
+    return v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1 ? ((v.x + 1) / 2) * width : null;
+  };
+  const hearCity = (seconds: number, width: number): void => {
+    const state = mirror.state;
+    heard.cars.length = 0;
+    heard.load = 0;
+    if (!state) {
+      heard.factories.length = 0;
+      heard.filled.length = 0;
+      heard.density = 0;
+      return;
+    }
+    // Only the cars drawn: none in the underground view, where the cars are hidden.
+    if (!useUi.getState().underground) {
+      let load = 0;
+      for (const c of trafficCars.cars()) {
+        const sx = screenX(c.at.x, c.at.y, c.at.z, width);
+        if (sx === null) continue;
+        heard.cars.push(sx);
+        // The sim's read-only question, on the mirror's copy, as the cars ask it (traffic-cars.ts).
+        load += trafficLoad(state as unknown as Parameters<typeof trafficLoad>[0], c.at.seg, c.period);
+      }
+      heard.load = heard.cars.length > 0 ? load / heard.cars.length : 0;
+    }
+    untilCount -= seconds;
+    if (untilCount > 0) return;
+    untilCount = HUM.countEvery;
+    heard.factories.length = 0;
+    heard.filled.length = 0;
+    const height = rig.heightAboveGround();
+    const target = rig.pose.target;
+    const r = humRadius(height);
+    // Factories are heard in the street band only, but a tilted camera there sees ground well past the hum's circle.
+    const factoryReach = height < ZOOM_BANDS.streetBelow ? Math.min(HUM.mostRadius, Math.max(r, height * FACTORY_REACH_PER_HEIGHT)) : 0;
+    let people = 0;
+    view.forEachBuildingNear(target.x, target.z, Math.max(r, factoryReach), (id, x, y, z) => {
+      const filled = mirror.jobsFilled(id);
+      if ((x - target.x) ** 2 + (z - target.z) ** 2 <= r * r) people += mirror.buildingPeople(id) + filled;
+      if (factoryReach > 0 && filled > 0 && state.buildings.zone[id] === industrialZone) {
+        const sx = screenX(x, y, z, width);
+        if (sx !== null) {
+          heard.factories.push(sx);
+          heard.filled.push(filled);
+        }
+      }
+    });
+    // People and jobs filled per hectare of the circle counted.
+    heard.density = people / ((Math.PI * r * r) / 10_000);
+  };
   view.onBeforeFrame((seconds) => {
     controls.update(seconds);
     const p = view.camera.position;
@@ -2018,7 +2080,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) sites.push(((v.x + 1) / 2) * width);
       });
     }
-    ambience.update({ height: rig.heightAboveGround(), band, seconds, sites, width, running: (mirror.state?.speed ?? 0) > 0 });
+    hearCity(seconds, width);
+    ambience.update({ height: rig.heightAboveGround(), band, seconds, sites, width, running: (mirror.state?.speed ?? 0) > 0, city: heard });
     const cursor = controls.cursor();
     const snap = snapAt(cursor);
     lastSnap = snap;
@@ -2359,6 +2422,8 @@ declare global {
         unlocked: () => boolean;
         /** What the wind and construction layers are doing (issue M3-19). */
         ambience: () => AmbienceReport;
+        /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
+        layersCost: (seconds?: number) => Promise<LayersCost>;
       };
     };
   }
@@ -2383,6 +2448,6 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report() },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds) },
   cars: carsState,
 };

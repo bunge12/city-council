@@ -5,6 +5,9 @@
 // offices its east half, so the morning's commutes all drive along the
 // avenue. A quiet street runs south off the avenue's west end with a few
 // homes on it, and carries only their trips.
+//
+// With `industry` (M5-20), factories line the quiet street's west side too,
+// for the industry sound.
 import { TRAFFIC_BALANCE, creditMilestones, createState, fundCity, step, submit, trafficVolume, type SimState } from "../packages/sim/src/index";
 import { segmentIdLimit } from "../packages/sim/src/roads/network";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
@@ -45,8 +48,11 @@ export function segmentNear(state: SimState, x: number, z: number): number {
   return best;
 }
 
+/** The quiet street's west side, zoned industrial with `industry`. */
+export const FACTORIES = { x: 5223, from: 1000, to: 1240 };
+
 /** The town, grown with every bar held full, stepped on until the morning peak's assignment has landed. */
-export function carsTown(): SimState {
+export function carsTown(options: { industry?: boolean } = {}): SimState {
   const was = TRAFFIC_BALANCE.assignment.enabled;
   TRAFFIC_BALANCE.assignment.enabled = true;
   try {
@@ -65,6 +71,7 @@ export function carsTown(): SimState {
     }
     // A few houses on the quiet street's east side.
     send(state, "ZoneCells", { zone: "residential", density: 1, rects: [{ from: { x: 5277, z: 1000 }, to: { x: 5277, z: 1240 }, width: 44 }] });
+    if (options.industry) send(state, "ZoneCells", { zone: "industrial", density: 1, rects: [{ from: { x: FACTORIES.x, z: FACTORIES.from }, to: { x: FACTORIES.x, z: FACTORIES.to }, width: 44 }] });
     holdDemand(FULL_DEMAND, () => {
       for (let t = 0; t < 30 * DAY; t++) step(state);
     });
