@@ -331,7 +331,9 @@ export interface TrafficCars {
   /** Keeps car `id` on screen until it arrives, or none. */
   follow(id: number | null): void;
   followed(): number | null;
-  /** Set when the followed car arrives; read and cleared by the caller. */
+  /** Keeps car `id` alive wherever the camera goes, as the car panel's car, until it arrives; or none. Unlike `follow` it does not hold the camera. */
+  keep(id: number | null): void;
+  /** Set when the followed or kept car arrives; read and cleared by the caller. */
   takeArrived(): Car | null;
   /** The roads changed: routes are worked out again for cars spawned from now. */
   roadsChanged(): void;
@@ -515,7 +517,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   const drawList: CarDraw[] = [];
   let nextId = 1;
   let followedId: number | null = null;
+  let keptId: number | null = null;
   let arrived: Car | null = null;
+  /** Whether car `id` stays in the list wherever the camera is: the followed car and the panel's. */
+  const held = (id: number): boolean => id === followedId || id === keptId;
 
   // The view and what was last asked about it.
   let lastPose = "";
@@ -788,7 +793,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   function clear(): void {
-    list = list.filter((c) => c.id === followedId);
+    list = list.filter((c) => held(c.id));
   }
 
   return {
@@ -808,11 +813,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       for (const car of list) {
         car.seconds += driven * car.rate;
         placeAt(car.path, car.seconds, car.at);
-        const followed = car.id === followedId;
+        const followed = held(car.id);
         if (car.seconds >= car.path.duration) {
           if (followed) {
             arrived = car;
-            followedId = null;
+            if (car.id === followedId) followedId = null;
+            if (car.id === keptId) keptId = null;
           }
           continue;
         }
@@ -850,7 +856,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, radius, shown);
       if (list.length >= goal && goal > 0) filled = true;
       // A preset with fewer cars takes the newest off.
-      if (list.length > goal) list = list.filter((c, i) => i < goal || c.id === followedId);
+      if (list.length > goal) list = list.filter((c, i) => i < goal || held(c.id));
     },
     cars: () => list,
     car: (id) => list.find((c) => c.id === id) ?? null,
@@ -883,6 +889,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       arrived = null;
     },
     followed: () => followedId,
+    keep(id) {
+      keptId = id;
+    },
     takeArrived() {
       const a = arrived;
       arrived = null;
@@ -901,6 +910,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       target = 0;
       list = [];
       followedId = null;
+      keptId = null;
       arrived = null;
       routesFrom = -2;
       forgetRoutes();

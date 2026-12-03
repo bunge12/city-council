@@ -1439,6 +1439,28 @@ On the development container one job now takes about 70, 220 and 410 to 450 ms o
 
 The scale cities have a highway since #478, so the M5 checkpoints measure cities with one. It runs 4.5 km east to west across the middle, along a gap between tiles, with three of #471's diamond interchanges. Each road that comes down from the highway is built from its ground end, so its ramp sits where it meets the ground and not over the grid's first street.
 
+#### Deeper traffic
+
+Traffic stays flows on segments. Three issues make it deeper without simulating vehicles, decided in December 2026 after the car card showed a car carrying 76 people.
+
+- **The car card** (M5-28, #567). The card printed a pop's size as the car's passengers. A tower's pop is a block of up to 100 residents that sends many cars, and the card will say so.
+- **Volumes per direction** (M5-29, #568). A segment has one volume and one capacity for both directions together, so a full inbound side reads as half full. Each direction gets its own volume, capacity and time.
+- **Every period every day** (M5-30, #569). Each period is routed every fourth game day. The job is to route all four each day, one worker a period, if a measurement on the Low class allows. If not, the two peaks every day and the others on alternate days.
+
+Until 29 and 30 merge, the sections above describe traffic as built. Each of those pull requests rewrites its own part.
+
+Three more were considered and wait until those land, when it is clearer what still feels wrong. The costs are estimates from the code's structure, not measurements.
+
+| Option | What the player gets | Estimated cost |
+| --- | --- | --- |
+| Delay by turn at a junction | A left turn across traffic costs more than going straight | 2 to 3 times the search time, since routing moves from nodes to edges |
+| Traffic zones of 125 m | Smoother loading on local streets | 2 to 4 times the job's time and input |
+| A queue on each segment that blocks the one behind when full | Jams that grow backwards from a bottleneck | A new module, 10 times the job's work or more |
+
+Per-vehicle traffic stays out. Moving 200,000 cars could run in a worker, so the tick is not what rules it out. The clock is. A game day is 10 seconds at 1x, so a 20 minute commute lasts 1.4 ticks and a car living in game time has no rush hour to drive in. Cities: Skylines cuts car time loose from the calendar and has no peak as a result. This game keeps its four periods, because the peak is what breaks a road network. The cars would also be state to save, hash and send to every client, at about one more core for each large city.
+
+Two ways to buy the assignment job more time were looked at and not taken. Landing a job two game days after it starts doubles its window, and traffic then answers a new road a day later. Capping game speed at 3x gives every budget a third more room and costs the player a quarter of the fast-forward. If M5-30 or a later option needs room, the longer window comes first.
+
 #### Plan mode
 
 The road tool has three modes. Build lays a road now. Upgrade changes a road that exists. Plan draws changes without building them, so the whole cost is known before any money is spent.
@@ -1559,7 +1581,7 @@ How the client draws them (M5-19, #483). When the view at street level holds sti
 
 How the cars move (#547). A car's path stops where its road meets a junction, at the junction's trim, and joins the next road's lane on a curve it takes no faster than `CARS.turnGrip` allows for the curve's radius. It sets out from rest, speeds up and brakes no harder than `CARS.accel` and `CARS.brake`, and comes to rest at its lot. It keeps the same share of every road's lanes, so on an avenue cars use both lanes, and changes lane gently on a straight run. Each frame a car slows behind the car ahead in its lane going its way, keeping `CARS.minGap` and `CARS.headway` behind it, so cars on one road queue instead of passing through each other. That is a rule for drawing, not traffic simulation: the path stays the one the assignment gave, a held-up car only arrives later, and nothing goes back to the sim. Cars take turns at junctions (#571). At signals the client runs a light cycle for each junction, a road and the one straight across from it sharing a green, and a car stops at the stop line on red or amber unless it is too close to stop. At yield signs the car that came up first goes first, and no car enters while one from another road is still in the junction. A car held past `CARS.junctionMostWait`, after a full light cycle at signals, goes anyway. Like the gap, this only changes how cars are drawn: the signal heads do not change colour yet. Cars are drawn below a camera height of 900 m and fade out from 700 m, and the area the client asks about grows with height to 1 km round the point the camera looks at.
 
-**The traffic overlay** (#482). Its own button and key, 7, with a legend and a period picker of the four periods, the morning peak until the player picks another. The period is the viewer's own, kept in the page's UI store and never sent to the sim. Each road segment is coloured by its volume over its capacity in that period, the capacity being its lanes times `capacityPerLane` times the period's hours, as the BPR curve reads it. The scale is in steps, not a ramp, so a road over capacity reads as one at a glance: free under 50%, busy to 80%, heavy to 100%, over capacity to 150%, and far over capacity beyond. A road keeps its own colour where no car uses it in the period or the sim has no figures for it yet: before the first assignment lands, or for a segment changed since the job that would give them started. So a town with no trips is not painted green when its first routing lands. The overlay hides the zoning cells, which it does not colour. As the zoom band table says, the district band shows the colour on the road with the overlay off too, and the city band on its avenue and highway lines; the street band shows it only with the overlay on. The roads are not built again to colour them: each surface and city line vertex carries the id of the segment it draws, -1 at a junction, and the shaders read that segment's colour from a float texture of one texel per segment id, which the client writes again when a landing, a road change or the period makes a new picture.
+**The traffic overlay** (#482). Its own button and key, 7, with a legend and a period picker of the four periods, the morning peak until the player picks another. The period is the viewer's own, kept in the page's UI store and never sent to the sim. Each road segment is coloured by its volume over its capacity in that period, the capacity being its lanes times `capacityPerLane` times the period's hours, as the BPR curve reads it. The scale is in steps, not a ramp, so a road over capacity reads as one at a glance: free under 50%, busy to 80%, heavy to 100%, over capacity to 150%, and far over capacity beyond. A road keeps its own colour where no car uses it in the period or the sim has no figures for it yet: before the first assignment lands, or for a segment changed since the job that would give them started. So a town with no trips is not painted green when its first routing lands. The overlay hides the zoning cells, which it does not colour. The colour shows only with the overlay on, in every band: on the road surfaces in the street and district bands, and on the avenue and highway lines in the city band. With it off the roads keep their own colours, which #482 first showed in the district and city bands always and was dropped because it painted the whole city in traffic colours at a glance. The roads are not built again to colour them: each surface and city line vertex carries the id of the segment it draws, -1 at a junction, and the shaders read that segment's colour from a float texture of one texel per segment id, which the client writes again when a landing, a road change or the period makes a new picture.
 
 Pointing at a road with the overlay on gives its cars and capacity in the period. A click on one opens a panel: its cars, capacity, share of capacity and time to drive it, congested and free-flowing, and where its traffic comes from and goes to, by zone or outside connection, the most cars first, with the zones listed marked on the map. The breakdown is the sim's `segmentTrips` for the last routing of that period, which the panel says, asked of the sim worker when the panel opens, the period changes or an assignment lands, with a wait shown until it answers. It routes every origin again, so it holds the sim worker for about 0.7 s on the 500,000 resident city, measured on the development container: at 4x the steps it misses are run as soon as it answers, so game time is not lost, but the city on screen stands still for that long.
 
@@ -1995,7 +2017,7 @@ Undo is per player and only reverses that player's own commands, and only while 
 
 ### Hosting
 
-A small city costs a few milliseconds of CPU per tick. A 500,000 resident city is heavier, because traffic assignment wants a worker thread of its own. Plan for up to one CPU core per large active city and measure the real figure at M5. Two options were considered.
+A small city costs a few milliseconds of CPU per tick. A 500,000 resident city is heavier, because traffic assignment wants a worker thread of its own. Plan for up to one CPU core per large active city and measure the real figure at M5. M5-30 (#569) would route all four periods every game day, up to four times the assignment work for each city, and records what that costs a server. Two options were considered.
 
 | Option | For | Against |
 | --- | --- | --- |
@@ -2040,12 +2062,12 @@ What gets drawn depends on how far out the camera is. Three bands, with a short 
 | Band | Camera height, to tune | Buildings | Cars, buses and trains | Roads and traffic |
 | --- | --- | --- | --- | --- |
 | Street | Under about 500 m | Full meshes with facades | Drawn and moving, with pedestrians | Lane markings and street detail |
-| District | About 500 m to 3 km | Simplified models merged per chunk, boxes beyond 2 km | Cars up to 900 m, fading out from 700 m (#547). Trains and trams. | Road surfaces. Traffic shows as colour on the road. |
+| District | About 500 m to 3 km | Simplified models merged per chunk, boxes beyond 2 km | Cars up to 900 m, fading out from 700 m (#547). Trains and trams. | Road surfaces. Traffic shows as colour on the road with the traffic overlay on. |
 | City | Above about 3 km | Flat blocks coloured by zone and density | None | Arterials, highways and rail lines only, as coloured lines |
 
 Camera height is measured from the ground directly below the camera. The thresholds live in `packages/client/src/camera/config.ts`.
 
-Cars vanish early on purpose. Above about 900 m a car is a pixel or two, and the traffic colour on the road tells the player more than dots would. #547 raised the limit from the street band's 500 m, so that from low district height the busy roads still read as lines of cars without zooming right in.
+Cars vanish early on purpose. Above about 900 m a car is a pixel or two, and the traffic overlay's colour on the road tells the player more than dots would. #547 raised the limit from the street band's 500 m, so that from low district height the busy roads still read as lines of cars without zooming right in.
 
 The bands also cap the work. At street level only a few chunks are in view, so full detail is affordable. At city level everything is in view, so the far layers merge chunks into bigger meshes: buildings and zoning cells are one mesh per 4 × 4 chunks there (#133).
 

@@ -554,8 +554,16 @@ export interface CarCard {
   going: string;
 }
 
-export const useCarPanel = create<{ car: CarCard | null; following: boolean; arrived: boolean }>(() => ({ car: null, following: false, arrived: false }));
+/** How far the car is along its route from origin to destination, in metres, or null when the car is gone. */
+export interface CarProgress {
+  done: number;
+  length: number;
+}
 
+export const useCarPanel = create<{ car: CarCard | null; following: boolean; arrived: boolean; progress: CarProgress | null }>(() => ({ car: null, following: false, arrived: false, progress: null }));
+
+/** Opens the car panel on `car`, or closes it with null, letting a followed car go. The panel is a window, so Escape closes it. */
 export function showCar(car: CarCard | null): void {
-  useCarPanel.setState({ car, following: false, arrived: false });
+  useCarPanel.setState({ car, following: false, arrived: false, progress: null });
+  useUi.setState((s) => ({ windows: stacked(s.windows, "car", car !== null) }));
 }

@@ -10,7 +10,7 @@ The player sees which roads are congested, in any period, and where a road's tra
 
 - A traffic overlay in `OVERLAYS`, with its own button and a free key. It colours each road segment by volume over capacity in a scale from free to over capacity, with a legend
 - The road meshes have no way to change colour today: they are one merged mesh per chunk with each type's colour baked in. Add a per-segment colour the overlay can set without rebuilding the chunk's geometry, and say in the pull request how it was done
-- In the district band traffic shows as colour on the road, as the PRD's zoom band table says, even with the overlay off. In the city band only arterials and highways show, as coloured lines
+- Traffic shows as colour on the road only with the overlay on, in every band (changed after #482, which showed it in the district and city bands with the overlay off too). In the city band only arterials and highways show, as coloured lines
 - A period picker with morning peak, midday, evening peak and night, morning peak by default. The choice is the viewer's and lives in the UI store
 - A click on a segment with the overlay on opens a panel: the segment's volume, capacity and congested time in the chosen period, and where its traffic comes from and goes to, by zone, marked on the map, from issue 25's `segmentTrips`. The panel says the breakdown is from the last day's routing, and shows a wait while the worker answers
 - The hover readout over a road gives its volume and capacity in the chosen period

@@ -198,19 +198,19 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
     await attach(page, testInfo, `5 traffic overlay in the ${band} band`);
   }
 
-  // With the overlay off, traffic still shows as colour in the district band, and on the city band's avenue lines, but not in the street band.
+  // With the overlay off, the roads keep their own colours in every band.
   await page.keyboard.press("Digit7");
   await expect(page.locator("#traffic-legend")).toHaveCount(0);
   const off: Record<string, number> = {};
   for (const [band, height, shown] of [
     ["street", 320, false],
-    ["district", 1400, true],
-    ["city", 4200, true],
+    ["district", 1400, false],
+    ["city", 4200, false],
   ] as const) {
     await look(page, focus.x, focus.z, height);
     expect(await page.evaluate(async () => (await window.cityCouncil.view).trafficShown())).toBe(shown);
     off[band] = await frameTime(page, 30);
-    if (band === "district") await attach(page, testInfo, "6 no overlay, district band: traffic as colour on the road");
+    if (band === "district") await attach(page, testInfo, "6 no overlay, district band: roads in their own colours");
   }
   const report = { overlayOn: times, overlayOff: off };
   writeFileSync(testInfo.outputPath("frame-times.json"), JSON.stringify(report, null, 2));

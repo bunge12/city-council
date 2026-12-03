@@ -5,6 +5,7 @@ import { CONSTRUCTION } from "../packages/client/src/render/config";
 import { buildEverySide, zoneSides } from "./building-fixtures";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
 import { frames, openCity, openSettings } from "./helpers";
+import { AVENUE, FACTORIES, carsTown } from "./cars-town";
 
 // Issue M3-19: ambient sound. The wind plays everywhere and grows louder as
 // the camera pulls out from the street band to the city band, and stops
@@ -13,18 +14,39 @@ import { frames, openCity, openSettings } from "./helpers";
 //
 // Headless Chromium has an audio context but nothing listens, so the test
 // reads the hook (window.cityCouncil.sound.ambience) rather than the speakers.
+//
+// Issue M5-20: traffic, industry and the city hum. In the cars town, with
+// factories added, traffic is heard over the busy avenue at street zoom,
+// industry over the factories, and the hum in the district band; muted,
+// all three are at zero. The page holds the sim's clock (`?heldclock`), so
+// the town does not change while the spec reads it.
 
 type Vec3 = readonly [number, number, number];
+interface CityLayer {
+  level: number;
+  wanted: number;
+  playing: boolean;
+  pan: number;
+}
 interface AmbienceReport {
   wind: { level: number; playing: boolean };
   construction: { level: number; sites: number; playing: boolean; played: number; last: string | null; pan: number | null };
+  traffic: CityLayer & { cars: number; load: number };
+  industry: CityLayer & { factories: number; filled: number };
+  hum: CityLayer & { density: number };
+  voices: number;
   blocked: string | null;
+}
+interface LayersCost {
+  seconds: number;
+  wind: { ms: number; share: number };
+  all: { ms: number; share: number };
 }
 declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload?: unknown): Promise<{ ok: boolean; reason?: string }>;
     mirror: { state: { tick: number } | null };
-    sound: { unlocked(): boolean; ambience(): AmbienceReport };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost> };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
   };
 };
@@ -168,4 +190,79 @@ test("houses going up at street zoom make construction sounds, which stop when t
   expect((await ambience(page)).construction.played).toBe(played);
   await attach(page, testInfo, `construction 3 finished, silent after ${played} sounds`);
   keepEvidence("construction-readings.json", { houses, during, after });
+});
+
+test("traffic over a busy avenue, industry over factories and the hum in the district band, all at zero muted (M5-20)", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const town = carsTown({ industry: true });
+  await openCity(page, serialize(town), { query: "webgl&heldclock", name: "City sounds" });
+  await startSound(page);
+  const readings: Record<string, AmbienceReport> = {};
+
+  await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {
+    await look(page, (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z + 40, 220);
+    await expect.poll(() => dataset(page, "zoomBand")).toBe("street");
+    // The cars fill the view over a few frames once the sim has answered about it. The cars spec waits for as many.
+    await expect.poll(async () => (await ambience(page)).traffic.cars, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => (await ambience(page)).traffic.playing).toBe(true);
+    const r = await ambience(page);
+    expect(r.traffic.level).toBeGreaterThan(0);
+    // Close in, the hum is not heard: the layers are distinct.
+    expect(r.hum.level).toBe(0);
+    readings["street, over the avenue"] = r;
+    await attach(page, testInfo, `city sounds 1 avenue, traffic ${r.traffic.level.toFixed(2)} from ${r.traffic.cars} cars`);
+  });
+
+  await test.step("industry over the factories, by their jobs filled", async () => {
+    await look(page, FACTORIES.x - 30, (FACTORIES.from + FACTORIES.to) / 2, 160);
+    await expect.poll(async () => (await ambience(page)).industry.playing, { timeout: 30_000 }).toBe(true);
+    const r = await ambience(page);
+    expect(r.industry.factories).toBeGreaterThan(0);
+    expect(r.industry.filled).toBeGreaterThan(0);
+    expect(r.industry.level).toBeGreaterThan(0);
+    readings["street, over the factories"] = r;
+    await attach(page, testInfo, `city sounds 2 factories, industry ${r.industry.level.toFixed(2)} from ${r.industry.factories} factories`);
+  });
+
+  await test.step("the hum in the district band, where traffic and industry have blended into it", async () => {
+    await look(page, (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z, 1500);
+    await expect.poll(() => dataset(page, "zoomBand")).toBe("district");
+    await expect.poll(async () => (await ambience(page)).hum.playing, { timeout: 30_000 }).toBe(true);
+    const r = await ambience(page);
+    expect(r.hum.level).toBeGreaterThan(0);
+    expect(r.hum.density).toBeGreaterThan(0);
+    expect(r.traffic.level).toBe(0);
+    expect(r.industry.level).toBe(0);
+    readings["district"] = r;
+    await attach(page, testInfo, `city sounds 3 district band, hum ${r.hum.level.toFixed(2)}`);
+  });
+
+  await test.step("muted, every layer is at zero, at street zoom and in the district band", async () => {
+    await (await openSettings(page)).locator("#sound-mute").check();
+    for (const [name, x, z, height] of [
+      ["street", (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z + 40, 220],
+      ["factories", FACTORIES.x - 30, (FACTORIES.from + FACTORIES.to) / 2, 160],
+      ["district", (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z, 1500],
+    ] as const) {
+      await look(page, x, z, height);
+      await expect.poll(() => ambience(page)).toMatchObject({
+        blocked: "muted",
+        traffic: { level: 0, playing: false },
+        industry: { level: 0, playing: false },
+        hum: { level: 0, playing: false },
+        voices: 0,
+      });
+      readings[`muted, ${name}`] = await ambience(page);
+    }
+    await attach(page, testInfo, "city sounds 4 muted, every layer at zero");
+  });
+
+  await test.step("the audio thread's cost with every layer playing", async () => {
+    const cost = await page.evaluate(() => window.cityCouncil.sound.layersCost(20));
+    expect(cost.all.ms).toBeGreaterThan(0);
+    await testInfo.attach("audio cost", { body: JSON.stringify(cost, null, 2), contentType: "application/json" });
+    console.log(`audio thread: wind alone ${(cost.wind.share * 100).toFixed(2)}%, every layer ${(cost.all.share * 100).toFixed(2)}% of real time`);
+    keepEvidence("city-sounds-cost.json", cost);
+  });
+  keepEvidence("city-sounds-readings.json", readings);
 });
