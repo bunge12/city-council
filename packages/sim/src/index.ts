@@ -30,7 +30,11 @@ export { JOBS_BALANCE } from "./jobs/balance";
 export type { JobsBalance } from "./jobs/balance";
 export { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableBytes, tripTableData, tripZonesOf, tripsInput, tripsOf } from "./traffic/trips";
 export {
+  BACKWARD,
+  FORWARD,
   MORNING_PEAK,
+  TRAFFIC_DIRECTIONS,
+  TRAFFIC_FIGURES,
   TRAFFIC_PERIODS,
   applyTrafficDelta,
   checkTraffic,
@@ -41,7 +45,11 @@ export {
   trafficFreight,
   trafficHolds,
   trafficLoad,
+  trafficRoadVolume,
   trafficRoutedTime,
+  trafficIndex,
+  trafficWorstLoad,
+  directionLanes,
   trafficStamp,
   trafficCapacity,
   trafficTime,

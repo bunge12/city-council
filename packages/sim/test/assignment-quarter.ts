@@ -13,7 +13,7 @@ import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { assignmentPeriod } from "../src/traffic/assign";
-import { TRAFFIC_PERIODS, isRoadSegment, trafficVolume } from "../src/traffic/traffic";
+import { TRAFFIC_PERIODS, isRoadSegment, trafficRoadVolume } from "../src/traffic/traffic";
 import { credited } from "./credited";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
 
@@ -90,9 +90,9 @@ export function toStartTick(state: SimState): void {
   while (state.tick % DAY !== START) step(state);
 }
 
-/** Every live road segment's volume in `period`, the morning peak unless given. */
+/** Every live road segment's volume in `period`, both directions together, the morning peak unless given. */
 export function morning(state: SimState, period = MORNING): Float64Array {
-  return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficVolume(state, seg, period) : 0));
+  return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficRoadVolume(state, seg, period) : 0));
 }
 
 /** Steps until a job that routed period `period` has landed: each job routes one period, in turn by game day (#478). */

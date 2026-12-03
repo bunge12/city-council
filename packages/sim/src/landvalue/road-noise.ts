@@ -3,7 +3,10 @@
 // nothing here is saved, and a city loaded from a save builds the same.
 //
 // - Congestion belongs to a segment: the points a cell fronting it loses
-//   for its volume over capacity in the morning peak (`congestion`). It is
+//   for its volume over capacity in the morning peak, in whichever
+//   direction is fuller (`congestion`, #568): a jam on either side holds up
+//   whoever lives or trades there. Noise comes from both directions' cars
+//   together. It is
 //   kept by segment id, not by square, so a quiet street's cells never take
 //   the loss of a jammed avenue that shares a square with them.
 // - Noise belongs to the ground: each segment takes points off the squares
@@ -29,7 +32,7 @@ import { ROAD_TYPES } from "../roads/balance";
 import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, loadOf, trafficVolume } from "../traffic/traffic";
+import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, trafficVolume } from "../traffic/traffic";
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -56,11 +59,12 @@ export interface RoadNoise {
   /** By segment id, `STRIDE` numbers: where and how far it stamped. */
   shape: Float64Array;
   /**
-   * By segment id: the morning peak's volume the above were worked out
-   * from, 0 for a segment that is not a live road or whose figures do not
-   * hold. A segment whose volume is the same has the same noise and
-   * congestion, since a command that changes its shape, type or level also
-   * stamps it, which reads as no volume (traffic/traffic.ts).
+   * By segment id and direction, `2 * seg + dir`: the morning peak's
+   * volume each way the above were worked out from, 0 for a segment that is
+   * not a live road or whose figures do not hold. A segment whose volumes
+   * are the same has the same noise and congestion, since a command that
+   * changes its shape, type or level also stamps it, which reads as no
+   * volume (traffic/traffic.ts).
    */
   seen: Float64Array;
   /** The traffic in state the above are for, or null before the first catch-up. */
@@ -263,7 +267,7 @@ function grow(noise: RoadNoise, size: number): void {
   strength.set(noise.strength);
   const shape = new Float64Array(n * STRIDE);
   shape.set(noise.shape);
-  const seen = new Float64Array(n);
+  const seen = new Float64Array(2 * n);
   seen.set(noise.seen);
   noise.seen = seen;
   noise.congestion = congestion;
@@ -322,14 +326,17 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   const { seen } = noise;
   const { volume, from } = traffic;
   const stamps = stamp.length;
-  const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
+  const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_FIGURES) : 0;
   // `isRoadSegment`, over locals. Past the id limit no segment ever was, so each id there has stayed at nothing.
   const { segFlags, segNetwork } = net;
   for (let seg = 0; seg < limit; seg++) {
     const live = ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
-    // `trafficVolume`, inline.
-    const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
-    if (v !== seen[seg]) catchUpSegment(noise, state, seg, live, v, note);
+    // `trafficVolume` each way (#568), inline.
+    const holds = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from;
+    const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
+    const v0 = holds ? (volume[at] as number) : 0;
+    const v1 = holds ? (volume[at + 1] as number) : 0;
+    if (v0 !== seen[2 * seg] || v1 !== seen[2 * seg + 1]) catchUpSegment(noise, state, seg, live, v0, v1, note);
   }
 }
 
@@ -350,19 +357,32 @@ function onlyStampsMoved(before: TrafficState, now: TrafficState): boolean {
 /** Cells stand up to the zone depth from their road; a cell reads the square its centre is in. */
 const DEPTH = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
 
-/** `catchUpSegment` for segment `seg`, its morning volume read as a landing's walk reads it. */
+/** `catchUpSegment` for segment `seg`, its morning volume each way read as a landing's walk reads it. */
 function lookAgain(noise: RoadNoise, state: SimState, seg: number, note: NoteBox | undefined): void {
   const live = seg < segmentIdLimit(state.roads) && isRoadSegment(state.roads, seg);
-  const v = live ? trafficVolume(state, seg, MORNING_PEAK) : 0;
-  if (v !== noise.seen[seg]) catchUpSegment(noise, state, seg, live, v, note);
+  const v0 = live ? trafficVolume(state, seg, MORNING_PEAK, FORWARD) : 0;
+  const v1 = live ? trafficVolume(state, seg, MORNING_PEAK, BACKWARD) : 0;
+  if (v0 !== noise.seen[2 * seg] || v1 !== noise.seen[2 * seg + 1]) catchUpSegment(noise, state, seg, live, v0, v1, note);
 }
 
-/** Brings segment `seg`'s noise and congestion up to date, whose morning volume moved to `v`; `live` for a live road segment. */
-function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: boolean, v: number, note: NoteBox | undefined): void {
+/**
+ * Brings segment `seg`'s noise and congestion up to date, whose morning
+ * volume moved to `v0` from A to B and `v1` back; `live` for a live road
+ * segment. Noise hears both directions' cars together; congestion reads the
+ * fuller direction (#568).
+ */
+function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: boolean, v0: number, v1: number, note: NoteBox | undefined): void {
   const net = state.roads;
   const { grid, congestion, strength, shape, seen } = noise;
-  seen[seg] = v;
-  const c = live ? congestionPoints(loadOf(net, seg, MORNING_PEAK, v)) : 0;
+  seen[2 * seg] = v0;
+  seen[2 * seg + 1] = v1;
+  // Congestion reads the fuller direction, each against its own lanes (#568).
+  let c = 0;
+  if (live) {
+    const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
+    const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
+    c = congestionPoints(l0 > l1 ? l0 : l1);
+  }
   if (c !== congestion[seg]) {
     congestion[seg] = c;
     if (note && live) {
@@ -375,7 +395,7 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
       note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
   }
-  const s = live ? noiseOf(state, seg, v, fresh, 0) : 0;
+  const s = live ? noiseOf(state, seg, v0 + v1, fresh, 0) : 0;
   const was = strength[seg] as number;
   const o = seg * STRIDE;
   const same = was > 0 && s > 0 && sameShape(shape, o);

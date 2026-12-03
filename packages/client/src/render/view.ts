@@ -100,7 +100,8 @@ export interface View {
   setTrafficOverlay(on: boolean): void;
   /** Whether the traffic colour shows on the roads now, and segment `seg`'s colour as the shaders read it. For the page and tests. */
   trafficShown(): boolean;
-  trafficTexel(seg: number): [number, number, number, number] | null;
+  /** Segment `seg`'s traffic colour in direction `dir`, A to B unless given (#568), as the road shaders read it. For tests. */
+  trafficTexel(seg: number, dir?: number): [number, number, number, number] | null;
   /**
    * The zoning overlay (issue M2-06). `cellSource` is where it reads cells,
    * the mirror. Set it before `showTerrain`.
@@ -584,7 +585,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       dirty = true;
     },
     trafficShown: () => terrainRoot?.roads.trafficShown() ?? false,
-    trafficTexel: (seg) => terrainRoot?.roads.trafficTexel(seg) ?? null,
+    trafficTexel: (seg, dir) => terrainRoot?.roads.trafficTexel(seg, dir) ?? null,
     setCellSource(source) {
       cellSource = source;
     },

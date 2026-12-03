@@ -9,10 +9,12 @@ import { createJobs } from "./jobs/jobs";
 import { createPlans } from "./plans/plans";
 import { creditedFor } from "./progression/milestones";
 import { placeConnections } from "./roads/connections";
-import { NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
+import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { createTraffic, noZoneFigures } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { ROAD_TYPES } from "./roads/balance";
+import { freeFlowTime } from "./roads/routing";
 import { unzonedCells } from "./zoning/cells";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
@@ -250,7 +252,58 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     demand: demandWithCommute(old["demand"]),
     travelBasis: null,
   }),
+  // Version 47 (M5-29, #568) gives each segment's traffic a figure for each
+  // direction, and the travel table's copy of congested times one for each
+  // way. A city saved before had one volume for both directions together,
+  // so it splits evenly between them on a two-way road, each half against
+  // half the lanes, which keeps its time; on a one-way all of it is A to B,
+  // and the way back is empty at its free-flow time, as a job leaves it.
+  46: (old) => ({ ...old, version: 47, traffic: trafficByDirection(old["traffic"], old["roads"] as RoadNetwork), travelBasis: basisByDirection(old["travelBasis"]) }),
 };
+
+/** Version 46 traffic, by segment and period, with each figure split into the two directions version 47 holds (#568). */
+export function trafficByDirection(value: unknown, roads: RoadNetwork): Record<string, unknown> {
+  const traffic = value as Record<string, unknown> & { volume: Float64Array; freight: Float64Array; time: Float64Array; routed: Float64Array };
+  const periods = TRAFFIC_PERIODS;
+  const segs = Math.floor(traffic.volume.length / periods);
+  const out = { volume: new Float64Array(segs * TRAFFIC_FIGURES), freight: new Float64Array(segs * TRAFFIC_FIGURES), time: new Float64Array(segs * TRAFFIC_FIGURES), routed: new Float64Array(segs * TRAFFIC_FIGURES) };
+  for (let seg = 0; seg < segs; seg++) {
+    const oneWay = isSegment(roads, seg) && roads.segNetwork[seg] === NETWORK_ROAD && (ROAD_TYPES[roads.segType[seg] ?? 0]?.oneWay ?? false);
+    const t0 = oneWay ? freeFlowTime(roads, seg, true) : 0;
+    for (let p = 0; p < periods; p++) {
+      const from = seg * periods + p;
+      const at = trafficIndex(seg, p, FORWARD);
+      const v = traffic.volume[from] ?? 0;
+      const f = traffic.freight[from] ?? 0;
+      const t = traffic.time[from] ?? 0;
+      const r = traffic.routed[from] ?? 0;
+      if (oneWay) {
+        out.volume[at] = v;
+        out.freight[at] = f;
+        out.time[at] = t;
+        out.routed[at] = r;
+        // The way back carries nobody, at the free-flow time once a pass has landed, as an assignment leaves it.
+        out.time[at + 1] = t > 0 ? t0 : 0;
+        out.routed[at + 1] = r > 0 ? t0 : 0;
+      } else {
+        // A halving is exact, so the two halves add back to the old volume.
+        out.volume[at] = out.volume[at + 1] = v / 2;
+        out.freight[at] = out.freight[at + 1] = f / 2;
+        out.time[at] = out.time[at + 1] = t;
+        out.routed[at] = out.routed[at + 1] = r;
+      }
+    }
+  }
+  return { ...traffic, ...out };
+}
+
+/** A version 46 copy of congested times, by segment, with each segment's time for both directions, by edge, as version 47 holds it (#568). */
+export function basisByDirection(value: unknown): Float32Array | null {
+  if (!(value instanceof Float32Array)) return null;
+  const basis = new Float32Array(2 * value.length);
+  for (let seg = 0; seg < value.length; seg++) basis[2 * seg] = basis[2 * seg + 1] = value[seg] ?? 0;
+  return basis;
+}
 
 /** Version 44 demand bars with the commercial and industrial bars' freight delay part, at 0, just before their tax part, as version 45 has it. */
 function demandWithFreightDelay(value: unknown): Record<string, unknown> {
