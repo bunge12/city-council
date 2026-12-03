@@ -267,53 +267,104 @@ export function roadNoiseBehind(noise: RoadNoise, state: SimState): boolean {
  * segment whose noise or congestion changed is taken off and stamped again,
  * and `note`, when given, hears of the ground whose land value that may
  * have moved. Costs nothing when nothing in state could have changed it.
+ *
+ * A landing brings new volumes, and every segment id is looked at. A road
+ * command leaves the volumes as they were and stamps the segments it
+ * touched (traffic/traffic.ts), and a segment's figures, shape, type and
+ * level change only with its stamp, so only the ids whose stamp moved since
+ * the last catch-up are looked at: the same segments the walk over every id
+ * would have found changed (#583).
  */
 export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteBox): void {
   if (!roadNoiseBehind(noise, state)) return;
-  noise.traffic = state.traffic;
+  const before = noise.traffic;
+  const traffic = state.traffic;
+  noise.traffic = traffic;
+  grow(noise, segmentIdLimit(state.roads));
+  const { stamp } = traffic;
+  if (before && onlyStampsMoved(before, traffic)) {
+    // The ids where the new stamps differ. Past the end of the old ones a stamp read 0.
+    const old = before.stamp;
+    const ids = noise.strength.length;
+    const shared = Math.min(old.length, stamp.length, ids);
+    for (let seg = 0; seg < shared; seg++) if (old[seg] !== stamp[seg]) lookAgain(noise, state, seg, note);
+    const end = Math.min(Math.max(old.length, stamp.length), ids);
+    for (let seg = shared; seg < end; seg++) {
+      if ((seg < old.length ? old[seg] : 0) !== (seg < stamp.length ? stamp[seg] : 0)) lookAgain(noise, state, seg, note);
+    }
+    return;
+  }
+  // Read once: this walks every segment id on each landing (CONTRIBUTING, "A red soak").
   const net = state.roads;
   const limit = segmentIdLimit(net);
-  grow(noise, limit);
-  const { grid, congestion, strength, shape, seen } = noise;
-  // Read once: this walks every segment id on each landing and each road command (CONTRIBUTING, "A red soak").
-  const { volume, stamp, from } = state.traffic;
+  const { seen } = noise;
+  const { volume, from } = traffic;
   const stamps = stamp.length;
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
-  // Cells stand up to the zone depth from their road; a cell reads the square its centre is in.
-  const depth = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
-  for (let seg = 0; seg < strength.length; seg++) {
-    const live = seg < limit && isRoadSegment(net, seg);
+  // Past the id limit no segment ever was, so each id there has stayed at nothing.
+  for (let seg = 0; seg < limit; seg++) {
+    const live = isRoadSegment(net, seg);
     // `trafficVolume`, inline.
     const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
-    if (v === seen[seg]) continue;
-    seen[seg] = v;
-    const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
-    if (c !== congestion[seg]) {
-      congestion[seg] = c;
-      if (note && live) {
-        const ax = net.nodeX[net.segA[seg] ?? 0] ?? 0;
-        const az = net.nodeZ[net.segA[seg] ?? 0] ?? 0;
-        const bx = net.nodeX[net.segB[seg] ?? 0] ?? 0;
-        const bz = net.nodeZ[net.segB[seg] ?? 0] ?? 0;
-        const cx = net.segCX[seg] ?? 0;
-        const cz = net.segCZ[seg] ?? 0;
-        note(Math.min(ax, bx, cx) - depth, Math.min(az, bz, cz) - depth, Math.max(ax, bx, cx) + depth, Math.max(az, bz, cz) + depth);
-      }
+    if (v !== seen[seg]) catchUpSegment(noise, state, seg, live, v, note);
+  }
+}
+
+/**
+ * Whether `now` is `before` with other stamps: every other part the same
+ * object. A landing puts new figures in state (traffic/assign.ts), and may
+ * write the volumes into the arrays it had, so the volumes alone do not
+ * tell; its per-zone figures are new arrays each time.
+ */
+function onlyStampsMoved(before: TrafficState, now: TrafficState): boolean {
+  const b = before as unknown as Record<string, unknown>;
+  const n = now as unknown as Record<string, unknown>;
+  for (const key in n) if (key !== "stamp" && n[key] !== b[key]) return false;
+  for (const key in b) if (!(key in n)) return false;
+  return true;
+}
+
+/** Cells stand up to the zone depth from their road; a cell reads the square its centre is in. */
+const DEPTH = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
+
+/** `catchUpSegment` for segment `seg`, its morning volume read as a landing's walk reads it. */
+function lookAgain(noise: RoadNoise, state: SimState, seg: number, note: NoteBox | undefined): void {
+  const live = seg < segmentIdLimit(state.roads) && isRoadSegment(state.roads, seg);
+  const v = live ? trafficVolume(state, seg, MORNING_PEAK) : 0;
+  if (v !== noise.seen[seg]) catchUpSegment(noise, state, seg, live, v, note);
+}
+
+/** Brings segment `seg`'s noise and congestion up to date, whose morning volume moved to `v`; `live` for a live road segment. */
+function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: boolean, v: number, note: NoteBox | undefined): void {
+  const net = state.roads;
+  const { grid, congestion, strength, shape, seen } = noise;
+  seen[seg] = v;
+  const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
+  if (c !== congestion[seg]) {
+    congestion[seg] = c;
+    if (note && live) {
+      const ax = net.nodeX[net.segA[seg] ?? 0] ?? 0;
+      const az = net.nodeZ[net.segA[seg] ?? 0] ?? 0;
+      const bx = net.nodeX[net.segB[seg] ?? 0] ?? 0;
+      const bz = net.nodeZ[net.segB[seg] ?? 0] ?? 0;
+      const cx = net.segCX[seg] ?? 0;
+      const cz = net.segCZ[seg] ?? 0;
+      note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
-    const s = live ? noiseOf(state, seg, fresh, 0) : 0;
-    const was = strength[seg] as number;
-    const o = seg * STRIDE;
-    if (s === was && (s === 0 || sameShape(shape, o))) continue;
-    if (was > 0) {
-      const box = stampNoise(grid, shape, o, was, -1);
-      if (note) note(box[0], box[1], box[2], box[3]);
-    }
-    strength[seg] = s;
-    if (s > 0) {
-      shape.set(fresh, o);
-      const box = stampNoise(grid, shape, o, s, 1);
-      if (note) note(box[0], box[1], box[2], box[3]);
-    }
+  }
+  const s = live ? noiseOf(state, seg, fresh, 0) : 0;
+  const was = strength[seg] as number;
+  const o = seg * STRIDE;
+  if (s === was && (s === 0 || sameShape(shape, o))) return;
+  if (was > 0) {
+    const box = stampNoise(grid, shape, o, was, -1);
+    if (note) note(box[0], box[1], box[2], box[3]);
+  }
+  strength[seg] = s;
+  if (s > 0) {
+    shape.set(fresh, o);
+    const box = stampNoise(grid, shape, o, s, 1);
+    if (note) note(box[0], box[1], box[2], box[3]);
   }
 }
 

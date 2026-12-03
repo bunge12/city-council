@@ -16,12 +16,18 @@
 // (M5-17): bringing road noise and congestion up to date with the new
 // volumes, on the first read of a land value after it, in the step. It is
 // timed between the volumes of two morning landings in turn.
+//
+// A fourth is what it pays after a road command (#583): the command stamps
+// the segments it touched, which empties them until the next landing, and
+// the first read of a land value after it brings those up to date. It is
+// timed between stamps with and without a handful of touched segments, as a
+// road across three streets leaves them, in turn.
 
 import { expect, test } from "vitest";
 import { prepareDerived } from "../src/index";
 import { PERIODS } from "../src/traffic/balance";
 import { landGrids } from "../src/buildings/where";
-import type { TrafficState } from "../src/traffic/traffic";
+import { isRoadSegment, type TrafficState } from "../src/traffic/traffic";
 import { applyAssignment, assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { collect, hold } from "./budget";
 import { generate } from "./scale-cities";
@@ -29,6 +35,8 @@ import { generate } from "./scale-cities";
 const RESIDENTS = 500_000;
 const round = (v: number): number => Math.round(v * 1000) / 1000;
 const P = PERIODS.length;
+/** Segments one road command touches in the timing after it: a BuildRoad across three streets splits each and adds the pieces between. */
+const TOUCHED = 12;
 
 test("the assignment job on the scale city of 500,000 residents", async ({ bench, annotate }) => {
   const { state } = generate(RESIDENTS);
@@ -50,6 +58,13 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   // Built once, as a host's load builds it, so the timing is a landing's catch-up alone.
   landGrids(state);
   let morning = 0;
+  // A command's stamps: about as many segments as a BuildRoad across three of the city's streets touches.
+  const stamped = state.traffic.stamp.slice();
+  const roads: number[] = [];
+  for (let seg = 0; seg < state.roads.segFlags.length; seg++) if (isRoadSegment(state.roads, seg)) roads.push(seg);
+  for (let k = 0; k < TOUCHED; k++) stamped[roads[Math.floor((k * roads.length) / TOUCHED)] as number] = state.tick;
+  const stamps = [landed.stamp, stamped];
+  let command = 0;
   // The input of each period's job, timed in turn.
   const inputs: AssignmentInput[] = PERIODS.map((_, p) => assignmentInput(state, p));
   let next = 0;
@@ -69,6 +84,20 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
       () => {
         morning = 1 - morning;
         state.traffic = mornings[morning] as TrafficState;
+        landGrids(state);
+      },
+    ],
+    [
+      "landvalue.roadNoiseCommand",
+      "bringing road noise and congestion up to date after a road command, in the step",
+      () => {
+        if (state.traffic.volume !== landed.volume) {
+          // From the landing case's mornings back to the landing: once, untimed in effect, before the warm-up ends.
+          state.traffic = landed;
+          landGrids(state);
+        }
+        command = 1 - command;
+        state.traffic = { ...landed, stamp: stamps[command] as Float64Array };
         landGrids(state);
       },
     ],
