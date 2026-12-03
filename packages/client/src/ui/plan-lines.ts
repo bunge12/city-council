@@ -7,7 +7,25 @@
 // Nothing here adds them up, so the panel cannot disagree with what
 // `BuildPlan` charges. Plain functions, so they can be tested without a page.
 
-import { LEVEL_BRIDGE, LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, ROAD_TYPES, nothingToBuild, planBuildRefusal, type ConstructionLine, type PlanPreview } from "@city-council/sim";
+import {
+  ITEM_REMOVE_BUILDING,
+  ITEM_REMOVE_ROAD,
+  ITEM_ROAD,
+  ITEM_UPGRADE,
+  LEVEL_BRIDGE,
+  LEVEL_ELEVATED_1,
+  LEVEL_ELEVATED_2,
+  LEVEL_TUNNEL,
+  ROAD_TYPES,
+  isItem,
+  nothingToBuild,
+  planBuildRefusal,
+  planName,
+  planPlayer,
+  type ConstructionLine,
+  type PlanPreview,
+  type PlanView,
+} from "@city-council/sim";
 
 /** One line of the panel: what it is, and its whole dollars. */
 export interface PlanLine {
@@ -112,4 +130,95 @@ export function noUndoWarning(p: PlanPreview): string | null {
   const n = p.eminentDomain.buildings.length;
   if (n === 0) return null;
   return `Takes ${counted(n, "building", "buildings")}: this build cannot be undone`;
+}
+
+/** What the mirror's `planPreview` gives for a plan: the sim's answer and whether it is current, or null before the first. */
+export type ShownPreview = { preview: PlanPreview | { ok: false; reason: string }; current: boolean } | null;
+
+/** What the readout over a planned item says (#513). */
+export interface PlanItemReadout {
+  item: number;
+  plan: number;
+  kind: "road" | "upgrade" | "removeRoad" | "removeBuilding";
+  /** "Planned avenue", "Planned upgrade to avenue", "Planned removal of street", "Planned removal of a building". */
+  title: string;
+  planName: string;
+  /** The id of the player who drew the plan. */
+  player: string;
+  /** Waiting for the sim's first answer, buildable now, or flagged. */
+  state: "checking" | "ok" | "flagged";
+  /** Metres it builds, changes or removes; 0 for a building removal, and until checked. */
+  length: number;
+  /**
+   * Whole dollars it costs on its own: its construction, or demolition less
+   * refund, and the compensation for the buildings it takes. Null until
+   * checked and when flagged.
+   */
+  cost: number | null;
+  /** The buildings it takes. */
+  buildings: number;
+  /** Why it cannot be built now, or null. */
+  reason: string | null;
+  /** Whether the answer it was read from is current. */
+  current: boolean;
+}
+
+const KIND_OF: Readonly<Record<number, PlanItemReadout["kind"]>> = {
+  [ITEM_ROAD]: "road",
+  [ITEM_UPGRADE]: "upgrade",
+  [ITEM_REMOVE_ROAD]: "removeRoad",
+  [ITEM_REMOVE_BUILDING]: "removeBuilding",
+};
+
+/** The readout's first line for item `item`. */
+function itemTitle(plans: PlanView, item: number, kind: PlanItemReadout["kind"]): string {
+  if (kind === "removeBuilding") return "Planned removal of a building";
+  if (kind === "removeRoad") return `Planned removal of ${typeName(plans.itemSeen[item] ?? 0).toLowerCase()}`;
+  const name = typeName(plans.itemType[item] ?? 0).toLowerCase();
+  if (kind === "upgrade") return `Planned upgrade to ${name}`;
+  const level = LEVEL_WORDS[plans.itemLevelA[item] ?? 0] ?? LEVEL_WORDS[plans.itemLevelB[item] ?? 0];
+  return `Planned ${name}${level ? `, ${level}` : ""}`;
+}
+
+/**
+ * What the readout over planned item `item` says: its plan, who drew it,
+ * and its state in `shown`, the mirror's `planPreview` for the whole plan:
+ * its own cost with the compensation for the buildings it takes, or why it
+ * is flagged. Null for an item that is gone. Every figure is the sim's.
+ */
+export function planItemReadout(plans: PlanView, item: number, shown: ShownPreview): PlanItemReadout | null {
+  if (!isItem(plans, item)) return null;
+  const kind = KIND_OF[plans.itemKind[item] ?? 0];
+  if (!kind) return null;
+  const plan = plans.itemPlan[item] ?? -1;
+  const out: PlanItemReadout = {
+    item,
+    plan,
+    kind,
+    title: itemTitle(plans, item, kind),
+    planName: planName(plans, plan),
+    player: planPlayer(plans, plan),
+    state: "checking",
+    length: 0,
+    cost: null,
+    buildings: 0,
+    reason: null,
+    current: shown?.current ?? false,
+  };
+  const p = shown?.preview;
+  if (!p) return out;
+  if (!p.ok) return { ...out, state: "flagged", reason: p.reason };
+  // An item drawn after the answer came is not in it yet.
+  const check = p.items.find((i) => i.id === item);
+  if (!check) return { ...out, current: false };
+  if (check.reason !== null) return { ...out, state: "flagged", reason: check.reason };
+  const taken = new Set(check.buildings);
+  let compensation = 0;
+  for (const b of p.eminentDomain.buildings) if (taken.has(b.id)) compensation += b.compensation;
+  return { ...out, state: "ok", length: check.length, cost: check.cost + compensation, buildings: check.buildings.length };
+}
+
+/** Whether two readouts say the same. */
+export function sameReadout(a: PlanItemReadout, b: PlanItemReadout): boolean {
+  return (Object.keys(a) as (keyof PlanItemReadout)[]).every((k) => a[k] === b[k]);
 }

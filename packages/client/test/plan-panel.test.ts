@@ -43,6 +43,18 @@ describe("planItemAt", () => {
     expect(planItemAt(outlines, 2, 50, 10, 0)).toBe(2);
     expect(planItemAt([], 1, 50, 0, 10)).toBe(-1);
   });
+
+  it("with no plan named, picks from every plan drawn, nearest centre line first, then the item drawn last (#513)", () => {
+    expect(planItemAt(outlines, null, 50, 10, 2)).toBe(2);
+    expect(planItemAt(outlines, null, 50, 1, 1)).toBe(0);
+    expect(planItemAt(outlines, null, 210, 10, 1)).toBe(3);
+    expect(planItemAt(outlines, null, 50, 50, 1)).toBe(-1);
+    // A removal drawn over part of a wider upgrade is found on its stretch, and the upgrade beyond it.
+    const upgrade: PlanOutline = { ...road(4, 1, 0, 100, 100, 100, 24), kind: "upgrade" };
+    const removal: PlanOutline = { ...road(5, 2, 60, 100, 90, 100, 10), kind: "removeRoad", look: "remove" };
+    expect(planItemAt([upgrade, removal], null, 75, 101, 1)).toBe(5);
+    expect(planItemAt([upgrade, removal], null, 30, 101, 1)).toBe(4);
+  });
 });
 
 /** A drafter over a plain object standing in for the UI store. */

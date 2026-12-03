@@ -150,28 +150,33 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
 }
 
 /**
- * The item of plan `plan` drawn under ground point (x, z), or -1: the one
- * whose road, kerb to kerb and `slack` metres more, or whose lot, the point
- * is in or nearest. Only items drawn can be picked, so a hidden plan's
- * cannot (M5-05).
+ * The item of plan `plan`, or of any plan when `plan` is null, drawn under
+ * ground point (x, z), or -1: one whose road, kerb to kerb and `slack`
+ * metres more, or whose lot, the point is in or within `slack` of. Of
+ * several, the one whose centre line the point is nearest, a lot the point
+ * is inside counting as on it, and of those the item drawn last, so a
+ * removal drawn over part of an upgraded road is found on its stretch.
+ * Only items drawn can be picked, so a hidden plan's cannot (M5-05, #513).
  */
-export function planItemAt(outlines: readonly PlanOutline[], plan: number, x: number, z: number, slack: number): number {
+export function planItemAt(outlines: readonly PlanOutline[], plan: number | null, x: number, z: number, slack: number): number {
   let best = -1;
-  let bestGap = Infinity;
+  let bestNear = Infinity;
   for (const o of outlines) {
-    if (o.plan !== plan) continue;
-    let gap: number;
+    if (plan !== null && o.plan !== plan) continue;
+    let near: number;
     if (o.quad) {
       // The curve lies inside the box of its three points: a point further than the reach from that box is not on it.
       const q = o.quad;
       const reach = o.width / 2 + slack;
       if (x < Math.min(q.ax, q.cx, q.bx) - reach || x > Math.max(q.ax, q.cx, q.bx) + reach || z < Math.min(q.az, q.cz, q.bz) - reach || z > Math.max(q.az, q.cz, q.bz) + reach) continue;
-      gap = distanceToQuad(q, x, z) - o.width / 2;
-    }
-    else if (o.corners) gap = insideLot(o.corners, x, z) ? 0 : distanceToRing(o.corners, x, z);
-    else continue;
-    if (gap <= slack && gap < bestGap) {
-      bestGap = gap;
+      near = distanceToQuad(q, x, z);
+      if (near - o.width / 2 > slack) continue;
+    } else if (o.corners) {
+      near = insideLot(o.corners, x, z) ? 0 : distanceToRing(o.corners, x, z);
+      if (near > slack) continue;
+    } else continue;
+    if (near <= bestNear) {
+      bestNear = near;
       best = o.item;
     }
   }

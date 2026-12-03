@@ -23,6 +23,7 @@ import type { Snap } from "../tools/snap";
 import { INITIAL_ZONE_TOOL, type ZonePreview, type ZoneToolState } from "../tools/zone-tool";
 import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
 import { DEFAULT_PERIOD, isPeriod } from "../render/traffic-colours";
+import type { PlanItemReadout } from "./plan-lines";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
 export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, PlanModeState {
@@ -389,6 +390,26 @@ export function setBuildingHover(hover: BuildingHover | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.building === hover.building && current.occupants === hover.occupants && current.ground === hover.ground && current.stage === hover.stage && current.plan?.name === hover.plan?.name && current.plan?.compensation === hover.plan?.compensation) return;
   useBuildingHover.setState({ hover });
+}
+
+/**
+ * The planned item under the pointer (#513): the pointer in CSS pixels over
+ * the canvas and what the readout says, or null when there is none or a
+ * tool's own readout wins. Its own store, like the road readout's.
+ */
+export interface PlanItemHover {
+  x: number;
+  y: number;
+  readout: PlanItemReadout;
+}
+
+export const usePlanItemHover = create<{ hover: PlanItemHover | null }>(() => ({ hover: null }));
+
+export function setPlanItemHover(hover: PlanItemHover | null): void {
+  const current = usePlanItemHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.readout === hover.readout) return;
+  usePlanItemHover.setState({ hover });
 }
 
 /**
