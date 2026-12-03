@@ -141,20 +141,24 @@ export function assignmentInput(state: SimState, period = assignmentPeriod(state
   const t = state.traffic;
   const { segFlags, segNetwork } = net;
   const { stamp, from } = t;
-  const figures = t.volume.length;
+  // The figures over locals too: read through the traffic object, six a segment since #568, they slowed the start tick's step.
+  const { volume: held, freight: heldFreight, time: heldTime } = t;
+  const figures = held.length;
   const stamps = stamp.length;
   const end = Math.min(segs, segFlags.length);
+  const at0 = trafficIndex(0, period, FORWARD);
   for (let seg = 0; seg < end; seg++) {
     if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
     const e = 2 * seg;
     if (from >= 0 && (seg + 1) * FIGURES <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from) {
-      const i = trafficIndex(seg, period, FORWARD);
-      volume[e] = t.volume[i] ?? 0;
-      freight[e] = t.freight[i] ?? 0;
-      time[e] = t.time[i] ?? 0;
-      volume[e + 1] = t.volume[i + 1] ?? 0;
-      freight[e + 1] = t.freight[i + 1] ?? 0;
-      time[e + 1] = t.time[i + 1] ?? 0;
+      // `trafficIndex(seg, period, FORWARD)`, then the way back.
+      const i = seg * FIGURES + at0;
+      volume[e] = held[i] ?? 0;
+      freight[e] = heldFreight[i] ?? 0;
+      time[e] = heldTime[i] ?? 0;
+      volume[e + 1] = held[i + 1] ?? 0;
+      freight[e + 1] = heldFreight[i + 1] ?? 0;
+      time[e + 1] = heldTime[i + 1] ?? 0;
     } else time[e] = time[e + 1] = freeFlowTime(net, seg, true);
   }
   return {
@@ -769,6 +773,12 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   const oldFrom = old.from;
   const oldFigures = old.volume.length;
   const stamps = stamp.length;
+  // The job's figures and the old ones over locals too: read through the
+  // objects, eight a segment since #568, they made the land tick's step
+  // about a millisecond slower on the 200,000 city.
+  const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted } = output;
+  const { volume: oldVolume, freight: oldFreight, time: oldTime, routed: oldRouted } = old;
+  const at0 = trafficIndex(0, routedPeriod, FORWARD);
   for (let seg = 0; seg < segs; seg++) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
@@ -776,17 +786,17 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       continue;
     }
     const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
-    const kept = seg < had && stamped < start && (output.time[2 * seg] ?? 0) > 0;
+    const kept = seg < had && stamped < start && (outTime[2 * seg] as number) > 0;
     // Read before anything below writes: `held` looks at `old.from` and the stamps, not the figures.
     const held = kept && oldFrom >= 0 && (seg + 1) * FIGURES <= oldFigures && stamped < oldFrom;
     if (held) {
       // The other periods keep what they hold; only a copy into new arrays moves them.
       if (!fits) {
         for (let i = at; i < at + FIGURES; i++) {
-          volume[i] = old.volume[i] ?? 0;
-          freight[i] = old.freight[i] ?? 0;
-          time[i] = old.time[i] ?? 0;
-          routed[i] = old.routed[i] ?? 0;
+          volume[i] = oldVolume[i] ?? 0;
+          freight[i] = oldFreight[i] ?? 0;
+          time[i] = oldTime[i] ?? 0;
+          routed[i] = oldRouted[i] ?? 0;
         }
       }
     } else {
@@ -800,16 +810,17 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       }
     }
     if (kept) {
-      const i = trafficIndex(seg, routedPeriod, FORWARD);
+      // `trafficIndex(seg, routedPeriod, FORWARD)`, then the way back.
+      const i = at + at0;
       const e = 2 * seg;
-      volume[i] = output.volume[e] ?? 0;
-      freight[i] = output.freight[e] ?? 0;
-      time[i] = output.time[e] ?? 0;
-      routed[i] = output.routed[e] ?? 0;
-      volume[i + 1] = output.volume[e + 1] ?? 0;
-      freight[i + 1] = output.freight[e + 1] ?? 0;
-      time[i + 1] = output.time[e + 1] ?? 0;
-      routed[i + 1] = output.routed[e + 1] ?? 0;
+      volume[i] = outVolume[e] as number;
+      freight[i] = outFreight[e] as number;
+      time[i] = outTime[e] as number;
+      routed[i] = outRouted[e] as number;
+      volume[i + 1] = outVolume[e + 1] as number;
+      freight[i + 1] = outFreight[e + 1] as number;
+      time[i + 1] = outTime[e + 1] as number;
+      routed[i + 1] = outRouted[e + 1] as number;
     }
   }
   // The zones' figures (#480): the shopping from this job's table, and the freight times of the period it routed, the other periods' kept.
