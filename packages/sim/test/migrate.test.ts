@@ -18,9 +18,11 @@ import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex } from "../src/traffic/traffic";
+import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { assignmentOff } from "./assignment-switch";
+import { checkBackgroundJobs } from "../src/jobs/jobs";
 import { MONEY_SERIES, STAT_TOTALS, createStats, emptyMoney, recountTotals, sampleCount, statsFor } from "../src/stats/stats";
 import { CHARGE_ZONES, ECONOMY } from "../src/economy/balance";
 import { dailyShare, emptyBudget } from "../src/economy/budget";
@@ -1177,6 +1179,56 @@ describe("migrateState", () => {
     expect(at(-1).periods).toEqual([]);
     expect(at(-1).periodFrom).toEqual([-1, -1, -1, -1]);
     expect(at(from).keys).toEqual(Object.keys(state.traffic).sort());
+  });
+
+  it("upgrades a version 46 city with an assignment in flight by splitting its output's figures between the directions, so the save loads (#591)", () => {
+    const state = createState(2026);
+    let seq = 0;
+    for (const [type, z] of [
+      ["street", 960],
+      ["oneWay", 1200],
+    ] as const) {
+      expect(submit(state, { seq: ++seq, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z }, to: { x: 5700, z }, type } }).ok).toBe(true);
+      step(state);
+    }
+    const net = state.roads;
+    const live = [...Array(net.segFlags.length).keys()].filter((s) => isSegment(net, s));
+    const street = live.find((s) => ROAD_TYPES[net.segType[s] ?? 0]?.id === "street") ?? -1;
+    const oneWay = live.find((s) => ROAD_TYPES[net.segType[s] ?? 0]?.id === "oneWay") ?? -1;
+    // An odd count of segments, as the city that would not open had: a version 46 output by segment then reads as half a segment short. The job
+    // took its count when it started, here one more than the network holds.
+    const segs = net.segFlags.length | 1;
+    const bySegment = () => new Float64Array(segs);
+    const output = { start: Float64Array.of(state.tick - 1), period: Float64Array.of(1), volume: bySegment(), freight: bySegment(), time: bySegment(), routed: bySegment(), shopTrips: new Float64Array(TRAFFIC_ZONES), shopTripsMade: Float64Array.of(0), freightCongested: new Float64Array(TRAFFIC_ZONES), freightFree: new Float64Array(TRAFFIC_ZONES) };
+    output.volume[street] = 901;
+    output.freight[street] = 37;
+    output.time[street] = 41.5;
+    output.routed[street] = 40.25;
+    output.volume[oneWay] = 700;
+    output.time[oneWay] = 33;
+    output.routed[oneWay] = 32;
+    const job = { id: 0, kind: "assignment", start: state.tick - 1, land: state.tick - 1 + ASSIGNMENT_JOB.landAfterTicks, output };
+    const v46 = withoutDirections({ ...state, version: 46, jobs: { ...state.jobs, next: 1, flight: [job] } });
+    // Before the fix the city would not open: its job's output was one figure a segment, and names its one period as version 48 does not (#569).
+    expect(checkBackgroundJobs(v46.jobs, state.tick)).toMatch(/malformed output/);
+    const migrated = migrateState(v46);
+    expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
+    const landed = migrated.jobs.flight[0]?.output as unknown as typeof output;
+    expect(landed.volume.length).toBe(2 * segs);
+    // And on to version 48's list of the periods it routed (#569).
+    expect(Array.from((landed as unknown as { periods: Float64Array }).periods)).toEqual([1]);
+    // The street: half each way at the old time. The one-way: all A to B, nobody back at the free-flow time.
+    expect(Array.from(landed.volume.slice(2 * street, 2 * street + 2))).toEqual([450.5, 450.5]);
+    expect(Array.from(landed.freight.slice(2 * street, 2 * street + 2))).toEqual([18.5, 18.5]);
+    expect(Array.from(landed.time.slice(2 * street, 2 * street + 2))).toEqual([41.5, 41.5]);
+    expect(Array.from(landed.routed.slice(2 * street, 2 * street + 2))).toEqual([40.25, 40.25]);
+    const t0 = freeFlowTime(net, oneWay, true);
+    expect(Array.from(landed.volume.slice(2 * oneWay, 2 * oneWay + 2))).toEqual([700, 0]);
+    expect(Array.from(landed.time.slice(2 * oneWay, 2 * oneWay + 2))).toEqual([33, t0]);
+    expect(Array.from(landed.routed.slice(2 * oneWay, 2 * oneWay + 2))).toEqual([32, t0]);
+    // The rest of the output, and the job, as they were.
+    expect(landed.shopTrips).toBe(output.shopTrips);
+    expect(migrated.jobs.flight[0]).toMatchObject({ id: 0, kind: "assignment", start: job.start, land: job.land });
   });
 
   it("leaves a current state as it is", () => {
