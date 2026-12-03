@@ -5,13 +5,18 @@ import { buildingIdLimit } from "../src/buildings/buildings";
 import { dailyShare } from "../src/economy/budget";
 import { yearDays } from "../src/calendar";
 import { kindsOf } from "../src/stats/stats";
-import { cityFreightDelay, zoneFreightDelay } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, cityFreightDelay, trafficIndex, zoneFreightDelay } from "../src/traffic/traffic";
 import { buildingTrafficZone } from "../src/traffic/zones";
 import { assignmentOn } from "./assignment-switch";
-import { DAY, GATE, P, SPACING, STUB, grownTown, segmentNear, send, untilLanded } from "./assignment-quarter";
+import { DAY, GATE, SPACING, STUB, grownTown, segmentNear, send, untilLanded } from "./assignment-quarter";
 import { holdDemand } from "./demand-helper";
 import { withValue } from "./with-value";
 import { replayFrom } from "../src/replay";
+
+/** Segment `seg`'s time at midday in its slower direction (#568). */
+function slowerMidday(state: SimState, seg: number): number {
+  return Math.max(state.traffic.time[trafficIndex(seg, 1, FORWARD)] ?? 0, state.traffic.time[trafficIndex(seg, 1, BACKWARD)] ?? 0);
+}
 
 // M5-16 (#480): business tax follows the shopping trips a shop receives and
 // the freight a factory ships, and freight stuck in traffic lowers the
@@ -83,7 +88,8 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
   }, 300_000);
 
   it("congests the road out, and reads the factories' freight as slower there than on the clear route", () => {
-    expect(congested.traffic.time[link * P + 1]).toBeGreaterThan(2 * (clear.traffic.time[link * P + 1] as number));
+    expect(slowerMidday(congested, link)).toBeGreaterThan(2 * slowerMidday(clear, link));
+
     const zones = new Set(workplaces(congested, "industrial").map((id) => buildingTrafficZone(congested, id)));
     expect(zones.size).toBeGreaterThan(0);
     for (const zone of zones) {

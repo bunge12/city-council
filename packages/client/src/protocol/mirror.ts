@@ -109,7 +109,8 @@ import {
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
-import { segmentLoad, trafficColours, type SegmentLoad } from "./traffic-load";
+import { segmentLoads, segmentWays, trafficColours, type SegmentLoad, type TrafficWay } from "./traffic-load";
+
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 
@@ -609,21 +610,26 @@ export class SimMirror {
     return this.current ? trafficColours(this.current, period, out) : null;
   }
 
-  /** Segment `seg`'s load in period `period` on this copy, or null where it has no figures (issue #482). */
-  segmentLoad(seg: number, period: number): SegmentLoad | null {
-    return this.current ? segmentLoad(this.current, seg, period) : null;
+  /** Segment `seg`'s load in period `period` each way it is driven on this copy, A to B first, empty where it has no figures (issue #482, #568). */
+  segmentLoads(seg: number, period: number): SegmentLoad[] {
+    return this.current ? segmentLoads(this.current, seg, period) : [];
   }
 
-  /** Seconds to drive segment `seg` in period `period`, congested as the last assignment left it, and with no traffic (issue #482). */
-  segmentTimes(seg: number, period: number): { time: number; free: number } | null {
+  /** Each way segment `seg` is driven in period `period` on this copy, with its name, cars and capacity, A to B first (#568). */
+  segmentWays(seg: number, period: number): TrafficWay[] {
+    return this.current ? segmentWays(this.current, seg, period) : [];
+  }
+
+  /** Seconds to drive segment `seg` in period `period` in direction `dir`, congested as the last assignment left it, and with no traffic (issue #482, #568). */
+  segmentTimes(seg: number, period: number, dir: number): { time: number; free: number } | null {
     const state = this.current;
     if (!state || !isRoadSegment(state.roads, seg)) return null;
-    return { time: trafficTime(state, seg, period), free: freeFlowTime(state.roads, seg, true) };
+    return { time: trafficTime(state, seg, period, dir), free: freeFlowTime(state.roads, seg, true) };
   }
 
-  /** Vehicles segment `seg` can carry in period `period` (issue #482). */
-  trafficCapacity(seg: number, period: number): number {
-    return this.current ? trafficCapacity(this.current.roads, seg, period) : 0;
+  /** Vehicles segment `seg` can carry in period `period` in direction `dir` (issue #482, #568). */
+  trafficCapacity(seg: number, period: number, dir: number): number {
+    return this.current ? trafficCapacity(this.current.roads, seg, period, dir) : 0;
   }
 
   landValueAt(x: number, z: number): { value: LandValue; roadType: number } | null {

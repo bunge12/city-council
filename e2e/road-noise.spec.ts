@@ -16,7 +16,7 @@ import {
   type SimState,
 } from "../packages/sim/src/index";
 import { isSegment, segmentIdLimit } from "../packages/sim/src/roads/network";
-import { MORNING_PEAK, TRAFFIC_PERIODS } from "../packages/sim/src/traffic/traffic";
+import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "../packages/sim/src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../packages/sim/src/traffic/balance";
 import { syncCells } from "../packages/sim/src/zoning/cell-index";
 import { frames, openCity } from "./helpers";
@@ -93,18 +93,20 @@ function trafficCity(): { bytes: Uint8Array; jammed: [number, number]; quiet: [n
   // The morning peak's figures, as an assignment that started on the last tick would leave them: the west avenue at 1.6 times its capacity, the east at a tenth, the tunnelled avenue at its capacity.
   const avenue = ROAD_TYPES.findIndex((t) => t.id === "avenue");
   const t = ROAD_TYPES[avenue];
-  const perHour = (t?.lanes ?? 0) * (t?.capacityPerLane ?? 0);
+  // Each direction has half the avenue's lanes (#568), and the load on both.
+  const perHour = ((t?.lanes ?? 0) / 2) * (t?.capacityPerLane ?? 0);
   const n = segmentIdLimit(state.roads);
-  const volume = new Float64Array(n * TRAFFIC_PERIODS);
+  const volume = new Float64Array(n * TRAFFIC_FIGURES);
   const r = state.roads;
   for (let seg = 0; seg < n; seg++) {
     if (!isSegment(r, seg) || r.segType[seg] !== avenue) continue;
     const z = r.nodeZ[r.segA[seg] ?? 0] ?? 0;
     const x = Math.max(r.nodeX[r.segA[seg] ?? 0] ?? 0, r.nodeX[r.segB[seg] ?? 0] ?? 0);
     const load = z === TUNNEL_Z ? 1 : x <= SPLIT_X ? 1.6 : 0.1;
-    volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] = load * perHour * TRAFFIC_BALANCE.periods.hours.morningPeak;
+    for (const dir of [FORWARD, BACKWARD]) volume[trafficIndex(seg, MORNING_PEAK, dir)] = load * perHour * TRAFFIC_BALANCE.periods.hours.morningPeak;
   }
-  const empty = () => new Float64Array(n * TRAFFIC_PERIODS);
+  const empty = () => new Float64Array(n * TRAFFIC_FIGURES);
+
   state.traffic = { ...state.traffic, from: state.tick - 1, volume, freight: empty(), time: empty(), routed: empty() };
   state.speed = 0;
   const jammed = frontCell(state, 4250, AVENUE_Z, -1);

@@ -4,6 +4,8 @@ import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colo
 import { formatDuration } from "../tools/route-tool";
 import { useServices, useSim } from "./hooks";
 import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficTrips, useUi } from "./store";
+import type { TrafficWay } from "../protocol/traffic-load";
+
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
@@ -95,30 +97,52 @@ export function TrafficLegend() {
  * tool is: its type, and its cars and capacity in the period picked. The
  * figures are on data attributes too, for tests.
  */
+/** The way of `ways` with the most cars for its capacity, the first on a tie, or null where none has figures: what a readout's data attributes give. */
+function fullerWay(ways: readonly TrafficWay[]): (TrafficWay & { volume: number; ratio: number }) | null {
+  let best: (TrafficWay & { volume: number; ratio: number }) | null = null;
+  for (const w of ways) {
+    if (w.volume === null) continue;
+    const ratio = trafficRatio(w.volume, w.capacity);
+    if (!best || ratio > best.ratio) best = { ...w, volume: w.volume, ratio };
+  }
+  return best;
+}
+
+/** One way's figures as a readout line: "Northbound: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
+function wayLine(way: TrafficWay, named: boolean): string {
+  const lead = named ? `${way.bound[0]?.toUpperCase() ?? ""}${way.bound.slice(1)}: ` : "";
+  if (way.volume === null) return `${lead}no figures yet. Carries up to ${formatCars(way.capacity)} cars`;
+  const ratio = trafficRatio(way.volume, way.capacity);
+  return `${lead}${formatCars(way.volume)} cars of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${trafficStep(ratio).label}`;
+}
+
 export function TrafficReadout() {
   const hover = useTrafficHover((s) => s.hover);
   if (!hover) return null;
   const period = PERIOD_LABELS[hover.period] ?? "";
-  const ratio = hover.volume === null ? null : trafficRatio(hover.volume, hover.capacity);
+  // Each direction on its own line (#568); the data attributes give the fuller one.
+  const fuller = fullerWay(hover.ways);
+  const named = hover.ways.length > 1;
   return (
     <div
       className="road-readout traffic-readout"
       id="traffic-readout"
       role="status"
       data-segment={String(hover.segment)}
-      data-volume={hover.volume === null ? "" : String(hover.volume)}
-      data-capacity={String(hover.capacity)}
-      data-step={ratio === null ? "" : trafficStep(ratio).label}
+      data-volume={fuller ? String(fuller.volume) : ""}
+      data-capacity={String(fuller?.capacity ?? hover.ways[0]?.capacity ?? 0)}
+      data-step={fuller ? trafficStep(fuller.ratio).label : ""}
+      data-bound={fuller?.bound ?? ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
         {roadName(hover.roadType)}, {period.toLowerCase()}
       </div>
-      <div className="detail">
-        {hover.volume === null || ratio === null
-          ? `No figures yet. Carries up to ${formatCars(hover.capacity)} cars`
-          : `${formatCars(hover.volume)} cars of ${formatCars(hover.capacity)} it can carry, ${formatShare(ratio)}: ${trafficStep(ratio).label}`}
-      </div>
+      {hover.ways.map((w) => (
+        <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
+          {wayLine(w, named)}
+        </div>
+      ))}
     </div>
   );
 }
@@ -170,9 +194,9 @@ export function TrafficPanel() {
   useSim((s) => s?.traffic);
   const state = mirror.state;
   if (segment === null || !state) return null;
-  const load = mirror.segmentLoad(segment, period);
-  const capacity = mirror.trafficCapacity(segment, period);
-  const times = mirror.segmentTimes(segment, period);
+  // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
+  const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.volume === null ? null : trafficRatio(w.volume, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
+  const fuller = fullerWay(ways);
   const roads = state.roads;
   const a = roads.segA[segment] ?? 0;
   const b = roads.segB[segment] ?? 0;
@@ -189,7 +213,7 @@ export function TrafficPanel() {
       data-segment={String(segment)}
       data-period={String(period)}
       data-status={current?.status ?? "waiting"}
-      data-step={load?.step.label ?? ""}
+      data-step={fuller ? trafficStep(fuller.ratio).label : ""}
       aria-busy={current?.status !== "done"}
     >
       <header>
@@ -200,33 +224,61 @@ export function TrafficPanel() {
           ×
         </button>
       </header>
-      <dl className="figures">
-        <dt>Cars</dt>
-        <dd id="traffic-volume" data-volume={load ? String(load.volume) : ""}>
-          {load ? formatCars(load.volume) : "no figures yet"}
-        </dd>
-        <dt>Can carry</dt>
-        <dd id="traffic-capacity" data-capacity={String(capacity)}>
-          {formatCars(capacity)}
-        </dd>
-        <dt>Full</dt>
-        <dd id="traffic-share">
-          {load ? (
-            <>
-              <span className="swatch" style={{ background: hex(load.step.colour) }} /> {formatShare(load.ratio)}, {load.step.label}
-            </>
-          ) : (
-            "-"
-          )}
-        </dd>
-        <dt>Time to drive it</dt>
-        <dd id="traffic-time" data-time={times ? String(times.time) : ""}>
-          {times ? `${formatDuration(times.time)}, ${formatDuration(times.free)} with no traffic` : "-"}
-        </dd>
-      </dl>
+      <table className="figures traffic-ways" id="traffic-ways" data-volume={fuller ? String(fuller.volume) : ""} data-capacity={String(fuller?.capacity ?? ways[0]?.capacity ?? 0)}>
+        <thead>
+          <tr>
+            <td />
+            {ways.map((w) => (
+              <th key={w.dir} scope="col" data-dir={String(w.dir)}>
+                {ways.length > 1 ? `${w.bound[0]?.toUpperCase() ?? ""}${w.bound.slice(1)}` : "One way"}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Cars</th>
+            {ways.map((w) => (
+              <td key={w.dir} className="traffic-volume" data-dir={String(w.dir)} data-volume={w.volume === null ? "" : String(w.volume)}>
+                {w.volume === null ? "no figures yet" : formatCars(w.volume)}
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">Can carry</th>
+            {ways.map((w) => (
+              <td key={w.dir} className="traffic-capacity" data-dir={String(w.dir)} data-capacity={String(w.capacity)}>
+                {formatCars(w.capacity)}
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">Full</th>
+            {ways.map((w) => (
+              <td key={w.dir} className="traffic-share" data-dir={String(w.dir)} data-step={w.ratio === null ? "" : trafficStep(w.ratio).label}>
+                {w.ratio === null ? (
+                  "-"
+                ) : (
+                  <>
+                    <span className="swatch" style={{ background: hex(trafficStep(w.ratio).colour) }} /> {formatShare(w.ratio)}, {trafficStep(w.ratio).label}
+                  </>
+                )}
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">Time to drive it</th>
+            {ways.map((w) => (
+              <td key={w.dir} className="traffic-time" data-dir={String(w.dir)} data-time={w.times ? String(w.times.time) : ""}>
+                {w.times ? `${formatDuration(w.times.time)}, ${formatDuration(w.times.free)} free` : "-"}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
       <p className="hint source">
-        Where it comes from and goes to is from the last day's routing of the {periodLabel.toLowerCase()}, with the city's people as they are now. The cars above blend that day with the days
-        before, so the two can differ.
+        Where it comes from and goes to is from the last day's routing of the {periodLabel.toLowerCase()}, both ways together, with the city's people as they are now. The cars above blend that
+        day with the days before, so the two can differ.
       </p>
       {current?.status !== "done" ? (
         <p className="waiting" id="traffic-waiting" role="status">

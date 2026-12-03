@@ -68,11 +68,18 @@ function pairsWithCars(period: number): [number, number][] {
   return [...pairs.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
+/** A pass by edge, `2 * seg` and `2 * seg + 1` (#568), as each segment's figure both ways together. */
+function bySegment(byEdge: Float64Array): Float64Array {
+  const out = new Float64Array(byEdge.length >> 1);
+  for (let seg = 0; seg < out.length; seg++) out[seg] = (byEdge[2 * seg] ?? 0) + (byEdge[2 * seg + 1] ?? 0);
+  return out;
+}
+
 /** The segments the pass loads for one pair alone, from the job's own input: the route it gave the pair. */
 function loadedRoute(origin: number, destination: number, period: number): number[] {
   const work = prepareAssignment(inputs[period] as AssignmentInput);
   work.table = onePair(origin, destination, CAR_UNITS);
-  const { cars } = passOf(work);
+  const cars = bySegment(passOf(work).cars);
   const route: number[] = [];
   cars.forEach((v, seg) => {
     if (v === 0) return;
@@ -192,7 +199,8 @@ describe("assignedRoute (#489)", () => {
 
 describe("segmentTrips (#489)", () => {
   it("finds pairs whose cars add up to each segment's volume in the last pass", () => {
-    const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
+    const routed = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
+    const pass = { cars: bySegment(routed.cars), freight: bySegment(routed.freight) };
     let checked = 0;
     let inside = 0;
     for (let seg = 0; seg < segmentIdLimit(town.roads); seg++) {
@@ -217,8 +225,9 @@ describe("segmentTrips (#489)", () => {
 
   it("lists exactly the pairs whose assigned route crosses the segment", () => {
     const routes = new AssignedRoutes(town);
-    const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
-    const busiest = [...pass.cars.keys()].sort((a, b) => (pass.cars[b] ?? 0) - (pass.cars[a] ?? 0))[0] ?? 0;
+    const pass = { cars: bySegment(passOf(prepareAssignment(inputs[MORNING] as AssignmentInput)).cars) };
+    const busiest = [...pass.cars.keys()]
+.sort((a, b) => (pass.cars[b] ?? 0) - (pass.cars[a] ?? 0))[0] ?? 0;
     const answer = segmentTrips(town, busiest, MORNING);
     if (!answer.ok) throw new Error(answer.reason);
     const listed = new Set<string>();

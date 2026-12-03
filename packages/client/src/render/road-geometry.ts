@@ -1167,8 +1167,11 @@ class Mesh {
   readonly halves: number[] = [];
   /** With `withSegs`: the road segment each vertex draws, or -1 for a junction or anything else no one segment owns (issue #482). */
   readonly segs: number[] = [];
-  /** The segment the next vertices draw. */
+  /** With `withSegs`: which side of its segment each vertex is on, 1 where cars drive from A to B, -1 the other side, 0 for neither (#568). */
+  readonly trafficSides: number[] = [];
+  /** The segment the next vertices draw, and the side of it they are on. */
   seg = -1;
+  side = 0;
   vertices = 0;
 
   constructor(readonly withSegs = false) {}
@@ -1176,7 +1179,10 @@ class Mesh {
   vertex(x: number, y: number, z: number, rgb: readonly number[]): number {
     this.positions.push(x, y, z);
     this.colors.push(rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0);
-    if (this.withSegs) this.segs.push(this.seg);
+    if (this.withSegs) {
+      this.segs.push(this.seg);
+      this.trafficSides.push(this.side);
+    }
     return this.vertices++;
   }
 
@@ -1205,6 +1211,7 @@ class Mesh {
       sides: Float32Array.from(this.sides),
       halves: Float32Array.from(this.halves),
       segs: Float32Array.from(this.segs),
+      trafficSides: Float32Array.from(this.trafficSides),
       indices: this.vertices > 0xffff ? Uint32Array.from(this.indices) : Uint16Array.from(this.indices),
     };
   }
@@ -1219,6 +1226,13 @@ export interface MeshArrays {
   halves: Float32Array;
   /** By vertex, the road segment it draws, or -1 for none, which the traffic colour reads (issue #482). Empty when the mesh keeps none. */
   segs: Float32Array;
+  /**
+   * By vertex, beside `segs`: 1 on the side of its segment where cars drive
+   * from A to B, -1 on the other, 0 for neither. Interpolated across the
+   * road, it changes sign on the centre line, and the traffic colour reads
+   * each half's own direction (#568). Empty when the mesh keeps no segments.
+   */
+  trafficSides: Float32Array;
   indices: Uint16Array | Uint32Array;
 }
 
@@ -1320,6 +1334,7 @@ export function tileMesh(a: MeshArrays, x0: number, z0: number, size: number, pe
         sides: pick(a.sides, 2),
         halves: pick(a.halves, 1),
         segs: pick(a.segs, 1),
+        trafficSides: pick(a.trafficSides, 1),
         indices: used.length > 0xffff ? Uint32Array.from(indices) : Uint16Array.from(indices),
       },
     });
@@ -1717,12 +1732,16 @@ export function buildRoadChunk(
         const pair = (t: number): [number, number] => {
           const { x, z, nx, nz } = f.frame(t);
           const y = bridge ? deckAt(t) : heightAt(terrain, x, z);
+          // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
+          lines.side = -1;
           const r = lines.vertex(x, y, z, lineRgb);
           lines.sides.push(-nx, -nz);
           lines.halves.push(f.half);
+          lines.side = 1;
           const l = lines.vertex(x, y, z, lineRgb);
           lines.sides.push(nx, nz);
           lines.halves.push(f.half);
+          lines.side = 0;
           return [r, l];
         };
         lines.seg = seg;
@@ -1750,9 +1769,14 @@ export function buildRoadChunk(
         }
         const edge = (t: number) => {
           const { x: cx, z: cz, nx, nz } = f.frame(t);
+          // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
+          surface.side = -1;
           const r = onRoad(cx - nx * f.half, cz - nz * f.half, t);
+          surface.side = 1;
           const l = onRoad(cx + nx * f.half, cz + nz * f.half, t);
+          surface.side = 0;
           const p = surface.positions;
+
           return { r, l, hr: p[r * 3 + 1] ?? 0, hl: p[l * 3 + 1] ?? 0 };
         };
         // The deck's top takes the segment's traffic colour; railings and piers keep their own.

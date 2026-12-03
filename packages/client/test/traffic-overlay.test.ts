@@ -3,11 +3,12 @@
 // the road shaders, and the panel's breakdown of where a road's traffic
 // comes from and goes to.
 import { afterEach, describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, PERIODS, ROAD_TYPES, TRAFFIC_PERIODS, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, createState, step, submit, trafficCapacity, type SegmentTrips, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, OUTSIDE_DESTINATION, PERIODS, ROAD_TYPES, TRAFFIC_FIGURES, TRAFFIC_PERIODS, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, createState, step, submit, trafficCapacity, trafficIndex, type SegmentTrips, type SimState } from "@city-council/sim";
 import { TRAFFIC_SCALE } from "../src/render/config";
 import { DEFAULT_PERIOD, PERIOD_LABELS, isPeriod, trafficColour, trafficRatio, trafficRgb, trafficStep } from "../src/render/traffic-colours";
 import { linearRgb } from "../src/render/road-geometry";
-import { segmentLoad, trafficColours } from "../src/protocol/traffic-load";
+import { boundOf, segmentLoad, segmentLoads, segmentWays, trafficColours } from "../src/protocol/traffic-load";
+
 import { OVERLAYS, showsCells, toggledOverlay } from "../src/ui/overlays";
 import { SHORTCUTS } from "../src/ui/shortcuts";
 import { setTrafficPeriod, setTrafficSegment, toggleOverlay, useUi } from "../src/ui/store";
@@ -111,13 +112,14 @@ describe("the traffic overlay among the others", () => {
   });
 });
 
-/** A city with a street and an avenue, and traffic figures of our own on them, as a landing leaves them. */
-function trafficCity(): { state: SimState; street: number; avenue: number } {
+/** A city with a street, an avenue and a one-way, and traffic figures of our own on them, as a landing leaves them. */
+function trafficCity(): { state: SimState; street: number; avenue: number; oneWay: number } {
   const state = createState(2026);
   let seq = 0;
   for (const [type, z] of [
     ["street", 960],
     ["avenue", 1200],
+    ["oneWay", 1440],
   ] as const) {
     const result = submit(state, { seq: ++seq, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z }, to: { x: 5700, z }, type } });
     expect(result.ok).toBe(true);
@@ -127,51 +129,82 @@ function trafficCity(): { state: SimState; street: number; avenue: number } {
   const live = [...Array(segs).keys()].filter((s) => ((state.roads.segFlags[s] ?? 0) & 1) !== 0);
   const street = live.find((s) => ROAD_TYPES[state.roads.segType[s] ?? 0]?.id === "street") ?? -1;
   const avenue = live.find((s) => ROAD_TYPES[state.roads.segType[s] ?? 0]?.id === "avenue") ?? -1;
-  const P = TRAFFIC_PERIODS;
-  const volume = new Float64Array(segs * P);
-  // The street half full in the morning; the avenue over capacity in the morning and busy in the evening.
-  volume[street * P] = trafficCapacity(state.roads, street, 0) * 0.25;
-  volume[avenue * P] = trafficCapacity(state.roads, avenue, 0) * 1.2;
-  volume[avenue * P + 2] = trafficCapacity(state.roads, avenue, 2) * 0.6;
-  state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: new Float64Array(segs * P), time: new Float64Array(segs * P), routed: new Float64Array(segs * P) };
-  return { state, street, avenue };
+  const oneWay = live.find((s) => ROAD_TYPES[state.roads.segType[s] ?? 0]?.id === "oneWay") ?? -1;
+  const F = TRAFFIC_FIGURES;
+  const volume = new Float64Array(segs * F);
+  const set = (seg: number, period: number, dir: number, share: number) => (volume[trafficIndex(seg, period, dir)] = trafficCapacity(state.roads, seg, period, dir) * share);
+  // The street a quarter full one way in the morning; the avenue over capacity from A to B in the morning and nearly empty back, the other way round in the evening (#568); the one-way busy.
+  set(street, 0, FORWARD, 0.25);
+  set(avenue, 0, FORWARD, 1.2);
+  set(avenue, 0, BACKWARD, 0.1);
+  set(avenue, 2, FORWARD, 0.1);
+  set(avenue, 2, BACKWARD, 1.2);
+  set(oneWay, 0, FORWARD, 0.6);
+  state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: new Float64Array(segs * F), time: new Float64Array(segs * F), routed: new Float64Array(segs * F) };
+  return { state, street, avenue, oneWay };
 }
 
 describe("the colours the mirror writes for the road shaders", () => {
-  it("colours each road by its step in the period, and leaves the road's own colour where there are no figures", () => {
-    const { state, street, avenue } = trafficCity();
+  it("colours each side of a road by its own direction's step in the period, and leaves the road's own colour where there are no figures", () => {
+    const { state, street, avenue, oneWay } = trafficCity();
     const morning = trafficColours(state, 0);
     expect(morning.segments).toBe(state.roads.segFlags.length);
-    const texel = (c: Float32Array, seg: number) => Array.from(c.subarray(seg * 4, seg * 4 + 4));
-    const expectRgb = (c: Float32Array, seg: number, ratio: number) => {
-      const t = texel(c, seg);
+    // Two texels a segment, A to B first (#568).
+    const texel = (c: Float32Array, seg: number, dir = FORWARD) => Array.from(c.subarray((seg * 2 + dir) * 4, (seg * 2 + dir) * 4 + 4));
+    const expectRgb = (c: Float32Array, seg: number, dir: number, ratio: number) => {
+      const t = texel(c, seg, dir);
       const want = trafficRgb(ratio);
       for (let k = 0; k < 3; k++) expect(t[k]).toBeCloseTo(want[k] ?? 0, 6);
       expect(t[3]).toBe(1);
     };
-    expectRgb(morning.colours, street, 0.25);
-    expectRgb(morning.colours, avenue, 1.2);
-    expect(segmentLoad(state, avenue, 0)?.step.label).toBe("over capacity");
-    expect(segmentLoad(state, street, 0)?.step.label).toBe("free");
+    expectRgb(morning.colours, street, FORWARD, 0.25);
+    // The street's other side carries nobody: its own colour.
+    expect(texel(morning.colours, street, BACKWARD)).toEqual([0, 0, 0, 0]);
+    expectRgb(morning.colours, avenue, FORWARD, 1.2);
+    expectRgb(morning.colours, avenue, BACKWARD, 0.1);
+    expect(segmentLoad(state, avenue, 0, FORWARD)?.step.label).toBe("over capacity");
+    expect(segmentLoad(state, avenue, 0, BACKWARD)?.step.label).toBe("free");
+    expect(segmentLoad(state, street, 0, FORWARD)?.step.label).toBe("free");
+    // A one-way's one direction colours the whole road, and it has no way back.
+    expectRgb(morning.colours, oneWay, FORWARD, 0.6);
+    expectRgb(morning.colours, oneWay, BACKWARD, 0.6);
+    expect(segmentLoad(state, oneWay, 0, BACKWARD)).toBe(null);
+    expect(segmentLoads(state, oneWay, 0).map((l) => l.dir)).toEqual([FORWARD]);
+    expect(segmentLoads(state, avenue, 0).map((l) => l.dir)).toEqual([FORWARD, BACKWARD]);
     const evening = trafficColours(state, 2, morning.colours);
-    // The same array, written again.
+    // The same array, written again, the avenue's sides the other way round.
     expect(evening.colours).toBe(morning.colours);
-    expectRgb(evening.colours, avenue, 0.6);
-    expect(segmentLoad(state, avenue, 2)?.step.label).toBe("busy");
+    expectRgb(evening.colours, avenue, FORWARD, 0.1);
+    expectRgb(evening.colours, avenue, BACKWARD, 1.2);
+    expect(segmentLoad(state, avenue, 2, BACKWARD)?.step.label).toBe("over capacity");
 
     // Before any landing, every road keeps its own colour.
     const none = { ...state, traffic: { ...state.traffic, from: -1 } };
     expect(Array.from(trafficColours(none, 0).colours).every((v) => v === 0)).toBe(true);
-    expect(segmentLoad(none, avenue, 0)).toBe(null);
+    expect(segmentLoad(none, avenue, 0, FORWARD)).toBe(null);
     // A segment a command touched since the job started reads no figures either.
     const stamp = new Float64Array(state.roads.segFlags.length);
     stamp[avenue] = state.traffic.from + 5;
     const touched = { ...state, traffic: { ...state.traffic, stamp } };
     expect(texel(trafficColours(touched, 0).colours, avenue)).toEqual([0, 0, 0, 0]);
+    expect(texel(trafficColours(touched, 0).colours, avenue, BACKWARD)).toEqual([0, 0, 0, 0]);
     expect(texel(trafficColours(touched, 0).colours, street)[3]).toBe(1);
     // Nor does a road no car uses in the period, though the overlay's readout gives it as free.
     expect(texel(trafficColours(state, 1).colours, avenue)).toEqual([0, 0, 0, 0]);
-    expect(segmentLoad(state, avenue, 1)?.step.label).toBe("free");
+    expect(segmentLoad(state, avenue, 1, FORWARD)?.step.label).toBe("free");
+  });
+
+  it("names each way a road is driven by the compass, A to B first, with its cars and capacity", () => {
+    const { state, avenue, oneWay } = trafficCity();
+    // Both roads run from x 5400 east to x 5700.
+    const ways = segmentWays(state, avenue, 0);
+    expect(ways.map((w) => w.bound)).toEqual(["eastbound", "westbound"]);
+    expect(ways[0]?.volume).toBe(trafficCapacity(state.roads, avenue, 0, FORWARD) * 1.2);
+    expect(ways[1]?.capacity).toBe(trafficCapacity(state.roads, avenue, 0, BACKWARD));
+    expect(segmentWays(state, oneWay, 0).map((w) => w.bound)).toEqual(["eastbound"]);
+    expect(boundOf(0, -10)).toBe("northbound");
+    expect(boundOf(0, 10)).toBe("southbound");
+    expect(boundOf(-10, 3)).toBe("westbound");
   });
 });
 

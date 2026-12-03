@@ -1765,21 +1765,31 @@ kbd {
   line-height: 1.4;
 }
 
+/* A column for each way the road is driven (#568). */
 .traffic-panel .figures {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
+  width: 100%;
+  border-collapse: collapse;
   margin: 4px 0;
   font-variant-numeric: tabular-nums;
 }
 
-.traffic-panel dt {
-  color: var(--ink-soft);
+.traffic-panel .figures th,
+.traffic-panel .figures td {
+  padding: 1px 8px 1px 0;
+  text-align: left;
+  vertical-align: top;
+  font-weight: normal;
 }
 
-.traffic-panel dd {
-  margin: 0;
+.traffic-panel .figures thead th {
+  font-weight: 600;
 }
+
+.traffic-panel .figures tbody th {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
 
 .traffic-panel .swatch,
 .traffic-legend .swatch {

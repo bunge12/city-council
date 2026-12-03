@@ -50,7 +50,8 @@ import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
-import { TRAFFIC_PERIODS, isRoadSegment, trafficRoutedTime } from "./traffic";
+import { TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
+
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
@@ -95,12 +96,12 @@ export interface AssignedRoute {
   seconds: number;
 }
 
-/** By segment and period, the seconds the last pass routed on, for every segment id of `state`'s network. */
+/** By segment, period and direction (`trafficIndex`), the seconds the last pass routed on, for every segment id of `state`'s network. */
 function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
-  const time = new Float64Array(segs * P);
+  const time = new Float64Array(segs * TRAFFIC_FIGURES);
   for (let seg = 0; seg < segs; seg++) {
     if (!isRoadSegment(state.roads, seg)) continue;
-    for (let p = 0; p < P; p++) time[seg * P + p] = trafficRoutedTime(state, seg, p);
+    for (let p = 0; p < P; p++) for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) time[trafficIndex(seg, p, dir)] = trafficRoutedTime(state, seg, p, dir);
   }
   return time;
 }
@@ -181,18 +182,19 @@ export interface SegmentTrips {
 function routedInput(state: SimState, period: number): AssignmentInput {
   const input = assignmentInput(state, period);
   const all = routedTimes(state, segmentIdLimit(state.roads));
-  input.time = Float64Array.from(input.time, (_, seg) => all[seg * P + period] ?? 0);
+  // By edge, `2 * seg + dir`, as the input holds its times.
+  input.time = Float64Array.from(input.time, (_, e) => all[trafficIndex(e >> 1, period, e & 1)] ?? 0);
   return input;
 }
 
 /**
  * The pairs of zones whose route in `period` crosses road segment
- * `segment`, with their cars: every origin with trips routed again on the
+ * `segment` either way, with their cars: every origin with trips routed again on the
  * times the last pass routed on, with its search. A trip inside one zone is
  * on the segment when it is one of the zone's own streets, with its share
  * of them by length, as the pass loads it. So while the pops and the city
  * are as the pass found them, the cars add up to the segment's volume in
- * that pass, before the blend: not the blended volume the city has. The
+ * that pass, both directions together (#568), before the blend: not the blended volume the city has. The
  * trips are the pops' as they are now (see the top of the file). About one
  * pass of searches, run where it is asked, which on the sim worker holds up
  * the steps. Changes nothing.

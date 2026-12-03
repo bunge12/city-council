@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
 import { assignmentPeriod } from "../src/traffic/assign";
-import { MORNING_PEAK, TRAFFIC_PERIODS, trafficHolds, trafficLoad } from "../src/traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, congestedBasis, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
 import { averageCommute, recountTotals } from "../src/stats/stats";
@@ -116,11 +116,11 @@ describe("the travel table on congested times (#479)", () => {
       expect(state.travelBasis).not.toBe(basis);
       expect(state.travelLast).not.toBeNull();
       expect(readableTime(state)).toBe(before);
-      // The copy holds the morning's congested times, junction delays aside.
+      // The copy holds the morning's congested times each way, junction delays aside (#568).
       const avenue = avenueSegment(state);
       expect(trafficHolds(state.traffic, avenue)).toBe(true);
-      expect(state.travelBasis?.[avenue]).toBe(Math.fround(state.traffic.time[avenue * TRAFFIC_PERIODS + MORNING_PEAK] ?? 0));
-      expect(trafficLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(0.5);
+      for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) expect(state.travelBasis?.[2 * avenue + dir]).toBe(Math.fround(state.traffic.time[trafficIndex(avenue, MORNING_PEAK, dir)] ?? 0));
+      expect(trafficWorstLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(0.5);
       // Once it is ready, job matching reads the congested table: a slower drive than before the landing.
       while (state.tick < state.travelReadyAt) step(state);
       expect(readableTime(state)).toBeGreaterThan(before);
@@ -225,7 +225,7 @@ describe("commutes and the residential bar (#479)", () => {
     days(19);
     const congested = averageCommute(state.stats.totals);
     const avenue = avenueSegment(state);
-    expect(trafficLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(1.5);
+    expect(trafficWorstLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(1.5);
     expect(congested).toBeGreaterThan(free + 120);
     const low = state.demand.residential.parts["commute"] ?? 0;
     expect(low).toBeLessThan(0);
@@ -259,7 +259,8 @@ describe("satisfaction and the home street (#479)", () => {
     expect(id).toBeGreaterThanOrEqual(0);
     const seg = state.buildings.firstSeg[p.home[id] ?? 0] ?? 0;
     expect(trafficHolds(state.traffic, seg)).toBe(true);
-    const at = seg * TRAFFIC_PERIODS + MORNING_PEAK;
+    const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
+
     const withVolume = (volume: number): number => {
       const traffic = { ...state.traffic, volume: state.traffic.volume.slice() };
       traffic.volume[at] = volume;

@@ -30,6 +30,8 @@
 
 import {
   AssignedRoutes,
+  BACKWARD,
+  FORWARD,
   PERIODS,
   TRAFFIC_BALANCE,
   TRIP_HOME,
@@ -624,7 +626,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const withSpeed = pieces
       ? pieces.map((p) => {
           const length = net.segLength[p.seg] ?? 0;
-          return { ...p, speed: pieceSpeed(length, trafficTime(state as unknown as SimState, p.seg, trip.period)) };
+          // The time the way the car drives the piece: from A to B when its distance grows (#568).
+          const dir = p.to >= p.from ? FORWARD : BACKWARD;
+          return { ...p, speed: pieceSpeed(length, trafficTime(state as unknown as SimState, p.seg, trip.period, dir)) };
         })
       : null;
     tripPiecesCache.set(key, withSpeed);
@@ -645,8 +649,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const mx = ((net.nodeX[a] ?? 0) + (net.nodeX[b] ?? 0)) / 2 - x;
       const mz = ((net.nodeZ[a] ?? 0) + (net.nodeZ[b] ?? 0)) / 2 - z;
       if (mx * mx + mz * mz > r2) continue;
-      // Flow times the seconds to cross: the vehicles on the road at any moment of the period.
-      const weight = (trafficVolume(s, seg, period) * trafficTime(s, seg, period)) / per;
+      // Flow times the seconds to cross, each way (#568): the vehicles on the road at any moment of the period.
+      const weight = (trafficVolume(s, seg, period, FORWARD) * trafficTime(s, seg, period, FORWARD) + trafficVolume(s, seg, period, BACKWARD) * trafficTime(s, seg, period, BACKWARD)) / per;
       if (weight > 0) out.push({ seg, weight });
     }
     return out;

@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
 import { isSegment } from "../src/roads/network";
+import { ROAD_TYPES } from "../src/roads/balance";
+
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, assignmentPeriod, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
 import { OUTSIDE_DESTINATION, TRIP_CLASSES } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { trafficStamp, trafficTime, trafficVolume } from "../src/traffic/traffic";
+import { FORWARD, TRAFFIC_DIRECTIONS, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 
@@ -81,18 +83,18 @@ describe("assignment in a town (#477)", () => {
     const state = grownTown("detour");
     for (let k = 0; k < 2; k++) untilPeriodLanded(state, MORNING);
     const old = segmentNear(state, STUB, BEND);
-    const oldBefore = trafficVolume(state, old, MORNING);
+    const oldBefore = trafficRoadVolume(state, old, MORNING);
     expect(oldBefore).toBeGreaterThan(0);
     // The bypass: the straight street from the stub to the town.
     send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
     const bypass = segmentNear(state, STUB, GATE);
-    expect(trafficVolume(state, bypass, MORNING)).toBe(0);
+    expect(trafficRoadVolume(state, bypass, MORNING)).toBe(0);
     const olds = [oldBefore];
     const bypasses = [0];
     for (let k = 0; k < 3; k++) {
       untilPeriodLanded(state, MORNING);
-      olds.push(trafficVolume(state, old, MORNING));
-      bypasses.push(trafficVolume(state, bypass, MORNING));
+      olds.push(trafficRoadVolume(state, old, MORNING));
+      bypasses.push(trafficRoadVolume(state, bypass, MORNING));
     }
     // The first job to start after the build lands its first blend on the bypass.
     for (let k = 1; k < olds.length; k++) {
@@ -115,7 +117,7 @@ describe("assignment in a town (#477)", () => {
     expect([split, gone, kept].every((s) => s !== undefined)).toBe(true);
     // The morning peak's next job: the one that moves the morning figures.
     while (assignmentPeriod(state.tick) !== MORNING || state.tick % DAY > START) step(state);
-    const keptBefore = trafficVolume(state, kept, MORNING);
+    const keptBefore = trafficRoadVolume(state, kept, MORNING);
 
     toStartTick(state);
     step(state);
@@ -135,24 +137,26 @@ describe("assignment in a town (#477)", () => {
     send(state, "BulldozeRoad", { segments: [gone], ends: [[r.nodeX[ga.a], r.nodeZ[ga.a], r.nodeX[ga.b], r.nodeZ[ga.b]]], types: ["street"] });
     expect(isSegment(r, gone)).toBe(false);
     // Before the land tick, the changed segment reads empty at free-flow, whatever the arrays still hold for its id.
-    expect(trafficVolume(state, split, MORNING)).toBe(0);
+    expect(trafficRoadVolume(state, split, MORNING)).toBe(0);
     expect(state.tick).toBeLessThan(job?.land as number);
     while (state.tick <= (job?.land as number)) step(state);
     expect(state.traffic.from).toBe(job?.start);
     // After the land tick: the new piece on the old id is empty at its free-flow time, and so is what the arrays hold for it.
-    expect(trafficVolume(state, split, MORNING)).toBe(0);
+    expect(trafficRoadVolume(state, split, MORNING)).toBe(0);
     for (let p = 0; p < P; p++) {
-      expect(state.traffic.volume[split * P + p]).toBe(0);
-      expect(state.traffic.time[split * P + p]).toBe(freeFlowTime(state.roads, split, true));
-      expect(state.traffic.volume[gone * P + p] ?? 0).toBe(0);
+      for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) {
+        expect(state.traffic.volume[trafficIndex(split, p, dir)]).toBe(0);
+        expect(state.traffic.time[trafficIndex(split, p, dir)]).toBe(freeFlowTime(state.roads, split, true));
+        expect(state.traffic.volume[trafficIndex(gone, p, dir)] ?? 0).toBe(0);
+      }
     }
-    expect(trafficTime(state, split, MORNING)).toBe(freeFlowTime(state.roads, split, true));
+    expect(trafficTime(state, split, MORNING, FORWARD)).toBe(freeFlowTime(state.roads, split, true));
     // A segment nobody touched got the job's volume.
-    expect(trafficVolume(state, kept, MORNING)).toBeGreaterThan(0);
-    expect(trafficVolume(state, kept, MORNING)).not.toBe(keptBefore);
+    expect(trafficRoadVolume(state, kept, MORNING)).toBeGreaterThan(0);
+    expect(trafficRoadVolume(state, kept, MORNING)).not.toBe(keptBefore);
     // The next job, started after the change, gives the new piece its first blend.
     untilPeriodLanded(state, MORNING);
-    expect(trafficVolume(state, split, MORNING)).toBeGreaterThan(0);
+    expect(trafficRoadVolume(state, split, MORNING)).toBeGreaterThan(0);
   });
 
   it("gives the same city run inline, with a slow worker and through a save between start and land", () => {
@@ -247,7 +251,12 @@ describe("routing long trips by group (#478)", () => {
         if (d === o || c === 0) continue;
         if (nearTrip(work, o, d)) near++;
         else long++;
-        for (const seg of pairRoute(work, cost, o, d)?.segments ?? []) expected[seg] = (expected[seg] ?? 0) + c;
+        // Each segment in the direction the route drives it (#568): from the node before it.
+        const route = pairRoute(work, cost, o, d);
+        route?.segments.forEach((seg, i) => {
+          const e = 2 * seg + (route.nodes[i] === state.roads.segA[seg] ? 0 : 1);
+          expected[e] = (expected[e] ?? 0) + c;
+        });
       }
     }
     // Both kinds are in the town: its own streets near, the outside connection's stub long.
@@ -261,9 +270,17 @@ describe("routing long trips by group (#478)", () => {
         const t = work.table[cl];
         for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) if (t.to[i] === o) c += t.cars[i * P + MORNING] ?? 0;
       }
-      for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) inside[work.ownSeg[k] ?? 0] = (inside[work.ownSeg[k] ?? 0] ?? 0) + c * (work.ownShare[k] ?? 0);
+      // Half each way on a two-way street, all A to B on a one-way.
+      for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
+        const seg = work.ownSeg[k] ?? 0;
+        const share = c * (work.ownShare[k] ?? 0);
+        if (ROAD_TYPES[state.roads.segType[seg] ?? 0]?.oneWay) inside[2 * seg] = (inside[2 * seg] ?? 0) + share;
+        else for (let e = 2 * seg; e < 2 * seg + 2; e++) inside[e] = (inside[e] ?? 0) + share * 0.5;
+      }
     }
-    for (let seg = 0; seg < pass.length; seg++) expect((pass[seg] ?? 0) - (inside[seg] ?? 0), `segment ${seg}`).toBeCloseTo(expected[seg] ?? 0, 6);
+    // The pass is by edge, `2 * seg` from A to B and `2 * seg + 1` back.
+    expect(pass.length % 2).toBe(0);
+    for (let e = 0; e < pass.length; e++) expect((pass[e] ?? 0) - (inside[e] ?? 0), `edge ${e}`).toBeCloseTo(expected[e] ?? 0, 6);
   });
 
   it("starts a long trip's route at its own zone and ends it at its destination", () => {

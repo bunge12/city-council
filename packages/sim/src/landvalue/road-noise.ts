@@ -3,7 +3,10 @@
 // nothing here is saved, and a city loaded from a save builds the same.
 //
 // - Congestion belongs to a segment: the points a cell fronting it loses
-//   for its volume over capacity in the morning peak (`congestion`). It is
+//   for its volume over capacity in the morning peak, in whichever
+//   direction is fuller (`congestion`, #568): a jam on either side holds up
+//   whoever lives or trades there. Noise comes from both directions' cars
+//   together. It is
 //   kept by segment id, not by square, so a quiet street's cells never take
 //   the loss of a jammed avenue that shares a square with them.
 // - Noise belongs to the ground: each segment takes points off the squares
@@ -29,7 +32,8 @@ import { ROAD_TYPES } from "../roads/balance";
 import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, trafficLoad, trafficVolume } from "../traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, isRoadSegment, trafficIndex, trafficRoadVolume, trafficWorstLoad } from "../traffic/traffic";
+
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -56,11 +60,12 @@ export interface RoadNoise {
   /** By segment id, `STRIDE` numbers: where and how far it stamped. */
   shape: Float64Array;
   /**
-   * By segment id: the morning peak's volume the above were worked out
-   * from, 0 for a segment that is not a live road or whose figures do not
-   * hold. A segment whose volume is the same has the same noise and
-   * congestion, since a command that changes its shape, type or level also
-   * stamps it, which reads as no volume (traffic/traffic.ts).
+   * By segment id and direction, `2 * seg + dir`: the morning peak's
+   * volume each way the above were worked out from, 0 for a segment that is
+   * not a live road or whose figures do not hold. A segment whose volumes
+   * are the same has the same noise and congestion, since a command that
+   * changes its shape, type or level also stamps it, which reads as no
+   * volume (traffic/traffic.ts).
    */
   seen: Float64Array;
   /** The traffic in state the above are for, or null before the first catch-up. */
@@ -103,7 +108,7 @@ function isElevated(level: number): boolean {
 function noiseOf(state: SimState, seg: number, out: Float64Array, o: number): number {
   const net = state.roads;
   const type = net.segType[seg] ?? 0;
-  const strength = noiseStrength(type, trafficVolume(state, seg, MORNING_PEAK) / PEAK_HOURS);
+  const strength = noiseStrength(type, trafficRoadVolume(state, seg, MORNING_PEAK) / PEAK_HOURS);
   if (strength <= 0) return 0;
   const la = net.segLevelA[seg] ?? 0;
   const lb = net.segLevelB[seg] ?? 0;
@@ -241,7 +246,7 @@ function grow(noise: RoadNoise, size: number): void {
   strength.set(noise.strength);
   const shape = new Float64Array(n * STRIDE);
   shape.set(noise.shape);
-  const seen = new Float64Array(n);
+  const seen = new Float64Array(2 * n);
   seen.set(noise.seen);
   noise.seen = seen;
   noise.congestion = congestion;
@@ -278,16 +283,20 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   // Read once: this walks every segment id on each landing and each road command (CONTRIBUTING, "A red soak").
   const { volume, stamp, from } = state.traffic;
   const stamps = stamp.length;
-  const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
+  const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_FIGURES) : 0;
   // Cells stand up to the zone depth from their road; a cell reads the square its centre is in.
   const depth = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
   for (let seg = 0; seg < strength.length; seg++) {
     const live = seg < limit && isRoadSegment(net, seg);
-    // `trafficVolume`, inline.
-    const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
-    if (v === seen[seg]) continue;
-    seen[seg] = v;
-    const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
+    // `trafficVolume` each way, inline.
+    const holds = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from;
+    const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
+    const v0 = holds ? (volume[at] as number) : 0;
+    const v1 = holds ? (volume[at + 1] as number) : 0;
+    if (v0 === seen[2 * seg] && v1 === seen[2 * seg + 1]) continue;
+    seen[2 * seg] = v0;
+    seen[2 * seg + 1] = v1;
+    const c = live ? congestionPoints(trafficWorstLoad(state, seg, MORNING_PEAK)) : 0;
     if (c !== congestion[seg]) {
       congestion[seg] = c;
       if (note && live) {

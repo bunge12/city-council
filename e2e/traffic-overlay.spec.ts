@@ -4,7 +4,7 @@ import { TIME_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, generateTerrai
 import { TRAFFIC_SCALE } from "../packages/client/src/render/config";
 import { frameTime } from "./measure";
 import { frames, openCity } from "./helpers";
-import { OFFICES_Z, SEED, TOWERS_Z, middleOf, ratioOf, trafficTownFile } from "./traffic-town";
+import { OFFICES_Z, SEED, TOWERS_Z, middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town";
 
 // Issue #482: the traffic overlay. The traffic town (traffic-town.ts) is
 // grown in Node for 210 game days with the daily assignment on, so every
@@ -19,12 +19,16 @@ import { OFFICES_Z, SEED, TOWERS_Z, middleOf, ratioOf, trafficTownFile } from ".
 // outside connection to the north, each marked on the map. Screenshots of
 // the overlay in each band and of the panel, and the frame time with the
 // overlay on in each band at Low, go to the pull request.
+//
+// Each side of a road is coloured by its own direction (#568): in the
+// morning the avenue's northbound side, toward the offices, is over
+// capacity while its southbound side is not, and the evening turns them.
 
 type Vec3 = readonly [number, number, number];
 declare const window: {
   cityCouncil: {
     advance(steps: number): Promise<number>;
-    view: Promise<{ trafficTexel(seg: number): [number, number, number, number] | null; trafficShown(): boolean }>;
+    view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void };
       project(x: number, y: number, z: number): { x: number; y: number };
@@ -39,6 +43,8 @@ test.setTimeout(300_000);
 const terrain = generateTerrain(SEED);
 const ground = (x: number, z: number) => Math.max(heightAt(terrain, x, z), terrain.waterLevel);
 const EVENING = 2;
+/** Over capacity or far over it: the steps a full direction may reach, since each side now carries its own cars (#568). */
+const OVER = /^(far )?over capacity$/;
 
 /** sRGB hex to the linear RGB the road shaders read, as road-geometry.ts converts it. */
 function linear(hex: number): number[] {
@@ -49,9 +55,9 @@ function linear(hex: number): number[] {
   return [f((hex >> 16) & 255), f((hex >> 8) & 255), f(hex & 255)];
 }
 
-/** The step of the scale whose colour segment `seg` is drawn in, by its texel, or "none" for the road's own colour. */
-async function stepOf(page: Page, seg: number): Promise<string> {
-  const texel = await page.evaluate(async (s) => (await window.cityCouncil.view).trafficTexel(s), seg);
+/** The step of the scale whose colour the side of segment `seg` driven in direction `dir` is drawn in, by its texel, or "none" for the road's own colour. */
+async function stepOf(page: Page, seg: number, dir = 0): Promise<string> {
+  const texel = await page.evaluate(async ([s, d]) => (await window.cityCouncil.view).trafficTexel(s, d), [seg, dir] as const);
   if (!texel || texel[3] === 0) return "none";
   for (const s of TRAFFIC_SCALE.steps) {
     const want = linear(s.colour);
@@ -79,9 +85,14 @@ async function attach(page: Page, testInfo: TestInfo, name: string): Promise<voi
 
 test("the traffic overlay finds the avenue over capacity and a back street free, changes with the period, and says where the avenue's traffic goes", async ({ page }, testInfo) => {
   const { bytes, state, avenue, street } = trafficTownFile();
-  // The town as Node grew it: the avenue past its capacity in the morning peak, the street nearly empty.
-  expect(ratioOf(state, avenue, 0)).toBeGreaterThan(1.05);
+  const north = northboundOf(state, avenue);
+  const south = 1 - north;
+  // The town as Node grew it: the avenue's northbound lanes past their capacity in the morning peak and its southbound ones under theirs, the street nearly empty.
+  expect(ratioOf(state, avenue, 0, north)).toBeGreaterThan(1.05);
+  expect(ratioOf(state, avenue, 0, south)).toBeLessThan(1);
   expect(ratioOf(state, street, 0)).toBeLessThan(0.3);
+  // In the evening the commute home fills the southbound side more than the northbound.
+  expect(ratioOf(state, avenue, EVENING, south) ?? 0).toBeGreaterThan(ratioOf(state, avenue, EVENING, north) ?? 0);
   await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Traffic town", timeout: 120_000 });
 
   // A game day in the page, with the job worker routing its period: the sim steps only now.
@@ -106,7 +117,10 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   await expect.poll(() => page.evaluate(async () => (await window.cityCouncil.view).trafficShown())).toBe(true);
   // The cells are not drawn under it.
   expect(await page.evaluate(() => document.body.dataset["zoningOverlay"])).toBe("false");
-  expect(await stepOf(page, avenue)).toBe("over capacity");
+  expect(await stepOf(page, avenue, north)).toMatch(OVER);
+  const southMorning = await stepOf(page, avenue, south);
+  expect(southMorning).not.toMatch(OVER);
+  expect(southMorning).not.toBe("none");
   expect(await stepOf(page, street)).toBe("free");
   await page.mouse.move(5, 400);
   await frames(page, 4);
@@ -118,24 +132,32 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const readout = page.locator("#traffic-readout");
   await expect(readout).toBeVisible();
   await expect(readout).toHaveAttribute("data-segment", String(avenue));
-  await expect(readout).toHaveAttribute("data-step", "over capacity");
+  // Each direction on its own line; the data attributes give the fuller, northbound in the morning.
+  await expect(readout).toHaveAttribute("data-step", OVER);
+  await expect(readout).toHaveAttribute("data-bound", "northbound");
+  await expect(readout.locator(".detail")).toHaveCount(2);
+  await expect(readout).toContainText("Northbound:");
+  await expect(readout).toContainText("Southbound:");
   const volume = Number(await readout.getAttribute("data-volume"));
   const capacity = Number(await readout.getAttribute("data-capacity"));
   expect(volume / capacity).toBeGreaterThan(1);
   await expect(readout).toContainText("Avenue, morning peak");
   await expect(page.locator("#building-readout")).toHaveCount(0);
 
-  // The evening peak: the commute home is spread over four hours, not three, so the avenue's colour changes.
+  // The evening peak: the commute home goes south, so the northbound side, over capacity in the morning, clears.
   await page.locator("#traffic-period-2").click();
   await expect(page.locator("#traffic-period-2")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => page.evaluate(() => document.body.dataset["trafficPeriod"])).toBe(String(EVENING));
-  const evening = await stepOf(page, avenue);
-  expect(evening).not.toBe("over capacity");
+  const evening = await stepOf(page, avenue, south);
   expect(evening).not.toBe("none");
+  const northEvening = await stepOf(page, avenue, north);
+  expect(northEvening).not.toMatch(OVER);
+  expect(northEvening).not.toBe("none");
   expect(await stepOf(page, street)).toBe("free");
-  // The pointer went to the picker; back over the avenue, the readout gives the evening's figures.
+  // The pointer went to the picker; back over the avenue, the readout gives the evening's figures, the southbound the fuller.
   await page.mouse.move(at.x, at.y, { steps: 4 });
   await expect(readout).toHaveAttribute("data-step", evening);
+  await expect(readout).toHaveAttribute("data-bound", "southbound");
   await expect(readout).toContainText("Avenue, evening peak");
   await page.mouse.move(5, 400);
   await frames(page, 4);
@@ -143,14 +165,20 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
 
   // Back to the morning, and a click on the avenue: the panel waits for the sim worker, then says where its cars come from and go to.
   await page.locator("#traffic-period-0").click();
-  await expect.poll(() => stepOf(page, avenue)).toBe("over capacity");
+  await expect.poll(() => stepOf(page, avenue, north)).toMatch(OVER);
   await page.mouse.click(at.x, at.y);
   const panel = page.locator("#traffic-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute("data-segment", String(avenue));
   await expect(panel).toContainText("last day's routing");
   await expect(panel).toHaveAttribute("data-status", "done", { timeout: 60_000 });
-  await expect(page.locator("#traffic-volume")).toHaveAttribute("data-volume", String(volume));
+  // A column a direction: the northbound one holds the cars the readout gave.
+  const ways = page.locator("#traffic-ways");
+  await expect(ways.locator("th[scope=col]")).toHaveText(north === 0 ? ["Northbound", "Southbound"] : ["Southbound", "Northbound"]);
+  await expect(ways.locator(`.traffic-volume[data-dir="${north}"]`)).toHaveAttribute("data-volume", String(volume));
+  await expect(ways.locator(`.traffic-share[data-dir="${north}"]`)).toHaveAttribute("data-step", OVER);
+  const southVolume = Number(await ways.locator(`.traffic-volume[data-dir="${south}"]`).getAttribute("data-volume"));
+  expect(southVolume).toBeLessThan(volume);
   const origins = page.locator("#traffic-origins li");
   const destinations = page.locator("#traffic-destinations li");
   await expect(origins.first()).toBeVisible();
@@ -168,10 +196,11 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   expect(zoneMiddleZ(firstFrom)).toBeGreaterThan(TOWERS_Z - TRAFFIC_ZONE_SIZE);
   expect(zoneMiddleZ(firstTo)).toBeLessThan(mid.z);
   expect(zoneMiddleZ(firstTo)).toBeLessThan(OFFICES_Z + 4 * 96 + TRAFFIC_ZONE_SIZE);
-  // The cars over every pair of that routing are about the avenue's volume, which blends it with the days before.
+  // The cars over every pair of that routing, both ways, are about the avenue's volume both ways, which blends it with the days before.
   const pairsCars = Number(await page.locator("#traffic-pairs").getAttribute("data-cars"));
-  expect(pairsCars).toBeGreaterThan(volume * 0.5);
-  expect(pairsCars).toBeLessThan(volume * 1.5);
+  expect(pairsCars).toBeGreaterThan((volume + southVolume) * 0.5);
+  expect(pairsCars).toBeLessThan((volume + southVolume) * 1.5);
+
   // Each zone listed is marked on the map, once even when it is on both lists.
   const listed = new Set([...(await origins.evaluateAll((li) => li.map((l) => l.getAttribute("data-place")))), ...(await destinations.evaluateAll((li) => li.map((l) => l.getAttribute("data-place"))))]);
   await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficMarks"] ?? 0))).toBe(listed.size);

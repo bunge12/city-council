@@ -47,6 +47,7 @@ import {
 } from "@city-council/sim";
 import { Vector3 } from "three/webgpu";
 import { SimMirror, type MirrorUpdate } from "./protocol/mirror";
+import { headingDirection } from "./protocol/traffic-load";
 import { LOCAL_PLAYER_ID } from "./protocol/player";
 import { ClockClient } from "./protocol/clock";
 import { createWorkerTransport } from "./protocol/transport";
@@ -2111,8 +2112,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         const sx = screenX(c.at.x, c.at.y, c.at.z, width);
         if (sx === null) continue;
         heard.cars.push(sx);
-        // The sim's read-only question, on the mirror's copy, as the cars ask it (traffic-cars.ts).
-        load += trafficLoad(state as unknown as Parameters<typeof trafficLoad>[0], c.at.seg, c.period);
+        // The sim's read-only question, on the mirror's copy, as the cars ask it (traffic-cars.ts): the load the way the car drives (#568).
+        const s = state as unknown as Parameters<typeof trafficLoad>[0];
+        load += trafficLoad(s, c.at.seg, c.period, headingDirection(s, c.at.seg, c.at.heading));
       }
       heard.load = heard.cars.length > 0 ? load / heard.cars.length : 0;
     }
@@ -2256,15 +2258,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const trafficState = mirror.state;
     if (trafficSeg >= 0 && trafficState && pointerNow) {
       const period = useUi.getState().trafficPeriod;
-      const load = mirror.segmentLoad(trafficSeg, period);
       setTrafficHover({
         x: pointerNow.x,
         y: pointerNow.y,
         segment: trafficSeg,
         roadType: trafficState.roads.segType[trafficSeg] ?? 0,
         period,
-        volume: load ? load.volume : null,
-        capacity: mirror.trafficCapacity(trafficSeg, period),
+        ways: mirror.segmentWays(trafficSeg, period),
       });
     } else setTrafficHover(null);
     document.body.dataset["trafficHover"] = trafficSeg >= 0 ? String(trafficSeg) : "";
