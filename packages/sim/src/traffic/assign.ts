@@ -164,7 +164,9 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
   const t = state.traffic;
   const { segFlags, segNetwork } = net;
   const { stamp, from } = t;
-  const figures = t.volume.length;
+  // The figures over locals too: read through the traffic object, six a segment since #568, they slowed the start tick's step.
+  const { volume: held, freight: heldFreight, time: heldTime } = t;
+  const figures = held.length;
   const stamps = stamp.length;
   const end = Math.min(segs, segFlags.length);
   // Every period is state's own order: the figures come over in one copy
@@ -175,10 +177,12 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
   const time = new Float64Array(size);
   const copied = all && from >= 0 ? Math.min(figures, size) : 0;
   if (copied > 0) {
-    volume.set(t.volume.subarray(0, copied));
-    freight.set(t.freight.subarray(0, copied));
-    time.set(t.time.subarray(0, copied));
+    volume.set(held.subarray(0, copied));
+    freight.set(heldFreight.subarray(0, copied));
+    time.set(heldTime.subarray(0, copied));
   }
+  // Where each period's pair sits in a segment's figures: `trafficIndex(seg, period, FORWARD)` less the segment's start.
+  const offset = Int32Array.from(periods, (p) => trafficIndex(0, p, FORWARD));
   // As trafficVolume, trafficFreight and trafficTime read them, in each
   // period. `isRoadSegment` and `trafficHolds` written out over locals: as
   // calls, the loop alone took 1.5 ms of the start tick's step on the
@@ -189,15 +193,16 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     const holds = road && from >= 0 && (seg + 1) * FIGURES <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from;
     if (holds) {
       if (all) continue;
+      const base = seg * FIGURES;
       for (let k = 0; k < n; k++) {
-        const i = trafficIndex(seg, periods[k] ?? 0, FORWARD);
+        const i = base + (offset[k] as number);
         const o = at + 2 * k;
-        volume[o] = t.volume[i] ?? 0;
-        freight[o] = t.freight[i] ?? 0;
-        time[o] = t.time[i] ?? 0;
-        volume[o + 1] = t.volume[i + 1] ?? 0;
-        freight[o + 1] = t.freight[i + 1] ?? 0;
-        time[o + 1] = t.time[i + 1] ?? 0;
+        volume[o] = held[i] as number;
+        freight[o] = heldFreight[i] as number;
+        time[o] = heldTime[i] as number;
+        volume[o + 1] = held[i + 1] as number;
+        freight[o + 1] = heldFreight[i + 1] as number;
+        time[o + 1] = heldTime[i + 1] as number;
       }
     } else if (road) {
       const t0 = freeFlowTime(net, seg, true);
@@ -922,12 +927,13 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
   const oldFrom = old.from;
   const oldFigures = old.volume.length;
   const stamps = stamp.length;
-  // The output's arrays and, by period routed, where its pair sits in a segment's figures, over locals: read through
-  // `output` in the loop, the land took about 4 ms of its step on the 200,000 city (#569).
-  const outVolume = output.volume;
-  const outFreight = output.freight;
-  const outTime = output.time;
-  const outRouted = output.routed;
+  // The job's figures and the old ones over locals too: read through the
+  // objects, eight a segment since #568, they made the land tick's step
+  // about a millisecond slower on the 200,000 city; with three periods a
+  // job, about 4 ms (#569).
+  const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted } = output;
+  const { volume: oldVolume, freight: oldFreight, time: oldTime, routed: oldRouted } = old;
+  // By period routed, where its pair sits in a segment's figures.
   const offset = Int32Array.from(ks, (p) => trafficIndex(0, p, FORWARD));
   for (let seg = 0; seg < segs; seg++) {
     const at = seg * FIGURES;
@@ -943,10 +949,10 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       // The other periods keep what they hold; only a copy into new arrays moves them.
       if (!fits) {
         for (let i = at; i < at + FIGURES; i++) {
-          volume[i] = old.volume[i] ?? 0;
-          freight[i] = old.freight[i] ?? 0;
-          time[i] = old.time[i] ?? 0;
-          routed[i] = old.routed[i] ?? 0;
+          volume[i] = oldVolume[i] ?? 0;
+          freight[i] = oldFreight[i] ?? 0;
+          time[i] = oldTime[i] ?? 0;
+          routed[i] = oldRouted[i] ?? 0;
         }
       }
     } else {
