@@ -23,11 +23,17 @@
 // depends on the order segments were built in, the order of a node's list, or
 // the machine.
 //
+// Where a highway ramp meets a highway the search keeps to the carriageway
+// the ramp joins (carriageways.ts). It walks such a node as two: its own id
+// for carriageway 0 and its id plus the node id limit for carriageway 1, and
+// a way leaves only from the carriageway its segment leaves.
+//
 // Routes feed later sim modules (M3 commutes), so only exact arithmetic
 // (CLAUDE.md rule 6).
 
 import routingBalance from "../../balance/routing.json" with { type: "json" };
 import { ROAD_TYPES } from "./balance";
+import { carriagewaysAt, type NodeCarriageways } from "./carriageways";
 import { quadPoint, segmentQuad, subControl } from "./curve";
 import {
   NETWORK_PATH,
@@ -134,7 +140,11 @@ export interface RoutingGraph {
 }
 
 interface SearchScratch {
-  /** Best time to each node found by the search stamped `stamp[node]`. */
+  /**
+   * By place: a node, or a node's second carriageway at its id plus the
+   * node id limit. Best time to each place found by the search stamped
+   * `stamp[place]`.
+   */
   time: Float64Array;
   /** The segment that best time arrived over, or NONE for a start. */
   via: Int32Array;
@@ -296,15 +306,21 @@ function before(t1: number, n1: number, t2: number, n2: number): boolean {
   return t1 < t2 || (t1 === t2 && n1 < n2);
 }
 
+/** Road types a split node may hold: a way over any other cannot reach one. */
+const MERGE_TYPES = new Set(["highway", "highwayRamp"].map((id) => ROAD_TYPES.findIndex((t) => t.id === id)));
+
 class Search {
   private size = 0;
+  /** The node id limit: a place at or past it is a node's second carriageway. */
+  readonly limit: number;
   constructor(
     private readonly graph: RoutingGraph,
     private readonly s: SearchScratch,
   ) {
     const nodes = nodeIdLimit(graph.net);
-    if (s.time.length < nodes) {
-      const cap = Math.max(16, nodes * 2);
+    this.limit = nodes;
+    if (s.time.length < 2 * nodes) {
+      const cap = Math.max(16, nodes * 4);
       s.time = new Float64Array(cap);
       s.via = new Int32Array(cap);
       s.stamp = new Uint32Array(cap);
@@ -316,6 +332,41 @@ class Search {
       s.stamp.fill(0);
       s.search = 1;
     }
+  }
+
+  /** The node of place `place`. */
+  nodeOf(place: number): number {
+    return place >= this.limit ? place - this.limit : place;
+  }
+
+  /** The carriageways at `node`, or null where it is not split. */
+  sidesAt(node: number): NodeCarriageways | null {
+    return carriagewaysAt(this.graph.net, node);
+  }
+
+  /** The place a way over segment `seg` arrives at, entering `node`. */
+  arrival(node: number, seg: number): number {
+    if (!MERGE_TYPES.has(this.graph.net.segType[seg] ?? 0)) return node;
+    const sides = this.sidesAt(node);
+    if (!sides) return node;
+    return sides.arrive[sides.segments.indexOf(seg)] === 1 ? node + this.limit : node;
+  }
+
+  /**
+   * Whether a way over segment `seg` may leave place `place`: from the
+   * carriageway the segment leaves at a split node, from anywhere else. A
+   * rail or path segment at a split node is in neither carriageway's list
+   * and leaves from carriageway 0, as `trace` takes it.
+   */
+  leaves(place: number, seg: number, sides: NodeCarriageways | null): boolean {
+    if (!sides) return true;
+    return (sides.leave[sides.segments.indexOf(seg)] ?? 0) === (place >= this.limit ? 1 : 0);
+  }
+
+  /** Offers each place of `node` as a start at `time`: both carriageways of a split node. */
+  offerStart(node: number, time: number): void {
+    this.offer(node, time, NONE);
+    if (this.sidesAt(node)) this.offer(node + this.limit, time, NONE);
   }
 
   private seen(node: number): boolean {
@@ -402,31 +453,36 @@ class Search {
     return NONE;
   }
 
-  /** Offers every node one edge on from settled node `node`. */
-  relax(node: number, networks: number): void {
+  /** Offers every place one edge on from settled place `place`. */
+  relax(place: number, networks: number): void {
     const { net, edgeTime } = this.graph;
-    const base = this.s.time[node] ?? 0;
+    const base = this.s.time[place] ?? 0;
+    const node = this.nodeOf(place);
+    const sides = this.sidesAt(node);
     for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
       if (!onNetworks(net, seg, networks)) continue;
       const forward = net.segA[seg] === node;
       const cost = edgeTime[forward ? 2 * seg : 2 * seg + 1] ?? NO_EDGE;
-      if (cost === NO_EDGE) continue;
-      this.offer((forward ? net.segB[seg] : net.segA[seg]) ?? NONE, base + cost, seg);
+      if (cost === NO_EDGE || !this.leaves(place, seg, sides)) continue;
+      this.offer(this.arrival((forward ? net.segB[seg] : net.segA[seg]) ?? NONE, seg), base + cost, seg);
     }
   }
 
-  /** The segments and nodes back from `node` to a start, in travel order. */
-  trace(node: number): { segments: number[]; forward: boolean[]; nodes: number[] } {
+  /** The segments and nodes back from `place` to a start, in travel order. */
+  trace(place: number): { segments: number[]; forward: boolean[]; nodes: number[] } {
     const { net } = this.graph;
     const segments: number[] = [];
     const forward: boolean[] = [];
-    const nodes: number[] = [node];
-    for (let at = node, seg = this.viaOf(at); seg !== NONE; seg = this.viaOf(at)) {
-      const fwd = net.segB[seg] === at;
-      at = (fwd ? net.segA[seg] : net.segB[seg]) ?? NONE;
+    const nodes: number[] = [this.nodeOf(place)];
+    for (let at = place, seg = this.viaOf(at); seg !== NONE; seg = this.viaOf(at)) {
+      const fwd = net.segB[seg] === this.nodeOf(at);
+      const back = (fwd ? net.segA[seg] : net.segB[seg]) ?? NONE;
+      // The place it left from: the carriageway its segment leaves at a split node.
+      const sides = this.sidesAt(back);
+      at = sides && sides.leave[sides.segments.indexOf(seg)] === 1 ? back + this.limit : back;
       segments.push(seg);
       forward.push(fwd);
-      nodes.push(at);
+      nodes.push(back);
     }
     segments.reverse();
     forward.reverse();
@@ -452,13 +508,13 @@ export function findRoute(graph: RoutingGraph, from: number, to: number, network
   if (!isNode(net, from)) throw new RangeError(`node ${from} does not exist`);
   if (!isNode(net, to)) throw new RangeError(`node ${to} does not exist`);
   const search = new Search(graph, graph.scratch);
-  search.offer(from, 0, NONE);
-  for (let node = search.pop(); node !== NONE; node = search.pop()) {
-    if (node === to) {
-      const path = search.trace(to);
-      return { ok: true, route: { ...path, distance: distanceOf(net, path.segments), time: search.timeTo(to) } };
+  search.offerStart(from, 0);
+  for (let place = search.pop(); place !== NONE; place = search.pop()) {
+    if (search.nodeOf(place) === to) {
+      const path = search.trace(place);
+      return { ok: true, route: { ...path, distance: distanceOf(net, path.segments), time: search.timeTo(place) } };
     }
-    search.relax(node, networks);
+    search.relax(place, networks);
   }
   return { ok: false, reason: NO_ROUTE };
 }
@@ -554,32 +610,37 @@ export function findRouteBetween(
   const search = new Search(graph, graph.scratch);
   const toB = partTime(graph, start.segment, true, sLen - start.along);
   const toA = partTime(graph, start.segment, false, start.along);
-  if (toB !== NO_EDGE) search.offer(sB, toB, NONE);
-  if (toA !== NO_EDGE) search.offer(sA, toA, NONE);
+  if (toB !== NO_EDGE) search.offer(search.arrival(sB, start.segment), toB, NONE);
+  if (toA !== NO_EDGE) search.offer(search.arrival(sA, start.segment), toA, NONE);
   // Seconds from each end of the end's segment to the end point.
   const fromA = partTime(graph, end.segment, true, end.along);
   const fromB = partTime(graph, end.segment, false, eLen - end.along);
+  let bestPlace = NONE;
   let bestNode = NONE;
-  for (let node = search.pop(); node !== NONE; node = search.pop()) {
-    const reached = search.timeTo(node);
+  for (let place = search.pop(); place !== NONE; place = search.pop()) {
+    const reached = search.timeTo(place);
     if (reached > bestTime) break;
+    const node = search.nodeOf(place);
     for (const [at, last] of [
       [eA, fromA],
       [eB, fromB],
     ] as const) {
       if (node !== at || last === NO_EDGE) continue;
+      // Onto the end's segment only from the carriageway it leaves.
+      if (!search.leaves(place, end.segment, search.sidesAt(node))) continue;
       const total = reached + last;
       // A tie keeps what was found first: the straight run, then the node settled first.
       if (total < bestTime) {
         bestTime = total;
+        bestPlace = place;
         bestNode = node;
         best = null;
       }
     }
-    search.relax(node, networks);
+    search.relax(place, networks);
   }
   if (bestNode !== NONE) {
-    const path = search.trace(bestNode);
+    const path = search.trace(bestPlace);
     const first = path.nodes[0] ?? NONE;
     const leaveForward = first === sB;
     const arriveForward = bestNode === eA;

@@ -125,8 +125,13 @@ export class AssignedRoutes {
       nodeX: net.nodeX,
       nodeZ: net.nodeZ,
       nodeFlags: net.nodeFlags,
+      nodeFirstSeg: net.nodeFirstSeg,
+      segNextA: net.segNextA,
+      segNextB: net.segNextB,
       segA: net.segA,
       segB: net.segB,
+      segCX: net.segCX,
+      segCZ: net.segCZ,
       segType: net.segType,
       segNetwork: net.segNetwork,
       segFlags: net.segFlags,
@@ -232,7 +237,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   const marks = (search: ZoneSearch): Uint8Array => {
     let into = crossing.get(search);
     if (!into) {
-      into = new Uint8Array(input.nodeFlags.length);
+      into = new Uint8Array(work.rows.real.length);
       crossing.set(search, into);
     }
     return into;

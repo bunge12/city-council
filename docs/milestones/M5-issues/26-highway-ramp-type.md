@@ -43,4 +43,4 @@ On- and off-ramps get a road type of their own. It has one lane, runs one way, i
 
 ## Notes
 
-The routing graph has one node where a ramp meets a highway, with no carriageways. An off-ramp and an on-ramp ending at the same node let a car pass from one to the other, paying two merge delays. The diamond already allowed this with highway ramps. Stopping it needs direction-aware turns at a node, which v1 doesn't model, so I'm leaving it.
+The routing graph has one node where a ramp meets a highway, with no carriageways. An off-ramp and an on-ramp ending at the same node let a car pass from one to the other, paying two merge delays. The diamond already allowed this with highway ramps. Stopping it needs direction-aware turns at a node, which v1 doesn't model, so I'm leaving it. M5-32 (#580) stopped it later.
