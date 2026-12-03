@@ -18,7 +18,8 @@ import {
 } from "../src/index";
 import landValueJson from "../balance/landvalue.json" with { type: "json" };
 import { buildingValues } from "../src/landvalue/land-value";
-import { congestionPoints, noiseStrength } from "../src/landvalue/road-noise";
+import { congestionPoints, noiseStrength, stampNoise } from "../src/landvalue/road-noise";
+import { createPollutionGrid, pollutionSide } from "../src/landvalue/pollution";
 import { landGrids, roadNoiseSets } from "../src/buildings/where";
 import { isBuilding } from "../src/buildings/buildings";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
@@ -131,6 +132,39 @@ describe("the congestion and noise balance", () => {
     expect(noiseStrength(avenue, 0)).toBe(0);
     expect(noiseStrength(avenue, full / 4)).toBe(Math.floor(points / 2));
     expect(noiseStrength(avenue, full * 3)).toBe(points);
+  });
+});
+
+describe("a segment's stamp", () => {
+  it("comes off exactly as it went on, and every square it touched, whole, is inside the box it reports", () => {
+    const q = LV.squareSize;
+    const side = pollutionSide();
+    // Straight, along a square's edge, and curved, ending off the squares' lines, at a few strengths and reaches.
+    const shapes = [
+      [4499, 4600, 4499, 4700, 4499, 4800, 0, 1, 48],
+      [4103, 4207, 4251.5, 4100, 4390, 4333, 0.2, 0.9, 96],
+    ];
+    for (const [k, values] of shapes.entries()) {
+      for (const strength of [4, 10, 20]) {
+        const grid = createPollutionGrid();
+        const shape = Float64Array.from(values as number[]);
+        const box = stampNoise(grid, shape, 0, strength, 1);
+        let touched = 0;
+        grid.forEach((v, n) => {
+          if (v === 0) return;
+          touched++;
+          const i = n % side;
+          const j = Math.floor(n / side);
+          expect(i * q, `shape ${k}`).toBeGreaterThanOrEqual(box[0]);
+          expect((i + 1) * q, `shape ${k}`).toBeLessThanOrEqual(box[2]);
+          expect(j * q, `shape ${k}`).toBeGreaterThanOrEqual(box[1]);
+          expect((j + 1) * q, `shape ${k}`).toBeLessThanOrEqual(box[3]);
+        });
+        expect(touched).toBeGreaterThan(0);
+        stampNoise(grid, shape, 0, strength, -1);
+        expect(grid.every((v) => v === 0)).toBe(true);
+      }
+    }
   });
 });
 

@@ -176,7 +176,9 @@ function chain(shape: Float64Array, o: number): [number, number, number, number]
  * The stretch has square ends: a square past either end, beyond the line
  * across the road there, takes nothing from it, so where two segments meet
  * end to end the ground beside the node is stamped once, not twice. Returns
- * the box it may have changed.
+ * the box it may have changed: every square it may have stamped, whole,
+ * since a cell reads the square its centre is in and a square runs up to
+ * a square's side past the reach.
  */
 export function stampNoise(grid: Int32Array, shape: Float64Array, o: number, strength: number, sign: 1 | -1): [number, number, number, number] {
   const box = chain(shape, o);
@@ -219,7 +221,7 @@ export function stampNoise(grid: Int32Array, shape: Float64Array, o: number, str
       if (points > 0) grid[j * side + i] = (grid[j * side + i] ?? 0) + sign * points;
     }
   }
-  return box;
+  return [box[0] - q, box[1] - q, box[2] + q, box[3] + q];
 }
 
 function grow(noise: RoadNoise, size: number): void {

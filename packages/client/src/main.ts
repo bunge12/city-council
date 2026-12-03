@@ -21,6 +21,8 @@ import {
   ITEM_GEOM,
   ITEM_REF,
   ITEM_REMOVE_BUILDING,
+  MORNING_PEAK,
+  assignmentPeriod,
   ITEM_ROAD,
   fundCity,
   creditMilestones,
@@ -1008,9 +1010,11 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     refreshBudgets(update.kind === "snapshot" || update.roadChunks.length > 0);
     const c = mirror.state?.centre;
     const centre = c ? `${c.x},${c.z},${c.weight}` : "";
-    // A landing moves congestion and noise anywhere on the map, as a move of the centre moves every value.
+    // A morning peak's landing moves congestion and noise anywhere on the map, as a move of the centre moves every value.
+    // The other periods' landings move neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
-    const moved = centre !== centreKey || from !== trafficFrom;
+    const morning = from !== trafficFrom && from >= 0 && assignmentPeriod(from) === MORNING_PEAK;
+    const moved = centre !== centreKey || morning;
     centreKey = centre;
     trafficFrom = from;
     if (update.kind === "snapshot") {
