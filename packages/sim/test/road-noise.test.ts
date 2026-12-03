@@ -298,6 +298,13 @@ describe("the grids through a session and at load", () => {
     const split = roadNoiseSets(state);
     expect(split.kept).toEqual(split.fresh);
     expect(split.kept.noise).not.toEqual(first.kept.noise);
+    // A command looks again only at the segments whose stamps moved (#583): an undo, which puts the avenue's pieces back, and the road again.
+    sendTown(state, "Undo", {});
+    const undone = roadNoiseSets(state);
+    expect(undone.kept).toEqual(undone.fresh);
+    sendTown(state, "BuildRoad", { from: { x: mid.x - 150, z: mid.z }, to: { x: mid.x + 150, z: mid.z }, type: "street" });
+    const rebuilt = roadNoiseSets(state);
+    expect(rebuilt.kept).toEqual(rebuilt.fresh);
     untilPeriodLanded(state, MORNING_PEAK);
     const again = roadNoiseSets(state);
     expect(again.kept).toEqual(again.fresh);
