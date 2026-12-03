@@ -67,7 +67,7 @@
     "source": "Bureau of Public Roads, Traffic Assignment Manual (1964): the standard volume delay curve, with 0.15 and 4."
   },
   "assignment": {
-    "_about": "How assignment runs (#475, #477, #478). `enabled` turns the daily job on. The job starts at tick `startTick` of each game day (1 to 99) and its result lands `landAfterTicks` ticks after it, waiting if the worker is late (CLAUDE.md rule 5). Each job routes the periods `schedule` gives its game day, the days taken in turn: the two peaks every day, midday on even days and night on odd ones (#569). A period a day leaves out keeps its figures. The job builds the trip table once and routes the periods in parallel where the host has the workers, one a period, and the output is the same however they were dealt. `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. `routeStepSeconds` is the step the search prices each edge to: 1 over a whole power of two. A trip to a destination within `nearZones` zones of its origin along both axes is near and is routed from its origin zone alone. A longer trip shares one search with every long trip from the square group of `groupZones` by `groupZones` zones its origin is in, started from all the group's joins at once: it drives from its own zone to the join that search leaves the group from, then on the search's route (#478).",
+    "_about": "How assignment runs (#475, #477, #478). `enabled` turns the daily job on. The job starts at tick `startTick` of each game day (1 to 99) and its result lands in `landTicks` parts, one a tick, the last `landAfterTicks` ticks after it, waiting on the first if the worker is late (CLAUDE.md rule 5, #592). Each job routes the periods `schedule` gives its game day, the days taken in turn: the two peaks every day, midday on even days and night on odd ones (#569). A period a day leaves out keeps its figures. The job builds the trip table once and routes the periods in parallel where the host has the workers, one a period, and the output is the same however they were dealt. `blendShare` is the share of each new pass blended into the volumes the city has, the rest kept from before. `routeStepSeconds` is the step the search prices each edge to: 1 over a whole power of two. A trip to a destination within `nearZones` zones of its origin along both axes is near and is routed from its origin zone alone. A longer trip shares one search with every long trip from the square group of `groupZones` by `groupZones` zones its origin is in, started from all the group's joins at once: it drives from its own zone to the join that search leaves the group from, then on the search's route (#478).",
     "enabled": true,
     "blendShare": {
       "value": 0.5,
@@ -89,7 +89,12 @@
     "landAfterTicks": {
       "value": 99,
       "sourceYear": 2026,
-      "source": "Design figure (#478). As long as a job can take without overlapping the next: 2.475 s at 4x, a job started on tick 10 landing on tick 9 of the next game day, the tick before the next job starts. The bench holds the job's worker time on the 500,000 city to half of that, for the Low reference class (budgets.json, `assignment.job`)."
+      "source": "Design figure (#478, #592). Ticks from a job's start to the last of its `landTicks` parts, on which its whole output holds: a job started on tick 10 finishes landing on tick 9 of the next game day, the tick before the next job starts. Its output is needed on the first part, `landTicks` - 1 ticks earlier: 96 ticks, 2.4 s at 4x. The bench holds the job's worker time on the 500,000 city to half of that, 1,200 ms, for the Low reference class (budgets.json, `assignment.job`)."
+    },
+    "landTicks": {
+      "value": 4,
+      "sourceYear": 2026,
+      "source": "Design figure (#592). The ticks a job's output lands over, one part a tick, each part every fourth segment id. Written in one tick, the figures of every segment and the road noise and congestion brought up to date with them passed the 20 ms tick on CI's slowest runners on about one morning landing in four. Four parts give each tick about a quarter of that work, and cost the worker 3 of its 99 ticks."
     },
     "groupZones": {
       "value": 3,

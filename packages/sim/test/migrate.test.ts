@@ -17,7 +17,7 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
@@ -144,8 +144,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 46) kept = withoutCommutes(kept);
   // Before version 47 the traffic figures and the travel table's copy of congested times were by segment, not by direction (#568).
   if (version < 47) kept = withoutDirections(kept);
-  // Before version 48 the traffic did not keep which job last routed each period (#569).
-  else if (version < 48) kept = withoutPeriodFrom(kept);
+  // Before version 49 the traffic did not keep which job last routed each period (#569).
+  else if (version < 49) kept = withoutPeriodFrom(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -347,7 +347,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(48);
+    expect(SNAPSHOT_VERSION).toBe(49);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1137,17 +1137,17 @@ describe("migrateState", () => {
     expect(() => hashState(migrated)).not.toThrow();
   });
 
-  it("upgrades a version 47 city saved with an assignment in flight by naming the one period its output routed as version 48's list (#569)", () => {
+  it("upgrades a version 48 city saved with an assignment in flight by naming the one period its output routed as version 49's list (#569)", () => {
     const state = createState(2026);
     expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
     step(state);
-    // A version 47 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
+    // A version 48 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
     const output = runAssignment(assignmentInput(state, [2]));
     const { start, periods, ...rest } = output;
     const old = { start, period: periods, ...rest };
     const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };
-    const v47 = { ...state, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } };
-    const migrated = migrateState(v47);
+    const v48 = { ...state, version: 48, jobs: { ...state.jobs, next: 1, flight: [job] } };
+    const migrated = migrateState(v48);
     expect(migrated.version).toBe(SNAPSHOT_VERSION);
     const landed = migrated.jobs.flight[0]?.output as Record<string, Float64Array>;
     expect(Object.keys(landed)).toEqual(Object.keys(output));
@@ -1156,17 +1156,17 @@ describe("migrateState", () => {
     expect(checkAssignmentOutput(landed, job.start)).toBeNull();
     // Other jobs, and a city with none in flight, are left as they were.
     const sum = { id: 1, kind: "sum", start: 3, land: 4, output: { sum: Uint32Array.of(9) } };
-    expect(migrateState({ ...state, version: 47, jobs: { ...state.jobs, next: 2, flight: [sum] } }).jobs.flight[0]).toBe(sum);
-    expect(migrateState({ ...state, version: 47 }).jobs).toEqual(state.jobs);
+    expect(migrateState({ ...state, version: 48, jobs: { ...state.jobs, next: 2, flight: [sum] } }).jobs.flight[0]).toBe(sum);
+    expect(migrateState({ ...state, version: 48 }).jobs).toEqual(state.jobs);
   });
 
-  it("upgrades version 47 traffic with the tick each period was last routed, by the one-period-a-day rule before it (#569)", () => {
+  it("upgrades version 48 traffic with the tick each period was last routed, by the one-period-a-day rule before it (#569)", () => {
     const state = createState(2026);
     const day = TIME_BALANCE.ticksPerDay;
     const at = (from: number) => {
-      const { periodFrom, ...v47 } = { ...state.traffic, from };
+      const { periodFrom, ...v48 } = { ...state.traffic, from };
       void periodFrom;
-      const migrated = migrateState({ ...state, version: 47, traffic: v47 });
+      const migrated = migrateState({ ...state, version: 48, traffic: v48 });
       return { periods: landedPeriods(migrated.traffic), periodFrom: Array.from(migrated.traffic.periodFrom), keys: Object.keys(migrated.traffic).sort() };
     };
     // Day 5's job routed midday alone, then each period the day before that it fell on.
@@ -1209,13 +1209,13 @@ describe("migrateState", () => {
     output.routed[oneWay] = 32;
     const job = { id: 0, kind: "assignment", start: state.tick - 1, land: state.tick - 1 + ASSIGNMENT_JOB.landAfterTicks, output };
     const v46 = withoutDirections({ ...state, version: 46, jobs: { ...state.jobs, next: 1, flight: [job] } });
-    // Before the fix the city would not open: its job's output was one figure a segment, and names its one period as version 48 does not (#569).
+    // Before the fix the city would not open: its job's output was one figure a segment, and names its one period as version 49 does not (#569).
     expect(checkBackgroundJobs(v46.jobs, state.tick)).toMatch(/malformed output/);
     const migrated = migrateState(v46);
     expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
     const landed = migrated.jobs.flight[0]?.output as unknown as typeof output;
     expect(landed.volume.length).toBe(2 * segs);
-    // And on to version 48's list of the periods it routed (#569).
+    // And on to version 49's list of the periods it routed (#569).
     expect(Array.from((landed as unknown as { periods: Float64Array }).periods)).toEqual([1]);
     // The street: half each way at the old time. The one-way: all A to B, nobody back at the free-flow time.
     expect(Array.from(landed.volume.slice(2 * street, 2 * street + 2))).toEqual([450.5, 450.5]);
@@ -1229,6 +1229,43 @@ describe("migrateState", () => {
     // The rest of the output, and the job, as they were.
     expect(landed.shopTrips).toBe(output.shopTrips);
     expect(migrated.jobs.flight[0]).toMatchObject({ id: 0, kind: "assignment", start: job.start, land: job.land });
+  });
+
+  it("upgrades a version 47 city with only the version moved and which job routed each period, and an assignment in flight there lands whole on its land tick, in one part (#592)", () => {
+    const state = createState(2026);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
+    step(state);
+    // The job started a tick after the street, so the street holds its figures.
+    step(state);
+    const net = state.roads;
+    const street = [...Array(net.segFlags.length).keys()].find((s) => isSegment(net, s)) ?? -1;
+    const segs = net.segFlags.length;
+    const bySegment = () => new Float64Array(2 * segs);
+    const output = { start: Float64Array.of(state.tick - 1), period: Float64Array.of(1), volume: bySegment(), freight: bySegment(), time: bySegment(), routed: bySegment(), shopTrips: new Float64Array(TRAFFIC_ZONES), shopTripsMade: Float64Array.of(0), freightCongested: new Float64Array(TRAFFIC_ZONES), freightFree: new Float64Array(TRAFFIC_ZONES) };
+    output.volume.set([900, 300], 2 * street);
+    output.time.set([41.5, 40], 2 * street);
+    output.routed.set([40.25, 39], 2 * street);
+    // Saved by a build before #592: the land tick is the job's last, `landAfterTicks` after its start.
+    const start = state.tick - 1;
+    const land = start + ASSIGNMENT_JOB.landAfterTicks;
+    const job = { id: 0, kind: "assignment", start, land, output };
+    const v47 = withoutPeriodFrom({ ...state, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } });
+    const migrated = migrateState(v47);
+    // Version 49 names the one period in a list and adds which job routed each period, none (#569).
+    const { period, ...rest } = output;
+    const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
+    expect(migrated).toEqual({ ...v47, version: 49, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
+    expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
+    // Nothing lands before that tick, and the whole of it lands on it.
+    while (migrated.tick < land) step(migrated);
+    expect(migrated.traffic.from).toBe(-1);
+    expect(migrated.traffic.volume.length).toBe(0);
+    step(migrated);
+    expect(migrated.traffic.from).toBe(start);
+    expect(landedPeriods(migrated.traffic)).toEqual([1]);
+    expect(migrated.jobs.flight).toEqual([]);
+    expect(trafficVolume(migrated, street, 1, FORWARD)).toBe(900);
+    expect(trafficVolume(migrated, street, 1, BACKWARD)).toBe(300);
   });
 
   it("leaves a current state as it is", () => {

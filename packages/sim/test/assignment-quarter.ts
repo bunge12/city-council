@@ -20,6 +20,8 @@ import { FULL_DEMAND, holdDemand } from "./demand-helper";
 export const DAY = TIME_BALANCE.ticksPerDay;
 export const START = TRAFFIC_BALANCE.assignment.startTick.value;
 export const LAND = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+/** The ticks a job lands over, the last `LAND` after its start (#592). */
+export const PARTS = TRAFFIC_BALANCE.assignment.landTicks.value;
 export const MORNING = 0;
 export const P = TRAFFIC_PERIODS;
 export const STUB = { x: 5592, z: 200 };

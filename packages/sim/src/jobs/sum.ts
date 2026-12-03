@@ -12,7 +12,7 @@
 import type { SimState } from "../state";
 import type { JobData, BackgroundJobKind } from "./jobs";
 
-export const SUM_JOB: Omit<BackgroundJobKind, "landAfterTicks"> = {
+export const SUM_JOB: Omit<BackgroundJobKind, "landAfterTicks" | "landTicks"> = {
   due: (state) => state.jobs.sumAsked > 0 && !state.jobs.flight.some((job) => job.kind === "sum"),
   input: (state) => ({ values: state.pops.work.slice(), elements: Float64Array.of(state.jobs.sumAsked) }),
   started: (state) => void (state.jobs = { ...state.jobs, sumAsked: 0 }),

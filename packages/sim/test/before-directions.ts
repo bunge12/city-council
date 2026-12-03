@@ -64,7 +64,7 @@ export function withoutPeriodFrom<T extends object>(state: T): T {
  */
 export function withEvenDirections<T extends { traffic: unknown; travelBasis: Float32Array | null; roads: RoadNetwork }>(state: T): T {
   const before = withoutDirections({ traffic: state.traffic, travelBasis: state.travelBasis });
-  // And what the version 48 migration then adds: which job last routed each period (#569).
+  // And what the version 49 migration then adds: which job last routed each period (#569).
   state.traffic = trafficWithPeriodFrom(trafficByDirection(before.traffic, state.roads)) as T["traffic"];
   state.travelBasis = basisByDirection(before.travelBasis);
   return state;

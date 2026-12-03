@@ -267,17 +267,27 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     travelBasis: basisByDirection(old["travelBasis"]),
     jobs: jobsByDirection(old["jobs"], old["roads"] as RoadNetwork),
   }),
-  // Version 48 (M5-30, #569) lets an assignment job route several periods:
+  // Version 48 (#592) lands an assignment in parts, one a tick, from its
+  // job's land tick to its last: `land` is the first part's tick, and a
+  // save between them holds the parts landed so far and the job's output.
+  // The shape is the same, so nothing moves. A job saved before has its land
+  // tick on its last, so it lands whole, in one part. The version moves so
+  // an older build refuses a save made part way through a landing as one
+  // from a newer build, not as a damaged one.
+  47: (old) => ({ ...old, version: 48 }),
+  // Version 49 (M5-30, #569) lets an assignment job route several periods:
   // its saved output names them in `periods`, its figures laid out over
   // them. A job saved before routed one, named in `period`, laid out by
-  // edge, which is that layout for one period: only the name changes. The
-  // traffic gains, by period, the start tick of the last landed job that
-  // routed it (`periodFrom`), worked out from the rule before it.
-  47: (old) => ({ ...old, version: 48, jobs: jobsWithPeriods(old["jobs"]), traffic: trafficWithPeriodFrom(old["traffic"]) }),
+  // edge, which is that layout for one period: only the name changes. A
+  // job part way through landing keeps the parts it has landed; its output
+  // lands the rest as before. The traffic gains, by period, the start tick
+  // of the last job that routed it and finished landing (`periodFrom`),
+  // worked out from the rule before it.
+  48: (old) => ({ ...old, version: 49, jobs: jobsWithPeriods(old["jobs"]), traffic: trafficWithPeriodFrom(old["traffic"]) }),
 };
 
 /**
- * Version 47 traffic with version 48's `periodFrom` (#569). Before it a job
+ * Version 48 traffic with version 49's `periodFrom` (#569). Before it a job
  * routed one period, the one its start's game day fell on in the order of
  * PERIODS, one job a game day at the same tick of the day: so `from`'s job
  * routed that one, and each other period was routed last by the job of the
@@ -298,7 +308,7 @@ export function trafficWithPeriodFrom(value: unknown): unknown {
   return { ...traffic, periodFrom };
 }
 
-/** Version 47 jobs in flight, with each assignment's output naming the one period it routed as version 48's list of them (#569). */
+/** Version 48 jobs in flight, with each assignment's output naming the one period it routed as version 49's list of them (#569). */
 export function jobsWithPeriods(value: unknown): unknown {
   const jobs = value as { flight?: unknown } | null;
   if (!jobs || !Array.isArray(jobs.flight)) return value;
@@ -306,7 +316,7 @@ export function jobsWithPeriods(value: unknown): unknown {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null || !("period" in j.output)) return job;
     const { start, period, ...rest } = j.output as Record<string, unknown>;
-    // In the order version 48's outputs hold their fields.
+    // In the order version 49's outputs hold their fields.
     return { ...j, output: { start, periods: period, ...rest } };
   });
   return { ...jobs, flight };

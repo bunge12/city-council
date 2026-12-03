@@ -80,7 +80,10 @@ export interface TrafficBalance {
     /** Seconds the search prices each edge to: 1 over a whole power of two. */
     routeStepSeconds: SourcedValue;
     startTick: SourcedValue;
+    /** Ticks from a job's start to the last part of its landing, on which its whole output holds. */
     landAfterTicks: SourcedValue;
+    /** The ticks a job's output lands over, one part a tick, the last `landAfterTicks` after its start (#592). */
+    landTicks: SourcedValue;
     /** Zones along each side of a group, square, whose long trips share one search (#478). */
     groupZones: SourcedValue;
     /** A destination this many zones or fewer from its origin along both axes is near, and routed from the origin zone alone (#478). */
@@ -238,13 +241,15 @@ function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): st
     ...valueProblems(a["startTick"], { min: 1, max: ticksPerDay - 1, whole: true }, "assignment.startTick"),
     // At least a tick after its start; a job landing a day or more later would overlap the next.
     ...valueProblems(a["landAfterTicks"], { min: 1, max: ticksPerDay - 1, whole: true }, "assignment.landAfterTicks"),
+    // The first part lands at least a tick after the start.
+    ...valueProblems(a["landTicks"], { min: 1, max: Math.max(1, (a["landAfterTicks"] as { value?: number } | undefined)?.value ?? 1), whole: true }, "assignment.landTicks"),
     ...valueProblems(a["routeStepSeconds"], { min: 0, max: 1, aboveMin: true }, "assignment.routeStepSeconds"),
     ...(isPowerOfTwoStep((a["routeStepSeconds"] as { value?: unknown } | undefined)?.value) ? [] : ["assignment.routeStepSeconds.value must be 1 over a whole power of two, so sums of edges are exact"]),
     ...(typeof a["enabled"] === "boolean" ? [] : ["assignment.enabled must be true or false"]),
     ...valueProblems(a["groupZones"], { min: 1, max: 48, whole: true }, "assignment.groupZones"),
     ...valueProblems(a["nearZones"], { min: 0, max: 48, whole: true }, "assignment.nearZones"),
     ...scheduleProblems(a["schedule"]),
-    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "groupZones", "nearZones", "schedule"], "assignment"),
+    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "landTicks", "groupZones", "nearZones", "schedule"], "assignment"),
   ];
 }
 

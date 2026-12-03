@@ -332,9 +332,9 @@
       "name": "the assignment job's work on the scale city of 500,000 residents, its longest path as the Low class runs it: the trip table, the copies of the helpers' shares, and one of a game day's periods, on the worker that took it or on a helper, which rebuilds what it reads from its share",
       "unit": "ms",
       "statistic": "mean",
-      "budget": 1237,
+      "budget": 1200,
       "mode": "blocks",
-      "source": "issue #478: half the 2.475 s between the job's start and land ticks at 4x (landAfterTicks 99 in traffic.json). The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container for one period. Issue #569 moved what it measures, not the budget: a job routes a game day's periods, the two peaks every day and midday and night on alternate days, the worker that took it builds the trip table once and deals the periods to itself and its helpers, three on the Low class's eight threads, so what must fit the window is the longest path through the job: the table, then the shares copied for the helpers and the worker's own period, or a helper's share copied, rebuilt on the helper and its period routed. Each path is timed on its own and the longest mean held. 814, 897 and 929 ms for the worker's path and the two helpers', on the development container shared with another agent's bench, in a run where the inline day took 2.1 s; before the copies and the helpers' rebuild were timed, the worker's path alone was 730 to 1,050 ms, 852 mean"
+      "source": "issue #478, #592: half the 2.4 s the worker has at 4x, the 96 ticks from the job's start to the first of its landing parts (landAfterTicks 99 less landTicks 4 plus 1, in traffic.json); 1237 before #592, half of 2.475 s when the whole output landed on tick 99. The ratio of 2 is headroom for the Low reference class, a 2019 laptop of 8th-generation Intel U-series class, over the development container: its single core is about two thirds as fast, and slower when it throttles under load, and CI's slowest runners take about twice as long as the fastest, which the development container matches. 410 to 600 ms on the development container for one period. Issue #569 moved what it measures, not the budget: a job routes a game day's periods, the two peaks every day and midday and night on alternate days, the worker that took it builds the trip table once and deals the periods to itself and its helpers, three on the Low class's eight threads, so what must fit the window is the longest path through the job: the table, then the shares copied for the helpers and the worker's own period, or a helper's share copied, rebuilt on the helper and its period routed. Each path is timed on its own and the longest mean held. 814, 897 and 929 ms for the worker's path and the two helpers', on the development container shared with another agent's bench, in a run where the inline day took 2.1 s; before the copies and the helpers' rebuild were timed, the worker's path alone was 730 to 1,050 ms, 852 mean"
     },
     "assignment.jobInline": {
       "name": "the assignment job's work on the scale city of 500,000 residents on one thread, as a server runs it inline: a game day's periods",
@@ -342,7 +342,15 @@
       "statistic": "mean",
       "budget": 2475,
       "mode": "reports",
-      "source": "issue #569: what a server pays a game day to run the job inline on the start tick, as Node, a replay and the first server do. The budget is the 2.475 s window at 4x, which a server running the city at 4x cannot spend in one step either; it reports, as the multiplayer spike decides how a server runs the job. On the development container: 1.85 to 2.27 s, 2.0 mean, with another agent's runs on it, and about 1.3 s for it on a quiet one, from the 1.7 s four periods took in a job worker of its own. About 0.26 to 0.40 s on the 50,000 city and 0.78 to 1.0 s on the 200,000"
+      "source": "issue #569: what a server pays a game day to run the job inline on the start tick, as Node, a replay and the first server do. The budget is the 2.475 s from start to last landing part at 4x, which a server running the city at 4x cannot spend in one step either; it reports, as the multiplayer spike decides how a server runs the job. On the development container: 1.85 to 2.27 s, 2.0 mean, with another agent's runs on it, and about 1.3 s for it on a quiet one, from the 1.7 s four periods took in a job worker of its own. About 0.26 to 0.40 s on the 50,000 city and 0.78 to 1.0 s on the 200,000"
+    },
+    "assignment.landPart": {
+      "name": "one part of a morning peak's landing in the step, its apply and the road noise's catch-up, timed as the parts of a whole landing",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 10,
+      "mode": "blocks",
+      "source": "issue #592, new: 4.2 ms mean, 4.7 ms at most, on the scale city of 500,000 residents on the development container while another session loaded it, when the whole landing's catch-up (landvalue.roadNoise) read 11.5 against its 7.1 on a quiet container, so about 2.6 ms quiet. A landing pays it on each of its landTicks ticks in place of the whole catch-up and apply on one, so a runner twice as slow as a quiet container stays well inside 10. Since #569 a part writes each period the job routed, three of them, the morning peak among them"
     },
     "landvalue.roadNoise": {
       "name": "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",

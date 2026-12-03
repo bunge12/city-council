@@ -116,11 +116,15 @@ export const TEST_JOB_ELEMENTS = 20_000_000;
 
 const JOB_WORKER_TEXT = { running: "running", starting: "starting", none: "could not start: jobs run inline", failed: "failed: the city stops on the next land tick" } as const;
 
-/** One background job as the debug panel lists it. */
+/**
+ * One background job as the debug panel lists it. Its land tick is the
+ * first it lands on, which the step waits for its output on: an assignment
+ * lands in parts from there, one a tick (#592).
+ */
 export function jobLine(job: JobReport): string {
   const work = job.workMs === null ? (job.where === "inline" ? "runs inline on its land tick" : "running in the worker") : `${job.where === "inline" ? "inline" : "worker"} ${job.workMs.toFixed(1)} ms`;
   const wait = job.waiting ? ", the step is waiting for it" : job.waitMs > 0 ? `, the step waited ${job.waitMs.toFixed(1)} ms` : "";
-  return `#${job.id} ${job.kind}: ticks ${job.start} to ${job.land}, ${work}${wait}${job.landed ? ", landed" : ""}`;
+  return `#${job.id} ${job.kind}: started on tick ${job.start}, lands from tick ${job.land}, ${work}${wait}${job.landed ? ", landed" : ""}`;
 }
 
 /**

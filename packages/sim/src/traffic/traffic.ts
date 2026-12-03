@@ -45,6 +45,7 @@ import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwo
 import { ROAD_TYPES } from "../roads/balance";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
+import type { JobsState } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
 
@@ -285,6 +286,27 @@ export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period:
   return type && name ? directionLanes(type, dir) * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
 }
 
+/** An assignment landing in parts (assign.ts, #592): its job's start and land tick, and the parts it lands in, one a tick from the land tick. */
+export interface AssignmentLanding {
+  start: number;
+  land: number;
+  parts: number;
+}
+
+/**
+ * The assignment job in flight whose land tick `state` has reached, which
+ * is landing part by part, or null. Between its land tick and its last, a
+ * part lands in each step, so at a given tick the step may or may not have
+ * landed that tick's part yet.
+ */
+export function assignmentLanding(state: Readonly<SimState>): AssignmentLanding | null {
+  const last = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+  for (const job of state.jobs.flight) {
+    if (job.kind === "assignment" && job.land <= state.tick) return { start: job.start, land: job.land, parts: job.start + last - job.land + 1 };
+  }
+  return null;
+}
+
 /** Whether `seg` is a live road segment, the only kind that carries traffic. */
 export function isRoadSegment(net: RoadNetwork, seg: number): boolean {
   return isSegment(net, seg) && net.segNetwork[seg] === NETWORK_ROAD;
@@ -341,8 +363,14 @@ const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_P
 type ZoneFigure = keyof typeof ZONE_FIGURES;
 const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade"];
 
-/** Null when `value` is traffic a city at `tick` can hold, or what is wrong with it. */
-export function checkTraffic(value: unknown, tick: number): string | null {
+/**
+ * Null when `value` is traffic a city at `tick` can hold, or what is wrong
+ * with it. `landing` says an assignment's landing is part way through, so
+ * the per-period arrays may hold its first parts while `from` is still -1,
+ * before any job has landed (#592); otherwise a figure from no job is
+ * refused.
+ */
+export function checkTraffic(value: unknown, tick: number, landing = false): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "it is not an object";
   const t = value as Record<string, unknown>;
   const extra = Object.keys(t).find((key) => !FIELDS.includes(key));
@@ -368,7 +396,7 @@ export function checkTraffic(value: unknown, tick: number): string | null {
     if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
-  if (from === -1 && length !== 0) return "it has figures from no job";
+  if (from === -1 && length !== 0 && !landing) return "it has figures from no job";
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
@@ -400,11 +428,16 @@ export function finiteFigures(array: Float64Array): boolean {
 
 /**
  * How the traffic changed since a host last sent it (M5-13, protocol
- * version 37, each direction's figures since version 43, #568): the stamps
- * that changed, and every figure when a job landed, the per-zone ones too
- * since protocol version 39 (#480). Plain typed arrays: the stamps copies,
- * and the figures state's own, which the next landing writes into, so they
- * must not be moved: the transport copies them as it sends the delta.
+ * version 37, each direction's figures since version 43, #568, a
+ * landing's parts since version 44, #592): the stamps
+ * that changed, and the figures a landing wrote since. A whole landing, or
+ * one whose arrays were made new, sends every figure, the per-zone ones too
+ * since protocol version 39 (#480). A landing in parts (#592) sends each
+ * part's segments' figures alone, and with its last part `from` and the
+ * zones' figures. Plain typed arrays: the stamps and a part's figures
+ * copies, the whole figures state's own, which the next landing writes
+ * into, so they must not be moved: the transport copies them as it sends
+ * the delta.
  */
 export interface TrafficDelta {
   /** The stamp array's length now. */
@@ -412,46 +445,137 @@ export interface TrafficDelta {
   /** Segment ids whose stamp changed, ascending, and their stamps. */
   stampIds: Int32Array;
   stampTicks: Float64Array;
-  /** Every per-period figure and `from`, when a job landed since. */
+  /** Every per-period figure and `from`, when a job landed since and the parts below cannot carry it. */
   landed?: Omit<TrafficState, "stamp">;
+  /** The parts of a landing landed since, when `landed` is not sent. */
+  parts?: TrafficPartsDelta;
 }
 
-/** How `now` differs from `sent`, or undefined when it does not. Both are state's own traffic objects, each landing a new one with a new `from`. */
-export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>): TrafficDelta | undefined {
+/** The parts of an assignment's landing that landed since a host last sent the traffic (#592). */
+export interface TrafficPartsDelta {
+  /** How many parts the landing lands in: part `p` holds every segment id `seg` with `seg % parts === p`. */
+  parts: number;
+  /** The parts landed since, ascending. */
+  landed: Int32Array;
+  /** The length of the per-period arrays, which a part never changes when it goes this way. */
+  size: number;
+  /** Each landed part's segments' figures, `TRAFFIC_FIGURES` a segment, part by part and in id order within a part. */
+  volume: Float64Array;
+  freight: Float64Array;
+  time: Float64Array;
+  routed: Float64Array;
+  /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
+  zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade">;
+}
+
+/** Which parts of an assignment's landing landed in the steps since a host last sent the traffic: one job's, or `whole` for anything else. */
+export type LandedParts = { parts: number; landed: readonly number[] } | "whole";
+
+/**
+ * The parts of an assignment's landing (assign.ts, #592) that landed in the
+ * steps since the city was at `sentTick` with the jobs `sentJobs`, or null
+ * when none did. A step on tick `t` lands part `t - land` of a job between
+ * its land tick and its last, which leaves the jobs in flight after that
+ * step, so a job is looked for in the jobs sent as well as those now. Two
+ * landings in that time give `whole`.
+ */
+export function trafficPartsLanded(sentJobs: Readonly<JobsState>, state: Readonly<SimState>, sentTick: number): LandedParts | null {
+  if (state.tick <= sentTick) return null;
+  const after = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+  let found: LandedParts | null = null;
+  const seen = new Set<number>();
+  for (const job of [...sentJobs.flight, ...state.jobs.flight]) {
+    if (job.kind !== "assignment" || seen.has(job.id)) continue;
+    seen.add(job.id);
+    const last = job.start + after;
+    const first = Math.max(sentTick, job.land);
+    const end = Math.min(state.tick - 1, last);
+    if (first > end) continue;
+    if (found !== null) return "whole";
+    const landed: number[] = [];
+    for (let t = first; t <= end; t++) landed.push(t - job.land);
+    found = { parts: last - job.land + 1, landed };
+  }
+  return found;
+}
+
+/** How many segment ids of `segs` part `part` of `parts` holds. */
+function partSegments(segs: number, part: number, parts: number): number {
+  return part < segs ? Math.floor((segs - part - 1) / parts) + 1 : 0;
+}
+
+/**
+ * How `now` differs from `sent`, or undefined when it does not. Both are
+ * state's own traffic objects, each landing a new one with a new `from`. A
+ * part of a landing writes the figures in place and keeps `from` until the
+ * last (#592), so `landedParts` says which parts landed since
+ * (`trafficPartsLanded`), and only their segments' figures go. Without it a
+ * change of `from` sends every figure.
+ */
+export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<TrafficState>, landedParts: LandedParts | null = null): TrafficDelta | undefined {
   if (sent === now) return undefined;
   const ids: number[] = [];
   if (sent.stamp !== now.stamp) {
     for (let i = 0; i < now.stamp.length; i++) if (i >= sent.stamp.length || sent.stamp[i] !== now.stamp[i]) ids.push(i);
   }
-  const landed = sent.volume !== now.volume || sent.from !== now.from;
-  if (ids.length === 0 && !landed && sent.stamp.length === now.stamp.length) return undefined;
+  const moved = sent.from !== now.from;
+  const newArrays = sent.volume !== now.volume || sent.freight !== now.freight || sent.time !== now.time || sent.routed !== now.routed;
+  const whole = newArrays || landedParts === "whole" || (moved && landedParts === null);
+  const partly = whole ? null : landedParts;
+  if (ids.length === 0 && !whole && partly === null && sent.stamp.length === now.stamp.length) return undefined;
   const stampIds = Int32Array.from(ids);
-  return {
-    stampLength: now.stamp.length,
-    stampIds,
-    stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0),
+  const delta: TrafficDelta = { stampLength: now.stamp.length, stampIds, stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0) };
+  if (whole) {
     // State's own arrays, not copies: a host does not move them, so postMessage copies them on its way, before the next landing writes into them (#478).
-    ...(landed
-      ? {
-          landed: {
-            from: now.from,
-            periodFrom: now.periodFrom,
-            volume: now.volume,
-            freight: now.freight,
-            time: now.time,
-            routed: now.routed,
-            shopTrips: now.shopTrips,
-            shopWorkers: now.shopWorkers,
-            shopTripsMade: now.shopTripsMade,
-            freightCongested: now.freightCongested,
-            freightFree: now.freightFree,
-          },
-        }
-      : {}),
-  };
+    delta.landed = {
+      from: now.from,
+      periodFrom: now.periodFrom,
+      volume: now.volume,
+      freight: now.freight,
+      time: now.time,
+      routed: now.routed,
+      shopTrips: now.shopTrips,
+      shopWorkers: now.shopWorkers,
+      shopTripsMade: now.shopTripsMade,
+      freightCongested: now.freightCongested,
+      freightFree: now.freightFree,
+    };
+  } else if (partly !== null) delta.parts = partsDelta(now, partly, moved);
+  return delta;
 }
 
-/** `traffic` with `delta` applied: a new object, the arrays it changes new. */
+/** The figures of the segments of the parts `landedParts` names, copied out of `now`, and its zones' figures when `from` moved. */
+function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; landed: readonly number[] }, moved: boolean): TrafficPartsDelta {
+  const { parts } = landedParts;
+  const size = now.volume.length;
+  const segs = size / TRAFFIC_FIGURES;
+  const landed = Int32Array.from([...landedParts.landed].sort((a, b) => a - b));
+  let count = 0;
+  for (const part of landed) count += partSegments(segs, part, parts);
+  const out = { volume: new Float64Array(count * TRAFFIC_FIGURES), freight: new Float64Array(count * TRAFFIC_FIGURES), time: new Float64Array(count * TRAFFIC_FIGURES), routed: new Float64Array(count * TRAFFIC_FIGURES) };
+  let at = 0;
+  for (const part of landed) {
+    for (let seg = part; seg < segs; seg += parts) {
+      const from = seg * TRAFFIC_FIGURES;
+      out.volume.set(now.volume.subarray(from, from + TRAFFIC_FIGURES), at);
+      out.freight.set(now.freight.subarray(from, from + TRAFFIC_FIGURES), at);
+      out.time.set(now.time.subarray(from, from + TRAFFIC_FIGURES), at);
+      out.routed.set(now.routed.subarray(from, from + TRAFFIC_FIGURES), at);
+      at += TRAFFIC_FIGURES;
+    }
+  }
+  const zones = moved
+    ? { from: now.from, periodFrom: now.periodFrom, shopTrips: now.shopTrips, shopWorkers: now.shopWorkers, shopTripsMade: now.shopTripsMade, freightCongested: now.freightCongested, freightFree: now.freightFree }
+    : undefined;
+  return { parts, landed, size, ...out, ...(zones ? { zones } : {}) };
+}
+
+/**
+ * `traffic` with `delta` applied: a new object. Changed stamps and a whole
+ * landing's figures come in new arrays. A part's figures are written into
+ * `traffic`'s own per-period arrays, as the sim writes them (#592): a
+ * client's copy owns them, the transport having copied what it sent.
+ */
 export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: TrafficDelta): TrafficState {
   let stamp = traffic.stamp;
   if (delta.stampLength !== stamp.length || delta.stampIds.length > 0) {
@@ -459,17 +583,68 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
     stamp.set(traffic.stamp.length > delta.stampLength ? traffic.stamp.subarray(0, delta.stampLength) : traffic.stamp);
     delta.stampIds.forEach((id, i) => (stamp[id] = delta.stampTicks[i] ?? 0));
   }
-  return delta.landed ? { stamp, ...delta.landed } : { ...traffic, stamp };
+  if (delta.landed) return { stamp, ...delta.landed };
+  const p = delta.parts;
+  if (!p) return { ...traffic, stamp };
+  const { volume, freight, time, routed } = traffic;
+  const segs = p.size / TRAFFIC_FIGURES;
+  let at = 0;
+  for (const part of p.landed) {
+    for (let seg = part; seg < segs; seg += p.parts) {
+      const to = seg * TRAFFIC_FIGURES;
+      volume.set(p.volume.subarray(at, at + TRAFFIC_FIGURES), to);
+      freight.set(p.freight.subarray(at, at + TRAFFIC_FIGURES), to);
+      time.set(p.time.subarray(at, at + TRAFFIC_FIGURES), to);
+      routed.set(p.routed.subarray(at, at + TRAFFIC_FIGURES), to);
+      at += TRAFFIC_FIGURES;
+    }
+  }
+  return { ...traffic, stamp, ...(p.zones ?? {}) };
 }
 
-/** Null when `delta` is a traffic delta a client can apply, or what is wrong with it. */
-export function checkTrafficDelta(delta: unknown, tick: number): string | null {
+/**
+ * Null when `delta` is a traffic delta a client can apply, or what is wrong
+ * with it. With `current`, the traffic the client holds, the parts of a
+ * landing must also fit its arrays.
+ */
+export function checkTrafficDelta(delta: unknown, tick: number, current?: Readonly<TrafficState>): string | null {
   if (typeof delta !== "object" || delta === null) return "it is not an object";
-  const { stampLength, stampIds, stampTicks, landed } = delta as Record<string, unknown>;
+  const { stampLength, stampIds, stampTicks, landed, parts } = delta as Record<string, unknown>;
   if (!Number.isSafeInteger(stampLength) || (stampLength as number) < 0) return "its stamp length is not a whole number";
   if (!(stampIds instanceof Int32Array) || !(stampTicks instanceof Float64Array) || stampIds.length !== stampTicks.length) return "its stamps are malformed";
   for (const id of stampIds) if (id < 0 || id >= (stampLength as number)) return "a stamp's id is out of range";
   for (const s of stampTicks) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
-  if (landed === undefined) return null;
-  return checkTraffic({ stamp: new Float64Array(0), ...(landed as object) }, tick);
+  if (landed !== undefined && parts !== undefined) return "it has both a whole landing and parts of one";
+  // A whole landing's figures may come before `from` moves, while a city's first landing is landing in parts (#592).
+  if (landed !== undefined) return checkTraffic({ stamp: new Float64Array(0), ...(landed as object) }, tick, true);
+  if (parts === undefined) return null;
+  return checkPartsDelta(parts, tick, current);
+}
+
+/** What is wrong with the parts of a landing in a traffic delta, or null. */
+function checkPartsDelta(value: unknown, tick: number, current: Readonly<TrafficState> | undefined): string | null {
+  if (typeof value !== "object" || value === null) return "its parts are not an object";
+  const p = value as Record<string, unknown>;
+  const { parts, landed, size, zones } = p;
+  if (!Number.isSafeInteger(parts) || (parts as number) < 1) return "its number of parts is not a whole number of at least 1";
+  if (!(landed instanceof Int32Array) || landed.length === 0) return "its parts landed are malformed";
+  for (let i = 0; i < landed.length; i++) {
+    const part = landed[i] as number;
+    if (part < 0 || part >= (parts as number) || (i > 0 && part <= (landed[i - 1] as number))) return "its parts landed are not ascending parts of the landing";
+  }
+  if (!Number.isSafeInteger(size) || (size as number) < 0 || (size as number) % TRAFFIC_FIGURES !== 0) return "its figures' length is not whole segments";
+  if (current && current.volume.length !== size) return "its parts do not fit the figures held";
+  const segs = (size as number) / TRAFFIC_FIGURES;
+  let count = 0;
+  for (const part of landed) count += partSegments(segs, part, parts as number);
+  for (const key of PER_PERIOD) {
+    const array = p[key];
+    if (!(array instanceof Float64Array)) return `its parts' ${key} is not a Float64Array`;
+    if (array.length !== count * TRAFFIC_FIGURES) return `its parts' ${key} is not the figures of their segments`;
+    if (!finiteFigures(array)) return `its parts' ${key} holds a figure that is not a finite number of at least 0`;
+  }
+  if (zones === undefined) return null;
+  if (typeof zones !== "object" || zones === null) return "its zones' figures are not an object";
+  const empty = new Float64Array(0);
+  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, ...(zones as object) }, tick, true);
 }

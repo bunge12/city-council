@@ -22,7 +22,10 @@
 // assignment lands, or a command touches a segment, which empties it until
 // the next landing (traffic/traffic.ts). Either puts a new traffic object
 // in state, so a look at it tells whether anything can have changed, and
-// only then are the segments walked.
+// only then are the segments walked. An assignment lands in parts, one a
+// tick, each every few segment ids (traffic/assign.ts, #592), and only the
+// ids of the parts landed since are walked, so the work of a landing
+// spreads over its ticks as the figures do.
 //
 // Distances use add, multiply, divide and `Math.sqrt` only (CLAUDE.md
 // rule 6). A curve is measured as a chain of straight pieces, the same
@@ -32,7 +35,7 @@ import { ROAD_TYPES } from "../roads/balance";
 import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, trafficVolume } from "../traffic/traffic";
+import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, assignmentLanding, isRoadSegment, loadOf, trafficIndex, trafficVolume, type AssignmentLanding } from "../traffic/traffic";
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -81,6 +84,15 @@ export interface RoadNoise {
   band: Float64Array;
   /** The traffic in state the above are for, or null before the first catch-up. */
   traffic: TrafficState | null;
+  /**
+   * The assignment landing in parts when the above were last brought up to
+   * date, by its job's start, -1 for none; how many parts it lands in; and
+   * how many of them the above surely hold, which every catch-up after
+   * walks again from (`catchUpRoadNoise`).
+   */
+  landing: number;
+  landingParts: number;
+  partsSeen: number;
 }
 
 /** A box on the map whose land values may have changed: x0, z0, x1, z1. */
@@ -88,7 +100,7 @@ export type NoteBox = (x0: number, z0: number, x1: number, z1: number) => void;
 
 /** Empty: no segment stamped. `catchUpRoadNoise` fills it. */
 export function createRoadNoise(): RoadNoise {
-  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), band: new Float64Array(0), traffic: null };
+  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), band: new Float64Array(0), traffic: null, landing: -1, landingParts: 0, partsSeen: 0 };
 }
 
 /** Numbers kept per segment for its bands: the noise band's ends, the congestion band's, and the stamp. */
@@ -337,12 +349,26 @@ export function roadNoiseBehind(noise: RoadNoise, state: SimState): boolean {
  * and `note`, when given, hears of the ground whose land value that may
  * have moved. Costs nothing when nothing in state could have changed it.
  *
- * A landing brings new volumes, and every segment id is looked at. A road
- * command leaves the volumes as they were and stamps the segments it
- * touched (traffic/traffic.ts), and a segment's figures, shape, type and
- * level change only with its stamp, so only the ids whose stamp moved since
- * the last catch-up are looked at: the same segments the walk over every id
- * would have found changed (#583).
+ * Only the segment ids that can have changed since the last catch-up are
+ * looked at, and every one of them is: the same segments a walk over every
+ * id would find changed.
+ *
+ * - A road command leaves the volumes as they were and stamps the segments
+ *   it touched (traffic/traffic.ts), and a segment's figures, shape, type
+ *   and level change only with its stamp, so the ids whose stamp moved
+ *   (#583).
+ * - An assignment lands in parts, one a tick (traffic/assign.ts, #592),
+ *   and the part of a tick writes every `parts`th id. Until its last part
+ *   `from` stays, so the ids of the parts landed since. At a tick in the
+ *   landing the step may not have landed that tick's part yet, so a catch-up
+ *   walks it and counts it seen only from the next tick on.
+ * - On the last part `from` moves to the job's start, and a segment a
+ *   command touched between the last job's start and this one's begins to
+ *   hold its figures. So the parts not yet seen, and those segments.
+ *
+ * Anything else, such as the first catch-up, a city loaded, a copy given new
+ * figures by a delta (protocol/mirror.ts in the client) or a landing whose
+ * parts it never saw, walks every id.
  */
 export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteBox): void {
   if (!roadNoiseBehind(noise, state)) return;
@@ -350,69 +376,105 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   const traffic = state.traffic;
   noise.traffic = traffic;
   grow(noise, segmentIdLimit(state.roads));
-  const { stamp } = traffic;
-  if (before && onlyStampsMoved(before, traffic)) {
-    // The ids where the new stamps differ. Past the end of the old ones a stamp read 0.
-    const old = before.stamp;
-    const ids = noise.strength.length;
-    const shared = Math.min(old.length, stamp.length, ids);
-    for (let seg = 0; seg < shared; seg++) if (old[seg] !== stamp[seg]) lookAgain(noise, state, seg, note);
-    const end = Math.min(Math.max(old.length, stamp.length), ids);
-    for (let seg = shared; seg < end; seg++) {
-      if ((seg < old.length ? old[seg] : 0) !== (seg < stamp.length ? stamp[seg] : 0)) lookAgain(noise, state, seg, note);
+  const landing = assignmentLanding(state);
+  // The tracked landing's last part landed since: `from` moved to its start, and the figures are the ones its parts wrote.
+  const finished = before !== null && noise.landing >= 0 && traffic.from === noise.landing && before.from !== traffic.from && before.volume === traffic.volume;
+  if (before && (finished || (before.from === traffic.from && (landing || before.volume === traffic.volume)))) {
+    if (before.stamp !== traffic.stamp) stampsMoved(noise, state, before.stamp, note);
+    if (finished) {
+      walk(noise, state, noise.partsSeen, noise.landingParts, noise.landingParts, note);
+      beganToHold(noise, state, before.from, traffic.from, note);
+      noise.landing = -1;
+    }
+    if (landing) {
+      // Parts up to this tick's, which the step may have landed already.
+      const may = Math.min(landing.parts, state.tick - landing.land + 1);
+      walk(noise, state, noise.landing === landing.start ? noise.partsSeen : 0, may, landing.parts, note);
+      track(noise, landing, may - 1);
     }
     return;
   }
-  // Read once: this walks every segment id on each landing (CONTRIBUTING, "A red soak").
+  walk(noise, state, 0, 1, 1, note);
+  noise.landing = -1;
+  // Every id walked: the landing under way, if any, is seen up to the tick before this.
+  if (landing) track(noise, landing, Math.min(landing.parts, state.tick - landing.land));
+}
+
+/** Notes that `landing`'s first `seen` parts are surely in `noise`. */
+function track(noise: RoadNoise, landing: AssignmentLanding, seen: number): void {
+  noise.landing = landing.start;
+  noise.landingParts = landing.parts;
+  noise.partsSeen = Math.max(0, seen);
+}
+
+/** Looks again at every segment id whose stamp in state differs from `old`. Past the end of either a stamp reads 0. */
+function stampsMoved(noise: RoadNoise, state: SimState, old: Float64Array, note: NoteBox | undefined): void {
+  const { stamp } = state.traffic;
+  const ids = noise.strength.length;
+  const shared = Math.min(old.length, stamp.length, ids);
+  for (let seg = 0; seg < shared; seg++) if (old[seg] !== stamp[seg]) lookAgain(noise, state, seg, note);
+  const end = Math.min(Math.max(old.length, stamp.length), ids);
+  for (let seg = shared; seg < end; seg++) {
+    if ((seg < old.length ? old[seg] : 0) !== (seg < stamp.length ? stamp[seg] : 0)) lookAgain(noise, state, seg, note);
+  }
+}
+
+/** Looks again at every segment id stamped at or after `from` and before `to`: those that hold their figures once `from` moves to `to`. */
+function beganToHold(noise: RoadNoise, state: SimState, from: number, to: number, note: NoteBox | undefined): void {
+  const { stamp } = state.traffic;
+  const end = Math.min(stamp.length, noise.strength.length);
+  for (let seg = 0; seg < end; seg++) {
+    const s = stamp[seg] as number;
+    if (s >= from && s < to) lookAgain(noise, state, seg, note);
+  }
+}
+
+/**
+ * Looks again at every segment id `seg` with `seg % stride` from `first` up
+ * to `last`, and brings each whose morning volume moved up to date: the ids
+ * of an assignment's parts `first` to `last` of `stride`, or with a stride of
+ * 1 every id.
+ */
+function walk(noise: RoadNoise, state: SimState, first: number, last: number, stride: number, note: NoteBox | undefined): void {
+  // Read once: on a whole walk this looks at every segment id (CONTRIBUTING, "A red soak").
+  const traffic = state.traffic;
   const net = state.roads;
   const limit = segmentIdLimit(net);
   const { seen } = noise;
-  const { volume, from } = traffic;
+  const { volume, from, stamp } = traffic;
   const stamps = stamp.length;
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_FIGURES) : 0;
   // `isRoadSegment`, over locals. Past the id limit no segment ever was, so each id there has stayed at nothing.
   const { segFlags, segNetwork } = net;
   const { band } = noise;
-  for (let seg = 0; seg < limit; seg++) {
-    const live = ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
-    // `trafficVolume` each way (#568), inline.
-    const stamped = seg < stamps ? (stamp[seg] as number) : 0;
-    const holds = live && seg < covered && stamped < from;
-    const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
-    const v0 = holds ? (volume[at] as number) : 0;
-    const v1 = holds ? (volume[at + 1] as number) : 0;
-    if (v0 === seen[2 * seg] && v1 === seen[2 * seg + 1]) continue;
-    // Inside both bands, on the stamp they were worked out at: the same noise and congestion (#569).
-    const b = seg * BAND;
-    if (live && band[b + 4] === stamped) {
-      const sum = v0 + v1;
-      if (sum >= (band[b] as number) && sum < (band[b + 1] as number)) {
-        const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
-        const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
-        const worst = l0 > l1 ? l0 : l1;
-        if (worst >= (band[b + 2] as number) && worst < (band[b + 3] as number)) {
-          seen[2 * seg] = v0;
-          seen[2 * seg + 1] = v1;
-          continue;
+  for (let part = first; part < last; part++) {
+    for (let seg = part; seg < limit; seg += stride) {
+      const live = ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
+      // `trafficVolume` each way (#568), inline.
+      const stamped = seg < stamps ? (stamp[seg] as number) : 0;
+      const holds = live && seg < covered && stamped < from;
+      const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
+      const v0 = holds ? (volume[at] as number) : 0;
+      const v1 = holds ? (volume[at + 1] as number) : 0;
+      if (v0 === seen[2 * seg] && v1 === seen[2 * seg + 1]) continue;
+      // Inside both bands, on the stamp they were worked out at: the same noise and congestion (#569).
+      const b = seg * BAND;
+      if (live && band[b + 4] === stamped) {
+        const sum = v0 + v1;
+        if (sum >= (band[b] as number) && sum < (band[b + 1] as number)) {
+          const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
+          const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
+          const worst = l0 > l1 ? l0 : l1;
+          if (worst >= (band[b + 2] as number) && worst < (band[b + 3] as number)) {
+            seen[2 * seg] = v0;
+            seen[2 * seg + 1] = v1;
+            continue;
+          }
         }
       }
+      catchUpSegment(noise, state, seg, live, v0, v1, note);
     }
-    catchUpSegment(noise, state, seg, live, v0, v1, note);
   }
-}
-
-/**
- * Whether `now` is `before` with other stamps: every other part the same
- * object. A landing puts new figures in state (traffic/assign.ts), and may
- * write the volumes into the arrays it had, so the volumes alone do not
- * tell; its per-zone figures are new arrays each time.
- */
-function onlyStampsMoved(before: TrafficState, now: TrafficState): boolean {
-  const b = before as unknown as Record<string, unknown>;
-  const n = now as unknown as Record<string, unknown>;
-  for (const key in n) if (key !== "stamp" && n[key] !== b[key]) return false;
-  for (const key in b) if (!(key in n)) return false;
-  return true;
 }
 
 /** Cells stand up to the zone depth from their road; a cell reads the square its centre is in. */
