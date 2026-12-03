@@ -32,8 +32,7 @@ import { ROAD_TYPES } from "../roads/balance";
 import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, isRoadSegment, trafficIndex, trafficRoadVolume, trafficWorstLoad } from "../traffic/traffic";
-
+import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, isRoadSegment, trafficIndex } from "../traffic/traffic";
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -105,10 +104,10 @@ function isElevated(level: number): boolean {
  * tunnel makes it along `mouthLength` from its other end, at the ground
  * reach; an elevated road, or a ramp up to one, reaches farther.
  */
-function noiseOf(state: SimState, seg: number, out: Float64Array, o: number): number {
+function noiseOf(state: SimState, seg: number, volume: number, out: Float64Array, o: number): number {
   const net = state.roads;
   const type = net.segType[seg] ?? 0;
-  const strength = noiseStrength(type, trafficRoadVolume(state, seg, MORNING_PEAK) / PEAK_HOURS);
+  const strength = noiseStrength(type, volume / PEAK_HOURS);
   if (strength <= 0) return 0;
   const la = net.segLevelA[seg] ?? 0;
   const lb = net.segLevelB[seg] ?? 0;
@@ -283,6 +282,9 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   // Read once: this walks every segment id on each landing and each road command (CONTRIBUTING, "A red soak").
   const { volume, stamp, from } = state.traffic;
   const stamps = stamp.length;
+  // Each road type's morning peak capacity each way, as `trafficCapacity` gives it, worked out once: a `trafficLoad` a segment and direction slowed the walk (#568).
+  const capacityAhead = ROAD_TYPES.map((t) => directionLanes(t, FORWARD) * t.capacityPerLane * PEAK_HOURS);
+  const capacityBack = ROAD_TYPES.map((t) => directionLanes(t, BACKWARD) * t.capacityPerLane * PEAK_HOURS);
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_FIGURES) : 0;
   // Cells stand up to the zone depth from their road; a cell reads the square its centre is in.
   const depth = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
@@ -296,7 +298,16 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
     if (v0 === seen[2 * seg] && v1 === seen[2 * seg + 1]) continue;
     seen[2 * seg] = v0;
     seen[2 * seg + 1] = v1;
-    const c = live ? congestionPoints(trafficWorstLoad(state, seg, MORNING_PEAK)) : 0;
+    // `trafficLoad` each way, inline: congestion reads the fuller direction (#568).
+    let c = 0;
+    if (live) {
+      const type = net.segType[seg] ?? 0;
+      const ahead = capacityAhead[type] ?? 0;
+      const back = capacityBack[type] ?? 0;
+      const l0 = v0 !== 0 && ahead > 0 ? v0 / ahead : 0;
+      const l1 = v1 !== 0 && back > 0 ? v1 / back : 0;
+      c = congestionPoints(l0 > l1 ? l0 : l1);
+    }
     if (c !== congestion[seg]) {
       congestion[seg] = c;
       if (note && live) {
@@ -309,7 +320,8 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
         note(Math.min(ax, bx, cx) - depth, Math.min(az, bz, cz) - depth, Math.max(ax, bx, cx) + depth, Math.max(az, bz, cz) + depth);
       }
     }
-    const s = live ? noiseOf(state, seg, fresh, 0) : 0;
+    const s = live ? noiseOf(state, seg, v0 + v1, fresh, 0) : 0;
+
     const was = strength[seg] as number;
     const o = seg * STRIDE;
     if (s === was && (s === 0 || sameShape(shape, o))) continue;
