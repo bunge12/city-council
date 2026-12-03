@@ -280,6 +280,69 @@ export function countPop(state: SimState, id: number, sign: 1 | -1): void {
   if (sign > 0) keepHighest(stats);
 }
 
+/** Adds `by` to `sums[at]`. */
+const add = (sums: number[], at: number, by: number): void => {
+  sums[at] = (sums[at] ?? 0) + by;
+};
+
+/**
+ * Takes live pops `ids` out of the running totals: what `countPop` with
+ * sign -1 takes for each, summed first so each total moves once (#595).
+ * The sums are whole numbers, exact in a float64, so the totals come out
+ * as one pop at a time leaves them.
+ */
+export function uncountPops(state: SimState, ids: readonly number[]): void {
+  const p = state.pops;
+  const b = state.buildings;
+  const grace = p.graceDays as Uint8Array | undefined;
+  const commutes = p.commute as Uint16Array | undefined;
+  const byDensity = new Array<number>(DENSITIES).fill(0);
+  const byEducation = new Array<number>(POP_LEVELS).fill(0);
+  const byWealth = new Array<number>(POP_LEVELS).fill(0);
+  let population = 0;
+  let satisfaction = 0;
+  let employed = 0;
+  let unemployed = 0;
+  let unemployedNew = 0;
+  let withChildren = 0;
+  let commuteSeconds = 0;
+  let commuteWorkers = 0;
+  for (const id of ids) {
+    const size = p.size[id] ?? 0;
+    const children = p.children[id] ?? 0;
+    const home = p.home[id] ?? 0;
+    const workers = workersFor(size, children);
+    population += size;
+    if (home !== NO_HOME) add(byDensity, Math.min(DENSITIES, Math.max(1, b.density[home] ?? 1)) - 1, size);
+    add(byEducation, Math.min(POP_LEVELS - 1, p.education[id] ?? 0), size);
+    add(byWealth, Math.min(POP_LEVELS - 1, p.wealth[id] ?? 0), size);
+    satisfaction += size * (p.satisfaction[id] ?? 0);
+    const jobless = (p.work[id] ?? NO_WORK) === NO_WORK;
+    if (jobless) unemployed += workers;
+    else employed += workers;
+    if (jobless && (grace?.[id] ?? 0) > 0) unemployedNew += workers;
+    if (children) withChildren++;
+    const commute = commutes?.[id] ?? 0;
+    if (commute > 0) {
+      commuteSeconds += workers * commute;
+      commuteWorkers += workers;
+    }
+  }
+  const t = state.stats.totals;
+  bump(t, "population", -population);
+  bump(t, "pops", -ids.length);
+  byDensity.forEach((people, i) => bump(t, RESIDENTS_BY_DENSITY[i], -people));
+  byEducation.forEach((people, i) => bump(t, RESIDENTS_BY_EDUCATION[i], -people));
+  byWealth.forEach((people, i) => bump(t, RESIDENTS_BY_WEALTH[i], -people));
+  bump(t, "residentSatisfaction", -satisfaction);
+  bump(t, "workersUnemployed", -unemployed);
+  bump(t, "workersEmployed", -employed);
+  bump(t, "workersUnemployedNew", -unemployedNew);
+  bump(t, "popsWithChildren", -withChildren);
+  bump(t, "commuteSeconds", -commuteSeconds);
+  bump(t, "commuteWorkers", -commuteWorkers);
+}
+
 /**
  * Adds building `id`'s jobs filled, as the pop index has them now, to the
  * running totals, or takes them out with `sign` -1. pops.ts takes a

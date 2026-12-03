@@ -40,7 +40,7 @@ import { homeRoom, isAbandoned, isBuilding, type BuildingState } from "../buildi
 import { buildingJobs } from "../buildings/jobs";
 import { capacityOf, resized, type AnyTypedArray } from "../roads/network";
 import type { SimState } from "../state";
-import { countCommutes, countEmployment, countFilled, countHomeDensity, countNewcomersUnemployed, countPop, countSatisfaction } from "../stats/stats";
+import { countCommutes, countEmployment, countFilled, countHomeDensity, countNewcomersUnemployed, countPop, countSatisfaction, uncountPops } from "../stats/stats";
 import { DAYS_LOW_LIMIT, GRACE_DAYS_LIMIT, POPS_BALANCE } from "./balance";
 import { notePopBuilding } from "./changes";
 import { jobsProblem } from "./open-jobs";
@@ -530,8 +530,49 @@ export function removeHomelessPops(state: SimState, ids: readonly number[]): voi
     if (!isPop(p, id) || p.home[id] !== NO_HOME || named.has(id)) throw new RangeError(`pop ${id} is not a pop with no home, named once`);
     named.add(id);
   }
+  removeRows(state, ids);
+}
+
+/**
+ * Removes live pops `ids`, each named once, as `removePop` would one at a
+ * time in that order: the satisfaction system sends a tick's departures
+ * away together (#595). Those with no home leave the queue of displaced
+ * pops in one pass over it. Throws, changing nothing, if any is not a live
+ * pop or is named twice.
+ */
+export function removePops(state: SimState, ids: readonly number[]): void {
+  const p = state.pops;
+  const named = new Set<number>();
+  let homeless: Set<number> | undefined;
+  for (const id of ids) {
+    if (!isPop(p, id) || named.has(id)) throw new RangeError(`pop ${id} is not a live pop named once`);
+    named.add(id);
+    if (p.home[id] === NO_HOME) (homeless ??= new Set()).add(id);
+  }
+  if (homeless) p.displaced = p.displaced.filter((id) => !homeless.has(id));
+  removeRows(state, ids);
+}
+
+/**
+ * Takes live pops `ids` out of the totals and the index, clears their rows
+ * and puts them on the free list, with one growth of it. The totals each
+ * pop adds move once for the lot (`uncountPops`); the jobs filled at a
+ * workplace are taken out and put back around each pop's unlinking, as
+ * `clearPop` does, since their split by kind is not a sum.
+ */
+function removeRows(state: SimState, ids: readonly number[]): void {
   if (ids.length === 0) return;
-  for (const id of ids) clearPop(state, id);
+  const p = state.pops;
+  const index = popIndexOf(state);
+  uncountPops(state, ids);
+  for (const id of ids) {
+    const work = p.work[id] ?? NO_WORK;
+    if (work !== NO_WORK) countFilled(state, work, -1);
+    unlinkWork(index, p, id);
+    unlinkHome(index, p, id);
+    if (work !== NO_WORK) countFilled(state, work, 1);
+    clearRow(p, id);
+  }
   const free = resized(p.free, p.free.length + ids.length);
   free.set(ids, p.free.length);
   p.free = free;
