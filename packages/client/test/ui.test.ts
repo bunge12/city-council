@@ -1,13 +1,14 @@
 // The UI shell's pure parts: formatting, the tick rate readout, shortcuts
 // and seeds. Components themselves are checked in the Playwright walkthrough.
 import { describe, expect, it } from "vitest";
-import { gameDate } from "@city-council/sim";
+import { TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, gameDate } from "@city-council/sim";
 import { formatGameDate, formatMoneyShort, formatSpeed } from "../src/ui/format";
 import { TickRateMeter } from "../src/ui/rate";
 import { parseSeed, randomSeed } from "../src/ui/seed";
 import { DRAW_MODES, TOOL_ROAD_TYPES } from "../src/tools/road-tool";
 import { SHORTCUTS, shortcutFor, toggledSpeed, type KeyPress } from "../src/ui/shortcuts";
-import { closeOverlay, setPanel, setViewReadout, toggleOverlay, togglePanel, useUi, useViewReadout } from "../src/ui/store";
+import { closeOverlay, setPanel, setViewReadout, showCar, toggleOverlay, togglePanel, useCarPanel, useUi, useViewReadout } from "../src/ui/store";
+import { progressLabel, progressPercent, tripEnds } from "../src/ui/CarPanel";
 import { columnOrder, escapeTarget, stacked, stackedForOverlay, stackedForTool } from "../src/ui/windows";
 
 describe("formatMoneyShort", () => {
@@ -274,6 +275,35 @@ describe("the order Escape closes windows in (issue #332)", () => {
     expect(stackedForOverlay(["tool"], "zoning", null)).toEqual(["tool"]);
     const same = ["overlay"] as const;
     expect(stackedForOverlay(same, "landValue", "landValue")).toBe(same);
+  });
+
+  it("counts the car panel as a window, so Escape closes it and lets a followed car go", () => {
+    useUi.setState({ windows: [], statsOpen: false, tool: null, overlay: null });
+    setPanel("stats", true);
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeName: "House", placeName: "Office", going: "Driving to work" };
+    showCar(car);
+    useCarPanel.setState({ following: true });
+    expect(escapeTarget(useUi.getState().windows)).toBe("car");
+    showCar(null);
+    expect(useCarPanel.getState()).toMatchObject({ car: null, following: false });
+    expect(useUi.getState().windows).toEqual(["stats"]);
+    useUi.setState({ windows: [], statsOpen: false });
+  });
+
+  it("says how far a car is along its route", () => {
+    expect(progressPercent({ done: 620, length: 1000 })).toBe(62);
+    expect(progressPercent({ done: 0, length: 0 })).toBe(100);
+    expect(progressLabel({ done: 600, length: 2000 }, false)).toBe("30% of the way, 1.4 km to go");
+    expect(progressLabel({ done: 1000, length: 1234 }, false)).toBe("81% of the way, 230 m to go");
+    expect(progressLabel(null, false)).toBe("Gone");
+    expect(progressLabel(null, true)).toBe("Arrived");
+  });
+
+  it("names a car's origin and destination in the order it drives between them", () => {
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeName: "House", placeName: "Office", going: "" };
+    expect(tripEnds(car)).toMatchObject({ origin: { building: 1, role: "home", label: "Home" }, destination: { building: 2, role: "place", label: "Workplace" } });
+    expect(tripEnds({ ...car, trip: TRIP_HOME })).toMatchObject({ origin: { building: 2, label: "Workplace" }, destination: { building: 1, label: "Home" } });
+    expect(tripEnds({ ...car, trip: TRIP_SHOPPING })).toMatchObject({ origin: { building: 1 }, destination: { building: 2, label: "Shop" } });
   });
 
   it("puts the land value overlay away on Escape, back to zoning while a tool brings it", () => {
