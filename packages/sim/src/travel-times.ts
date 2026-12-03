@@ -9,7 +9,8 @@
 // table holds, for every two zones, the seconds from one source to the
 // other by the quickest road route at the morning peak, rounded to the
 // second: one search from each source gives a row. An edge costs its
-// segment's congested time in the morning peak plus the delay of the
+// segment's congested time in the morning peak the way the edge drives it
+// (#568) plus the delay of the
 // junction it enters (roads/junctions.ts, #488). Two buildings in one zone
 // get `sameZoneSeconds` from routing.json instead, so a pop can work next
 // door.
@@ -64,7 +65,7 @@ import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./road
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { MORNING_PEAK, isRoadSegment, trafficTime } from "./traffic/traffic";
+import { BACKWARD, FORWARD, MORNING_PEAK, isRoadSegment, trafficTime } from "./traffic/traffic";
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
@@ -461,21 +462,22 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
     const outB = sided ? from(nodeB, 2 * seg + 1) : b;
     const inA = sided ? into(nodeA, 2 * seg) : a;
     const inB = sided ? into(nodeB, 2 * seg + 1) : b;
-    // The segment's congested time as the rebuild's copy holds it, or its free-flow time where the copy has none.
-    const held = seg < copied ? (based[seg] ?? 0) : 0;
+    // Each way's congested time as the rebuild's copy holds it, by edge (#568), or its free-flow time where the copy has none.
+    const heldForward = 2 * seg + 1 < copied ? (based[2 * seg] ?? 0) : 0;
+    const heldBack = 2 * seg + 1 < copied ? (based[2 * seg + 1] ?? 0) : 0;
     const forward = edgeTime[2 * seg] ?? noEdge;
     if (forward !== noEdge) {
       const e = cursor[outA] ?? 0;
       cursor[outA] = e + 1;
       to[e] = inB;
-      time[e] = (held > 0 ? held : forward) + (delay[nodeB] ?? 0);
+      time[e] = (heldForward > 0 ? heldForward : forward) + (delay[nodeB] ?? 0);
     }
     const back = edgeTime[2 * seg + 1] ?? noEdge;
     if (back !== noEdge) {
       const e = cursor[outB] ?? 0;
       cursor[outB] = e + 1;
       to[e] = inA;
-      time[e] = (held > 0 ? held : back) + (delay[nodeA] ?? 0);
+      time[e] = (heldBack > 0 ? heldBack : back) + (delay[nodeA] ?? 0);
     }
   }
   tt.zoneOf = room(tt.zoneOf, n, (k) => new Int32Array(k));
@@ -793,23 +795,29 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
 }
 
 /**
- * By segment id: each live road segment's congested time in the morning
- * peak as the traffic in state holds it (traffic.ts), its free-flow time
- * where no job's figures hold, and 0 for every other id. What a rebuild
- * reads (#479). Rounded to a 32-bit float, about 4 bytes a segment in a save.
+ * By edge, `2 * seg + dir` for each segment id and direction (#568): each
+ * live road segment's congested time in the morning peak the way the edge
+ * drives it, as the traffic in state holds it (traffic.ts), its free-flow
+ * time where no job's figures hold, and 0 for every other id. What a
+ * rebuild reads (#479). Rounded to a 32-bit float, about 8 bytes a segment
+ * in a save.
  */
 export function congestedBasis(state: SimState): Float32Array {
   const net = state.roads;
   const segs = segmentIdLimit(net);
-  const basis = new Float32Array(segs);
-  for (let seg = 0; seg < segs; seg++) if (isRoadSegment(net, seg)) basis[seg] = trafficTime(state, seg, MORNING_PEAK);
+  const basis = new Float32Array(2 * segs);
+  for (let seg = 0; seg < segs; seg++) {
+    if (!isRoadSegment(net, seg)) continue;
+    basis[2 * seg] = trafficTime(state, seg, MORNING_PEAK, FORWARD);
+    basis[2 * seg + 1] = trafficTime(state, seg, MORNING_PEAK, BACKWARD);
+  }
   return basis;
 }
 
-/** Whether two copies of the congested times hold the same time for every segment. */
+/** Whether two copies of the congested times hold the same time for every edge. */
 function sameBasis(a: Float32Array, b: Float32Array): boolean {
   if (a.length !== b.length) return false;
-  for (let seg = 0; seg < a.length; seg++) if (a[seg] !== b[seg]) return false;
+  for (let e = 0; e < a.length; e++) if (a[e] !== b[e]) return false;
   return true;
 }
 
@@ -840,6 +848,7 @@ export function travelAfterAssignment(state: SimState): void {
 export function checkTravelBasis(value: unknown): string | null {
   if (value === null) return null;
   if (!(value instanceof Float32Array)) return "it is not a Float32Array or null";
+  if (value.length % 2 !== 0) return "it is not two directions a segment";
   for (const t of value) if (!(t >= 0 && t < Infinity)) return "it holds a time that is not a finite number of seconds of at least 0";
   return null;
 }

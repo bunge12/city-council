@@ -72,7 +72,7 @@ import { yearDays, TIME_BALANCE } from "../calendar";
 import { NO_BUILDING, buildingChunks } from "../buildings/where";
 import { NONE } from "../roads/network";
 import { ROUTING_BALANCE } from "../roads/routing";
-import { MORNING_PEAK, trafficLoad } from "../traffic/traffic";
+import { MORNING_PEAK, trafficWorstLoad } from "../traffic/traffic";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-times";
 import { buildingJobs } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
@@ -152,11 +152,11 @@ export function streetLoss(load: number): number {
   return loss > most ? most : loss;
 }
 
-/** Volume over capacity at the morning peak on the segment pop `id`'s home fronts, 0 for a pop with no home. */
+/** Volume over capacity at the morning peak on the segment pop `id`'s home fronts, in its fuller direction (#568), 0 for a pop with no home. */
 export function homeStreetLoad(state: SimState, id: number): number {
   const home = state.pops.home[id] ?? NO_HOME;
   if (home === NO_HOME) return 0;
-  return trafficLoad(state, state.buildings.firstSeg[home] ?? 0, MORNING_PEAK);
+  return trafficWorstLoad(state, state.buildings.firstSeg[home] ?? 0, MORNING_PEAK);
 }
 
 /**

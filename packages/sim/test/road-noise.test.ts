@@ -23,7 +23,7 @@ import { createPollutionGrid, pollutionSide } from "../src/landvalue/pollution";
 import { landGrids, roadNoiseSets } from "../src/buildings/where";
 import { isBuilding } from "../src/buildings/buildings";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment } from "../src/traffic/traffic";
+import { MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, isRoadSegment, trafficIndex } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { AVENUE_NORTH, AVENUE_SOUTH, commuteTown, send as sendTown } from "./commute-town";
 import { untilPeriodLanded } from "./assignment-quarter";
@@ -66,9 +66,15 @@ function road(state: SimState, from: [number, number], to: [number, number], typ
  */
 function landTraffic(state: SimState, perHour: (seg: number) => number): void {
   const n = segmentIdLimit(state.roads);
-  const volume = new Float64Array(n * TRAFFIC_PERIODS);
-  for (let seg = 0; seg < n; seg++) if (isRoadSegment(state.roads, seg)) volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] = perHour(seg) * PEAK_HOURS;
-  const empty = () => new Float64Array(n * TRAFFIC_PERIODS);
+  const volume = new Float64Array(n * TRAFFIC_FIGURES);
+  for (let seg = 0; seg < n; seg++) {
+    if (!isRoadSegment(state.roads, seg)) continue;
+    // Shared between the directions by their lanes (#568), so each is as full as the road.
+    const t = ROAD_TYPES[state.roads.segType[seg] ?? 0] as { lanes: number; oneWay: boolean };
+    for (let dir = 0; dir < 2; dir++) volume[trafficIndex(seg, MORNING_PEAK, dir)] = (perHour(seg) * PEAK_HOURS * directionLanes(t, dir)) / t.lanes;
+  }
+  const empty = () => new Float64Array(n * TRAFFIC_FIGURES);
+
   state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: empty(), time: empty(), routed: empty() };
 }
 
@@ -298,6 +304,13 @@ describe("the grids through a session and at load", () => {
     const split = roadNoiseSets(state);
     expect(split.kept).toEqual(split.fresh);
     expect(split.kept.noise).not.toEqual(first.kept.noise);
+    // A command looks again only at the segments whose stamps moved (#583): an undo, which puts the avenue's pieces back, and the road again.
+    sendTown(state, "Undo", {});
+    const undone = roadNoiseSets(state);
+    expect(undone.kept).toEqual(undone.fresh);
+    sendTown(state, "BuildRoad", { from: { x: mid.x - 150, z: mid.z }, to: { x: mid.x + 150, z: mid.z }, type: "street" });
+    const rebuilt = roadNoiseSets(state);
+    expect(rebuilt.kept).toEqual(rebuilt.fresh);
     untilPeriodLanded(state, MORNING_PEAK);
     const again = roadNoiseSets(state);
     expect(again.kept).toEqual(again.fresh);
