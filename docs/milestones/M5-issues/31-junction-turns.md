@@ -1,4 +1,4 @@
-# M5-28: Cars take turns at junctions
+# M5-31: Cars take turns at junctions
 
 Milestone: M5 Traffic. Spec: [M5.md](../M5.md). Depends on: 27. GitHub: #571.
 
