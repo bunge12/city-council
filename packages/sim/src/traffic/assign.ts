@@ -985,10 +985,39 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
  * (travel-times.ts, #592). The zones' figures are left as they are.
  */
 export function trafficAfterLanding(state: SimState, output: AssignmentOutput): TrafficState {
+  return landedInto(state, output, (_, array) => array.slice());
+}
+
+/** `trafficAfterLanding`, with the per-segment figures written into what `copy` makes of each of state's arrays, a copy of it. */
+function landedInto(state: SimState, output: AssignmentOutput, copy: (slot: number, array: Float64Array) => Float64Array): TrafficState {
   const t = state.traffic;
-  const copy = { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() };
-  const figures = landFigures({ ...state, traffic: copy }, output, 0, 1);
-  return { ...copy, ...figures, from: output.start[0] ?? 0, periodFrom: periodsLanded(t.periodFrom, output) };
+  const copied = { ...t, volume: copy(0, t.volume), freight: copy(1, t.freight), time: copy(2, t.time), routed: copy(3, t.routed) };
+  const figures = landFigures({ ...state, traffic: copied }, output, 0, 1);
+  return { ...copied, ...figures, from: output.start[0] ?? 0, periodFrom: periodsLanded(t.periodFrom, output) };
+}
+
+/**
+ * Arrays `landingBasis` copies state's figures into, by slot, kept from one
+ * call to the next: it reads them only to build the basis it returns, and
+ * four new arrays of every segment's figures on each road command during a
+ * morning landing, which since #569 is every game day, gave the collector
+ * work. Not state: each call fills them again before it reads them.
+ */
+const SCRATCH: Float64Array[] = [];
+
+/**
+ * `array` copied into scratch slot `slot`, made anew only when its length
+ * moves. Where the roads have outgrown state's arrays `landFigures` writes
+ * into new ones of its own, as it does for a copy.
+ */
+function scratchCopy(slot: number, array: Float64Array): Float64Array {
+  let out = SCRATCH[slot];
+  if (out === undefined || out.length !== array.length) {
+    out = new Float64Array(array.length);
+    SCRATCH[slot] = out;
+  }
+  out.set(array);
+  return out;
 }
 
 /** `periodFrom` once `output` has landed: each period it routed from its job's start, from its output and not the schedule (#569), the rest as they were. */
@@ -1012,7 +1041,8 @@ export function landingBasis(state: SimState): Float32Array | null {
     if (job.kind !== "assignment" || job.land >= state.tick || job.output === null) continue;
     const output = job.output as AssignmentOutput;
     if (!output.periods.includes(MORNING_PEAK)) return null;
-    return congestedBasis({ ...state, traffic: trafficAfterLanding(state, output) });
+    // The same figures as `trafficAfterLanding`, written into scratch rather than new copies.
+    return congestedBasis({ ...state, traffic: landedInto(state, output, scratchCopy) });
   }
   return null;
 }

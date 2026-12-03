@@ -79,9 +79,12 @@
 //
 // Since #569 a job routes its game day's periods, the job worker dealing
 // them to the helpers the machine's cores give it, as the page's does
-// (`jobHelperCount`): one on CI's four. The report gives the steps on the
-// assignment's start and land ticks apart, since what a landing writes is
-// the one cost on them that grows with the periods a job routes.
+// (`jobHelperCount`): one on CI's four. The replay's job worker gets more,
+// two on CI's four (`REPLAY_HELPERS`): with one, three periods a job made the
+// replay about 360 s on CI, and a retried soak ran past the job's limit.
+// The report gives the steps on the assignment's start and land ticks
+// apart, since what a landing writes is the one cost on them that grows
+// with the periods a job routes.
 //
 // At the end a replay of the hour's log onto the city as it began must give
 // the same state hash as the live city. Its buildings and pops were placed
@@ -155,6 +158,14 @@ import { availableParallelism } from "node:os";
 const SPEED = 4;
 /** The job worker's helpers, as the page starts them on this machine's cores (#569). */
 const JOB_HELPERS = jobHelperCount(availableParallelism());
+/**
+ * The replay's job worker's helpers: every core but the one this thread
+ * steps on and the job worker's own, up to the three a job can use. The
+ * replay steps far faster than a job routes, so it mostly waits on each
+ * job's output, and the page and the live job worker are idle by then. Its
+ * output is the same bytes however many helpers route it (#569).
+ */
+const REPLAY_HELPERS = Math.max(0, Math.min(3, availableParallelism() - 2));
 /** `host.tick % DAY` after the step on the assignment's start tick, and after the one on its land tick (#569). */
 const DAY = TIME_BALANCE.ticksPerDay;
 const AFTER_START = (TRAFFIC_BALANCE.assignment.startTick.value + 1) % DAY;
@@ -902,11 +913,12 @@ async function soakHour(): Promise<SoakRun> {
   // The live city and a replay of the hour's log onto the city as it began must agree.
   const live = deserialize(host.snapshotBytes());
   // The replay's jobs run in a job worker of their own as it steps, as the live hour's do: inline, the hour's assignments would take minutes of it (#478).
-  const replayJobs = startSyncJobThread(jobFile, JOB_HELPERS);
+  const replayStart = performance.now();
+  const replayJobs = startSyncJobThread(jobFile, REPLAY_HELPERS);
   const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick, replayJobs.runner);
   await replayJobs.stop();
   const pageHashes = await ask<{ roads: string; cells: string; buildings: string; room: number | null } | null>({ q: "hashes" });
-  progress("replayed; stopping the threads");
+  progress(`replayed in ${((performance.now() - replayStart) / 1000).toFixed(1)} s with ${REPLAY_HELPERS} helpers; stopping the threads`);
   await page.stop();
   await jobThread.stop();
   progress("threads stopped");
