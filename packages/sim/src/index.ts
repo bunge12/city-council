@@ -42,7 +42,7 @@ export {
   cityFreightDelay,
   createTraffic,
   trafficDelta,
-  trafficPartLanded,
+  trafficPartsLanded,
   trafficFreight,
   trafficHolds,
   trafficLoad,
@@ -58,7 +58,7 @@ export {
   isRoadSegment,
   zoneFreightDelay,
 } from "./traffic/traffic";
-export type { TrafficDelta, TrafficState } from "./traffic/traffic";
+export type { LandedParts, TrafficDelta, TrafficPartsDelta, TrafficState } from "./traffic/traffic";
 export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt } from "./traffic/zones";
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriod, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";

@@ -267,6 +267,14 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     travelBasis: basisByDirection(old["travelBasis"]),
     jobs: jobsByDirection(old["jobs"], old["roads"] as RoadNetwork),
   }),
+  // Version 48 (#592) lands an assignment in parts, one a tick, from its
+  // job's land tick to its last: `land` is the first part's tick, and a
+  // save between them holds the parts landed so far and the job's output.
+  // The shape is the same, so nothing moves. A job saved before has its land
+  // tick on its last, so it lands whole, in one part. The version moves so
+  // an older build refuses a save made part way through a landing as one
+  // from a newer build, not as a damaged one.
+  47: (old) => ({ ...old, version: 48 }),
 };
 
 type Figures = { volume: Float64Array; freight: Float64Array; time: Float64Array; routed: Float64Array };

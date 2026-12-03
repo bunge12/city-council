@@ -37,6 +37,7 @@ describe("traffic in deltas (#477)", () => {
     expect(hashMirrored(copy())).toBe(hashMirrored(state));
 
     let landed = 0;
+    let parts = 0;
     let stamped = 0;
     for (let day = 0; day < 3; day++) {
       for (let t = 0; t < DAY; t++) {
@@ -53,7 +54,15 @@ describe("traffic in deltas (#477)", () => {
         const before = state.traffic;
         host.advance(1);
         const delta = received.at(-1);
-        if (delta?.type === "delta" && delta.traffic?.landed) landed++;
+        if (delta?.type === "delta" && (delta.traffic?.landed || delta.traffic?.parts)) landed++;
+        // A part goes alone, its segments' figures only (#592), and is written into the mirror's arrays.
+        const p = delta?.type === "delta" ? delta.traffic?.parts : undefined;
+        if (p) {
+          parts++;
+          expect(Array.from(p.landed)).toHaveLength(1);
+          expect(p.volume.length).toBeLessThan(state.traffic.volume.length);
+          expect(copy().traffic.volume).toEqual(state.traffic.volume);
+        }
         if (delta?.type === "delta" && delta.traffic && delta.traffic.stampIds.length > 0) stamped++;
         // A delta carries traffic exactly when it changed: a command stamped a segment, or a part of a landing (#592) wrote figures.
         const changed = state.traffic !== before;
@@ -63,6 +72,8 @@ describe("traffic in deltas (#477)", () => {
     }
     // Each of the three landings, a part a tick (#592).
     expect(landed).toBe(3 * TRAFFIC_BALANCE.assignment.landTicks.value);
+    // All but the parts that made the arrays new, the first landing's first part among them.
+    expect(parts).toBeGreaterThanOrEqual(2 * TRAFFIC_BALANCE.assignment.landTicks.value);
     expect(stamped).toBeGreaterThanOrEqual(3);
     expect(copy().traffic.volume).toEqual(state.traffic.volume);
     expect(state.traffic.volume.some((v) => v > 0)).toBe(true);

@@ -346,8 +346,10 @@ describe("the traffic in state (#477)", () => {
     expect(checkTraffic({ ...landed, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12) }, 10)).toMatch(/whole segments/);
     expect(checkTraffic({ ...landed, volume: new Float64Array(16).fill(-1) }, 10)).toMatch(/volume/);
     expect(checkTraffic({ ...landed, routed: new Float64Array(16).fill(Number.NaN) }, 10)).toMatch(/routed/);
-    // Before the first job's last part, its first parts' figures are in the arrays with no job's start in `from` (#592).
-    expect(checkTraffic({ ...good, volume: new Float64Array(F), freight: new Float64Array(F), time: new Float64Array(F), routed: new Float64Array(F) }, 10)).toBeNull();
+    // Figures from no job, unless the first job is part way through landing, its first parts in the arrays before `from` moves (#592).
+    const early = { ...good, volume: new Float64Array(F), freight: new Float64Array(F), time: new Float64Array(F), routed: new Float64Array(F) };
+    expect(checkTraffic(early, 10)).toMatch(/no job/);
+    expect(checkTraffic(early, 10, true)).toBeNull();
     expect(checkTraffic({ ...good, extra: 1 }, 10)).toMatch(/unknown/);
     // The figures by zone (#480): none before a job, one set a zone after.
     const zones = { shopTrips: new Float64Array(TRAFFIC_ZONES), shopWorkers: new Float64Array(TRAFFIC_ZONES), shopTripsMade: 7, freightCongested: new Float64Array(TRAFFIC_ZONES * P), freightFree: new Float64Array(TRAFFIC_ZONES * P) };
@@ -414,5 +416,41 @@ describe("the traffic in state (#477)", () => {
     // Nothing changed, nothing to send.
     expect(trafficDelta(landed, landed)).toBeUndefined();
     expect(trafficDelta(landed, { ...landed })).toBeUndefined();
+  });
+
+  it("goes in a delta as a part's segments' figures alone while a landing lands in parts, and with its last part the zones' figures (#592)", () => {
+    const fill = (v: number) => new Float64Array(5 * F).fill(v);
+    const sent = { ...createTraffic(5), from: 3, volume: fill(1), freight: fill(0), time: fill(2), routed: fill(2) };
+    // The sim writes part 1 of 2, ids 1 and 3, in place, and puts a new object in state.
+    const sim = { ...sent, volume: sent.volume.slice(), freight: sent.freight.slice(), time: sent.time.slice(), routed: sent.routed.slice() };
+    const before = { ...sim };
+    for (const seg of [1, 3]) for (let i = seg * F; i < (seg + 1) * F; i++) sim.volume[i] = 7;
+    const part = { ...sim };
+    const delta = trafficDelta(before, part, { parts: 2, landed: [1] });
+    expect(delta?.landed).toBeUndefined();
+    expect(delta?.parts?.volume.length).toBe(2 * F);
+    expect(delta?.parts?.zones).toBeUndefined();
+    const copy = { ...sent, volume: sent.volume.slice(), freight: sent.freight.slice(), time: sent.time.slice(), routed: sent.routed.slice() };
+    expect(checkTrafficDelta(delta, 10, copy)).toBeNull();
+    const applied = applyTrafficDelta(copy, delta as NonNullable<typeof delta>);
+    expect(applied.volume).toBe(copy.volume);
+    expect(hashState(applied)).toBe(hashState(part));
+    // The last part: `from` moves and the zones' figures go with it.
+    const last = { ...part, from: 8, shopTrips: new Float64Array(TRAFFIC_ZONES).fill(3), shopWorkers: new Float64Array(TRAFFIC_ZONES).fill(1), shopTripsMade: 9, freightCongested: new Float64Array(TRAFFIC_ZONES * P), freightFree: new Float64Array(TRAFFIC_ZONES * P) };
+    const final = trafficDelta(part, last, { parts: 2, landed: [0] });
+    expect(final?.parts?.zones?.from).toBe(8);
+    expect(checkTrafficDelta(final, 10, applied)).toBeNull();
+    expect(hashState(applyTrafficDelta(applied, final as NonNullable<typeof final>))).toBe(hashState(last));
+    // Without the parts, a move of `from` sends every figure; two landings at once too.
+    expect(trafficDelta(part, last)?.landed).toBeDefined();
+    expect(trafficDelta(part, last, "whole")?.landed).toBeDefined();
+    // Refused: parts that do not fit the copy, out of range or out of order, or figures short of their segments.
+    const p = delta?.parts as NonNullable<NonNullable<typeof delta>["parts"]>;
+    expect(checkTrafficDelta(delta, 10, { ...copy, volume: new Float64Array(4 * F) })).toMatch(/do not fit/);
+    expect(checkTrafficDelta({ ...delta, parts: { ...p, landed: Int32Array.of(2) } }, 10)).toMatch(/ascending parts/);
+    expect(checkTrafficDelta({ ...delta, parts: { ...p, landed: Int32Array.of(1, 0) } }, 10)).toMatch(/ascending parts/);
+    expect(checkTrafficDelta({ ...delta, parts: { ...p, time: new Float64Array(F) } }, 10)).toMatch(/time/);
+    expect(checkTrafficDelta({ ...delta, parts: { ...p, volume: new Float64Array(2 * F).fill(-1) } }, 10)).toMatch(/volume/);
+    expect(checkTrafficDelta({ ...final, landed: last }, 10)).toMatch(/both/);
   });
 });

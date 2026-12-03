@@ -154,6 +154,35 @@ describe("the travel table on congested times (#479)", () => {
     });
   }, 300_000);
 
+  it("reads the times the whole landing leaves in a rebuild a change of roads starts part way through a morning landing (#592)", () => {
+    const state = cloneState(town);
+    withSettlesPerTick(settlesFor(state, 40), () => {
+      // A landing that moves the congested times, its last part on `last`.
+      toChangingMorningLanding(state);
+      const last = state.tick;
+      const job = state.jobs.flight.find((j) => j.kind === "assignment" && lastLandTick(j) === last);
+      expect(job).toBeDefined();
+      const land = job?.land as number;
+      expect(land).toBeLessThan(last);
+      // The same town again, its first part landed, with a street off the homes' grid applied on the next tick.
+      const mid = cloneState(town);
+      while (mid.tick < land + 1) step(mid);
+      expect(mid.traffic.from).not.toBe(job?.start);
+      const mixed = congestedBasis(mid);
+      send(mid, "BuildRoad", { from: { x: GATE.x - 288, z: GATE.z + 48 }, to: { x: GATE.x - 400, z: GATE.z + 48 }, type: "street" });
+      expect(mid.tick).toBe(land + 2);
+      // A rebuild runs through the last part, which starts none of its own (`travelAfterAssignment`).
+      expect(mid.travelReadyAt).toBeGreaterThan(last + 1);
+      const basis = mid.travelBasis;
+      while (mid.tick <= last) step(mid);
+      expect(mid.traffic.from).toBe(job?.start);
+      expect(mid.travelBasis).toBe(basis);
+      // The rebuild read the times the whole landing left, not the mix of new and old parts on the tick it started.
+      expect(basis).toEqual(congestedBasis(mid));
+      expect(basis).not.toEqual(mixed);
+    });
+  }, 300_000);
+
   it("starts no rebuild when the morning peak's assignment lands with the times the table was built from", () => {
     const state = cloneState(town);
     withSettlesPerTick(settlesFor(state, 40), () => {

@@ -89,7 +89,7 @@
     "landAfterTicks": {
       "value": 99,
       "sourceYear": 2026,
-      "source": "Design figure (#478, #592). Ticks from a job's start to the last of its `landTicks` parts, on which its whole output holds: a job started on tick 10 finishes landing on tick 9 of the next game day, the tick before the next job starts. Its output is needed on the first part, `landTicks` - 1 ticks earlier: 96 ticks, 2.4 s at 4x. The bench holds the job's worker time on the 500,000 city to about half of that, for the Low reference class (budgets.json, `assignment.job`)."
+      "source": "Design figure (#478, #592). Ticks from a job's start to the last of its `landTicks` parts, on which its whole output holds: a job started on tick 10 finishes landing on tick 9 of the next game day, the tick before the next job starts. Its output is needed on the first part, `landTicks` - 1 ticks earlier: 96 ticks, 2.4 s at 4x. The bench holds the job's worker time on the 500,000 city to half of that, 1,200 ms, for the Low reference class (budgets.json, `assignment.job`)."
     },
     "landTicks": {
       "value": 4,

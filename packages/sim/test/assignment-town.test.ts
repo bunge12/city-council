@@ -165,6 +165,23 @@ describe("assignment in a town (#477)", () => {
     }
   });
 
+  it("refuses a save with figures from no job unless an assignment is part way through landing (#592)", () => {
+    const base = cloneState(town);
+    while (assignmentPeriod(base.tick) !== MORNING || base.tick % DAY > START) step(base);
+    toStartTick(base);
+    step(base);
+    const job = base.jobs.flight.find((j) => j.kind === "assignment") as NonNullable<(typeof base.jobs.flight)[number]>;
+    // As a city's first landing leaves it part way: the parts in the arrays, no job's start in `from` yet, no zones' figures.
+    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0) } });
+    while (base.tick < job.land + 1) step(base);
+    expect(() => deserialize(serialize(noJob(base)))).not.toThrow();
+    // Before the land tick's step, or with no job, figures from no job are damage.
+    const before = cloneState(base);
+    before.tick = job.land;
+    expect(() => deserialize(serialize(noJob(before)))).toThrow(/figures from no job/);
+    expect(() => deserialize(serialize(noJob({ ...base, jobs: { ...base.jobs, flight: [] } })))).toThrow(/figures from no job/);
+  });
+
   it("lands nothing on a segment changed between a job's start and land ticks, nor on one that took its id", () => {
     const state = cloneState(town);
     untilPeriodLanded(state, MORNING);

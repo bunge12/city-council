@@ -830,13 +830,21 @@ export function checkTravelBasis(value: unknown): string | null {
  * starts a rebuild (`beginRebuild`). Otherwise settles one share of the
  * nodes of a rebuild under way, or all that is left on the step before the
  * ready tick.
+ *
+ * `landingBasis` gives the congested times a rebuild reads while a morning
+ * peak's assignment is part way through landing, or null when none is
+ * (`landingBasis` in traffic/assign.ts, #592). The parts landed so far hold
+ * the new times and the rest the old, and the last part starts no rebuild
+ * while this one runs (`travelAfterAssignment`), so a rebuild that read
+ * that mix would leave job matching on it for days. It reads the times the
+ * whole landing leaves instead. Passed in, as assign.ts reads this file.
  */
-export function stepTravel(state: SimState): void {
+export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
   if (tt.changed) {
     tt.changed = false;
-    beginRebuild(state, tt);
+    beginRebuild(state, tt, landingBasis(state) ?? congestedBasis(state));
     return;
   }
   const ticksLeft = state.travelReadyAt - state.tick;

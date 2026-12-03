@@ -22,13 +22,20 @@
 // the first read of a land value after it brings those up to date. It is
 // timed between stamps with and without a handful of touched segments, as a
 // road across three streets leaves them, in turn.
+//
+// A fifth is one part of a morning peak's landing (#592): the step's apply of
+// one of its `landTicks` parts and the road noise's catch-up on that part's
+// segments, which is what each of the landing's ticks pays. It is timed as
+// a whole landing, its parts in turn, the two mornings' outputs in turn so
+// every part moves figures, and the mean of a part held.
 
 import { expect, test } from "vitest";
 import { prepareDerived } from "../src/index";
 import { PERIODS } from "../src/traffic/balance";
 import { landGrids } from "../src/buildings/where";
 import { isRoadSegment, type TrafficState } from "../src/traffic/traffic";
-import { applyAssignment, assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { applyAssignment, applyAssignmentPart, assignmentInput, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput, type AssignmentOutput } from "../src/traffic/assign";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { collect, hold } from "./budget";
 import { generate } from "./scale-cities";
 
@@ -46,12 +53,16 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   state.jobs = { ...state.jobs, flight: [] };
   // The traffic after each round's morning peak landed: a landing writes into the arrays it finds, so each is copied.
   const mornings: TrafficState[] = [];
+  const morningOutputs: AssignmentOutput[] = [];
   for (let round = 0; round < 2; round++) {
     for (let p = 0; p < P; p++) {
       const output = runAssignment(assignmentInput(state, p));
       state.tick += 1;
       applyAssignment(state, output);
-      if (p === 0) mornings.push({ ...state.traffic, volume: state.traffic.volume.slice() });
+      if (p === 0) {
+        mornings.push({ ...state.traffic, volume: state.traffic.volume.slice() });
+        morningOutputs.push(output);
+      }
     }
   }
   const landed = state.traffic;
@@ -102,18 +113,45 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
       },
     ],
   ];
+  // A landing in parts, as the step lands it: a job in flight from its land tick to its last, a part a tick, and land value read after each.
+  const PARTS = TRAFFIC_BALANCE.assignment.landTicks.value;
+  const AFTER = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+  let landings = 0;
+  const landInParts = (): void => {
+    if (state.traffic.volume !== landed.volume) {
+      // Back to the landing's arrays from the cases before: once, before the warm-up ends.
+      state.traffic = landed;
+      landGrids(state);
+    }
+    const source = morningOutputs[landings % 2] as AssignmentOutput;
+    const start = state.tick + 1;
+    const output = { ...source, start: Float64Array.of(start) };
+    const land = start + AFTER - PARTS + 1;
+    state.jobs = { ...state.jobs, flight: [{ id: 1_000_000 + landings, kind: "assignment", start, land, output }] };
+    landings++;
+    for (let part = 0; part < PARTS; part++) {
+      state.tick = land + part;
+      applyAssignmentPart(state, output, part, PARTS);
+      if (part === PARTS - 1) state.jobs = { ...state.jobs, flight: [] };
+      state.tick = land + part + 1;
+      landGrids(state);
+    }
+  };
+  cases.push(["assignment.landPart", "one part of a morning peak's landing in the step, its apply and the road noise's catch-up, timed as the parts of a whole landing", landInParts]);
   const meanMs: Record<string, number> = {};
   const maxMs: Record<string, number> = {};
-  for (const [, name, fn] of cases) {
+  for (const [key, name, run] of cases) {
+    // A landing's case runs its parts at once: a part is its share.
+    const share = key === "assignment.landPart" ? PARTS : 1;
     collect();
-    const result = await bench(name, { writeResult: `bench-results/assignment-${name.replace(/[^a-z0-9]+/gi, "-")}.json`, async: false }, fn).run({
+    const result = await bench(name, { writeResult: `bench-results/assignment-${name.replace(/[^a-z0-9]+/gi, "-")}.json`, async: false }, run).run({
       iterations: 12,
       time: 0,
       warmupIterations: 4,
       warmupTime: 0,
     });
-    meanMs[name] = round(result.latency.mean);
-    maxMs[name] = round(result.latency.max);
+    meanMs[name] = round(result.latency.mean / share);
+    maxMs[name] = round(result.latency.max / share);
   }
 
   state.traffic = landed;
