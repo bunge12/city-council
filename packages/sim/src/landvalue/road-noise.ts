@@ -27,10 +27,10 @@
 // chain for stamping on and off.
 
 import { ROAD_TYPES } from "../roads/balance";
-import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, segmentIdLimit } from "../roads/network";
+import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
-import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment, trafficLoad, trafficVolume } from "../traffic/traffic";
+import { MORNING_PEAK, TRAFFIC_PERIODS, isRoadSegment } from "../traffic/traffic";
 import { PERIODS, TRAFFIC_BALANCE } from "../traffic/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { LAND_VALUE_BALANCE } from "./balance";
@@ -41,6 +41,8 @@ const STRIDE = 9;
 /** The longest straight piece a curve is measured in, metres. */
 const PIECE = 16;
 
+/** By road type: its capacity an hour, as `trafficLoad` reads it. */
+const CAPACITY_PER_HOUR = Float64Array.from(ROAD_TYPES, (t) => t.lanes * t.capacityPerLane);
 /** By road type: its noise, from the balance. */
 const NOISE = ROAD_TYPES.map((t) => LAND_VALUE_BALANCE.noise.byType[t.id] ?? { points: 0, radius: 1, fullVolume: 1 });
 /** The morning peak's length in hours: a volume over it is cars an hour. */
@@ -64,6 +66,8 @@ export interface RoadNoise {
    * stamps it, which reads as no volume (traffic/traffic.ts).
    */
   seen: Float64Array;
+  /** One past the highest segment id with a figure above that is not 0: the arrays are all 0 from there. */
+  top: number;
   /** The traffic in state the above are for, or null before the first catch-up. */
   traffic: TrafficState | null;
 }
@@ -73,7 +77,7 @@ export type NoteBox = (x0: number, z0: number, x1: number, z1: number) => void;
 
 /** Empty: no segment stamped. `catchUpRoadNoise` fills it. */
 export function createRoadNoise(): RoadNoise {
-  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), traffic: null };
+  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), top: 0, traffic: null };
 }
 
 /** The congestion points for volume over capacity `load`. */
@@ -96,15 +100,15 @@ function isElevated(level: number): boolean {
 }
 
 /**
- * Writes into `out` at `o` where segment `seg` makes noise, and returns its
- * strength: 0 for none. A tunnel makes none; a ramp with one end in a
+ * Writes into `out` at `o` where segment `seg`, carrying `volume` in the
+ * morning peak, makes noise, and returns its strength: 0 for none. A tunnel makes none; a ramp with one end in a
  * tunnel makes it along `mouthLength` from its other end, at the ground
  * reach; an elevated road, or a ramp up to one, reaches farther.
  */
-function noiseOf(state: SimState, seg: number, out: Float64Array, o: number): number {
+function noiseOf(state: SimState, seg: number, volume: number, out: Float64Array, o: number): number {
   const net = state.roads;
   const type = net.segType[seg] ?? 0;
-  const strength = noiseStrength(type, trafficVolume(state, seg, MORNING_PEAK) / PEAK_HOURS);
+  const strength = noiseStrength(type, volume / PEAK_HOURS);
   if (strength <= 0) return 0;
   const la = net.segLevelA[seg] ?? 0;
   const lb = net.segLevelB[seg] ?? 0;
@@ -283,13 +287,17 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_PERIODS) : 0;
   // A landing brings new volumes or a new `from`, as `trafficDelta` tells one, and any segment may have moved.
   if (!was || was.volume !== volume || was.from !== from) {
-    for (let seg = 0; seg < seen.length; seg++) {
-      const live = seg < limit && isRoadSegment(net, seg);
+    // Past the id limit a segment reads nothing, and past `top` it held nothing: the arrays are grown ahead, so that is half of them.
+    const end = Math.max(limit, noise.top);
+    const { segFlags, segNetwork } = net;
+    for (let seg = 0; seg < end; seg++) {
+      // `isRoadSegment`, inline.
+      const live = seg < limit && ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
       // `trafficVolume`, inline.
       const v = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
       if (v === seen[seg]) continue;
       seen[seg] = v;
-      rework(noise, state, seg, live, note);
+      rework(noise, state, seg, live, v, note);
     }
     return;
   }
@@ -307,18 +315,20 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
     const v = live && seg < covered && (stamp[seg] as number) < from ? (volume[seg * TRAFFIC_PERIODS + MORNING_PEAK] as number) : 0;
     if (v === seen[seg]) continue;
     seen[seg] = v;
-    rework(noise, state, seg, live, note);
+    rework(noise, state, seg, live, v, note);
   }
 }
 
 /** Cells stand up to the zone depth from their road; a cell reads the square its centre is in. */
 const DEPTH = ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize + LAND_VALUE_BALANCE.squareSize;
 
-/** Works out again the congestion and noise of segment `seg`, whose morning volume moved, for `catchUpRoadNoise`. */
-function rework(noise: RoadNoise, state: SimState, seg: number, live: boolean, note: NoteBox | undefined): void {
+/** Works out again the congestion and noise of segment `seg`, whose morning volume moved to `volume`, for `catchUpRoadNoise`. */
+function rework(noise: RoadNoise, state: SimState, seg: number, live: boolean, volume: number, note: NoteBox | undefined): void {
   const net = state.roads;
   const { grid, congestion, strength, shape } = noise;
-  const c = live ? congestionPoints(trafficLoad(state, seg, MORNING_PEAK)) : 0;
+  if (seg >= noise.top) noise.top = seg + 1;
+  // `trafficLoad` of the volume the caller read.
+  const c = live ? congestionPoints(volume / ((CAPACITY_PER_HOUR[net.segType[seg] ?? 0] ?? 1) * PEAK_HOURS)) : 0;
   if (c !== congestion[seg]) {
     congestion[seg] = c;
     if (note && live) {
@@ -331,7 +341,7 @@ function rework(noise: RoadNoise, state: SimState, seg: number, live: boolean, n
       note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
   }
-  const s = live ? noiseOf(state, seg, fresh, 0) : 0;
+  const s = live ? noiseOf(state, seg, volume, fresh, 0) : 0;
   const was = strength[seg] as number;
   const o = seg * STRIDE;
   if (s === was && (s === 0 || sameShape(shape, o))) return;
