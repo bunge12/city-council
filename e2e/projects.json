@@ -65,6 +65,7 @@
     "city-file.spec.ts": 91,
     "city-hall-scale.spec.ts": 150,
     "city-hall.spec.ts": 60,
+    "commute-statistics.spec.ts": 20,
     "connections.spec.ts": 39,
     "construction-frame-time.spec.ts": 159,
     "construction.spec.ts": 22,

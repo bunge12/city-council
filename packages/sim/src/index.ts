@@ -102,6 +102,8 @@ export type {
   JobWorkerStatus,
   AskSegmentTripsMessage,
   AskTripPopsMessage,
+  AskHomeCommuteMessage,
+  HomeCommuteMessage,
   PlanRehearsalMessage,
   RehearsePlanMessage,
   SegmentTripsMessage,
@@ -176,7 +178,7 @@ export type { DisplacedMark, PopProfile, PopRow, PopState } from "./pops/pops";
 export { DISPLACED_BY_CITY, DISPLACED_BY_NONE, DISPLACED_BY_OWNER, popDisplacedMark } from "./pops/pops";
 export { displacementLoss, displacementView, expropriationGridAround, expropriationGridCells, expropriationGridOf, neighbourLoss, ownLoss } from "./pops/displacement";
 export type { DisplacementView, ExpropriationGrid } from "./pops/displacement";
-export { buildingPeople, jobsFilled, popsAtHome, popsAtWork } from "./pops/where";
+export { buildingPeople, homeCommute, jobsFilled, popsAtHome, popsAtWork, type HomeCommute } from "./pops/where";
 export { applyPopDelta, countOccupancy, drainPopDelta, popDeltaProblem, recordPopChanges } from "./pops/delta";
 export type { Occupancy, PopDelta } from "./pops/delta";
 // The changes the systems that move people make. Exported for a host's
@@ -370,7 +372,7 @@ export {
   type TakeLoanPayload,
 } from "./economy/loans";
 export { UPKEEP_SYSTEM, buildingUpkeepPerYear, chargeUpkeep, otherSpendingPerYear, recountRoadUpkeep, roadUpkeepPerYear, segmentUpkeepPerYear } from "./economy/upkeep";
-export { TAX_SYSTEM, buildingTaxByLine, buildingTaxPerYear, businessTaxOf, collectTax, freightOutputShare, residentialTaxOf, residentsSpending, shopSalesPerJob, type BusinessTaxTerms, type JobsFilled, type JobsFilledIn, type TaxByLine } from "./economy/tax";
+export { TAX_SYSTEM, buildingFreightDelay, buildingTaxByLine, buildingTaxPerYear, businessTaxOf, collectTax, freightOutputShare, residentialTaxOf, residentsSpending, shopSalesPerJob, type BusinessTaxTerms, type JobsFilled, type JobsFilledIn, type TaxByLine } from "./economy/tax";
 export { areaBudget, blockBudget, blockBudgets, blockBudgetsWith, budgetAreasOfSlots, chunkBudget, type AreaBudget, type BlockBudgets } from "./economy/block-budget";
 export { LAND_VALUE_BALANCE, LAND_VALUE_MAX, checkLandValueBalance } from "./landvalue/balance";
 export type { Falloff, IndustrySource, LandValueBalance } from "./landvalue/balance";

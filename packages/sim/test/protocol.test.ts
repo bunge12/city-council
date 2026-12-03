@@ -58,6 +58,15 @@ describe("parseToSimMessage", () => {
     expect(parseToSimMessage({ ...ask, pairs: long })).toMatchObject({ pairs: { length: TRIP_POPS_PAIRS_LIMIT + 1 } });
   });
 
+  it("takes a question about a home's commute with its id and a building id, and refuses a malformed one (#485)", () => {
+    const ask = { v: PROTOCOL_VERSION, type: "askHomeCommute", id: 4, building: 12 };
+    expect(parseToSimMessage({ ...ask, extra: 1 })).toEqual(ask);
+    // Any number passes: whether it names a building is the sim's to say.
+    expect(parseToSimMessage({ ...ask, building: -3.5 })).toMatchObject({ building: -3.5 });
+    for (const id of [undefined, -1, 1.5, "1"]) expect(parseToSimMessage({ ...ask, id })).toMatch(/id/);
+    for (const building of [undefined, "12", null]) expect(parseToSimMessage({ ...ask, building })).toMatch(/building/);
+  });
+
   it("takes the two trip questions with their id and numbers, and refuses a malformed one (M5-25)", () => {
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0, extra: 1 })).toEqual({ v: PROTOCOL_VERSION, type: "askSegmentTrips", id: 2, segment: 40, period: 0 });
     expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "askTripPops", id: 2, origin: 5, destination: 9, period: 2, count: 4 })).toEqual({

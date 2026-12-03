@@ -57,8 +57,10 @@ import {
   type TripPops,
   type TripPopsMany,
   type TripQueryRefusal,
+  type HomeCommute,
   upgradeClears,
   buildingTaxPerYear,
+  buildingFreightDelay,
   type BuildingGround,
   type UpgradePlan,
   type Refusal,
@@ -719,6 +721,15 @@ export class SimMirror {
   }
 
   /**
+   * Building `id`'s freight delay, the sim's `buildingFreightDelay` on the
+   * copy, whose per-zone freight figures the deltas carry (#485). 1 before
+   * the first snapshot.
+   */
+  buildingFreightDelay(id: number): number {
+    return this.current ? buildingFreightDelay(this.current, id) : 1;
+  }
+
+  /**
    * What plan `plan`, or the items `items` of it, would cost against the
    * copy, and which of its items can still be built (M5-02), with whether
    * it is current; null until the sim has first answered, and before the
@@ -800,6 +811,15 @@ export class SimMirror {
    */
   tripPopsMany(pairs: readonly (readonly [number, number])[], period: number, count: number): Promise<{ tick: number; result: TripPopsMany | TripQueryRefusal }> {
     return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askTripPopsMany", id, pairs: pairs.map(([o, d]) => [o, d]), period, count }));
+  }
+
+  /**
+   * The average commute of the pops living in building `building`: the
+   * sim's `homeCommute`, asked of the sim, which holds the pops (#485).
+   * Resolves with the answer and the tick it is as of.
+   */
+  homeCommute(building: number): Promise<{ tick: number; result: HomeCommute | { ok: false; reason: string } }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askHomeCommute", id, building }));
   }
 
   private askTrips<T>(send: (id: number) => void): Promise<T> {
@@ -930,7 +950,8 @@ export class SimMirror {
         return;
       case "segmentTrips":
       case "tripPops":
-      case "tripPopsMany": {
+      case "tripPopsMany":
+      case "homeCommute": {
         const answer = this.tripQuestions.get(message.id);
         if (!answer) return;
         this.tripQuestions.delete(message.id);

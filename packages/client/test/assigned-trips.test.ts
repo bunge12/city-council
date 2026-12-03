@@ -4,7 +4,7 @@
 // sim's routes, and the two questions the mirror asks come back as the
 // sim's own answers, without changing the state.
 import { describe, expect, it } from "vitest";
-import { AssignedRoutes, OUTSIDE_DESTINATION, TRAFFIC_BALANCE, hashMirrored, hashState, segmentTrips, tripPops, tripPopsMany, type SimState } from "@city-council/sim";
+import { AssignedRoutes, OUTSIDE_DESTINATION, TRAFFIC_BALANCE, buildingFreightDelay, buildingIdLimit, hashMirrored, hashState, homeCommute, isBuilding, segmentTrips, tripPops, tripPopsMany, type SimState } from "@city-council/sim";
 import { trafficTown } from "./traffic-town";
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
@@ -77,6 +77,13 @@ async function askAboutTrips(): Promise<void> {
   expect(many.result.ok && many.result.pairs[0]).toEqual(tripPops(state, listed[0]?.[0] ?? 0, listed[0]?.[1] ?? 0, 0, 3));
   expect(await mirror.segmentTrips(-1, 0)).toMatchObject({ result: { ok: false } });
   expect(await mirror.segmentTrips(seg, 1.5)).toMatchObject({ result: { ok: false } });
+  // A home's commute (#485), asked of the sim, which holds the pops, for every building; and a refusal.
+  const ids = Array.from({ length: buildingIdLimit(state.buildings) }, (_, id) => id).filter((id) => isBuilding(state.buildings, id));
+  for (const id of ids) expect(await mirror.homeCommute(id)).toEqual({ tick: state.tick, result: homeCommute(state, id) });
+  expect(ids.some((id) => { const c = homeCommute(state, id); return c.ok && c.workers > 0; })).toBe(true);
+  expect(await mirror.homeCommute(-1)).toMatchObject({ result: { ok: false } });
+  // A building's freight delay is read from the copy, as the sim reads it.
+  for (const id of ids) expect(mirror.buildingFreightDelay(id)).toBe(buildingFreightDelay(state, id));
   expect(hashState(state)).toBe(before);
 
   // A question lost before the host listened is answered, with a refusal, when the next snapshot comes, rather than left waiting.

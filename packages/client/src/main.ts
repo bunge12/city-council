@@ -37,6 +37,7 @@ import {
   type Block,
   type BuildingGround,
   type BuildingInfo,
+  type HomeCommute,
   type AreaBudget,
   type LandValue,
   type CommandResult,
@@ -1827,15 +1828,54 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
+  // With its freight delay, from the copy, and a home's average commute, asked of the sim, which holds the pops (#485):
+  // asked when the pointer comes to a home, and again a game day after the last answer while it stays.
   let occupantsKey = "";
   let occupants: Occupants = { people: 0, filled: 0, why: null, tax: 0 };
-  const occupantsOf = (id: number): Occupants => {
-    const key = `${id},${mirrorVersion}`;
+  let commuteHere: { building: number; tick: number; commute: HomeCommute | undefined } | null = null;
+  let commuteAsking = -1;
+  const askCommute = (b: BuildingInfo): void => {
+    const id = b.id;
+    const tick = mirror.state?.tick ?? 0;
+    if (b.landmark || b.residents <= 0 || commuteAsking === id) return;
+    if (commuteHere?.building === id && tick - commuteHere.tick < TIME_BALANCE.ticksPerDay) return;
+    if (commuteHere?.building !== id) commuteHere = null;
+    commuteAsking = id;
+    void mirror.homeCommute(id).then(({ tick: at, result }) => {
+      if (commuteAsking === id) commuteAsking = -1;
+      // A refusal, such as a question a new snapshot overtook, is asked again on the next frame, not a game day later.
+      if (!result.ok) {
+        if (commuteHere?.building === id) commuteHere = null;
+        return;
+      }
+      commuteHere = { building: id, tick: at, commute: result };
+    });
+  };
+  const occupantsOf = (b: BuildingInfo): Occupants => {
+    const id = b.id;
+    askCommute(b);
+    const commute = commuteHere?.building === id ? commuteHere.commute : undefined;
+    const key = `${id},${mirrorVersion},${commuteHere?.building === id ? commuteHere.tick : -1}`;
     if (key !== occupantsKey) {
       occupantsKey = key;
-      const next = { people: mirror.buildingPeople(id), filled: mirror.jobsFilled(id), why: mirror.whyNoNewcomers(id), tax: mirror.buildingTax(id) };
+      const next: Occupants = {
+        people: mirror.buildingPeople(id),
+        filled: mirror.jobsFilled(id),
+        why: mirror.whyNoNewcomers(id),
+        tax: mirror.buildingTax(id),
+        freightDelay: mirror.buildingFreightDelay(id),
+        ...(commute ? { commute } : {}),
+      };
       // The same object while nothing changed, so the readout is not drawn again every tick.
-      if (next.people !== occupants.people || next.filled !== occupants.filled || next.why !== occupants.why || next.tax !== occupants.tax) occupants = next;
+      const same =
+        next.people === occupants.people &&
+        next.filled === occupants.filled &&
+        next.why === occupants.why &&
+        next.tax === occupants.tax &&
+        next.freightDelay === occupants.freightDelay &&
+        next.commute?.seconds === occupants.commute?.seconds &&
+        next.commute?.workers === occupants.commute?.workers;
+      if (!same) occupants = next;
     }
     return occupants;
   };
@@ -2238,7 +2278,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
     const planTake = taken && plansNow ? { name: planName(plansNow, taken.plan), compensation: taken.compensation } : null;
-    setBuildingHover(under && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: under, occupants: occupantsOf(under.id), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
+    setBuildingHover(under && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: under, occupants: occupantsOf(under), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = under ? String(under.id) : "";
     document.body.dataset["buildingsToClear"] = String((liveClears?.clears?.ids.length ?? 0) + (gridClearsNow?.clears?.ids.length ?? 0));
     buildingMarks.show(

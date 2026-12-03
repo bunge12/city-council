@@ -404,6 +404,13 @@ describe("the top bar's tooltips", () => {
     expect(PART_WORDS.industrial["tax"]).toBe("Industrial tax rate");
   });
 
+  it("names the commute and freight parts with their sign (#479, #480, #485)", () => {
+    expect(partLines("residential", { openJobs: 40, commute: -6.7 })).toEqual(["Open jobs +40", "Commute time -7"]);
+    expect(partLines("residential", { openJobs: 40, commute: 3.4 })).toEqual(["Open jobs +40", "Commute time +3"]);
+    expect(partLines("industrial", { unemployedWorkers: 12, freightDelay: -29 })).toEqual(["Unemployed workers +12", "Freight stuck in traffic -29"]);
+    expect(partLines("commercial", { spendingPower: 20, freightDelay: -8.4 })).toEqual(["Spending power +20", "Deliveries stuck in traffic -8"]);
+  });
+
   it("has plain words for every part the sim sends", () => {
     for (const [bar, names] of Object.entries(DEMAND_PARTS)) {
       for (const name of names) expect(PART_WORDS[bar as keyof typeof PART_WORDS][name], `${bar}.${name}`).toBeTruthy();

@@ -1,7 +1,7 @@
 import { useMemo, useState, type PointerEvent } from "react";
 import { STAT_TOTALS, TIME_BALANCE, YEAR_COUNTS, gameDate, type YearCount } from "@city-council/sim";
 import { useSim, type MirrorState } from "./hooks";
-import { STAT_GROUPS, STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, monthShort, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById, steppedTick, type StatRange, type StatSeries } from "./stat-series";
+import { STAT_GROUPS, STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, monthShort, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById, steppedTick, trafficAgeText, type StatRange, type StatSeries } from "./stat-series";
 import { setStatsRange, setStatsSeries, toggleStats, usePanelOrder, useUi } from "./store";
 
 // The statistics panel (issue M3-16, PRD "City statistics"): a graph of one
@@ -164,6 +164,16 @@ function Pick({ series, value, plotted }: { series: StatSeries; value: number; p
   );
 }
 
+/** When the traffic the commutes are read from was last worked out (#485). Re-renders only when its words change. */
+function TrafficAge() {
+  const text = useSim((s) => (s ? trafficAgeText(s.tick, s.traffic.from) : ""));
+  return (
+    <p className="hint" id="stats-traffic-age">
+      {text}
+    </p>
+  );
+}
+
 function Breakdowns({ s, plotted }: { s: NonNullable<MirrorState>; plotted: string }) {
   const source = { stats: s.stats, budget: s.budget };
   return (
@@ -181,6 +191,7 @@ function Breakdowns({ s, plotted }: { s: NonNullable<MirrorState>; plotted: stri
               </div>
             ))}
           </dl>
+          {group === "Traffic" && <TrafficAge />}
         </section>
       ))}
     </>

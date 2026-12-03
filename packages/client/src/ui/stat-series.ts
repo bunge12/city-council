@@ -7,7 +7,7 @@
 // samples one range of the graph shows, oldest first. Display only: nothing
 // here writes state.
 
-import { HISTORY_LENGTH, JOB_KINDS, TIME_BALANCE, ZONING_BALANCE, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, type BudgetState, type MoneySeries, type StatsState } from "@city-council/sim";
+import { HISTORY_LENGTH, JOB_KINDS, PERIODS, TIME_BALANCE, TRAFFIC_BALANCE, ZONING_BALANCE, assignmentPeriod, averageCommute, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, type BudgetState, type MoneySeries, type StatsState } from "@city-council/sim";
 
 /**
  * A history as the sim keeps it: `values` grows by one sample a month until
@@ -114,8 +114,66 @@ function money(name: Exclude<MoneySeries, "taxIncome">, label: string, now: (bud
   };
 }
 
+/** Minutes to one decimal, the ".0" dropped: "12.4", "5". */
+function minutes(value: number): string {
+  const text = value.toFixed(1);
+  return text.endsWith(".0") ? text.slice(0, -2) : text;
+}
+
+/** Each month's average commute in minutes, from the two sums' histories, by the arrays they were read from and where `next` stood. */
+let commuteRing: { seconds: Int32Array; workers: Int32Array; next: number; length: number; ring: HistoryRing } | null = null;
+
+/**
+ * The city's average commute in minutes (#485, PRD "average commute in
+ * M5"): the sim's `averageCommute`, the summed commutes over the workers
+ * who have one, now from the running totals and each month from the two
+ * sums' samples. A month nobody commuted reads 0.
+ */
+const AVERAGE_COMMUTE: StatSeries = {
+  id: "averageCommute",
+  label: "Average commute",
+  group: "Traffic",
+  color: LINE,
+  now: ({ stats }) => averageCommute(stats.totals) / 60,
+  history: ({ stats }) => {
+    const seconds = stats.history["commuteSeconds"];
+    const workers = stats.history["commuteWorkers"];
+    if (!seconds || !workers) return null;
+    const c = commuteRing;
+    // A sample is written in place, so `next` and the length say when the arrays changed.
+    if (c && c.seconds === seconds && c.workers === workers && c.next === stats.next && c.length === seconds.length) return c.ring;
+    const values = new Float64Array(seconds.length);
+    for (let i = 0; i < values.length; i++) {
+      const w = workers[i] ?? 0;
+      values[i] = w > 0 ? (seconds[i] ?? 0) / w / 60 : 0;
+    }
+    const ring = { values, next: stats.next, capacity: HISTORY_LENGTH };
+    commuteRing = { seconds, workers, next: stats.next, length: seconds.length, ring };
+    return ring;
+  },
+  format: (value) => `${minutes(value)} ${value === 1 ? "minute" : "minutes"}`,
+  short: (value) => `${minutes(value)} min`,
+};
+
+const PERIOD_WORDS: Record<(typeof PERIODS)[number], string> = { morningPeak: "the morning peak", midday: "midday", eveningPeak: "the evening peak", night: "night" };
+
+/**
+ * How long ago the last traffic assignment landed, and the period it
+ * routed (#485), so a player who builds a bypass knows when to look: "Traffic
+ * last updated 5 hours ago, for the morning peak." `from` is the start tick
+ * of the job whose figures the city holds, -1 before any landed; it landed
+ * `landAfterTicks` later. In game time, from the copy at `tick`.
+ */
+export function trafficAgeText(tick: number, from: number): string {
+  if (from < 0) return "Traffic has not been worked out yet.";
+  const land = from + TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+  const hours = Math.floor((Math.max(0, steppedTick(tick) - land) * 24) / TIME_BALANCE.ticksPerDay);
+  const ago = hours < 1 ? "less than an hour ago" : hours < 24 ? `${hours} ${hours === 1 ? "hour" : "hours"} ago` : `${Math.floor(hours / 24)} ${hours < 48 ? "day" : "days"} ago`;
+  return `Traffic last updated ${ago}, for ${PERIOD_WORDS[PERIODS[assignmentPeriod(from)] ?? "morningPeak"]}.`;
+}
+
 /** Groups, in the order the panel lists them. */
-export const STAT_GROUPS = ["People", "Money", "Residents by density", "Residents by education", "Residents by wealth", "Workers", "Jobs", "Buildings"] as const;
+export const STAT_GROUPS = ["People", "Money", "Traffic", "Residents by density", "Residents by education", "Residents by wealth", "Workers", "Jobs", "Buildings"] as const;
 
 /**
  * Every series the panel offers, population first. The names of the totals
@@ -129,6 +187,7 @@ export const STAT_SERIES: readonly StatSeries[] = [
   money("treasury", "Treasury", (budget) => budget.treasury),
   money("income", "Income last month", (budget) => incomeOf(budget.lastMonth)),
   money("expenses", "Expenses last month", (budget) => expensesOf(budget.lastMonth)),
+  AVERAGE_COMMUTE,
   ...ZONING_BALANCE.densities.map((d) => total(`residentsDensity${d.level}`, `${d.name} density homes`, "Residents by density", people)),
   ...LEVELS.map((l) => total(`residentsEducation${l}`, `${l} education`, "Residents by education", people)),
   ...LEVELS.map((l) => total(`residentsWealth${l}`, `${l} wealth`, "Residents by wealth", people)),

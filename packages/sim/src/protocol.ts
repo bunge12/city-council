@@ -14,6 +14,7 @@ import type { LogEntry } from "./log";
 import type { PlanState } from "./plans/plans";
 import type { PlanRehearsal } from "./plans/preview";
 import type { PopDelta } from "./pops/delta";
+import type { HomeCommute } from "./pops/where";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
 import type { SimState, Speed } from "./state";
@@ -24,7 +25,7 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 41;
+export const PROTOCOL_VERSION = 42;
 
 // ---- Client to sim ----
 
@@ -112,7 +113,19 @@ export interface AskTripPopsManyMessage {
   count: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage;
+/**
+ * Asks the average commute of the pops living in building `building`, the
+ * sim's `homeCommute` (#485, protocol version 42): a client holds no pops.
+ * `id` is the client's own, echoed in the answer.
+ */
+export interface AskHomeCommuteMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askHomeCommute";
+  id: number;
+  building: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage;
 
 // ---- Sim to client ----
 
@@ -392,7 +405,19 @@ export interface TripPopsManyMessage {
   result: TripPopsMany | TripQueryRefusal;
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage;
+/**
+ * The answer to an `AskHomeCommuteMessage`: `homeCommute` on the sim's
+ * state at `tick`, between two steps, or why it could not be asked.
+ */
+export interface HomeCommuteMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "homeCommute";
+  id: number;
+  tick: number;
+  result: HomeCommute | { ok: false; reason: string };
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -465,6 +490,12 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
         period: raw.period,
         count: raw.count,
       };
+    }
+    case "askHomeCommute": {
+      // Whether it names a building is the sim's to say, in its answer.
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askHomeCommute must carry its id";
+      if (typeof raw.building !== "number") return "askHomeCommute must carry a building id";
+      return { v: PROTOCOL_VERSION, type: "askHomeCommute", id: raw.id as number, building: raw.building };
     }
     case "command": {
       const command = raw.command;

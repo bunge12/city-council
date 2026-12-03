@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
-import { BUILDING_TYPES, DEMAND_BALANCE, ECONOMY, LINE, ROAD_TYPES, buildingTaxByLine, collectTax, hashState, jobsFilled, residentsSpending, shopSalesPerJob, step, type SimState } from "../src/index";
+import { BUILDING_TYPES, DEMAND_BALANCE, ECONOMY, LINE, ROAD_TYPES, buildingFreightDelay, buildingTaxByLine, collectTax, hashState, jobsFilled, residentsSpending, shopSalesPerJob, step, type SimState } from "../src/index";
 import { buildingIdLimit } from "../src/buildings/buildings";
 import { dailyShare } from "../src/economy/budget";
 import { yearDays } from "../src/calendar";
@@ -91,6 +91,12 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
       expect(zoneFreightDelay(congested.traffic, zone), `zone ${zone}`).toBeGreaterThan(ECONOMY.business.freightDelayThreshold);
     }
     expect(cityFreightDelay(congested.traffic)).toBeGreaterThan(cityFreightDelay(clear.traffic));
+  });
+
+  it("reads each factory's freight delay as its traffic zone's, for the hover readout (#485)", () => {
+    for (const id of workplaces(congested, "industrial")) expect(buildingFreightDelay(congested, id)).toBe(zoneFreightDelay(congested.traffic, buildingTrafficZone(congested, id)));
+    // 1 for an id that is not a live building.
+    for (const id of [-1, 0.5, buildingIdLimit(congested.buildings)]) expect(buildingFreightDelay(congested, id)).toBe(1);
   });
 
   it("pays less industrial tax than the same district with a clear route", () => {
