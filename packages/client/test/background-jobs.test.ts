@@ -19,7 +19,7 @@ import {
   type SimState,
 } from "@city-council/sim";
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
-import { HostJobs, jobBuffers, ownBuffers, serveJobs, type FromJobWorker, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
+import { HostJobs, jobBuffers, ownBuffers, serveJobs, serveShares, type FromJobHelper, type FromJobWorker, type JobHelperPort, type JobPort, type RunJobMessage } from "../src/protocol/jobs";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { bundleJobThread, startJobThread, startSyncJobThread } from "./job-threads";
 import { trafficTown, withAssignment } from "./traffic-town";
@@ -201,6 +201,64 @@ describe("the assignment job in a worker thread (#477)", () => {
       const inline = runJob("assignment", assignmentInput(state, periods));
       expect(bytes(outputs.at(-1) as JobData)).toEqual(bytes(inline));
       expect((inline["volume"] as Float64Array).some((v) => v > 0)).toBe(true);
+    }
+  });
+});
+
+/**
+ * A helper in this thread, answered on a later turn of the event loop. One
+ * that is `dead` reports an error before any job reaches it, as a helper
+ * whose script did not load does; one that `dies` takes its share and then
+ * reports an error instead of answering, as one out of memory does.
+ */
+function memoryHelper(how: "works" | "dead" | "dies"): JobHelperPort {
+  let toWorker: ((message: FromJobHelper) => void) | null = null;
+  let toHelper: ((message: unknown) => void) | null = null;
+  let stopped: ((reason: string) => void) | null = null;
+  serveShares({ post: (message) => setTimeout(() => toWorker?.(structuredClone(message)), 0), onMessage: (handler) => void (toHelper = handler) });
+  if (how === "dead") setTimeout(() => stopped?.("its script did not load"), 0);
+  return {
+    post: (message) => {
+      if (how === "works") {
+        const copy = structuredClone(message);
+        setTimeout(() => toHelper?.(copy), 0);
+      } else if (how === "dies") setTimeout(() => stopped?.("out of memory"), 0);
+    },
+    onMessage: (handler) => void (toWorker = handler),
+    onError: (handler) => void (stopped = handler),
+  };
+}
+
+describe("a job worker whose helpers stop (#569)", () => {
+  it.each([
+    ["one that never loaded", ["dead"]],
+    ["one that dies mid-job", ["dies"]],
+    ["one working, one that never loaded and one that dies mid-job", ["works", "dead", "dies"]],
+    ["three that die mid-job", ["dies", "dies", "dies"]],
+  ] as const)("still gives the inline bytes for every job with %s", async (_, hows) => {
+    const state = withAssignment(() => {
+      const town = trafficTown();
+      for (let k = 0; k < 200; k++) step(town);
+      return town;
+    });
+    const outputs: FromJobWorker[] = [];
+    let toWorker: ((message: unknown) => void) | null = null;
+    serveJobs(
+      { post: (message) => void outputs.push(message), onMessage: (handler) => void (toWorker = handler) },
+      () => 0,
+      hows.map((how) => memoryHelper(how)),
+    );
+    // A turn of the event loop first, so a helper that never loaded has said so before the first job.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const bytes = (data: JobData) => Object.entries(data).map(([key, array]) => [key, array.constructor.name, Array.from(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))]);
+    // Two jobs: the first finds the helpers running, the second only those still left.
+    for (const [id, periods] of [[0, [0, 1, 2, 3]], [1, [0, 1, 2, 3]]] as const) {
+      (toWorker as unknown as (message: unknown) => void)({ type: "run", id, kind: "assignment", input: assignmentInput(state, [...periods]) });
+      await until(() => outputs.some((m) => m.type !== "ready" && m.id === id), `job ${id}`);
+      const answer = outputs.find((m) => m.type !== "ready" && m.id === id);
+      expect(answer?.type).toBe("done");
+      const inline = runJob("assignment", assignmentInput(state, [...periods]));
+      expect(bytes((answer as { output: JobData }).output)).toEqual(bytes(inline));
     }
   });
 });

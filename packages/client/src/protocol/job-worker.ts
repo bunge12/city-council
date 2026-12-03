@@ -7,7 +7,8 @@
 //
 // It starts its own helpers (job-helper.ts, #569), one for each core past
 // the page's, the sim worker's and its own, up to three, for a job whose
-// work splits into parts. A helper that cannot start is left out.
+// work splits into parts. A helper that cannot start is left out, and one
+// that stops later is dropped and its parts run here (`serveJobs`).
 import { jobHelperCount, serveJobs, type FromJobHelper, type JobHelperPort, type JobWorkerPort } from "./jobs";
 
 const scope = self as unknown as {

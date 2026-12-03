@@ -76,7 +76,7 @@ export type FromJobHelper = { type: "shareDone"; id: number; output: JobData } |
 export interface JobHelperPort {
   post(message: RunShareMessage, transfer: ArrayBuffer[]): void;
   onMessage(handler: (message: FromJobHelper) => void): void;
-  /** Calls `handler` if the helper dies or fails to load: the job waiting on it then fails, rather than wait for good. */
+  /** Calls `handler` if the helper dies or fails to load: the job worker then runs the parts it owed itself, rather than wait for good. It may call it more than once. */
   onError?(handler: (reason: string) => void): void;
 }
 
@@ -145,47 +145,75 @@ export function jobBuffers(data: JobData): ArrayBuffer[] {
  * The job worker: runs each job it is sent and posts the output back,
  * moved. `now` times the work for the debug panel; the work never sees it.
  * A job whose work splits into parts is dealt out between this worker and
- * `helpers` (#569): part `k` of the job to worker `k` modulo how many there
- * are, this one first.
+ * the helpers still running (#569): part `k` of the job to worker `k`
+ * modulo how many there are, this one first.
+ *
+ * A helper that stops, whether it never loaded (its script missing after a
+ * deploy) or died part way (out of memory on a large city), is dropped for
+ * good, and this worker runs the parts it still owed. A part that failed in
+ * a helper runs here too. The output is the same bytes whoever runs a part,
+ * so a helper going away costs time and never changes the city, and the
+ * land tick never waits on an answer that will not come.
  */
 export function serveJobs(port: JobWorkerPort, now: Clock, helpers: readonly JobHelperPort[] = []): void {
-  /** Jobs waiting on helpers, by id: the shared work, the parts each helper has, and how many have not answered. */
-  const waiting = new Map<number, { work: unknown; kind: string; dealt: Map<number, number[]>; left: number; started: number }>();
+  type Parts = NonNullable<ReturnType<typeof jobParts>>;
+  /** Jobs waiting on helpers, by id: the shared work and the parts each helper has not answered for yet. */
+  const waiting = new Map<number, { work: unknown; parts: Parts; owed: Map<number, number[]>; started: number }>();
+  /** The helpers still running, by their index in `helpers`. */
+  const live = helpers.map((_, h) => h);
   const fail = (id: number, error: unknown): void => {
     waiting.delete(id);
     port.post({ type: "failed", id, error: error instanceof Error ? error.message : String(error) }, []);
   };
   const finish = (id: number): void => {
     const job = waiting.get(id);
-    if (!job || job.left > 0) return;
+    if (!job || job.owed.size > 0) return;
     waiting.delete(id);
     let output: JobData;
     try {
-      output = (jobParts(job.kind) as NonNullable<ReturnType<typeof jobParts>>).finish(job.work);
+      output = job.parts.finish(job.work);
     } catch (error) {
       fail(id, error);
       return;
     }
     port.post({ type: "done", id, output, ms: now() - job.started }, jobBuffers(output));
   };
+  /** Runs here the parts of job `id` that helper `h` owed. */
+  const takeBack = (id: number, h: number): void => {
+    const job = waiting.get(id);
+    const ks = job?.owed.get(h);
+    if (!job || !ks) return;
+    job.owed.delete(h);
+    try {
+      job.parts.runHere(job.work, ks);
+    } catch (error) {
+      fail(id, error);
+      return;
+    }
+    finish(id);
+  };
   helpers.forEach((helper, h) => {
-    helper.onError?.((reason) => {
-      for (const [id, job] of [...waiting]) if (job.dealt.has(h)) fail(id, `helper ${h} stopped: ${reason}`);
+    helper.onError?.(() => {
+      const at = live.indexOf(h);
+      if (at < 0) return;
+      live.splice(at, 1);
+      for (const id of [...waiting.keys()]) takeBack(id, h);
     });
     helper.onMessage((message) => {
       const job = waiting.get(message.id);
-      if (!job) return;
+      const ks = job?.owed.get(h);
+      if (!job || !ks) return;
       if (message.type === "shareFailed") {
-        fail(message.id, `helper ${h} failed: ${message.error}`);
+        takeBack(message.id, h);
         return;
       }
+      job.owed.delete(h);
       try {
-        (jobParts(job.kind) as NonNullable<ReturnType<typeof jobParts>>).takeShare(job.work, job.dealt.get(h) ?? [], message.output);
+        job.parts.takeShare(job.work, ks, message.output);
       } catch (error) {
         fail(message.id, error);
         return;
       }
-      job.left--;
       finish(message.id);
     });
   });
@@ -194,21 +222,21 @@ export function serveJobs(port: JobWorkerPort, now: Clock, helpers: readonly Job
     if (message?.type !== "run" || typeof message.id !== "number" || typeof message.kind !== "string" || !isJobData(message.input)) return;
     const { id, kind, input } = message;
     const started = now();
-    const parts = helpers.length > 0 ? jobParts(kind) : null;
+    const parts = live.length > 0 ? jobParts(kind) : null;
     if (parts) {
       try {
         const work = parts.prepare(input);
-        const deal = dealParts(parts.count(work), 1 + helpers.length);
-        const job = { work, kind, dealt: new Map<number, number[]>(), left: 0, started };
+        const workers = [...live];
+        const deal = dealParts(parts.count(work), 1 + workers.length);
+        const job = { work, parts, owed: new Map<number, number[]>(), started };
         waiting.set(id, job);
         // The helpers' shares go first, so they work while this one runs its own.
-        helpers.forEach((helper, h) => {
-          const ks = deal[h + 1] ?? [];
+        workers.forEach((h, w) => {
+          const ks = deal[w + 1] ?? [];
           if (ks.length === 0) return;
           const shared = parts.share(work, ks);
-          job.dealt.set(h, ks);
-          job.left++;
-          helper.post({ type: "share", id, kind, parts: ks, shared }, jobBuffers(shared));
+          job.owed.set(h, ks);
+          (helpers[h] as JobHelperPort).post({ type: "share", id, kind, parts: ks, shared }, jobBuffers(shared));
         });
         parts.runHere(work, deal[0] ?? []);
       } catch (error) {
