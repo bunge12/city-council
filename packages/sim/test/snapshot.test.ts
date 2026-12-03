@@ -87,7 +87,7 @@ import v45Fixture from "./fixtures/snapshots/v45.json";
 import v46Fixture from "./fixtures/snapshots/v46.json";
 import v47Fixture from "./fixtures/snapshots/v47.json";
 import v48Fixture from "./fixtures/snapshots/v48.json";
-import { withoutDirections } from "./before-directions";
+import { withoutDirections, withoutPeriodFrom } from "./before-directions";
 import { TRAFFIC_FIGURES } from "../src/traffic/traffic";
 import { withoutCommutes } from "./before-commutes";
 import { withoutFreightDelay } from "./before-freight-delay";
@@ -620,8 +620,8 @@ describe("committed snapshots", () => {
     expect(hashState(withoutCommutes({ ...state, version: 45 }))).toBe("f0da947637acdc80");
     // 97d288945b839f4a before version 47 split the traffic figures by direction (M5-29).
     expect(hashState(withoutDirections({ ...state, version: 46 }))).toBe("97d288945b839f4a");
-    // 43150891e78449ca before version 48 let an assignment job route several periods (M5-30): with no job in flight, only the version.
-    expect(hashState({ ...state, version: 47 })).toBe("43150891e78449ca");
+    // 43150891e78449ca before version 48 let an assignment job route several periods and kept which job last routed each (M5-30).
+    expect(hashState(withoutPeriodFrom({ ...state, version: 47 }))).toBe("43150891e78449ca");
   });
 
   it("loads the version 4 fixture to its recorded hash, with the ids its undo history holds", () => {
@@ -1228,12 +1228,13 @@ describe("committed snapshots", () => {
     expect(Array.from(state.connections)).toEqual(v46Fixture.connections);
   });
 
-  it("loads the version 47 fixture and migrates it to version 48, changing only the version, no job in flight", () => {
+  it("loads the version 47 fixture and migrates it to version 48, adding only which job last routed each period, none, with no job in flight", () => {
     const { state, header } = deserialize(fromHex(v47Fixture.hex));
     expect(header.stateVersion).toBe(47);
     expect(state.version).toBe(48);
     expect(hashState(state)).toBe(v48Fixture.hash);
-    expect(hashState({ ...state, version: 47 })).toBe(v47Fixture.hash);
+    expect(Array.from(state.traffic.periodFrom)).toEqual([-1, -1, -1, -1]);
+    expect(hashState(withoutPeriodFrom({ ...state, version: 47 }))).toBe(v47Fixture.hash);
     expect(heldIds(state.undo)).toEqual(v47Fixture.held);
     expect(Array.from(state.connections)).toEqual(v47Fixture.connections);
   });
@@ -1870,12 +1871,12 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(v46b))).toBe("26744:0aa477eb7b70bffe");
     expect(digest(serializeDetached(v46b))).toBe("26720:bbff53a65bca313c");
     // M5-29's figures by direction, version 47, moved them again: with the directions taken out and version 46 put back, the bytes are main's.
-    const v47 = { ...current, version: 47, balance: "ece5669050f774e3" } as SimState;
+    const v47 = { ...withoutPeriodFrom(current), version: 47, balance: "ece5669050f774e3" } as SimState;
     expect(digest(serialize(v47))).toBe("26744:feddb8d8adc1da7c");
     expect(digest(serializeDetached(v47))).toBe("26720:9df009aac100a204");
-    // M5-30's schedule in traffic.json and version 48 moved them again: with version 47 and M5-29's stamp put back, the bytes are main's.
-    expect(digest(serialize(current))).toBe("26744:37b49ac95c2072f0");
-    expect(digest(serializeDetached(current))).toBe("26720:8c410f27eac8cc73");
+    // M5-30's schedule in traffic.json and version 48, with which job last routed each period, moved them again: with those taken out and version 47 and M5-29's stamp put back, the bytes are main's.
+    expect(digest(serialize(current))).toBe("26912:5ffa67557d9463f0");
+    expect(digest(serializeDetached(current))).toBe("26888:460368baeb323a56");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

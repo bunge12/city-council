@@ -337,8 +337,14 @@ describe("the traffic in state (#477)", () => {
   it("refuses a save whose traffic is malformed", () => {
     const good = createTraffic(4);
     expect(checkTraffic(good, 10)).toBeNull();
-    const landed = { ...good, from: 5, volume: new Float64Array(16), freight: new Float64Array(16), time: new Float64Array(16).fill(3), routed: new Float64Array(16).fill(3) };
+    const landed = { ...good, from: 5, periodFrom: Float64Array.of(5, -1, 2, 5), volume: new Float64Array(16), freight: new Float64Array(16), time: new Float64Array(16).fill(3), routed: new Float64Array(16).fill(3) };
     expect(checkTraffic(landed, 10)).toBeNull();
+    // By period, the tick of the last job that routed it (#569): one of them the traffic's own, none later, none before any landed.
+    expect(checkTraffic({ ...landed, periodFrom: Float64Array.of(4, -1, 2, 4) }, 10)).toMatch(/no period is from/);
+    expect(checkTraffic({ ...landed, periodFrom: Float64Array.of(5, 6, 2, 5) }, 10)).toMatch(/a period is from/);
+    expect(checkTraffic({ ...landed, periodFrom: Float64Array.of(5, 2.5, 2, 5) }, 10)).toMatch(/a period is from/);
+    expect(checkTraffic({ ...landed, periodFrom: Float64Array.of(5, 5, 5) }, 10)).toMatch(/one a period/);
+    expect(checkTraffic({ ...good, periodFrom: Float64Array.of(-1, 3, -1, -1) }, 10)).toMatch(/a period is from/);
     expect(checkTraffic({ ...landed, from: 10 }, 10)).toMatch(/before this/);
     expect(checkTraffic({ ...good, stamp: Float64Array.of(11) }, 10)).toMatch(/stamp/);
     expect(checkTraffic({ ...good, stamp: Float64Array.of(0.5) }, 10)).toMatch(/stamp/);
@@ -412,11 +418,11 @@ describe("the traffic in state (#477)", () => {
     const landed = {
       ...stamped,
       from: 8,
+      periodFrom: Float64Array.of(8, 8, 8, -1),
       volume: new Float64Array(5 * F).fill(2),
       freight: new Float64Array(5 * F),
       time: new Float64Array(5 * F).fill(4),
       routed: new Float64Array(5 * F).fill(4),
-
       shopTrips: new Float64Array(TRAFFIC_ZONES).fill(3),
       shopWorkers: new Float64Array(TRAFFIC_ZONES).fill(1),
       shopTripsMade: 9000,
@@ -427,6 +433,7 @@ describe("the traffic in state (#477)", () => {
     expect(second?.stampIds.length).toBe(0);
     expect(checkTrafficDelta(second, 10)).toBeNull();
     expect(hashState(applyTrafficDelta(stamped, second as NonNullable<typeof second>))).toBe(hashState(landed));
+    expect([...(second?.landed?.periodFrom ?? [])]).toEqual([8, 8, 8, -1]);
     // Nothing changed, nothing to send.
     expect(trafficDelta(landed, landed)).toBeUndefined();
     expect(trafficDelta(landed, { ...landed })).toBeUndefined();

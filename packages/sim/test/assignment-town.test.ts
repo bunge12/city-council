@@ -9,7 +9,7 @@ import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, 
 import { OUTSIDE_DESTINATION, TRIP_CLASSES } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { FORWARD, TRAFFIC_DIRECTIONS, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
+import { FORWARD, TRAFFIC_DIRECTIONS, checkTraffic, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 
@@ -49,6 +49,22 @@ describe("assignment in a town (#477)", () => {
         expect(morning(state, p), `period ${p}`).not.toEqual(before[p]);
       } else expect(morning(state, p), `period ${p}`).toEqual(before[p]);
     }
+    expect(landedPeriods(state.traffic)).toEqual(routed);
+  });
+
+  it("keeps, by period, the job that last routed it, as each output named its periods, whatever the schedule gives its day (#569)", () => {
+    const state = cloneState(town);
+    const start = state.tick;
+    // Midday alone, on a day the schedule gives the peaks and night or the peaks and midday: the output says what landed.
+    applyAssignment(state, runAssignment(assignmentInput(state, [1])));
+    expect(landedPeriods(state.traffic)).toEqual([1]);
+    expect(state.traffic.periodFrom[1]).toBe(start);
+    // A later job of the peaks keeps midday's tick.
+    state.tick += DAY;
+    applyAssignment(state, runAssignment(assignmentInput(state, [0, 2])));
+    expect(landedPeriods(state.traffic)).toEqual([0, 2]);
+    expect(Array.from(state.traffic.periodFrom)).toEqual([start + DAY, start, start + DAY, state.traffic.periodFrom[3]]);
+    expect(checkTraffic(state.traffic, state.tick + 1)).toBeNull();
   });
 
   it("settles over ten game days with nothing changing, each day's change smaller than the last", () => {

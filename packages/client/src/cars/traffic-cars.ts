@@ -37,7 +37,6 @@ import {
   TRIP_HOME,
   TRIP_POPS_LIMIT,
   TRIP_POPS_PAIRS_LIMIT,
-  assignmentRoutes,
   bridgeDeckLevel,
   findRouteBetween,
   junctionTypeOf,
@@ -578,13 +577,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   /**
    * Forgets the routes when a job routing the period shown has landed since
    * they were worked out. A job lands every game day and routes the periods
-   * the schedule gives that day (#569), and building the route table is tens
-   * of milliseconds on a big city, so a landing that left the period shown
+   * its output names (#569), and building the route table is tens of
+   * milliseconds on a big city, so a landing that left the period shown
    * alone keeps them.
    */
   function freshRoutes(state: ReadonlyDeep<SimState>): void {
-    const from = state.traffic.from;
-    if (from !== routesFrom && (routesFrom < 0 || assignmentRoutes(from, period))) forgetRoutes();
+    const from = state.traffic.periodFrom[period] ?? -1;
+    if (from !== routesFrom) forgetRoutes();
     routesFrom = from;
   }
 
@@ -662,7 +661,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const gen = ++generation;
     asking = true;
     askedAt = { x, z };
-    askedFrom = state.traffic.from;
+    askedFrom = state.traffic.periodFrom[period] ?? -1;
     askedPeriod = period;
     askedRadius = radius;
     const counts = CAR_COUNTS[preset];
@@ -850,7 +849,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (!asking && still >= CARS.settleSeconds && from >= 0) {
         const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > Math.max(CARS.askAgainMetres, radius - CARS.viewRadius + CARS.askAgainMetres) || radius - askedRadius > CARS.askAgainMetres;
         // Only a landing that routed the period shown changes its routes (#569).
-        const landed = from !== askedFrom && (askedFrom < 0 || assignmentRoutes(from, period));
+        const landed = (state.traffic.periodFrom[period] ?? -1) !== askedFrom;
         if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset);
       }
 

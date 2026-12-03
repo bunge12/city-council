@@ -24,10 +24,11 @@ import pops from "../../balance/pops.json" with { type: "json" };
 import progression from "../../balance/progression.json" with { type: "json" };
 import roads from "../../balance/roads.json" with { type: "json" };
 import time from "../../balance/time.json" with { type: "json" };
+import traffic from "../../balance/traffic.json" with { type: "json" };
 import type { City } from "./cities";
 
 /** The balance files `--set` may change. Each is the module the sim itself imports, so a change here is a change there. */
-const FILES: Readonly<Record<string, unknown>> = { buildings, demand, economy, landvalue, pops, progression, roads, time };
+const FILES: Readonly<Record<string, unknown>> = { buildings, demand, economy, landvalue, pops, progression, roads, time, traffic };
 
 interface Options {
   city: string;

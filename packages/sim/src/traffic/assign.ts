@@ -138,12 +138,16 @@ export function figureIndex(seg: number, k: number, dir: number, n: number): num
   return (seg * n + k) * 2 + dir;
 }
 
-/** By game day of the schedule's cycle: the periods its job routes (traffic.json `schedule`, #569). */
-const SCHEDULE: readonly (readonly number[])[] = TRAFFIC_BALANCE.assignment.schedule.days.map((day) => day.map((name) => PERIODS.indexOf(name)));
-
-/** The periods the job started on `tick` routes, ascending: those `schedule` gives its game day. */
+/**
+ * The periods the job started on `tick` routes, ascending: those
+ * traffic.json `schedule` gives its game day, the days taken in turn
+ * (#569). Read at each call, as `GROUP_SIDE` is, so a run that changes the
+ * schedule after the sim loaded routes by the new one.
+ */
 export function assignmentPeriods(tick: number): readonly number[] {
-  return SCHEDULE[Math.floor(tick / TIME.ticksPerDay) % SCHEDULE.length] ?? [];
+  const days = TRAFFIC_BALANCE.assignment.schedule.days;
+  const day = days[Math.floor(tick / TIME.ticksPerDay) % days.length] ?? [];
+  return day.map((name) => PERIODS.indexOf(name));
 }
 
 /** Whether the job started on `tick` routes period `period`. */
@@ -990,9 +994,13 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
       freightFree[z * P + (ks[k] ?? 0)] = output.freightFree[z * n + k] ?? 0;
     }
   }
+  // Which periods this landing routed, from its output, not the schedule (#569).
+  const periodFrom = old.periodFrom.slice();
+  for (const p of ks) periodFrom[p] = start;
   state.traffic = {
     stamp,
     from: start,
+    periodFrom,
     volume,
     freight,
     time,

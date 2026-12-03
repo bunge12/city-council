@@ -262,9 +262,33 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 48 (M5-30, #569) lets an assignment job route several periods:
   // its saved output names them in `periods`, its figures laid out over
   // them. A job saved before routed one, named in `period`, laid out by
-  // edge, which is that layout for one period: only the name changes.
-  47: (old) => ({ ...old, version: 48, jobs: jobsWithPeriods(old["jobs"]) }),
+  // edge, which is that layout for one period: only the name changes. The
+  // traffic gains, by period, the start tick of the last landed job that
+  // routed it (`periodFrom`), worked out from the rule before it.
+  47: (old) => ({ ...old, version: 48, jobs: jobsWithPeriods(old["jobs"]), traffic: trafficWithPeriodFrom(old["traffic"]) }),
 };
+
+/**
+ * Version 47 traffic with version 48's `periodFrom` (#569). Before it a job
+ * routed one period, the one its start's game day fell on in the order of
+ * PERIODS, one job a game day at the same tick of the day: so `from`'s job
+ * routed that one, and each other period was routed last by the job of the
+ * latest day before that fell on it. A day before the first is -1.
+ */
+export function trafficWithPeriodFrom(value: unknown): unknown {
+  const traffic = value as Record<string, unknown> & { from: number };
+  const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
+  const from = traffic.from;
+  if (from >= 0) {
+    const day = TIME_BALANCE.ticksPerDay;
+    const fromDay = Math.floor(from / day);
+    for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+      const back = (((fromDay - p) % TRAFFIC_PERIODS) + TRAFFIC_PERIODS) % TRAFFIC_PERIODS;
+      if (fromDay - back >= 0) periodFrom[p] = from - back * day;
+    }
+  }
+  return { ...traffic, periodFrom };
+}
 
 /** Version 47 jobs in flight, with each assignment's output naming the one period it routed as version 48's list of them (#569). */
 export function jobsWithPeriods(value: unknown): unknown {

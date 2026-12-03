@@ -43,6 +43,7 @@ export {
   checkTrafficDelta,
   cityFreightDelay,
   createTraffic,
+  landedPeriods,
   trafficDelta,
   trafficFreight,
   trafficHolds,

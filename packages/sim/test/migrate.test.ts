@@ -17,7 +17,7 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, trafficIndex } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex } from "../src/traffic/traffic";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { assignmentOff } from "./assignment-switch";
@@ -31,7 +31,7 @@ import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
 import { withoutCommutes } from "./before-commutes";
-import { withEvenDirections, withoutDirections } from "./before-directions";
+import { withEvenDirections, withoutDirections, withoutPeriodFrom } from "./before-directions";
 import { withoutFreightDelay } from "./before-freight-delay";
 
 /**
@@ -142,6 +142,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 46) kept = withoutCommutes(kept);
   // Before version 47 the traffic figures and the travel table's copy of congested times were by segment, not by direction (#568).
   if (version < 47) kept = withoutDirections(kept);
+  // Before version 48 the traffic did not keep which job last routed each period (#569).
+  else if (version < 48) kept = withoutPeriodFrom(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -1154,6 +1156,27 @@ describe("migrateState", () => {
     const sum = { id: 1, kind: "sum", start: 3, land: 4, output: { sum: Uint32Array.of(9) } };
     expect(migrateState({ ...state, version: 47, jobs: { ...state.jobs, next: 2, flight: [sum] } }).jobs.flight[0]).toBe(sum);
     expect(migrateState({ ...state, version: 47 }).jobs).toEqual(state.jobs);
+  });
+
+  it("upgrades version 47 traffic with the tick each period was last routed, by the one-period-a-day rule before it (#569)", () => {
+    const state = createState(2026);
+    const day = TIME_BALANCE.ticksPerDay;
+    const at = (from: number) => {
+      const { periodFrom, ...v47 } = { ...state.traffic, from };
+      void periodFrom;
+      const migrated = migrateState({ ...state, version: 47, traffic: v47 });
+      return { periods: landedPeriods(migrated.traffic), periodFrom: Array.from(migrated.traffic.periodFrom), keys: Object.keys(migrated.traffic).sort() };
+    };
+    // Day 5's job routed midday alone, then each period the day before that it fell on.
+    const from = 5 * day + 3;
+    expect(at(from).periods).toEqual([1]);
+    expect(at(from).periodFrom).toEqual([from - day, from, from - 3 * day, from - 2 * day]);
+    // Day 1's: the morning peak the day before, and no job yet on the days that would have routed the evening peak and night.
+    expect(at(day + 3).periodFrom).toEqual([3, day + 3, -1, -1]);
+    // None landed: none routed.
+    expect(at(-1).periods).toEqual([]);
+    expect(at(-1).periodFrom).toEqual([-1, -1, -1, -1]);
+    expect(at(from).keys).toEqual(Object.keys(state.traffic).sort());
   });
 
   it("leaves a current state as it is", () => {
