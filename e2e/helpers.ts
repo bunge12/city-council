@@ -1,7 +1,7 @@
 // What most spec files need to open a city and wait for the page, in one
 // place, so a fix to one of them reaches every spec (issue #227).
 
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 import { serialize, type SimState } from "../packages/sim/src/index";
 
 /** What the page reports about its renderer, as `window.cityCouncil.renderStatus()` returns it. */
@@ -65,7 +65,7 @@ function watchErrors(page: Page): void {
 }
 
 /** What became of each page's worker scripts: asked for, loaded, started, failed or closed, by ms since `since` (#517). */
-const workerNotes = new WeakMap<Page, { notes: string[]; since: number }>();
+const workerNotes = new WeakMap<Page, { notes: string[]; since: number; inFlight: Map<Request, number> }>();
 
 /** Clears `page`'s worker notes and times new ones from now. Called right before a `goto`, so they describe the page that stalls. */
 function restartWorkerNotes(page: Page): void {
@@ -83,11 +83,19 @@ const workerScript = /(^|[/-])(job-)?worker[-.][^/]*$/;
  * `loadReport`: Playwright's requests for each, and the workers it saw
  * start and close. A load that stalls before the worker's first message
  * (#517) then says whether the script was never fetched, was fetched but
- * never ran, or ran and its message was lost.
+ * never ran, or ran and its message was lost. It keeps every request
+ * still unanswered too, so a worker fetched but not answering shows
+ * whether it waits on an import or is busy (#579).
  */
 function watchWorkers(page: Page): void {
-  const kept = { notes: [] as string[], since: Date.now() };
+  const kept = { notes: [] as string[], since: Date.now(), inFlight: new Map<Request, number>() };
   workerNotes.set(page, kept);
+  // Every request, the worker's own imports included: under Vite's dev
+  // server worker.ts loads its imports one request at a time, and a worker
+  // waiting on one does not answer `evaluate` either (#579).
+  page.on("request", (request) => kept.inFlight.set(request, Date.now()));
+  page.on("requestfinished", (request) => kept.inFlight.delete(request));
+  page.on("requestfailed", (request) => kept.inFlight.delete(request));
   const note = (what: string) => {
     kept.notes.push(`${what} at ${Date.now() - kept.since} ms`);
     if (kept.notes.length > 20) kept.notes.shift();
@@ -109,7 +117,12 @@ function watchWorkers(page: Page): void {
   });
 }
 
-/** Whether each of the page's workers answers a question within a few seconds, so a stuck worker thread shows (#517). */
+/**
+ * Whether each of the page's workers answers a question within a few
+ * seconds (#517). A worker that does not is either busy or still waiting
+ * for one of its module imports: both leave `evaluate` unanswered (#579),
+ * so `unanswered` in the report tells them apart.
+ */
 async function workersAnswer(page: Page): Promise<string[]> {
   return Promise.all(
     page.workers().map(async (worker) => {
@@ -124,13 +137,25 @@ async function workersAnswer(page: Page): Promise<string[]> {
   );
 }
 
+/** The page's requests still without an answer, oldest first, by ms since the last `goto`: the first few. */
+function unansweredRequests(page: Page): string[] | null {
+  const kept = workerNotes.get(page);
+  if (!kept) return null;
+  const waiting = [...kept.inFlight].sort((a, b) => a[1] - b[1]);
+  const shown = waiting.slice(0, 15).map(([request, at]) => {
+    const url = new URL(request.url());
+    return `${url.origin === "null" ? request.url().slice(0, 80) : url.pathname} asked for at ${at - kept.since} ms`;
+  });
+  return waiting.length > shown.length ? [...shown, `and ${waiting.length - shown.length} more`] : shown;
+}
+
 /**
  * What the page says about its load: the body's data flags (the loading
  * stages it passed, whether the worker reported on saves, whether the city
  * is open in another tab, buildings pending), the save status, the mirror's
  * tick, the steps of reading the save, whether the fixture was served,
- * what became of its worker scripts and whether each worker answers now,
- * and the errors it had. For a `ready` that timed out, so the CI log
+ * what became of its worker scripts, whether each worker answers now,
+ * the requests still unanswered, and the errors it had. For a `ready` that timed out, so the CI log
  * shows where the load stopped without the trace, which the artifact store
  * may not let a session download (issues #432 and #447). A page whose main
  * thread is stuck cannot answer, and says so after a few seconds.
@@ -156,7 +181,7 @@ export async function loadReport(page: Page): Promise<string> {
     void asked.finally(() => clearTimeout(timer));
   });
   const [found, answers] = await Promise.all([Promise.race([asked, stuck]), workersAnswer(page)]);
-  const workers = JSON.stringify({ seen: workerNotes.get(page)?.notes ?? null, now: answers });
+  const workers = JSON.stringify({ seen: workerNotes.get(page)?.notes ?? null, now: answers, unanswered: unansweredRequests(page) });
   return `${found}; workers: ${workers}; errors: ${errors.length > 0 ? errors.join(" | ") : "none"}`;
 }
 
