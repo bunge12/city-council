@@ -46,8 +46,10 @@ import {
   ARRIVALS_SYSTEM,
   BACKGROUND_SYSTEM,
   type JobRunner,
+  ASSIGNMENT_JOB,
   BUILDINGS_BALANCE,
   BUILDING_TYPES,
+  PERIODS,
   COMMANDS_SYSTEM,
   LINE,
   DISPLACED_SYSTEM,
@@ -74,8 +76,15 @@ import {
   compensationFor,
   formatMoneyFull,
   jobsFilled,
+  jobsLandingNext,
+  assignmentPeriods,
   planRoad,
+  previewPlan,
+  runJob,
+  segmentEnds,
   submit,
+  type JobData,
+  type PlanItemInput,
   terrainOf,
   travelTimesReady,
   deserialize,
@@ -90,8 +99,8 @@ import {
   type SystemTimer,
 } from "@city-council/sim";
 import { holdDemandBars } from "../src/protocol/held-demand";
-import { jobHelperCount } from "../src/protocol/jobs";
-import { bundleJobThread, startSyncJobThread } from "./job-threads";
+import { HostJobs, jobHelperCount } from "../src/protocol/jobs";
+import { bundleJobThread, startPumpedJobThread, startSyncJobThread } from "./job-threads";
 import { availableParallelism } from "node:os";
 import { hold } from "./budget";
 import { SimHost, stepIntervalMs } from "../src/protocol/host";
@@ -291,6 +300,229 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   };
 }
 
+/** One assignment job on a scale city (M5-23): its input, its time in the job worker against the 4x window, and its land ticks. */
+interface AssignmentJobFigures {
+  /** The periods its game day routes. */
+  periods: string;
+  /** Its input as the start tick copies it out of state and posts it to the worker. */
+  inputBytes: number;
+  /** The background system's time on the start tick: the copy of that input, and the post. */
+  copyMs: number;
+  /** Its time in the job worker, by the worker's own clock, and the window from its start tick to its first land tick at 4x. */
+  workMs: number;
+  windowMs: number;
+  /** What the first land tick waited past that window. */
+  lateMs: number;
+  /** The worst step of its land ticks, the wait for the worker before the window's end left out as in `runCity`, and that step's tick. */
+  landWorstMs: number;
+  landWorstTick: number;
+  /** Its work again on this thread alone, as a server without workers runs it: about the CPU it takes. */
+  inlineMs: number;
+}
+
+interface AssignmentFigures {
+  residents: ScaleCityResidents;
+  jobs: AssignmentJobFigures[];
+  /** The work's CPU over a game hour as the soak counts one, 36,000 ticks: the mean of a day's job on one thread, times the game days in it. */
+  cpuPerGameHourMs: number;
+  /** `previewPlan` on a plan of 200 items over the city's grids: fastest and slowest of three, and how many of the items it could build. */
+  previewMs: [number, number];
+  previewItems: number;
+  previewBuildable: number;
+}
+
+/** Ticks in a game hour as the soak counts one: an hour of 100 ms ticks, so an hour of play at 1x. */
+const GAME_HOUR_TICKS = (60 * 60 * 1000) / 100;
+
+/**
+ * Loads `city` and steps it until two assignment jobs have landed, one of
+ * each kind of game day, with their work on `runner` as the page runs it and
+ * `worked` the worker's clock for each. Each job's input is copied on its
+ * start tick for an inline run after, as a server without workers would
+ * run it; the copy, and the measuring, are left out of the step's time.
+ */
+function assignmentRun(city: Generated, runner: JobRunner, worked: ReadonlyMap<number, number>): Omit<AssignmentFigures, "previewMs" | "previewItems" | "previewBuildable"> {
+  collect();
+  const state = deserialize(city.bytes).state;
+  prepareDerived(state);
+  collect();
+  let started = 0;
+  /** This tick's time in the step, less what the bench added and the wait 4x would not have had; and its background system's. */
+  let stepMs = 0;
+  let backgroundMs = 0;
+  let leftOut = 0;
+  const timer: SystemTimer = {
+    start: () => void (started = performance.now()),
+    end: (name) => {
+      const ms = performance.now() - started - (name === BACKGROUND_SYSTEM ? leftOut : 0);
+      stepMs += ms;
+      if (name === BACKGROUND_SYSTEM) backgroundMs += ms;
+    },
+  };
+  const kept = new Map<number, { kind: string; input: JobData; bytes: number; startedAt: number; lateMs: number }>();
+  const jobs: JobRunner = {
+    start: (job, input) => {
+      const b0 = performance.now();
+      if (job.kind === ASSIGNMENT_JOB_KIND) kept.set(job.id, { kind: job.kind, input: structuredClone(input), bytes: messageBytes(input), startedAt: 0, lateMs: 0 });
+      const k = kept.get(job.id);
+      leftOut += performance.now() - b0;
+      if (k) k.startedAt = performance.now();
+      runner.start(job, input);
+    },
+    take: (job) => {
+      const w0 = performance.now();
+      const output = runner.take(job);
+      const waited = performance.now() - w0;
+      const k = kept.get(job.id);
+      const since = w0 - (k?.startedAt ?? w0);
+      const late = Math.max(0, since + waited - (job.land - job.start) * stepIntervalMs(4));
+      if (k) k.lateMs = Math.min(waited, late);
+      leftOut += waited - Math.min(waited, late);
+      return output;
+    },
+  };
+  const stepAt = new Map<number, number>();
+  const copyAt = new Map<number, number>();
+  const flights: { id: number; start: number; land: number }[] = [];
+  const landed = (): number => flights.filter((f) => f.land < state.tick).length;
+  for (let k = 0; landed() < 2; k++) {
+    if (k > 4 * TIME_BALANCE.ticksPerDay) throw new Error("no two assignment jobs landed in four game days");
+    stepMs = 0;
+    backgroundMs = 0;
+    leftOut = 0;
+    const tick = state.tick;
+    step(state, timer, jobs);
+    stepAt.set(tick, stepMs);
+    for (const job of state.jobs.flight) {
+      if (job.kind === ASSIGNMENT_JOB_KIND && job.start === tick) {
+        flights.push({ id: job.id, start: job.start, land: job.land });
+        copyAt.set(tick, backgroundMs);
+      }
+    }
+  }
+  const firstLand = ASSIGNMENT_JOB.landAfterTicks - ASSIGNMENT_JOB.landTicks + 1;
+  const figures = flights.slice(0, 2).map((f): AssignmentJobFigures => {
+    const k = kept.get(f.id);
+    if (!k) throw new Error(`assignment job ${f.id} was not kept`);
+    let landWorstMs = 0;
+    let landWorstTick = 0;
+    for (let t = f.start + firstLand; t <= f.land; t++) {
+      const ms = stepAt.get(t) ?? 0;
+      if (ms > landWorstMs) [landWorstMs, landWorstTick] = [ms, t];
+    }
+    collect();
+    const i0 = performance.now();
+    runJob(k.kind, k.input);
+    const inlineMs = performance.now() - i0;
+    return {
+      periods: assignmentPeriods(f.start).map((p) => PERIODS[p]).join(", "),
+      inputBytes: k.bytes,
+      copyMs: copyAt.get(f.start) ?? 0,
+      workMs: worked.get(f.id) ?? Number.NaN,
+      windowMs: firstLand * stepIntervalMs(4),
+      lateMs: k.lateMs,
+      landWorstMs,
+      landWorstTick,
+      inlineMs,
+    };
+  });
+  const meanInline = figures.reduce((n, f) => n + f.inlineMs, 0) / figures.length;
+  return { residents: city.residents, jobs: figures, cpuPerGameHourMs: (meanInline * GAME_HOUR_TICKS) / TIME_BALANCE.ticksPerDay };
+}
+
+/** The assignment job's kind as a job in flight names it. */
+const ASSIGNMENT_JOB_KIND = "assignment";
+
+/**
+ * A plan of 200 items over the scale city's grids (M5-02's on the 30,000
+ * segment city, in packages/sim/test/scale.bench.ts, which the client may
+ * not import): 160 avenues through the middle of the blocks, in pairs that
+ * meet end to end, and 20 upgrades and 20 removals of streets spread over
+ * the city.
+ */
+function bigPlan(state: ScaleCity["state"], grids: ScaleCity["grids"]): PlanItemInput[] {
+  const terrain = terrainOf(state.seed);
+  const LINE = 96;
+  const SPAN = 6 * LINE;
+  const roads: PlanItemInput[] = [];
+  const offer = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+    const payload = { from, to, type: "avenue" };
+    if (roads.length < 160 && planRoad(state.roads, terrain, payload).ok) roads.push({ kind: "road", ...payload });
+  };
+  for (const g of grids) {
+    for (let k = 0; k < 6; k++) {
+      const z = g.z + k * LINE + 48;
+      offer({ x: g.x - 24, z }, { x: g.x + 3 * LINE + 48, z });
+      offer({ x: g.x + 3 * LINE + 48, z }, { x: g.x + SPAN + 24, z });
+      const x = g.x + k * LINE + 48;
+      offer({ x, z: g.z - 24 }, { x, z: g.z + 3 * LINE + 48 });
+      offer({ x, z: g.z + 3 * LINE + 48 }, { x, z: g.z + SPAN + 24 });
+    }
+    if (roads.length >= 160) break;
+  }
+  const net = state.roads;
+  const stretches: PlanItemInput[] = [];
+  for (let seg = 0; seg < net.segFlags.length && stretches.length < 40; seg += 97) {
+    if (!net.segFlags[seg] || net.segType[seg] !== 0) continue;
+    const ends = segmentEnds(net, seg);
+    stretches.push(stretches.length % 2 === 0 ? { kind: "upgrade", segment: seg, ends, seen: "street", type: "avenue" } : { kind: "removeRoad", segment: seg, ends, seen: "street" });
+  }
+  if (roads.length < 160 || stretches.length < 40) throw new Error(`only ${roads.length} roads and ${stretches.length} stretches for the plan`);
+  return [...roads, ...stretches];
+}
+
+/** `previewPlan` on a plan of 200 items on `city`, as the page's mirror runs it when the plan changes: the fastest and slowest of three. */
+function planPreview(city: Generated, grids: ScaleCity["grids"]): Pick<AssignmentFigures, "previewMs" | "previewItems" | "previewBuildable"> {
+  const state = deserialize(city.bytes).state;
+  prepareDerived(state);
+  const items = bigPlan(state, grids);
+  let seq = 1;
+  const send = (type: string, payload: unknown): void => {
+    const result = submit(state, { seq: seq++, playerId: "bench", type, payload });
+    if (!result.ok) throw new Error(`${type}: ${result.reason}`);
+    step(state);
+  };
+  send("CreatePlan", { name: "Bench" });
+  const plan = state.plans.planFlags.length - 1;
+  send("AddPlanItems", { plan, items });
+  const runs: number[] = [];
+  let buildable = 0;
+  for (let k = 0; k < 3; k++) {
+    collect();
+    const p0 = performance.now();
+    const preview = previewPlan(state, plan);
+    runs.push(performance.now() - p0);
+    if (!preview.ok) throw new Error(preview.reason);
+    buildable = preview.items.filter((i) => i.reason === null).length;
+  }
+  return { previewMs: [Math.min(...runs), Math.max(...runs)], previewItems: items.length, previewBuildable: buildable };
+}
+
+function assignmentTable(rows: readonly AssignmentFigures[]): string {
+  const row = (label: string, cells: string[]) => `| ${label} | ${cells.join(" | ")} |`;
+  const ms = (v: number): string => `${round(v)}`;
+  const kb = (bytes: number): string => `${Math.round(bytes / 1024).toLocaleString("en")} KB`;
+  const each = (f: (j: AssignmentJobFigures) => string) => rows.map((r) => r.jobs.map((j) => f(j)).join("; "));
+  return `${[
+    "### Scale cities: the assignment job and the plan preview (M5-23)",
+    "",
+    "Two jobs on each city, one of each kind of game day, in a job worker with this machine's helpers as the page runs them. Each cell gives the first job, then the second.",
+    "",
+    row("", rows.map((r) => r.residents.toLocaleString("en"))),
+    `|---|${rows.map(() => "---:").join("|")}|`,
+    row("The periods routed", each((j) => j.periods)),
+    row("Input copied out of state", each((j) => kb(j.inputBytes))),
+    row("Start tick's background system: the copy and the post, ms", each((j) => ms(j.copyMs))),
+    row("Work in the job worker, ms", each((j) => ms(j.workMs))),
+    row("Window from start to the first land tick at 4x, ms", each((j) => ms(j.windowMs))),
+    row("The first land tick's wait past that window, ms", each((j) => ms(j.lateMs))),
+    row("Worst land tick's step, ms (tick)", each((j) => `${ms(j.landWorstMs)} (${j.landWorstTick})`)),
+    row("The same work on one thread, ms", each((j) => ms(j.inlineMs))),
+    row("Its CPU over a game hour (36,000 ticks), s", rows.map((r) => `${round(r.cpuPerGameHourMs / 1000, 1)}`)),
+    row("previewPlan, 200 items: fastest and slowest of three, ms", rows.map((r) => `${ms(r.previewMs[0])}, ${ms(r.previewMs[1])} (${r.previewBuildable} buildable)`)),
+  ].join("\n")}\n`;
+}
+
 /** Bytes of the typed arrays in `value` plus the JSON of the rest: about what a structured clone or a socket carries. */
 function messageBytes(value: unknown): number {
   let typed = 0;
@@ -315,7 +547,8 @@ interface Checkpoints {
   /** A game day's deltas, as the host sends them. */
   dayDeltaBytes: number;
   worstDeltaBytes: number;
-  /** An autosave: the capture on the tick it starts, then each part written between ticks. */
+  /** An autosave: the wait for the job in flight to come back from the worker, which the sim does not step through (M5-11), then the capture on the tick it starts, then each part written between ticks. */
+  saveFinishMs: number;
   saveCaptureMs: number;
   savePartWorstMs: number;
   saveTotalMs: number;
@@ -361,12 +594,24 @@ function crossing(state: ScaleCity["state"], grids: ScaleCity["grids"]): unknown
   throw new Error("no street fits across a grid");
 }
 
-/** Opens `city` in a host as the worker does and takes the close-out's checkpoints on it. */
-function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
+/**
+ * Opens `city` in a host as the worker does and takes the close-out's
+ * checkpoints on it. The host's background jobs run in a job worker of
+ * their own from the bundle at `jobFile`, as the page runs them: since M5
+ * a host with none runs the daily assignment inline, which on the 500,000
+ * city put 2 s into the tick it landed on and into a save's capture. The
+ * worker's answers are taken between ticks, untimed, and a tick waits for
+ * a job it lands before it is timed, as the steps of a 4x game would have
+ * covered that wait (`runCity` reports the part of it 4x would not).
+ */
+async function checkpoints(city: Generated, grids: ScaleCity["grids"], jobFile: string, helpers: number): Promise<Checkpoints> {
   collect();
   const state = deserialize(city.bytes).state;
   const { client, host: hostEnd } = memoryTransportPair();
-  const host = new SimHost(state, hostEnd, () => performance.now());
+  const worker = startPumpedJobThread(jobFile, helpers);
+  const jobs = new HostJobs(worker.port, () => performance.now());
+  worker.waitUntil(() => jobs.workerStatus === "running", "the job worker to run");
+  const host = new SimHost(state, hostEnd, () => performance.now(), [], null, jobs);
   // Each delta's size and the per-system timings of the step before it.
   let deltaBytes = 0;
   let worstDelta = 0;
@@ -392,6 +637,7 @@ function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
     if (!result.ok) throw new Error(`${type}: ${result.reason}`);
   };
   const tick = (): { ms: number; timings: { system: string; ms: number }[] } => {
+    worker.waitUntil(() => !jobs.blocked(jobsLandingNext(state)), "the job the next tick lands");
     const t0 = performance.now();
     host.advance(1);
     const ms = performance.now() - t0;
@@ -426,8 +672,13 @@ function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
   const dayDeltaBytes = deltaBytes;
   const worstDeltaBytes = worstDelta;
 
-  // An autosave, as the worker writes one: captured on a tick, then a part between ticks.
+  // An autosave, as the worker writes one: the job in flight finished, captured on a tick, then a part between ticks.
   collect();
+  const f0 = performance.now();
+  const finishing = host.finishJobs();
+  worker.waitUntil(() => jobs.allReady(state.jobs.flight), "the jobs a save finishes");
+  await finishing;
+  const saveFinishMs = performance.now() - f0;
   const s0 = performance.now();
   const pending = host.startSave(0);
   const saveCaptureMs = performance.now() - s0;
@@ -441,6 +692,8 @@ function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
   const saveBytes = part.value.byteLength;
   const saveTotalMs = performance.now() - s0;
   pending.release();
+  // The host steps again on the next task once the save has its outputs (`finishJobs`).
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   // The budget overlay's figures, as the mirror works them out when the overlay is on.
   const overlayRuns: number[] = [];
@@ -537,6 +790,7 @@ function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
     }
     travelSteps++;
   } while (!travelTimesReady(state));
+  await worker.stop();
 
   return {
     residents: city.residents,
@@ -545,6 +799,7 @@ function checkpoints(city: Generated, grids: ScaleCity["grids"]): Checkpoints {
     workerWorstWhere,
     dayDeltaBytes,
     worstDeltaBytes,
+    saveFinishMs,
     saveCaptureMs,
     savePartWorstMs,
     saveTotalMs,
@@ -578,7 +833,7 @@ function checkpointTable(rows: readonly Checkpoints[]): string {
   return `${[
     "### Scale cities: the close-out's checkpoints (M3-22, with money since M4-20)",
     "",
-    "In a host as the worker runs it, over an in-memory transport. The 20 ms tick is the budget for a worker tick.",
+    "In a host as the worker runs it, over an in-memory transport, its background jobs in a job worker (since M5-23). The 20 ms tick is the budget for a worker tick.",
     "",
     row("", rows.map((r) => r.residents.toLocaleString("en"))),
     `|---|${rows.map(() => "---:").join("|")}|`,
@@ -589,6 +844,7 @@ function checkpointTable(rows: readonly Checkpoints[]): string {
     row("Budget overlay figures, fastest and slowest of three, ms", rows.map((r) => `${ms(r.overlayMs[0])}, ${ms(r.overlayMs[1])} (${r.overlayAreas.toLocaleString("en")} areas)`)),
     row("A game day's deltas", rows.map((r) => kb(r.dayDeltaBytes))),
     row("Largest delta", rows.map((r) => kb(r.worstDeltaBytes))),
+    row("Autosave: the wait for the job in flight, from the worker, ms (M5-11)", rows.map((r) => ms(r.saveFinishMs))),
     row("Autosave: capture on its tick, ms", rows.map((r) => ms(r.saveCaptureMs))),
     row("Autosave: worst part between ticks, ms", rows.map((r) => ms(r.savePartWorstMs))),
     row("Autosave: all parts, ms", rows.map((r) => ms(r.saveTotalMs))),
@@ -671,6 +927,8 @@ test("the scale cities, two game days each", async () => {
   console.log(`The warm-up day added ${warmed} buildings.`);
   expect(warmed, "the warm-up day added no buildings, so it compiled none of the grower's building paths").toBeGreaterThan(0);
   const runs = cities.map((city) => runCity(city, worker.runner));
+  // The assignment job's figures (M5-23), on the same worker.
+  const assignment = cities.map((city): AssignmentFigures => ({ ...assignmentRun(city, worker.runner, worker.worked), ...planPreview(city, shape.grids) }));
   await worker.stop();
   for (const run of runs) {
     // `cities.step` in the sim's budgets.json: the mean step inside the tick.
@@ -678,10 +936,11 @@ test("the scale cities, two game days each", async () => {
     expect(run.population).toBeGreaterThan(0);
   }
   // The close-out's checkpoints (M3-22), recorded and not held: the systems' own benches hold their budgets.
-  const points = cities.map((city) => checkpoints(city, shape.grids));
+  const points: Checkpoints[] = [];
+  for (const city of cities) points.push(await checkpoints(city, shape.grids, jobFile, jobHelperCount(availableParallelism())));
   // Every clear is at the cap: each city has more occupied buildings than it.
   for (const p of points) expect(p.bulldozed).toBe(BUILDINGS_BALANCE.bulldozeMaxBuildings);
-  const text = `${table(runs)}\n${checkpointTable(points)}`;
+  const text = `${table(runs)}\n${checkpointTable(points)}\n${assignmentTable(assignment)}`;
   console.log(text);
   mkdirSync("bench-results", { recursive: true });
   writeFileSync(join("bench-results", "scale-cities.md"), text);

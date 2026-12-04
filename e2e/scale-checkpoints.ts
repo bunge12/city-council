@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { bandPoses, checkBands, fullSize, measureBands, writeReport, bandFigures, type BandReport } from "./building-lod-helpers";
+import { bandPoses, checkBands, fullSize, measureBands, poseAndSettle, writeReport, bandFigures, type BandReport } from "./building-lod-helpers";
+import { frameTime } from "./measure";
 import { openCity, settle } from "./helpers";
 import { moneyScaleCityFile } from "./scale-city-files";
 import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../packages/sim/src/index";
@@ -18,6 +19,12 @@ import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../pac
 // rebuild after a road, a day's deltas and an autosave's parts) is in the
 // client's scale-cities.bench.ts.
 //
+// Since M5-23 it also times the traffic once the worker's 4x run has landed
+// some: the overlay's colours as the page writes them on a landing, its
+// first and later showing, the segment breakdown the traffic panel asks the
+// worker for on the busiest road, and the cars and frame time at street
+// level, at Balanced, with the city running at 1x.
+//
 // Each city has a spec file of its own, scale-checkpoints-<residents>.spec.ts,
 // which declares its test and calls scaleCheckpoints. The three take about
 // the same time, 8 minutes each on an AMD EPYC 7763, so one file for all
@@ -35,8 +42,13 @@ interface SystemTiming {
 }
 declare const window: {
   cityCouncil: {
-    mirror: { state: { tick: number } | null; stats: { timings: readonly SystemTiming[] } };
-    view: Promise<{ renderer: unknown }>;
+    mirror: {
+      state: { tick: number; traffic: { from: number; volume: Float64Array } } | null;
+      stats: { timings: readonly SystemTiming[] };
+      segmentTrips(segment: number, period: number): Promise<{ result: { ok: boolean } }>;
+    };
+    view: Promise<{ renderer: unknown; trafficShown(): boolean; setPreset(preset: string): void }>;
+    cars(): { target: number; cars: readonly unknown[] };
     sendCommand(type: string, payload: unknown): { ok: boolean };
     saveNow(): Promise<{ lastSave: { tick: number } | null; saveError: string | null }>;
   };
@@ -169,13 +181,80 @@ export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents
     if (r.kept) r.render = r.kept;
   });
 
+  const traffic = await trafficFigures(page, bands);
+
   const name = `scale city of ${label}`;
   const low: Record<string, BandReport> = await measureBands(page, testInfo, "low", bands, name);
   const balanced: Record<string, BandReport> = await measureBands(page, testInfo, "balanced", bands, name);
-  const report = { residents: totals.population, pops: totals.pops, buildings: totals.buildings, economy, fileBytes: bytes.byteLength, openMs, worker, saveMs, overlayMs, panelMs, low, balanced };
+  const report = { residents: totals.population, pops: totals.pops, buildings: totals.buildings, economy, fileBytes: bytes.byteLength, openMs, worker, saveMs, overlayMs, panelMs, traffic, low, balanced };
   await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents`, `scale-checkpoints-${residents}.json`, report);
   bandFigures(`scale-checkpoints-${residents}-low`, `scale city of ${label}, Low`, low);
   bandFigures(`scale-checkpoints-${residents}-balanced`, `scale city of ${label}, Balanced`, balanced);
   checkBands(low);
   checkBands(balanced);
+}
+
+/**
+ * The traffic's figures (M5-23), on a city whose 4x run has landed at least
+ * one assignment: the colours as the page last wrote them, the overlay
+ * shown twice, from the button's click until the frame after the view says
+ * it shows, the busiest road's segment breakdown asked of the worker twice,
+ * and the cars and frame time at street level at Balanced over a few
+ * seconds of the city running at 1x. Leaves the city paused, at Low, with
+ * the overlay off.
+ */
+async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
+  await fullSize(page);
+  const landedFrom = await page.evaluate(() => window.cityCouncil.mirror.state?.traffic.from ?? -1);
+  expect(landedFrom, "no assignment landed in the 4x run").toBeGreaterThanOrEqual(0);
+  const colourMs = Number(await page.evaluate(() => document.body.dataset["trafficColourMs"] ?? "NaN"));
+  const overlayShowMs: number[] = [];
+  for (let run = 0; run < 2; run++) {
+    overlayShowMs.push(
+      await page.evaluate(async () => {
+        const button = document.querySelector("#overlay-traffic");
+        if (!button) throw new Error("no traffic overlay button");
+        const view = await window.cityCouncil.view;
+        const t0 = performance.now();
+        button.click();
+        while (!view.trafficShown()) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        return Math.round(performance.now() - t0);
+      }),
+    );
+    await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "true");
+    await page.locator("#overlay-traffic").click();
+    await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "false");
+  }
+  // The busiest segment in any period, and the breakdown of its morning peak, as the traffic panel asks for it.
+  const breakdown = await page.evaluate(async () => {
+    const volume = window.cityCouncil.mirror.state?.traffic.volume ?? new Float64Array(0);
+    let busiest = 0;
+    for (let i = 1; i < volume.length; i++) if ((volume[i] ?? 0) > (volume[busiest] ?? 0)) busiest = i;
+    // By segment, period and direction: four periods, two directions.
+    const segment = Math.floor(busiest / 8);
+    const ms: number[] = [];
+    for (let run = 0; run < 2; run++) {
+      const t0 = performance.now();
+      const answer = await window.cityCouncil.mirror.segmentTrips(segment, 0);
+      if (!answer.result.ok) throw new Error("the breakdown was refused");
+      ms.push(Math.round(performance.now() - t0));
+    }
+    return { segment, cars: Math.round(volume[busiest] ?? 0), ms };
+  });
+  // Street level, at Balanced, with the city running at 1x so the cars drive.
+  const street = bands.find((b) => b.band === "street");
+  if (!street) throw new Error("no street band");
+  await page.evaluate(async () => (await window.cityCouncil.view).setPreset("balanced"));
+  await poseAndSettle(page, street.position, street.target);
+  expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 1 }))).toEqual({ ok: true });
+  await expect.poll(() => page.evaluate(() => window.cityCouncil.cars().cars.length), { timeout: 60_000 }).toBeGreaterThan(0);
+  const streetFrameMs = Math.round((await frameTime(page, 30)) * 10) / 10;
+  const cars = await page.evaluate(() => {
+    const c = window.cityCouncil.cars();
+    return { shown: c.cars.length, target: c.target };
+  });
+  expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
+  await page.evaluate(async () => (await window.cityCouncil.view).setPreset("low"));
+  return { landedFrom, colourMs, overlayShowMs, breakdown, street: { cars, frameMs: streetFrameMs } };
 }
