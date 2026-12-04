@@ -42,6 +42,7 @@ import {
   chunkAt,
   crossingsOf,
   isRaised,
+  linearRgb,
   junctionAt,
   cutLift,
   levelLift,
@@ -1492,6 +1493,66 @@ describe("a ramp leaving a highway along its length", () => {
         expect(top).toBe(true);
       }
     }
+  });
+
+  it("meets a narrow road's deck and the wide road's at each cut corner on a raised junction", () => {
+    const [cx, cz] = [4750, 7235];
+    const state = createBareState(SEED);
+    fundCity(state, 1_000_000_000);
+    build(state, [cx - 200, cz], [cx + 200, cz], "avenue", undefined, "elevated1");
+    // About 50 degrees off the avenue, so the avenue's cut corners project far onto the street.
+    build(state, [cx, cz], [cx + 100, cz - 120], "street", undefined, "elevated1");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === cx && net.nodeZ[n] === cz) ?? -1;
+    const j = junctionAt(net, node);
+    if (!j || j.ring.length === 0) throw new Error("no junction polygon");
+    const p = buildRoadChunk(net, terrain, chunkAt(cx, cz), roadSegmentsAt(net, node), [node]).surface.positions;
+    for (const [k, seg] of j.segs.entries()) {
+      const f = segPath(net, seg);
+      const t = net.segA[seg] === node ? (j.trims[k] ?? 0) : f.length - (j.trims[k] ?? 0);
+      const fr = f.frame(t);
+      const deck = heightAt(terrain, fr.x, fr.z) + ROAD_LEVELS.elevated1;
+      for (const side of [1, -1]) {
+        const qx = fr.x + fr.nx * f.half * side;
+        const qz = fr.z + fr.nz * f.half * side;
+        const near: number[] = [];
+        for (let i = 0; i < p.length; i += 3) if (Math.abs((p[i] ?? 0) - qx) < 2e-3 && Math.abs((p[i + 2] ?? 0) - qz) < 2e-3 && (p[i + 1] ?? 0) > deck - 0.5 && (p[i + 1] ?? 0) < deck + 0.5) near.push(p[i + 1] ?? 0);
+        expect(near.length).toBeGreaterThanOrEqual(2);
+        for (const y of near) expect(Math.abs(y - deck)).toBeLessThan(1e-3);
+      }
+    }
+  });
+
+  it("leaves two ramps whose gores would share one kerb of the highway to the usual junction", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    // 75 and 105 degrees off the highway, both to the south: their gores meet over the node.
+    build(state, [x, z], [x + 32, z + 120], "highwayRamp");
+    build(state, [x, z], [x - 32, z + 120], "highwayRamp");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(net, node)?.gores).toBeUndefined();
+  });
+
+  it("paints a highway ramp's yellow edge line on the left of its traffic and the white one on its right", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    // Drawn eastward, so it runs east: its left is north (-z), its right south (+z).
+    build(state, [x - 100, z], [x + 100, z], "highwayRamp");
+    const { positions: p, colors } = buildRoadChunk(state.roads, terrain, chunkAt(x, z), [0], []).markings;
+    const edge = roadType("highwayRamp").width / 2 - (ROADS.markings.shoulders["highwayRamp"] ?? 0);
+    const yellow = linearRgb(ROADS.markings.yellow);
+    const colourNear = (pz: number) => {
+      for (let i = 0; i < p.length / 3; i++) if (Math.abs((p[i * 3 + 2] ?? 0) - pz) < 0.2 && Math.abs((p[i * 3] ?? 0) - x) < 30) return [colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]];
+      return null;
+    };
+    const isYellow = (c: (number | undefined)[] | null) => c !== null && c.every((v, k) => Math.abs((v ?? 0) - (yellow[k] ?? 0)) < 1e-3);
+    expect(isYellow(colourNear(z - edge))).toBe(true);
+    expect(isYellow(colourNear(z + edge))).toBe(false);
+    expect(colourNear(z + edge)).not.toBeNull();
   });
 
   it("keeps the usual junction where a road crosses the highway's line or no road runs through", () => {
