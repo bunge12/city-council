@@ -46,7 +46,7 @@ declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload?: unknown): Promise<{ ok: boolean; reason?: string }>;
     mirror: { state: { tick: number } | null };
-    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost> };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost>; makeTrafficLoops(): boolean };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
   };
 };
@@ -197,6 +197,8 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   const town = carsTown({ industry: true });
   await openCity(page, serialize(town), { query: "webgl&heldclock", name: "City sounds" });
   await startSound(page);
+  // Play makes the traffic's loops a little each frame (#620); made now, the traffic does not wait on the runner's frame rate.
+  expect(await page.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
   const readings: Record<string, AmbienceReport> = {};
 
   await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {

@@ -46,6 +46,7 @@ export class FakePanner extends FakeNode {
 
 export class FakeSource extends FakeNode {
   readonly frequency = new FakeParam();
+  readonly playbackRate = new FakeParam();
   type = "sine";
   buffer: unknown = null;
   loop = false;
