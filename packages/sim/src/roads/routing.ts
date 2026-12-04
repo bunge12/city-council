@@ -50,6 +50,7 @@ import {
   type RoadNetwork,
 } from "./network";
 import { NETWORKS_ALL, NETWORKS_ROAD, nearestPointOnSegment, roadIndexOf } from "./spatial";
+import { DerivedCache } from "../derived-cache";
 
 /** An edge that does not exist: a dead segment, or the wrong way along a one-way. */
 export const NO_EDGE = -1;
@@ -210,7 +211,7 @@ export function buildRoutingGraph(net: RoadNetwork, cost: EdgeCost = freeFlowTim
 }
 
 // Live graphs by network object, as with the spatial index.
-const live = new WeakMap<RoadNetwork, RoutingGraph>();
+const live = new DerivedCache<RoadNetwork, RoutingGraph>();
 
 /**
  * The free-flow routing graph of `net`, kept current through every change

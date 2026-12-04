@@ -42,6 +42,7 @@ import { expropriationTicks, type Expropriation } from "../economy/compensation"
 import type { SimState } from "../state";
 import { POPS_BALANCE } from "./balance";
 import { DISPLACED_BY_CITY, DISPLACED_BY_NONE, NO_HOME, clearPopDisplaced } from "./pops";
+import { DerivedCache } from "../derived-cache";
 
 /** Takes pop `id`'s displacement mark off once it is a game year old, on its visit. */
 export function clearOldMark(state: SimState, id: number): void {
@@ -106,7 +107,7 @@ export interface ExpropriationGrid {
   near: NearCache;
 }
 
-const grids = new WeakMap<SimState, ExpropriationGrid>();
+const grids = new DerivedCache<SimState, ExpropriationGrid>();
 
 // Cell coordinates fit within ±2^14 for any map: a cell is metres wide.
 // Keys stay below 2^30, small integers the engine keeps unboxed, so a

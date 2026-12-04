@@ -11,6 +11,7 @@
 
 import type { Terrain } from "../terrain/terrain";
 import { LAND_VALUE_BALANCE } from "./balance";
+import { DerivedCache } from "../derived-cache";
 
 interface WaterMap {
   /** Samples the search reaches. */
@@ -19,7 +20,7 @@ interface WaterMap {
   d2: Uint32Array;
 }
 
-const maps = new WeakMap<Terrain, WaterMap>();
+const maps = new DerivedCache<Terrain, WaterMap>();
 
 function build(t: Terrain): WaterMap {
   const n = t.samples;

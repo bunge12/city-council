@@ -48,6 +48,7 @@ import type { SimState } from "../state";
 import type { JobsState } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
+import { DerivedCache } from "../derived-cache";
 
 /** Periods a segment has figures for. */
 export const TRAFFIC_PERIODS = PERIODS.length;
@@ -336,7 +337,7 @@ interface Watch {
   touched: Set<number>;
 }
 
-const watches = new WeakMap<RoadNetwork, Watch>();
+const watches = new DerivedCache<RoadNetwork, Watch>();
 
 function watched(net: RoadNetwork): Watch {
   let watch = watches.get(net);

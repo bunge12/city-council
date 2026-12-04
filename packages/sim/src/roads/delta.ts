@@ -1,7 +1,7 @@
 // Road deltas: what changed in a network since a host last looked, as rows a
 // client copies into its own read-only copy.
 //
-// The change list is not state. It lives in a WeakMap keyed by the network
+// The change list is not state. It lives in a DerivedCache keyed by the network
 // object, like the spatial index, so it is left out of the hash and the save
 // and a city behaves the same whether or not anyone reads it. Recording
 // starts the first time a host asks for it. Every change goes through the
@@ -49,6 +49,7 @@ import { markOutsideStale } from "./outside";
 import { markRoadUpkeepStale } from "../economy/upkeep";
 import { existingCongestedGraph } from "./junctions";
 import { NO_EDGE, existingRoutingGraph, refreshRoutingSegment } from "./routing";
+import { DerivedCache } from "../derived-cache";
 
 type NodeKey = (typeof NODE_ARRAYS)[number];
 type SegKey = (typeof SEG_ARRAYS)[number];
@@ -98,7 +99,7 @@ interface Recorder {
   segFree: Int32Array;
 }
 
-const recorders = new WeakMap<RoadNetwork, Recorder>();
+const recorders = new DerivedCache<RoadNetwork, Recorder>();
 
 /** Marks `node` and every segment in its list. */
 function markNodeAndList(net: RoadNetwork, rec: Recorder, node: number): void {

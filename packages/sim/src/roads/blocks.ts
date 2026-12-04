@@ -49,6 +49,7 @@ import {
   segmentIdLimit,
   type RoadNetwork,
 } from "./network";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * Faces with less area than this, in square metres, are not blocks. The two
@@ -436,7 +437,7 @@ export function buildBlockIndex(net: RoadNetwork): BlockIndex {
 }
 
 // Live indexes by network object, as with the spatial index.
-const live = new WeakMap<RoadNetwork, BlockIndex>();
+const live = new DerivedCache<RoadNetwork, BlockIndex>();
 
 /**
  * The blocks of `net`, kept current through every change made with the

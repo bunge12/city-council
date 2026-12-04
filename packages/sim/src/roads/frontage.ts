@@ -39,6 +39,7 @@ function within30(ux: number, uz: number, vx: number, vz: number, opposite: bool
 type Tiers = Map<number, number>;
 
 /** Tiers by block row. A block walked again is a new row, so a stale entry is never read. */
+// A WeakMap, not a DerivedCache: it is keyed by block row, a new key on nearly every read, and its values are small (#612).
 const cache = new WeakMap<Block, Tiers>();
 
 function tiersOf(net: RoadNetwork, block: Block): Tiers {
