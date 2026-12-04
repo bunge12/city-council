@@ -3,13 +3,22 @@
 // hum, where each is placed, and what the ambience schedules on a fake audio
 // context: one source per layer however many cars or factories, nothing
 // muted, and a voice from the cap for each layer playing.
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { ZOOM_BANDS } from "../src/camera/config";
 import { zoomBand } from "../src/camera/zoom-band";
 import { Ambience, type AmbientView, type CityHeard } from "../src/sound/ambience";
 import { humLevel, humRadius, humShare, industryLevel, panOf, streetShare, trafficLevel } from "../src/sound/city-layers";
 import { DEFAULT_SOUND, HUM, INDUSTRY_SOUND, MAX_VOICES, STREET_BLEND, TRAFFIC_SOUND } from "../src/sound/config";
+import { makeTrafficLoops } from "../src/sound/traffic-synth";
 import { engineWith, first, type FakeGain } from "./fake-audio";
+
+/** The traffic's loops a source plays (#620): copies of the flowing cars, and the jam. */
+const TRAFFIC_LOOPS = TRAFFIC_SOUND.flow.copies.length + 1;
+
+// In play the traffic waits for its loops, made a slice a frame (#620); here they are made before any test.
+beforeAll(() => {
+  makeTrafficLoops(Infinity);
+});
 
 const STREET = 200;
 const DISTRICT = 1500;
@@ -130,8 +139,8 @@ describe("Ambience with the city layers", () => {
     expect(r.industry.level).toBeCloseTo(INDUSTRY_SOUND.level);
     expect(r.industry.pan).toBeLessThan(0);
     expect(r.hum).toMatchObject({ level: 0, playing: false });
-    // The wind, traffic and industry, each one loop, started once.
-    expect(ctx.sources.filter((s) => s.loop)).toHaveLength(3);
+    // The wind and industry, each one loop, and traffic's few loops, each started once.
+    expect(ctx.sources.filter((s) => s.loop)).toHaveLength(2 + TRAFFIC_LOOPS);
     // Two held layers take a voice each.
     expect(r.voices).toBe(2);
     // Each panned layer has one panner, following the view.
@@ -251,7 +260,7 @@ describe("Ambience with the city layers", () => {
     expect(ctx.sources.filter((s) => s.loop)).toHaveLength(started);
     // Gone for longer, it stops and frees its voice.
     for (let i = 0; i < (HUM.linger + 0.5) * 60; i++) ambience.update(viewAt(STREET, NO_CARS));
-    expect(ctx.sources.filter((s) => s.loop && s.stopped === null)).toHaveLength(started - 1);
+    expect(ctx.sources.filter((s) => s.loop && s.stopped === null)).toHaveLength(started - TRAFFIC_LOOPS);
   });
 
   it("leaves the cues their voices with every layer playing", () => {

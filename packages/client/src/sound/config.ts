@@ -185,9 +185,22 @@ export const STREET_BLEND = {
 } as const;
 
 /**
- * Traffic: filtered noise, a road's rush, with a slow swell as cars pass.
- * Louder with the cars drawn on screen, and with how congested their roads
- * are, placed where on screen they are on average.
+ * Traffic: cars going by (#620). Louder with the cars drawn on screen, and
+ * with how congested their roads are, placed where on screen they are on
+ * average.
+ *
+ * Each car is an engine, a row of harmonics of its firing rate, a little
+ * rough from one firing to the next, under the rush of its tyres, which is
+ * noise. It is loud and bright as it passes and dull far off, and its pitch
+ * drops as it goes by, from the Doppler shift. Before #620 the layer was
+ * noise through one band-pass with a slow swell, which sounded like static or
+ * the sea.
+ *
+ * Two loops are made once in code (traffic-synth.ts): cars going by at speed,
+ * and cars stuck in a jam, idling and pulling away a few metres at a time.
+ * The flowing loop plays up to `flow.copies` times at once, each from its own
+ * point and at its own speed, so more cars on screen sound like more cars;
+ * congestion fades it toward the jam.
  */
 export const TRAFFIC_SOUND = {
   /** The layer's level, 0 to 1, with `fullCars` on screen on jammed roads. */
@@ -202,13 +215,90 @@ export const TRAFFIC_SOUND = {
   panSpread: 0.6,
   /** The source's level under the layer's, before the ambience volume. */
   gain: 0.45,
-  /** Seconds of noise looped. */
-  loopSeconds: 3,
-  /** Band-pass centre and Q, Hz: tyres and engines, not wind. */
-  centre: 520,
-  q: 0.7,
-  /** The swell: a sine of `hz` moving the level by up to `depth` of it. */
-  swell: { hz: 0.23, depth: 0.35 },
+  /** Samples a second the loops are made at. Nothing in them is above a few kHz, and half the usual rate halves the time to make them. */
+  renderRate: 22_050,
+  /** Each loop is scaled to this RMS level, so the two mix as set, and kept under `peak`. */
+  rms: 0.1,
+  peak: 0.98,
+  /** The seed the loops' cars are drawn from, so every player hears the same loops and a test can render them again. */
+  seed: 620,
+  /** Speed of sound, m/s, for the Doppler shift. */
+  soundSpeed: 343,
+  /** A car at this many metres is heard at full level; further off its level falls with the distance. */
+  nearMetres: 5,
+  /** A car is heard while its level is above this share of full, to keep the time to make the loops short. */
+  quietest: 0.07,
+  engine: {
+    /** Engine speed of a car going by, revolutions a minute. A four-cylinder four-stroke fires `firingsPerRev` times a revolution: 2,000 rpm fires at 67 Hz. */
+    rpm: [1700, 2700],
+    firingsPerRev: 2,
+    /** Level of each harmonic of the firing rate, from the first. The first two are kept down: small speakers lose them, and a strong fundamental is a drone, not a car. */
+    harmonics: [0.5, 0.75, 1, 0.85, 0.7, 0.55, 0.42, 0.32, 0.24, 0.17, 0.12, 0.08],
+    /** Each firing's strength is off by up to this share, as a real engine's is, so it rumbles and does not hum. */
+    roughness: 0.25,
+    /** How much stronger or weaker each cylinder fires than the average, in firing order. The uneven beat they make is what makes an engine sound like one. */
+    cylinders: [0.12, -0.08, 0.05, -0.09],
+    /** The engine speed wavers by up to `depth` of itself, `hz` times a second, as a driver's foot does. */
+    wobble: { hz: [0.7, 2.2], depth: 0.02 },
+  },
+  tyres: {
+    /** The tyres' rush, beside the engine, for a car at `speed` metres a second; it grows with speed. */
+    level: 0.9,
+    speed: 14,
+    /** High-pass cut-off of the tyres' noise, Hz, so they hiss and do not rumble. */
+    low: 350,
+  },
+  /** Air and the car's own body take the highs off a car further away: low-pass cut-off `near` Hz at `nearMetres`, falling with distance, never under `far`. */
+  cutoff: { near: 4200, far: 380 },
+  /** Cars going by at speed. */
+  flow: {
+    loopSeconds: 16,
+    /** Near cars go by one at a time; far ones make a softer bed under them. Distances are from the listener to the car's lane, metres; speeds m/s. */
+    near: { count: 5, distance: [4, 12], speed: [11, 17] },
+    far: { count: 5, distance: [25, 60], speed: [12, 19] },
+    /**
+     * The loop played this many times at once, each from `offset` of the way
+     * through it at `rate` times its speed, so the cars differ. The first
+     * always plays; each other joins from `from` cars on screen, fully
+     * `ramp` cars later.
+     */
+    copies: [
+      { rate: 1, offset: 0, from: 0 },
+      { rate: 0.93, offset: 0.37, from: 4 },
+      { rate: 1.07, offset: 0.71, from: 14 },
+    ],
+    ramp: 8,
+  },
+  /** Cars stuck in a jam: idling, each pulling away a few metres once a loop. */
+  jam: {
+    loopSeconds: 13,
+    count: 6,
+    distance: [4, 14],
+    idleRpm: [750, 1000],
+    revRpm: [1700, 2600],
+    /** Seconds the engine takes to rise to `revRpm`, holds there, and falls back to idle. */
+    rise: 0.7,
+    hold: 0.5,
+    fall: 1.6,
+    /** An idling engine's level, a share of its level pulling away. */
+    idle: 0.35,
+    /** Seconds over which the end of a car's sound in the jam fades into its start, where the loop wraps. */
+    seam: 0.5,
+    /** Idling engines are rougher. */
+    roughness: 0.5,
+    /** The tyres, a share of `tyres.level`, while pulling away. */
+    tyres: 0.4,
+    /** Low-pass cut-off at idle and pulling away, Hz. */
+    cutoff: [900, 2200],
+    /** Volume over capacity of the cars' roads at which the jam starts to be heard, and at which it is all there is but `flowAtJam` of the flowing cars. */
+    from: 0.6,
+    full: 1.05,
+    flowAtJam: 0.35,
+  },
+  /** Slices of the loops made each frame until they are all made, each about a millisecond (traffic-synth.ts), so making them holds up no frame. */
+  slicesPerFrame: 2,
+  /** Seconds a change in the mix of the loops takes to settle. */
+  mixSmoothing: 0.4,
 } as const;
 
 /**

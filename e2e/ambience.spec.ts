@@ -204,7 +204,8 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
     await expect.poll(() => dataset(page, "zoomBand")).toBe("street");
     // The cars fill the view over a few frames once the sim has answered about it. The cars spec waits for as many.
     await expect.poll(async () => (await ambience(page)).traffic.cars, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
-    await expect.poll(async () => (await ambience(page)).traffic.playing).toBe(true);
+    // Traffic waits for its loops, made a slice a frame from the first click (#620): on a slow runner that is some seconds of frames.
+    await expect.poll(async () => (await ambience(page)).traffic.playing, { timeout: 30_000 }).toBe(true);
     const r = await ambience(page);
     expect(r.traffic.level).toBeGreaterThan(0);
     // Close in, the hum is not heard: the layers are distinct.
