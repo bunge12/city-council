@@ -458,17 +458,21 @@ export function setTrafficTrips(trips: TrafficTrips | null): void {
 
 /**
  * The routes through the traffic panel's road drawn on the map (#621), for
- * the answer `trips` names by its segment, period and tick: how many are
- * drawn, how many pairs with a route the answer lists, and how many of
- * those drawn do not cross the road when routed again on the copy.
+ * the answer `trips` names by its segment, period and tick: of the pairs
+ * with a route the answer lists (`routable`), how many were picked to draw
+ * (`listed`), how many are drawn, how many of those drawn miss the road or
+ * drive it the other way when routed again on the copy (`astray`), and how
+ * many the copy finds no route for at all (`unrouted`).
  */
 export interface TrafficRoutes {
   segment: number;
   period: number;
   tick: number;
+  listed: number;
   drawn: number;
   routable: number;
   astray: number;
+  unrouted: number;
 }
 
 export const useTrafficRoutes = create<{ routes: TrafficRoutes | null }>(() => ({ routes: null }));

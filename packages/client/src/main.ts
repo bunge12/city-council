@@ -78,7 +78,7 @@ import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
 import { isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
 import { createRouteLineLayer } from "./render/route-lines";
-import { routeCentreLine, routeCrosses, type RouteLine } from "./render/route-line-geometry";
+import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
@@ -124,6 +124,7 @@ import {
   useCarPanel,
   useGraphics,
   useSound,
+  useTrafficRoutes,
   useTrafficTrips,
   useUi,
   type BlockLabel,
@@ -1853,21 +1854,32 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   // The routes through the panel's road (#621): the busiest pairs the sim's answer lists, each routed on the copy with the
   // pass's own search (`AssignedRoutes`), as the cars are, and drawn along its roads in its direction's colour. Worked out
-  // once an answer. A pair whose route on the copy misses the road is still drawn, and counted, since that is a
-  // disagreement worth seeing: the city changed since the routing, or the routing does not agree with itself.
+  // once an answer, and again when the copy's roads change. A pair whose route on the copy misses the road, or drives it
+  // the other way, is still drawn, and counted, since that is a disagreement worth seeing: the city changed since the
+  // routing, or the routing does not agree with itself. A pair the copy finds no route for is counted apart.
   const routeLayer = createRouteLineLayer(view.scene, { name: "traffic routes", opacity: TRAFFIC_SCALE.routes.opacity, gapPx: TRAFFIC_SCALE.routes.gapPx, lift: TRAFFIC_SCALE.routes.lift });
   let routesFor: unknown = null;
+  let routesRoads = -1;
   let routeLines: RouteLine[] = [];
+  // Counts the updates that changed the roads, which the routes are drawn along.
+  let roadsVersion = 0;
+  mirror.subscribe((u) => {
+    if (u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0) roadsVersion++;
+  });
   const routeLinesOf = (trips: ReturnType<typeof useTrafficTrips.getState>["trips"]): RouteLine[] => {
-    if (trips === routesFor) return routeLines;
-    routesFor = trips;
+    if (trips === routesFor && roadsVersion === routesRoads) return routeLines;
     routeLines = [];
     const state = mirror.state;
     const terrain = hooks.terrain;
     if (trips?.status !== "done" || !trips.result.ok || !state) {
-      setTrafficRoutes(null);
+      // Kept only once there is a copy to route on.
+      routesFor = state ? trips : null;
+      routesRoads = roadsVersion;
+      if (useTrafficRoutes.getState().routes) setTrafficRoutes(null);
       return routeLines;
     }
+    routesFor = trips;
+    routesRoads = roadsVersion;
     const look = TRAFFIC_SCALE.routes;
     const { pairs, routable } = busiestPairs(trips.result, look.most);
     const routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
@@ -1875,6 +1887,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const deck = bridgeDeckLevel(terrain.waterLevel);
     const busiest = pairs[0]?.cars ?? 0;
     let astray = 0;
+    let unrouted = 0;
     // The busiest last, so it is drawn over the rest.
     for (const pair of [...pairs].reverse()) {
       let route: ReturnType<AssignedRoutes["route"]> = null;
@@ -1883,8 +1896,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       } catch {
         // A pair from an answer about a city since replaced: no route.
       }
-      if (!route || !routeCrosses(route, trips.segment)) astray++;
-      if (!route || route.segments.length === 0) continue;
+      if (!route || route.segments.length === 0) {
+        unrouted++;
+        continue;
+      }
+      if (crossingDirection(net, route, trips.segment) !== pair.dir) astray++;
       const share = busiest > 0 ? Math.sqrt(pair.cars / busiest) : 1;
       routeLines.push({
         points: routeCentreLine(net, route, (f) => roadHeightAlong(net, terrain, f, deck), look.step),
@@ -1892,7 +1908,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         widthPx: look.minPx + (look.maxPx - look.minPx) * share,
       });
     }
-    setTrafficRoutes({ segment: trips.segment, period: trips.period, tick: trips.tick, drawn: routeLines.length, routable, astray });
+    setTrafficRoutes({ segment: trips.segment, period: trips.period, tick: trips.tick, listed: pairs.length, drawn: routeLines.length, routable, astray, unrouted });
     return routeLines;
   };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.

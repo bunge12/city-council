@@ -218,6 +218,7 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   expect(drawn).toBeLessThanOrEqual(Math.min(routable, 2 * TRAFFIC_SCALE.routes.most));
   expect(drawn).toBeGreaterThan(TRAFFIC_SCALE.routes.most);
   await expect(routes).toHaveAttribute("data-astray", "0");
+  await expect(routes).toHaveAttribute("data-unrouted", "0");
   await expect(routes.locator(".legend-marks > span")).toHaveCount(2);
   await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficRoutes"] ?? 0))).toBe(drawn);
   await page.mouse.move(5, 400);

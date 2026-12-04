@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { AssignedRoutes, BACKWARD, FORWARD, OUTSIDE_DESTINATION, createState, segmentTrips, step, submit, type SegmentTrips, type SimState } from "@city-council/sim";
 import { TRAFFIC_SCALE } from "../src/render/config";
 import { linearRgb, type RoadNet } from "../src/render/road-geometry";
-import { buildRouteLines, routeCentreLine, routeCrosses } from "../src/render/route-line-geometry";
+import { buildRouteLines, crossingDirection, routeCentreLine } from "../src/render/route-line-geometry";
 import { busiestPairs } from "../src/ui/traffic-trips";
 import { trafficTown, withAssignment } from "./traffic-town";
 
@@ -93,14 +93,15 @@ describe("a route's line along its roads", () => {
     }
   });
 
-  it("runs the other way for the route back, and says which roads a route drives", () => {
+  it("runs the other way for the route back, and says which way a route drives each road", () => {
     const { state, east, south, a, b, c } = corner();
     const net = state.roads as RoadNet;
     const there = points(routeCentreLine(net, { nodes: [a, b, c], segments: [east, south] }, () => () => 0, 50));
     const back = points(routeCentreLine(net, { nodes: [c, b, a], segments: [south, east] }, () => () => 0, 50));
     expect(back).toEqual([...there].reverse());
-    expect(routeCrosses({ nodes: [a, b], segments: [east] }, east)).toBe(true);
-    expect(routeCrosses({ nodes: [a, b], segments: [east] }, south)).toBe(false);
+    expect(crossingDirection(net, { nodes: [a, b, c], segments: [east, south] }, south)).toBe(net.segA[south] === b ? FORWARD : BACKWARD);
+    expect(crossingDirection(net, { nodes: [b, a], segments: [east] }, east)).toBe(net.segA[east] === b ? FORWARD : BACKWARD);
+    expect(crossingDirection(net, { nodes: [a, b], segments: [east] }, south)).toBe(-1);
     expect(routeCentreLine(net, { nodes: [a], segments: [] }, () => () => 0, 50).length).toBe(0);
   });
 });
@@ -167,10 +168,7 @@ describe("the routes through a road in the traffic town", () => {
         const route = routes.route(pair.origin, pair.destination, 0);
         expect(route, `${pair.origin} to ${pair.destination}`).not.toBeNull();
         if (!route) continue;
-        expect(routeCrosses(route, seg)).toBe(true);
-        const i = route.segments.indexOf(seg);
-        const forward = state.roads.segA[seg] === route.nodes[i];
-        expect(forward ? FORWARD : BACKWARD).toBe(pair.dir);
+        expect(crossingDirection(copy.roads as RoadNet, route, seg)).toBe(pair.dir);
         expect(routeCentreLine(copy.roads as RoadNet, route, () => () => 0, TRAFFIC_SCALE.routes.step).length).toBeGreaterThanOrEqual(6);
         checked++;
       }

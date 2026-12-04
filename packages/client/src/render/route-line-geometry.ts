@@ -48,10 +48,10 @@ export function routeCentreLine(net: RoadNet, route: RouteOnRoads, heightOf: (pa
   return Float64Array.from(out);
 }
 
-/** Whether `route` drives segment `seg`. */
-export function routeCrosses(route: RouteOnRoads, seg: number): boolean {
-  for (let i = 0; i < route.segments.length; i++) if (route.segments[i] === seg) return true;
-  return false;
+/** The way `route` first drives segment `seg`: 0 from its node A to node B (`FORWARD`), 1 back (`BACKWARD`), or -1 where it does not drive it. */
+export function crossingDirection(net: RoadNet, route: RouteOnRoads, seg: number): number {
+  for (let i = 0; i < route.segments.length; i++) if (route.segments[i] === seg) return net.segA[seg] === route.nodes[i] ? 0 : 1;
+  return -1;
 }
 
 export interface RouteLineArrays {

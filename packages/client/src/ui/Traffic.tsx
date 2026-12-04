@@ -179,19 +179,28 @@ function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind:
 /**
  * What the panel says of the routes through its road drawn on the map
  * (#621): how many, of how many, a swatch for each way's colour, and how
- * many miss the road when routed again on the copy.
+ * many miss the road, or find no route, when routed again on the copy.
  */
 function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: number; name: string }[] }) {
   const colours = TRAFFIC_SCALE.routes.colours;
   return (
-    <div className="traffic-routes" id="traffic-routes" data-drawn={String(routes.drawn)} data-routable={String(routes.routable)} data-astray={String(routes.astray)}>
+    <div
+      className="traffic-routes"
+      id="traffic-routes"
+      data-drawn={String(routes.drawn)}
+      data-routable={String(routes.routable)}
+      data-astray={String(routes.astray)}
+      data-unrouted={String(routes.unrouted)}
+    >
       <p className="hint">
-        {routes.drawn === 0
+        {routes.routable === 0
           ? "No route through this road to draw: its trips stay inside one zone."
-          : routes.drawn === routes.routable
-            ? `The map draws ${routes.drawn === 1 ? "the route" : `all ${routes.drawn} routes`} through this road, wider for more cars.`
-            : `The map draws the ${routes.drawn} busiest of the ${routes.routable} routes through this road, wider for more cars.`}
-        {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses" : "miss"} this road when routed again now: the city has changed since that routing, or the routing disagrees with itself.` : ""}
+          : routes.listed === routes.routable
+            ? `The map draws ${routes.listed === 1 ? "the route" : `all ${routes.listed} routes`} through this road, wider for more cars.`
+            : `The map draws the ${routes.listed} busiest of the ${routes.routable} routes through this road, each way, wider for more cars.`}
+        {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses this road, or drives it" : "miss this road, or drive it"} the other way, when routed again now.` : ""}
+        {routes.unrouted > 0 ? ` ${routes.unrouted} of them ${routes.unrouted === 1 ? "finds" : "find"} no route at all when routed again now, and ${routes.unrouted === 1 ? "is" : "are"} not drawn.` : ""}
+        {routes.astray + routes.unrouted > 0 ? " The roads or the city have changed since that routing, or the routing disagrees with itself." : ""}
       </p>
       {routes.drawn > 0 && (
         <div className="legend-marks">
