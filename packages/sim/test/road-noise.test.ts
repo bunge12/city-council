@@ -15,15 +15,16 @@ import {
   type CellRef,
   type Command,
   type SimState,
+  type SystemTimer,
 } from "../src/index";
 import landValueJson from "../balance/landvalue.json" with { type: "json" };
 import { buildingValues } from "../src/landvalue/land-value";
 import { congestionPoints, noiseStrength, stampNoise } from "../src/landvalue/road-noise";
 import { createPollutionGrid, pollutionSide } from "../src/landvalue/pollution";
-import { landGrids, roadNoiseSets } from "../src/buildings/where";
+import { landGrids, landGridsBehind, roadNoiseSets } from "../src/buildings/where";
 import { isBuilding } from "../src/buildings/buildings";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, isRoadSegment, trafficIndex } from "../src/traffic/traffic";
+import { assignmentLanding, MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, isRoadSegment, trafficIndex } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { AVENUE_NORTH, AVENUE_SOUTH, commuteTown, send as sendTown } from "./commute-town";
 import { untilPeriodLanded } from "./assignment-quarter";
@@ -286,6 +287,33 @@ describe("the grids through a session and at load", () => {
   let restore: () => void = () => undefined;
   beforeAll(() => void (restore = assignmentOn()));
   afterAll(() => restore());
+
+  it("are caught up on the step a landing's part lands, before any system reads a land value (#626)", () => {
+    const state = commuteTown();
+    untilPeriodLanded(state, MORNING_PEAK);
+    // Built, so the step has grids to keep up.
+    landGrids(state);
+    let parts = 0;
+    let behindAtSystems = 0;
+    let before = state.traffic;
+    const timer: SystemTimer = {
+      start: (name) => {
+        // The first system after the background jobs: the tax sweep was the first to read a land value.
+        if (name !== "stats") return;
+        if (state.traffic !== before && assignmentLanding(state)) parts++;
+        if (landGridsBehind(state)) behindAtSystems++;
+      },
+      end: () => undefined,
+    };
+    for (let k = 0; k < 2 * TIME_BALANCE.ticksPerDay; k++) {
+      before = state.traffic;
+      step(state, timer);
+    }
+    expect(parts).toBeGreaterThan(1);
+    expect(behindAtSystems).toBe(0);
+    const sets = roadNoiseSets(state);
+    expect(sets.kept).toEqual(sets.fresh);
+  }, 600_000);
 
   it("are the same kept through landings and road changes as built afresh, and after a save and reload", () => {
     const state = commuteTown();

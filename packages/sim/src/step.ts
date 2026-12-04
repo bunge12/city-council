@@ -17,7 +17,7 @@ import { REDEVELOP } from "./buildings/redevelop";
 import { LAND_VALUE } from "./landvalue/land-value";
 import { PROGRESSION } from "./progression/milestones";
 import { applyPending, type DroppedCommand } from "./commands";
-import { catchUpDerived } from "./derived";
+import { catchUpAfterJobs, catchUpDerived } from "./derived";
 import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
 import { endTravelStep, stepTravel, travelAfterAssignment } from "./travel-times";
@@ -146,7 +146,12 @@ export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INL
   timed(timer, TRAVEL_SYSTEM, () => stepTravel(state, landingBasis));
   if (state.speed === 0) return dropped;
   const trafficFrom = state.traffic.from;
-  timed(timer, BACKGROUND_SYSTEM, () => stepJobs(state, jobs));
+  const trafficBefore = state.traffic;
+  timed(timer, BACKGROUND_SYSTEM, () => {
+    stepJobs(state, jobs);
+    // A part that landed pays its own catch-up here, not in the first system to read a land value (#626).
+    if (state.traffic !== trafficBefore) catchUpAfterJobs(state);
+  });
   // An assignment of the morning peak that landed starts a rebuild of the
   // travel times on its congested times, unless one is running (#479).
   if (state.traffic.from !== trafficFrom && state.traffic.periodFrom[MORNING_PEAK] === state.traffic.from) timed(timer, TRAVEL_SYSTEM, () => travelAfterAssignment(state));
