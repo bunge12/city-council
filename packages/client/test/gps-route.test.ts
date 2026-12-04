@@ -95,6 +95,21 @@ describe("the route's triangles", () => {
     for (const t of later) expect(whole).toContain(t);
   });
 
+  it("carry each vertex's metres along the route, so the part driven is hidden without a rebuild", () => {
+    const a = buildGpsRoutes([L], [{ width: 4, arrowEvery: 20 }]);
+    expect(a.along.length).toBe(a.positions.length / 3);
+    const chevronY = 10 + ROUTE_LINE.lift + 0.02;
+    const marks = new Set<number>();
+    for (let v = 0; v < a.along.length; v++) {
+      const at = a.along[v] ?? -1;
+      if (Math.abs((a.positions[v * 3 + 1] ?? 0) - chevronY) < 1e-4) marks.add(at);
+      // A ribbon vertex sits at its point, whose metres it carries.
+      else expect(L.dist).toContain(at);
+    }
+    // A chevron's four corners on each arm all carry its middle.
+    expect([...marks].sort((x, y) => x - y)).toEqual([20, 40, 60, 80, 100, 120, 140]);
+  });
+
   it("draw nothing for a route of one point", () => {
     expect(buildGpsRoutes([routeFrom(L, 400)], [{ width: 4, arrowEvery: 20 }]).indices.length).toBe(0);
   });

@@ -136,7 +136,6 @@ import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-car
 import { distanceAt } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
-import { routeFrom } from "./render/gps-route-geometry";
 import { buildingLines } from "./ui/BuildingReadout";
 import { goingLabel, tripEnds } from "./ui/CarPanel";
 
@@ -2119,10 +2118,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel));
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
-      // From a little behind the car, under it, so the line starts at the car between builds.
-      const from = Math.floor(distanceAt(car.path, car.seconds) / ROUTE_LINE.rebuildMetres) * ROUTE_LINE.rebuildMetres;
-      // The rest of the path is copied out only when the line is built again.
-      routePoints = routeLayer.show(() => ({ lines: [routeFrom(car.path, from)], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${from}|${step}`);
+      // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
+      routePoints = routeLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
+      routeLayer.hideBefore(distanceAt(car.path, car.seconds));
     } else {
       routeLayer.show(() => ({ lines: [], styles: [] }), "");
     }
@@ -2168,11 +2166,12 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     try {
       carsFrame(seconds, drive);
     } catch (error) {
-      drawTrip();
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
       trafficCars.reset();
       view.setCars([]);
+      // After the reset, so the route and pins of a car now gone go with it.
+      drawTrip();
     }
   };
   const carsFrame = (seconds: number, drive: boolean): void => {

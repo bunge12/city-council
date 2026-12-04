@@ -29,6 +29,8 @@ export interface GpsRouteStyle {
 export interface GpsRouteArrays {
   positions: Float32Array;
   colours: Float32Array;
+  /** Metres along its route to each vertex, a chevron's at its middle: the layer hides what lies before a distance it is given, so the line is built once and not again as a car drives it. */
+  along: Float32Array;
   indices: Uint32Array;
 }
 
@@ -79,12 +81,14 @@ export function buildGpsRoutes(lines: readonly RoutePolyline[], styles: readonly
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
+  const along: number[] = [];
   const casing = linearRgb(ROUTE_LINE.casingColour);
   const core = linearRgb(ROUTE_LINE.coreColour);
   const arrow = linearRgb(ROUTE_LINE.arrowColour);
-  const vertex = (x: number, y: number, z: number, c: readonly [number, number, number]): number => {
+  const vertex = (x: number, y: number, z: number, c: readonly [number, number, number], metres: number): number => {
     pos.push(x, y, z);
     col.push(c[0], c[1], c[2]);
+    along.push(metres);
     return pos.length / 3 - 1;
   };
 
@@ -116,8 +120,9 @@ export function buildGpsRoutes(lines: readonly RoutePolyline[], styles: readonly
       const x = l.x[i] ?? 0;
       const y = (l.y[i] ?? 0) + lift;
       const z = l.z[i] ?? 0;
-      const left = vertex(x + nx, y, z + nz, c);
-      vertex(x - nx, y, z - nz, c);
+      const d = l.dist[i] ?? 0;
+      const left = vertex(x + nx, y, z + nz, c, d);
+      vertex(x - nx, y, z - nz, c, d);
       if (prev >= 0) idx.push(prev, prev + 1, left, prev + 1, left + 1, left);
       prev = left;
     }
@@ -145,10 +150,11 @@ export function buildGpsRoutes(lines: readonly RoutePolyline[], styles: readonly
       const endX = tipX - dx * size * 0.7 + sx * size * 0.6;
       const endZ = tipZ - dz * size * 0.7 + sz * size * 0.6;
       // The arm's inner edge runs from a little behind the tip to a little inside its end.
-      const t0 = vertex(tipX, y, tipZ, arrow);
-      const t1 = vertex(tipX - dx * thick * 1.4, y, tipZ - dz * thick * 1.4, arrow);
-      const e0 = vertex(endX, y, endZ, arrow);
-      const e1 = vertex(endX - dx * thick, y, endZ - dz * thick, arrow);
+      // The whole chevron goes at once, as the car passes its middle.
+      const t0 = vertex(tipX, y, tipZ, arrow, metres);
+      const t1 = vertex(tipX - dx * thick * 1.4, y, tipZ - dz * thick * 1.4, arrow, metres);
+      const e0 = vertex(endX, y, endZ, arrow, metres);
+      const e1 = vertex(endX - dx * thick, y, endZ - dz * thick, arrow, metres);
       idx.push(t0, e0, t1, t1, e0, e1);
     }
     return at.at;
@@ -168,5 +174,5 @@ export function buildGpsRoutes(lines: readonly RoutePolyline[], styles: readonly
     let hint = 1;
     for (let m = Math.ceil((start + size) / style.arrowEvery) * style.arrowEvery; m < end - size; m += style.arrowEvery) hint = chevron(l, m, size, ROUTE_LINE.lift + 0.02, hint);
   });
-  return { positions: new Float32Array(pos), colours: new Float32Array(col), indices: new Uint32Array(idx) };
+  return { positions: new Float32Array(pos), colours: new Float32Array(col), along: new Float32Array(along), indices: new Uint32Array(idx) };
 }

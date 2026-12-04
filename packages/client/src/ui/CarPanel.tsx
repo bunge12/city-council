@@ -151,7 +151,7 @@ export function CarPanel() {
       {/* Once it has arrived the progress row says so, and there is nothing left to follow. */}
       {arrived ? null : (
         <div className="actions">
-          <button type="button" id="car-follow" aria-pressed={following} 
+          <button type="button" id="car-follow" aria-pressed={following}
             onClick={(e) => {
               releaseFocus(e);
               useCarPanel.setState({ following: !following });

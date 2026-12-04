@@ -722,8 +722,7 @@ export const ROUTE_LINE = {
   lift: 0.1,
   /** Opacity of the line where a building or a hill stands in front of it. */
   hiddenOpacity: 0.3,
-  /** The line is built again when the start moves this many metres, or the scale changes by this share. */
-  rebuildMetres: 2,
+  /** The line is built once per car, and again only when the scale at the car changes by this share; the part driven is hidden without a rebuild. */
   rebuildScale: 0.15,
 } as const;
 

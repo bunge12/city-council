@@ -45,28 +45,42 @@ export function createMapPinLayer(scene: Scene): MapPinLayer {
   const group = new Group();
   group.name = "map pins";
   scene.add(group);
-  const pins: { g: Group; body: Mesh; head: Mesh }[] = [];
+  const pins: { g: Group; body: Mesh; head: Mesh; centre: Mesh }[] = [];
 
   const make = () => {
     const g = new Group();
     const body = new Mesh(cone, dotMaterial);
     const head = new Mesh(ball, dotMaterial);
     const centre = new Mesh(dot, dotMaterial);
-    // Drawn through the scene, so they go by order: over everything else, the dot over its ball. Their
-    // materials are transparent, though opaque, so they are drawn after the route line and the water.
-    body.renderOrder = 20;
-    head.renderOrder = 20;
-    centre.renderOrder = 21;
+    // Drawn through the scene, so they go by order, set in `show`: over everything else, the dot over its
+    // ball. Their materials are transparent, though opaque, so they are drawn after the route line and the water.
     for (const m of [body, head, centre]) m.frustumCulled = false;
     g.add(body, head, centre);
     group.add(g);
-    return { g, body, head };
+    return { g, body, head, centre };
   };
+  /** The pins shown, nearest the camera last, so a nearer pin is drawn over one behind it. */
+  const order: number[] = [];
 
   return {
     show(shown, camera, viewportHeight) {
       while (pins.length < shown.length) pins.push(make());
       const c = camera.position;
+      const far = (k: number) => {
+        const p = shown[k];
+        return p ? Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) : 0;
+      };
+      order.length = 0;
+      for (let k = 0; k < shown.length; k++) order.push(k);
+      order.sort((a, b) => far(b) - far(a));
+      // Each pin's ball and cone, then its dot, before the next pin's: the farthest first.
+      order.forEach((k, rank) => {
+        const pin = pins[k];
+        if (!pin) return;
+        pin.body.renderOrder = 20 + 2 * rank;
+        pin.head.renderOrder = 20 + 2 * rank;
+        pin.centre.renderOrder = 21 + 2 * rank;
+      });
       pins.forEach(({ g, body, head }, k) => {
         const p = shown[k];
         g.visible = p !== undefined;
