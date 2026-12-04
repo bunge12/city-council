@@ -29,8 +29,9 @@ export interface SaveStatus {
   loadedTick: number;
   /**
    * The most recent save that was written, if any, with how many
-   * milliseconds it waited for the background jobs in flight to finish
-   * first, so it could store their outputs (M5-11).
+   * milliseconds it waited for the background jobs in flight to finish,
+   * so it could store their outputs (M5-11). An autosave waits without
+   * holding the city's steps (issue #628).
    */
   lastSave: { tick: number; savedAt: number; reason: SaveReason; jobWaitMs: number } | null;
   /**
