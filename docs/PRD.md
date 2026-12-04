@@ -63,7 +63,7 @@ v1 is done when two people can open a link, build a working city of 500,000 resi
 
 - Competitive play, trading between cities, or a shared region of several cities
 - Social features beyond a link and a display name. Payments, accounts and public online hosting. At launch the project owner runs the only server.
-- Photorealistic rendering. Buildings are lightly stylised and generated in code, as described under Art direction.
+- Hand-made models and photo textures. The realistic look comes from code and shaders, as described under Art direction.
 - A city that keeps simulating while nobody is connected
 
 ### Proposed targets
@@ -174,7 +174,7 @@ Build tools show a local preview while a command is in flight, and the server's 
 
 ## Module roadmap
 
-Twelve milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
+Fourteen milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
 
 Your list put Map & Zoning first. I split it. With free-form roads, zoning cells only exist along a road, so roads have to come before zoning. Terrain moves into the foundation milestone.
 
@@ -186,10 +186,12 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M3 ✓ | Demand | M2 | Growth follows four demand bars for residential, commercial, office and industrial. Pops move in, take jobs, and leave when there are none. An all-residential city stalls. Each cell builds at the density it is zoned for. A first land value orders which lots fill. Population shows in the top bar and its history is graphed. Pops turn over at a steady yearly rate. The tools make sounds. |
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
+| M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline stays inside its time budget on the three scale cities. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
+| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
-| M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Each changes a number the player can see, such as health, education level or the share of parents who work. |
-| M9 | Utilities, districts and policies | M8 | Power, water and sewage plants are placed on the map and add capacity, with no grid to draw. A shortage lowers demand across the city. Pollution from plants feeds land value and satisfaction. Districts can be painted and named, each has its own statistics, and policies set on them change taxes, traffic and satisfaction. |
+| M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
+| M9 | Utilities, districts and policies | M8 | Power, water and sewage plants are placed on the map and add capacity, with no grid to draw. A shortage lowers demand across the city. Pollution from plants joins the pollution grid, and sewage outlets pollute water. Districts can be painted and named, each has its own statistics, and policies set on them change taxes, traffic and satisfaction. |
 | M10 | Multiplayer | M4 minimum | Two browsers edit one city through a server. Roles work. A third player joins mid-game and sees the same city. The project owner moves a local city online. No accounts or payments yet. |
 | M11 | Polish and launch | all | Tutorial, music and the final sound mix, the remaining six landmarks, a performance pass against the targets above at 500,000 residents, public link. |
 
@@ -709,7 +711,7 @@ Removing a road removes its cells and their buildings. The pops inside are displ
 
 #### Art direction
 
-The look to aim for is the first Cities: Skylines. That means clean, lightly stylised buildings with readable shapes and soft colours, not photorealism. We build our own models in that spirit and do not copy its assets.
+The look to aim for is realistic, in the direction of Slop New York: physically based light and materials on buildings that are still generated in code. This replaced the earlier target, the lightly stylised look of the first Cities: Skylines, on 2 December 2026. The M5.5 Look milestone gets the game there, and its spec says what each graphics preset shows. Until it lands, the paragraphs below describe what is built.
 
 **Colour variation.** One house model appears in many colours, as it does in that game. Each model marks which of its surfaces can be tinted, such as brick, siding, roof and trim. Each building picks a tint for each from a small palette that suits the building type. The pick comes from the building's id, so the same house is the same colour for every player and after every reload. With instanced drawing this is one extra colour per building and costs almost nothing.
 
@@ -731,7 +733,7 @@ The model count stays small. Three to six models per building type, each with a 
 
 This suits the project in three ways. The models are text in the repo, so they are MIT like everything else and anyone can review or change one in a pull request. The download stays tiny, because no mesh or texture files ship. And one generator yields many buildings, since changing its parameters gives a different house.
 
-The limit is worth stating plainly. Code-built models are clean and regular, which fits this art direction at district and city zoom. Up close they will look simpler than hand-modelled assets. If street-level detail later matters more, authored models can replace individual generators, because the theme pack is the only thing that knows where a model came from.
+The limit is worth stating plainly. Realistic light is less forgiving of simple shapes than a stylised look, so code-built models need real facade, roof and ground detail up close. M5.5 adds that detail in shaders and small generated parts. If a building type still falls short, an authored model can replace its generator, because the theme pack is the only thing that knows where a model came from.
 
 #### Rezoning
 
@@ -1581,7 +1583,7 @@ Decided in M5-09 (#473):
 
 The cost multiples are placeholders until elevated roads and tunnels are priced with a dated primary source: 3 for both elevated levels and 10 for a tunnel, in `levelCosts` in `roads.json` (M5-06).
 
-This gives the player a real choice in a built-up district. An elevated road is cheaper but needs a cleared strip and drags down the blocks beside it. A tunnel costs far more and disturbs nothing above. An interchange is built from ramps and overpasses by hand, with no prefabricated pieces in v1.
+This gives the player a real choice in a built-up district. An elevated road is cheaper but needs a cleared strip and drags down the blocks beside it. A tunnel costs far more and disturbs nothing above. In M5 an interchange is built from ramps and overpasses by hand. The interchange tool in M5.6 drafts one from a template, and what it builds is still ordinary ramps and overpasses.
 
 Decided in M5-06 (#470):
 
@@ -1663,6 +1665,174 @@ What it feeds back into:
 Before any job lands, in a new city or a save from before version 45, no shop has trips and pays nothing, and freight reads no delay. The first lands on the first game day.
 
 Roads alone cannot carry a dense city. A density 3 district produces more peak trips than any avenue can move, and that is deliberate. It is what makes M6 and M7 necessary and not optional extras.
+
+### M5.5 Look
+
+The city becomes realistic, in the direction of [Slop New York](https://github.com/mrdoob/slop-newyork/), before any more content is built on the old look. The milestone adds no gameplay and changes no sim state. It runs after M5, so traffic is on the roads, and before M6, so bus stops, stations, schools and parks are drawn once. The [proposal](https://claude.ai/artifact/HYJGw8Q8GMaeVaDjAvhfzs) has the before and after pictures behind this decision.
+
+By M5 the game looks cheap next to its references. The renderer has a flat sky, no haze, no tone mapping, no ambient occlusion and Lambert materials. A lot is a building on bare grass, a facade is a flat window pattern, and commercial, industrial and office districts read as one grey mass. A quick test showed that better light alone closes about a third of the gap. Ground and building detail are the larger share.
+
+**What each preset shows.** High gets the whole look, Balanced part of it, and Low stays bare.
+
+| Preset | What the player sees |
+| --- | --- |
+| Low | Today's flat lighting, no shadows and plain materials. It takes only what costs no frame time: the sky gradient, the haze, the wider palettes and the lot ground. |
+| Balanced | Sky lighting, tone mapping and one colour grade, screen space ambient occlusion, cascaded sun shadows, physically based materials, facade shaders without interiors, road and sidewalk surfaces, roof kits, props near the camera. |
+| High | Everything in Balanced, plus reflections on glass and water, rooms behind the glass, bloom, wave-simulated water, longer shadows, facade parts such as cornices and balconies near the camera, and the densest props. |
+
+The full detail shows in the street band. In the district and city bands the look is light, atmosphere and colour, since detail there is smaller than a pixel. A feature that needs WebGPU is off on the WebGL 2 fallback, whatever the preset.
+
+**Daylight only.** The sun stays fixed, as it is now. There is no time of day in v1, so no lit windows or street lamps at night.
+
+**Where the code comes from.** Slop New York is MIT licensed and runs on the same three.js WebGPURenderer and TSL. Its buildings are extruded boxes whose realism comes from facade shaders and small parts added near the camera, which is how ours are built too. Its sky, post-processing, facade, asphalt, sidewalk, water and tree code is ported to our pinned three.js with credit in each file and in the README. It has no suburbs, so houses, lawns, driveways and fences are written here. The models stay code, and no mesh or texture files ship.
+
+#### The work, in five layers
+
+About 35 to 40 issues, in this order, since each layer is judged in the light of the one before. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
+
+It starts with a vertical slice. One downtown block and one street of houses are taken to the full High look before the work fans out. If the house street cannot be made to look right, that shows in three issues and not thirty.
+
+The frame, about 9 issues:
+
+- [ ] The look lab: about eight fixed scenes and cameras, drawn at each preset by an evidence spec
+- [ ] The vertical slice
+- [ ] An atmospheric sky that also lights the scene, with a sky gradient at Low (port)
+- [ ] Haze by distance and height
+- [ ] The render pipeline: ambient occlusion with a denoiser, bloom, filmic tone mapping, one colour grade (port)
+- [ ] Screen space reflections, High only (port)
+- [ ] Cascaded sun shadows that reach further and do not crawl
+- [ ] Physically based materials in place of Lambert, with a warm sun and a cool sky light tuned together
+- [ ] Water with a depth tint near the shore and a sun glint, and wave simulation at High (port)
+
+The ground, about 9 issues:
+
+- [ ] Asphalt with wear, cracks and patches, and road paint that fades (port)
+- [ ] Kerbs, and sidewalks with joints, lighter than the road (port)
+- [ ] Terrain with meadow, scrub, rock on slopes and sand at the shore
+- [ ] House lots with driveways, paths, lawns, fenced yards and hedges
+- [ ] Ground for the other lots: asphalt with painted parking bays, concrete yards, grass verges, plazas
+- [ ] Street trees with real canopies (port), lamp posts, signals and hydrants
+- [ ] Forest and yard trees to match
+- [ ] Parked cars in lots and along streets
+
+The buildings, about 11 issues:
+
+- [ ] Curtain wall and masonry facade shaders with floor bands, and rooms behind the glass at High (port)
+- [ ] Shopfronts, awnings and signs on commercial ground floors (port)
+- [ ] House materials: siding, brick, shingles, garage doors, porches
+- [ ] Industrial materials: metal cladding, roller doors, yards
+- [ ] Wider tint palettes for commercial, industrial and office walls, with brick reds, sandstone, cream, and dark green and blue glass
+- [ ] Flat roofs in tan gravel, white membrane and dark tar
+- [ ] Roof kits: vents, mechanical units in muted metal greys and off-whites, parapets, skylights
+- [ ] Cornices, balconies and entrances added near the camera, High only
+- [ ] The simplified far models, in the same materials
+- [ ] Construction sites in the new look
+
+Life, about 4 issues:
+
+- [ ] Car paint and glass on M5's traffic (port)
+- [ ] Clouds, and their shadows drifting over the map
+- [ ] Smoke, steam and moving water
+- [ ] Trees that sway in the street band
+
+The interface, about 4 issues:
+
+- [ ] A type scale, an icon set and one panel style for the bars, panels and readouts
+- [ ] Overlay legends and the build bar in that style
+- [ ] The loading screen and the city menu
+- [ ] Tool cursors, previews and marks tuned against the new ground and light
+
+#### Rules for the look
+
+- All of it is client work. Nothing touches `packages/sim`, the snapshot version or a replay, so saves and shared cities are unaffected.
+- Every feature names its preset in `VISUAL_FEATURES`, and nothing expensive lands in Low.
+- The render pipeline has a time budget. The proposed figure is 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city. The pipeline issue measures it and sets the real figure in `budgets.json`.
+- WebGL 2 keeps working. Slop New York dropped it. We do not.
+- three.js stays pinned. Slop New York follows a development build of r188. If a ported feature needs a newer version, moving the pin is an issue of its own.
+- Every look pull request posts the look lab's pictures, before and after, from the same cameras.
+
+**Exit test.** The look lab scenes are approved at all three presets. The pipeline is inside its budget on the 50,000, 200,000 and 500,000 resident cities. The interface is restyled. The M0 to M5 walkthroughs pass.
+
+**Risks.**
+
+- Realistic light is less forgiving than a stylised look. Good light on a simple model looks cheaper than the same model drawn flat, so the ground and the buildings have to follow the frame. The vertical slice tests this first.
+- Low density housing is most of a city and has no code to port.
+- The richer presets compile more shaders. The background compile already keeps the first frame fast, but Balanced and High will arrive later after it than they do now.
+
+**Out of scope:** a day and night cycle, weather and seasons, photo textures and hand-made models.
+
+### M5.6 Interchange and roundabout tools
+
+Two tools draft a whole junction from one click: an interchange where a highway meets another road, and a roundabout where ground roads meet. Decided on 4 December 2026. By hand, the only easy way to join two highways is to run one into the other at the same level, which leaves a wide slab of asphalt where a real city has ramps. The milestone runs after M5.5, so the ramps, islands and markings are drawn once, in the new look.
+
+**A template becomes a plan.** Neither tool adds a kind of object to the city. A generator in the sim reads the roads at the point clicked and returns a list of plan items: removals of the stretches to cut back, and new roads. The player sees the draft in plan mode with its cost and the buildings it takes, and builds all or part of it. What stands afterwards is ordinary ramps and roads that the road, upgrade and bulldoze tools edit like any other. Nothing is added to the shape of state and the snapshot version does not move. The generators use only the arithmetic rule 6 allows.
+
+**The template fits the roads.** The player does not place a ready-made piece and bend it. The roads are drawn first, and the template takes its directions and its angle from them. To change the angle, the player redraws a road. A stamp for empty ground, which would bring its own stretches of road to rotate and place, is left for later.
+
+#### Interchange tool
+
+The tool works on a point where a highway crosses or ends on another road. It offers the templates that fit.
+
+| Template | Where it fits | What it builds |
+| --- | --- | --- |
+| Diamond | A highway crossing a street or avenue on another level | Four one-way ramps between the highway and the road. `diamondInterchange` in the sim's tests already lays this out. |
+| Trumpet, the default for a T | A highway ending on another highway | Two slip ramps for the near-side turns, a 270 degree loop and an outer ramp for the two turns that cross the through highway |
+| Directional T | A highway ending on another highway | The same two slip ramps, and two sweeping ramps that cross each other, on three levels |
+| Cloverleaf | Two highways crossing on different levels | Four loops and four outer ramps |
+
+**Two highways on one level.** A highway that ends on another at the same level is the case the tool exists for. The player clicks the junction. The draft cuts the ending highway back from it and puts four highway ramps in its place. Two turns stay on the near side and keep the highways' level. The other two must cross the through highway, on another level. Under two highways at elevated level 1 a ramp on the ground has 7.5 m between surfaces, and so does one above at elevated level 2, and both pass the 6.5 m clearance. Under is the default for elevated highways, since a ramp on the ground costs a third of a raised one and adds no second layer of bridges. Over is the default for highways on the ground.
+
+**While drawing.** When the road tool ends a highway on another, it offers "Make interchange" at the new junction, so the slab need never be built.
+
+**What the player adjusts in the draft:**
+
+- The template, among those that fit
+- How far along each road the ramps leave and land, to clear a building or a side street
+- Which ramps to keep, for a half interchange or one beside water
+- The side the loop is on, for a trumpet
+- Under or over, where both clear
+
+**Limits in the first version:**
+
+- Both roads are near straight through the template's footprint, and they meet between about 60 and 120 degrees. Outside that the tool refuses with the reason.
+- A ramp's tightest curve is 12 m and its climb between levels 47 m, from the highway ramp type (M5-26). A trumpet is expected to need about 150 m of the through highway on each side. That figure is an estimate until the generator exists.
+- Stacks and curved approaches wait.
+- A highway has no separate carriageways and a junction has no delay by turn, so one ramp carries both directions in the traffic model and a full interchange routes as two ramps would. The tool still puts each ramp on the side its traffic uses. The gain in v1 is how the junction looks and where its cars are drawn. It becomes a gain in traffic if delay by turn lands (see "Deeper traffic").
+
+#### Roundabout tool
+
+A roundabout is a real ring of one-way road, not a setting on a junction. The player hovers a ground junction of three to five roads, none of them a highway. The draft removes the junction, lays the ring and joins each road to it, with a handle for the ring's radius.
+
+The ring was chosen over a flag on the node for four reasons. It needs no new state, only a road type. Its segments have a capacity, so a roundabout is quick when quiet and clogs when overloaded with no new traffic model, where a flag with one fixed delay would beat signals everywhere. The ring is road, so the rules that exist clear and price the corner lots it takes. And cars drive round it along the routes they already have.
+
+What it needs:
+
+- **A road type.** "Roundabout" is appended to `roads.json`, as the highway ramp was: one way, not zonable, so no lot faces the island and the island is never zoned. One or two lanes, from the widest road that joins.
+- **A junction type.** A node on the ring is a roundabout junction, with a delay in `traffic.json` set so that entering and leaving together cost less than one signal.
+- **The island.** The client draws the middle as grass with a kerb, and yield markings where each road joins.
+
+Limits in the first version:
+
+- Ground level only, and no highways. A roundabout under a highway is a later interchange template.
+- A smallest size. With the street's 12 m curve radius and a ring 8 m wide, the smallest roundabout is about 32 m across and takes about 11 m off each corner where two 10 m streets meet. Both figures assume the new type's numbers and are checked against the build rules by the first issue.
+- A road can be drawn to the ring afterwards to add an arm.
+
+#### Issues and exit test
+
+About eight issues.
+
+- [ ] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet
+- [ ] The interchange tool: hover, the draft in plan mode, the handles
+- [ ] The same-level T: cutting the ending highway back, under or over, and the "Make interchange" offer in the road tool
+- [ ] The directional T and the cloverleaf
+- [ ] The roundabout road type, its junction type and delay
+- [ ] The roundabout generator and tool
+- [ ] Islands, gores and markings in the M5.5 look
+- [ ] A walkthrough and replay fixtures for each template, and the close-out
+
+**Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools.
+
+**Open.** Whether two highways may still meet at the same level once the tool exists. Today they may, at the cost of a merge, which is why the slab is the easy choice. The proposal is to refuse a new one and point to the tool, and to leave those in saved cities as they are. The other choice is to allow it with a signal-sized delay.
 
 ### M6 Public transport: buses
 
@@ -1777,6 +1947,12 @@ It is also the cheapest of the three to build. It uses the shared coverage check
 
 Density sets the load. A density 3 residential block needs many times the school and clinic capacity of a block of houses on the same land. Each service therefore comes in a small and a large building, so a big city is not carpeted with 400 clinics.
 
+**When a missing service counts.** A service the city cannot build yet is never held against it. Each service starts to matter only when its milestone unlocks it, and its weight then rises from nothing to full over about a game year. A village is not expected to have a hospital, and a town that has just unlocked clinics gets time to build one.
+
+The same rule protects cities started before M8. On the day services exist, their weights begin at zero and phase in, so demand does not collapse in a city that was saved without them.
+
+Once a service counts, it works on demand in two ways. Across the city, poor coverage lowers average satisfaction, and fewer people want to move in. Locally, a pop outside coverage scores lower itself and in time moves out. A well-served district holds its people while an unserved one empties.
+
 School trips load onto the traffic model like commutes, so a school on a cul-de-sac causes the jam it would in real life. Older students can ride transit.
 
 Fire and police are in v1. Both use response time and not a simple radius, so a station behind a jammed road covers less ground, and congestion becomes a safety problem as well as a commute problem. Fires are random events weighted by building type, and crime is a per-cell value. Parks and recreation are also in M8 and have their own section below. Garbage collection comes after v1.
@@ -1823,6 +1999,33 @@ Forest already on the map counts as green space while it stands. Building over i
 
 The overlay shows park area per resident by block, so underserved districts stand out. An arena or stadium arrives as a landmark in M11. Zoos and other attractions wait until after v1.
 
+#### Pollution
+
+Pollution is built as one system at the start of M8. Its sources already exist by then, and M8 is where its main effects, health and satisfaction, arrive. M9 adds the sources that come with utilities.
+
+| Kind | Sources | How it spreads | What it hurts |
+| --- | --- | --- | --- |
+| Air | Industry and heavy traffic in M8. Fuel power plants in M9. | Outward from the source, and further downwind | Health, satisfaction, land value |
+| Noise | Busy roads, rail, elevated roads and industry | A short distance, less through trees and parks | Satisfaction, land value |
+| Water | Sewage outlets and shoreline industry, both in M9 | Along the shore of a lake or sea, and downstream in a river | Pump capacity, and land value by the water |
+
+**Wind.** Each map has one prevailing wind direction, set by its seed and shown on the compass. Air pollution drifts that way. Industry belongs downwind of housing, and where that is differs on every map.
+
+**Water flow.** A river flows downhill, which the terrain already defines. That is what downstream means for a pumping station below a sewage outlet. Lakes and the sea have no direction, so pollution there spreads along the shore and fades with distance.
+
+**How it is computed.** Each kind is a value on a coarse grid of squares about 50 m across. Every source adds to the squares around it, falling off with distance. It is a slow system, so it runs in a background worker and updates about once per game day.
+
+Ways to reduce it:
+
+- **At the source.** Wind and solar in place of fuel plants. Treatment plants in place of sewage outlets. Lower-density industry.
+- **By cutting traffic.** Transit, cycling, the truck ban and low-speed streets all lower road noise and exhaust.
+- **By distance and buffers.** Parks, natural areas and street trees between a source and homes.
+- **By going underground.** A road or rail tunnel makes no noise along its length.
+
+What the player sees is one overlay per kind, plus the wind arrow. The statistics panel gains a city-wide air quality line, and each district shows its own.
+
+Until M8, land value uses a simple stand-in, a fixed radius around industrial buildings. The pollution grid replaces it.
+
 #### Satisfaction
 
 Satisfaction is a score from 0 to 100 held by each pop. It is per pop because everything that feeds it depends on where the pop lives and works.
@@ -1834,7 +2037,7 @@ Satisfaction is a score from 0 to 100 held by each pop. It is per pop because ev
 | Commute time, and congestion on its street | Traffic and mode choice | M5 to M7 |
 | Coverage by clinic, school, childcare, fire and police | Services | M8 |
 | Parks nearby | Services | M8 |
-| Pollution and noise at home | Industry, plants, busy roads | M9 |
+| Pollution and noise at home | Industry, plants, busy roads | M8, with plants added in M9 |
 | Power and water shortages | Utilities | M9 |
 | Recent displacement of itself or neighbours | Eminent domain and redevelopment (see "Eminent domain", M4-10) | M4 on |
 
@@ -2152,9 +2355,9 @@ The performance targets are a floor and not a ceiling. Three presets let the gam
 
 | Preset | Aimed at | Frame rate at 500,000 residents | Adds |
 | --- | --- | --- | --- |
-| Low | Integrated graphics, the Low reference class: a laptop of about 2019 with Intel UHD 620 class graphics and 8 GB of memory | 30 fps minimum | Flat lighting, no shadows, fewer cars drawn |
-| Balanced, the default | The Balanced reference class: an Apple M1 laptop or a desktop with a GTX 1660 class card | 60 fps | Sun shadows near the camera, soft ambient shading |
-| High | A discrete GPU | 60 fps | Longer shadow range, water reflections, more street detail |
+| Low | Integrated graphics, the Low reference class: a laptop of about 2019 with Intel UHD 620 class graphics and 8 GB of memory | 30 fps minimum | Kept bare: flat lighting, no shadows, plain materials, fewer cars drawn |
+| Balanced, the default | The Balanced reference class: an Apple M1 laptop or a desktop with a GTX 1660 class card | 60 fps | Part of the realistic look: sun shadows near the camera, soft ambient shading, and from M5.5 sky lighting, tone mapping, physically based materials and facade and ground detail |
+| High | A discrete GPU | 60 fps | The full realistic look: longer shadow range, reflections on glass and water, rooms behind the glass, bloom, the most street detail |
 
 The game picks a preset on first run from a short benchmark, and the player can change it.
 
@@ -2181,8 +2384,9 @@ Where this sits in the build:
 | M1, in progress | Nothing in code. Roads and terrain have little to shade, and the road tool is the priority. |
 | Start of M2 | The preset setting and its plumbing, the sun and ambient lighting, the building material with tint, and shadows in Balanced. Buildings are the first real visual content, and adding shadow support to instanced materials later is harder than starting with it. |
 | M5 | Car counts and street detail per preset, tied to the zoom bands |
+| M5.5 | The realistic look: the render pipeline, materials, ground, building detail and the High extras, each feature assigned to a preset |
 | M3 onward | Scale checkpoints measure Balanced and Low at each city size |
-| M11 | The tuning pass against real 500,000 resident cities, and the High extras such as water reflections, which are purely additive |
+| M11 | The tuning pass against real 500,000 resident cities |
 ### Testing
 
 - **Unit tests on sim systems.** Given this state and this command, expect that state. They run headless in Vitest.
@@ -2268,6 +2472,8 @@ The repo is MIT licensed, the same licence three.js uses. It is the simplest for
 - [x] Which machines are the reference for Low and Balanced? Decided at the M2 close-out (#147), as classes rather than named computers: for Low, a laptop of about 2019 with integrated graphics (Intel UHD 620 class) and 8 GB of memory; for Balanced, an Apple M1 laptop or a desktop with a GTX 1660 class card. Frame times on those classes are taken whenever such a machine is to hand; until then they are recorded on the CI machine, and every number names the machine it came from.
 - [ ] Does the game have music? Generated ambient music is possible but hard to make good. No music with strong ambience is a fair v1.
 - [ ] May sound use recordings under a free licence, or must it all be generated in code like the models?
+- [x] Can a plan include zoning along its planned roads, so a whole neighbourhood is laid out and priced at once? The first version covers roads, upgrades and removals only.
+- [x] Should a plan reserve its land by default, or only when the player switches that on?
 - [ ] How large may a command's payload be? Nothing limits it today. The sim refuses a payload that is not plain JSON, but one of any size is accepted, logged and kept in every save and city file from then on. That is fine while the only sender is the player's own page. It needs a byte cap in `validateCommand` before a server takes commands from other people, so settle the number by the two-tab spike.
 
 ## Sources
