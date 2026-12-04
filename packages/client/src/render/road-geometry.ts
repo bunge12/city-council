@@ -465,8 +465,14 @@ export interface Gore {
    * through road's kerb.
    */
   points: number[];
-  /** Metres from the node along the through road between which its railing on `side` opens. */
+  /**
+   * Metres from the node along the through road between which its railing
+   * on `side` opens. Below zero where a steep narrow road's leading kerb
+   * meets the through road's behind the node: that much opens on `back`.
+   */
   open: [number, number];
+  /** The other half of the through road, the far side of the node, in `segs`. */
+  back: number;
 }
 
 interface Arm {
@@ -975,10 +981,12 @@ function taperJunction(net: RoadNet, node: number, x: number, z: number, arms: r
  * either. The through road is not cut back, so its lanes run on. Each
  * narrow road is cut back where its trailing kerb crosses the through
  * road's, found along its own curve, and a gore fills the space between
- * its leading kerb, its cut and the through road's kerb. A narrow road
- * whose gore would not fit (one that leaves too shallow or too square,
- * that is too short to give up its cut, or whose gore would run past the
- * middle of the through road) leaves the node to the usual junction.
+ * its leading kerb, its cut and the through road's kerb. A steep narrow
+ * road's leading kerb meets the through road's behind the node, and its
+ * gore starts there. A narrow road whose gore would not fit (one that
+ * leaves too shallow, that is too short to give up its cut, or whose gore
+ * would run past the middle of either half of the through road) leaves
+ * the node to the usual junction.
  */
 function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[]): Junction | null {
   const k = arms.length;
@@ -1031,18 +1039,30 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const along = (q: { x: number; z: number }) => (q.x - x) * t.dx + (q.z - z) * t.dz;
     const a0 = along(p);
     const a1 = along(c2);
-    // A gore that starts behind the node or runs past the through road's middle is left to the usual junction.
-    if (a0 < 0 || a1 > t.length / 2) return null;
+    const back = through === p0 ? p1 : p0;
+    // A steep narrow road's leading kerb meets the through road's behind the
+    // node, on its other half. A gore that runs past the middle of either
+    // half is left to the usual junction.
+    if (a1 > t.length / 2 || -a0 > (arms[back] as Arm).length / 2) return null;
     trims[i] = clear;
     // The leading kerb, followed along a curve, then the cut.
     const points = [p.x, p.z];
     if (b.path.curved) kerbRun(points, b, first, clear, lead);
     points.push(c1.x, c1.z, c2.x, c2.z);
-    gores.push({ branch: i, through, side, points, open: [a0, a1] });
+    gores.push({ branch: i, through, side, points, open: [a0, a1], back });
     // The gore's outer edge is the narrow road's kerb run on to the through road's: from its left edge at the cut, or to its right.
     const edge = points.slice(0, -2);
     const slot = lead === 1 ? i : (i + k - 1) % k;
     if ((kerbs[slot] ?? []).length === 0) kerbs[slot] = lead === 1 ? reversePairs(edge) : edge;
+  }
+  // Two narrow roads leaving one kerb of the through road whose gores share any of it would overlap.
+  const onAxis = gores.map((g) => (g.through === p0 ? { side: g.side, from: g.open[0], to: g.open[1] } : { side: -g.side, from: -g.open[1], to: -g.open[0] }));
+  for (let i = 0; i < onAxis.length; i++) {
+    for (let k = i + 1; k < onAxis.length; k++) {
+      const a = onAxis[i];
+      const b = onAxis[k];
+      if (a && b && a.side === b.side && a.from < b.to && b.from < a.to) return null;
+    }
   }
   let widest = t0;
   for (const a of arms) if (a.half > widest.half) widest = a;
@@ -1408,7 +1428,7 @@ export function carriageHalf(type: RoadType): number {
   return type.width / 2 - sidewalkWidth(type);
 }
 
-/** A painted line along a road: offset from the centre (left positive), colour, dashed or solid. */
+/** A painted line along a road: offset from the centre along the frame normal (-dz, dx), which is to the right of A to B, colour, dashed or solid. */
 interface Paint {
   offset: number;
   rgb: readonly number[];
@@ -1425,6 +1445,15 @@ export function paintFor(type: RoadType): Paint[] {
   const lane = (2 * half) / lanes;
   const out: Paint[] = [];
   if (type.oneWay) {
+    const shoulder = m.shoulders[type.id];
+    if (shoulder !== undefined) {
+      const edge = half - shoulder;
+      const lane = (2 * edge) / lanes;
+      for (let k = 1; k < lanes; k++) out.push({ offset: -edge + k * lane, rgb: white, dashed: true });
+      // A strip's +offset side lies along its frame normal, to the right of A to B, the way a one-way runs.
+      out.push({ offset: -edge, rgb: yellow, dashed: false }, { offset: edge, rgb: white, dashed: false });
+      return out;
+    }
     for (let k = 1; k < lanes; k++) out.push({ offset: -half + k * lane, rgb: white, dashed: true });
   } else {
     if (lanes >= 4) {
@@ -1853,17 +1882,18 @@ export function buildRoadChunk(
     if (j) props(net, terrain, j, junctions, signals, yields);
     if (j?.gores) {
       const before = surface.indices.length;
-      for (const g of j.gores) drawGore(surface, net, terrain, j, g, deck, junctions, ground);
+      for (const g of j.gores) drawGore(surface, markings, net, terrain, j, g, deck, junctions, ground);
       if (surface.indices.length > before) junctionCount++;
       continue;
     }
     if (!j || j.ring.length < 6) continue;
     const rgb = surfaceColour(j.type);
     const lift = nodeLift(net, node);
+    const deckY = junctionDeck(net, terrain, j, lift);
     const atJunction = (x: number, z: number, c: readonly number[] = rgb): number => {
       if (lift === 0) return ground(surface, x, z, c);
       // Level with the decks that meet here, which take the ground under their centre lines.
-      const v = surface.vertex(x, heightAt(terrain, j.x, j.z) + lift, z, c);
+      const v = surface.vertex(x, deckY(x, z), z, c);
       surface.normals.push(0, 1, 0);
       return v;
     };
@@ -1878,6 +1908,7 @@ export function buildRoadChunk(
       for (let k = 0; k < j.ring.length; k += 2) ring.push(atJunction(j.ring[k] ?? 0, j.ring[k + 1] ?? 0));
       for (let k = 0; k < ring.length; k++) surface.triangle(centre, ring[k] ?? 0, ring[(k + 1) % ring.length] ?? 0);
     }
+    if (lift > 0) junctionSides(surface, net, terrain, j, deckY);
     if (surface.indices.length > before) junctionCount++;
   }
 
@@ -1963,7 +1994,8 @@ export function buildOutlineChunk(
     const j = junctions(node);
     if (!j) continue;
     const lift = nodeLift(net, node);
-    const y = (x: number, z: number) => (lift === 0 ? heightAt(terrain, x, z) : heightAt(terrain, j.x, j.z) + lift);
+    const deckY = junctionDeck(net, terrain, j, lift);
+    const y = (x: number, z: number) => (lift === 0 ? heightAt(terrain, x, z) : deckY(x, z));
     for (const kerb of j.kerbs) {
       for (let k = 0; k + 3 < kerb.length; k += 2) {
         const ax = kerb[k] ?? 0;
@@ -2009,10 +2041,14 @@ function openingsAt(net: RoadNet, seg: number, node: number, j: Junction | null,
   if (!j?.gores) return out;
   const fromA = net.segA[seg] === node;
   for (const g of j.gores) {
-    if (j.segs[g.through] !== seg) continue;
-    const from = Math.max(0, Math.min(length, fromA ? g.open[0] : length - g.open[1]));
-    const to = Math.max(0, Math.min(length, fromA ? g.open[1] : length - g.open[0]));
-    if (to - from > 1e-3) out.push({ side: fromA ? g.side : -g.side, from, to });
+    // Behind the node, on the through road's other half, its side seen from the node is the other one.
+    const ahead = j.segs[g.through] === seg;
+    if (!ahead && !(j.segs[g.back] === seg && g.open[0] < 0)) continue;
+    const [o0, o1] = ahead ? [Math.max(0, g.open[0]), g.open[1]] : [0, -g.open[0]];
+    const side = ahead ? g.side : -g.side;
+    const from = Math.max(0, Math.min(length, fromA ? o0 : length - o1));
+    const to = Math.max(0, Math.min(length, fromA ? o1 : length - o0));
+    if (to - from > 1e-3) out.push({ side: fromA ? side : -side, from, to });
   }
   return out;
 }
@@ -2167,7 +2203,8 @@ export function buildStreetChunk(
     const j = junctions(node);
     if (!j) continue;
     const lift = nodeLift(net, node);
-    const flat = lift === 0 ? null : heightAt(terrain, j.x, j.z) + lift;
+    // Off the ground, on the junction's surface, which meets each deck at its cut.
+    const flat = lift === 0 ? null : junctionDeck(net, terrain, j, lift);
     /** The unit direction from (x, z), on road `i`'s edge at its cut, across to its centre line there. */
     const inward = (i: number, x: number, z: number): { x: number; z: number } => {
       const seg = j.segs[i] ?? 0;
@@ -2187,7 +2224,7 @@ export function buildStreetChunk(
       if (n < 4) continue;
       // The ends meet each road's own sidewalk at its cut, so they step in square to that road.
       const ends = { first: inward(i, edge[0] ?? 0, edge[1] ?? 0), last: inward((i + 1) % k, edge[n - 2] ?? 0, edge[n - 1] ?? 0) };
-      cornerSidewalk(sidewalks, edge, from, to, ends, (x, z) => flat ?? heightAt(terrain, x, z), flat === null ? groundNormal : () => upright);
+      cornerSidewalk(sidewalks, edge, from, to, ends, (x, z) => (flat ? flat(x, z) : heightAt(terrain, x, z)), flat === null ? groundNormal : () => upright);
     }
   }
   return { sidewalks: sidewalks.done(), lamps: Float32Array.from(lamps) };
@@ -2492,6 +2529,113 @@ function bridgeSides(mesh: Mesh, f: SegPath, s0: number, s1: number, deckAt: (t:
 }
 
 /**
+ * The height of junction `j`'s surface at (x, z), lifted `lift` metres off
+ * the ground. Each raised road's deck takes the ground under its centre
+ * line, so the junction takes it too: a point is given the height of the
+ * centre line of the road whose end it lies on, as far along it as it
+ * is, up to the cut. Every road's cut edge then meets the junction at its own deck's
+ * height, with no step between them on sloping ground.
+ */
+export function junctionDeck(net: RoadNet, terrain: Terrain, j: Junction, lift: number): (x: number, z: number) => number {
+  const arms = j.segs.map((seg, i) => {
+    const f = segPath(net, seg);
+    const fromA = net.segA[seg] === j.node;
+    return { f, fromA, ...f.leaving(fromA), trim: j.trims[i] ?? 0 };
+  });
+  const atNode = heightAt(terrain, j.x, j.z) + lift;
+  return (x, z) => {
+    const px = x - j.x;
+    const pz = z - j.z;
+    if (px * px + pz * pz < 1e-12) return atNode;
+    // The road whose end, the strip from the node to its cut, the point lies on
+    // or nearest to: a road's cut corner is on its own end however far it
+    // projects onto a neighbour. Ties, inside where ends overlap, go to the
+    // road the point lies furthest along.
+    let best = arms[0];
+    let bestMiss = Infinity;
+    let bestAlong = -Infinity;
+    for (const a of arms) {
+      const along = px * a.dx + pz * a.dz;
+      const across = Math.abs(-px * a.dz + pz * a.dx);
+      const miss = Math.max(0, across - a.f.half) + Math.max(0, along - a.trim) + Math.max(0, -along);
+      if (miss < bestMiss - 1e-6 || (miss < bestMiss + 1e-6 && along > bestAlong)) {
+        bestMiss = miss;
+        bestAlong = along;
+        best = a;
+      }
+    }
+    if (!best) return atNode;
+    const t = Math.max(0, Math.min(best.trim, bestAlong));
+    const p = best.f.point(best.fromA ? t : best.f.length - t);
+    return heightAt(terrain, p.x, p.z) + lift;
+  };
+}
+
+/**
+ * The edges of a raised junction: a fascia and railing along each of its
+ * kerbs, an underside, and a pier under the node, so it reads as part of
+ * the decks that meet there and not a sheet laid between them.
+ */
+function junctionSides(mesh: Mesh, net: RoadNet, terrain: Terrain, j: Junction, deckY: (x: number, z: number) => number): void {
+  const b = ROADS.bridges;
+  for (const kerb of j.kerbs) {
+    for (let k = 0; k + 3 < kerb.length; k += 2) {
+      const a = { x: kerb[k] ?? 0, z: kerb[k + 1] ?? 0 };
+      const c = { x: kerb[k + 2] ?? 0, z: kerb[k + 3] ?? 0 };
+      // Outward from the junction across this piece of kerb, in plan.
+      let nx = -(c.z - a.z);
+      let nz = c.x - a.x;
+      const len = Math.sqrt(nx * nx + nz * nz);
+      if (len < 1e-3) continue;
+      nx /= len;
+      nz /= len;
+      if (nx * ((a.x + c.x) / 2 - j.x) + nz * ((a.z + c.z) / 2 - j.z) < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      railingPiece(mesh, a, c, deckY(a.x, a.z), deckY(c.x, c.z), nx, nz);
+    }
+  }
+  const under = linearRgb(b.underside);
+  const down: [number, number, number] = [0, -1, 0];
+  const n = j.ring.length / 2;
+  const centre = lit(mesh, j.x, deckY(j.x, j.z) - b.deckDepth, j.z, under, down);
+  const low: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const x = j.ring[k * 2] ?? 0;
+    const z = j.ring[k * 2 + 1] ?? 0;
+    low.push(lit(mesh, x, deckY(x, z) - b.deckDepth, z, under, down));
+  }
+  for (let k = 0; k < n; k++) face(mesh, centre, low[k] ?? 0, low[(k + 1) % n] ?? 0, low[(k + 1) % n] ?? 0, down);
+  // A pier under the node, across the widest road.
+  let widest = j.segs[0] ?? 0;
+  for (const seg of j.segs) if (roadTypeOf(net, seg).width > roadTypeOf(net, widest).width) widest = seg;
+  const f = segPath(net, widest);
+  const top = deckY(j.x, j.z);
+  const groundY = heightAt(terrain, j.x, j.z);
+  if (top - b.deckDepth > groundY) pier(mesh, f, net.segA[widest] === j.node ? 0 : f.length, top, groundY);
+}
+
+/**
+ * A fascia from under the deck to a railing's top, the railing's inner
+ * face and its top, along a deck's edge from `a` to `c`, at deck heights
+ * `ya` and `yb`, with (nx, nz) the unit outward normal in plan.
+ */
+function railingPiece(mesh: Mesh, a: { x: number; z: number }, c: { x: number; z: number }, ya: number, yb: number, nx: number, nz: number): void {
+  const b = ROADS.bridges;
+  const rail = linearRgb(b.railing);
+  const th = b.railingThickness;
+  const rh = b.railingHeight;
+  const up: [number, number, number] = [0, 1, 0];
+  const v = (q: { x: number; z: number }, o: number, y: number, nn: readonly [number, number, number]) => lit(mesh, q.x + nx * o, y, q.z + nz * o, rail, nn);
+  const out: [number, number, number] = [nx, 0, nz];
+  const inn: [number, number, number] = [-nx, 0, -nz];
+  face(mesh, v(a, th, ya - b.deckDepth, out), v(c, th, yb - b.deckDepth, out), v(c, th, yb + rh, out), v(a, th, ya + rh, out), out);
+  face(mesh, v(a, 0, ya, inn), v(c, 0, yb, inn), v(c, 0, yb + rh, inn), v(a, 0, ya + rh, inn), inn);
+  face(mesh, v(a, 0, ya + rh, up), v(c, 0, yb + rh, up), v(c, th, yb + rh, up), v(a, th, ya + rh, up), up);
+}
+
+/**
  * Gore `g` of junction `j`: the triangle between the through road's kerb
  * and the narrow road leaving it. Each corner is at the height of the road
  * it lies on, so the gore meets the through road's deck along its kerb and
@@ -2502,6 +2646,7 @@ function bridgeSides(mesh: Mesh, f: SegPath, s0: number, s1: number, deckAt: (t:
  */
 function drawGore(
   mesh: Mesh,
+  markings: Mesh,
   net: RoadNet,
   terrain: Terrain,
   j: Junction,
@@ -2522,17 +2667,24 @@ function drawGore(
   const p = pts[0] as { x: number; z: number };
   const c2 = pts[n - 1] as { x: number; z: number };
   const rgb = surfaceColour(bd.f.type);
+  const shoulder = ROADS.markings.shoulders[bd.f.type.id];
   if (!bd.bridge && !td.bridge) {
     const vs = pts.map((q) => ground(mesh, q.x, q.z, rgb));
     for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(vs[n - 1] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
+    if (shoulder !== undefined) channelLine(markings, pts, pts.map((_, k) => mesh.positions[(vs[k] ?? 0) * 3 + 1] ?? 0), shoulder);
     return;
   }
   const tFromA = net.segA[tSeg] === j.node;
   const { dx, dz } = td.f.leaving(tFromA);
+  // Behind the node, where a steep narrow road's gore starts, the through road's other half.
+  const kSeg = j.segs[g.back] ?? 0;
+  const kd = g.open[0] < 0 ? segmentDraw(net, terrain, kSeg, deck, junctions) : null;
+  const kFromA = net.segA[kSeg] === j.node;
   const onThrough = (q: { x: number; z: number }) => {
-    if (!td.bridge) return heightAt(terrain, q.x, q.z);
     const t = (q.x - j.x) * dx + (q.z - j.z) * dz;
-    return td.deckAt(tFromA ? t : td.f.length - t);
+    if (t < 0 && kd) return kd.bridge ? kd.deckAt(kFromA ? -t : kd.f.length + t) : heightAt(terrain, q.x, q.z);
+    if (!td.bridge) return heightAt(terrain, q.x, q.z);
+    return td.deckAt(tFromA ? Math.max(0, t) : td.f.length - Math.max(0, t));
   };
   const trim = j.trims[g.branch] ?? 0;
   const cut = (q: { x: number; z: number }) => (bd.bridge ? bd.deckAt(net.segA[bSeg] === j.node ? trim : bd.f.length - trim) : heightAt(terrain, q.x, q.z));
@@ -2548,14 +2700,13 @@ function drawGore(
   const up: [number, number, number] = [0, 1, 0];
   const top = pts.map((q, k) => lit(mesh, q.x, ys[k] ?? 0, q.z, rgb, up));
   for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
+  if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder);
 
   const b = ROADS.bridges;
   const rail = linearRgb(b.railing);
   const under = linearRgb(b.underside);
   const down: [number, number, number] = [0, -1, 0];
   const low = pts.map((q, k) => lit(mesh, q.x, (ys[k] ?? 0) - b.deckDepth, q.z, under, down));
-  const th = b.railingThickness;
-  const rh = b.railingHeight;
   for (let k = 0; k + 1 < edge.length; k++) {
     face(mesh, low[n - 1] ?? 0, low[k] ?? 0, low[k + 1] ?? 0, low[k + 1] ?? 0, down);
     const a = edge[k] as { x: number; z: number };
@@ -2573,12 +2724,7 @@ function drawGore(
       nx = -nx;
       nz = -nz;
     }
-    const v = (q: { x: number; z: number }, o: number, y: number, nn: readonly [number, number, number]) => lit(mesh, q.x + nx * o, y, q.z + nz * o, rail, nn);
-    const out: [number, number, number] = [nx, 0, nz];
-    const inn: [number, number, number] = [-nx, 0, -nz];
-    face(mesh, v(a, th, ya - b.deckDepth, out), v(c, th, yb - b.deckDepth, out), v(c, th, yb + rh, out), v(a, th, ya + rh, out), out);
-    face(mesh, v(a, 0, ya, inn), v(c, 0, yb, inn), v(c, 0, yb + rh, inn), v(a, 0, ya + rh, inn), inn);
-    face(mesh, v(a, 0, ya + rh, up), v(c, 0, yb + rh, up), v(c, th, yb + rh, up), v(a, th, ya + rh, up), up);
+    railingPiece(mesh, a, c, ya, yb, nx, nz);
   }
   // Where the narrow road has left the through road's deck behind, a wall between the two along the kerb.
   const y2t = onThrough(c2);
@@ -2599,6 +2745,73 @@ function drawGore(
     const w = (q: { x: number; z: number }, y: number) => lit(mesh, q.x, y, q.z, rail, nn);
     const pv = w(p, yp);
     face(mesh, pv, w(c2, y2), w(c2, y2t), pv, nn);
+  }
+}
+
+/**
+ * A gore's channelizing line: a wide white line from the narrow road's edge
+ * line at its cut, `inset` metres in from its leading kerb, along the
+ * gore's outer edge to its tip, where it meets the through road's kerb.
+ * `pts` are the gore's points, the leading kerb from the tip to the cut and
+ * then the cut's far corner, and `ys` their heights. Each point of the line
+ * takes its height from the gore's triangle it lies over, so it sits on
+ * the surface however the ground lies.
+ */
+function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: readonly number[], inset: number): void {
+  const m = ROADS.markings;
+  const n = pts.length;
+  const edge = pts.slice(0, -1);
+  const c = pts[n - 1];
+  if (!c || edge.length < 2) return;
+  const run: number[] = [0];
+  for (let k = 1; k < edge.length; k++) {
+    const a = edge[k - 1] as { x: number; z: number };
+    const b = edge[k] as { x: number; z: number };
+    run.push((run[k - 1] ?? 0) + Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z)));
+  }
+  const total = run[run.length - 1] ?? 0;
+  if (total < 1) return;
+  const white = linearRgb(m.white);
+  const width = m.width * m.channel;
+  const up: [number, number, number] = [0, 1, 0];
+  /** The height over gore triangle `k`, between the cut's far corner and edge points `k` and `k + 1`, at (x, z). */
+  const planeY = (k: number, x: number, z: number): number => {
+    const a = edge[k] as { x: number; z: number };
+    const b = edge[k + 1] as { x: number; z: number };
+    const p = { x, z };
+    const area = (u: { x: number; z: number }, v: { x: number; z: number }, w: { x: number; z: number }) => (v.x - u.x) * (w.z - u.z) - (w.x - u.x) * (v.z - u.z);
+    const whole = area(a, b, c);
+    if (Math.abs(whole) < 1e-9) return ys[k] ?? 0;
+    const wa = area(p, b, c) / whole;
+    const wb = area(a, p, c) / whole;
+    return wa * (ys[k] ?? 0) + wb * (ys[k + 1] ?? 0) + (1 - wa - wb) * (ys[n - 1] ?? 0);
+  };
+  let prev: [number, number] | null = null;
+  for (let k = 0; k < edge.length; k++) {
+    // Into the gore, square to the piece of kerb at this point.
+    const piece = Math.min(k, edge.length - 2);
+    const a = edge[piece] as { x: number; z: number };
+    const b = edge[piece + 1] as { x: number; z: number };
+    let nx = -(b.z - a.z);
+    let nz = b.x - a.x;
+    const len = Math.sqrt(nx * nx + nz * nz);
+    if (len < 1e-6) continue;
+    nx /= len;
+    nz /= len;
+    if (nx * (c.x - a.x) + nz * (c.z - a.z) < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const q = edge[k] as { x: number; z: number };
+    const mid = (inset * (run[k] ?? 0)) / total;
+    const v = (o: number): number => {
+      const x = q.x + nx * o;
+      const z = q.z + nz * o;
+      return mesh.vertex(x, planeY(piece, x, z) + ROADS.markingLift, z, white);
+    };
+    const pair: [number, number] = [v(Math.max(0, mid - width / 2)), v(mid + width / 2)];
+    if (prev) face(mesh, prev[0], pair[0], pair[1], prev[1], up);
+    prev = pair;
   }
 }
 
