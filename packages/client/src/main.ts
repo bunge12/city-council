@@ -2391,7 +2391,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const routeA = tripsNow && routeRoads ? (routeRoads.segA[tripsNow.segment] ?? 0) : 0;
     const routeB = tripsNow && routeRoads ? (routeRoads.segB[tripsNow.segment] ?? 0) : 0;
     const routesScale = routeRoads && linesNow.length > 0 ? scaleAt(((routeRoads.nodeX[routeA] ?? 0) + (routeRoads.nodeX[routeB] ?? 0)) / 2, ((routeRoads.nodeZ[routeA] ?? 0) + (routeRoads.nodeZ[routeB] ?? 0)) / 2) : 1;
-    routeLayer.show(linesNow, routesScale, tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${linesNow.length}` : "");
+    routeLayer.show(linesNow, routesScale, tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${routesRoads}:${linesNow.length}` : "");
     document.body.dataset["trafficRoutes"] = String(linesNow.length);
     const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
