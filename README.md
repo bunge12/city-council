@@ -139,7 +139,7 @@ The whole plan rests on one rule. `sim` takes commands and produces state, and i
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestone in progress: [docs/milestones/M5.md](docs/milestones/M5.md)
+- The milestone just closed: [docs/milestones/M5.md](docs/milestones/M5.md). M5.5's spec comes next
 - The ones before it: [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
