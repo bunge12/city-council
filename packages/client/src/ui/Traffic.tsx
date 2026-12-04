@@ -3,7 +3,7 @@ import { TRAFFIC_SCALE } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
 import { formatDuration } from "../tools/route-tool";
 import { useServices, useSim } from "./hooks";
-import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficTrips, useUi } from "./store";
+import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficRoutes, useTrafficTrips, useUi, type TrafficRoutes } from "./store";
 import type { TrafficWay } from "../protocol/traffic-load";
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
 
@@ -84,7 +84,7 @@ export function TrafficLegend() {
       </table>
       <p className="hint">
         {landed
-          ? "Each road's cars in the period over what it can carry. A road in its own colour carries none, or has no figures yet: it is new or changed since the last routing. Click a road to see where its traffic comes from and goes to."
+          ? "Each road's cars in the period over what it can carry. A road in its own colour carries none, or has no figures yet: it is new or changed since the last routing. Click a road to see where its traffic comes from and goes to, and the routes through it."
           : "No traffic yet: the city's trips are routed once a game day, and the first routing has not landed."}
       </p>
     </section>
@@ -177,6 +177,36 @@ function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind:
 }
 
 /**
+ * What the panel says of the routes through its road drawn on the map
+ * (#621): how many, of how many, a swatch for each way's colour, and how
+ * many miss the road when routed again on the copy.
+ */
+function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: number; name: string }[] }) {
+  const colours = TRAFFIC_SCALE.routes.colours;
+  return (
+    <div className="traffic-routes" id="traffic-routes" data-drawn={String(routes.drawn)} data-routable={String(routes.routable)} data-astray={String(routes.astray)}>
+      <p className="hint">
+        {routes.drawn === 0
+          ? "No route through this road to draw: its trips stay inside one zone."
+          : routes.drawn === routes.routable
+            ? `The map draws ${routes.drawn === 1 ? "the route" : `all ${routes.drawn} routes`} through this road, wider for more cars.`
+            : `The map draws the ${routes.drawn} busiest of the ${routes.routable} routes through this road, wider for more cars.`}
+        {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses" : "miss"} this road when routed again now: the city has changed since that routing, or the routing disagrees with itself.` : ""}
+      </p>
+      {routes.drawn > 0 && (
+        <div className="legend-marks">
+          {ways.map((w) => (
+            <span key={w.dir} data-dir={String(w.dir)}>
+              <span className="swatch" style={{ background: hex(colours[w.dir] ?? colours[0]) }} /> {w.name.toLowerCase()} routes
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * The traffic panel (issue #482): opened by clicking a road with the
  * traffic overlay on. Its cars, capacity and time in the period picked, as
  * the overlay colours it, and where its traffic comes from and goes to, by
@@ -189,6 +219,7 @@ export function TrafficPanel() {
   const segment = useUi((s) => s.trafficSegment);
   const period = useUi((s) => s.trafficPeriod);
   const trips = useTrafficTrips((s) => s.trips);
+  const routes = useTrafficRoutes((s) => s.routes);
   // The copy's traffic and roads: the figures below are read again when either changes.
   useSim((s) => s?.traffic);
   const state = mirror.state;
@@ -205,6 +236,7 @@ export function TrafficPanel() {
   const current = trips && trips.segment === segment && trips.period === period ? trips : null;
   const summary = current?.status === "done" && current.result.ok ? summariseTrips(current.result) : null;
   const listed = TRAFFIC_SCALE.listed;
+  const routesNow = current?.status === "done" && routes && routes.segment === segment && routes.period === period && routes.tick === current.tick ? routes : null;
   return (
     <section
       className="panel traffic-panel"
@@ -305,6 +337,7 @@ export function TrafficPanel() {
               <span className="swatch" style={{ background: hex(TRAFFIC_SCALE.marks.both) }} /> both
             </span>
           </div>
+          {routesNow && <RouteNote routes={routesNow} ways={ways.map((w) => ({ dir: w.dir, name: wayName(w) }))} />}
           {/* Each way the road is driven lists its own origins and destinations (#568), in the table's order. */}
           {ways.map((w) => {
             const trips = summary.ways[w.dir];

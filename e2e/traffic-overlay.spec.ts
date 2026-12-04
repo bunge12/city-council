@@ -16,7 +16,8 @@ import { OFFICES_Z, SEED, TOWERS_Z, middleOf, northboundOf, ratioOf, trafficTown
 // The evening peak colours the avenue differently. A click on the avenue
 // opens its panel, which waits for the sim worker and then lists where its
 // cars come from, the towers to the south, and go to, the offices and the
-// outside connection to the north, each marked on the map. Screenshots of
+// outside connection to the north, each marked on the map, with the routes
+// through the avenue drawn along the roads (#621). Screenshots of
 // the overlay in each band and of the panel, and the frame time with the
 // overlay on in each band at Low, go to the pull request.
 //
@@ -206,14 +207,32 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const everyEnd = page.locator("#traffic-panel .trip-ends li");
   const listed = new Set(await everyEnd.evaluateAll((li) => li.map((l) => l.getAttribute("data-place"))));
   await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficMarks"] ?? 0))).toBe(listed.size);
+  // The routes through the avenue are drawn on the map (#621): the busiest pairs, each routed again on the page's copy,
+  // and with the clock held the copy is the city the routing saw, so every one of them crosses the avenue.
+  const routes = page.locator("#traffic-routes");
+  await expect(routes).toBeVisible();
+  const drawn = Number(await routes.getAttribute("data-drawn"));
+  const routable = Number(await routes.getAttribute("data-routable"));
+  expect(drawn).toBeGreaterThan(0);
+  // The busiest each way: the morning's northbound commute and the few cars southbound both show.
+  expect(drawn).toBeLessThanOrEqual(Math.min(routable, 2 * TRAFFIC_SCALE.routes.most));
+  expect(drawn).toBeGreaterThan(TRAFFIC_SCALE.routes.most);
+  await expect(routes).toHaveAttribute("data-astray", "0");
+  await expect(routes.locator(".legend-marks > span")).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficRoutes"] ?? 0))).toBe(drawn);
   await page.mouse.move(5, 400);
   await look(page, mid.x, mid.z, 900);
-  await attach(page, testInfo, "4 the avenue's panel, with where its traffic comes from and goes to marked");
+  await attach(page, testInfo, "4 the avenue's panel, with where its traffic comes from and goes to marked, and its routes drawn");
+  await look(page, mid.x, mid.z, 2200);
+  await attach(page, testInfo, "4b the routes through the avenue, further out");
+  await routes.scrollIntoViewIfNeeded();
+  await attach(page, testInfo, "4c the panel's note on the routes it draws");
 
-  // Its close button puts it and its marks away.
+  // Its close button puts it, its marks and its routes away.
   await page.locator("#traffic-panel .close").click();
   await expect(panel).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficMarks"] ?? 0))).toBe(0);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficRoutes"] ?? 0))).toBe(0);
 
   // The bands, overlay on, with the frame time at Low in each.
   const times: Record<string, number> = {};

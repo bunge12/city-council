@@ -456,6 +456,27 @@ export function setTrafficTrips(trips: TrafficTrips | null): void {
   useTrafficTrips.setState({ trips });
 }
 
+/**
+ * The routes through the traffic panel's road drawn on the map (#621), for
+ * the answer `trips` names by its segment, period and tick: how many are
+ * drawn, how many pairs with a route the answer lists, and how many of
+ * those drawn do not cross the road when routed again on the copy.
+ */
+export interface TrafficRoutes {
+  segment: number;
+  period: number;
+  tick: number;
+  drawn: number;
+  routable: number;
+  astray: number;
+}
+
+export const useTrafficRoutes = create<{ routes: TrafficRoutes | null }>(() => ({ routes: null }));
+
+export function setTrafficRoutes(routes: TrafficRoutes | null): void {
+  useTrafficRoutes.setState({ routes });
+}
+
 export const useTrafficHover = create<{ hover: TrafficHover | null }>(() => ({ hover: null }));
 
 export function setTrafficHover(hover: TrafficHover | null): void {
