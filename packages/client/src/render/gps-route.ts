@@ -7,19 +7,19 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { cameraPosition, positionLocal, vec3 } from "three/tsl";
 import { ROADS, ROUTE_LINE } from "./config";
-import { buildRouteLines, type RouteLineStyle, type RoutePolyline } from "./route-line-geometry";
+import { buildGpsRoutes, type GpsRouteStyle, type RoutePolyline } from "./gps-route-geometry";
 
-export interface RouteLineLayer {
+export interface GpsRouteLayer {
   /**
    * Shows the lines `build` gives, each with its style, or none. `key` changes
    * whenever they do; `build` is only called then. Returns how many points
    * the lines shown have, for tests.
    */
-  show(build: () => { lines: readonly RoutePolyline[]; styles: readonly RouteLineStyle[] }, key: string): number;
+  show(build: () => { lines: readonly RoutePolyline[]; styles: readonly GpsRouteStyle[] }, key: string): number;
   dispose(): void;
 }
 
-export function createRouteLineLayer(scene: Scene, name = "route lines"): RouteLineLayer {
+export function createGpsRouteLayer(scene: Scene, name = "route lines"): GpsRouteLayer {
   // Transparent though it is opaque, so it is drawn in the same pass as its faint copy and after it: three draws transparent meshes after opaque ones whatever their order.
   const material = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity: 1, depthWrite: false, side: DoubleSide });
   // Raised as the road surfaces are, more the further from the camera (ROADS.lift), so the line stays over the road it is on.
@@ -53,7 +53,7 @@ export function createRouteLineLayer(scene: Scene, name = "route lines"): RouteL
       points = lines.reduce((n, l) => n + (l.dist.length >= 2 ? l.dist.length : 0), 0);
       const count = points;
       if (count > 0) {
-        const arrays = buildRouteLines(lines, styles);
+        const arrays = buildGpsRoutes(lines, styles);
         geometry.setAttribute("position", new BufferAttribute(arrays.positions, 3));
         geometry.setAttribute("color", new BufferAttribute(arrays.colours, 3));
         geometry.setIndex(new BufferAttribute(arrays.indices, 1));

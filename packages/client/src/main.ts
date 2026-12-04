@@ -135,8 +135,8 @@ import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
 import { distanceAt } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
-import { createRouteLineLayer } from "./render/route-line";
-import { routeFrom } from "./render/route-line-geometry";
+import { createGpsRouteLayer } from "./render/gps-route";
+import { routeFrom } from "./render/gps-route-geometry";
 import { buildingLines } from "./ui/BuildingReadout";
 import { goingLabel, tripEnds } from "./ui/CarPanel";
 
@@ -2074,7 +2074,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
   controls.holdTarget(() => trafficCars.followed() !== null);
   /** The route still to drive and the pins of the car panel's car (#619). */
-  const routeLayer = createRouteLineLayer(view.scene, "car route");
+  const routeLayer = createGpsRouteLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
   const pins: MapPin[] = [];
   /** The panel's trip ends' pins, kept while the panel shows the same car and the mirror has not changed: a new city or a lot gone moves them. */

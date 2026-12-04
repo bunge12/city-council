@@ -4,7 +4,8 @@
 // on a bridge deck stays on the deck. Any polyline with the distance to each
 // point will do: the car panel draws what is left of a car's path, and other
 // views can draw other routes the sim already gave. No three.js here, so it
-// can be tested in Node.
+// can be tested in Node. #621 draws the routes through a road with ribbons of
+// its own; the two are to become one module once both have landed.
 
 import { ROUTE_LINE } from "./config";
 import { linearRgb } from "./road-geometry";
@@ -18,14 +19,14 @@ export interface RoutePolyline {
 }
 
 /** How one route is drawn, in metres. */
-export interface RouteLineStyle {
+export interface GpsRouteStyle {
   /** Width of the blue core; the casing is `ROUTE_LINE.casing` times this. */
   width: number;
   /** Metres along the route between chevrons, counted from its start, so they stay put on the road as the start is cut back. */
   arrowEvery: number;
 }
 
-export interface RouteLineArrays {
+export interface GpsRouteArrays {
   positions: Float32Array;
   colours: Float32Array;
   indices: Uint32Array;
@@ -74,7 +75,7 @@ export function routeFrom(line: RoutePolyline, from: number): { x: number[]; y: 
 }
 
 /** Writes the triangles for `lines` into arrays, each line with its own style. A line of fewer than two points draws nothing. */
-export function buildRouteLines(lines: readonly RoutePolyline[], styles: readonly RouteLineStyle[]): RouteLineArrays {
+export function buildGpsRoutes(lines: readonly RoutePolyline[], styles: readonly GpsRouteStyle[]): GpsRouteArrays {
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];

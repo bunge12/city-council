@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { pinMetres } from "../src/render/map-pins";
 import { MAP_PINS, ROUTE_LINE } from "../src/render/config";
-import { buildRouteLines, routeFrom, type RoutePolyline } from "../src/render/route-line-geometry";
+import { buildGpsRoutes, routeFrom, type RoutePolyline } from "../src/render/gps-route-geometry";
 import { releaseFocus } from "../src/ui/CarPanel";
 
 /** An L: 100 m east along z = 0, then 50 m north (towards -z), at height 10. */
@@ -37,7 +37,7 @@ describe("what is left of a route", () => {
 
 describe("the route's triangles", () => {
   /** Triangles whose every vertex has colour `c` (linear RGB, red channel), as [x, z] centres. */
-  const centres = (a: ReturnType<typeof buildRouteLines>, red: (r: number) => boolean) => {
+  const centres = (a: ReturnType<typeof buildGpsRoutes>, red: (r: number) => boolean) => {
     const out: [number, number][] = [];
     for (let t = 0; t < a.indices.length; t += 3) {
       const v = [a.indices[t], a.indices[t + 1], a.indices[t + 2]] as number[];
@@ -48,7 +48,7 @@ describe("the route's triangles", () => {
   };
 
   it("lie flat just over the route, as wide as asked, casing and all", () => {
-    const a = buildRouteLines([L], [{ width: 4, arrowEvery: 0 }]);
+    const a = buildGpsRoutes([L], [{ width: 4, arrowEvery: 0 }]);
     expect(a.indices.length).toBeGreaterThan(0);
     for (let i = 1; i < a.positions.length; i += 3) {
       expect(a.positions[i]).toBeGreaterThan(10);
@@ -61,7 +61,7 @@ describe("the route's triangles", () => {
   });
 
   it("put a chevron every so often, each pointing the way the route goes", () => {
-    const a = buildRouteLines([L], [{ width: 4, arrowEvery: 20 }]);
+    const a = buildGpsRoutes([L], [{ width: 4, arrowEvery: 20 }]);
     // The core is blue, with little red, and runs the length of the route.
     const core = centres(a, (r) => r < 0.2);
     expect(Math.max(...core.map(([x]) => x))).toBeGreaterThan(95);
@@ -84,7 +84,7 @@ describe("the route's triangles", () => {
 
   it("keep the chevrons on the road as the start is cut back", () => {
     const tips = (from: number) => {
-      const a = buildRouteLines([routeFrom(L, from)], [{ width: 4, arrowEvery: 20 }]);
+      const a = buildGpsRoutes([routeFrom(L, from)], [{ width: 4, arrowEvery: 20 }]);
       const out: string[] = [];
       for (let i = 0; i < a.positions.length; i += 3) if ((a.colours[i] ?? 0) > 0.9 && Math.abs((a.positions[i + 1] ?? 0) - (10 + ROUTE_LINE.lift + 0.02)) < 1e-4) out.push(`${(a.positions[i] ?? 0).toFixed(3)},${(a.positions[i + 2] ?? 0).toFixed(3)}`);
       return out;
@@ -96,7 +96,7 @@ describe("the route's triangles", () => {
   });
 
   it("draw nothing for a route of one point", () => {
-    expect(buildRouteLines([routeFrom(L, 400)], [{ width: 4, arrowEvery: 20 }]).indices.length).toBe(0);
+    expect(buildGpsRoutes([routeFrom(L, 400)], [{ width: 4, arrowEvery: 20 }]).indices.length).toBe(0);
   });
 });
 
