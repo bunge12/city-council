@@ -82,8 +82,8 @@ const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
 const FIGURES = TRAFFIC_FIGURES;
 
-/** What the job copies out of state on its start tick. */
-export interface AssignmentInput extends TripsInput {
+/** What the job copies out of state on its start tick, but the figures. */
+export interface AssignmentRoads extends TripsInput {
   /** The node lists the search walks (roads/network.ts). */
   nodeFirstSeg: Int32Array;
   segNextA: Int32Array;
@@ -92,22 +92,47 @@ export interface AssignmentInput extends TripsInput {
   /** Each segment's control point, for the direction a ramp joins a highway in (roads/carriageways.ts). */
   segCX: Float64Array;
   segCZ: Float64Array;
-  /**
-   * By segment, period routed and direction, `figureIndex(seg, k, dir, n)`
-   * for the `k`th of the `n` periods in `periods`: the volume, its freight
-   * part and the time of the segment driven that way, as they hold now
-   * (traffic.ts), 0 for a segment that is not a live road. For one period
-   * that is by edge, `2 * seg + dir` as `RouteRows` names them; for all four
-   * it is state's own order (`trafficIndex`). Only the periods routed: the
-   * start tick's step copies them, so the fewer bytes the better (#478).
-   */
-  volume: Float64Array;
-  freight: Float64Array;
-  time: Float64Array;
   /** The start tick. */
   start: Float64Array;
   /** The periods this job routes, ascending: those its start's game day is given (`assignmentPeriods`). */
   periods: Float64Array;
+}
+
+/**
+ * What the job's work reads: its input with the figures of the periods it
+ * routes picked out of state's (`routedFigures`).
+ */
+export interface RoutedInput extends AssignmentRoads {
+  /**
+   * By segment, period routed and direction, `figureIndex(seg, k, dir, n)`
+   * for the `k`th of the `n` periods in `periods`: the volume, its freight
+   * part and the time of the segment driven that way, as they hold on the
+   * start tick (traffic.ts), 0 for a segment that is not a live road. For
+   * one period that is by edge, `2 * seg + dir` as `RouteRows` names them;
+   * for all four it is state's own order (`trafficIndex`).
+   */
+  volume: Float64Array;
+  freight: Float64Array;
+  time: Float64Array;
+}
+
+/**
+ * What the job copies out of state on its start tick. The figures are
+ * state's own, every period, in one copy each: picking out the periods
+ * routed and mending the segments that do not hold their figures is the
+ * work's (`routedFigures`), not the step's: done in the step, segment by
+ * segment, that took about 1.7 ms of the start tick's 2.8 ms on the 200,000
+ * city, and the whole copies take about 0.9 ms (#612).
+ */
+export interface AssignmentInput extends AssignmentRoads {
+  /** State's `volume`, `freight` and `time` for the segment ids below the id limit, in state's order (`trafficIndex`), or all of them where they are shorter. */
+  heldVolume: Float64Array;
+  heldFreight: Float64Array;
+  heldTime: Float64Array;
+  /** State's stamps for the segment ids below the id limit, or all of them where they are fewer: a segment stamped at or after `heldFrom` does not hold its figures. */
+  stamp: Float64Array;
+  /** State's `from`, one figure: -1 before any assignment landed. */
+  heldFrom: Float64Array;
 }
 
 /**
@@ -172,19 +197,47 @@ export function assignmentRoutes(tick: number, period: number): boolean {
 export function assignmentInput(state: SimState, periods: readonly number[] = assignmentPeriods(state.tick)): AssignmentInput {
   const net = state.roads;
   const segs = segmentIdLimit(net);
-  const n = periods.length;
-  const size = 2 * n * segs;
   const t = state.traffic;
-  const { segFlags, segNetwork } = net;
-  const { stamp, from } = t;
-  // The figures over locals too: read through the traffic object, six a segment since #568, they slowed the start tick's step.
-  const { volume: held, freight: heldFreight, time: heldTime } = t;
+  const figures = Math.min(t.volume.length, segs * FIGURES);
+  return {
+    ...tripsInput(state),
+    nodeFirstSeg: net.nodeFirstSeg.slice(0, nodeIdLimit(net)),
+    segNextA: net.segNextA.slice(0, segs),
+    segNextB: net.segNextB.slice(0, segs),
+    segLength: net.segLength.slice(0, segs),
+    segCX: net.segCX.slice(0, segs),
+    segCZ: net.segCZ.slice(0, segs),
+    heldVolume: t.volume.slice(0, figures),
+    heldFreight: t.freight.slice(0, figures),
+    heldTime: t.time.slice(0, figures),
+    stamp: t.stamp.slice(0, Math.min(t.stamp.length, segs)),
+    heldFrom: Float64Array.of(t.from),
+    start: Float64Array.of(state.tick),
+    periods: Float64Array.from(periods),
+  };
+}
+
+/**
+ * `input` with the figures of the periods it routes picked out of state's,
+ * as `RoutedInput` lays them out: a segment that holds its figures
+ * (`trafficHolds`) has them, a live road segment that does not has no cars
+ * and its free-flow time, and anything else 0. The work's first step, in
+ * the worker. An input that has its figures picked already is returned as
+ * it is.
+ */
+export function routedFigures(input: AssignmentInput | RoutedInput): RoutedInput {
+  if (!("heldVolume" in input)) return input;
+  const { heldVolume: held, heldFreight, heldTime, stamp, heldFrom, ...rest } = input;
+  const segs = input.segFlags.length;
+  const n = input.periods.length;
+  const size = 2 * n * segs;
+  const from = heldFrom[0] ?? -1;
+  const { segFlags, segNetwork } = input;
   const figures = held.length;
   const stamps = stamp.length;
-  const end = Math.min(segs, segFlags.length);
   // Every period is state's own order: the figures come over in one copy
   // each, and the loop below mends the segments where they do not hold.
-  const all = n === P && periods.every((p, k) => p === k);
+  const all = n === P && Array.prototype.every.call(input.periods, (p: number, k: number) => p === k);
   const volume = new Float64Array(size);
   const freight = new Float64Array(size);
   const time = new Float64Array(size);
@@ -195,14 +248,12 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     time.set(heldTime.subarray(0, copied));
   }
   // Where each period's pair sits in a segment's figures: `trafficIndex(seg, period, FORWARD)` less the segment's start.
-  const offset = Int32Array.from(periods, (p) => trafficIndex(0, p, FORWARD));
-  // As trafficVolume, trafficFreight and trafficTime read them, in each
-  // period. `isRoadSegment` and `trafficHolds` written out over locals: as
-  // calls, the loop alone took 1.5 ms of the start tick's step on the
-  // 200,000 city (#478).
+  const offset = Int32Array.from(input.periods, (p) => trafficIndex(0, p, FORWARD));
+  // The free-flow time reads the type, network and length, which the input has.
+  const net = input as unknown as RoadNetwork;
   for (let seg = 0; seg < segs; seg++) {
     const at = 2 * n * seg;
-    const road = seg < end && ((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
+    const road = ((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
     const holds = road && from >= 0 && (seg + 1) * FIGURES <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from;
     if (holds) {
       if (all) continue;
@@ -228,20 +279,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
       for (let o = at; o < at + 2 * n; o++) volume[o] = freight[o] = time[o] = 0;
     }
   }
-  return {
-    ...tripsInput(state),
-    nodeFirstSeg: net.nodeFirstSeg.slice(0, nodeIdLimit(net)),
-    segNextA: net.segNextA.slice(0, segs),
-    segNextB: net.segNextB.slice(0, segs),
-    segLength: net.segLength.slice(0, segs),
-    segCX: net.segCX.slice(0, segs),
-    segCZ: net.segCZ.slice(0, segs),
-    volume,
-    freight,
-    time,
-    start: Float64Array.of(state.tick),
-    periods: Float64Array.from(periods),
-  };
+  return { ...rest, volume, freight, time };
 }
 
 // ---- Rules read from the balance ----
@@ -318,7 +356,7 @@ export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64A
 
 /** What every period's pass shares: the trips, the zones and the roads. */
 export interface AssignmentWork extends Router {
-  input: AssignmentInput;
+  input: RoutedInput;
   table: TripTable;
   /** By zone: its own streets are `ownFirst[z]` up to `ownFirst[z + 1]` in `ownSeg`, ascending, each with its share of the zone's length. */
   ownFirst: Int32Array;
@@ -332,7 +370,8 @@ export interface AssignmentWork extends Router {
  * from the input. The zones and the trip table are built from it unless
  * `built` hands them over, as a part on another worker has them (#569).
  */
-export function prepareAssignment(input: AssignmentInput, built?: { zones: TrafficZones; table: TripTable }): AssignmentWork {
+export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }): AssignmentWork {
+  const input = routedFigures(given);
   const zones = built?.zones ?? tripZonesOf(input);
   const table = built?.table ?? tripsOf(input, zones);
   const segs = input.segFlags.length;
@@ -397,7 +436,7 @@ export function junctionDelays(net: RoadNetwork): Float64Array {
   return delay;
 }
 
-function ownStreet(input: AssignmentInput, seg: number): boolean {
+function ownStreet(input: RoutedInput, seg: number): boolean {
   const flags = input.segFlags[seg] ?? 0;
   return (
     (flags & SEG_ALIVE) !== 0 &&
@@ -902,7 +941,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     const zones = Object.fromEntries(ZONE_FIELDS.map((key) => [key, arrays[`zones.${key}`]])) as unknown as TrafficZones;
     const classes = Object.fromEntries(TRIP_CLASSES.map((c) => [c, Object.fromEntries(CLASS_FIELDS.map((key) => [key, arrays[`${c}.${key}`]]))])) as unknown as Record<(typeof TRIP_CLASSES)[number], ClassTrips>;
     const table: TripTable = { ...classes, droppedCars: arrays["table.droppedCars"] as Float64Array, unservedCars: arrays["table.unservedCars"] as Float64Array };
-    const work = prepareAssignment(input as unknown as AssignmentInput, { zones, table });
+    const work = prepareAssignment(input as unknown as RoutedInput, { zones, table });
     for (let k = 0; k < work.input.periods.length; k++) assignPeriod(work, k);
     const { output } = work;
     return Object.fromEntries(PART_OUTPUT.map((key) => [key, output[key]]));

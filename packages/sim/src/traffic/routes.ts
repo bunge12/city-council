@@ -49,7 +49,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
 import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routerOf, wayCosts, type AssignmentInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
+import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { ROAD_TYPES } from "../roads/balance";
 import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
@@ -190,8 +190,8 @@ export interface SegmentTrips {
 }
 
 /** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
-function routedInput(state: SimState, period: number): AssignmentInput {
-  const input = assignmentInput(state, [period]);
+function routedInput(state: SimState, period: number): RoutedInput {
+  const input = routedFigures(assignmentInput(state, [period]));
   const all = routedTimes(state, segmentIdLimit(state.roads));
   // By edge, `2 * seg + dir`, as the input holds its times.
   input.time = Float64Array.from(input.time, (_, e) => all[trafficIndex(e >> 1, period, e & 1)] ?? 0);

@@ -94,7 +94,7 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
 function passRoutes(from: AssignmentInput, k = 0): Map<string, number[]> {
   const work = prepareAssignment(from);
   const routes = new Map<string, number[]>();
-  routePairs(work, from.periods[k] ?? 0, wayCosts(work, from.time, k, from.periods.length), {
+  routePairs(work, from.periods[k] ?? 0, wayCosts(work, work.input.time, k, from.periods.length), {
     inside: () => undefined,
     route: (o, d, _cars, _freight, local, node, group, arrive) => {
       routes.set(`${o}:${d}`, [...local.routeTo(node).segments, ...(group ? group.routeTo(arrive).segments : [])]);

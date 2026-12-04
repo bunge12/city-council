@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { roadTypeIndex, ROAD_TYPES } from "../src/roads/balance";
-import { LEVEL_ELEVATED_1, LEVEL_GROUND, addNode, addSegment, type RoadNetwork } from "../src/roads/network";
+import { LEVEL_ELEVATED_1, LEVEL_GROUND, addNode, addSegment, removeSegment, type RoadNetwork } from "../src/roads/network";
 import { freeFlowTime } from "../src/roads/routing";
 import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, prepareAssignment, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
 import { segmentIdLimit } from "../src/roads/network";
@@ -512,6 +512,59 @@ describe("the traffic in state (#477)", () => {
     expect(state.traffic.volume).not.toBe(arrays.volume);
     expect(state.traffic.volume.length).toBe(2 * TRAFFIC_ROOM * F);
     expect(checkTraffic(state.traffic, state.tick + 1)).toBeNull();
+  });
+
+  it("gives the job the figures of the periods it routes as state holds them, picked out in the work, not the step (#612)", () => {
+    const state = createBareState(1);
+    const { segs } = line(state.roads, [
+      [125, 125],
+      [375, 125],
+      [625, 125],
+      [875, 125],
+      [1125, 125],
+    ]);
+    day(state, commutes(onePair(trafficZoneAt(125, 125), trafficZoneAt(1125, 125), 400)));
+    // A figure of its own at every place, so a figure read from the wrong period or direction shows.
+    // The arrays end at the segments there are now, so one built later is past their end.
+    const t = state.traffic;
+    const held = segmentIdLimit(state.roads) * F;
+    const volume = Float64Array.from({ length: held }, (_, i) => 1000 + i);
+    const freight = Float64Array.from({ length: held }, (_, i) => 2000 + i);
+    const time = Float64Array.from({ length: held }, (_, i) => 3000 + i);
+    // A segment stamped since the last job started does not hold its figures; nor one built since, nor one removed.
+    const stamp = new Float64Array(held / F);
+    stamp.set(t.stamp);
+    stamp[segs[1] as number] = t.from + 5;
+    state.traffic = { ...t, volume, freight, time, stamp };
+    expect(trafficVolume(state, segs[1] as number, MORNING, FORWARD)).toBe(0);
+    const built = line(state.roads, [
+      [1125, 125],
+      [1125, 375],
+    ]).segs[0] as number;
+    removeSegment(state.roads, segs[3] as number);
+    const limit = segmentIdLimit(state.roads);
+    expect(built * F).toBe(held);
+    for (const periods of [[MORNING], [0, 2, 3], [1, 3], [0, 1, 2, 3]]) {
+      const input = routedFigures(assignmentInput(state, periods));
+      const n = periods.length;
+      expect(input.volume.length).toBe(2 * n * limit);
+      for (let seg = 0; seg < limit; seg++) {
+        periods.forEach((p, k) => {
+          for (const dir of [FORWARD, BACKWARD]) {
+            const i = figureIndex(seg, k, dir, n);
+            const road = seg !== segs[3];
+            expect(input.volume[i]).toBe(road ? trafficVolume(state, seg, p, dir) : 0);
+            expect(input.freight[i]).toBe(road ? trafficFreight(state, seg, p, dir) : 0);
+            expect(input.time[i]).toBe(road ? trafficTime(state, seg, p, dir) : 0);
+          }
+        });
+      }
+    }
+    // The held segments read state's figures, the stamped and the new one their free-flow time with no cars.
+    const all = routedFigures(assignmentInput(state, [0, 1, 2, 3]));
+    expect(all.volume[figureIndex(segs[0] as number, 2, BACKWARD, 4)]).toBe(1000 + (segs[0] as number) * F + 2 * 2 + 1);
+    expect(all.volume[figureIndex(segs[1] as number, 2, BACKWARD, 4)]).toBe(0);
+    expect(all.time[figureIndex(built, 0, FORWARD, 4)]).toBe(freeFlowTime(state.roads, built, true));
   });
 
   it("gives a rebuild part way through a morning landing the congested times the whole landing leaves (#592)", () => {
