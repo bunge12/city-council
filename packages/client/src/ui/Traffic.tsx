@@ -197,7 +197,7 @@ function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: numbe
           ? "No route through this road to draw: its trips stay inside one zone."
           : routes.listed === routes.routable
             ? `The map draws ${routes.listed === 1 ? "the route" : `all ${routes.listed} routes`} through this road, wider for more cars.`
-            : `The map draws the ${routes.listed} busiest of the ${routes.routable} routes through this road, each way, wider for more cars.`}
+            : `The map draws the ${routes.listed} busiest of the ${routes.routable} routes through this road, up to ${TRAFFIC_SCALE.routes.most} each way, wider for more cars.`}
         {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses this road, or drives it" : "miss this road, or drive it"} the other way, when routed again now.` : ""}
         {routes.unrouted > 0 ? ` ${routes.unrouted} of them ${routes.unrouted === 1 ? "finds" : "find"} no route at all when routed again now, and ${routes.unrouted === 1 ? "is" : "are"} not drawn.` : ""}
         {routes.astray + routes.unrouted > 0 ? " The roads or the city have changed since that routing, or the routing disagrees with itself." : ""}
