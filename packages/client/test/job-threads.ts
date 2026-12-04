@@ -61,11 +61,13 @@ const GIVE_UP_MS = 120_000;
  * output is in, reading the worker's port directly. It waits for the
  * worker to say it is ready before it returns.
  */
-export function startSyncJobThread(file: string, helpers = 0): { runner: JobRunner; stop(): Promise<number> } {
+export function startSyncJobThread(file: string, helpers = 0): { runner: JobRunner; worked: ReadonlyMap<number, number>; stop(): Promise<number> } {
   const { port1, port2 } = new MessageChannel();
   const worker = new Worker(file, { workerData: { port: port2, helpers }, transferList: [port2] });
   const sleep = new Int32Array(new SharedArrayBuffer(4));
   const outputs = new Map<number, JobData>();
+  /** How long each job took in the worker, its own clock from the input's arrival to the output's post, by id. */
+  const worked = new Map<number, number>();
   let ready = false;
   /** Reads what the worker has sent until `until` holds, sleeping between looks. */
   const waitFor = (until: () => boolean, what: string): void => {
@@ -73,7 +75,10 @@ export function startSyncJobThread(file: string, helpers = 0): { runner: JobRunn
     for (;;) {
       for (let m = receiveMessageOnPort(port1); m; m = receiveMessageOnPort(port1)) {
         const message = m.message as FromJobWorker;
-        if (message.type === "done") outputs.set(message.id, message.output);
+        if (message.type === "done") {
+          outputs.set(message.id, message.output);
+          worked.set(message.id, message.ms);
+        }
         else if (message.type === "failed") throw new Error(`job ${message.id} failed in the job worker: ${message.error}`);
         else ready = true;
       }
@@ -97,6 +102,58 @@ export function startSyncJobThread(file: string, helpers = 0): { runner: JobRunn
         return output;
       },
     },
+    worked,
+    stop: () => {
+      port1.close();
+      return worker.terminate();
+    },
+  };
+}
+
+/**
+ * A job worker in a worker thread of its own, behind a `JobPort` for the
+ * host's `HostJobs`, whose messages reach the host only when `pump` or
+ * `waitUntil` is called, so a synchronous loop of `SimHost.advance` decides
+ * where the worker's answers land: between its ticks, as the page's event
+ * loop delivers them between its steps. It waits for the worker to say it
+ * is ready before it returns.
+ */
+export function startPumpedJobThread(file: string, helpers = 0): { port: JobPort; pump(): void; waitUntil(until: () => boolean, what: string): void; stop(): Promise<number> } {
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(file, { workerData: { port: port2, helpers }, transferList: [port2] });
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  let handler: ((message: FromJobWorker) => void) | null = null;
+  /** Messages that came before the host listened, the worker's ready among them. */
+  const early: FromJobWorker[] = [];
+  let ready = false;
+  const pump = (): void => {
+    for (let m = receiveMessageOnPort(port1); m; m = receiveMessageOnPort(port1)) {
+      const message = m.message as FromJobWorker;
+      if (message.type === "ready") ready = true;
+      if (handler) handler(message);
+      else early.push(message);
+    }
+  };
+  const waitUntil = (until: () => boolean, what: string): void => {
+    const deadline = performance.now() + GIVE_UP_MS;
+    for (;;) {
+      pump();
+      if (until()) return;
+      if (performance.now() > deadline) throw new Error(`the job worker sent nothing for ${GIVE_UP_MS / 1000} s while waiting for ${what}`);
+      Atomics.wait(sleep, 0, 0, LOOK_MS);
+    }
+  };
+  waitUntil(() => ready, "it to start");
+  return {
+    port: {
+      post: (message, transfer) => port1.postMessage(message, transfer),
+      onMessage: (h) => {
+        handler = h;
+        for (const message of early.splice(0)) h(message);
+      },
+    },
+    pump,
+    waitUntil,
     stop: () => {
       port1.close();
       return worker.terminate();

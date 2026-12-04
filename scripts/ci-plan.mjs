@@ -38,14 +38,14 @@ const read = (path) => readFileSync(join(rootDir, path), "utf8");
 // walkthrough on both backends, and deploy.yml walks it against the public
 // address. When a new milestone starts, add its walkthrough to WALKTHROUGHS
 // and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number.
-export const NEWEST_MILESTONE = 4;
+export const NEWEST_MILESTONE = 5;
 
 // Each milestone's walkthrough: its spec file, the title of each backend's
 // test as Playwright lists it, and the minutes its WebGL 2 test takes on a
 // slow CI runner, which plans the pull request runner that packs the older
 // milestones together. M0 and M1 are what both of their variants took
 // together on CI (up to 2.3 and 7 minutes), more than WebGL 2 alone takes.
-// M2, M3 and M4 took 3, 2.6 and 7 minutes on WebGL 2 on a 4-core container,
+// M2, M3, M4 and M5 took 3, 2.6, 7 and 3.5 minutes on WebGL 2 on a 4-core container,
 // doubled for the slowest runners (CONTRIBUTING.md, "Runners are not the
 // same speed"). scripts/check-e2e-timeouts.mjs fails when a title is not one
 // Playwright lists.
@@ -55,6 +55,7 @@ export const WALKTHROUGHS = [
   { milestone: 2, spec: "m2-walkthrough.spec.ts", webgpu: "M2 walkthrough (webgpu)", webgl: "M2 walkthrough (webgl)", webglMinutes: 6 },
   { milestone: 3, spec: "m3-walkthrough.spec.ts", webgpu: "M3 walkthrough (webgpu)", webgl: "M3 walkthrough (webgl)", webglMinutes: 5.2 },
   { milestone: 4, spec: "m4-walkthrough.spec.ts", webgpu: "M4 walkthrough on WebGPU", webgl: "M4 walkthrough on WebGL", webglMinutes: 14 },
+  { milestone: 5, spec: "m5-walkthrough.spec.ts", webgpu: "M5 walkthrough on WebGPU", webgl: "M5 walkthrough on WebGL", webglMinutes: 7 },
 ];
 
 /** A runner's minutes when it names none, the e2e job's limit before #558. */
@@ -109,6 +110,14 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // limit of 26 minutes is a third of 80.
   { id: "walkthrough-m4-webgpu", milestone: 4, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m4-webgl", milestone: 4, backends: ["webgl"], timeout: 80, limit: 68 },
+  // The M5 walkthrough opens four towns: the plan town of steps 1 to 5,
+  // the walkthrough city grown in Node for steps 6 to 11 and 14 to 16, with
+  // game days at 4x on the clock held and a reload, and the cars and sound
+  // towns of steps 12 and 13. About 3.5 minutes on WebGL 2 and 11 on
+  // software WebGPU on a 4-core container, so M4's limits hold it, the test
+  // limit of 26 minutes a third of 80.
+  { id: "walkthrough-m5-webgpu", milestone: 5, backends: ["webgpu"], timeout: 80, limit: 68 },
+  { id: "walkthrough-m5-webgl", milestone: 5, backends: ["webgl"], timeout: 80, limit: 68 },
 ];
 
 /** A title as a regular expression that matches only it. Playwright's -g ignores case. */
