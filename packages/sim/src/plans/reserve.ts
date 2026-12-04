@@ -50,7 +50,8 @@ interface Reserved {
 
 const NONE: Reserved = { pieces: new Float64Array(0), boxes: new Float64Array(0), buckets: new Map(), items: new Map() };
 
-const known = new DerivedCache<PlanView, Reserved>();
+// Keyed by a plan view, which changes with every edit of the plans: a WeakMap, as its values are small (#612).
+const known = new WeakMap<PlanView, Reserved>();
 
 const bucketKey = (i: number, j: number): number => i * 65_536 + j;
 
