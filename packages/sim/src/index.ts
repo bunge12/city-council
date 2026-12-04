@@ -81,6 +81,7 @@ export {
   travelZoneSources,
   zoneTravelTime,
 } from "./travel-times";
+export type { TravelGraph } from "./travel-times";
 export type { System, SystemTimer } from "./step";
 export { RNG_WORDS, nextFloat, nextInt, nextU32, seedRng } from "./rng";
 export { LOG_LIVE_LIMIT, LOG_PAGE_SIZE, isLogEntry, logLength, readLog, readLogSpent } from "./log";

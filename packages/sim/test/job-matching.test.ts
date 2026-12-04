@@ -508,8 +508,11 @@ describe("job matching", () => {
     const z = state.roads.nodeZ[end] ?? 0;
     const employed = state.stats.totals["workersEmployed"] ?? 0;
     // One node a tick: each change takes about 30 ticks to rebuild, and a
-    // short street goes in every 15 ticks, 1.5 s of game time, so the travel
-    // times are never ready from the first street to the last.
+    // short street goes in every 15 ticks, 1.5 s of game time. Until #605
+    // each street started the rebuild again, so the travel times were never
+    // ready from the first street to the last. Now a street on a later tick
+    // marks it dirty, and a whole table is ready at least every two rebuilds.
+    let readyTicks = 0;
     withValue(ROUTING_BALANCE.travelTimes, "rebuildSettlesPerTick", 1, () =>
       scaledTimes(() =>
         holdDemand(NEAR_FAR_BARS, () => {
@@ -520,12 +523,13 @@ describe("job matching", () => {
               ok(state, "BuildRoad", { from: { x: x + CELL * at, z }, to: { x: x + CELL * at, z: z + 60 }, type: "street" });
               at += 2;
             } else step(state);
-            if (at > 32 && at < 90) expect(travelTimesReady(state), `tick ${state.tick} ready at ${state.travelReadyAt}`).toBe(false);
+            if (at > 32 && at < 90 && travelTimesReady(state)) readyTicks++;
             expectJobsWithinOffers(state);
           }
         }),
       ),
     );
+    expect(readyTicks).toBeGreaterThan(0);
     expect(state.travelLast).not.toBeNull();
     expect(state.stats.totals["workersEmployed"]).toBeGreaterThan(employed);
     expectRecount(state);

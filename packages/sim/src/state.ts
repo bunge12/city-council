@@ -16,7 +16,7 @@ import { seedRng } from "./rng";
 import { placeConnections } from "./roads/connections";
 import { createRoadNetwork, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
-import type { TravelLast } from "./travel-times";
+import type { TravelGraph, TravelLast } from "./travel-times";
 import type { UndoRecord } from "./undo";
 import { unzonedCells, type CellState } from "./zoning/cells";
 
@@ -24,7 +24,7 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 49;
+export const SNAPSHOT_VERSION = 50;
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -198,6 +198,27 @@ export interface SimState {
    * never changed in place.
    */
   travelBasis: Float32Array | null;
+  /**
+   * The tick the travel table's last rebuild started on, -1 for none since
+   * version 50 (travel-times.ts, #605). A change of roads in its start
+   * steps, from that tick to `START_STEPS` after it, starts it again; one
+   * after them, while it runs, marks it dirty.
+   */
+  travelStart: number;
+  /**
+   * A change of roads came while the rebuild ran (#605). The rebuild goes on
+   * building the table for the roads it started from, and on its ready tick
+   * a new one starts from the roads as they are.
+   */
+  travelDirty: boolean;
+  /**
+   * While the rebuild is dirty, a copy of the road graph it builds on,
+   * compacted from the roads it began from (travel-times.ts, #605): a city
+   * saved, loaded or copied from here has only the roads as they are now,
+   * and builds the table from this. Null otherwise. Replaced, never changed
+   * in place.
+   */
+  travelGraph: TravelGraph | null;
 }
 
 /**
@@ -268,8 +289,12 @@ export function createBareState(seed: number): SimState {
     jobs: createJobs(),
     // After the jobs, where the version 44 migration puts it.
     traffic: createTraffic(0),
-    // Last, where the version 46 migration puts it.
+    // After the traffic, where the version 46 migration puts it.
     travelBasis: null,
+    // Last, where the version 50 migration puts them.
+    travelStart: -1,
+    travelDirty: false,
+    travelGraph: null,
   };
 }
 
