@@ -105,6 +105,13 @@ export interface TrafficState {
   stamp: Float64Array;
   /** The start tick of the assignment job whose output the arrays below hold, or -1 before any landed. */
   from: number;
+  /**
+   * By period: the start tick of the last landed job that routed it, -1 for
+   * one none has (#569). The periods `from`'s job routed hold `from`, as its
+   * output named them, so a schedule changed since does not change what the
+   * city says landed.
+   */
+  periodFrom: Float64Array;
   /** By segment, period and direction (`trafficIndex`): cars in the period, the pass blended into the volumes before it. */
   volume: Float64Array;
   /** By segment, period and direction: the freight part of `volume`, in vehicles, blended apart (#480). */
@@ -139,11 +146,20 @@ export interface TrafficState {
   freightFree: Float64Array;
 }
 
+/** The periods the job whose figures the city holds routed, ascending, as its output named them: none before any landed (#569). */
+export function landedPeriods(traffic: Readonly<Pick<TrafficState, "from" | "periodFrom">>): number[] {
+  const periods: number[] = [];
+  if (traffic.from < 0) return periods;
+  for (let p = 0; p < TRAFFIC_PERIODS; p++) if (traffic.periodFrom[p] === traffic.from) periods.push(p);
+  return periods;
+}
+
 /** No traffic yet: every segment of a network with `segments` ids empty at its free-flow time, and none stamped. */
 export function createTraffic(segments: number): TrafficState {
   return {
     stamp: new Float64Array(segments),
     from: -1,
+    periodFrom: new Float64Array(TRAFFIC_PERIODS).fill(-1),
     volume: new Float64Array(0),
     freight: new Float64Array(0),
     time: new Float64Array(0),
@@ -362,7 +378,7 @@ const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
 /** The per-zone figures (#480), and how many each holds a zone. */
 const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
 type ZoneFigure = keyof typeof ZONE_FIGURES;
-const FIELDS: readonly string[] = ["stamp", "from", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade"];
+const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade"];
 
 /**
  * Null when `value` is traffic a city at `tick` can hold, or what is wrong
@@ -382,6 +398,13 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
   if (!(stamp instanceof Float64Array)) return "its stamps are not a Float64Array";
   for (const s of stamp) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
   if (from !== -1 && (!Number.isSafeInteger(from) || (from as number) < 0 || (from as number) >= tick)) return "the tick its traffic is from is not one before this";
+  const periodFrom = t["periodFrom"];
+  if (!(periodFrom instanceof Float64Array) || periodFrom.length !== TRAFFIC_PERIODS) return "the ticks its periods are from are not a Float64Array of one a period";
+  for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+    const f = periodFrom[p] as number;
+    if (f !== -1 && (!Number.isSafeInteger(f) || f < 0 || f > (from as number))) return "a period is from a tick that is not -1 or one up to the traffic's";
+  }
+  if (from !== -1 && !periodFrom.includes(from as number)) return "no period is from the job its traffic is from";
   let length = -1;
   for (const key of PER_PERIOD) {
     const array = t[key];
@@ -458,8 +481,8 @@ export interface TrafficPartsDelta {
   freight: Float64Array;
   time: Float64Array;
   routed: Float64Array;
-  /** With the last part: the tick the figures are from, and the zones' figures. */
-  zones?: Pick<TrafficState, "from" | ZoneFigure | "shopTripsMade">;
+  /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
+  zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade">;
 }
 
 /** Which parts of an assignment's landing landed in the steps since a host last sent the traffic: one job's, or `whole` for anything else. */
@@ -523,6 +546,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     // State's own arrays, not copies: a host does not move them, so postMessage copies them on its way, before the next landing writes into them (#478).
     delta.landed = {
       from: now.from,
+      periodFrom: now.periodFrom,
       volume: now.volume,
       freight: now.freight,
       time: now.time,
@@ -558,7 +582,7 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
     }
   }
   const zones = moved
-    ? { from: now.from, shopTrips: now.shopTrips, shopWorkers: now.shopWorkers, shopTripsMade: now.shopTripsMade, freightCongested: now.freightCongested, freightFree: now.freightFree }
+    ? { from: now.from, periodFrom: now.periodFrom, shopTrips: now.shopTrips, shopWorkers: now.shopWorkers, shopTripsMade: now.shopTripsMade, freightCongested: now.freightCongested, freightFree: now.freightFree }
     : undefined;
   return { parts, landed, size, ...out, ...(zones ? { zones } : {}) };
 }

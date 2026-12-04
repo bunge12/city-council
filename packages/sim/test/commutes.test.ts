@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
-import { assignmentPeriod } from "../src/traffic/assign";
+import { applyAssignment, assignmentRoutes, landingBasis, type AssignmentOutput } from "../src/traffic/assign";
 import { lastLandTick } from "../src/jobs/jobs";
 import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
@@ -60,7 +60,7 @@ function settlesFor(state: SimState, ticks: number): number {
 /** Steps to the tick the next job routing the morning peak lands its last part on: the next step lands the whole of it (#592). */
 function toMorningLanding(state: SimState): void {
   for (let k = 0; k < 6 * DAY; k++) {
-    const job = state.jobs.flight.find((j) => j.kind === "assignment" && assignmentPeriod(j.start) === MORNING_PEAK);
+    const job = state.jobs.flight.find((j) => j.kind === "assignment" && assignmentRoutes(j.start, MORNING_PEAK));
     if (job && lastLandTick(job) === state.tick) return;
     step(state);
   }
@@ -174,6 +174,12 @@ describe("the travel table on congested times (#479)", () => {
       // A rebuild runs through the last part, which starts none of its own (`travelAfterAssignment`).
       expect(mid.travelReadyAt).toBeGreaterThan(last + 1);
       const basis = mid.travelBasis;
+      // Read from the output, it is the basis of the whole landing on copies, a job of several periods among them (#569).
+      expect((job?.output as AssignmentOutput).periods.length).toBeGreaterThan(1);
+      const t = mid.traffic;
+      const landed = { ...mid, traffic: { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() } };
+      applyAssignment(landed, job?.output as AssignmentOutput);
+      expect(landingBasis(mid)).toEqual(congestedBasis(landed));
       while (mid.tick <= last) step(mid);
       expect(mid.traffic.from).toBe(job?.start);
       expect(mid.travelBasis).toBe(basis);
@@ -247,12 +253,12 @@ describe("commutes and the residential bar (#479)", () => {
     const days = (n: number) => {
       for (let k = 0; k < n * DAY; k++) step(state);
     };
-    days(3);
-    // Before the first morning assignment lands: free-flow commutes, the part a little above zero.
+    days(1);
+    // Before the first assignment lands, on day 1, with the morning peak routed every day (#569): free-flow commutes, the part a little above zero.
     const free = averageCommute(state.stats.totals);
     expect(free).toBeGreaterThan(0);
     expect(state.demand.residential.parts["commute"]).toBeGreaterThanOrEqual(0);
-    days(19);
+    days(21);
     const congested = averageCommute(state.stats.totals);
     const avenue = avenueSegment(state);
     expect(trafficWorstLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(1.5);

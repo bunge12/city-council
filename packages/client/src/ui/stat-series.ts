@@ -7,7 +7,7 @@
 // samples one range of the graph shows, oldest first. Display only: nothing
 // here writes state.
 
-import { HISTORY_LENGTH, JOB_KINDS, PERIODS, TIME_BALANCE, TRAFFIC_BALANCE, ZONING_BALANCE, assignmentPeriod, averageCommute, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, type BudgetState, type MoneySeries, type StatsState } from "@city-council/sim";
+import { HISTORY_LENGTH, JOB_KINDS, PERIODS, TIME_BALANCE, TRAFFIC_BALANCE, ZONING_BALANCE, averageCommute, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, landedPeriods, type BudgetState, type MoneySeries, type StatsState, type TrafficState } from "@city-council/sim";
 
 /**
  * A history as the sim keeps it: `values` grows by one sample a month until
@@ -158,18 +158,27 @@ const AVERAGE_COMMUTE: StatSeries = {
 const PERIOD_WORDS: Record<(typeof PERIODS)[number], string> = { morningPeak: "the morning peak", midday: "midday", eveningPeak: "the evening peak", night: "night" };
 
 /**
- * How long ago the last traffic assignment landed, and the period it
+ * How long ago the last traffic assignment landed, and the periods it
  * routed (#485), so a player who builds a bypass knows when to look: "Traffic
- * last updated 5 hours ago, for the morning peak." `from` is the start tick
- * of the job whose figures the city holds, -1 before any landed; it landed
- * `landAfterTicks` later. In game time, from the copy at `tick`.
+ * last updated 5 hours ago, for every period." `traffic.from` is the
+ * start tick of the job whose figures the city holds, -1 before any landed;
+ * it landed `landAfterTicks` later, routing the periods its output named.
+ * In game time, from the copy at `tick`.
  */
-export function trafficAgeText(tick: number, from: number): string {
+export function trafficAgeText(tick: number, traffic: Readonly<Pick<TrafficState, "from" | "periodFrom">>): string {
+  const from = traffic.from;
   if (from < 0) return "Traffic has not been worked out yet.";
   const land = from + TRAFFIC_BALANCE.assignment.landAfterTicks.value;
   const hours = Math.floor((Math.max(0, steppedTick(tick) - land) * 24) / TIME_BALANCE.ticksPerDay);
   const ago = hours < 1 ? "less than an hour ago" : hours < 24 ? `${hours} ${hours === 1 ? "hour" : "hours"} ago` : `${Math.floor(hours / 24)} ${hours < 48 ? "day" : "days"} ago`;
-  return `Traffic last updated ${ago}, for ${PERIOD_WORDS[PERIODS[assignmentPeriod(from)] ?? "morningPeak"]}.`;
+  return `Traffic last updated ${ago}, for ${periodsWords(landedPeriods(traffic))}.`;
+}
+
+/** The periods a job routed, in words: "every period" for all four (#569), else each, "and" before the last. */
+function periodsWords(periods: readonly number[]): string {
+  if (periods.length === PERIODS.length) return "every period";
+  const words = periods.map((p) => PERIOD_WORDS[PERIODS[p] ?? "morningPeak"]);
+  return words.length <= 1 ? (words[0] ?? "no period") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 /** Groups, in the order the panel lists them. */

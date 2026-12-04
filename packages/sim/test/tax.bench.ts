@@ -22,13 +22,11 @@ const DAY = TIME_BALANCE.ticksPerDay;
 test("the tax sweep on the scale city of 500,000 residents", async ({ bench, annotate }) => {
   const { state } = generate(RESIDENTS);
   prepareDerived(state);
-  // One job landed a period, so shops have shopping trips and factories freight times to read (M5-16).
+  // One job landed, routing every period, so shops have shopping trips and factories freight times to read (M5-16, #569).
   state.jobs = { ...state.jobs, flight: [] };
-  for (let p = 0; p < PERIODS.length; p++) {
-    const output = runAssignment(assignmentInput(state, p));
-    state.tick += 1;
-    applyAssignment(state, output);
-  }
+  const output = runAssignment(assignmentInput(state, PERIODS.map((_, p) => p)));
+  state.tick += 1;
+  applyAssignment(state, output);
   const firstDay = Math.ceil(state.tick / DAY) * DAY;
   const lines = [LINE.taxResidential, LINE.taxCommercial, LINE.taxOffice, LINE.taxIndustrial];
   const before = lines.map((line) => state.budget.month[line] as number);

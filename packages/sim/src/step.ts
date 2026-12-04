@@ -21,7 +21,7 @@ import { catchUpDerived } from "./derived";
 import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
 import { endTravelStep, stepTravel, travelAfterAssignment } from "./travel-times";
-import { assignmentPeriod, landingBasis } from "./traffic/assign";
+import { landingBasis } from "./traffic/assign";
 import { MORNING_PEAK } from "./traffic/traffic";
 import { settleCells } from "./zoning/cell-index";
 
@@ -149,7 +149,7 @@ export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INL
   timed(timer, BACKGROUND_SYSTEM, () => stepJobs(state, jobs));
   // An assignment of the morning peak that landed starts a rebuild of the
   // travel times on its congested times, unless one is running (#479).
-  if (state.traffic.from !== trafficFrom && assignmentPeriod(state.traffic.from) === MORNING_PEAK) timed(timer, TRAVEL_SYSTEM, () => travelAfterAssignment(state));
+  if (state.traffic.from !== trafficFrom && state.traffic.periodFrom[MORNING_PEAK] === state.traffic.from) timed(timer, TRAVEL_SYSTEM, () => travelAfterAssignment(state));
   for (const system of SYSTEMS) {
     timed(timer, system.name, () => system.run(state));
   }

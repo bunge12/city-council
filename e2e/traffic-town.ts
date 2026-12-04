@@ -144,11 +144,19 @@ export function trafficTown(): SimState {
   return state;
 }
 
-/** The town as a city file, and the segments the test reads: the link avenue and the quietest street in the towers' district with figures. */
-export function trafficTownFile(): { bytes: Buffer; state: SimState; avenue: number; street: number } {
+/** Volume over capacity that the quiet street has at least, in the direction the spec reads, in the morning and the evening peak. */
+const MIN_RATIO = 0.002;
+
+/**
+ * The town as a city file, and the segments the test reads: the link
+ * avenue, and the quietest street in the towers' district with figures in
+ * both peaks, and the direction it has them in.
+ */
+export function trafficTownFile(): { bytes: Buffer; state: SimState; avenue: number; street: number; streetDir: number } {
   const state = trafficTown();
   const avenue = segmentNear(state, (LINK.from.x + LINK.to.x) / 2, (LINK.from.z + LINK.to.z) / 2);
   let street = -1;
+  let streetDir = FORWARD;
   let quietest = Infinity;
   const r = state.roads;
   for (let seg = 0; seg < r.segFlags.length; seg++) {
@@ -156,15 +164,16 @@ export function trafficTownFile(): { bytes: Buffer; state: SimState; avenue: num
     const m = middleOf(state, seg);
     // A street inside the towers' district, away from its edges, so it is on screen with the avenue.
     if (m.z < TOWERS_Z + SPACING || m.z > TOWERS_Z + (ROWS - 1) * SPACING || Math.abs(m.x - GATE.x) > 3 * SPACING) continue;
-    const morning = ratioOf(state, seg, 0);
-    const evening = ratioOf(state, seg, 2);
-    // Some cars, so it is drawn on the scale and not in its own colour.
-    if (morning === null || evening === null || morning <= 0 || evening <= 0) continue;
-    const most = Math.max(morning, evening);
+    // Some cars in one direction in both peaks, so that side is drawn on the scale and not in its own colour: enough that the day the spec runs in the page cannot blend them away (#569).
+    const dir = [FORWARD, BACKWARD].find((d) => (ratioOf(state, seg, 0, d) ?? 0) >= MIN_RATIO && (ratioOf(state, seg, 2, d) ?? 0) >= MIN_RATIO);
+    if (dir === undefined) continue;
+    // Quietest both ways.
+    const most = Math.max(ratioOf(state, seg, 0) ?? 0, ratioOf(state, seg, 2) ?? 0);
     if (most < quietest) {
       quietest = most;
       street = seg;
+      streetDir = dir;
     }
   }
-  return { bytes: Buffer.from(serialize(state)), state, avenue, street };
+  return { bytes: Buffer.from(serialize(state)), state, avenue, street, streetDir };
 }

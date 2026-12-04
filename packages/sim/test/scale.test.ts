@@ -1,7 +1,7 @@
 // The M1 scale network (issue M1-17): the generated city itself and the
 // crossing rule on it. The city is built once per run by scale-setup.ts and
 // loaded here; the second test builds it again from its commands and holds
-// it to that snapshot. The save and resume sessions, the fill with
+// it to that snapshot, and the third replays its log to it. The save and resume sessions, the fill with
 // buildings and the lot marks on it are in scale-*.test.ts, a file each so
 // that Vitest runs them side by side (issue #230). Timings are in
 // scale.bench.ts and town.bench.ts.
@@ -45,7 +45,11 @@ describe("the scale city", () => {
     expect(state.logOffset).toBe(0);
   });
 
-  it("is the same city every time, and replays from its log to the same hash", () => {
+  // Each of the next two builds the city once more, keeping its 2.9 million
+  // zoning cells current through every command. They were one test, about
+  // 100 s of a 120 s limit on CI's fast runners; a test each, each has room
+  // on a runner twice as slow (#569).
+  it("is the same city every time", () => {
     // Every scale test and bench loads the city from the snapshot
     // scale-setup.ts saved. Built again from its commands here, it must
     // match that snapshot, or the shortcut has drifted.
@@ -55,8 +59,10 @@ describe("the scale city", () => {
     expect(hashState(again.state)).toBe(hash);
     expect(again.counts).toEqual(city.counts);
     expect(again.grids).toEqual(city.grids);
-    expect(hashState(replayFrom(createScaleState(), city.state.log, city.state.tick))).toBe(hash);
-    // Builds the city twice more, keeping its 2.9 million zoning cells current through every command.
+  }, 120_000);
+
+  it("replays from its log to the same hash", () => {
+    expect(hashState(replayFrom(createScaleState(), city.state.log, city.state.tick))).toBe(scaleCityMeta().hash);
   }, 120_000);
 
   it("routes across the map, from the north-west grid to the south-east one", () => {

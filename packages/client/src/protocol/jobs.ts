@@ -20,8 +20,16 @@
 // `serveJobs` is the worker's end for all of them. Until the worker says it
 // is ready, and for good if it never does, jobs run inline: their input is
 // kept and `run` runs in the host's thread on the land tick.
+//
+// A job whose work splits into parts (the assignment, one part a period,
+// #569) can use helpers: more workers that the job worker hands parts to
+// once it has built what they share (`serveShares`). The job worker
+// deals the parts out, runs its own and puts the helpers' back in their
+// place, so the host still sees one worker and one output, the same bytes
+// however many helpers there were. The host never touches what the parts
+// share: it goes from the job worker to each helper directly.
 
-import { BACKGROUND_JOB_KINDS, isJobData, runJob, type JobData, type JobInFlight, type JobReport, type JobRunner, type JobWorkerStatus } from "@city-council/sim";
+import { BACKGROUND_JOB_KINDS, dealParts, isJobData, jobParts, runJob, type JobData, type JobInFlight, type JobReport, type JobRunner, type JobWorkerStatus } from "@city-council/sim";
 import type { Clock } from "./host";
 
 /** Host to job worker: run one job. */
@@ -52,6 +60,64 @@ export interface JobWorkerPort {
   onMessage(handler: (message: unknown) => void): void;
 }
 
+/** Job worker to helper: run parts `parts` of job `id` on what they share. */
+export interface RunShareMessage {
+  type: "share";
+  id: number;
+  kind: string;
+  parts: number[];
+  shared: JobData;
+}
+
+/** Helper to job worker: the parts' output, or what went wrong. */
+export type FromJobHelper = { type: "shareDone"; id: number; output: JobData } | { type: "shareFailed"; id: number; error: string };
+
+/** The job worker's end of a channel to a helper. */
+export interface JobHelperPort {
+  post(message: RunShareMessage, transfer: ArrayBuffer[]): void;
+  onMessage(handler: (message: FromJobHelper) => void): void;
+  /** Calls `handler` if the helper dies or fails to load: the job worker then runs the parts it owed itself, rather than wait for good. It may call it more than once. */
+  onError?(handler: (reason: string) => void): void;
+}
+
+/** A helper's end of its channel to the job worker. */
+export interface JobShareWorkerPort {
+  post(message: FromJobHelper, transfer: ArrayBuffer[]): void;
+  onMessage(handler: (message: unknown) => void): void;
+}
+
+/** The most helpers a job worker starts: the assignment has four parts, so three helpers and the job worker run one each (#569). */
+export const MAX_JOB_HELPERS = 3;
+
+/**
+ * Helpers for a job worker on a machine with `cores` logical cores: one
+ * for each core past the page's own thread, the sim worker's and the job
+ * worker's, up to `MAX_JOB_HELPERS`. A machine with fewer free cores than
+ * workers shares them out; the parts still land on their tick (rule 5).
+ */
+export function jobHelperCount(cores: number): number {
+  return Math.max(0, Math.min(MAX_JOB_HELPERS, Math.floor(cores) - 3));
+}
+
+/** A helper: runs each share of a job it is sent and posts the output back, moved. */
+export function serveShares(port: JobShareWorkerPort): void {
+  port.onMessage((raw) => {
+    const message = raw as Partial<RunShareMessage> | null;
+    if (message?.type !== "share" || typeof message.id !== "number" || typeof message.kind !== "string" || !isJobData(message.shared)) return;
+    const { id, kind, shared } = message;
+    let output: JobData;
+    try {
+      const parts = jobParts(kind);
+      if (!parts) throw new Error(`a job of kind "${kind}" has no parts`);
+      output = parts.runShare(shared);
+    } catch (error) {
+      port.post({ type: "shareFailed", id, error: error instanceof Error ? error.message : String(error) }, []);
+      return;
+    }
+    port.post({ type: "shareDone", id, output }, jobBuffers(output));
+  });
+}
+
 /**
  * `data` with every array its own whole buffer, so moving the buffers moves
  * nothing else. A kind's `input` copies out of state, but an array that is a
@@ -78,13 +144,108 @@ export function jobBuffers(data: JobData): ArrayBuffer[] {
 /**
  * The job worker: runs each job it is sent and posts the output back,
  * moved. `now` times the work for the debug panel; the work never sees it.
+ * A job whose work splits into parts is dealt out between this worker and
+ * the helpers still running (#569): part `k` of the job to worker `k`
+ * modulo how many there are, this one first.
+ *
+ * A helper that stops, whether it never loaded (its script missing after a
+ * deploy) or died part way (out of memory on a large city), is dropped for
+ * good, and this worker runs the parts it still owed. A part that failed in
+ * a helper runs here too. The output is the same bytes whoever runs a part,
+ * so a helper going away costs time and never changes the city, and the
+ * land tick never waits on an answer that will not come.
  */
-export function serveJobs(port: JobWorkerPort, now: Clock): void {
+export function serveJobs(port: JobWorkerPort, now: Clock, helpers: readonly JobHelperPort[] = []): void {
+  type Parts = NonNullable<ReturnType<typeof jobParts>>;
+  /** Jobs waiting on helpers, by id: the shared work and the parts each helper has not answered for yet. */
+  const waiting = new Map<number, { work: unknown; parts: Parts; owed: Map<number, number[]>; started: number }>();
+  /** The helpers still running, by their index in `helpers`. */
+  const live = helpers.map((_, h) => h);
+  const fail = (id: number, error: unknown): void => {
+    waiting.delete(id);
+    port.post({ type: "failed", id, error: error instanceof Error ? error.message : String(error) }, []);
+  };
+  const finish = (id: number): void => {
+    const job = waiting.get(id);
+    if (!job || job.owed.size > 0) return;
+    waiting.delete(id);
+    let output: JobData;
+    try {
+      output = job.parts.finish(job.work);
+    } catch (error) {
+      fail(id, error);
+      return;
+    }
+    port.post({ type: "done", id, output, ms: now() - job.started }, jobBuffers(output));
+  };
+  /** Runs here the parts of job `id` that helper `h` owed. */
+  const takeBack = (id: number, h: number): void => {
+    const job = waiting.get(id);
+    const ks = job?.owed.get(h);
+    if (!job || !ks) return;
+    job.owed.delete(h);
+    try {
+      job.parts.runHere(job.work, ks);
+    } catch (error) {
+      fail(id, error);
+      return;
+    }
+    finish(id);
+  };
+  helpers.forEach((helper, h) => {
+    helper.onError?.(() => {
+      const at = live.indexOf(h);
+      if (at < 0) return;
+      live.splice(at, 1);
+      for (const id of [...waiting.keys()]) takeBack(id, h);
+    });
+    helper.onMessage((message) => {
+      const job = waiting.get(message.id);
+      const ks = job?.owed.get(h);
+      if (!job || !ks) return;
+      if (message.type === "shareFailed") {
+        takeBack(message.id, h);
+        return;
+      }
+      job.owed.delete(h);
+      try {
+        job.parts.takeShare(job.work, ks, message.output);
+      } catch (error) {
+        fail(message.id, error);
+        return;
+      }
+      finish(message.id);
+    });
+  });
   port.onMessage((raw) => {
     const message = raw as Partial<RunJobMessage> | null;
     if (message?.type !== "run" || typeof message.id !== "number" || typeof message.kind !== "string" || !isJobData(message.input)) return;
     const { id, kind, input } = message;
     const started = now();
+    const parts = live.length > 0 ? jobParts(kind) : null;
+    if (parts) {
+      try {
+        const work = parts.prepare(input);
+        const workers = [...live];
+        const deal = dealParts(parts.count(work), 1 + workers.length);
+        const job = { work, parts, owed: new Map<number, number[]>(), started };
+        waiting.set(id, job);
+        // The helpers' shares go first, so they work while this one runs its own.
+        workers.forEach((h, w) => {
+          const ks = deal[w + 1] ?? [];
+          if (ks.length === 0) return;
+          const shared = parts.share(work, ks);
+          job.owed.set(h, ks);
+          (helpers[h] as JobHelperPort).post({ type: "share", id, kind, parts: ks, shared }, jobBuffers(shared));
+        });
+        parts.runHere(work, deal[0] ?? []);
+      } catch (error) {
+        fail(id, error);
+        return;
+      }
+      finish(id);
+      return;
+    }
     let output: JobData;
     try {
       output = runJob(kind, input);

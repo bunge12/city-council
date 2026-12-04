@@ -3,13 +3,15 @@
 // copy of the congested times the travel table read. For the migration and
 // snapshot tests, which check that a version 45 save loads to the same city
 // with only those added. Every older `without...` helper takes them out
-// too, through `withoutFreightDelay`.
+// too, through `withoutFreightDelay`. Version 48's `periodFrom` on the
+// traffic goes as well (#569).
+import { withoutPeriodFrom } from "./before-directions";
 
 type Loose = Record<string, unknown>;
 
 /** `state` with the fields version 46 added taken out. Leaves a state that has none as it is. */
 export function withoutCommutes<T extends object>(state: T): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutPeriodFrom(state) as Loose) };
   delete out["travelBasis"];
   if (out["pops"] && typeof out["pops"] === "object") {
     const pops: Loose = { ...(out["pops"] as Loose) };

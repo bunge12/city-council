@@ -24,7 +24,7 @@ const EVENING = 2;
 
 let restore: () => void = () => undefined;
 let town: SimState;
-/** By period, the input of the job that last routed it: one job a period since #478. */
+/** By period, the input of a job that routed it alone, the last to route it. */
 const inputs: AssignmentInput[] = [];
 
 beforeAll(() => {
@@ -32,7 +32,7 @@ beforeAll(() => {
   town = grownTown();
   untilLanded(town);
   for (const period of [MORNING, EVENING]) {
-    const input = assignmentInput(town, period);
+    const input = assignmentInput(town, [period]);
     inputs[period] = input;
     applyAssignment(town, runAssignment(input));
   }
@@ -90,11 +90,11 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
   return route;
 }
 
-/** By pair, "origin:destination", the segments of the route the full pass of `from` gave it, in order: every pair walked as the job walks it, near trips from their own zone and long ones through their group's search (#478). */
-function passRoutes(from: AssignmentInput): Map<string, number[]> {
+/** By pair, "origin:destination", the segments of the route the full pass of `from` gave it in its `k`th period, in order: every pair walked as the job walks it, near trips from their own zone and long ones through their group's search (#478). */
+function passRoutes(from: AssignmentInput, k = 0): Map<string, number[]> {
   const work = prepareAssignment(from);
   const routes = new Map<string, number[]>();
-  routePairs(work, from.period[0] ?? 0, wayCosts(work, from.time), {
+  routePairs(work, from.periods[k] ?? 0, wayCosts(work, from.time, k, from.periods.length), {
     inside: () => undefined,
     route: (o, d, _cars, _freight, local, node, group, arrive) => {
       routes.set(`${o}:${d}`, [...local.routeTo(node).segments, ...(group ? group.routeTo(arrive).segments : [])]);
@@ -150,12 +150,14 @@ describe("assignedRoute (#489)", () => {
       const started = last.input as AssignmentInput | null;
       if (started === null) continue;
       const routes = new AssignedRoutes(state);
-      // The period the job routed: the others keep the routes of the jobs before it (#478).
-      const period = started.period[0] ?? 0;
-      for (const [pair, segments] of passRoutes(started)) {
-        const [o, d] = pair.split(":").map(Number) as [number, number];
-        expect([...(routes.route(o, d, period)?.segments ?? [])], `${pair} in period ${period}`).toEqual(segments);
-        compared++;
+      // Each period the job routed (#569).
+      for (let k = 0; k < started.periods.length; k++) {
+        const period = started.periods[k] ?? 0;
+        for (const [pair, segments] of passRoutes(started, k)) {
+          const [o, d] = pair.split(":").map(Number) as [number, number];
+          expect([...(routes.route(o, d, period)?.segments ?? [])], `${pair} in period ${period}`).toEqual(segments);
+          compared++;
+        }
       }
     }
     expect(compared).toBeGreaterThan(100);
