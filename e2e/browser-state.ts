@@ -76,3 +76,15 @@ export const HELD_DEMAND_STATE = state(
   { cheapFrames: false, autosave: true, heldDemand: WALKTHROUGH_DEMAND, milestones: true },
   REMOTE_ORIGIN === null ? ORIGINS : [...ORIGINS, REMOTE_ORIGIN],
 );
+
+/**
+ * For the M5 walkthrough's plan town (#487, steps 1 to 5): the page as a
+ * player has it, with every demand bar held at `PLAN_PANEL_DEMAND` as the
+ * plan panel's walkthrough holds them, so houses grow in the plan's path
+ * within a game day. Against a public BASE_URL its origin gets the switch
+ * too, as `HELD_DEMAND_STATE`'s does.
+ */
+export const M5_PLAN_STATE = state(
+  { cheapFrames: false, autosave: true, heldDemand: PLAN_PANEL_DEMAND, milestones: true },
+  REMOTE_ORIGIN === null ? ORIGINS : [...ORIGINS, REMOTE_ORIGIN],
+);

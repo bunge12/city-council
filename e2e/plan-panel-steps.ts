@@ -58,8 +58,13 @@ declare const window: {
 declare const document: { body: { dataset: Record<string, string | undefined> } };
 
 const terrain = generateTerrain(SEED);
-/** Screenshots also land here, for the pull request's evidence page. */
-const EVIDENCE = process.env["PLAN_PANEL_EVIDENCE_DIR"];
+/** Screenshots also land here, for the pull request's evidence page, or where the M5 walkthrough keeps its own (`keepShotsIn`). */
+let evidence = process.env["PLAN_PANEL_EVIDENCE_DIR"];
+
+/** Keeps the steps' screenshots in `dir` too, as the M5 walkthrough does with its own (#487). */
+export function keepShotsIn(dir: string): void {
+  evidence = dir;
+}
 
 // ---- The page ----
 
@@ -101,9 +106,9 @@ export async function attach(page: Page, testInfo: TestInfo, name: string): Prom
   const path = testInfo.outputPath(file);
   const png = await page.screenshot();
   writeFileSync(path, png);
-  if (EVIDENCE) {
-    mkdirSync(EVIDENCE, { recursive: true });
-    writeFileSync(`${EVIDENCE}/${file}`, png);
+  if (evidence) {
+    mkdirSync(evidence, { recursive: true });
+    writeFileSync(`${evidence}/${file}`, png);
   }
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
@@ -184,6 +189,8 @@ const itemCount = (page: Page, plan: number) => page.evaluate((p) => Array.from(
 
 /** Hovers building `id` with no tool on, and returns what its readout says about the plan that takes it. */
 async function hoverBuilding(page: Page, id: number): Promise<string | null> {
+  // A building that grew on the last tick is drawn a frame or more after the copy has it.
+  await expect.poll(() => page.evaluate(async (b) => (await window.cityCouncil.view).buildingTop(b) !== null, id), { message: `building ${id} is not drawn` }).toBe(true);
   const top = await page.evaluate(async (b) => (await window.cityCouncil.view).buildingTop(b), id);
   if (!top) throw new Error(`building ${id} is not drawn`);
   const p = await screenAt(page, top.x, top.z, top.y - 1);
