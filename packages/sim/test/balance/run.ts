@@ -86,7 +86,8 @@ for (const spec of options.sets) applySet(spec);
 // Only now import the sim and the cities, so the sim reads the changed files as it loads.
 const sim = await import("../../src/index");
 const { CITIES, Player, SEED } = await import("./cities");
-const { BUILDING_TYPES, CHARGE_LINES, DEMAND_BARS, averageCommute, ECONOMY, LEDGER_LINES, LINE, SCALE_TREASURY, TAX_LINES, TIME_BALANCE, buildingIdLimit, buildingOnSlot, buildingTaxPerYear, createState, creditMilestones, fundCity, homeRoom, isAbandoned, isBuilding, isLandmark, isMonthStart, isVacant, milestonesReached, step, yearDays, ZONING_BALANCE } = sim;
+const { freightDelay, overCapacityShare, topLoad } = await import("./traffic-figures");
+const { BUILDING_TYPES, CHARGE_LINES, DEMAND_BARS, averageCommute, ECONOMY, LEDGER_LINES, LINE, SCALE_TREASURY, TAX_LINES, TIME_BALANCE, buildingIdLimit, buildingOnSlot, buildingTaxPerYear, createState, creditMilestones, fundCity, homeRoom, isAbandoned, isBuilding, isLandmark, isMonthStart, isVacant, milestonesReached, MORNING_PEAK, step, yearDays, ZONING_BALANCE } = sim;
 type SimState = import("../../src/index").SimState;
 
 const city: City | undefined = CITIES.find((c) => c.name === options.city);
@@ -162,6 +163,9 @@ const COLUMNS: [string, number][] = [
   ["Flips R/C/O/I", 13],
   ["Unemp", 6],
   ["Commute", 7],
+  ["Over cap", 8],
+  ["Top v/c", 7],
+  ["Freight", 7],
   ["Jobs/res", 8],
   ["Vacant", 6],
   ["Aband", 5],
@@ -200,7 +204,7 @@ const MONEY: [string, number][] = [
 
 console.log(`${city.name}: ${city.about}`);
 console.log(`Seed ${SEED}, ${options.years} game years. ${options.sets.length === 0 ? "Balance as in packages/sim/balance/." : `Balance changed: ${options.sets.join(", ")}.`}`);
-console.log("Res to Ind: each bar's average over the year. Flips: times each bar changed sign in the year, as the top bar shows it, rounded. The rest at the year's end. Unemp: workers without a job. Commute: the average commute, weighted by workers, in seconds (M5-15). Room: empty places in homes. Open R/C/O/I: the percent of each zone's cells with no building. Shop/Off/Fac: the jobs by kind, in percent.");
+console.log("Res to Ind: each bar's average over the year. Flips: times each bar changed sign in the year, as the top bar shows it, rounded. The rest at the year's end. Unemp: workers without a job. Commute: the average commute, weighted by workers, in seconds (M5-15). Over cap: the percent of road length over capacity at the morning peak, each direction of a road counted once (M5-22). Top v/c: the fullest direction of any road at the morning peak, its volume over its capacity. Freight: the freight's time on congested roads over its time at free flow, 1.00 with none (M5-16). Room: empty places in homes. Open R/C/O/I: the percent of each zone's cells with no building. Shop/Off/Fac: the jobs by kind, in percent.");
 console.log(COLUMNS.map(([name, width]) => pad(name, width)).join(" "));
 
 /** Whole dollars in the short form the UI uses: $950, $12K, $4.2M, $3.1B, with a minus sign before a loss. */
@@ -304,6 +308,9 @@ for (let year = 1; year <= options.years; year++) {
     DEMAND_BARS.map((bar) => flips[bar] ?? 0).join("/"),
     `${((100 * (t["workersUnemployed"] ?? 0)) / Math.max(1, workers)).toFixed(1)}%`,
     `${Math.round(averageCommute(t))}s`,
+    `${(100 * overCapacityShare(state, MORNING_PEAK)).toFixed(1)}%`,
+    topLoad(state, MORNING_PEAK).toFixed(2),
+    freightDelay(state).toFixed(2),
     (jobs / Math.max(1, people)).toFixed(2),
     vacant,
     abandoned,
