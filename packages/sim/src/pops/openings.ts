@@ -45,7 +45,7 @@ import { BUILDING_TYPES } from "../buildings/balance";
 import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
 import { NO_BUILDING, buildingChunks } from "../buildings/where";
 import { NETWORK_ROAD, observeNetwork, type RoadNetwork } from "../roads/network";
-import { outsideReachByNode } from "../roads/outside";
+import { outsideReachByNode, outsideReachVersion } from "../roads/outside";
 import type { SimState } from "../state";
 import { TRAVEL_ZONES } from "../travel-times";
 import { ZONING_BALANCE } from "../zoning/balance";
@@ -61,6 +61,8 @@ const JOBS_PER_CELL = Float64Array.from(BUILDING_TYPES, (t) => (t.jobsPerCell > 
 export interface Openings {
   /** The network's count of changes (`roadChanges`) when it was last built whole. */
   roadsSeen: number;
+  /** `outsideReachVersion` when the filings were last checked against the roads: while it stands, no filing's reach moved (#627). */
+  reachSeen: number;
   /** The outside connections it was built for. A load or a test may put a new list on the state. */
   connections: Int32Array;
   /** By zone times POP_LEVELS plus education: the open jobs a pop of that education may take there. */
@@ -329,6 +331,7 @@ function build(state: SimState): Openings {
   watchOpenings(state.pops);
   const o: Openings = {
     roadsSeen: roadChanges(state.roads),
+    reachSeen: outsideReachVersion(state),
     connections: state.connections,
     open: new Float64Array(TRAVEL_ZONES * POP_LEVELS),
     trees: Array.from({ length: POP_LEVELS }, () => new Int32Array(TRAVEL_ZONES + 1)),
@@ -365,6 +368,13 @@ function catchUpRoads(state: SimState, o: Openings): void {
   const n = b.flags.length;
   fit(o, n);
   const net = state.roads;
+  // A change of roads that moved no node's reach leaves every filing's as it was: no pass (#627).
+  const version = outsideReachVersion(state);
+  if (version === o.reachSeen) {
+    o.roadsSeen = roadChanges(net);
+    return;
+  }
+  o.reachSeen = version;
   const reach = outsideReachByNode(state);
   const chunks = buildingChunks(state);
   const filled = popIndexOf(state).filledByEducation;
