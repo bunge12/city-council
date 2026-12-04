@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
-import { assignmentRoutes, landingBasis, trafficAfterLanding, type AssignmentOutput } from "../src/traffic/assign";
+import { applyAssignment, assignmentRoutes, landingBasis, type AssignmentOutput } from "../src/traffic/assign";
 import { lastLandTick } from "../src/jobs/jobs";
 import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
@@ -174,10 +174,12 @@ describe("the travel table on congested times (#479)", () => {
       // A rebuild runs through the last part, which starts none of its own (`travelAfterAssignment`).
       expect(mid.travelReadyAt).toBeGreaterThan(last + 1);
       const basis = mid.travelBasis;
-      // Worked out in scratch, it is the basis of the whole landing in fresh copies, the second time as the first (#569).
-      const whole = congestedBasis({ ...mid, traffic: trafficAfterLanding(mid, job?.output as AssignmentOutput) });
-      expect(landingBasis(mid)).toEqual(whole);
-      expect(landingBasis(mid)).toEqual(whole);
+      // Read from the output, it is the basis of the whole landing on copies, a job of several periods among them (#569).
+      expect((job?.output as AssignmentOutput).periods.length).toBeGreaterThan(1);
+      const t = mid.traffic;
+      const landed = { ...mid, traffic: { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() } };
+      applyAssignment(landed, job?.output as AssignmentOutput);
+      expect(landingBasis(mid)).toEqual(congestedBasis(landed));
       while (mid.tick <= last) step(mid);
       expect(mid.traffic.from).toBe(job?.start);
       expect(mid.travelBasis).toBe(basis);

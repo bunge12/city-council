@@ -60,6 +60,23 @@ export const BACKWARD = 1;
 /** Figures a segment has in the per-period arrays: one for each period and direction. */
 export const TRAFFIC_FIGURES = TRAFFIC_PERIODS * TRAFFIC_DIRECTIONS;
 
+/**
+ * Segment ids the per-period arrays make room for at a time (#592). A
+ * landing sizes them to the segment id limit rounded up to a multiple of
+ * this (`trafficSlots`), so they are made again only when the limit passes
+ * one, not each time a command adds a segment id. Sized to the limit
+ * itself, the 200,000 city's soak made four new arrays of about 2 MB each
+ * on three morning landings in ten, and sent them whole to the client: a
+ * share of the garbage whose full collections landed in idle steps. The
+ * ids past the limit hold no figures.
+ */
+export const TRAFFIC_ROOM = 1024;
+
+/** The segment ids the per-period arrays hold figures for on roads of `segs` segment ids: `segs` rounded up to a multiple of `TRAFFIC_ROOM`. */
+export function trafficSlots(segs: number): number {
+  return Math.ceil(segs / TRAFFIC_ROOM) * TRAFFIC_ROOM;
+}
+
 /** Where segment `seg`'s figure in period `period` and direction `dir` is in the per-period arrays. */
 export function trafficIndex(seg: number, period: number, dir: number): number {
   return (seg * TRAFFIC_PERIODS + period) * TRAFFIC_DIRECTIONS + dir;

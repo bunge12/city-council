@@ -74,8 +74,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex, type TrafficState } from "./traffic";
-import { congestedBasis } from "../travel-times";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 
@@ -952,8 +951,8 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
  * that part's segments' figures on its tick (`trafficDelta` in traffic.ts).
  *
  * Written into state's arrays where they still fit the roads, and into new
- * ones only when the segment id limit moved: on the first part, or past
- * their end on a later one. Four fresh arrays of every segment and period
+ * ones only when the room they keep for segment ids (`trafficSlots`) moved:
+ * on the first part, or past their end on a later one. Four fresh arrays of every segment and period
  * each game day made the sim thread's collector run a full collection every
  * few days, and its work landed in other systems' steps (#478). Nothing
  * outside the sim shares these arrays: a delta, a snapshot and a save each
@@ -997,49 +996,6 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
   };
 }
 
-/**
- * The per-segment figures of `state` as the whole of `output` leaves them,
- * written into copies, with `from` at the job's start: what a landing under
- * way, whose job's output is `output`, gives once its last part lands. For
- * a rebuild of the travel times started part way through a landing
- * (travel-times.ts, #592). The zones' figures are left as they are.
- */
-export function trafficAfterLanding(state: SimState, output: AssignmentOutput): TrafficState {
-  return landedInto(state, output, (_, array) => array.slice());
-}
-
-/** `trafficAfterLanding`, with the per-segment figures written into what `copy` makes of each of state's arrays, a copy of it. */
-function landedInto(state: SimState, output: AssignmentOutput, copy: (slot: number, array: Float64Array) => Float64Array): TrafficState {
-  const t = state.traffic;
-  const copied = { ...t, volume: copy(0, t.volume), freight: copy(1, t.freight), time: copy(2, t.time), routed: copy(3, t.routed) };
-  const figures = landFigures({ ...state, traffic: copied }, output, 0, 1);
-  return { ...copied, ...figures, from: output.start[0] ?? 0, periodFrom: periodsLanded(t.periodFrom, output) };
-}
-
-/**
- * Arrays `landingBasis` copies state's figures into, by slot, kept from one
- * call to the next: it reads them only to build the basis it returns, and
- * four new arrays of every segment's figures on each road command during a
- * morning landing, which since #569 is every game day, gave the collector
- * work. Not state: each call fills them again before it reads them.
- */
-const SCRATCH: Float64Array[] = [];
-
-/**
- * `array` copied into scratch slot `slot`, made anew only when its length
- * moves. Where the roads have outgrown state's arrays `landFigures` writes
- * into new ones of its own, as it does for a copy.
- */
-function scratchCopy(slot: number, array: Float64Array): Float64Array {
-  let out = SCRATCH[slot];
-  if (out === undefined || out.length !== array.length) {
-    out = new Float64Array(array.length);
-    SCRATCH[slot] = out;
-  }
-  out.set(array);
-  return out;
-}
-
 /** `periodFrom` once `output` has landed: each period it routed from its job's start, from its output and not the schedule (#569), the rest as they were. */
 function periodsLanded(periodFrom: Float64Array, output: AssignmentOutput): Float64Array {
   const out = periodFrom.slice();
@@ -1060,11 +1016,47 @@ export function landingBasis(state: SimState): Float32Array | null {
   for (const job of state.jobs.flight) {
     if (job.kind !== "assignment" || job.land >= state.tick || job.output === null) continue;
     const output = job.output as AssignmentOutput;
-    if (!output.periods.includes(MORNING_PEAK)) return null;
-    // The same figures as `trafficAfterLanding`, written into scratch rather than new copies.
-    return congestedBasis({ ...state, traffic: landedInto(state, output, scratchCopy) });
+    const k = output.periods.indexOf(MORNING_PEAK);
+    if (k < 0) return null;
+    return landedBasis(state, output, k);
   }
   return null;
+}
+
+/**
+ * `congestedBasis` of `state` as the whole of `output`, a job that routed
+ * the morning peak as its period `morning`, leaves it once its last part lands, read straight from
+ * the output and the stamps: a live road segment the job kept
+ * (`landFigures`) reads the job's times each way, and every other one its
+ * free-flow time, since once `from` moves to the job's start a segment
+ * stamped since reads free flow and one the job did not keep is written at
+ * free flow. Each read as `congestedBasis` reads it. Copying the four
+ * per-period arrays to land the output on them took about 8 MB on the
+ * 200,000 city every time a change of roads met a morning landing.
+ */
+function landedBasis(state: SimState, output: AssignmentOutput, morning: number): Float32Array {
+  const net = state.roads;
+  const segs = segmentIdLimit(net);
+  const basis = new Float32Array(2 * segs);
+  const start = output.start[0] ?? 0;
+  const n = output.periods.length;
+  const had = output.volume.length / (2 * n);
+  const { time: outTime } = output;
+  const { stamp } = state.traffic;
+  const stamps = stamp.length;
+  const { segFlags, segNetwork } = net;
+  for (let seg = 0; seg < segs; seg++) {
+    if (((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    const e = 2 * seg;
+    const stamped = seg < stamps ? (stamp[seg] as number) : 0;
+    // Kept as `landFigures` keeps it, by its first period's time; the morning's pair sits `morning` pairs on.
+    if (seg < had && stamped < start && (outTime[2 * n * seg] as number) > 0) {
+      const at = 2 * (n * seg + morning);
+      basis[e] = outTime[at] as number;
+      basis[e + 1] = outTime[at + 1] as number;
+    } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
+  }
+  return basis;
 }
 
 /**
@@ -1080,7 +1072,9 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   const n = ks.length;
   const segs = segmentIdLimit(net);
   const had = output.volume.length / (2 * n);
-  const size = segs * FIGURES;
+  // Room for the segment ids, rounded up (`trafficSlots`), so a landing makes them new only when the id limit passes a multiple of `TRAFFIC_ROOM`.
+  const slots = trafficSlots(segs);
+  const size = slots * FIGURES;
   // Sized to the roads on the first part. A later part only grows them, for
   // a segment a command made past their end since.
   const resize = part === 0 ? old.volume.length !== size : old.volume.length < size;
@@ -1101,7 +1095,8 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted } = output;
   // By period routed, where its pair sits in a segment's figures.
   const offset = Int32Array.from(ks, (p) => trafficIndex(0, p, FORWARD));
-  for (let seg = part; seg < segs; seg += parts) {
+  // Every id the arrays hold, past the id limit too, which holds nothing.
+  for (let seg = part; seg < slots; seg += parts) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
       for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;

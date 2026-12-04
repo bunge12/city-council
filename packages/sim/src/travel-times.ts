@@ -40,7 +40,9 @@
 // row's search part way when the share runs out and carrying it on in the
 // next step, and the step whose tick is last before the ready tick
 // finishes it, so the table is whole on that tick on every machine
-// (CLAUDE.md rule 5). A change while one rebuilds starts it again.
+// (CLAUDE.md rule 5). A change while one rebuilds starts it again. A step
+// that applied a command reading the zoning cells leaves its share to the
+// steps after it (#602), which changes only which steps build the rows.
 //
 // Nothing in the sim may read the table before the ready tick
 // (`travelTimesReady`): it is being built over. A reader that cannot wait,
@@ -65,7 +67,8 @@ import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./road
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { FORWARD, MORNING_PEAK, trafficHolds, trafficIndex } from "./traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "./traffic/traffic";
+
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
@@ -196,6 +199,14 @@ interface TravelTimes {
   reached: Int32Array;
   /** Nodes the last step's share settled. For tests. */
   stepSettled: number;
+  /**
+   * Nodes of the rebuild under way that a step left to the steps after it,
+   * as one that applied a command reading the zoning cells does (#602):
+   * each step after settles up to a `MAKE_UP_STEPS`th of a share more until
+   * none is owed. Derived, as the rows built so far are: the step before the
+   * ready tick finishes the rebuild whatever is owed.
+   */
+  owed: number;
   heapTime: Float64Array;
   heapNode: Int32Array;
 }
@@ -233,6 +244,7 @@ function watched(net: RoadNetwork): TravelTimes {
       dist: new Float64Array(0),
       reached: new Int32Array(0),
       stepSettled: 0,
+      owed: 0,
       heapTime: new Float64Array(64),
       heapNode: new Int32Array(64),
     };
@@ -518,6 +530,19 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
  */
 const START_STEPS = 3;
 
+/**
+ * The steps a rebuild makes up a share over that a step left to them
+ * (#602). On the steps of the soak's city of 200,000 that applied a
+ * ZoneCells or a BulldozeBuilding, the command took 2 to 12 ms and the
+ * rebuild's share 2 to 6 ms on the slowest CI runners, and together they
+ * passed the 20 ms tick. Such a step now settles nothing, and the next
+ * eight each settle an eighth of a share more. A step that applies such a
+ * command while a share is still owed settles its own as before, so no
+ * more than one share is ever owed. Not balance: it moves no tick, only
+ * which steps build the rows.
+ */
+const MAKE_UP_STEPS = 8;
+
 /** The first half of starting a rebuild: each zone's source, and the road nodes marked for `compact`. */
 function findStart(tt: TravelTimes): void {
   tt.found = findSources(tt).sources;
@@ -698,6 +723,7 @@ function advance(tt: TravelTimes, budget: number): void {
 /** Rebuilds the whole table now, from the roads as they are. */
 function rebuildNow(tt: TravelTimes, basis: Float32Array | null): void {
   tt.changed = false;
+  tt.owed = 0;
   tt.waiting = 0;
   tt.found = null;
   startRebuild(tt, basis);
@@ -774,6 +800,7 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
   state.travelBasis = basis;
   const ticks = rebuildTicks(tt);
   tt.rebuild = null;
+  tt.owed = 0;
   tt.waiting = 0;
   tt.found = null;
   if (ticks <= 1) {
@@ -809,17 +836,24 @@ export function congestedBasis(state: SimState): Float32Array {
   // `trafficTime` each way, over locals: one check of whether the figures
   // hold and at most one free-flow time a segment. Two calls a segment ran
   // both twice on every road command's step, and made it 1.4 ms slower on
-  // the 200,000 city (#568).
-  const traffic = state.traffic;
-  const { time } = traffic;
+  // the 200,000 city (#568). `trafficHolds` and `trafficIndex` are written
+  // out too: as calls, the loop took about 1.5 ms of a road command's step
+  // there with every segment holding its figures (#602).
+  const { time, stamp, from } = state.traffic;
+  const stamps = stamp.length;
+  const covered = from >= 0 ? Math.floor(time.length / TRAFFIC_FIGURES) : 0;
+  const at0 = trafficIndex(0, MORNING_PEAK, FORWARD);
+  const alive = SEG_ALIVE;
+  const road = NETWORK_ROAD;
   const { segFlags, segNetwork } = net;
   for (let seg = 0; seg < segs; seg++) {
-    if (((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
-    if (trafficHolds(traffic, seg)) {
-      const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
-      basis[2 * seg] = time[at] ?? 0;
-      basis[2 * seg + 1] = time[at + 1] ?? 0;
-    } else basis[2 * seg] = basis[2 * seg + 1] = freeFlowTime(net, seg, true);
+    if (((segFlags[seg] as number) & alive) === 0 || segNetwork[seg] !== road) continue;
+    const e = 2 * seg;
+    if (seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from) {
+      const at = seg * TRAFFIC_FIGURES + at0;
+      basis[e] = time[at] as number;
+      basis[e + 1] = time[at + 1] as number;
+    } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
   return basis;
 }
@@ -867,7 +901,11 @@ export function checkTravelBasis(value: unknown): string | null {
  * Once a step, paused or not, after the commands. If the roads changed,
  * starts a rebuild (`beginRebuild`). Otherwise settles one share of the
  * nodes of a rebuild under way, or all that is left on the step before the
- * ready tick.
+ * ready tick. A step that applied a command reading the zoning cells
+ * (`state.cellReads`) settles none, and the steps after it make its share
+ * up (`MAKE_UP_STEPS`, #602): the command and a share together passed the
+ * tick on slow machines. Which steps build the rows is derived, so this
+ * moves no tick: the table is whole on the ready tick as before.
  *
  * `landingBasis` gives the congested times a rebuild reads while a morning
  * peak's assignment is part way through landing, or null when none is
@@ -875,7 +913,7 @@ export function checkTravelBasis(value: unknown): string | null {
  * the new times and the rest the old, and the last part starts no rebuild
  * while this one runs (`travelAfterAssignment`), so a rebuild that read
  * that mix would leave job matching on it for days. It reads the times the
- * whole landing leaves instead. Passed in, as assign.ts reads this file.
+ * whole landing leaves instead. Passed in, so this file need not know the jobs.
  */
 export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
@@ -907,7 +945,16 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState) => F
   // A step's share: no row settles more nodes than a road reaches, and the
   // ticks were given at one share a tick for every row, so the rows are
   // done by the last step and it has at most a share left (#326).
-  advance(tt, ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick);
+  const share = ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick;
+  // A step that applied a command reading the zoning cells leaves its
+  // share to the steps after it, unless one is owed already (#602).
+  if (state.cellReads > 0 && tt.owed === 0) {
+    tt.owed = share;
+    return;
+  }
+  const extra = tt.owed < share / MAKE_UP_STEPS ? tt.owed : Math.ceil(share / MAKE_UP_STEPS);
+  advance(tt, share + extra);
+  tt.owed = tt.rebuild ? Math.max(0, tt.owed - Math.max(0, tt.stepSettled - share)) : 0;
 }
 
 /**

@@ -86,7 +86,7 @@ import { EDUCATION_LEVELS } from "../buildings/balance";
 import { POPS_BALANCE } from "./balance";
 import { clearOldMark, displacementLoss, displacementView, type DisplacementView } from "./displacement";
 import { jobsUpToLevel } from "./open-jobs";
-import { NO_HOME, NO_LEAVING, NO_WORK, POP_ALIVE, SATISFACTION_MAX, popWorkers, removePop, setPopCommute, setPopDaysLow, setPopGraceDays, setPopSatisfaction } from "./pops";
+import { NO_HOME, NO_LEAVING, NO_WORK, POP_ALIVE, SATISFACTION_MAX, popWorkers, removePops, setPopCommute, setPopDaysLow, setPopGraceDays, setPopSatisfaction } from "./pops";
 import { popSlice } from "./sweep";
 import { popIndexOf } from "./where";
 
@@ -239,12 +239,6 @@ function planDepartures(state: SimState): void {
   }
 }
 
-/** Moves pop `id` out of the city, onto the year's departures. */
-function leave(state: SimState, id: number): void {
-  noteYear(state, "departures", state.pops.size[id] ?? 0);
-  removePop(state, id);
-}
-
 /** Whether pop `id`, with `score` as the day opened, is one the residential bar sends away today. Takes its people off the plan when it is at `leaveScore`. */
 function sentAway(state: SimState, id: number, score: number): boolean {
   const p = state.pops;
@@ -265,11 +259,19 @@ export function updateSatisfaction(state: SimState): void {
   // Read once a tick, and only for a slice with someone in it. None while a
   // city saved mid-rebuild before version 27 holds no whole table: each pop keeps the commute it has.
   let travel: CommuteTable | null | undefined;
+  // The tick's departures, moved out together once the slice is done
+  // (#595). Nothing a later pop in the slice reads changes when one leaves.
+  const leaving: number[] = [];
+  let departures = 0;
+  const leave = (id: number): void => {
+    leaving.push(id);
+    departures += p.size[id] ?? 0;
+  };
   for (let id = from; id < to; id += step) {
     if (((p.flags[id] ?? 0) & POP_ALIVE) === 0) continue;
     const score = p.satisfaction[id] ?? 0;
     if (p.leaveScore !== NO_LEAVING && sentAway(state, id, score)) {
-      leave(state, id);
+      leave(id);
       continue;
     }
     const grace = p.graceDays[id] ?? 0;
@@ -284,9 +286,12 @@ export function updateSatisfaction(state: SimState): void {
     const next = stepScore(score, target);
     setPopSatisfaction(state, id, next);
     const days = next < leaveBelow && target < leaveBelow ? Math.min(leaveAfterDays, (p.daysLow[id] ?? 0) + 1) : 0;
-    if (days >= leaveAfterDays) leave(state, id);
+    if (days >= leaveAfterDays) leave(id);
     else if (days !== p.daysLow[id]) setPopDaysLow(state, id, days);
   }
+  if (leaving.length === 0) return;
+  noteYear(state, "departures", departures);
+  removePops(state, leaving);
 }
 
 /**
