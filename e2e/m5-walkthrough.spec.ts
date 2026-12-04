@@ -622,6 +622,8 @@ for (const variant of [
         now = await read();
         if (STEPS.indexOf(now.step) < STEPS.indexOf(before.step) && now.bypass !== "none" && now.commute < before.commute) break;
       }
+      // A step outside the scale ("none") would read as lighter than any.
+      expect(STEPS.indexOf(now.step), `the avenue went from ${before.step} to ${now.step}`).toBeGreaterThanOrEqual(0);
       expect(STEPS.indexOf(now.step), `the avenue went from ${before.step} to ${now.step}`).toBeLessThan(STEPS.indexOf(before.step));
       expect(now.bypass).not.toBe("none");
       expect(now.commute).toBeLessThan(before.commute);
@@ -669,12 +671,16 @@ for (const variant of [
       expect(built.length).toBeGreaterThan(stubs.length + 2);
       expect(built.filter(([a, b]) => a === LEVEL_GROUND && b === LEVEL_ELEVATED_1).length + built.filter(([a, b]) => a === LEVEL_ELEVATED_1 && b === LEVEL_GROUND).length).toBeGreaterThanOrEqual(2);
       // No cell beside the highway can be zoned, where the street beside it has cells: none on open ground, and the street's under the deck covered by it.
+      let covered = 0;
       for (const x of [STUB.x + 60, STUB.x + 120, OVER_X + 40]) {
         for (const dz of [-14, 14]) {
           const cell = await page.evaluate(([x, z]) => window.cityCouncil.mirror.cellAt(x, z), [x, HIGHWAY_Z + dz] as const);
           expect(cell?.status ?? CELL_ROAD, `a cell beside the highway at ${x}`).toBe(CELL_ROAD);
+          if (cell) covered++;
         }
       }
+      // The street's cells under the deck are there and covered, so the check above read at least one cell.
+      expect(covered, "no cell beside the highway was read").toBeGreaterThan(0);
       expect(await page.evaluate(([x, z]) => window.cityCouncil.mirror.cellAt(x, z), [OVER_X + 12, HIGHWAY_Z + 120] as const)).not.toBeNull();
       await away(page);
       await look(page, OVER_X, HIGHWAY_Z, 120, 1.4, 1.1);

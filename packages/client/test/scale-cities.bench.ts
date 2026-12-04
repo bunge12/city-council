@@ -384,7 +384,8 @@ function assignmentRun(city: Generated, runner: JobRunner, worked: ReadonlyMap<n
   const stepAt = new Map<number, number>();
   const copyAt = new Map<number, number>();
   const flights: { id: number; start: number; land: number }[] = [];
-  const landed = (): number => flights.filter((f) => f.land < state.tick).length;
+  /** Jobs whose last part has landed: `job.land` is the first land tick, and the last is `landAfterTicks` after the start. */
+  const landed = (): number => flights.filter((f) => f.start + ASSIGNMENT_JOB.landAfterTicks < state.tick).length;
   for (let k = 0; landed() < 2; k++) {
     if (k > 4 * TIME_BALANCE.ticksPerDay) throw new Error("no two assignment jobs landed in four game days");
     stepMs = 0;
@@ -406,7 +407,7 @@ function assignmentRun(city: Generated, runner: JobRunner, worked: ReadonlyMap<n
     if (!k) throw new Error(`assignment job ${f.id} was not kept`);
     let landWorstMs = 0;
     let landWorstTick = 0;
-    for (let t = f.start + firstLand; t <= f.land; t++) {
+    for (let t = f.land; t <= f.start + ASSIGNMENT_JOB.landAfterTicks; t++) {
       const ms = stepAt.get(t) ?? 0;
       if (ms > landWorstMs) [landWorstMs, landWorstTick] = [ms, t];
     }
@@ -919,17 +920,29 @@ function scaleCityBase(): { shape: Omit<ScaleCity, "state">; base: Uint8Array } 
 
 test("the scale cities, two game days each", async () => {
   const jobFile = await bundleJobThread();
-  const worker = startSyncJobThread(jobFile, jobHelperCount(availableParallelism()));
   const { shape, base } = scaleCityBase();
   const cities = SCALE_CITY_RESIDENTS.map((residents) => generate(residents, shape, base));
   // A day on a copy of the first, untimed, so no city's ticks are the ones that compile the systems.
   const warmed = warmUp(cities[0] as Generated);
   console.log(`The warm-up day added ${warmed} buildings.`);
   expect(warmed, "the warm-up day added no buildings, so it compiled none of the grower's building paths").toBeGreaterThan(0);
-  const runs = cities.map((city) => runCity(city, worker.runner));
-  // The assignment job's figures (M5-23), on the same worker.
-  const assignment = cities.map((city): AssignmentFigures => ({ ...assignmentRun(city, worker.runner, worker.worked), ...planPreview(city, shape.grids) }));
-  await worker.stop();
+  // A job worker of its own for each run. The cities are loaded from bytes
+  // that share one base, so their jobs get the same ids, and a worker that
+  // still held the output of a job one run left in flight would hand it to
+  // the next run's job of that id at once, as if the work had taken no time.
+  const withWorker = async <T>(run: (runner: JobRunner, worked: ReadonlyMap<number, number>) => T): Promise<T> => {
+    const worker = startSyncJobThread(jobFile, jobHelperCount(availableParallelism()));
+    try {
+      return run(worker.runner, worker.worked);
+    } finally {
+      await worker.stop();
+    }
+  };
+  const runs: CityRun[] = [];
+  for (const city of cities) runs.push(await withWorker((runner) => runCity(city, runner)));
+  // The assignment job's figures (M5-23).
+  const assignment: AssignmentFigures[] = [];
+  for (const city of cities) assignment.push({ ...(await withWorker((runner, worked) => assignmentRun(city, runner, worked))), ...planPreview(city, shape.grids) });
   for (const run of runs) {
     // `cities.step` in the sim's budgets.json: the mean step inside the tick.
     hold("cities.step", `a step on the scale city of ${run.residents.toLocaleString("en")}`, { mean: run.stepMeanMs, max: run.worstStepMs });
