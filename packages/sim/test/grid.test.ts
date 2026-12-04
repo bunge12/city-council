@@ -96,7 +96,7 @@ function refusal(state: SimState, c: Command): string {
 function cityHash(state: SimState): string {
   // The ticks a change of cells settles by and the travel times are rebuilt by are deadlines, like the tick, not part of the city.
   // The stamps say when each segment last changed, as the log says when each command applied (M5-13), and the assignment job in flight is the day's (#478).
-  return hashState({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, traffic: null, jobs: null });
+  return hashState({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, travelStart: 0, travelDirty: false, traffic: null, jobs: null });
 }
 
 function plan(state: SimState, payload: unknown): GridPlan {
@@ -288,12 +288,12 @@ describe("BuildRoadGrid", () => {
     const state = createBareState(SEED);
     ok(state, road([4150, 4450], [4650, 4950]));
     const before = cityHash(state);
-    const bytes = serialize({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, traffic: createTraffic(0), jobs: createJobs() });
+    const bytes = serialize({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, travelStart: 0, travelDirty: false, traffic: createTraffic(0), jobs: createJobs() });
     ok(state, grid(squareGrid([4200, 4500], 4, 4)));
     expect(segmentCount(state.roads)).toBeGreaterThan(40);
     ok(state, undo());
     expect(cityHash(state)).toBe(before);
-    expect(serialize({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, traffic: createTraffic(0), jobs: createJobs() })).toEqual(bytes);
+    expect(serialize({ ...state, tick: 0, log: [], logSpent: [], logOffset: 0, undo: [], cellsReadyAt: 0, travelReadyAt: 0, travelStart: 0, travelDirty: false, traffic: createTraffic(0), jobs: createJobs() })).toEqual(bytes);
     expect(segmentCount(state.roads)).toBe(1);
     expect(state.log.map((e) => e.type)).toEqual(["BuildRoad", "BuildRoadGrid", "Undo"]);
   });

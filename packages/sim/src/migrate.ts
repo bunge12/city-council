@@ -284,6 +284,16 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // of the last job that routed it and finished landing (`periodFrom`),
   // worked out from the rule before it.
   48: (old) => ({ ...old, version: 49, jobs: jobsWithPeriods(old["jobs"]), traffic: trafficWithPeriodFrom(old["traffic"]) }),
+  // Version 50 (#605) stops a change of roads starting a running travel
+  // rebuild again: it marks it dirty, and the rebuild finishes the table
+  // for the roads it started from before a new one starts. State gains the
+  // tick the last rebuild started on, -1 where an older build did not keep
+  // it, the dirty flag and the graph a dirty rebuild builds on. An older
+  // save's rebuild, if one runs, is for the roads as they are. Saved on a
+  // paused tick of a rebuild's start steps, the next change on it marks the
+  // rebuild dirty where the build that saved it started it again: the
+  // start tick was not kept to tell.
+  49: (old) => ({ ...old, version: 50, travelStart: -1, travelDirty: false, travelGraph: null }),
 };
 
 /**
