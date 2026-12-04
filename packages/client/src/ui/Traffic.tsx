@@ -107,9 +107,26 @@ function fullerWay(ways: readonly TrafficWay[]): (TrafficWay & { volume: number;
   return best;
 }
 
-/** One way's figures as a readout line: "Northbound: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
+/**
+ * A direction's name in the panel and readout: "Teal way" or "White way",
+ * after the colour its routes are drawn in on the map (#621), since the map
+ * shows no north to read "northbound" by.
+ */
+export function wayLabel(dir: number): string {
+  const names = TRAFFIC_SCALE.routes.names;
+  const name = names[dir] ?? names[0];
+  return `${name[0]?.toUpperCase() ?? ""}${name.slice(1)} way`;
+}
+
+/** A direction's colour chip, the colour of its routes on the map. */
+function WayChip({ dir }: { dir: number }) {
+  const colours = TRAFFIC_SCALE.routes.colours;
+  return <span className="swatch way-chip" style={{ background: hex(colours[dir] ?? colours[0]) }} />;
+}
+
+/** One way's figures as a readout line: "Teal way: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
 function wayLine(way: TrafficWay, named: boolean): string {
-  const lead = named ? `${way.bound[0]?.toUpperCase() ?? ""}${way.bound.slice(1)}: ` : "";
+  const lead = named ? `${wayLabel(way.dir)}: ` : "";
   if (way.volume === null) return `${lead}no figures yet. Carries up to ${formatCars(way.capacity)} cars`;
   const ratio = trafficRatio(way.volume, way.capacity);
   return `${lead}${formatCars(way.volume)} cars of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${trafficStep(ratio).label}`;
@@ -139,7 +156,7 @@ export function TrafficReadout() {
       </div>
       {hover.ways.map((w) => (
         <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
-          {wayLine(w, named)}
+          {named && <WayChip dir={w.dir} />}{wayLine(w, named)}
         </div>
       ))}
     </div>
@@ -182,7 +199,6 @@ function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind:
  * many miss the road, or find no route, when routed again on the copy.
  */
 function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: number; name: string }[] }) {
-  const colours = TRAFFIC_SCALE.routes.colours;
   return (
     <div
       className="traffic-routes"
@@ -206,7 +222,7 @@ function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: numbe
         <div className="legend-marks">
           {ways.map((w) => (
             <span key={w.dir} data-dir={String(w.dir)}>
-              <span className="swatch" style={{ background: hex(colours[w.dir] ?? colours[0]) }} /> {w.name.toLowerCase()} routes
+              <WayChip dir={w.dir} />{w.name.toLowerCase()} routes
             </span>
           ))}
         </div>
@@ -236,7 +252,7 @@ export function TrafficPanel() {
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
   const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.volume === null ? null : trafficRatio(w.volume, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
   const fuller = fullerWay(ways);
-  const wayName = (w: { bound: string }) => (ways.length > 1 ? `${w.bound[0]?.toUpperCase() ?? ""}${w.bound.slice(1)}` : "One way");
+  const wayName = (w: { dir: number }) => (ways.length > 1 ? wayLabel(w.dir) : "One way");
   const roads = state.roads;
   const a = roads.segA[segment] ?? 0;
   const b = roads.segB[segment] ?? 0;
@@ -271,7 +287,7 @@ export function TrafficPanel() {
             <td />
             {ways.map((w) => (
               <th key={w.dir} scope="col" data-dir={String(w.dir)}>
-                {wayName(w)}
+                {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}
               </th>
             ))}
           </tr>
@@ -354,7 +370,7 @@ export function TrafficPanel() {
             return (
               <div key={w.dir} className="traffic-way-trips" id={`traffic-trips-${w.dir}`} data-dir={String(w.dir)} data-cars={String(trips.cars)}>
                 <h3>
-                  {wayName(w)}, {formatCars(trips.cars)} cars
+                  {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}, {formatCars(trips.cars)} cars
                 </h3>
                 <TripEnds title="Comes from" kind="traffic-origins" ends={trips.origins.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.origins.length - listed)} />
                 <TripEnds title="Goes to" kind="traffic-destinations" ends={trips.destinations.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.destinations.length - listed)} />

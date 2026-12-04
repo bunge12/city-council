@@ -137,8 +137,8 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   await expect(readout).toHaveAttribute("data-step", OVER);
   await expect(readout).toHaveAttribute("data-bound", "northbound");
   await expect(readout.locator(".detail")).toHaveCount(2);
-  await expect(readout).toContainText("Northbound:");
-  await expect(readout).toContainText("Southbound:");
+  await expect(readout).toContainText("Teal way:");
+  await expect(readout).toContainText("White way:");
   const volume = Number(await readout.getAttribute("data-volume"));
   const capacity = Number(await readout.getAttribute("data-capacity"));
   expect(volume / capacity).toBeGreaterThan(1);
@@ -175,7 +175,7 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   await expect(panel).toHaveAttribute("data-status", "done", { timeout: 60_000 });
   // A column a direction: the northbound one holds the cars the readout gave.
   const ways = page.locator("#traffic-ways");
-  await expect(ways.locator("th[scope=col]")).toHaveText(north === 0 ? ["Northbound", "Southbound"] : ["Southbound", "Northbound"]);
+  await expect(ways.locator("th[scope=col]")).toHaveText(["Teal way", "White way"]);
   await expect(ways.locator(`.traffic-volume[data-dir="${north}"]`)).toHaveAttribute("data-volume", String(volume));
   await expect(ways.locator(`.traffic-share[data-dir="${north}"]`)).toHaveAttribute("data-step", OVER);
   const southVolume = Number(await ways.locator(`.traffic-volume[data-dir="${south}"]`).getAttribute("data-volume"));
