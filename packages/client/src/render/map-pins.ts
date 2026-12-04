@@ -32,12 +32,12 @@ export function createMapPinLayer(scene: Scene): MapPinLayer {
   const cone = new ConeGeometry(0.17, 0.62, 16, 1).rotateX(Math.PI).translate(0, 0.31, 0);
   const ball = new SphereGeometry(0.24, 20, 12).translate(0, 0.76, 0);
   const dot = new SphereGeometry(0.1, 12, 8).translate(0, 0.76, 0);
-  const dotMaterial = new MeshBasicNodeMaterial({ color: MAP_PINS.dot, depthTest: false, depthWrite: false });
+  const dotMaterial = new MeshBasicNodeMaterial({ color: MAP_PINS.dot, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
   const materials = new Map<number, MeshBasicNodeMaterial>();
   const material = (colour: number): MeshBasicNodeMaterial => {
     let m = materials.get(colour);
     if (!m) {
-      m = new MeshBasicNodeMaterial({ color: colour, depthTest: false, depthWrite: false });
+      m = new MeshBasicNodeMaterial({ color: colour, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
       materials.set(colour, m);
     }
     return m;
@@ -52,7 +52,8 @@ export function createMapPinLayer(scene: Scene): MapPinLayer {
     const body = new Mesh(cone, dotMaterial);
     const head = new Mesh(ball, dotMaterial);
     const centre = new Mesh(dot, dotMaterial);
-    // Drawn through the scene, so they go by order: over everything else, the dot over its ball.
+    // Drawn through the scene, so they go by order: over everything else, the dot over its ball. Their
+    // materials are transparent, though opaque, so they are drawn after the route line and the water.
     body.renderOrder = 20;
     head.renderOrder = 20;
     centre.renderOrder = 21;

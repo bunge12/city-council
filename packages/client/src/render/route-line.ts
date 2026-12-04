@@ -10,10 +10,12 @@ import { ROADS, ROUTE_LINE } from "./config";
 import { buildRouteLines, type RouteLineStyle, type RoutePolyline } from "./route-line-geometry";
 
 export interface RouteLineLayer {
-  /** Shows `lines`, each with its style, or none. `key` changes whenever they do; they are only read then. */
-  show(lines: readonly RoutePolyline[], styles: readonly RouteLineStyle[], key: string): void;
-  /** How many routes are on screen, for tests. */
-  shown(): number;
+  /**
+   * Shows the lines `build` gives, each with its style, or none. `key` changes
+   * whenever they do; `build` is only called then. Returns how many points
+   * the lines shown have, for tests.
+   */
+  show(build: () => { lines: readonly RoutePolyline[]; styles: readonly RouteLineStyle[] }, key: string): number;
   dispose(): void;
 }
 
@@ -39,15 +41,17 @@ export function createRouteLineLayer(scene: Scene, name = "route lines"): RouteL
   ghost.visible = false;
   scene.add(mesh, ghost);
   let key = "";
-  let count = 0;
+  let points = 0;
 
   return {
-    show(lines, styles, next) {
-      if (next === key) return;
+    show(build, next) {
+      if (next === key) return points;
       key = next;
       mesh.geometry.dispose();
       const geometry = new BufferGeometry();
-      count = lines.filter((l) => l.dist.length >= 2).length;
+      const { lines, styles } = build();
+      points = lines.reduce((n, l) => n + (l.dist.length >= 2 ? l.dist.length : 0), 0);
+      const count = points;
       if (count > 0) {
         const arrays = buildRouteLines(lines, styles);
         geometry.setAttribute("position", new BufferAttribute(arrays.positions, 3));
@@ -58,8 +62,8 @@ export function createRouteLineLayer(scene: Scene, name = "route lines"): RouteL
       ghost.geometry = geometry;
       mesh.visible = count > 0;
       ghost.visible = count > 0;
+      return points;
     },
-    shown: () => count,
     dispose() {
       scene.remove(mesh, ghost);
       mesh.geometry.dispose();

@@ -2077,8 +2077,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const routeLayer = createRouteLineLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
   const pins: MapPin[] = [];
-  /** The panel's trip ends' pins, kept while the panel shows the same car. */
-  let endPins: { car: number; pins: MapPin[] } | null = null;
+  /** The panel's trip ends' pins, kept while the panel shows the same car and the mirror has not changed: a new city or a lot gone moves them. */
+  let endPins: { key: string; pins: MapPin[] } | null = null;
+  /** What the body's test attributes say now, written only when it changes. */
+  let tripShown = "";
   /** The middle of building `id`'s lot on the ground, `MAP_PINS.lotLift` up, or null when it is gone. */
   const lotPin = (id: number, colour: number): MapPin | null => {
     const c = mirror.building(id)?.corners;
@@ -2101,9 +2103,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (!panel.car) {
       endPins = null;
     } else {
-      if (endPins?.car !== panel.car.id) {
+      const key = `${panel.car.id}|${mirrorVersion}`;
+      if (endPins?.key !== key) {
         const { origin, destination } = tripEnds(panel.car);
-        endPins = { car: panel.car.id, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
+        endPins = { key, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
       }
       pins.push(...endPins.pins);
     }
@@ -2118,15 +2121,28 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // From a little behind the car, under it, so the line starts at the car between builds.
       const from = Math.floor(distanceAt(car.path, car.seconds) / ROUTE_LINE.rebuildMetres) * ROUTE_LINE.rebuildMetres;
-      const line = routeFrom(car.path, from);
-      routePoints = line.dist.length;
-      routeLayer.show([line], [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }], `${car.id}|${from}|${step}`);
+      // The rest of the path is copied out only when the line is built again.
+      routePoints = routeLayer.show(() => ({ lines: [routeFrom(car.path, from)], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${from}|${step}`);
     } else {
-      routeLayer.show([], [], "");
+      routeLayer.show(() => ({ lines: [], styles: [] }), "");
     }
     pinLayer.show(pins, view.camera, canvas.clientHeight);
-    document.body.dataset["carRoute"] = String(routePoints);
-    document.body.dataset["carPins"] = pins.map((p) => (p.colour === MAP_PINS.car ? "car" : p.colour === MAP_PINS.origin ? "origin" : "destination")).join(" ");
+    const names = pins.map((p) => (p.colour === MAP_PINS.car ? "car" : p.colour === MAP_PINS.origin ? "origin" : "destination")).join(" ");
+    if (`${routePoints}|${names}` !== tripShown) {
+      tripShown = `${routePoints}|${names}`;
+      document.body.dataset["carRoute"] = String(routePoints);
+      document.body.dataset["carPins"] = names;
+    }
+  };
+  /** The trip's drawing, kept apart from the cars': a fault in one does not take the other with it. */
+  const drawTrip = (): void => {
+    try {
+      showTrip();
+    } catch (error) {
+      console.error("car route:", error);
+      routeLayer.show(() => ({ lines: [], styles: [] }), "");
+      pinLayer.show([], view.camera, canvas.clientHeight);
+    }
   };
   /**
    * The cars' frame (M5-19): Follow from the car panel, the cars moved on
@@ -2152,6 +2168,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     try {
       carsFrame(seconds, drive);
     } catch (error) {
+      drawTrip();
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
       trafficCars.reset();
@@ -2196,7 +2213,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       markFollow();
     }
     view.setCars(trafficCars.draws());
-    showTrip();
+    drawTrip();
   };
   carsFrameHook = moveCars;
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */

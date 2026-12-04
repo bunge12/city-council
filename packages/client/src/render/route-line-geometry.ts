@@ -31,16 +31,21 @@ export interface RouteLineArrays {
   indices: Uint32Array;
 }
 
-/** A point on `line` `metres` from its start, clamped to its ends, and the index of the first point past it. */
-function pointAt(line: RoutePolyline, metres: number): { x: number; y: number; z: number; next: number } {
+/**
+ * A point on `line` `metres` from its start, clamped to its ends, the index
+ * of the first point past it, and `at`, the piece it is on. The search starts
+ * at piece `hint`, so points asked for in order walk the line once.
+ */
+function pointAt(line: RoutePolyline, metres: number, hint = 1): { x: number; y: number; z: number; next: number; at: number } {
   const n = line.dist.length;
-  let i = 1;
+  let i = Math.max(1, Math.min(hint, n - 1));
+  if ((line.dist[i - 1] ?? 0) > metres) i = 1;
   while (i < n - 1 && (line.dist[i] ?? 0) < metres) i++;
   const d0 = line.dist[i - 1] ?? 0;
   const d1 = line.dist[i] ?? d0;
   const t = d1 > d0 ? Math.min(1, Math.max(0, (metres - d0) / (d1 - d0))) : 1;
   const lerp = (a: ArrayLike<number>) => (a[i - 1] ?? 0) + ((a[i] ?? 0) - (a[i - 1] ?? 0)) * t;
-  return { x: lerp(line.x), y: lerp(line.y), z: lerp(line.z), next: (line.dist[i] ?? 0) > metres ? i : i + 1 };
+  return { x: lerp(line.x), y: lerp(line.y), z: lerp(line.z), next: (line.dist[i] ?? 0) > metres ? i : i + 1, at: i };
 }
 
 /**
@@ -117,15 +122,15 @@ export function buildRouteLines(lines: readonly RoutePolyline[], styles: readonl
     }
   };
 
-  /** A chevron at `metres` along the line pointing the way it is driven, its arms `size` long. */
-  const chevron = (l: RoutePolyline, metres: number, size: number, lift: number) => {
-    const at = pointAt(l, metres);
-    const ahead = pointAt(l, metres + 0.5);
-    const behind = pointAt(l, metres - 0.5);
+  /** A chevron at `metres` along the line pointing the way it is driven, its arms `size` long. Returns the piece it is on, to start the next one's search from. */
+  const chevron = (l: RoutePolyline, metres: number, size: number, lift: number, hint: number): number => {
+    const behind = pointAt(l, metres - 0.5, hint);
+    const at = pointAt(l, metres, behind.at);
+    const ahead = pointAt(l, metres + 0.5, at.at);
     let dx = ahead.x - behind.x;
     let dz = ahead.z - behind.z;
     const len = Math.hypot(dx, dz);
-    if (len < 1e-9) return;
+    if (len < 1e-9) return at.at;
     dx /= len;
     dz /= len;
     // The tip ahead of the point, the arms back and out to either side, each arm a bar `thick` across.
@@ -145,6 +150,7 @@ export function buildRouteLines(lines: readonly RoutePolyline[], styles: readonl
       const e1 = vertex(endX - dx * thick, y, endZ - dz * thick, arrow);
       idx.push(t0, e0, t1, t1, e0, e1);
     }
+    return at.at;
   };
 
   lines.forEach((l, k) => {
@@ -158,7 +164,8 @@ export function buildRouteLines(lines: readonly RoutePolyline[], styles: readonl
     if (style.arrowEvery <= 0) return;
     const size = style.width * ROUTE_LINE.arrowSize;
     // Not right at either end, where the car or the pin is.
-    for (let m = Math.ceil((start + size) / style.arrowEvery) * style.arrowEvery; m < end - size; m += style.arrowEvery) chevron(l, m, size, ROUTE_LINE.lift + 0.02);
+    let hint = 1;
+    for (let m = Math.ceil((start + size) / style.arrowEvery) * style.arrowEvery; m < end - size; m += style.arrowEvery) hint = chevron(l, m, size, ROUTE_LINE.lift + 0.02, hint);
   });
   return { positions: new Float32Array(pos), colours: new Float32Array(col), indices: new Uint32Array(idx) };
 }

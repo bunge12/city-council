@@ -2,9 +2,10 @@
 // the end of its path, with chevrons pointing the way it drives, and pins
 // that stay one size on screen.
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { pinMetres } from "../src/render/map-pins";
-import { ROUTE_LINE } from "../src/render/config";
+import { MAP_PINS, ROUTE_LINE } from "../src/render/config";
 import { buildRouteLines, routeFrom, type RoutePolyline } from "../src/render/route-line-geometry";
 import { releaseFocus } from "../src/ui/CarPanel";
 
@@ -105,6 +106,14 @@ describe("map pins", () => {
     expect(pinMetres(100, 90, 1000, 30)).toBeCloseTo(6, 6);
     expect(pinMetres(200, 90, 1000, 30)).toBeCloseTo(12, 6);
     expect(pinMetres(100, 90, 0, 30)).toBe(0);
+  });
+
+  it("are the colours of the dots by the origin and destination in the car panel", () => {
+    const css = readFileSync(new URL("../src/ui/ui.css", import.meta.url), "utf8");
+    const dot = (id: string) => new RegExp(`#ui \\.${id}-dot \\{\\s*background: #([0-9a-f]{6});`).exec(css)?.[1];
+    const hex = (n: number) => n.toString(16).padStart(6, "0");
+    expect(dot("car-origin")).toBe(hex(MAP_PINS.origin));
+    expect(dot("car-destination")).toBe(hex(MAP_PINS.destination));
   });
 });
 

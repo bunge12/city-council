@@ -353,6 +353,8 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await expect(panel).toHaveAttribute("data-following", "true");
     // The click leaves no focus on Follow, so Space resumes the game rather than letting the car go.
     expect(await page.evaluate(() => (globalThis as unknown as { document: { activeElement: { id: string } | null } }).document.activeElement?.id ?? "")).not.toBe("car-follow");
+    // The cars are held while the game runs, so the car does not drive on to its end however slow the runner is.
+    await page.evaluate(() => window.cityCouncil.holdCars(true));
     await page.keyboard.press("Space");
     // The page holds the worker's clock: the speed lands on the next step.
     await page.evaluate(() => window.cityCouncil.advance(1));
@@ -362,7 +364,9 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await testInfo.attach("Space resumes the game and the car is still followed", { path: `${SHOTS}/car-follow-space.png`, contentType: "image/png" });
     // Paused again for the camera moves, so the car stands still while they are checked.
     await setSpeed(page, 0);
+    await page.evaluate(() => window.cityCouncil.holdCars(false));
 
+    const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
     const pose = () =>
       page.evaluate(async (id) => {
         const camera = await window.cityCouncil.camera;
@@ -370,7 +374,6 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
         const c = window.cityCouncil.cars().cars.find((c) => c.id === id);
         return { x: p.target.x, z: p.target.z, distance: p.distance, yaw: p.yaw, car: c ? { x: c.x, z: c.z } : null, following: document.querySelector("#car-panel")?.getAttribute("data-following") };
       }, car.id);
-    const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
     const before = await pose();
     expect(before.car).not.toBeNull();
     // The wheel off to one side zooms on the car, not on the ground under the pointer.
@@ -384,9 +387,9 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await page.mouse.down({ button: "right" });
     await page.mouse.move(box.x + box.width * 0.5 + 160, box.y + box.height * 0.55, { steps: 8 });
     await page.mouse.up({ button: "right" });
-    // Page Up tilts it, from the keyboard.
+    // Page Up tilts it, from the keyboard: held for two frames, which read the keys held.
     await page.keyboard.down("PageUp");
-    await page.waitForTimeout(150);
+    await twoFrames();
     await page.keyboard.up("PageUp");
     await twoFrames();
     const after = await pose();
@@ -400,7 +403,7 @@ test("cars drive the assigned routes at street level, and a clicked car shows it
     await testInfo.attach("a followed car, the camera turned and zoomed round it", { path: `${SHOTS}/car-follow-turned.png`, contentType: "image/png" });
     // A pan, by keys or drag, lets the car go.
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(150);
+    await twoFrames();
     await page.keyboard.up("KeyW");
     await expect(panel).toHaveAttribute("data-following", "false");
     await page.locator("#car-panel .stats-close").click();
