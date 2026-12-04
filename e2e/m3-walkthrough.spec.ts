@@ -438,7 +438,9 @@ async function readout(page: Page, id: number): Promise<Record<string, string>> 
   );
   await frames(page);
   await settleBuilt(page);
-  await hoverBuilding(page, id);
+  // At the middle of its lot on the ground: the readout finds the building under the ground point the pointer's ray
+  // meets, and past the roof of a tower that point lands well beyond its lot (#486, where a tower was the first abandoned).
+  await hover(page, top.x, top.z);
   const r = page.locator("#building-readout");
   await expect(r).toBeVisible();
   await expect(r).toHaveAttribute("data-building", String(id));
