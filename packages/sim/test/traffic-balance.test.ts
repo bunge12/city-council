@@ -19,14 +19,19 @@
 // between the grids, and the avenue's fall from about 17,700 to 14,400,
 // though the cars between the grids rose from about 17,700 to 21,000 over
 // the same days: the first read is after four blends from an empty road,
-// short of settled, and the town keeps running.
+// short of settled, and the town keeps running. Since M5-30 (#569) routes
+// the morning peak every game day, four landings are four days, not
+// sixteen. The density 1 town's 0% and the density 3 district's figures
+// are the same; the bypass takes 66% of the
+// morning cars between the grids, and the avenue's fall from about 17,700
+// to 6,700, with about 19,800 between the grids.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { step, type SimState } from "../src/index";
 import { roadTypeIndex } from "../src/roads/balance";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { assignmentPeriod } from "../src/traffic/assign";
+import { assignmentRoutes } from "../src/traffic/assign";
 import { MORNING_PEAK, trafficRoadVolume, trafficWorstLoad } from "../src/traffic/traffic";
 import { AVENUE_NORTH, AVENUE_SOUTH, BYPASS_NORTH, BYPASS_SOUTH, commuteTown, send } from "./commute-town";
 import { assignmentOn } from "./assignment-switch";
@@ -47,12 +52,12 @@ beforeAll(() => {
 });
 afterAll(() => restore());
 
-/** Steps until `landings` more jobs that routed the morning peak have landed, as `assignmentPeriod` names a job's period (#478). M5-30 (#569) changes which jobs route it, and this with it. */
+/** Steps until `landings` more jobs that routed the morning peak have landed, as `assignmentRoutes` names a job's periods: since M5-30 (#569), every game day's (#478). */
 function morningLandings(state: SimState, landings: number): void {
   for (let n = 0; n < landings; n++) {
     const from = state.traffic.from;
     let k = 0;
-    while (state.traffic.from === from || assignmentPeriod(state.traffic.from) !== MORNING_PEAK) {
+    while (state.traffic.from === from || !assignmentRoutes(state.traffic.from, MORNING_PEAK)) {
       step(state);
       if (++k > 10 * 100) throw new Error("no morning peak assignment landed in ten game days");
     }
