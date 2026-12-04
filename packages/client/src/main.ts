@@ -77,7 +77,7 @@ import { connectionMarks } from "./render/connection-marks-geometry";
 import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -133,8 +133,10 @@ import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
 import { distanceAt } from "./render/car-path";
+import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
+import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
-import { goingLabel } from "./ui/CarPanel";
+import { goingLabel, tripEnds } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -2049,12 +2051,92 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const q = rig.pose;
     return `${q.target.x},${q.target.z},${q.distance},${q.yaw},${q.pitch}`;
   };
-  /** The pose the camera was left in after following a car last frame, or null when no car is followed. */
-  let followPose: string | null = null;
+  /**
+   * Where following a car left the camera last frame: the player's pan count and the target,
+   * or null when no car is followed. Turning, tilting and zooming keep the car (#619); a pan,
+   * or anything else that moves the target, lets it go.
+   */
+  let followMark: { pans: number; x: number; z: number } | null = null;
+  const followKept = (): boolean => followMark !== null && followMark.pans === controls.panned() && followMark.x === rig.pose.target.x && followMark.z === rig.pose.target.z;
+  const markFollow = (): void => {
+    followMark = { pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z };
+  };
+  // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
+  controls.holdTarget(() => trafficCars.followed() !== null);
+  /** The route still to drive and the pins of the car panel's car (#619). */
+  const routeLayer = createGpsRouteLayer(view.scene, "car route");
+  const pinLayer = createMapPinLayer(view.scene);
+  const pins: MapPin[] = [];
+  /** The panel's trip ends' pins, kept while the panel shows the same car and the mirror has not changed: a new city or a lot gone moves them. */
+  let endPins: { key: string; pins: MapPin[] } | null = null;
+  /** What the body's test attributes say now, written only when it changes. */
+  let tripShown = "";
+  /** The middle of building `id`'s lot on the ground, `MAP_PINS.lotLift` up, or null when it is gone. */
+  const lotPin = (id: number, colour: number): MapPin | null => {
+    const c = mirror.building(id)?.corners;
+    if (!c || c.length < 2) return null;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < c.length; i += 2) {
+      x += c[i] ?? 0;
+      z += c[i + 1] ?? 0;
+    }
+    x /= c.length / 2;
+    z /= c.length / 2;
+    return { x, y: heightAt(hooks.terrain, x, z) + MAP_PINS.lotLift, z, colour };
+  };
+  /** Draws the panel's car's route ahead of it, a pin over it and a pin over each end of its trip, or none with no panel. */
+  const showTrip = (): void => {
+    const panel = useCarPanel.getState();
+    pins.length = 0;
+    let routePoints = 0;
+    if (!panel.car) {
+      endPins = null;
+    } else {
+      const key = `${panel.car.id}|${mirrorVersion}`;
+      if (endPins?.key !== key) {
+        const { origin, destination } = tripEnds(panel.car);
+        endPins = { key, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
+      }
+      pins.push(...endPins.pins);
+    }
+    const car = panel.car && !panel.arrived ? trafficCars.car(panel.car.id) : null;
+    if (car) {
+      pins.push({ x: car.at.x, y: car.at.y + MAP_PINS.carLift, z: car.at.z, colour: MAP_PINS.car });
+      // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
+      const c = view.camera.position;
+      const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel));
+      const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
+      const width = (1 + ROUTE_LINE.rebuildScale) ** step;
+      // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
+      routePoints = routeLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
+      routeLayer.hideBefore(distanceAt(car.path, car.seconds));
+    } else {
+      routeLayer.show(() => ({ lines: [], styles: [] }), "");
+    }
+    pinLayer.show(pins, view.camera, canvas.clientHeight);
+    const names = pins.map((p) => (p.colour === MAP_PINS.car ? "car" : p.colour === MAP_PINS.origin ? "origin" : "destination")).join(" ");
+    if (`${routePoints}|${names}` !== tripShown) {
+      tripShown = `${routePoints}|${names}`;
+      document.body.dataset["carRoute"] = String(routePoints);
+      document.body.dataset["carPins"] = names;
+    }
+  };
+  /** The trip's drawing, kept apart from the cars': a fault in one does not take the other with it. */
+  const drawTrip = (): void => {
+    try {
+      showTrip();
+    } catch (error) {
+      console.error("car route:", error);
+      routeLayer.show(() => ({ lines: [], styles: [] }), "");
+      pinLayer.show([], view.camera, canvas.clientHeight);
+    }
+  };
   /**
    * The cars' frame (M5-19): Follow from the car panel, the cars moved on
    * their own clock unless the game is paused, the followed car kept under the camera until it
-   * arrives or the player moves the camera, and the cars handed to the view.
+   * arrives or the player pans the camera, and the cars handed to the view.
    */
   /** World point (x, y, z) on screen, or null when it is behind the camera. */
   const projectAhead = (x: number, y: number, z: number): { x: number; y: number } | null => {
@@ -2079,6 +2161,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       console.error("cars:", error);
       trafficCars.reset();
       view.setCars([]);
+      // After the reset, so the route and pins of a car now gone go with it.
+      drawTrip();
     }
   };
   const carsFrame = (seconds: number, drive: boolean): void => {
@@ -2086,7 +2170,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const want = panel.following && panel.car ? panel.car.id : null;
     if (want !== trafficCars.followed()) {
       trafficCars.follow(want);
-      followPose = null;
+      followMark = null;
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
     // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
@@ -2095,8 +2179,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: drive && (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
-    // The camera ends where the followed car stopped, unless the player moved it since the last frame.
-    if (arrived && arrived.id === wasFollowed && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
+    // The camera ends where the followed car stopped, unless the player panned it since the last frame.
+    if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
     const shown = useCarPanel.getState();
@@ -2107,18 +2191,19 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
     }
     const id = trafficCars.followed();
-    if (id === null) followPose = null;
-    else if (followPose !== null && poseKey() !== followPose) {
-      // The player moved the camera: the car is let go.
+    if (id === null) followMark = null;
+    else if (followMark !== null && !followKept()) {
+      // The player panned the camera: the car is let go.
       trafficCars.follow(null);
-      followPose = null;
+      followMark = null;
       useCarPanel.setState({ following: false });
     } else {
       const car = trafficCars.car(id);
       if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
-      followPose = poseKey();
+      markFollow();
     }
     view.setCars(trafficCars.draws());
+    drawTrip();
   };
   carsFrameHook = moveCars;
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */

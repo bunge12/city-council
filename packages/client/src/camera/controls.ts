@@ -12,6 +12,11 @@
 // and the right drag orbits there. Keyboard: WASD or arrows pan, Q and E turn,
 // Page Up and Page Down tilt (issue 116; R is the road tool), + and - zoom
 // on the screen centre.
+//
+// While the page holds the target, as it does on a followed car (#619), the
+// wheel and + and - zoom on the target instead, so the car stays in the
+// middle, and turning and tilting go round it as always. Only a pan moves
+// the camera off it: `panned` counts the pans the player made.
 
 import { Mesh, MeshBasicNodeMaterial, RingGeometry, type Scene } from "three/webgpu";
 import { CAMERA_SPEEDS, CLICK_SLOP, CURSOR_MARKER_SCALE } from "./config";
@@ -38,6 +43,10 @@ export interface CameraControls {
   onRightClick(listener: () => void): void;
   /** Called for a double click whose second press was a click, after both clicks have been picked. */
   onDoubleClick(listener: () => void): void;
+  /** Pans the player made, by drag or key, since the page opened: a followed car is let go when it changes (#619). */
+  panned(): number;
+  /** While `held()` is true, zooming keeps the target where it is rather than the ground under the cursor (#619). */
+  holdTarget(held: (() => boolean) | null): void;
   /** Hands left drags to a tool while `handler.active()` is true, or back to panning with null. */
   setToolDrag(handler: ToolDragHandler | null): void;
   dispose(): void;
@@ -98,6 +107,13 @@ export function createCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
   let alt = false;
   let shift = false;
   let toolDrag: ToolDragHandler | null = null;
+  let pans = 0;
+  let targetHeld: (() => boolean) | null = null;
+  /** Zooms by `factor` at screen point (sx, sy), or on the target while the page holds it. */
+  const zoomBy = (factor: number, sx: number, sy: number): void => {
+    if (targetHeld?.()) rig.zoom(factor);
+    else rig.zoomAt(factor, sx, sy);
+  };
 
   const marker = new Mesh(
     new RingGeometry(0.55, 1, 32).rotateX(-Math.PI / 2),
@@ -149,7 +165,10 @@ export function createCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
         toolDrag?.move({ x: drag.lastX, y: drag.lastY }, p);
       }
     } else if (drag.moved) {
-      if (drag.kind === "pan") rig.dragTo(p.x, p.y);
+      if (drag.kind === "pan") {
+        rig.dragTo(p.x, p.y);
+        pans++;
+      }
       else rig.orbit(-(p.x - drag.lastX) * CAMERA_SPEEDS.dragYaw, (p.y - drag.lastY) * CAMERA_SPEEDS.dragPitch);
     }
     drag.lastX = p.x;
@@ -186,7 +205,7 @@ export function createCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     // Lines and pages to pixels, roughly, so every mouse zooms at a similar pace.
     const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     const p = local(e);
-    rig.zoomAt(Math.exp(e.deltaY * scale * CAMERA_SPEEDS.wheelZoom), p.x, p.y);
+    zoomBy(Math.exp(e.deltaY * scale * CAMERA_SPEEDS.wheelZoom), p.x, p.y);
   }
 
   function isField(el: HTMLElement): boolean {
@@ -273,13 +292,14 @@ export function createCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
         const fx = -Math.sin(yaw);
         const fz = -Math.cos(yaw);
         rig.pan((fx * fwd - fz * side) * step, (fz * fwd + fx * side) * step);
+        pans++;
       }
       const turn = has("turnRight") - has("turnLeft");
       const tilt = has("tiltUp") - has("tiltDown");
       if (turn !== 0 || tilt !== 0) rig.orbit(turn * CAMERA_SPEEDS.keyYaw * dt, tilt * CAMERA_SPEEDS.keyPitch * dt);
       const zoom = has("zoomOut") - has("zoomIn");
       if (zoom !== 0) {
-        rig.zoomAt(Math.exp(zoom * CAMERA_SPEEDS.keyZoom * dt), canvas.clientWidth / 2, canvas.clientHeight / 2);
+        zoomBy(Math.exp(zoom * CAMERA_SPEEDS.keyZoom * dt), canvas.clientWidth / 2, canvas.clientHeight / 2);
       }
     }
 
@@ -304,6 +324,10 @@ export function createCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     onPick: (l) => pickListeners.push(l),
     onRightClick: (l) => rightClickListeners.push(l),
     onDoubleClick: (l) => doubleClickListeners.push(l),
+    panned: () => pans,
+    holdTarget(held) {
+      targetHeld = held;
+    },
     setToolDrag(handler) {
       toolDrag = handler;
     },

@@ -1685,6 +1685,24 @@ kbd {
   opacity: 0.7;
 }
 
+/* The colour of the pin over each end of the trip on the map (#619): MAP_PINS in render/config.ts. */
+#ui .car-place-dot {
+  flex: none;
+  align-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+}
+
+#ui .car-origin-dot {
+  background: #2e9e4f;
+}
+
+#ui .car-destination-dot {
+  background: #d64545;
+}
+
 /* The car panel's progress to its destination. */
 #car-progress {
   display: flex;

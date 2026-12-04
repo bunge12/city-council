@@ -193,6 +193,20 @@ describe("camera rig", () => {
     expect(r.pickGround(viewport.width / 2, viewport.height / 2)).not.toBeNull();
   });
 
+  it("zooming on the target keeps the target where it is, as on a followed car (#619)", () => {
+    const { rig: r } = rig();
+    r.setPose([5000, 2500, 8000], [5000, 0, 5500]);
+    const { x, z } = r.pose.target;
+    const before = r.pose.distance;
+    r.zoom(0.5);
+    expect(r.pose.distance).toBeCloseTo(before / 2, 6);
+    r.orbit(0.4, -0.1);
+    r.zoom(1.3);
+    expect([r.pose.target.x, r.pose.target.z]).toEqual([x, z]);
+    for (let k = 0; k < 50; k++) r.zoom(0.25);
+    expect(r.pose.distance).toBe(CAMERA_LIMITS.minDistance);
+  });
+
   it("zooming keeps the ground under the cursor where it was", () => {
     const { rig: r } = rig();
     r.setPose([5000, 2500, 8000], [5000, 0, 5500]);

@@ -1,4 +1,5 @@
 import { TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
+import type { MouseEvent } from "react";
 import { useServices } from "./hooks";
 import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
 
@@ -9,8 +10,20 @@ import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
 // order it drives between them), each a button that takes the camera there.
 // A bar shows how far along its route the car is: it appears where its
 // route enters the view, not at its origin. Follow keeps the camera on the
-// car. Escape closes the panel. The figures
-// come from the sim's `tripPops`; it sends nothing.
+// car while the player turns, tilts and zooms; a pan lets it go. Escape
+// closes the panel. The figures come from the sim's `tripPops`; it sends
+// nothing.
+//
+// While the panel is open the map shows the car's route still to drive, a
+// pin over the car and a pin over each end of its trip, green at the origin
+// and red at the destination, as the dots by their names here (#619, drawn
+// by main.ts). A button clicked with the mouse lets go of focus, so Space
+// still pauses and resumes the game rather than pressing it again.
+
+/** A click from the mouse leaves no focus on its button, so Space goes to the game (#619). A key press keeps focus there. */
+export function releaseFocus(e: MouseEvent<HTMLElement>): void {
+  if (e.detail > 0) e.currentTarget.blur();
+}
 
 /** What the place line is called for a trip: a shopper's shop, otherwise the workplace. */
 export function placeLabel(trip: number): string {
@@ -71,7 +84,19 @@ function End({ id, end }: { id: string; end: TripEnd }) {
   const { showBuilding } = useServices();
   return (
     <dd>
-      <button type="button" className="car-place" id={id} data-building={String(end.building)} data-role={end.role} title={`Go to ${end.name}`} onClick={() => showBuilding(end.building)}>
+      <button
+        type="button"
+        className="car-place"
+        id={id}
+        data-building={String(end.building)}
+        data-role={end.role}
+        title={`Go to ${end.name}`}
+        onClick={(e) => {
+          releaseFocus(e);
+          showBuilding(end.building);
+        }}
+      >
+        <span className={`car-place-dot ${id}-dot`} aria-hidden="true" />
         <span className="car-place-name">{end.name}</span>
         <span className="car-place-kind">{end.label}</span>
       </button>
@@ -126,7 +151,12 @@ export function CarPanel() {
       {/* Once it has arrived the progress row says so, and there is nothing left to follow. */}
       {arrived ? null : (
         <div className="actions">
-          <button type="button" id="car-follow" aria-pressed={following} onClick={() => useCarPanel.setState({ following: !following })}>
+          <button type="button" id="car-follow" aria-pressed={following}
+            onClick={(e) => {
+              releaseFocus(e);
+              useCarPanel.setState({ following: !following });
+            }}
+          >
             {following ? "Stop following" : "Follow"}
           </button>
         </div>
