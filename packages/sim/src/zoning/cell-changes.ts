@@ -11,6 +11,7 @@
 
 import type { RoadNetwork } from "../roads/network";
 import { segmentOfSlot, type CellState } from "./cells";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * A painted cell is kept as `segment * CELL_KEY_STRIDE + its place in the
@@ -42,7 +43,7 @@ interface Recorder {
   paintedCount: number;
 }
 
-const recorders = new WeakMap<RoadNetwork, Recorder>();
+const recorders = new DerivedCache<RoadNetwork, Recorder>();
 
 /**
  * Starts recording changes to the cells along `net`, if nothing is yet.

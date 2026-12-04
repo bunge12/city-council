@@ -63,6 +63,7 @@ import type { LandGrids } from "../landvalue/grids";
 import { LAND_VALUE_BALANCE, falloff } from "../landvalue/balance";
 import { waterDistanceAt } from "../landvalue/water";
 import { CHUNKS_PER_SIDE } from "../chunks";
+import { DerivedCache } from "../derived-cache";
 
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 /** Copied, as candidates.ts copies it: under the test runner each read of an import costs a property read (issue #306). */
@@ -144,7 +145,7 @@ interface BuildingIndex {
   lost: Set<number>;
 }
 
-const live = new WeakMap<BuildingState, BuildingIndex>();
+const live = new DerivedCache<BuildingState, BuildingIndex>();
 
 /**
  * The `width` columns of a lot from `first` on, or null if `first` is not

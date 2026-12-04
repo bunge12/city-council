@@ -19,6 +19,7 @@ import type { SimState } from "../state";
 import { notePopBuilding } from "./changes";
 import { noteOpening } from "./opening-changes";
 import { NO_HOME, NO_WORK, POP_ALIVE, POP_LEVELS, SATISFACTION_MAX, popWorkers, type PopState } from "./pops";
+import { DerivedCache } from "../derived-cache";
 
 const NONE = -1;
 
@@ -51,7 +52,7 @@ export interface PopIndex {
   workPrev: Int32Array;
 }
 
-const indexes = new WeakMap<PopState, PopIndex>();
+const indexes = new DerivedCache<PopState, PopIndex>();
 
 /** An Int32Array of `length` holding `array` and `fill` past it. */
 function grown(array: Int32Array, length: number, fill: number): Int32Array {

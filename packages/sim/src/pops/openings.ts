@@ -53,6 +53,7 @@ import { countZoneJobs, jobsUpToLevel, openJobsFrom, type ZoneJobs } from "./ope
 import { takeOpeningNotes, watchOpenings } from "./opening-changes";
 import { POP_LEVELS, type PopState } from "./pops";
 import { popIndexOf } from "./where";
+import { DerivedCache } from "../derived-cache";
 
 /** By type index: jobs per cell, 0 for a type with none. */
 const JOBS_PER_CELL = Float64Array.from(BUILDING_TYPES, (t) => (t.jobsPerCell > 0 ? t.jobsPerCell : 0));
@@ -98,10 +99,10 @@ export interface Openings {
   countedZone: Uint8Array;
 }
 
-const live = new WeakMap<PopState, Openings>();
+const live = new DerivedCache<PopState, Openings>();
 
 /** By network: how many nodes and segments have come or gone since anything here first watched it. */
-const roadCounts = new WeakMap<RoadNetwork, { changes: number }>();
+const roadCounts = new DerivedCache<RoadNetwork, { changes: number }>();
 
 /** A count that moves with every change of `net`'s nodes or segments, from when it is first asked for. */
 function roadChanges(net: RoadNetwork): number {

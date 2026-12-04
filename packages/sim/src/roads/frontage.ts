@@ -26,6 +26,7 @@
 
 import { NONE, NO_TIER, isSegment, setSegmentTiers, type RoadNetwork } from "./network";
 import { blockById, blockIndexOf, blockOnSide, type Block, type BlockIndex } from "./blocks";
+import { DerivedCache } from "../derived-cache";
 
 /** Whether (ux, uz) and (vx, vz) point within 30 degrees of each other, or of opposite ways when `opposite`. */
 function within30(ux: number, uz: number, vx: number, vz: number, opposite: boolean): boolean {
@@ -39,7 +40,7 @@ function within30(ux: number, uz: number, vx: number, vz: number, opposite: bool
 type Tiers = Map<number, number>;
 
 /** Tiers by block row. A block walked again is a new row, so a stale entry is never read. */
-const cache = new WeakMap<Block, Tiers>();
+const cache = new DerivedCache<Block, Tiers>();
 
 function tiersOf(net: RoadNetwork, block: Block): Tiers {
   const known = cache.get(block);

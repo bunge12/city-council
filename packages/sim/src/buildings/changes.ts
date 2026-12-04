@@ -5,6 +5,7 @@
 // first time a host asks for it.
 
 import type { BuildingState } from "./buildings";
+import { DerivedCache } from "../derived-cache";
 
 interface Recorder {
   ids: Set<number>;
@@ -12,7 +13,7 @@ interface Recorder {
   free: Int32Array;
 }
 
-const recorders = new WeakMap<BuildingState, Recorder>();
+const recorders = new DerivedCache<BuildingState, Recorder>();
 
 /** Starts recording changes to `b`, if nothing is yet. */
 export function recordBuildingChangesOf(b: BuildingState): void {

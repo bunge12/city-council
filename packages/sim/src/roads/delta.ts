@@ -49,6 +49,7 @@ import { markOutsideStale } from "./outside";
 import { markRoadUpkeepStale } from "../economy/upkeep";
 import { existingCongestedGraph } from "./junctions";
 import { NO_EDGE, existingRoutingGraph, refreshRoutingSegment } from "./routing";
+import { DerivedCache } from "../derived-cache";
 
 type NodeKey = (typeof NODE_ARRAYS)[number];
 type SegKey = (typeof SEG_ARRAYS)[number];
@@ -98,7 +99,7 @@ interface Recorder {
   segFree: Int32Array;
 }
 
-const recorders = new WeakMap<RoadNetwork, Recorder>();
+const recorders = new DerivedCache<RoadNetwork, Recorder>();
 
 /** Marks `node` and every segment in its list. */
 function markNodeAndList(net: RoadNetwork, rec: Recorder, node: number): void {

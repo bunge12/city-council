@@ -31,6 +31,7 @@ import { cellQuadInto, cellUnderPiece, openCellsUnderPieces, plannedSurface, syn
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { quadBoxInto } from "../zoning/shape";
 import { ITEM_GEOM, ITEM_ROAD, PLAN_ALIVE, PLAN_RESERVED, type PlanView } from "./plans";
+import { DerivedCache } from "../derived-cache";
 
 /** The side of the squares the pieces are filed in, metres. */
 const BUCKET = 64;
@@ -49,7 +50,7 @@ interface Reserved {
 
 const NONE: Reserved = { pieces: new Float64Array(0), boxes: new Float64Array(0), buckets: new Map(), items: new Map() };
 
-const known = new WeakMap<PlanView, Reserved>();
+const known = new DerivedCache<PlanView, Reserved>();
 
 const bucketKey = (i: number, j: number): number => i * 65_536 + j;
 
@@ -182,7 +183,7 @@ export function reservedSlots(state: SimState): number[] {
 }
 
 /** By the buildings object the grower's candidates are kept by: the plans the grower last looked at. Not state. */
-const lastSeen = new WeakMap<BuildingState, PlanView>();
+const lastSeen = new DerivedCache<BuildingState, PlanView>();
 
 /**
  * Notes, for the grower's set-aside cells, the cells under ground reserved

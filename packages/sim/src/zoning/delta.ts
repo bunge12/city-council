@@ -24,6 +24,7 @@ import { ZONING_BALANCE } from "./balance";
 import { CELL_KEY_STRIDE, drainCellChanges, recordCellChangesOf } from "./cell-changes";
 import { followCells } from "./cell-index";
 import { DENSITY_NONE, ZONE_NONE, cellCountOf, type CellState } from "./cells";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * The cells that changed, as a delta message carries them. Plain fields and
@@ -126,7 +127,7 @@ const NO_IDS = new Int32Array(0);
 // (cell-index.ts, `spare`). A layout is about 6 MB on a big city, and a new
 // one for every road change keeps the garbage collector busy enough to
 // stall whatever shares the thread. Not state.
-const spares = new WeakMap<RoadNetwork, { zone: Uint8Array; density: Uint8Array }>();
+const spares = new DerivedCache<RoadNetwork, { zone: Uint8Array; density: Uint8Array }>();
 
 /**
  * An array of `length` for a new layout: a view on the spare buffer when it

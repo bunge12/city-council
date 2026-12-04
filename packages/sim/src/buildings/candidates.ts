@@ -57,6 +57,7 @@ import {
   type LotOrder,
 } from "./lot-order";
 import type { LandGrids } from "../landvalue/grids";
+import { DerivedCache } from "../derived-cache";
 
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 /** Zone numbers run from 1 to this. Counts at index 0 are for every zone together. */
@@ -100,7 +101,7 @@ interface Candidates {
   changed: number[];
 }
 
-const live = new WeakMap<BuildingState, Candidates>();
+const live = new DerivedCache<BuildingState, Candidates>();
 
 /**
  * The building on each cell, by segment and place in its run, as

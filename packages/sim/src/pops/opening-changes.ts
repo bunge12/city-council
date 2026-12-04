@@ -9,8 +9,9 @@
 // and buildings.ts each time a building comes or goes.
 
 import type { PopState } from "./pops";
+import { DerivedCache } from "../derived-cache";
 
-const notes = new WeakMap<PopState, Set<number>>();
+const notes = new DerivedCache<PopState, Set<number>>();
 
 /** Starts noting changes to `p`'s workplaces from now on, dropping any noted before. */
 export function watchOpenings(p: PopState): void {

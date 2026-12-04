@@ -11,6 +11,7 @@
 // buildings whose numbers differ from them.
 
 import type { PopState } from "./pops";
+import { DerivedCache } from "../derived-cache";
 
 interface Recorder {
   /** Buildings touched since the last drain. */
@@ -20,7 +21,7 @@ interface Recorder {
   filled: Int32Array;
 }
 
-const recorders = new WeakMap<PopState, Recorder>();
+const recorders = new DerivedCache<PopState, Recorder>();
 
 /** Starts recording changes to `p`, if nothing is yet, from the numbers `people` and `filled` hold now. */
 export function recordPopChangesOf(p: PopState, people: Int32Array, filled: Int32Array): void {

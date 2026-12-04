@@ -68,6 +68,7 @@ import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLi
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
 import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "./traffic/traffic";
+import { DerivedCache } from "./derived-cache";
 
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
@@ -211,7 +212,7 @@ interface TravelTimes {
   heapNode: Int32Array;
 }
 
-const live = new WeakMap<RoadNetwork, TravelTimes>();
+const live = new DerivedCache<RoadNetwork, TravelTimes>();
 
 /** The travel times of `net`, watching it for changes from now on, with no table built yet if it has none. */
 function watched(net: RoadNetwork): TravelTimes {
