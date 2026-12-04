@@ -3,7 +3,7 @@
 // blocks, where the zoning cells are, which building stands on each, the
 // grower's candidates and the cells it has set aside, who lives and works in each building, the
 // travel times between zones, which pieces of road reach outside, the
-// yearly road upkeep, and the grid of expropriation records. See "Derived data" in the PRD.
+// yearly road upkeep, the land value grids, and the grid of expropriation records. See "Derived data" in the PRD.
 //
 // The terrain is cached by seed (terrain/cache.ts). Each other one is cached
 // by the state object it comes from and built from its
@@ -12,7 +12,7 @@
 
 import { candidateCount, candidatesBuilt, prepareCandidates } from "./buildings/candidates";
 import { setAsideCellsWithNoLot } from "./buildings/grower";
-import { landGrids, prepareBuildingIndex, segmentBuildings } from "./buildings/where";
+import { catchUpLandGrids, landGrids, prepareBuildingIndex, segmentBuildings } from "./buildings/where";
 import { reserveBuildingRoom } from "./buildings/buildings";
 import { blockIndexOf, existingBlockIndex, listBlocks, settleBlocks } from "./roads/blocks";
 import { popIndexOf } from "./pops/where";
@@ -106,4 +106,17 @@ export function catchUpDerived(state: SimState): void {
   if (blocks) settleBlocks(blocks);
   catchUpOutside(state.roads);
   if (candidatesBuilt(state) && cellsLaidOut(state)) candidateCount(state, syncCells(state), () => segmentBuildings(state));
+}
+
+/**
+ * Brings the derived data that follows the traffic up to date once a
+ * background job has landed, in the step right after the landing (step.ts):
+ * the road noise and congestion land values read, when built. Each part of
+ * an assignment's landing then pays its own catch-up in the background
+ * jobs' time, as `assignment.landPart` in budgets.json measures it, and not
+ * in whichever system first reads a land value (#626). Derived: when it
+ * catches up changes nothing the sim decides.
+ */
+export function catchUpAfterJobs(state: SimState): void {
+  catchUpLandGrids(state);
 }
