@@ -10,7 +10,7 @@ Play the current build at <https://bunge12.github.io/city-council/>. It is redep
 
 ## Where it stands
 
-It is early. You can lay out a road network on a generated map, zone the land along it and watch a town grow. People move in, take jobs and leave when there are none. Every road costs money, buildings pay tax, and the city keeps one budget that closes once a game month.
+It is early. You can lay out a road network on a generated map, zone the land along it and watch a town grow. People move in, take jobs and leave when there are none. Every road costs money, buildings pay tax, and the city keeps one budget that closes once a game month. Commuters, shoppers and freight load the roads, and a congested road slows the city down.
 
 M0, the foundation, is done:
 
@@ -66,7 +66,19 @@ M4, the economy, is done:
 - Money sounds, and money in the activity log beside each command
 - Scale checks of the same three cities with a treasury, tax rates, a loan and City Hall in them
 
-M5, traffic, is in progress: a plan mode that drafts and prices roads before anything is built, highways with ramps, overpasses and tunnels, commutes, shopping trips and freight loaded onto the roads as flows, congestion that feeds back into demand, land value and taxes, a traffic overlay, and cars on screen that each stand for real people. The spec and its issues are in [docs/milestones/M5.md](docs/milestones/M5.md).
+M5, traffic, is done:
+
+- A Plan switch that turns the road, grid, upgrade and bulldoze tools into drafting tools: named plans that show their full cost, reserve their ground and build all or a picked part in one click
+- Highways, which open at the Small city milestone, built raised, lowered or at grade, with ramps, overpasses and tunnels, so an interchange can be built by hand (one-click interchanges and roundabouts are M5.6)
+- An elevated road clears the buildings under it and is noisy beside it. A tunnel costs more and leaves the ground above as it was
+- Commutes, shopping trips and freight loaded onto the roads as flows in four periods of the day, routed in a background worker once a game day and landed on a fixed tick
+- A traffic overlay that colours each road from free to far over capacity, and a click on a road that shows where its traffic comes from and goes to
+- Long commutes lower residential demand, congestion and road noise lower land value, and the average commute is graphed in the statistics panel
+- Cars at street level that drive routes the sim assigned, each standing for real people, with a panel for any car and a camera that follows it
+- Traffic and industry sounds at street level and a city hum further out
+- Scale checks of the routing on the three test cities, the largest with 500,000 residents
+
+M5.5, the look, is next: the city made to look real in daylight, with no change to the sim. Its spec will be written in docs/milestones/M5.5.md.
 
 ## Roadmap
 
@@ -79,7 +91,7 @@ Fourteen milestones, built in order. There are no dates. The full table, with th
 | M2 | Zoning and buildings | Done |
 | M3 | Demand | Done |
 | M4 | Economy | Done |
-| M5 | Traffic | In progress |
+| M5 | Traffic | Done |
 | M5.5 | Look | |
 | M5.6 | Interchange and roundabout tools | |
 | M6 | Public transport: buses | |
