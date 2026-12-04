@@ -233,8 +233,8 @@ export class Ambience {
       this.quiet[name] = level > 0 ? 0 : this.quiet[name] + frame;
       return this.quiet[name] < HUM.linger;
     };
-    // Traffic waits for its loops, made a slice a frame while the ambience can be heard (#620), so making them holds up no frame.
-    const loopsMade = blocked === null && makeTrafficLoops(TRAFFIC_SOUND.slicesPerFrame) !== null;
+    // Traffic waits for its loops, made a couple of milliseconds a frame while the ambience can be heard (#620), so no frame waits for all of them.
+    const loopsMade = blocked === null && makeTrafficLoops(Infinity, TRAFFIC_SOUND.msPerFrame) !== null;
     const trafficPlaying = this.engine.hold("traffic", wanted("traffic", traffic) && loopsMade, this.startTrafficHeld, true);
     const industryPlaying = this.engine.hold("industry", wanted("industry", industry), startIndustry, true);
     const humPlaying = this.engine.hold("hum", wanted("hum", hum), startHum, true);

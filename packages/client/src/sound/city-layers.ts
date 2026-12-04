@@ -130,7 +130,7 @@ const trafficLoops = new WeakMap<SoundContext, { flow: AudioBuffer; jam: AudioBu
 function trafficBuffers(ctx: SoundContext): { flow: AudioBuffer; jam: AudioBuffer } {
   const kept = trafficLoops.get(ctx);
   if (kept) return kept;
-  // In play the ambience has made the loops a slice a frame before it starts the traffic; anything else makes them now.
+  // In play the ambience has made the loops a little each frame before it starts the traffic; anything else makes them now.
   const loops = makeTrafficLoops(Infinity);
   if (!loops) throw new Error("the traffic's loops were not made");
   const buffer = (data: Float32Array): AudioBuffer => {
@@ -157,7 +157,9 @@ export interface TrafficSource {
 export function startTraffic(ctx: SoundContext, out: AudioNode, mix: TrafficMix = trafficMix(0, 0)): TrafficSource {
   const { flow, jam } = trafficBuffers(ctx);
   const level = gainAt(ctx, TRAFFIC_SOUND.gain);
-  const fade = gainAt(ctx, 1);
+  // The loops start part way through a car, so the traffic fades in rather than start on a step.
+  const fade = gainAt(ctx, 0);
+  fade.gain.linearRampToValueAtTime(1, ctx.currentTime + TRAFFIC_SOUND.fadeIn);
   level.connect(fade);
   fade.connect(out);
   const now = ctx.currentTime;

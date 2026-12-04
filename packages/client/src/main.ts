@@ -2574,7 +2574,7 @@ declare global {
         ambience: () => AmbienceReport;
         /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
         layersCost: (seconds?: number) => Promise<LayersCost>;
-        /** Makes the traffic's loops now, which play otherwise makes a slice a frame (#620), so a test does not wait on the frame rate. True once made. */
+        /** Makes the traffic's loops now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
         makeTrafficLoops: () => boolean;
       };
     };

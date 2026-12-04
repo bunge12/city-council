@@ -197,7 +197,7 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   const town = carsTown({ industry: true });
   await openCity(page, serialize(town), { query: "webgl&heldclock", name: "City sounds" });
   await startSound(page);
-  // Play makes the traffic's loops a slice a frame (#620); made now, the traffic does not wait on the runner's frame rate.
+  // Play makes the traffic's loops a little each frame (#620); made now, the traffic does not wait on the runner's frame rate.
   expect(await page.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
   const readings: Record<string, AmbienceReport> = {};
 

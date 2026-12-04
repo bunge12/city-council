@@ -295,8 +295,10 @@ export const TRAFFIC_SOUND = {
     full: 1.05,
     flowAtJam: 0.35,
   },
-  /** Slices of the loops made each frame until they are all made, each about a millisecond (traffic-synth.ts), so making them holds up no frame. */
-  slicesPerFrame: 2,
+  /** Milliseconds a frame spends making the loops until they are made (traffic-synth.ts). A slice already begun runs on past it: a few tenths of a millisecond, several the first time the code runs. */
+  msPerFrame: 2,
+  /** Seconds the traffic takes to fade in when it starts. */
+  fadeIn: 0.02,
   /** Seconds a change in the mix of the loops takes to settle. */
   mixSmoothing: 0.4,
 } as const;

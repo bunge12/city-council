@@ -2,7 +2,7 @@
 // car's pitch, level and brightness from where it is, the mix of loops from
 // the cars on screen and their congestion, and the loops themselves: made
 // the same each time, without a seam, tonal where the old noise was flat, a
-// car going by dropping in pitch as it passes, and made a slice a frame so
+// car going by dropping in pitch as it passes, and made a little each frame so
 // no frame waits for them.
 import { describe, expect, it } from "vitest";
 import { zoomBand } from "../src/camera/zoom-band";
@@ -10,7 +10,7 @@ import { Ambience, type AmbientView, type CityHeard } from "../src/sound/ambienc
 import { startTraffic } from "../src/sound/city-layers";
 import { TRAFFIC_SOUND } from "../src/sound/config";
 import type { SoundContext } from "../src/sound/engine";
-import { cutoffAt, doppler, firingHz, flowCars, jamCars, levelAt, makeTrafficLoops, renderFlow, renderJam, revShare, seeded, trafficMix, type PassBy } from "../src/sound/traffic-synth";
+import { cutoffAt, doppler, firingHz, flowCars, forgetTrafficLoops, jamCars, levelAt, makeTrafficLoops, renderFlow, renderJam, revShare, seeded, trafficMix, type PassBy } from "../src/sound/traffic-synth";
 import { engineWith, FakeContext, first, type FakeGain, type FakeSource } from "./fake-audio";
 
 const T = TRAFFIC_SOUND;
@@ -183,6 +183,21 @@ describe("the traffic's loops", () => {
     expect(loud / quiet).toBeGreaterThan(2);
   });
 
+  it("have a jam whose cars do not dip in level where their sound wraps round the loop", () => {
+    const car = jamCars()[0];
+    if (!car) throw new Error("no car in the jam");
+    const seconds = T.jam.loopSeconds;
+    const sound = renderJam(RATE, [car], seconds);
+    // The wrap is where the car's sound starts, as it settles back to idle, and it cross-fades for `seam` seconds.
+    const seam = (car.revAt + T.jam.rise + T.jam.hold + T.jam.fall) % seconds;
+    const at = (from: number, to: number): number => rms(sound, Math.floor(from * RATE), Math.floor(to * RATE));
+    const across = at(seam + 0.05, seam + T.jam.seam - 0.05);
+    const after = at(seam + T.jam.seam + 0.1, seam + T.jam.seam + 0.6);
+    expect(seam + T.jam.seam + 0.6).toBeLessThan(seconds);
+    expect(across / after).toBeGreaterThan(0.9);
+    expect(across / after).toBeLessThan(1.1);
+  });
+
   it("have a jam whose engines idle and pull away by turns", () => {
     expect(revShare(-1)).toBe(0);
     expect(revShare(T.jam.rise / 2)).toBeCloseTo(0.5);
@@ -194,7 +209,8 @@ describe("the traffic's loops", () => {
   });
 
   it("are made a slice at a time, and come out as made at once", () => {
-    // Making both loops is some tens of milliseconds; a slice is about one.
+    // Making both loops is some tens of milliseconds; a slice is a small part of it.
+    forgetTrafficLoops();
     expect(makeTrafficLoops(1)).toBeNull();
     let loops = null;
     let slices = 1;
@@ -202,7 +218,7 @@ describe("the traffic's loops", () => {
       loops = makeTrafficLoops(1);
       slices++;
     }
-    expect(slices).toBeGreaterThan(10);
+    expect(slices).toBeGreaterThan(100);
     expect(loops.flow).toEqual(renderFlow());
     expect(loops.jam).toEqual(renderJam());
     expect(makeTrafficLoops(1)).toBe(loops);
@@ -248,6 +264,10 @@ describe("the traffic source", () => {
     const gainOf = (s: FakeSource): number => (s.outputs[0] as FakeGain).gain.value;
     expect(loops.map((s) => s.playbackRate.value)).toEqual([...T.flow.copies.map((c) => c.rate), 1]);
     expect(loops.map(gainOf)).toEqual([1, 0, 0, 0]);
+    // It fades in, as the loops start part way through a car.
+    const fade = ctx.gains.find((g) => g.gain.events.includes("linear"));
+    expect(fade?.gain.events).toEqual(["set", "linear"]);
+    expect(fade?.outputs).toContain(ctx.destination);
     // The copies share one loop; the jam has its own.
     expect(loops[1]?.buffer).toBe(loops[0]?.buffer);
     expect(loops[3]?.buffer).not.toBe(loops[0]?.buffer);
@@ -263,17 +283,20 @@ describe("Ambience and the traffic's loops", () => {
   const city = (cars: number, load: number): CityHeard => ({ cars: Array.from({ length: cars }, (_, i) => 100 + i), load, factories: [], filled: [], density: 0 });
   const view = (heard: CityHeard): AmbientView => ({ height: 100, band: zoomBand(100), seconds: 1 / 60, sites: [], width: 1000, running: true, city: heard });
 
-  it("waits for the loops, made a slice a frame, then starts the traffic and follows the cars and the congestion with its mix", () => {
+  it("waits for the loops, made a little each frame, then starts the traffic and follows the cars and the congestion with its mix", () => {
     const { engine, contexts } = engineWith();
     const ambience = new Ambience(engine);
     engine.unlock();
     const ctx = first(contexts);
-    // This file made the loops above unless it runs alone; either way the traffic plays within a second.
-    let frames = 0;
-    while (!ambience.report().traffic.playing && frames < 60) {
-      ambience.update(view(city(3, 0.2)));
-      frames++;
-    }
+    // From nothing made, a frame makes only part of the loops, and the traffic waits.
+    forgetTrafficLoops();
+    ambience.update(view(city(3, 0.2)));
+    expect(ambience.report().traffic).toMatchObject({ playing: false });
+    expect(ambience.report().traffic.wanted).toBeGreaterThan(0);
+    expect(ctx.sources.filter((s) => s.loop && s.playbackRate.value !== 1)).toHaveLength(0);
+    // Once they are made, the next frame starts it.
+    makeTrafficLoops(Infinity);
+    ambience.update(view(city(3, 0.2)));
     expect(ambience.report().traffic.playing).toBe(true);
     const loops = ctx.sources.filter((s) => s.loop && s.playbackRate.value !== 1);
     expect(loops).toHaveLength(2);

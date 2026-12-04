@@ -103,6 +103,8 @@ export function cutoffAt(r: number): number {
 export const firingHz = (rpm: number): number => (rpm / 60) * T.engine.firingsPerRev;
 
 const TABLE = 1024;
+/** Samples the loops' work goes in between yields: the noise table, normalising, and (as `SLICE_BLOCKS` blocks) each car. */
+const CHUNK = 4096;
 /** One cycle of the engine's harmonics, starting at zero so a change of roughness at the cycle's start does not click. One extra sample to read past the end. */
 let engineTable_: Float32Array | null = null;
 function engineTable(): Float32Array {
@@ -125,14 +127,32 @@ function engineTable(): Float32Array {
 /** Samples of white noise every car reads its tyres from, a power of two. */
 const NOISE = 1 << 17;
 let noiseTable_: Float32Array | null = null;
-/** Made on first use, not when the module loads, so a page that never plays the traffic never makes it. */
-function noiseTable(): Float32Array {
-  if (noiseTable_) return noiseTable_;
+let noiseMaking: Generator<void, Float32Array> | null = null;
+
+/** The noise table, a slice of `CHUNK` samples at a time. Made on first use, not when the module loads, so a page that never plays the traffic never makes it. */
+function* makeNoise(): Generator<void, Float32Array> {
   const random = seeded(T.seed + 4);
   const table = new Float32Array(NOISE);
-  for (let i = 0; i < NOISE; i++) table[i] = random() * 2 - 1;
-  noiseTable_ = table;
+  for (let from = 0; from < NOISE; from += CHUNK) {
+    const to = Math.min(NOISE, from + CHUNK);
+    for (let i = from; i < to; i++) table[i] = random() * 2 - 1;
+    if (to < NOISE) yield;
+  }
   return table;
+}
+
+/** Makes what is left of the noise table a slice at a time. */
+function* noiseSlices(): Generator<void, Float32Array> {
+  if (noiseTable_) return noiseTable_;
+  noiseMaking ??= makeNoise();
+  noiseTable_ = yield* noiseMaking;
+  noiseMaking = null;
+  return noiseTable_;
+}
+
+/** The noise table, made now if it was not made a slice at a time. */
+function noiseTable(): Float32Array {
+  return noiseTable_ ?? drain(noiseSlices());
 }
 
 /** What one car sounds like at a moment: engine level and pitch, tyre level, brightness. */
@@ -146,7 +166,7 @@ interface Moment {
 /** Samples between updates of a car's level, pitch and brightness. Short enough not to be heard as steps. */
 const BLOCK = 32;
 /** Blocks a car adds before the work stops for the frame, when the loops are made a little each frame. */
-const SLICE_BLOCKS = 2048;
+const SLICE_BLOCKS = CHUNK / BLOCK;
 
 /** Where one car's sound has got to, carried from one slice of work to the next. */
 interface CarState {
@@ -253,18 +273,27 @@ function addBlocks(car: CarState, until: number): void {
   Object.assign(car, { s, w, ni, phase, rough, cylinder, lastNoise, hp, lp1, lp2, now });
 }
 
-/** Scales `data` to the loops' RMS level, kept under their peak. */
-function normalise(data: Float32Array): void {
+/** Scales `data` to the loops' RMS level, kept under their peak: one pass to measure it, one to scale it, each `CHUNK` samples a slice. */
+function* normalise(data: Float32Array): Generator<void, void> {
   let sum = 0;
   let most = 0;
-  for (const v of data) {
-    sum += v * v;
-    most = Math.max(most, Math.abs(v));
+  for (let from = 0; from < data.length; from += CHUNK) {
+    const to = Math.min(data.length, from + CHUNK);
+    for (let i = from; i < to; i++) {
+      const v = data[i] as number;
+      sum += v * v;
+      most = Math.max(most, Math.abs(v));
+    }
+    yield;
   }
   if (sum <= 0) return;
   const rms = Math.sqrt(sum / data.length);
   const scale = Math.min(T.rms / rms, T.peak / most);
-  for (let i = 0; i < data.length; i++) data[i] = (data[i] ?? 0) * scale;
+  for (let from = 0; from < data.length; from += CHUNK) {
+    const to = Math.min(data.length, from + CHUNK);
+    for (let i = from; i < to; i++) data[i] = (data[i] as number) * scale;
+    yield;
+  }
 }
 
 /** Runs `work` to its end at once. */
@@ -307,7 +336,7 @@ function* flowLoop(rate: number, cars: readonly PassBy[], length: number): Gener
     // Each car starts a slice of its own, so no slice runs on into the next car's.
     yield;
   }
-  normalise(out);
+  yield* normalise(out);
   return out;
 }
 
@@ -338,21 +367,28 @@ function* jamLoop(rate: number, cars: readonly Idler[], length: number): Generat
     // A car in a jam is heard the whole loop, so its sound runs a little past a loop's length, fading in at the start and out at the end; the two ends overlap, wrapped round, and cross-fade. It starts and ends while the car idles.
     const start = car.revAt + T.jam.rise + T.jam.hold + T.jam.fall;
     const end = start + seconds + fade;
+    // Measured from the car's rev, round the loop, so the loop is seamless.
+    const revAt = (t: number): number => revShare((((t - car.revAt) % seconds) + seconds) % seconds);
+    const hzAt = (t: number): number => firingHz(car.idleRpm + (car.revRpm - car.idleRpm) * revAt(t));
+    // The engine turns a whole number of times a loop, so where the two ends overlap they are in step and cross-fade without a dip. Counted block by block, as addCar steps its pitch.
+    let cycles = 0;
+    const first = Math.floor(start * rate);
+    for (let i = 0; i < out.length; i += BLOCK) cycles += (hzAt((first + i) / rate) * Math.min(BLOCK, out.length - i)) / rate;
+    const inStep = Math.max(1, Math.round(cycles)) / cycles;
     yield* addCar(out, rate, start, end, T.jam.roughness, random, (t) => {
-      // Measured from the car's rev, round the loop, so the loop is seamless.
-      const since = (((t - car.revAt) % seconds) + seconds) % seconds;
-      const rev = revShare(since);
-      const ends = Math.sqrt(clamp01(Math.min(t - start, end - t) / fade));
+      const rev = revAt(t);
+      // A straight cross-fade, for the two ends are the same engine in step.
+      const ends = clamp01(Math.min(t - start, end - t) / fade);
       return {
         engine: ends * level * (T.jam.idle + (1 - T.jam.idle) * rev),
         tyres: ends * level * T.tyres.level * T.jam.tyres * rev,
-        hz: firingHz(car.idleRpm + (car.revRpm - car.idleRpm) * rev),
+        hz: hzAt(t) * inStep,
         cutoff: T.jam.cutoff[0] + (T.jam.cutoff[1] - T.jam.cutoff[0]) * rev,
       };
     });
     yield;
   }
-  normalise(out);
+  yield* normalise(out);
   return out;
 }
 
@@ -379,25 +415,41 @@ export interface TrafficLoops {
   jam: Float32Array;
 }
 
-/** The loops being made, a slice each frame, and the loops once made. Made once a page: they are the same every time. */
+/** The loops being made, a little each frame, and the loops once made. Made once a page: they are the same every time. */
 let making: Generator<void, TrafficLoops> | null = null;
 let made: TrafficLoops | null = null;
 
 function* makeLoops(): Generator<void, TrafficLoops> {
+  engineTable();
+  yield;
+  yield* noiseSlices();
+  yield;
   const flow = yield* flowLoop(T.renderRate, flowCars(), T.flow.loopSeconds);
   const jam = yield* jamLoop(T.renderRate, jamCars(), T.jam.loopSeconds);
   return { flow, jam };
 }
 
+/** Forgets the loops made and half made, so a test can watch them made from the start. */
+export function forgetTrafficLoops(): void {
+  made = null;
+  making = null;
+}
+
 /**
- * Makes `slices` more slices of the traffic's loops, each about a
- * millisecond's work on a desktop, so making them all (some tens of
- * milliseconds) does not hold up one frame. Returns the loops once they are made, else null.
+ * Makes up to `slices` more slices of the traffic's loops, stopping once
+ * `ms` milliseconds have gone, so making them all (50 to 150 ms of work, by
+ * how warm the code is) is spread over frames. A slice is at most `CHUNK`
+ * samples of work: a few tenths of a millisecond once warm, up to several
+ * milliseconds while the engine first compiles it. Returns the loops once
+ * they are made, else null.
  */
-export function makeTrafficLoops(slices: number = 1): TrafficLoops | null {
+export function makeTrafficLoops(slices: number = 1, ms: number = Infinity): TrafficLoops | null {
   if (made) return made;
   making ??= makeLoops();
+  // The clock only decides how much is made this frame, never what: the loops come out the same however it is split.
+  const from = Number.isFinite(ms) ? performance.now() : 0;
   for (let i = 0; i < slices; i++) {
+    if (i > 0 && Number.isFinite(ms) && performance.now() - from >= ms) return null;
     let step: IteratorResult<void, TrafficLoops>;
     try {
       step = making.next();

@@ -15,7 +15,7 @@ import { engineWith, first, type FakeGain } from "./fake-audio";
 /** The traffic's loops a source plays (#620): copies of the flowing cars, and the jam. */
 const TRAFFIC_LOOPS = TRAFFIC_SOUND.flow.copies.length + 1;
 
-// In play the traffic waits for its loops, made a slice a frame (#620); here they are made before any test.
+// In play the traffic waits for its loops, made a little each frame (#620); here they are made before any test.
 beforeAll(() => {
   makeTrafficLoops(Infinity);
 });
