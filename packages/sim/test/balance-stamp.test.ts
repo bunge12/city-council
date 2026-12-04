@@ -76,7 +76,8 @@ describe("the balance stamp", () => {
     // #481 moved it again: landvalue.json gained congestion, road noise by road type and level, and maxNoise.
     // #592 moved it again: traffic.json gained landTicks, the ticks an assignment lands over.
     // #569 moved it again: traffic.json gained the assignment schedule, the periods each game day routes.
-    expect(BALANCE_STAMP).toBe("559a2bac92a21115");
+    // #486 moved it again: demand.json's commute neutral figure went from 300 to 600 seconds and its scale from 600 to 1,200.
+    expect(BALANCE_STAMP).toBe("ae7e1e4b0151da55");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

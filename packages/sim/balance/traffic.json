@@ -72,7 +72,7 @@
     "blendShare": {
       "value": 0.5,
       "sourceYear": 2026,
-      "source": "Placeholder (#477). Half of each pass blended in, so a new bypass takes most of its load in two or three game days, as the M5 exit test's step 11 needs. Issue #486 tunes it.",
+      "source": "Placeholder (#477). Half of each pass blended in, so a new bypass takes most of its load in two or three game days, as the M5 exit test's step 11 needs. Kept by #486: on the commute town at 0.35 and 0.25 the morning peak's fullest direction still swung by 0.3 to 0.6 of capacity from one day to the next after a bypass, as at 0.5, and the jam and the bypass took two to three times as many game days to settle.",
       "placeholder": true
     },
     "startTick": {
