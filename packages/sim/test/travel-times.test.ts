@@ -572,6 +572,10 @@ describe("a dirty rebuild, copied or loaded (#605)", () => {
     for (let k = 0; k < 6; k++) step(live);
     send(live, 11, "Undo", {});
     expect(live.travelDirty).toBe(true);
+    // The step of the change builds no rows: the steps after it make its share up (#602, #605).
+    expect(travelStepSettled(live)).toBe(0);
+    step(live);
+    expect(travelStepSettled(live)).toBeGreaterThan(0);
     return live;
   };
 

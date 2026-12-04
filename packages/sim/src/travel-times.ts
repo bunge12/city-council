@@ -1002,6 +1002,7 @@ export function checkTravelBasis(value: unknown): string | null {
 export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
+  const changed = tt.changed;
   if (tt.changed) {
     tt.changed = false;
     if (marksDirty(state)) {
@@ -1064,8 +1065,12 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState) => F
   // done by the last step and it has at most a share left (#326).
   const share = ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick;
   // A step that applied a command reading the zoning cells leaves its
-  // share to the steps after it, unless one is owed already (#602).
-  if (state.cellReads > 0 && tt.owed === 0) {
+  // share to the steps after it, unless one is owed already (#602), and so
+  // does one that changed the roads while a rebuild runs (#605): before
+  // #605 that step started a new rebuild and built no rows, and paying the
+  // command, the copy of the graph and a share together passed the tick on
+  // CI's runners.
+  if ((state.cellReads > 0 || changed) && tt.owed === 0) {
     tt.owed = share;
     return;
   }
