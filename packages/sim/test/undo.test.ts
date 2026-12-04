@@ -99,6 +99,9 @@ function cityHash(state: SimState): string {
     centre: { ...state.centre, due: 0 },
     stats: { ...state.stats, history: {}, next: 0, money: {} },
     travelReadyAt: 0,
+    // As are the tick the rebuild started on and whether a change came while it ran (#605).
+    travelStart: 0,
+    travelDirty: false,
     // The stamps say when each segment last changed, a record like the log (M5-13).
     traffic: null,
     // The copy of congested times each change of roads takes is the travel table's, a record like the stamps (M5-15).
