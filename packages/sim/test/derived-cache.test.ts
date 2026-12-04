@@ -13,9 +13,24 @@ async function collect(): Promise<void> {
   const gc = (globalThis as { gc?: () => void }).gc;
   if (!gc) throw new Error("run with --expose-gc (vitest.config.ts)");
   for (let k = 0; k < 3; k++) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setImmediate(resolve));
     gc();
   }
+}
+
+/** Sets a fresh key to a fresh value in `cache` and gives a WeakRef to the value: nothing else holds either. */
+function setFresh(cache: DerivedCache<object, object>): WeakRef<object> {
+  const value = { big: new Float64Array(1000) };
+  cache.set({}, value);
+  return new WeakRef(value);
+}
+
+/** A town stepped for two game days with its derived data built, given back only as WeakRefs to it and its parts. */
+function steppedTown(): { city: WeakRef<object>; parts: WeakRef<object>[] } {
+  const town = commuteTown();
+  prepareDerived(town);
+  for (let k = 0; k < 20; k++) step(town);
+  return { city: new WeakRef(town), parts: [new WeakRef(town.roads), new WeakRef(town.buildings), new WeakRef(town.pops)] };
 }
 
 describe("DerivedCache (#612)", () => {
@@ -43,34 +58,22 @@ describe("DerivedCache (#612)", () => {
 
   it("holds the entry it last read or wrote, and lets an older one go", async () => {
     const cache = new DerivedCache<object, object>();
-    let older: object | null = {};
-    let newer: object | null = {};
-    const olderValue = new WeakRef(cache.set(older, { big: new Float64Array(1000) }).get(older) as object);
-    const newerValue = new WeakRef(cache.set(newer, { big: new Float64Array(1000) }).get(newer) as object);
-    older = null;
-    newer = null;
+    const olderValue = setFresh(cache);
+    const newerValue = setFresh(cache);
     await collect();
     expect(olderValue.deref()).toBeUndefined();
     // The newest stays, though nothing else holds its key.
     expect(newerValue.deref()).toBeDefined();
   });
 
-  it("lets an older city and all its derived data go once a newer city is in play", async () => {
-    let older: ReturnType<typeof commuteTown> | null = commuteTown();
-    prepareDerived(older);
-    for (let k = 0; k < 20; k++) step(older);
-    const gone = new WeakRef(older);
-    const roadsGone = new WeakRef(older.roads);
-    const buildingsGone = new WeakRef(older.buildings);
-    const popsGone = new WeakRef(older.pops);
-    older = null;
-    const newer = commuteTown();
-    prepareDerived(newer);
-    for (let k = 0; k < 20; k++) step(newer);
+  it("lets an older city and all its derived data go once a newer city does the same work", async () => {
+    // Each cache lets its entry for the older city go once the newer one is read through it, so the newer city reads every cache the older one did.
+    const older = steppedTown();
+    const newer = steppedTown();
     await collect();
-    expect(gone.deref()).toBeUndefined();
-    expect(roadsGone.deref()).toBeUndefined();
-    expect(buildingsGone.deref()).toBeUndefined();
-    expect(popsGone.deref()).toBeUndefined();
+    expect(older.city.deref()).toBeUndefined();
+    for (const part of older.parts) expect(part.deref()).toBeUndefined();
+    // Nothing else holds the newer city: the caches hold what they last read.
+    expect(newer.parts.some((part) => part.deref() !== undefined)).toBe(true);
   });
 });

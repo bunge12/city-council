@@ -1,5 +1,5 @@
 // Which buildings changed since a host last looked (M2-09). Not state: it
-// lives in a WeakMap keyed by the buildings object, like the road and cell
+// lives in a DerivedCache keyed by the buildings object, like the road and cell
 // change lists, so it is left out of the hash and the save, and a city
 // behaves the same whether or not anyone reads it. Recording starts the
 // first time a host asks for it.

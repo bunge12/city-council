@@ -1,7 +1,7 @@
 // Where the pops are (M3-03): which pops live in and work at each building,
 // each building's people and jobs filled, and the city's people at each
 // satisfaction score, which the residential bar's departures read (M3-10). Derived, never saved or
-// hashed: it lives in a WeakMap keyed by the pops object, like the building
+// hashed: it lives in a DerivedCache keyed by the pops object, like the building
 // index, is built from the pop rows on first use and kept current by the
 // functions in pops.ts, which also note each building whose numbers they
 // touch for the host's deltas (changes.ts) and each workplace for job

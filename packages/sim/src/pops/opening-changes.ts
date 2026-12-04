@@ -1,5 +1,5 @@
 // Which workplaces' open jobs may have changed since job matching last
-// looked (M3-09, openings.ts). Not state: it lives in a WeakMap keyed by the
+// looked (M3-09, openings.ts). Not state: it lives in a DerivedCache keyed by the
 // pops object, like the pop change list (changes.ts), so it is left out of
 // the hash and the save, and a city behaves the same whether or not anyone
 // reads it. Noting starts the first time the openings are built for those

@@ -1,5 +1,5 @@
 // Which buildings' people or jobs filled a step touched (M3-05). Not state:
-// it lives in a WeakMap keyed by the pops object, like the building change
+// it lives in a DerivedCache keyed by the pops object, like the building change
 // list (buildings/changes.ts), so it is left out of the hash and the save,
 // and a city behaves the same whether or not anyone reads it. Recording
 // starts the first time a host asks for it.

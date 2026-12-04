@@ -179,7 +179,7 @@ export interface NetworkObserver {
 
 // Observers by network object. Not state: a network loaded, cloned or
 // replayed is a new object with none, and its derived data is rebuilt from
-// the arrays. A WeakMap, so a network nobody holds takes its observers with it.
+// the arrays. A DerivedCache, so a network nobody holds takes its observers with it once another is read.
 const observers = new DerivedCache<RoadNetwork, NetworkObserver[]>();
 
 /** Tells `observer` about every later change to `net` made through this module. */

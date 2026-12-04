@@ -11,8 +11,13 @@
 // the entry it last read or wrote strongly, so the structures of the city
 // in play are reachable without the WeakMap and are marked with the rest
 // of the heap, mostly while the sim runs. It keeps no more than that one
-// entry: an older city's structures go once a newer city is read, as with
-// a WeakMap.
+// entry: an older city's entry goes once a newer city is read through the
+// same cache, as with a WeakMap. A cache the newer city never reads keeps
+// the older city's entry until it does.
+//
+// So the city in play must be the last thing each cache read. Reading one
+// with a copy of state, such as a clone, a preview or a replay, inside a
+// tick moves the hold to the copy, and the pauses come back.
 
 /** A WeakMap that also holds the entry it last read or wrote, and no other, strongly. */
 export class DerivedCache<K extends object, V> {

@@ -1,5 +1,5 @@
 // Which zoning cells changed since a host last looked (M2-05). Not state: it
-// lives in a WeakMap keyed by the road network, like the road change list
+// lives in a DerivedCache keyed by the road network, like the road change list
 // (roads/delta.ts), so it is left out of the hash and the save, and a city
 // behaves the same whether or not anyone reads it. Recording starts the
 // first time a host asks for it.

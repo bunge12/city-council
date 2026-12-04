@@ -1,5 +1,5 @@
 // The open jobs job matching draws among, by travel zone (M3-09). Derived
-// data, never saved or hashed: it lives in a WeakMap keyed by the pops
+// data, never saved or hashed: it lives in a DerivedCache keyed by the pops
 // object, like the pop index (where.ts), is built from the buildings and the
 // pop index on first use, and is kept current after, so a tick's matching
 // costs pops times zones and not a pass over every building (issue #178).

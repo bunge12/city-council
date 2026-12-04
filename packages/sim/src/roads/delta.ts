@@ -1,7 +1,7 @@
 // Road deltas: what changed in a network since a host last looked, as rows a
 // client copies into its own read-only copy.
 //
-// The change list is not state. It lives in a WeakMap keyed by the network
+// The change list is not state. It lives in a DerivedCache keyed by the network
 // object, like the spatial index, so it is left out of the hash and the save
 // and a city behaves the same whether or not anyone reads it. Recording
 // starts the first time a host asks for it. Every change goes through the

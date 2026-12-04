@@ -1,6 +1,6 @@
 // The grower's candidates (M2-10): every free zoned cell by the road, the
 // cells a lot can start from. Derived data, like the building index: kept
-// in a WeakMap keyed by the buildings object, never saved or hashed, built
+// in a DerivedCache keyed by the buildings object, never saved or hashed, built
 // from state on first use (`prepareDerived` does that at load) and kept
 // current after, so a grower tick never scans the city.
 //
