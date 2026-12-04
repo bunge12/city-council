@@ -284,6 +284,49 @@ describe("keeping the table current", () => {
     });
   });
 
+  it("leaves the share of a step that applied a command reading the cells to the steps after it, on the same ready tick (#602)", () => {
+    withSettlesPerTick(40, () => {
+      /** The grid with an avenue added, eleven steps into its rebuild: past the start, the rows building a share a step. */
+      const rebuilding = (): SimState => {
+        const state = createBareState(1);
+        const ids = grid(state.roads, 1010, 1010, 16, 11, 100);
+        prepareTravelTimes(state);
+        addSegment(state.roads, ids[0] ?? 0, ids[ids.length - 1] ?? 0, { type: AVENUE });
+        markRoadsChanged(state);
+        for (let k = 0; k < 11; k++) step(state);
+        return state;
+      };
+      const state = rebuilding();
+      const plain = rebuilding();
+      expect(travelStepSettled(state)).toBe(40);
+      const readyAt = state.travelReadyAt;
+      // A step that applied a ZoneCells, as `applyPending` counts it, settles nothing.
+      state.cellReads = 1;
+      step(state);
+      step(plain);
+      expect(travelStepSettled(state)).toBe(0);
+      expect(travelStepSettled(plain)).toBe(40);
+      // A second while one is owed settles its share as any step does: an eighth of the owed share more, until it is made up.
+      state.cellReads = 1;
+      step(state);
+      step(plain);
+      const made = [travelStepSettled(state)];
+      for (let k = 0; k < 8; k++) {
+        step(state);
+        step(plain);
+        made.push(travelStepSettled(state));
+      }
+      expect(made).toEqual([45, 45, 45, 45, 45, 45, 45, 45, 40]);
+      // Ready on the same tick, with the same table and the same city.
+      stepUntilReady(state);
+      stepUntilReady(plain);
+      expect(state.travelReadyAt).toBe(readyAt);
+      expect(plain.tick).toBe(state.tick);
+      expect(allAnswers(state)).toEqual(allAnswers(plain));
+      expect(hashState(state)).toBe(hashState(plain));
+    });
+  });
+
   it("opens a row from a small island of road for the nodes it reaches, and still matches a fresh city (#326)", () => {
     // The grid and a dozen short streets apart from it, each its own zone:
     // most rows reach two nodes, and the table must still be the fresh one.
