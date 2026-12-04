@@ -147,8 +147,10 @@ describe("the traffic's loops", () => {
     for (const [sound, seconds] of [
       [renderFlow(RATE), T.flow.loopSeconds],
       [renderJam(RATE), T.jam.loopSeconds],
+      // A length that is not a whole number of samples still wraps where the loop does.
+      [renderJam(RATE, jamCars(), 13.00007), 13.00007],
     ] as const) {
-      expect(sound.length).toBe(RATE * seconds);
+      expect(sound.length).toBe(Math.floor(RATE * seconds));
       expect(rms(sound)).toBeCloseTo(T.rms, 2);
       let most = 0;
       let step = 0;

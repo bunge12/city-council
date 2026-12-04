@@ -104,7 +104,9 @@ export const firingHz = (rpm: number): number => (rpm / 60) * T.engine.firingsPe
 
 const TABLE = 1024;
 /** One cycle of the engine's harmonics, starting at zero so a change of roughness at the cycle's start does not click. One extra sample to read past the end. */
-const engineTable: Float32Array = (() => {
+let engineTable_: Float32Array | null = null;
+function engineTable(): Float32Array {
+  if (engineTable_) return engineTable_;
   const table = new Float32Array(TABLE + 1);
   let most = 0;
   for (let i = 0; i <= TABLE; i++) {
@@ -116,17 +118,22 @@ const engineTable: Float32Array = (() => {
     most = Math.max(most, Math.abs(v));
   }
   for (let i = 0; i <= TABLE; i++) table[i] = (table[i] ?? 0) / most;
+  engineTable_ = table;
   return table;
-})();
+}
 
 /** Samples of white noise every car reads its tyres from, a power of two. */
 const NOISE = 1 << 17;
-const noiseTable: Float32Array = (() => {
+let noiseTable_: Float32Array | null = null;
+/** Made on first use, not when the module loads, so a page that never plays the traffic never makes it. */
+function noiseTable(): Float32Array {
+  if (noiseTable_) return noiseTable_;
   const random = seeded(T.seed + 4);
   const table = new Float32Array(NOISE);
   for (let i = 0; i < NOISE; i++) table[i] = random() * 2 - 1;
+  noiseTable_ = table;
   return table;
-})();
+}
 
 /** What one car sounds like at a moment: engine level and pitch, tyre level, brightness. */
 interface Moment {
@@ -203,8 +210,8 @@ function* addCar(out: Float32Array, rate: number, from: number, to: number, roug
 function addBlocks(car: CarState, until: number): void {
   const { out, rate, roughness, random, at } = car;
   const n = out.length;
-  const table = engineTable;
-  const noise = noiseTable;
+  const table = engineTable();
+  const noise = noiseTable();
   const hpA = 1 / (1 + (2 * Math.PI * T.tyres.low) / rate);
   const cylinders = T.engine.cylinders;
   let { w, ni, phase, rough, cylinder, lastNoise, hp, lp1, lp2, now } = car;
@@ -278,8 +285,8 @@ export function renderJam(rate: number = T.renderRate, cars: readonly Idler[] = 
   return drain(jamLoop(rate, cars, seconds));
 }
 
-function* flowLoop(rate: number, cars: readonly PassBy[], seconds: number): Generator<void, Float32Array> {
-  const out = new Float32Array(Math.max(2, Math.floor(rate * seconds)));
+function* flowLoop(rate: number, cars: readonly PassBy[], length: number): Generator<void, Float32Array> {
+  const out = new Float32Array(Math.max(2, Math.floor(rate * length)));
   const random = seeded(T.seed + 2);
   for (const car of cars) {
     // Heard while closer than this.
@@ -297,6 +304,8 @@ function* flowLoop(rate: number, cars: readonly PassBy[], seconds: number): Gene
       const wobble = 1 + T.engine.wobble.depth * Math.sin(2 * Math.PI * car.wobbleHz * t);
       return { engine: level, tyres: level * tyres, hz: hz * wobble * doppler(x, car.distance, car.speed), cutoff: cutoffAt(r) };
     });
+    // Each car starts a slice of its own, so no slice runs on into the next car's.
+    yield;
   }
   normalise(out);
   return out;
@@ -318,8 +327,10 @@ export function revShare(t: number): number {
   return 0;
 }
 
-function* jamLoop(rate: number, cars: readonly Idler[], seconds: number): Generator<void, Float32Array> {
-  const out = new Float32Array(Math.max(2, Math.floor(rate * seconds)));
+function* jamLoop(rate: number, cars: readonly Idler[], length: number): Generator<void, Float32Array> {
+  const out = new Float32Array(Math.max(2, Math.floor(rate * length)));
+  // The loop's length as made, a whole number of samples, so the revs wrap exactly where the loop does.
+  const seconds = out.length / rate;
   const random = seeded(T.seed + 3);
   const fade = T.jam.seam;
   for (const car of cars) {
@@ -339,6 +350,7 @@ function* jamLoop(rate: number, cars: readonly Idler[], seconds: number): Genera
         cutoff: T.jam.cutoff[0] + (T.jam.cutoff[1] - T.jam.cutoff[0]) * rev,
       };
     });
+    yield;
   }
   normalise(out);
   return out;
@@ -378,15 +390,22 @@ function* makeLoops(): Generator<void, TrafficLoops> {
 }
 
 /**
- * Makes `slices` more slices of the traffic's loops, each a few
- * milliseconds' work, so making them all (some tens of milliseconds) does
- * not hold up one frame. Returns the loops once they are made, else null.
+ * Makes `slices` more slices of the traffic's loops, each about a
+ * millisecond's work on a desktop, so making them all (some tens of
+ * milliseconds) does not hold up one frame. Returns the loops once they are made, else null.
  */
 export function makeTrafficLoops(slices: number = 1): TrafficLoops | null {
   if (made) return made;
   making ??= makeLoops();
   for (let i = 0; i < slices; i++) {
-    const step = making.next();
+    let step: IteratorResult<void, TrafficLoops>;
+    try {
+      step = making.next();
+    } catch (error) {
+      // A generator that threw is finished: start again from nothing next time.
+      making = null;
+      throw error;
+    }
     if (step.done) {
       made = step.value;
       making = null;

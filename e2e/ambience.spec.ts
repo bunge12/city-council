@@ -46,7 +46,7 @@ declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload?: unknown): Promise<{ ok: boolean; reason?: string }>;
     mirror: { state: { tick: number } | null };
-    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost> };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost>; makeTrafficLoops(): boolean };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
   };
 };
@@ -197,6 +197,8 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   const town = carsTown({ industry: true });
   await openCity(page, serialize(town), { query: "webgl&heldclock", name: "City sounds" });
   await startSound(page);
+  // Play makes the traffic's loops a slice a frame (#620); made now, the traffic does not wait on the runner's frame rate.
+  expect(await page.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
   const readings: Record<string, AmbienceReport> = {};
 
   await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {
@@ -204,8 +206,7 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
     await expect.poll(() => dataset(page, "zoomBand")).toBe("street");
     // The cars fill the view over a few frames once the sim has answered about it. The cars spec waits for as many.
     await expect.poll(async () => (await ambience(page)).traffic.cars, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
-    // Traffic waits for its loops, made a slice a frame from the first click (#620): on a slow runner that is some seconds of frames.
-    await expect.poll(async () => (await ambience(page)).traffic.playing, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await ambience(page)).traffic.playing).toBe(true);
     const r = await ambience(page);
     expect(r.traffic.level).toBeGreaterThan(0);
     // Close in, the hum is not heard: the layers are distinct.
