@@ -70,7 +70,7 @@ M5, traffic, is in progress: a plan mode that drafts and prices roads before any
 
 ## Roadmap
 
-Twelve milestones, built in order. There are no dates. The full table, with the exit test for each, is in [the PRD](docs/PRD.md#module-roadmap).
+Fourteen milestones, built in order. There are no dates. The full table, with the exit test for each, is in [the PRD](docs/PRD.md#module-roadmap).
 
 | # | Milestone | Status |
 | --- | --- | --- |
@@ -80,6 +80,8 @@ Twelve milestones, built in order. There are no dates. The full table, with the 
 | M3 | Demand | Done |
 | M4 | Economy | Done |
 | M5 | Traffic | In progress |
+| M5.5 | Look | |
+| M5.6 | Interchange and roundabout tools | |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
 | M8 | Services | |
