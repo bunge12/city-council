@@ -130,3 +130,41 @@ export function placeWhere(p: TripPlace, x: number, z: number, connectionAt: (co
   const way = `${formatReach(Math.hypot(c.x - x, c.z - z))} ${compassTo(x, z, c.x, c.z)}`;
   return p.kind === "outside" ? `${placeLabel(p)}, ${way}` : way;
 }
+
+/** A pair of zones whose route crosses the segment one way, and its cars. */
+export interface PairOnRoad {
+  origin: number;
+  destination: number;
+  /** `FORWARD`, from the segment's node A to its node B, or `BACKWARD`. */
+  dir: number;
+  cars: number;
+}
+
+/**
+ * The routes through the segment the map draws (#621): of `trips`, the pairs
+ * with a route of their own, up to `most` each way it is driven, so a
+ * road full one way and nearly empty the other still shows both. The most
+ * cars first, ties by origin, destination and direction. A trip inside one
+ * zone has no route, as the pass shares it over the zone's own streets, so
+ * none is listed. With `routable`, the number of pairs that have a route,
+ * listed or not.
+ */
+export function busiestPairs(trips: SegmentTrips, most: number): { pairs: PairOnRoad[]; routable: number } {
+  const all: PairOnRoad[] = [];
+  for (let i = 0; i < trips.origin.length; i++) {
+    const origin = trips.origin[i] ?? 0;
+    const destination = trips.destination[i] ?? 0;
+    const cars = trips.cars[i] ?? 0;
+    if (origin === destination || cars <= 0) continue;
+    all.push({ origin, destination, dir: trips.dir[i] ?? 0, cars });
+  }
+  all.sort((a, b) => b.cars - a.cars || a.origin - b.origin || a.destination - b.destination || a.dir - b.dir);
+  const taken = new Map<number, number>();
+  const pairs = all.filter((p) => {
+    const n = taken.get(p.dir) ?? 0;
+    if (n >= most) return false;
+    taken.set(p.dir, n + 1);
+    return true;
+  });
+  return { pairs, routable: all.length };
+}

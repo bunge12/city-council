@@ -3,7 +3,7 @@ import { TRAFFIC_SCALE } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
 import { formatDuration } from "../tools/route-tool";
 import { useServices, useSim } from "./hooks";
-import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficTrips, useUi } from "./store";
+import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficRoutes, useTrafficTrips, useUi, type TrafficRoutes } from "./store";
 import type { TrafficWay } from "../protocol/traffic-load";
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
 
@@ -84,7 +84,7 @@ export function TrafficLegend() {
       </table>
       <p className="hint">
         {landed
-          ? "Each road's cars in the period over what it can carry. A road in its own colour carries none, or has no figures yet: it is new or changed since the last routing. Click a road to see where its traffic comes from and goes to."
+          ? "Each road's cars in the period over what it can carry. A road in its own colour carries none, or has no figures yet: it is new or changed since the last routing. Click a road to see where its traffic comes from and goes to, and the routes through it."
           : "No traffic yet: the city's trips are routed once a game day, and the first routing has not landed."}
       </p>
     </section>
@@ -107,9 +107,26 @@ function fullerWay(ways: readonly TrafficWay[]): (TrafficWay & { volume: number;
   return best;
 }
 
-/** One way's figures as a readout line: "Northbound: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
+/**
+ * A direction's name in the panel and readout: "Teal way" or "White way",
+ * after the colour its routes are drawn in on the map (#621), since the map
+ * shows no north to read "northbound" by.
+ */
+export function wayLabel(dir: number): string {
+  const names = TRAFFIC_SCALE.routes.names;
+  const name = names[dir] ?? names[0];
+  return `${name[0]?.toUpperCase() ?? ""}${name.slice(1)} way`;
+}
+
+/** A direction's colour chip, the colour of its routes on the map. */
+function WayChip({ dir }: { dir: number }) {
+  const colours = TRAFFIC_SCALE.routes.colours;
+  return <span className="swatch way-chip" style={{ background: hex(colours[dir] ?? colours[0]) }} />;
+}
+
+/** One way's figures as a readout line: "Teal way: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
 function wayLine(way: TrafficWay, named: boolean): string {
-  const lead = named ? `${way.bound[0]?.toUpperCase() ?? ""}${way.bound.slice(1)}: ` : "";
+  const lead = named ? `${wayLabel(way.dir)}: ` : "";
   if (way.volume === null) return `${lead}no figures yet. Carries up to ${formatCars(way.capacity)} cars`;
   const ratio = trafficRatio(way.volume, way.capacity);
   return `${lead}${formatCars(way.volume)} cars of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${trafficStep(ratio).label}`;
@@ -139,7 +156,7 @@ export function TrafficReadout() {
       </div>
       {hover.ways.map((w) => (
         <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
-          {wayLine(w, named)}
+          {named && <WayChip dir={w.dir} />}{wayLine(w, named)}
         </div>
       ))}
     </div>
@@ -177,6 +194,44 @@ function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind:
 }
 
 /**
+ * What the panel says of the routes through its road drawn on the map
+ * (#621): how many, of how many, a swatch for each way's colour, and how
+ * many miss the road, or find no route, when routed again on the copy.
+ */
+function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: number; name: string }[] }) {
+  return (
+    <div
+      className="traffic-routes"
+      id="traffic-routes"
+      data-drawn={String(routes.drawn)}
+      data-routable={String(routes.routable)}
+      data-astray={String(routes.astray)}
+      data-unrouted={String(routes.unrouted)}
+    >
+      <p className="hint">
+        {routes.routable === 0
+          ? "No route through this road to draw: its trips stay inside one zone."
+          : routes.listed === routes.routable
+            ? `The map draws ${routes.listed === 1 ? "the route" : `all ${routes.listed} routes`} through this road, wider for more cars.`
+            : `The map draws the ${routes.listed} busiest of the ${routes.routable} routes through this road, up to ${TRAFFIC_SCALE.routes.most} each way, wider for more cars.`}
+        {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses this road, or drives it" : "miss this road, or drive it"} the other way, when routed again now.` : ""}
+        {routes.unrouted > 0 ? ` ${routes.unrouted} of them ${routes.unrouted === 1 ? "finds" : "find"} no route at all when routed again now, and ${routes.unrouted === 1 ? "is" : "are"} not drawn.` : ""}
+        {routes.astray + routes.unrouted > 0 ? " The roads or the city have changed since that routing, or the routing disagrees with itself." : ""}
+      </p>
+      {routes.drawn > 0 && (
+        <div className="legend-marks">
+          {ways.map((w) => (
+            <span key={w.dir} data-dir={String(w.dir)}>
+              <WayChip dir={w.dir} />{w.name.toLowerCase()} routes
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * The traffic panel (issue #482): opened by clicking a road with the
  * traffic overlay on. Its cars, capacity and time in the period picked, as
  * the overlay colours it, and where its traffic comes from and goes to, by
@@ -189,6 +244,7 @@ export function TrafficPanel() {
   const segment = useUi((s) => s.trafficSegment);
   const period = useUi((s) => s.trafficPeriod);
   const trips = useTrafficTrips((s) => s.trips);
+  const routes = useTrafficRoutes((s) => s.routes);
   // The copy's traffic and roads: the figures below are read again when either changes.
   useSim((s) => s?.traffic);
   const state = mirror.state;
@@ -196,7 +252,7 @@ export function TrafficPanel() {
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
   const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.volume === null ? null : trafficRatio(w.volume, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
   const fuller = fullerWay(ways);
-  const wayName = (w: { bound: string }) => (ways.length > 1 ? `${w.bound[0]?.toUpperCase() ?? ""}${w.bound.slice(1)}` : "One way");
+  const wayName = (w: { dir: number }) => (ways.length > 1 ? wayLabel(w.dir) : "One way");
   const roads = state.roads;
   const a = roads.segA[segment] ?? 0;
   const b = roads.segB[segment] ?? 0;
@@ -205,6 +261,7 @@ export function TrafficPanel() {
   const current = trips && trips.segment === segment && trips.period === period ? trips : null;
   const summary = current?.status === "done" && current.result.ok ? summariseTrips(current.result) : null;
   const listed = TRAFFIC_SCALE.listed;
+  const routesNow = current?.status === "done" && routes && routes.segment === segment && routes.period === period && routes.tick === current.tick ? routes : null;
   return (
     <section
       className="panel traffic-panel"
@@ -230,7 +287,7 @@ export function TrafficPanel() {
             <td />
             {ways.map((w) => (
               <th key={w.dir} scope="col" data-dir={String(w.dir)}>
-                {wayName(w)}
+                {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}
               </th>
             ))}
           </tr>
@@ -305,6 +362,7 @@ export function TrafficPanel() {
               <span className="swatch" style={{ background: hex(TRAFFIC_SCALE.marks.both) }} /> both
             </span>
           </div>
+          {routesNow && <RouteNote routes={routesNow} ways={ways.map((w) => ({ dir: w.dir, name: wayName(w) }))} />}
           {/* Each way the road is driven lists its own origins and destinations (#568), in the table's order. */}
           {ways.map((w) => {
             const trips = summary.ways[w.dir];
@@ -312,7 +370,7 @@ export function TrafficPanel() {
             return (
               <div key={w.dir} className="traffic-way-trips" id={`traffic-trips-${w.dir}`} data-dir={String(w.dir)} data-cars={String(trips.cars)}>
                 <h3>
-                  {wayName(w)}, {formatCars(trips.cars)} cars
+                  {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}, {formatCars(trips.cars)} cars
                 </h3>
                 <TripEnds title="Comes from" kind="traffic-origins" ends={trips.origins.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.origins.length - listed)} />
                 <TripEnds title="Goes to" kind="traffic-destinations" ends={trips.destinations.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.destinations.length - listed)} />
