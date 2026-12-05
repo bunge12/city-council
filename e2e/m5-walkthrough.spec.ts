@@ -126,7 +126,7 @@ declare const window: {
     holdClock(): Promise<number>;
     advance(steps: number): Promise<number>;
     releaseClock(): Promise<number>;
-    sound: { unlocked(): boolean; ambience(): AmbienceReport };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; makeTrafficLoops(): boolean };
     mirror: { playerId: string; state: MirrorState | null; cellAt(x: number, z: number): { segment: number; status: number } | null };
     renderStatus(): { backend: string } | null;
     view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
@@ -862,6 +862,11 @@ for (const variant of [
       await look(sp, avenueX, AVENUE.from.z + 40, 220);
       await expect.poll(band).toBe("street");
       await expect.poll(async () => (await ambience()).traffic.cars, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+      // Play makes the traffic's loops a little each frame (#620), about 2 ms of
+      // work a frame, so on software WebGPU's slow frames they would take far
+      // longer than a poll. Made now, as the ambience spec does, the step does
+      // not wait on the runner's frame rate.
+      expect(await sp.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
       await expect.poll(async () => (await ambience()).traffic.playing).toBe(true);
       const street = await ambience();
       expect(street.traffic.level).toBeGreaterThan(0);
