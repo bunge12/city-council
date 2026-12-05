@@ -82,6 +82,32 @@ export interface JobsState {
   sumLanded: number;
 }
 
+/**
+ * A job whose work splits into parts that can run on separate workers
+ * (#569). The worker that takes the job runs `prepare` once, the work every
+ * part shares, and may hand any parts to other workers: `share` gives the
+ * plain arrays a part needs, and `runShare` runs it there. Each part is a
+ * pure function of what it is handed, and `takeShare` puts it back in its
+ * place, so the output is the same bytes however the parts were dealt out:
+ * `run` is `prepare`, `runHere` of every part and `finish`.
+ */
+export interface JobParts<W = unknown> {
+  /** The work every part shares, from the input. */
+  prepare(input: JobData): W;
+  /** How many parts the job has: they are numbered from 0. */
+  count(work: W): number;
+  /** What another worker needs to run parts `parts` of the work: fresh arrays, moved to it. */
+  share(work: W, parts: readonly number[]): JobData;
+  /** The work of the parts `share` was asked for, from what it gave: what another worker runs. */
+  runShare(shared: JobData): JobData;
+  /** Runs parts `parts` here, into the work. */
+  runHere(work: W, parts: readonly number[]): void;
+  /** Puts what `runShare` gave for parts `parts` into the work. */
+  takeShare(work: W, parts: readonly number[], done: JobData): void;
+  /** The job's output, once every part is in. */
+  finish(work: W): JobData;
+}
+
 /** A kind of background job. Every function is pure and uses only what rule 6 allows. */
 export interface BackgroundJobKind {
   /** Whether a job of this kind starts on this tick. Reads state only. */
@@ -102,6 +128,8 @@ export interface BackgroundJobKind {
   checkOutput(output: unknown, start: number): string | null;
   /** Ticks from start to land, to the last part for a kind that lands over several ticks. */
   landAfterTicks: number;
+  /** For a job whose work splits into parts other workers can run (#569). `run` gives the same output on its own. */
+  parts?: JobParts;
   /** The ticks its output lands over, one part a tick: 1 for a kind that lands at once (#592). */
   landTicks: number;
 }
@@ -151,6 +179,22 @@ function kindOf(name: string): BackgroundJobKind {
 /** A job's work: what a worker runs on the input it was sent. */
 export function runJob(kind: string, input: JobData): JobData {
   return kindOf(kind).run(input);
+}
+
+/** The parts the work of a job of kind `kind` splits into, or null for a kind whose work runs whole (#569). */
+export function jobParts(kind: string): JobParts | null {
+  return kindOf(kind).parts ?? null;
+}
+
+/**
+ * Deals parts `0` to `count - 1` out to `workers` workers, the first of them
+ * the one that took the job: part `k` to worker `k % workers`. Each list is
+ * ascending; a worker with none gets an empty one.
+ */
+export function dealParts(count: number, workers: number): number[][] {
+  const out: number[][] = Array.from({ length: Math.max(1, workers) }, () => []);
+  for (let k = 0; k < count; k++) out[k % out.length]?.push(k);
+  return out;
 }
 
 /** The tick a job lands its last part on, and leaves the jobs in flight: `start` plus its kind's `landAfterTicks`. */

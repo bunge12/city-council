@@ -1,7 +1,7 @@
 // Where the pops are (M3-03): which pops live in and work at each building,
 // each building's people and jobs filled, and the city's people at each
 // satisfaction score, which the residential bar's departures read (M3-10). Derived, never saved or
-// hashed: it lives in a WeakMap keyed by the pops object, like the building
+// hashed: it lives in a DerivedCache keyed by the pops object, like the building
 // index, is built from the pop rows on first use and kept current by the
 // functions in pops.ts, which also note each building whose numbers they
 // touch for the host's deltas (changes.ts) and each workplace for job
@@ -19,6 +19,7 @@ import type { SimState } from "../state";
 import { notePopBuilding } from "./changes";
 import { noteOpening } from "./opening-changes";
 import { NO_HOME, NO_WORK, POP_ALIVE, POP_LEVELS, SATISFACTION_MAX, popWorkers, type PopState } from "./pops";
+import { DerivedCache } from "../derived-cache";
 
 const NONE = -1;
 
@@ -51,7 +52,7 @@ export interface PopIndex {
   workPrev: Int32Array;
 }
 
-const indexes = new WeakMap<PopState, PopIndex>();
+const indexes = new DerivedCache<PopState, PopIndex>();
 
 /** An Int32Array of `length` holding `array` and `fill` past it. */
 function grown(array: Int32Array, length: number, fill: number): Int32Array {

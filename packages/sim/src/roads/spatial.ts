@@ -39,6 +39,7 @@ import {
   segmentIdLimit,
   type RoadNetwork,
 } from "./network";
+import { DerivedCache } from "../derived-cache";
 
 /** A network filter bit for each network type. Combine with `|`. */
 export const NETWORKS_ROAD = 1 << NETWORK_ROAD;
@@ -197,7 +198,7 @@ export function buildRoadIndex(net: RoadNetwork): RoadIndex {
 
 // Live indexes by network object. A network loaded from a save, cloned or
 // replayed is a new object, so it gets a fresh index built from its arrays.
-const live = new WeakMap<RoadNetwork, RoadIndex>();
+const live = new DerivedCache<RoadNetwork, RoadIndex>();
 
 /**
  * The index of `net`, kept current through every change made with the

@@ -8,7 +8,7 @@
 //
 // With `industry` (M5-20), factories line the quiet street's west side too,
 // for the industry sound.
-import { TRAFFIC_BALANCE, creditMilestones, createState, fundCity, step, submit, trafficRoadVolume, type SimState } from "../packages/sim/src/index";
+import { MORNING_PEAK, TRAFFIC_BALANCE, creditMilestones, createState, fundCity, step, submit, trafficRoadVolume, type SimState } from "../packages/sim/src/index";
 import { segmentIdLimit } from "../packages/sim/src/roads/network";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 
@@ -75,8 +75,8 @@ export function carsTown(options: { industry?: boolean } = {}): SimState {
     holdDemand(FULL_DEMAND, () => {
       for (let t = 0; t < 30 * DAY; t++) step(state);
     });
-    // On until the job that routed a morning peak has landed: it starts on a day whose number is a multiple of 4 and lands the next day.
-    while (state.traffic.from < 0 || Math.floor(state.traffic.from / DAY) % 4 !== 0) step(state);
+    // On until a job that routed the morning peak has landed: every day's does since #569.
+    while (state.traffic.from < 0 || state.traffic.periodFrom[MORNING_PEAK] !== state.traffic.from) step(state);
     return state;
   } finally {
     TRAFFIC_BALANCE.assignment.enabled = was;

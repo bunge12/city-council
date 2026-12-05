@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
-import { BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
+import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
@@ -17,13 +17,12 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, trafficIndex, trafficVolume } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { assignmentOff } from "./assignment-switch";
 import { checkBackgroundJobs } from "../src/jobs/jobs";
-import { ASSIGNMENT_JOB } from "../src/traffic/assign";
 import { MONEY_SERIES, STAT_TOTALS, createStats, emptyMoney, recountTotals, sampleCount, statsFor } from "../src/stats/stats";
 import { CHARGE_ZONES, ECONOMY } from "../src/economy/balance";
 import { dailyShare, emptyBudget } from "../src/economy/budget";
@@ -34,7 +33,7 @@ import { withEnds } from "./seen-ends";
 import { withoutSatisfaction } from "./before-satisfaction";
 import { withoutVacancy } from "./before-vacancy";
 import { withoutCommutes } from "./before-commutes";
-import { withEvenDirections, withoutDirections } from "./before-directions";
+import { withEvenDirections, withoutDirections, withoutPeriodFrom } from "./before-directions";
 import { withoutFreightDelay } from "./before-freight-delay";
 
 /**
@@ -74,6 +73,15 @@ function withNoCommutes(state: SimState): SimState {
 
 function older(state: SimState, version: number, ...drop: (keyof SimState)[]): { version: number } & Record<string, unknown> {
   const gone: string[] = [...drop];
+  // Before version 50 nothing kept when the travel rebuild started or whether
+  // it was dirty (#605), and its migration gives -1, not dirty and no graph.
+  // `state` gets the same in place.
+  if (version < 50) {
+    state.travelStart = -1;
+    state.travelDirty = false;
+    state.travelGraph = null;
+    gone.push("travelStart", "travelDirty", "travelGraph");
+  }
   // Before version 46 no pop had a commute, no total counted them, the
   // residential bar had no commute part and the travel table no copy of
   // congested times (M5-15), and its migration gives none of each. `state`
@@ -145,6 +153,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 46) kept = withoutCommutes(kept);
   // Before version 47 the traffic figures and the travel table's copy of congested times were by segment, not by direction (#568).
   if (version < 47) kept = withoutDirections(kept);
+  // Before version 49 the traffic did not keep which job last routed each period (#569).
+  else if (version < 49) kept = withoutPeriodFrom(kept);
   // withoutWaiting takes out version 33's and 34's fields as well, and withoutCharges version 34's.
   if (version < 32) kept = withoutWaiting(kept);
   else if (version < 33) kept = withoutCharges(kept);
@@ -346,7 +356,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(48);
+    expect(SNAPSHOT_VERSION).toBe(50);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -376,6 +386,9 @@ describe("migrateState", () => {
       jobs: createJobs(),
       traffic: fresh.traffic,
       travelBasis: null,
+      travelStart: -1,
+      travelDirty: false,
+      travelGraph: null,
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -410,6 +423,9 @@ describe("migrateState", () => {
       jobs: createJobs(),
       traffic: fresh.traffic,
       travelBasis: null,
+      travelStart: -1,
+      travelDirty: false,
+      travelGraph: null,
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -649,6 +665,8 @@ describe("migrateState", () => {
     expect(submit(state, { seq: 2, playerId: "p1", type: "ZoneCells", payload: { zone: "residential", density: 1, rects } })).toEqual({ ok: true });
     while (state.tick < 250) step(state);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v20 = older(structuredClone(withOldMoney(state)), 20);
     v20["growth"] = { quota: 40, day: 2, deadline: 30, free: 48, used: 3 };
     const migrated = migrateState(v20);
@@ -670,6 +688,8 @@ describe("migrateState", () => {
     while (state.tick < 20) step(state);
     expect(state.travelLast).toBeNull();
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v26 = older(structuredClone(withOldMoney(state)), 26);
     expect("travelLast" in v26).toBe(false);
     const migrated = migrateState(v26);
@@ -695,6 +715,8 @@ describe("migrateState", () => {
     for (const home of homes) addPop(state, { home, size: 1, education: 0, wealth: 0, children: 0, satisfaction: 60 });
     expect(popCount(state.pops)).toBeGreaterThan(0);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v24 = older(structuredClone(withOldMoney(state)), 24);
     expect("displaced" in (v24["pops"] as object)).toBe(false);
     const migrated = migrateState(v24);
@@ -716,6 +738,8 @@ describe("migrateState", () => {
     const built = Array.from(state.buildings.flags).filter((f) => f !== 0).length;
     expect(built).toBeGreaterThan(1);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v23 = older(structuredClone(withOldMoney(state)), 23);
     expect("statusSince" in (v23["buildings"] as object)).toBe(false);
     const migrated = migrateState(v23);
@@ -742,6 +766,8 @@ describe("migrateState", () => {
     expect(homes.length).toBeGreaterThan(0);
     for (const [i, home] of homes.entries()) addPop(state, { home, size: 1, education: 0, wealth: 0, children: 0, satisfaction: 10 + i, daysLow: 3 });
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v22 = older(structuredClone(withOldMoney(state)), 22);
     expect("daysLow" in (v22["pops"] as object)).toBe(false);
     const migrated = migrateState(v22);
@@ -804,7 +830,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 
@@ -880,6 +906,8 @@ describe("migrateState", () => {
     // A version 29 city never paid for its street: no command moved money before version 31.
     withNoSpending(state);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v29 = older(structuredClone(state), 29);
     expect("budget" in v29).toBe(false);
     expect("money" in (v29["stats"] as object)).toBe(false);
@@ -922,6 +950,8 @@ describe("migrateState", () => {
     expect(state.logSpent[0]).toBeGreaterThan(0);
     withNoSpending(state);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v30 = older(structuredClone(state), 30);
     expect("logSpent" in v30).toBe(false);
     for (const record of v30["undo"] as Record<string, unknown>[]) expect("spent" in record).toBe(false);
@@ -950,6 +980,8 @@ describe("migrateState", () => {
       state.demand[bar] = { value: 10, parts: Object.fromEntries(names.map((name, i) => [name, i === 0 ? 30 : name === WAITING_PART[bar] ? -20 : 0])) };
     }
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v31 = older(structuredClone(state), 31);
     const saved = v31["demand"] as Record<string, { value: number; parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) {
@@ -980,6 +1012,8 @@ describe("migrateState", () => {
     // A version 32 city with other rates set: the migration gives the defaults.
     state.budget.chargeRates.fill(0);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v32 = older(structuredClone(state), 32);
     // The city the migration means: this one with the rates at their defaults.
     withNoCharges(state);
@@ -1002,6 +1036,8 @@ describe("migrateState", () => {
     step(state);
     state.expropriations = [{ tick: 0, x: 4300, z: 4620, people: 4, jobs: 0, playerId: "p1" }];
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v33 = older(structuredClone(state), 33);
     expect("expropriations" in v33).toBe(false);
     const migrated = migrateState(v33);
@@ -1021,6 +1057,8 @@ describe("migrateState", () => {
     while (state.tick < 6 * TIME_BALANCE.ticksPerDay) step(state);
     expect(state.demand.residential.parts["outsidePull"]).toBeGreaterThan(0);
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v34 = older(structuredClone(state), 34);
     const demand = v34["demand"] as Record<string, { parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) expect("tax" in (demand[bar]?.parts ?? {})).toBe(false);
@@ -1051,6 +1089,8 @@ describe("migrateState", () => {
     state.pops.displacedWith[pop] = 3;
     state.expropriations = [{ tick: 1, x: 4300, z: 4620, people: 3, jobs: 0, playerId: "p1" }];
     withNoCommutes(state);
+    // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
+    state.travelStart = -1;
     const v35 = older(structuredClone(state), 35);
     expect("displacedBy" in (v35["pops"] as object)).toBe(false);
     const migrated = migrateState(v35);
@@ -1136,6 +1176,50 @@ describe("migrateState", () => {
     expect(() => hashState(migrated)).not.toThrow();
   });
 
+  it("upgrades a version 48 city saved with an assignment in flight by naming the one period its output routed as version 49's list (#569)", () => {
+    const state = createState(2026);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
+    step(state);
+    // A version 48 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
+    const output = runAssignment(assignmentInput(state, [2]));
+    const { start, periods, ...rest } = output;
+    const old = { start, period: periods, ...rest };
+    const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };
+    const v48 = { ...state, version: 48, jobs: { ...state.jobs, next: 1, flight: [job] } };
+    const migrated = migrateState(v48);
+    expect(migrated.version).toBe(SNAPSHOT_VERSION);
+    const landed = migrated.jobs.flight[0]?.output as Record<string, Float64Array>;
+    expect(Object.keys(landed)).toEqual(Object.keys(output));
+    expect(landed["periods"]).toEqual(Float64Array.of(2));
+    for (const key of Object.keys(output)) expect(landed[key], key).toBe((old as Record<string, Float64Array>)[key === "periods" ? "period" : key]);
+    expect(checkAssignmentOutput(landed, job.start)).toBeNull();
+    // Other jobs, and a city with none in flight, are left as they were.
+    const sum = { id: 1, kind: "sum", start: 3, land: 4, output: { sum: Uint32Array.of(9) } };
+    expect(migrateState({ ...state, version: 48, jobs: { ...state.jobs, next: 2, flight: [sum] } }).jobs.flight[0]).toBe(sum);
+    expect(migrateState({ ...state, version: 48 }).jobs).toEqual(state.jobs);
+  });
+
+  it("upgrades version 48 traffic with the tick each period was last routed, by the one-period-a-day rule before it (#569)", () => {
+    const state = createState(2026);
+    const day = TIME_BALANCE.ticksPerDay;
+    const at = (from: number) => {
+      const { periodFrom, ...v48 } = { ...state.traffic, from };
+      void periodFrom;
+      const migrated = migrateState({ ...state, version: 48, traffic: v48 });
+      return { periods: landedPeriods(migrated.traffic), periodFrom: Array.from(migrated.traffic.periodFrom), keys: Object.keys(migrated.traffic).sort() };
+    };
+    // Day 5's job routed midday alone, then each period the day before that it fell on.
+    const from = 5 * day + 3;
+    expect(at(from).periods).toEqual([1]);
+    expect(at(from).periodFrom).toEqual([from - day, from, from - 3 * day, from - 2 * day]);
+    // Day 1's: the morning peak the day before, and no job yet on the days that would have routed the evening peak and night.
+    expect(at(day + 3).periodFrom).toEqual([3, day + 3, -1, -1]);
+    // None landed: none routed.
+    expect(at(-1).periods).toEqual([]);
+    expect(at(-1).periodFrom).toEqual([-1, -1, -1, -1]);
+    expect(at(from).keys).toEqual(Object.keys(state.traffic).sort());
+  });
+
   it("upgrades a version 46 city with an assignment in flight by splitting its output's figures between the directions, so the save loads (#591)", () => {
     const state = createState(2026);
     let seq = 0;
@@ -1164,12 +1248,14 @@ describe("migrateState", () => {
     output.routed[oneWay] = 32;
     const job = { id: 0, kind: "assignment", start: state.tick - 1, land: state.tick - 1 + ASSIGNMENT_JOB.landAfterTicks, output };
     const v46 = withoutDirections({ ...state, version: 46, jobs: { ...state.jobs, next: 1, flight: [job] } });
-    // Before the fix the city would not open: its job's output was one figure a segment.
-    expect(checkBackgroundJobs(v46.jobs, state.tick)).toMatch(/not two directions a segment/);
+    // Before the fix the city would not open: its job's output was one figure a segment, and names its one period as version 49 does not (#569).
+    expect(checkBackgroundJobs(v46.jobs, state.tick)).toMatch(/malformed output/);
     const migrated = migrateState(v46);
     expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
     const landed = migrated.jobs.flight[0]?.output as unknown as typeof output;
     expect(landed.volume.length).toBe(2 * segs);
+    // And on to version 49's list of the periods it routed (#569).
+    expect(Array.from((landed as unknown as { periods: Float64Array }).periods)).toEqual([1]);
     // The street: half each way at the old time. The one-way: all A to B, nobody back at the free-flow time.
     expect(Array.from(landed.volume.slice(2 * street, 2 * street + 2))).toEqual([450.5, 450.5]);
     expect(Array.from(landed.freight.slice(2 * street, 2 * street + 2))).toEqual([18.5, 18.5]);
@@ -1184,7 +1270,7 @@ describe("migrateState", () => {
     expect(migrated.jobs.flight[0]).toMatchObject({ id: 0, kind: "assignment", start: job.start, land: job.land });
   });
 
-  it("upgrades a version 47 city as it is, and an assignment in flight there lands whole on its land tick, in one part (#592)", () => {
+  it("upgrades a version 47 city with only the version moved and which job routed each period, and an assignment in flight there lands whole on its land tick, in one part (#592)", () => {
     const state = createState(2026);
     expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 5400, z: 960 }, to: { x: 5700, z: 960 }, type: "street" } }).ok).toBe(true);
     step(state);
@@ -1202,9 +1288,15 @@ describe("migrateState", () => {
     const start = state.tick - 1;
     const land = start + ASSIGNMENT_JOB.landAfterTicks;
     const job = { id: 0, kind: "assignment", start, land, output };
-    const v47 = { ...state, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } };
+    const { travelStart, travelDirty, travelGraph, ...beforeRebuild } = state;
+    void [travelStart, travelDirty, travelGraph];
+    const v47 = withoutPeriodFrom({ ...beforeRebuild, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } });
     const migrated = migrateState(v47);
-    expect(migrated).toEqual({ ...v47, version: 48 });
+    // Version 49 names the one period in a list and adds which job routed each period, none (#569).
+    const { period, ...rest } = output;
+    const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
+    // Version 50 (#605) adds the rebuild's start, -1, and no dirty rebuild.
+    expect(migrated).toEqual({ ...v47, version: 50, travelStart: -1, travelDirty: false, travelGraph: null, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
     expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
     // Nothing lands before that tick, and the whole of it lands on it.
     while (migrated.tick < land) step(migrated);
@@ -1212,9 +1304,29 @@ describe("migrateState", () => {
     expect(migrated.traffic.volume.length).toBe(0);
     step(migrated);
     expect(migrated.traffic.from).toBe(start);
+    expect(landedPeriods(migrated.traffic)).toEqual([1]);
     expect(migrated.jobs.flight).toEqual([]);
     expect(trafficVolume(migrated, street, 1, FORWARD)).toBe(900);
     expect(trafficVolume(migrated, street, 1, BACKWARD)).toBe(300);
+  });
+
+  it("upgrades a version 49 city with no rebuild start and nothing dirty, and a change while its rebuild runs marks it dirty (#605)", () => {
+    const state = createState(SEED_WITH_FLAT_GROUND);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4200, z: 4600 }, to: { x: 4392, z: 4600 }, type: "street" } })).toEqual({ ok: true });
+    step(state);
+    const { travelStart, travelDirty, travelGraph, ...rest } = state;
+    void [travelStart, travelDirty, travelGraph];
+    // Saved by a build before #605 while a rebuild ran.
+    const v49 = { ...rest, version: 49, travelReadyAt: state.tick + 50 };
+    const migrated = migrateState(v49);
+    expect(migrated).toEqual({ ...v49, version: 50, travelStart: -1, travelDirty: false, travelGraph: null });
+    expect(Object.keys(migrated)).toEqual(Object.keys(state));
+    // A road a few ticks on, past any start steps, marks it dirty: the ready tick holds.
+    for (let k = 0; k < 4; k++) step(migrated);
+    expect(submit(migrated, { seq: 2, playerId: "p1", type: "BuildRoad", payload: { from: { x: 4392, z: 4600 }, to: { x: 4392, z: 4700 }, type: "street" } })).toEqual({ ok: true });
+    step(migrated);
+    expect(migrated.travelDirty).toBe(true);
+    expect(migrated.travelReadyAt).toBe(state.tick + 50);
   });
 
   it("leaves a current state as it is", () => {

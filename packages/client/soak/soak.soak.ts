@@ -9,8 +9,10 @@
 // pump to pace itself, and that first read returns a virtual time that moves
 // exactly one pump interval per pump. So the host steps on the same ticks it
 // would live, every run steps identically, and the run takes about a second
-// instead of fifteen minutes. Later reads in the pump, which time the
-// systems, add the real time since the pump began, so step timings are real.
+// instead of fifteen minutes. Later reads in the pump add the real time
+// since the pump began. The systems are timed on another clock, the time
+// this thread has run (`workerMs`, #612), so a step's time is the worker
+// time the sim took, as the tick budget counts it.
 //
 // Along the way it sends a NoOp every few ticks, which pushes the activity
 // log past its live limit so paging runs, and takes a snapshot on the
@@ -34,9 +36,9 @@
 // The tick budget is checked per source of work: each road command type,
 // the steps that walk a slice of zoning cells, the idle steps (log paging
 // among them) and each autosave's slowest part. Each source may pass the
-// budget only a couple of times in a run. A shared CI runner pauses a step
-// now and then, for a garbage collection or another tenant, and such a
-// pause lands on a step of any source at random. A source that is slow
+// budget only a couple of times in a run. A garbage collection or a
+// compile on the sim's thread now and then pauses a step, and such a pause
+// lands on a step of any source at random. A source that is slow
 // every time it runs passes the budget every time, and so fails the run,
 // however rarely it runs. The worst cases, a grid at the cap and each part
 // of an autosave, are also held to the budget by \`pnpm bench\`, which
@@ -77,6 +79,15 @@
 // fit its time limit. That a worker and an inline run give the same output,
 // byte for byte, is held by test/background-jobs.test.ts.
 //
+// Since #569 a job routes its game day's periods, the job worker dealing
+// them to the helpers the machine's cores give it, as the page's does
+// (`jobHelperCount`): one on CI's four. The replay's job worker gets more,
+// two on CI's four (`REPLAY_HELPERS`): with one, three periods a job made the
+// replay about 360 s on CI, and a retried soak ran past the job's limit.
+// The report gives the steps on the assignment's start and land ticks
+// apart, since what a landing writes is the one cost on them that grows
+// with the periods a job routes.
+//
 // At the end a replay of the hour's log onto the city as it began must give
 // the same state hash as the live city. Its buildings and pops were placed
 // by the generator, not by commands, so a replay from the seed gives only
@@ -102,7 +113,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { memoryUsage } from "node:process";
+import { memoryUsage, threadCpuUsage } from "node:process";
 import { PerformanceObserver, constants, performance } from "node:perf_hooks";
 import {
   CELLS_SYSTEM,
@@ -114,6 +125,8 @@ import {
   SEG_ALIVE,
   TICK_MS,
   ZONING_BALANCE,
+  TIME_BALANCE,
+  TRAFFIC_BALANCE,
   CHARGE_LINES,
   ECONOMY,
   LINE as LEDGER,
@@ -141,9 +154,24 @@ import type { FromMirror, MirrorQuestion, ToMirror } from "./mirror-worker";
 import { AUTOSAVE_INTERVAL_MS } from "../src/save/config";
 import { recordBudgetRow } from "../test/budget";
 import { bundleJobThread, startJobThread, startSyncJobThread } from "../test/job-threads";
-import { HostJobs } from "../src/protocol/jobs";
+import { HostJobs, jobHelperCount } from "../src/protocol/jobs";
+import { availableParallelism } from "node:os";
 
 const SPEED = 4;
+/** The job worker's helpers, as the page starts them on this machine's cores (#569). */
+const JOB_HELPERS = jobHelperCount(availableParallelism());
+/**
+ * The replay's job worker's helpers: every core but the one this thread
+ * steps on and the job worker's own, up to the three a job can use. The
+ * replay steps far faster than a job routes, so it mostly waits on each
+ * job's output, and the page and the live job worker are idle by then. Its
+ * output is the same bytes however many helpers route it (#569).
+ */
+const REPLAY_HELPERS = Math.max(0, Math.min(3, availableParallelism() - 2));
+/** `host.tick % DAY` after the step on the assignment's start tick, and after the one on its land tick (#569). */
+const DAY = TIME_BALANCE.ticksPerDay;
+const AFTER_START = (TRAFFIC_BALANCE.assignment.startTick.value + 1) % DAY;
+const AFTER_LAND = (TRAFFIC_BALANCE.assignment.startTick.value + TRAFFIC_BALANCE.assignment.landAfterTicks.value + 1) % DAY;
 /** One hour of game time. */
 const GAME_MS = 60 * 60 * 1000;
 const TICKS = GAME_MS / TICK_MS;
@@ -218,9 +246,11 @@ const SAMPLE_EVERY = (60 * 1000) / TICK_MS;
  * `soak.*` figures (issue #232), which share this one step time
  * (budgets.test.ts holds them to that).
  *
- * A source may pass it a couple of times in a run: random pauses of the
- * runner. Runs on CI and on a slower machine met up to two in a source, and
- * most met none. Each autosave allocates a snapshot of about 13 MB, so a
+ * A source may pass it a couple of times in a run: random pauses on the
+ * sim's thread, a collection or a compile. Runs on CI and on a slower
+ * machine met up to two in a source, and most met none. Steps are timed in
+ * the time the thread ran (`workerMs`), so a runner that keeps the thread
+ * from a core adds nothing (#612). Each autosave allocates a snapshot of about 13 MB, so a
  * collection of the old generation tends to land in one of its parts rather
  * than in a step: runs met up to two such parts in 28 saves, and autosaves
  * are allowed three. The bench holds the mean of each part to the budget.
@@ -468,8 +498,23 @@ async function soakHour(): Promise<SoakRun> {
   const jobFile = await bundleJobThread();
   progress("bundled; starting the page and job threads");
   const page = pageInWorker(mirrorFile);
-  const jobThread = startJobThread(jobFile);
+  const jobThread = startJobThread(jobFile, JOB_HELPERS);
   const jobs = new HostJobs(jobThread.port, () => performance.now());
+  /**
+   * The time this thread, which hosts the sim, has run, in milliseconds: the
+   * clock the systems and the autosave parts are timed on (#612). The tick
+   * budget is worker time. Timed by the wall clock, a step also held the
+   * time the thread waited for a core while the page, the job worker, its
+   * helper and the engine's collector threads used the runner's four, and
+   * any time another tenant took: on the development container one of three
+   * steps over the budget was 21.8 ms by the wall and 8.4 ms of running.
+   * A collection or a compile on this thread still counts, as it would
+   * delay the tick in the browser.
+   */
+  const workerMs = (): number => {
+    const used = threadCpuUsage();
+    return (used.user + used.system) / 1000;
+  };
   let offset = 0;
   let pumpStart = 0;
   let paced = false;
@@ -498,7 +543,7 @@ async function soakHour(): Promise<SoakRun> {
   /** The city as the hour begins, which the replay at the end starts from. */
   const startBytes = serialize(scale.state);
   const startPeople = { population: scale.totals.population, pops: scale.totals.pops, buildings: scale.totals.buildings };
-  const host = new SimHost(scale.state, transport, clock, [], null, jobs);
+  const host = new SimHost(scale.state, transport, clock, [], null, jobs, workerMs);
   const startLogLength = host.fullLog.length;
   const money: Money = { loan: economy.loan, start: scale.state.budget.treasury, lowest: scale.state.budget.treasury, end: 0, closes: 0, tax: 0, charges: 0, construction: 0, compensation: 0, upkeep: 0, otherSpending: 0, repayments: 0, repaidCloses: 0 };
   let moneyMonth = monthKey(scale.state.tick);
@@ -681,6 +726,9 @@ async function soakHour(): Promise<SoakRun> {
   /** Steps that applied no road command, by whether they walked a slice of zoning cells. */
   const settleMs: number[] = [];
   const idleMs: number[] = [];
+  /** The steps on the assignment's start and land ticks, of those counted above (#569). */
+  const assignmentStartMs: number[] = [];
+  const assignmentLandMs: number[] = [];
   const heap: { tick: number; mb: number }[] = [];
   /** Per autosave, the time of each part: the copy, then each step of writing it. */
   const snapshotParts: number[][] = [];
@@ -810,6 +858,8 @@ async function soakHour(): Promise<SoakRun> {
       if (!applied) {
         const settling = message.timings.some((t) => t.system === CELLS_SYSTEM && t.ms > SETTLE_MIN_MS);
         (settling ? settleMs : idleMs).push(total);
+        if (message.steps === 1 && host.tick % DAY === AFTER_START) assignmentStartMs.push(total);
+        if (message.steps === 1 && host.tick % DAY === AFTER_LAND) assignmentLandMs.push(total);
       }
     }
     received.length = 0;
@@ -822,13 +872,13 @@ async function soakHour(): Promise<SoakRun> {
       // run back to back and are timed one by one. Pages are counted as
       // stored, as they are after the first save that has them.
       await finishJobs();
-      let t0 = performance.now();
+      let t0 = workerMs();
       const save = host.startSave(pagesStored);
-      const parts = [performance.now() - t0];
+      const parts = [workerMs() - t0];
       for (;;) {
-        t0 = performance.now();
+        t0 = workerMs();
         const part = save.steps.next();
-        parts.push(performance.now() - t0);
+        parts.push(workerMs() - t0);
         if (!part.done) continue;
         snapshotBytes = part.value.byteLength;
         break;
@@ -882,11 +932,12 @@ async function soakHour(): Promise<SoakRun> {
   // The live city and a replay of the hour's log onto the city as it began must agree.
   const live = deserialize(host.snapshotBytes());
   // The replay's jobs run in a job worker of their own as it steps, as the live hour's do: inline, the hour's assignments would take minutes of it (#478).
-  const replayJobs = startSyncJobThread(jobFile);
+  const replayStart = performance.now();
+  const replayJobs = startSyncJobThread(jobFile, REPLAY_HELPERS);
   const replayed = replayFrom(deserialize(startBytes).state, host.fullLog.slice(startLogLength), host.tick, replayJobs.runner);
   await replayJobs.stop();
   const pageHashes = await ask<{ roads: string; cells: string; buildings: string; room: number | null } | null>({ q: "hashes" });
-  progress("replayed; stopping the threads");
+  progress(`replayed in ${((performance.now() - replayStart) / 1000).toFixed(1)} s with ${REPLAY_HELPERS} helpers; stopping the threads`);
   await page.stop();
   await jobThread.stop();
   progress("threads stopped");
@@ -1029,6 +1080,14 @@ async function soakHour(): Promise<SoakRun> {
     })(),
     settleSteps: { count: settleSorted.length, p50: ms(quantile(settleSorted, 0.5)), p95: ms(quantile(settleSorted, 0.95)), max: ms(settleSorted.at(-1) ?? 0), overBudget: overOf(settleSorted) },
     idleSteps: { count: idleSorted.length, p99: ms(quantile(idleSorted, 0.99)), max: ms(idleSorted.at(-1) ?? 0), overBudget: overOf(idleSorted) },
+    // The steps on the assignment's start and land ticks that applied no command, among the two above (#569).
+    assignmentSteps: (() => {
+      const of = (times: number[]) => {
+        const sorted = ascending(times);
+        return { count: sorted.length, p50: ms(quantile(sorted, 0.5)), p95: ms(quantile(sorted, 0.95)), max: ms(sorted.at(-1) ?? 0), overBudget: overOf(sorted) };
+      };
+      return { helpers: JOB_HELPERS, start: of(assignmentStartMs), land: of(assignmentLandMs) };
+    })(),
     slowSteps,
     // The steps before the hour (`WARM_UP_TICKS`, #545): reported, and held to nothing. `command` is the one sent for the step, applied or not.
     warmUp: (() => {

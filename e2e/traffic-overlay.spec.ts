@@ -85,7 +85,7 @@ async function attach(page: Page, testInfo: TestInfo, name: string): Promise<voi
 }
 
 test("the traffic overlay finds the avenue over capacity and a back street free, changes with the period, and says where the avenue's traffic goes", async ({ page }, testInfo) => {
-  const { bytes, state, avenue, street } = trafficTownFile();
+  const { bytes, state, avenue, street, streetDir } = trafficTownFile();
   const north = northboundOf(state, avenue);
   const south = 1 - north;
   // The town as Node grew it: the avenue's northbound lanes past their capacity in the morning peak and its southbound ones under theirs, the street nearly empty.
@@ -122,7 +122,7 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const southMorning = await stepOf(page, avenue, south);
   expect(southMorning).not.toMatch(OVER);
   expect(southMorning).not.toBe("none");
-  expect(await stepOf(page, street)).toBe("free");
+  expect(await stepOf(page, street, streetDir)).toBe("free");
   await page.mouse.move(5, 400);
   await frames(page, 4);
   await attach(page, testInfo, "2 traffic overlay, morning peak, street band");
@@ -154,7 +154,7 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const northEvening = await stepOf(page, avenue, north);
   expect(northEvening).not.toMatch(OVER);
   expect(northEvening).not.toBe("none");
-  expect(await stepOf(page, street)).toBe("free");
+  expect(await stepOf(page, street, streetDir)).toBe("free");
   // The pointer went to the picker; back over the avenue, the readout gives the evening's figures, the southbound the fuller.
   await page.mouse.move(at.x, at.y, { steps: 4 });
   await expect(readout).toHaveAttribute("data-step", evening);

@@ -1,10 +1,11 @@
 // Which buildings changed since a host last looked (M2-09). Not state: it
-// lives in a WeakMap keyed by the buildings object, like the road and cell
+// lives in a DerivedCache keyed by the buildings object, like the road and cell
 // change lists, so it is left out of the hash and the save, and a city
 // behaves the same whether or not anyone reads it. Recording starts the
 // first time a host asks for it.
 
 import type { BuildingState } from "./buildings";
+import { DerivedCache } from "../derived-cache";
 
 interface Recorder {
   ids: Set<number>;
@@ -12,7 +13,7 @@ interface Recorder {
   free: Int32Array;
 }
 
-const recorders = new WeakMap<BuildingState, Recorder>();
+const recorders = new DerivedCache<BuildingState, Recorder>();
 
 /** Starts recording changes to `b`, if nothing is yet. */
 export function recordBuildingChangesOf(b: BuildingState): void {

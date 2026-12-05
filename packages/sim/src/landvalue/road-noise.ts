@@ -70,6 +70,18 @@ export interface RoadNoise {
    * volume (traffic/traffic.ts).
    */
   seen: Float64Array;
+  /**
+   * By segment id, `BAND` numbers (#569): the morning volume both ways
+   * together within which its noise strength stays what it is, the fuller
+   * direction's volume over capacity within which its congestion stays what
+   * it is, and the stamp it had when they were worked out, -1 for none. A
+   * landing moves nearly every volume a little and few of them past a whole
+   * point, so a segment whose volumes stay inside both bands, and whose
+   * stamp has not moved, is left as it is without working it out again.
+   * Each band is narrowed a little at both ends, so a volume that may round
+   * either way is always worked out.
+   */
+  band: Float64Array;
   /** The traffic in state the above are for, or null before the first catch-up. */
   traffic: TrafficState | null;
   /**
@@ -88,7 +100,33 @@ export type NoteBox = (x0: number, z0: number, x1: number, z1: number) => void;
 
 /** Empty: no segment stamped. `catchUpRoadNoise` fills it. */
 export function createRoadNoise(): RoadNoise {
-  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), traffic: null, landing: -1, landingParts: 0, partsSeen: 0 };
+  return { grid: createPollutionGrid(), congestion: new Uint8Array(0), strength: new Int16Array(0), shape: new Float64Array(0), seen: new Float64Array(0), band: new Float64Array(0), traffic: null, landing: -1, landingParts: 0, partsSeen: 0 };
+}
+
+/** Numbers kept per segment for its bands: the noise band's ends, the congestion band's, and the stamp. */
+const BAND = 5;
+/** How far each band is narrowed at each end, as a share of where it is: far more than a square root or a division is ever off by. */
+const BAND_MARGIN = 1e-9;
+
+/** The morning volume both ways together, in cars, within which a segment of type `type` keeps noise strength `s` before tunnels: [lo, hi), narrowed. */
+function noiseBand(type: number, s: number): [number, number] {
+  const n = NOISE[type];
+  if (!n || n.points <= 0) return [-Infinity, Infinity];
+  // strength = floor(points x sqrt(min(1, v / hours / fullVolume))): s holds for v from full x (s / points)^2 up to full x ((s + 1) / points)^2.
+  const full = n.fullVolume * PEAK_HOURS;
+  const lo = s <= 0 ? -Infinity : full * (s / n.points) * (s / n.points) * (1 + BAND_MARGIN) + BAND_MARGIN;
+  const hi = s >= n.points ? Infinity : full * ((s + 1) / n.points) * ((s + 1) / n.points) * (1 - BAND_MARGIN);
+  return [lo, hi];
+}
+
+/** The volume over capacity within which the congestion points stay `c`: [lo, hi), narrowed. */
+function congestionBand(c: number): [number, number] {
+  const { from, full, points } = LAND_VALUE_BALANCE.congestion;
+  if (points <= 0) return [-Infinity, Infinity];
+  const step = (full - from) / points;
+  const lo = c <= 0 ? -Infinity : (c >= points ? full : from + c * step) * (1 + BAND_MARGIN) + BAND_MARGIN;
+  const hi = c >= points ? Infinity : (c + 1 >= points ? full : from + (c + 1) * step) * (1 - BAND_MARGIN);
+  return [lo, hi];
 }
 
 /** The congestion points for volume over capacity `load`. */
@@ -282,6 +320,11 @@ function grow(noise: RoadNoise, size: number): void {
   const seen = new Float64Array(2 * n);
   seen.set(noise.seen);
   noise.seen = seen;
+  const band = new Float64Array(n * BAND);
+  band.set(noise.band);
+  // A segment with no bands yet is always worked out: its stamp reads -1.
+  band.fill(-1, noise.band.length);
+  noise.band = band;
   noise.congestion = congestion;
   noise.strength = strength;
   noise.shape = shape;
@@ -403,15 +446,33 @@ function walk(noise: RoadNoise, state: SimState, first: number, last: number, st
   const covered = from >= 0 ? Math.floor(volume.length / TRAFFIC_FIGURES) : 0;
   // `isRoadSegment`, over locals. Past the id limit no segment ever was, so each id there has stayed at nothing.
   const { segFlags, segNetwork } = net;
+  const { band } = noise;
   for (let part = first; part < last; part++) {
     for (let seg = part; seg < limit; seg += stride) {
       const live = ((segFlags[seg] as number) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
       // `trafficVolume` each way (#568), inline.
-      const holds = live && seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from;
+      const stamped = seg < stamps ? (stamp[seg] as number) : 0;
+      const holds = live && seg < covered && stamped < from;
       const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
       const v0 = holds ? (volume[at] as number) : 0;
       const v1 = holds ? (volume[at + 1] as number) : 0;
-      if (v0 !== seen[2 * seg] || v1 !== seen[2 * seg + 1]) catchUpSegment(noise, state, seg, live, v0, v1, note);
+      if (v0 === seen[2 * seg] && v1 === seen[2 * seg + 1]) continue;
+      // Inside both bands, on the stamp they were worked out at: the same noise and congestion (#569).
+      const b = seg * BAND;
+      if (live && band[b + 4] === stamped) {
+        const sum = v0 + v1;
+        if (sum >= (band[b] as number) && sum < (band[b + 1] as number)) {
+          const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
+          const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
+          const worst = l0 > l1 ? l0 : l1;
+          if (worst >= (band[b + 2] as number) && worst < (band[b + 3] as number)) {
+            seen[2 * seg] = v0;
+            seen[2 * seg + 1] = v1;
+            continue;
+          }
+        }
+      }
+      catchUpSegment(noise, state, seg, live, v0, v1, note);
     }
   }
 }
@@ -435,16 +496,26 @@ function lookAgain(noise: RoadNoise, state: SimState, seg: number, note: NoteBox
  */
 function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: boolean, v0: number, v1: number, note: NoteBox | undefined): void {
   const net = state.roads;
-  const { grid, congestion, strength, shape, seen } = noise;
+  const { grid, congestion, strength, shape, seen, band } = noise;
   seen[2 * seg] = v0;
   seen[2 * seg + 1] = v1;
   // Congestion reads the fuller direction, each against its own lanes (#568).
   let c = 0;
+  const b = seg * BAND;
   if (live) {
     const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
     const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
     c = congestionPoints(l0 > l1 ? l0 : l1);
-  }
+    // The bands this segment's figures may move in before its noise or congestion does (#569).
+    const type = net.segType[seg] ?? 0;
+    const [nlo, nhi] = noiseBand(type, noiseStrength(type, (v0 + v1) / PEAK_HOURS));
+    const [clo, chi] = congestionBand(c);
+    band[b] = nlo;
+    band[b + 1] = nhi;
+    band[b + 2] = clo;
+    band[b + 3] = chi;
+    band[b + 4] = seg < state.traffic.stamp.length ? (state.traffic.stamp[seg] ?? 0) : 0;
+  } else band[b + 4] = -1;
   if (c !== congestion[seg]) {
     congestion[seg] = c;
     if (note && live) {

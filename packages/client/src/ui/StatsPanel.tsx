@@ -166,7 +166,7 @@ function Pick({ series, value, plotted }: { series: StatSeries; value: number; p
 
 /** When the traffic the commutes are read from was last worked out (#485). Re-renders only when its words change. */
 function TrafficAge() {
-  const text = useSim((s) => (s ? trafficAgeText(s.tick, s.traffic.from) : ""));
+  const text = useSim((s) => (s ? trafficAgeText(s.tick, s.traffic) : ""));
   return (
     <p className="hint" id="stats-traffic-age">
       {text}
