@@ -165,6 +165,18 @@ export const ROADS = {
     gap: 6,
     /** How far a solid edge line sits in from the kerb, metres. */
     edgeInset: 0.4,
+    /**
+     * One-way types with a shoulder each side, metres from the kerb to the
+     * edge line: a yellow line on the left and a white one on the right, as
+     * on a US ramp (MUTCD 3B.06). A highway ramp is 8 m for a 3.6 m lane
+     * and its shoulders (M5-26); even shoulders keep the arrows centred.
+     * Where it leaves or joins a highway across a gore, a white
+     * channelizing line `channel` times a line's width runs from the
+     * ramp's edge line along the gore's outer edge to its tip (MUTCD
+     * figure 3B-8).
+     */
+    shoulders: { highwayRamp: 1.6 } as Readonly<Record<string, number>>,
+    channel: 2,
     /** One-way arrows: metres between arrows, and the arrow's shaft and head. */
     arrowSpacing: 36,
     arrowShaft: { length: 3, width: 0.35 },
@@ -878,6 +890,17 @@ export const TRAFFIC_SCALE = {
   listed: 8,
   /** Metres a side of the square an outside connection is marked by. */
   outsideMark: 120,
+  /**
+   * The routes through the panel's road drawn on the map (#621): the `most`
+   * pairs of zones with the most cars each way it is driven, each a line in its direction's
+   * colour on the road (`FORWARD`, node A to B, first), to the right of the
+   * way it is driven. A line's width runs from `minPx` to `maxPx` by the
+   * square root of its cars over the busiest pair's, at the scale of the
+   * road clicked: a part of a route much nearer the camera draws wider.
+   * `step` is metres between points along a straight. The panel names each
+   * direction by its colour, `names`, since the map shows no north.
+   */
+  routes: { most: 12, colours: [0x0fb5c9, 0xffffff], names: ["teal", "white"], minPx: 1.5, maxPx: 6, gapPx: 1.5, lift: 0.5, opacity: 0.75, step: 25 },
   /** The texture the road shaders read each segment's colour from is this many segments wide. */
   textureWidth: 1024,
 } as const;

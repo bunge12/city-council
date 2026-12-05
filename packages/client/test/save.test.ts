@@ -357,6 +357,46 @@ describe("saving a city with a background job in flight (M5-11)", () => {
   });
 });
 
+describe("an autosave with a background job in flight (#628)", () => {
+  it("lets the city step on while it waits for the job worker, and stores the city of the tick it was asked on", async () => {
+    const store = await openStore();
+    const worker = heldJobWorker();
+    const wall = { now: 1_000 };
+    const first = await hostCity(store, wall, new HostJobs(worker.port, () => wall.now));
+    first.command(1, "RunTestJob", { elements: 500 });
+    first.run(200);
+    const job = first.city.state.jobs.flight.find((j) => j.kind === "sum");
+    expect(job).toBeDefined();
+    expect(first.host.jobsRunning).toBe(true);
+    const savedTick = first.host.tick;
+    const copies = vi.spyOn(first.host, "startSave");
+    let saved = false;
+    const saving = first.saver.save("autosave").then(() => (saved = true));
+    // The host holds no step for the autosave: the city runs on to the land tick, where its own step waits.
+    expect(first.host.finishingJobs).toBe(false);
+    first.run(300);
+    expect(first.host.tick).toBeGreaterThan(savedTick);
+    // The next autosave, while this one still waits, copies nothing: a worker that never answers piles up no copies.
+    const skipped = first.saver.save("autosave");
+    expect(copies).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(saved).toBe(false);
+    worker.answer();
+    await Promise.all([saving, skipped]);
+    const last = first.statuses.at(-1)?.lastSave;
+    expect(last?.reason).toBe("autosave");
+    expect(last?.tick).toBe(savedTick);
+    expect(first.statuses.at(-1)?.saveError).toBeNull();
+
+    const second = await hostCity(store);
+    const loaded = second.city.state;
+    expect(loaded.tick).toBe(savedTick);
+    expect(loaded.jobs.flight.find((j) => j.kind === "sum")?.output).toEqual({ sum: Uint32Array.of((499 * 500) / 2) });
+    second.run(100 * 40);
+    expect(loaded.jobs.sumLanded).toBe(job?.land);
+  });
+});
+
 describe("switching city with a background job in flight (M5-11)", () => {
   it("writes the running city's save before the switch, though the save waits for the job worker", async () => {
     const store = await openStore();

@@ -285,6 +285,8 @@ export class HostJobs implements JobRunner {
   /** Landed jobs, newest last, for the debug panel. */
   private landed: JobReport[] = [];
   private readonly listeners = new Set<() => void>();
+  /** Listeners told before `listeners`, so before any of them can step a land tick and take an output. */
+  private readonly firstListeners = new Set<() => void>();
   /** The job the host is waiting on, and since when. */
   private waitingOn: { id: number; since: number } | null = null;
   /** Bumped on every change the debug panel shows, so a host sends reports only when they changed. */
@@ -387,10 +389,20 @@ export class HostJobs implements JobRunner {
     return jobs.every((job) => job.output !== null || this.ready(job));
   }
 
-  /** Calls `listener` whenever an output arrives from the worker. Returns a function that stops it. */
-  onOutput(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+  /**
+   * Calls `listener` whenever an output arrives from the worker, or the
+   * worker fails. Returns a function that stops it. A `first` listener is
+   * called before every other, so before a listener that steps the city
+   * on can land the job and drop its output from here (issue #628).
+   */
+  onOutput(listener: () => void, first = false): () => void {
+    const set = first ? this.firstListeners : this.listeners;
+    set.add(listener);
+    return () => void set.delete(listener);
+  }
+
+  private tell(): void {
+    for (const listener of [...this.firstListeners, ...this.listeners]) listener();
   }
 
   /**
@@ -458,7 +470,7 @@ export class HostJobs implements JobRunner {
     this.failure = reason;
     this.status = "failed";
     this.version++;
-    for (const listener of [...this.listeners]) listener();
+    this.tell();
   }
 
   private arrived(id: number, output: JobData, ms: number): void {
@@ -473,6 +485,6 @@ export class HostJobs implements JobRunner {
     tracked.output = output;
     tracked.report = { ...tracked.report, workMs: ms };
     this.version++;
-    for (const listener of [...this.listeners]) listener();
+    this.tell();
   }
 }
