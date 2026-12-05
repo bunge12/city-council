@@ -45,8 +45,16 @@ interface OutsideIndex {
   pieces: Int32Array;
   /** Road segments that are not a connection's fixed stub, on pieces that reach outside. */
   outsideSegments: number;
+  /**
+   * Moves when a rebuild changes whether a node that was there before
+   * reaches outside (`outsideReachVersion`). A new node beyond the last
+   * rebuild's ids does not move it: nothing was filed against it.
+   */
+  version: number;
   // Scratch for the union and find, grown as needed.
   parent: Int32Array;
+  /** Scratch: the reaches before a rebuild, to tell whether it moved any. */
+  before: Uint8Array;
 }
 
 const live = new DerivedCache<RoadNetwork, OutsideIndex>();
@@ -76,6 +84,10 @@ function rebuild(index: OutsideIndex): void {
   const nodes = nodeIdLimit(net);
   const segs = segmentIdLimit(net);
   if (index.parent.length < nodes) index.parent = new Int32Array(Math.max(16, nodes * 2));
+  // What each node reached before, to tell whether the rebuild moved any (#627).
+  const was = index.reaches.length;
+  if (index.before.length < was) index.before = new Uint8Array(Math.max(16, was * 2));
+  index.before.set(index.reaches);
   if (index.reaches.length !== nodes) index.reaches = new Uint8Array(nodes);
   if (index.pieces.length !== nodes) index.pieces = new Int32Array(nodes);
   const parent = index.parent;
@@ -118,12 +130,20 @@ function rebuild(index: OutsideIndex): void {
   }
   index.outsideSegments = outside;
   index.stale = false;
+  const before = index.before;
+  const shared = was < nodes ? was : nodes;
+  for (let n = 0; n < shared; n++) {
+    if (before[n] !== reaches[n]) {
+      index.version++;
+      break;
+    }
+  }
 }
 
 function indexOf(net: RoadNetwork, connections: Int32Array): OutsideIndex {
   let index = live.get(net);
   if (!index) {
-    const made: OutsideIndex = { net, connections, stale: true, reaches: new Uint8Array(0), pieces: new Int32Array(0), outsideSegments: 0, parent: new Int32Array(0) };
+    const made: OutsideIndex = { net, connections, stale: true, reaches: new Uint8Array(0), pieces: new Int32Array(0), outsideSegments: 0, version: 0, parent: new Int32Array(0), before: new Uint8Array(0) };
     const mark = () => void (made.stale = true);
     observeNetwork(net, { nodeAdded: mark, nodeRemoving: mark, segmentAdded: mark, segmentRemoving: mark });
     live.set(net, made);
@@ -182,6 +202,18 @@ export function segmentReachesOutside(state: { roads: RoadNetwork; connections: 
  */
 export function segmentsReachingOutside(state: { roads: RoadNetwork; connections: Int32Array }): number {
   return indexOf(state.roads, state.connections).outsideSegments;
+}
+
+/**
+ * A count that moves whenever the roads change whether a node that was
+ * already there reaches an outside connection, brought up to date first.
+ * A change of roads that leaves it alone leaves every such node as it was,
+ * and a new node takes its piece's answer, so a segment split or renumbered
+ * reaches outside as the one it came from did: what was filed by reach
+ * stands (pops/openings.ts, #627). Derived: how it counts is never state.
+ */
+export function outsideReachVersion(state: { roads: RoadNetwork; connections: Int32Array }): number {
+  return indexOf(state.roads, state.connections).version;
 }
 
 /**

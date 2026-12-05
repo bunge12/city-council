@@ -308,9 +308,16 @@ function restamp(grid: Int32Array, shape: Float64Array, o: number, was: number, 
   BOX[3] = (BOX[3] as number) + q;
 }
 
+/**
+ * Makes room for segment ids up to `size`, with an eighth more to spare: a
+ * city loaded from a save builds these at its segment count, and the first
+ * road built after it took one more id and copied every array to twice the
+ * size inside that command's step, 1.7 ms on the scale city of 500,000
+ * (#627). Past the spare they double, as before.
+ */
 function grow(noise: RoadNoise, size: number): void {
   if (noise.strength.length >= size) return;
-  const n = Math.max(size, noise.strength.length * 2, 64);
+  const n = Math.max(size + (size >> 3), noise.strength.length * 2, 64);
   const congestion = new Uint8Array(n);
   congestion.set(noise.congestion);
   const strength = new Int16Array(n);
