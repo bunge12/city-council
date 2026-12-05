@@ -67,8 +67,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
   // Beside the speed keys, in reach of the left hand while the right drags; Page Up and Page Down tilt the camera (M5-08).
-  { codes: ["Digit4"], label: "4", description: "road tool: lower the road being drawn a level, down to a tunnel. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: -1 } },
-  { codes: ["Digit5"], label: "5", description: "road tool: raise the road being drawn a level, up to elevated level 2. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: 1 } },
+  { codes: ["Digit4"], label: "4", description: "road tool: lower the road being drawn a level, down to a tunnel, which opens the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: -1 } },
+  { codes: ["Digit5"], label: "5", description: "road tool: raise the road being drawn a level, up to elevated level 2. Out of a tunnel it closes the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: 1 } },
   // Beside the level keys: a tunnel is drawn by lowering a road, and seen in this view (M5-09).
   { codes: ["Digit6"], label: "6", description: "underground view on or off: tunnels drawn, buildings hidden, other roads as outlines", action: { kind: "underground" } },
   {
