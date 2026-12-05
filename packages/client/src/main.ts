@@ -89,7 +89,7 @@ import { EditToolController, editShapes, type EditPreview } from "./tools/edit-t
 import { GridToolController, gridMarks, gridShapes, gridSideMarks } from "./tools/grid-tool";
 import { dragSamples, pickSegment } from "./tools/pick-segment";
 import { alongSegment, sectionAt, sectionKey } from "./tools/edit-section";
-import { RoadToolController, previewShapes, type RoadPreview } from "./tools/road-tool";
+import { RoadToolController, previewShapes, undergroundAfterStep, type RoadPreview } from "./tools/road-tool";
 import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
@@ -559,6 +559,12 @@ useUi.subscribe((now, before) => {
 // segment never waits on one that went the other way.
 useUi.subscribe((now, before) => {
   if (now.planOn !== before.planOn) roadTool.planSwitched();
+});
+// Lowering a road into a tunnel opens the underground view, where the tunnel is drawn, and raising it out closes the view again.
+useUi.subscribe((now, before) => {
+  if (now.roadLevel === before.roadLevel) return;
+  const underground = undergroundAfterStep(before.roadLevel, now.roadLevel, now.underground);
+  if (underground !== now.underground) useUi.setState({ underground });
 });
 
 const roadTool = new RoadToolController({

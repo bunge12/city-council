@@ -97,6 +97,18 @@ export function steppedLevel(level: string, by: number): string {
   return ROAD_LEVELS_ORDER[to] ?? "ground";
 }
 
+/**
+ * Whether the underground view should be on after the road level steps
+ * from `from` to `to`: on when the step goes down into a tunnel, off when
+ * it comes back up out of one, and left as the player set it otherwise.
+ */
+export function undergroundAfterStep(from: string, to: string, underground: boolean): boolean {
+  if (to === from) return underground;
+  if (to === "tunnel") return true;
+  if (from === "tunnel") return false;
+  return underground;
+}
+
 /** What the road menu and the readout call each level. */
 export const LEVEL_LABELS: Readonly<Record<string, string>> = {
   tunnel: "Tunnel",

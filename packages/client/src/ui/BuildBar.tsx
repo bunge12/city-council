@@ -217,7 +217,7 @@ export function BuildBar() {
                       type="button"
                       id="road-level-down"
                       disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
-                      title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel. Part way through a road it makes a ramp from the start."
+                      title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel, which opens the underground view. Part way through a road it makes a ramp from the start."
                       onClick={() => roadTool.stepLevel(-1)}
                     >
                       Lower <kbd>4</kbd>
@@ -229,7 +229,7 @@ export function BuildBar() {
                       type="button"
                       id="road-level-up"
                       disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
-                      title="Raise (5): the road being drawn goes up a level, to elevated level 1 and then 2. Part way through a road it makes a ramp from the start."
+                      title="Raise (5): the road being drawn goes up a level, out of a tunnel, which closes the underground view, then to elevated level 1 and 2. Part way through a road it makes a ramp from the start."
                       onClick={() => roadTool.stepLevel(1)}
                     >
                       Raise <kbd>5</kbd>
