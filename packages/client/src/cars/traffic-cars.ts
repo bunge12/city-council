@@ -884,7 +884,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     draws() {
       drawList.length = list.length;
       list.forEach((c, i) => {
-        drawList[i] = { x: c.at.x, y: c.at.y, z: c.at.z, heading: c.at.heading, model: c.model, colour: c.id === followedId ? CARS.picked : c.colour };
+        drawList[i] = { x: c.at.x, y: c.at.y, z: c.at.z, heading: c.at.heading, model: c.model, colour: c.colour };
       });
       return drawList;
     },

@@ -1685,6 +1685,24 @@ kbd {
   opacity: 0.7;
 }
 
+/* The colour of the pin over each end of the trip on the map (#619): MAP_PINS in render/config.ts. */
+#ui .car-place-dot {
+  flex: none;
+  align-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+}
+
+#ui .car-origin-dot {
+  background: #2e9e4f;
+}
+
+#ui .car-destination-dot {
+  background: #d64545;
+}
+
 /* The car panel's progress to its destination. */
 #car-progress {
   display: flex;
@@ -1799,6 +1817,18 @@ kbd {
   height: 10px;
   border-radius: 2px;
   vertical-align: middle;
+}
+
+/* A direction's chip (#621): the colour of its routes on the map. The white one needs an edge on the white panel. */
+.traffic-panel .way-chip,
+.traffic-readout .way-chip {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+  margin-right: 0.35em;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
 }
 
 .traffic-panel .waiting {

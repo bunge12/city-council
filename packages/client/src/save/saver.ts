@@ -59,6 +59,8 @@ export class Saver {
   private logPagesStored: number;
   /** Saves asked for and not yet written that must not wait on a timer. */
   private urgent = 0;
+  /** True while an autosave has copied the city and waits for a job's output from the worker. */
+  private autosaveWaiting = false;
   /** Ends the pause between two parts of an autosave early. */
   private wake: (() => void) | null = null;
 
@@ -306,28 +308,36 @@ export class Saver {
     // the tab goes away, where timers may not run again. It does not wait
     // behind an autosave that is pausing between parts.
     const urgent = reason !== "autosave";
+    // An autosave still waiting for a job's output already holds a copy of
+    // the city. Another would copy it again, and a worker that never
+    // answers would pile one up every interval (issue #628).
+    if (!urgent && this.autosaveWaiting) return this.enqueue(() => Promise.resolve(this.send(requestId)));
     if (urgent) {
       this.urgent++;
       this.wake?.();
     }
     // A save stores each background job's output, not its input (M5-11,
-    // M5.md "Where the assignment runs"), so a job whose output is still in
-    // the worker is finished first. The save takes its place in the queue
-    // now, so a city switch queued after it still waits for it, and copies
-    // the city once the jobs are done, while the host holds its steps.
-    const done = host.jobsInFlight
-      ? this.enqueue(async () => {
-          let waited = 0;
-          let failed: string | null = null;
-          try {
-            waited = await host.finishJobs();
-          } catch (error) {
-            failed = `the background jobs could not be finished: ${message(error)}`;
-          }
-          if (failed !== null) await this.write(reason, host.seed, host.tick, null, failed, requestId, 0);
-          else await this.takeSave(reason, requestId, waited)();
-        })
-      : this.enqueue(this.takeSave(reason, requestId, 0));
+    // M5.md "Where the assignment runs"). An autosave copies the city now
+    // and takes each output still in the worker when it arrives, so the
+    // steps do not wait for it (issue #628). Any other save writes at once,
+    // so a job whose output is still in the worker is finished first. The
+    // save takes its place in the queue now, so a city switch queued after
+    // it still waits for it, and copies the city once the jobs are done,
+    // while the host holds its steps.
+    const done =
+      urgent && host.jobsInFlight
+        ? this.enqueue(async () => {
+            let waited = 0;
+            let failed: string | null = null;
+            try {
+              waited = await host.finishJobs();
+            } catch (error) {
+              failed = `the background jobs could not be finished: ${message(error)}`;
+            }
+            if (failed !== null) await this.write(reason, host.seed, host.tick, null, failed, requestId, 0);
+            else await this.takeSave(reason, requestId, waited)();
+          })
+        : this.enqueue(this.takeSave(reason, requestId, 0));
     return urgent ? done.finally(() => this.urgent--) : done;
   }
 
@@ -349,15 +359,30 @@ export class Saver {
       } catch (error) {
         snapshotError = String(error);
       }
+      // Handled now, so a worker that fails before the write starts is not an unhandled rejection.
+      const outputs: Promise<number | string> = pending
+        ? pending.outputs.catch((error: unknown) => `the background jobs could not be finished: ${message(error)}`)
+        : Promise.resolve(0);
+      if (pending && host.jobsRunning) {
+        this.autosaveWaiting = true;
+        void outputs.then(() => (this.autosaveWaiting = false));
+      }
       return async () => {
         let save: LocalSave | null = null;
+        let jobWaitMs = waited;
         try {
-          if (pending) save = { bytes: await this.inParts(pending.steps), pages: pending.pages, pageCount: pending.pageCount };
+          // The city went on stepping while the worker finished; only this save waited.
+          const ready = await outputs;
+          if (typeof ready === "string") snapshotError = ready;
+          else if (pending) {
+            jobWaitMs += ready;
+            save = { bytes: await this.inParts(pending.steps), pages: pending.pages, pageCount: pending.pageCount };
+          }
         } catch (error) {
           snapshotError = String(error);
         }
         try {
-          await this.write(reason, seed, tick, save, snapshotError, requestId, waited);
+          await this.write(reason, seed, tick, save, snapshotError, requestId, jobWaitMs);
         } finally {
           // The store has its own copy of the bytes now (store.ts), so the host may write the next save over them.
           pending?.release();

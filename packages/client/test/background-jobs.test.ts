@@ -422,6 +422,106 @@ describe("a save between a job's start and land ticks", () => {
   });
 });
 
+describe("an autosave between a job's start and land ticks (#628)", () => {
+  /** A host with a test job in flight in a memory worker whose outputs are held. */
+  async function heldJob() {
+    const made = hostWithJob(memoryJobPort());
+    await until(() => made.jobs.workerStatus === "running", "the worker to say it is ready");
+    made.host.holdJobs();
+    made.tickBy(100);
+    made.host.pump();
+    expect(made.host.jobsRunning).toBe(true);
+    return made;
+  }
+
+  /** Runs every part of `steps` at once. */
+  function finish(steps: ReturnType<SimHost["startSave"]>["steps"]): Uint8Array {
+    for (;;) {
+      const part = steps.next();
+      if (part.done) return part.value;
+    }
+  }
+
+  it("copies the city on its tick without holding the steps, and fills in the output when it arrives", async () => {
+    const { state, host, tickBy } = await heldJob();
+    const savedTick = state.tick;
+    const land = state.jobs.flight[0]?.land ?? 0;
+    const pending = host.startSave(0);
+    let ready = false;
+    void pending.outputs.then(() => (ready = true));
+    // The city steps on while the save waits, up to the land tick, where the step itself waits for the output.
+    while (state.tick < land) {
+      tickBy(PUMP_INTERVAL_MS * 10);
+      host.pump();
+    }
+    expect(host.finishingJobs).toBe(false);
+    expect(state.tick).toBeGreaterThan(savedTick);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ready).toBe(false);
+    host.releaseJobs();
+    const waited = await pending.outputs;
+    expect(waited).toBeGreaterThanOrEqual(0);
+    // The job lands on the live city before the save is written: the copy is still of its own tick.
+    tickBy(100);
+    host.pump();
+    expect(state.jobs.sumLanded).toBe(land);
+    const loaded = deserialize(finish(pending.steps)).state;
+    pending.release();
+    expect(loaded.tick).toBe(savedTick);
+    expect(loaded.jobs.flight[0]?.output).toEqual({ sum: Uint32Array.of((1233 * 1234) / 2) });
+    // Stepped on from its tick, the save lands the same city as the live run.
+    while (loaded.tick < state.tick) step(loaded);
+    expect(hashState(loaded)).toBe(hashState(state));
+  });
+
+  it("takes the output before an advance waiting on the land tick lands the job with it", async () => {
+    const { state, host, jobs } = hostWithJob(memoryJobPort());
+    await until(() => jobs.workerStatus === "running", "the worker to say it is ready");
+    host.hold();
+    host.holdJobs();
+    host.advance(1);
+    const savedTick = state.tick;
+    const land = state.jobs.flight.find((j) => j.kind === "sum")?.land ?? 0;
+    const pending = host.startSave(0);
+    let done = false;
+    host.advance(LAND + 10, () => (done = true));
+    expect(host.advanceWaiting).toBe(true);
+    // The output arrives, and the advance steps on through the land tick in the same turn.
+    host.releaseJobs();
+    await until(() => done, "the advance to finish");
+    expect(state.jobs.sumLanded).toBe(land);
+    await pending.outputs;
+    const loaded = deserialize(finish(pending.steps)).state;
+    pending.release();
+    expect(loaded.tick).toBe(savedTick);
+    expect(loaded.jobs.flight.find((j) => j.kind === "sum")?.output).toEqual({ sum: Uint32Array.of((1233 * 1234) / 2) });
+  });
+
+  it("writes the same bytes as a save that held the steps for the output first", async () => {
+    const { host } = await heldJob();
+    const pending = host.startSave(0);
+    const finished = host.finishJobs();
+    host.releaseJobs();
+    await Promise.all([pending.outputs, finished]);
+    const waitedFirst = host.saveBytes(0).bytes;
+    expect(finish(pending.steps)).toEqual(waitedFirst);
+    pending.release();
+  });
+
+  it("fails the save, not the city, when the worker fails before the output arrives", async () => {
+    let fail: ((reason: string) => void) | null = null;
+    const port: JobPort = { post: () => undefined, onMessage: (handler) => handler({ type: "ready" }), onError: (handler) => void (fail = handler) };
+    const { host, tickBy } = hostWithJob(port);
+    tickBy(100);
+    host.pump();
+    const pending = host.startSave(0);
+    (fail as ((reason: string) => void) | null)?.("out of memory");
+    await expect(pending.outputs).rejects.toThrow(/out of memory/);
+    expect(() => pending.steps.next()).toThrow(/still running/);
+    pending.release();
+  });
+});
+
 describe("a job worker that fails", () => {
   it("stops the city on the land tick, says why, and refuses to save rather than store no output", async () => {
     let fail: ((reason: string) => void) | null = null;
