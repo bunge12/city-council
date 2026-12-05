@@ -57,6 +57,7 @@ import {
   trafficPartsLanded,
   jobsLandingNext,
   withJobOutputs,
+  type JobData,
   type JobsState,
   type JobWorkerStatus,
 } from "@city-council/sim";
@@ -366,6 +367,13 @@ export class SimHost {
    * each call of `steps.next()` after that does one part. The caller
    * leaves time for a pump between parts. The sim steps on meanwhile and
    * the save does not see it.
+   *
+   * A background job whose output is still in the worker does not hold
+   * the steps (issue #628): the copy is taken now without that output,
+   * and the output goes into the copy when it arrives. `outputs` resolves
+   * then, with the milliseconds it waited; `steps` may run only after.
+   * The output is the one the job would give on any machine, so the save
+   * is the same as one that waited for it first.
    */
   startSave(pagesStored: number): PendingSave {
     // A large city's capture and bytes are tens of megabytes, and fresh ones
@@ -382,12 +390,67 @@ export class SimHost {
         }
       : () => undefined;
     if (keep) this.saveBuffersHeld = true;
-    const state = captureState(this.withOutputs(), keep ? this.captureBuffers : undefined);
+    const state = captureState(this.withOutputsHere(), keep ? this.captureBuffers : undefined);
     const { logOffset } = state;
     if (logOffset % LOG_PAGE_SIZE !== 0) {
-      return { steps: serializeSteps(state, this.fullLog.slice(0, logOffset)), pages: [], pageCount: 0, release };
+      const pagedLog = this.fullLog.slice(0, logOffset);
+      return { steps: afterOutputs(() => serializeSteps(state, pagedLog)), outputs: this.fillOutputs(state), pages: [], pageCount: 0, release };
     }
-    return { steps: serializeDetachedSteps(state, keep ? this.saveBuffer : undefined), ...this.logPages(pagesStored), release };
+    const into = keep ? this.saveBuffer : undefined;
+    const pages = this.logPages(pagesStored);
+    return { steps: afterOutputs(() => serializeDetachedSteps(state, into)), outputs: this.fillOutputs(state), ...pages, release };
+  }
+
+  /** The state with the output of every job in flight that has one here, or can run inline for one. A job still in the worker keeps a null output. */
+  private withOutputsHere(): SimState {
+    const { flight } = this.state.jobs;
+    if (flight.every((job) => job.output !== null)) return this.state;
+    const filled = flight.map((job) => {
+      if (job.output !== null) return job;
+      const output = this.jobs.outputOf(job);
+      return output === null ? job : { ...job, output };
+    });
+    // The spread keeps the keys in the order `state` has them, which is the order a snapshot writes them in.
+    return { ...this.state, jobs: { ...this.state.jobs, flight: filled } };
+  }
+
+  /**
+   * Puts into `copy`, a capture of this host's state, the output of each
+   * job its capture left without one, as each arrives from the worker.
+   * Resolves with the milliseconds that took, or rejects if the worker
+   * fails first. The listener runs as an output arrives, ahead of the
+   * host's own, which may step on to the land tick and take the output.
+   */
+  private fillOutputs(copy: SimState): Promise<number> {
+    if (copy.jobs.flight.every((job) => job.output !== null)) return Promise.resolve(0);
+    const started = this.now();
+    return new Promise<number>((resolve, reject) => {
+      const check = (): void => {
+        const flight = copy.jobs.flight;
+        let missing = false;
+        const filled = flight.map((job) => {
+          if (job.output !== null) return job;
+          const output = this.jobs.outputOf(job);
+          if (output === null) {
+            missing = true;
+            return job;
+          }
+          // A copy: the live state may come to share these arrays once the
+          // job lands, and the save must not see a later tick's changes.
+          return { ...job, output: copyJobData(output) };
+        });
+        copy.jobs = { ...copy.jobs, flight: filled };
+        if (!missing) {
+          stop();
+          resolve(this.now() - started);
+        } else if (this.jobs.failed !== null) {
+          stop();
+          reject(new Error(`the job worker failed: ${this.jobs.failed}`));
+        }
+      };
+      const stop = this.jobs.onOutput(check, true);
+      check();
+    });
   }
 
   /** The pages of entries that have left live state, from page `pagesStored` on, and how many there are in all. */
@@ -767,8 +830,15 @@ export interface LogPageEntries {
 
 /** What `SimHost.startSave` returns: a `LocalSave` whose bytes are still to be written. */
 export interface PendingSave {
-  /** Each `next()` writes one part. The last returns the bytes. */
+  /** Each `next()` writes one part. The last returns the bytes. Not to be started before `outputs` resolves. */
   steps: SnapshotSteps;
+  /**
+   * Resolves once the save holds the output of every job that was in
+   * flight on its tick, with the milliseconds it waited for the worker to
+   * send them; rejects if the worker failed first. The sim steps on
+   * meanwhile (issue #628).
+   */
+  outputs: Promise<number>;
   pages: LogPageEntries[];
   pageCount: number;
   /**
@@ -786,6 +856,18 @@ export interface LocalSave {
   pages: LogPageEntries[];
   /** Pages the snapshot counts on being stored, 0 when its log is inside it. */
   pageCount: number;
+}
+
+/** Steps that `make` gives, made on the first `next()`, so after the job outputs are in. */
+function* afterOutputs(make: () => SnapshotSteps): SnapshotSteps {
+  return yield* make();
+}
+
+/** A copy of a job's output, every array its own. */
+function copyJobData(output: JobData): JobData {
+  const copy: JobData = {};
+  for (const [key, array] of Object.entries(output)) copy[key] = array.slice();
+  return copy;
 }
 
 /** The distinct buffers behind every typed array in `value`. */

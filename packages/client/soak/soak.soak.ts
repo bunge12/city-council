@@ -611,6 +611,36 @@ async function soakHour(): Promise<SoakRun> {
     waitedMs += waited;
   };
 
+  /** The autosave copied and waiting for its job outputs, if any. */
+  type Autosave = { save: PendingSave; capture: number; tick: number; ready: boolean; error: string | null };
+  let autosave: Autosave | null = null;
+  /**
+   * Writes the autosave once its outputs are in. The saver leaves a pump
+   * between parts, so each part holds the sim up on its own; here they run
+   * back to back and are timed one by one. Pages are counted as stored, as
+   * they are after the first save that has them.
+   */
+  const writeAutosave = (pending: Autosave): void => {
+    const { save } = pending;
+    if (pending.error !== null) throw new Error(`the autosave of tick ${pending.tick} got no job output: ${pending.error}`);
+    const parts = [pending.capture];
+    for (;;) {
+      const t0 = workerMs();
+      const part = save.steps.next();
+      parts.push(workerMs() - t0);
+      if (!part.done) continue;
+      snapshotBytes = part.value.byteLength;
+      break;
+    }
+    // The warm-up's save is reported with it and not held (`WARM_UP_TICKS`).
+    if (pending.tick > hourStart) snapshotParts.push(parts);
+    else warmUpSaveParts.push(Math.max(0, ...parts));
+    pagesStored = save.pageCount;
+    // Stored, as the saver does once IndexedDB has the bytes: the next save may write into the same buffers (issue #158).
+    save.release();
+    autosave = null;
+  };
+
   let seq = 0;
   const command = (type: string, payload: unknown = {}, playerId = "soak"): void =>
     inject({ v: PROTOCOL_VERSION, type: "command", command: { seq: ++seq, playerId, type, payload } });
@@ -864,32 +894,27 @@ async function soakHour(): Promise<SoakRun> {
     }
     received.length = 0;
     takeAssignments();
-    if (offset - lastSnapshotAt >= AUTOSAVE_INTERVAL_MS) {
+    if (offset - lastSnapshotAt >= AUTOSAVE_INTERVAL_MS && autosave === null) {
       lastSnapshotAt = offset;
       // What an autosave does: the live part of the log only, from a copy
-      // taken now, written a part at a time. The saver leaves a pump
-      // between parts, so each part holds the sim up on its own; here they
-      // run back to back and are timed one by one. Pages are counted as
-      // stored, as they are after the first save that has them.
-      await finishJobs();
-      let t0 = workerMs();
+      // taken now. A job output still in the worker goes into the copy when
+      // it arrives, and the sim steps on meanwhile (issue #628).
+      const t0 = workerMs();
       const save = host.startSave(pagesStored);
-      const parts = [workerMs() - t0];
-      for (;;) {
-        t0 = workerMs();
-        const part = save.steps.next();
-        parts.push(workerMs() - t0);
-        if (!part.done) continue;
-        snapshotBytes = part.value.byteLength;
-        break;
-      }
-      // The warm-up's save is reported with it and not held (`WARM_UP_TICKS`).
-      if (host.tick > hourStart) snapshotParts.push(parts);
-      else warmUpSaveParts.push(Math.max(0, ...parts));
-      pagesStored = save.pageCount;
-      // Stored, as the saver does once IndexedDB has the bytes: the next save may write into the same buffers (issue #158).
-      save.release();
+      const pending: Autosave = { save, capture: workerMs() - t0, tick: host.tick, ready: false, error: null };
+      void save.outputs.then(
+        (waited) => {
+          if (waited > 0) saveJobWaits.push(waited);
+          pending.ready = true;
+        },
+        (error: unknown) => {
+          pending.error = String(error);
+          pending.ready = true;
+        },
+      );
+      autosave = pending;
     }
+    if (autosave?.ready) writeAutosave(autosave);
     if (host.tick % SAMPLE_EVERY === 0 && heap.at(-1)?.tick !== host.tick) {
       heap.push({ tick: host.tick, mb: mb(memoryUsage().heapUsed) });
       const budget = scale.state.budget;
@@ -917,6 +942,12 @@ async function soakHour(): Promise<SoakRun> {
   }
   const wallMs = performance.now() - wallStart - waitedMs;
   progress("the hour is done; finishing jobs, then the replay");
+  if (autosave) {
+    const last = autosave;
+    // The handlers set on `outputs` when it was taken run first, and record a failure for the write to throw.
+    await last.save.outputs.catch(() => undefined);
+    writeAutosave(last);
+  }
   await finishJobs();
   takeCollections({ getEntries: () => gcObserver.takeRecords() });
   gcObserver.disconnect();
