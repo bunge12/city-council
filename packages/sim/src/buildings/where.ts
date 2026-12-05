@@ -1030,6 +1030,26 @@ export function landGrids(state: SimState): LandGrids {
   return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion };
 }
 
+/** Whether the road noise and congestion are built and behind the traffic in state, without catching them up: for tests (#626). */
+export function landGridsBehind(state: SimState): boolean {
+  const bi = current(state);
+  return bi?.roadNoise != null && roadNoiseBehind(bi.roadNoise, state);
+}
+
+/**
+ * Brings the road noise and congestion up to date with the traffic in
+ * state, if the building index and its road noise are built and behind.
+ * The step calls it right after background jobs land (derived.ts,
+ * `catchUpAfterJobs`), so the catch-up of an assignment's landing part is
+ * paid where the part lands, and not by the first system to read a land
+ * value on that tick: that was the tax sweep, whose slice it put at 20 to 40
+ * times its usual cost (#626). Builds nothing: a city that has never asked
+ * builds them on first use.
+ */
+export function catchUpLandGrids(state: SimState): void {
+  if (landGridsBehind(state)) landGrids(state);
+}
+
 /**
  * The road noise grid and congestion as kept and as built afresh from
  * state, for tests that check the two never part.

@@ -9,8 +9,10 @@
 // pump to pace itself, and that first read returns a virtual time that moves
 // exactly one pump interval per pump. So the host steps on the same ticks it
 // would live, every run steps identically, and the run takes about a second
-// instead of fifteen minutes. Later reads in the pump, which time the
-// systems, add the real time since the pump began, so step timings are real.
+// instead of fifteen minutes. Later reads in the pump add the real time
+// since the pump began. The systems are timed on another clock, the time
+// this thread has run (`workerMs`, #612), so a step's time is the worker
+// time the sim took, as the tick budget counts it.
 //
 // Along the way it sends a NoOp every few ticks, which pushes the activity
 // log past its live limit so paging runs, and takes a snapshot on the
@@ -34,9 +36,9 @@
 // The tick budget is checked per source of work: each road command type,
 // the steps that walk a slice of zoning cells, the idle steps (log paging
 // among them) and each autosave's slowest part. Each source may pass the
-// budget only a couple of times in a run. A shared CI runner pauses a step
-// now and then, for a garbage collection or another tenant, and such a
-// pause lands on a step of any source at random. A source that is slow
+// budget only a couple of times in a run. A garbage collection or a
+// compile on the sim's thread now and then pauses a step, and such a pause
+// lands on a step of any source at random. A source that is slow
 // every time it runs passes the budget every time, and so fails the run,
 // however rarely it runs. The worst cases, a grid at the cap and each part
 // of an autosave, are also held to the budget by \`pnpm bench\`, which
@@ -111,7 +113,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { memoryUsage } from "node:process";
+import { memoryUsage, threadCpuUsage } from "node:process";
 import { PerformanceObserver, constants, performance } from "node:perf_hooks";
 import {
   CELLS_SYSTEM,
@@ -244,9 +246,11 @@ const SAMPLE_EVERY = (60 * 1000) / TICK_MS;
  * `soak.*` figures (issue #232), which share this one step time
  * (budgets.test.ts holds them to that).
  *
- * A source may pass it a couple of times in a run: random pauses of the
- * runner. Runs on CI and on a slower machine met up to two in a source, and
- * most met none. Each autosave allocates a snapshot of about 13 MB, so a
+ * A source may pass it a couple of times in a run: random pauses on the
+ * sim's thread, a collection or a compile. Runs on CI and on a slower
+ * machine met up to two in a source, and most met none. Steps are timed in
+ * the time the thread ran (`workerMs`), so a runner that keeps the thread
+ * from a core adds nothing (#612). Each autosave allocates a snapshot of about 13 MB, so a
  * collection of the old generation tends to land in one of its parts rather
  * than in a step: runs met up to two such parts in 28 saves, and autosaves
  * are allowed three. The bench holds the mean of each part to the budget.
@@ -496,6 +500,21 @@ async function soakHour(): Promise<SoakRun> {
   const page = pageInWorker(mirrorFile);
   const jobThread = startJobThread(jobFile, JOB_HELPERS);
   const jobs = new HostJobs(jobThread.port, () => performance.now());
+  /**
+   * The time this thread, which hosts the sim, has run, in milliseconds: the
+   * clock the systems and the autosave parts are timed on (#612). The tick
+   * budget is worker time. Timed by the wall clock, a step also held the
+   * time the thread waited for a core while the page, the job worker, its
+   * helper and the engine's collector threads used the runner's four, and
+   * any time another tenant took: on the development container one of three
+   * steps over the budget was 21.8 ms by the wall and 8.4 ms of running.
+   * A collection or a compile on this thread still counts, as it would
+   * delay the tick in the browser.
+   */
+  const workerMs = (): number => {
+    const used = threadCpuUsage();
+    return (used.user + used.system) / 1000;
+  };
   let offset = 0;
   let pumpStart = 0;
   let paced = false;
@@ -524,7 +543,7 @@ async function soakHour(): Promise<SoakRun> {
   /** The city as the hour begins, which the replay at the end starts from. */
   const startBytes = serialize(scale.state);
   const startPeople = { population: scale.totals.population, pops: scale.totals.pops, buildings: scale.totals.buildings };
-  const host = new SimHost(scale.state, transport, clock, [], null, jobs);
+  const host = new SimHost(scale.state, transport, clock, [], null, jobs, workerMs);
   const startLogLength = host.fullLog.length;
   const money: Money = { loan: economy.loan, start: scale.state.budget.treasury, lowest: scale.state.budget.treasury, end: 0, closes: 0, tax: 0, charges: 0, construction: 0, compensation: 0, upkeep: 0, otherSpending: 0, repayments: 0, repaidCloses: 0 };
   let moneyMonth = monthKey(scale.state.tick);
@@ -590,6 +609,36 @@ async function soakHour(): Promise<SoakRun> {
     const waited = await host.finishJobs();
     saveJobWaits.push(waited);
     waitedMs += waited;
+  };
+
+  /** The autosave copied and waiting for its job outputs, if any. */
+  type Autosave = { save: PendingSave; capture: number; tick: number; ready: boolean; error: string | null };
+  let autosave: Autosave | null = null;
+  /**
+   * Writes the autosave once its outputs are in. The saver leaves a pump
+   * between parts, so each part holds the sim up on its own; here they run
+   * back to back and are timed one by one. Pages are counted as stored, as
+   * they are after the first save that has them.
+   */
+  const writeAutosave = (pending: Autosave): void => {
+    const { save } = pending;
+    if (pending.error !== null) throw new Error(`the autosave of tick ${pending.tick} got no job output: ${pending.error}`);
+    const parts = [pending.capture];
+    for (;;) {
+      const t0 = workerMs();
+      const part = save.steps.next();
+      parts.push(workerMs() - t0);
+      if (!part.done) continue;
+      snapshotBytes = part.value.byteLength;
+      break;
+    }
+    // The warm-up's save is reported with it and not held (`WARM_UP_TICKS`).
+    if (pending.tick > hourStart) snapshotParts.push(parts);
+    else warmUpSaveParts.push(Math.max(0, ...parts));
+    pagesStored = save.pageCount;
+    // Stored, as the saver does once IndexedDB has the bytes: the next save may write into the same buffers (issue #158).
+    save.release();
+    autosave = null;
   };
 
   let seq = 0;
@@ -845,32 +894,27 @@ async function soakHour(): Promise<SoakRun> {
     }
     received.length = 0;
     takeAssignments();
-    if (offset - lastSnapshotAt >= AUTOSAVE_INTERVAL_MS) {
+    if (offset - lastSnapshotAt >= AUTOSAVE_INTERVAL_MS && autosave === null) {
       lastSnapshotAt = offset;
       // What an autosave does: the live part of the log only, from a copy
-      // taken now, written a part at a time. The saver leaves a pump
-      // between parts, so each part holds the sim up on its own; here they
-      // run back to back and are timed one by one. Pages are counted as
-      // stored, as they are after the first save that has them.
-      await finishJobs();
-      let t0 = performance.now();
+      // taken now. A job output still in the worker goes into the copy when
+      // it arrives, and the sim steps on meanwhile (issue #628).
+      const t0 = workerMs();
       const save = host.startSave(pagesStored);
-      const parts = [performance.now() - t0];
-      for (;;) {
-        t0 = performance.now();
-        const part = save.steps.next();
-        parts.push(performance.now() - t0);
-        if (!part.done) continue;
-        snapshotBytes = part.value.byteLength;
-        break;
-      }
-      // The warm-up's save is reported with it and not held (`WARM_UP_TICKS`).
-      if (host.tick > hourStart) snapshotParts.push(parts);
-      else warmUpSaveParts.push(Math.max(0, ...parts));
-      pagesStored = save.pageCount;
-      // Stored, as the saver does once IndexedDB has the bytes: the next save may write into the same buffers (issue #158).
-      save.release();
+      const pending: Autosave = { save, capture: workerMs() - t0, tick: host.tick, ready: false, error: null };
+      void save.outputs.then(
+        (waited) => {
+          if (waited > 0) saveJobWaits.push(waited);
+          pending.ready = true;
+        },
+        (error: unknown) => {
+          pending.error = String(error);
+          pending.ready = true;
+        },
+      );
+      autosave = pending;
     }
+    if (autosave?.ready) writeAutosave(autosave);
     if (host.tick % SAMPLE_EVERY === 0 && heap.at(-1)?.tick !== host.tick) {
       heap.push({ tick: host.tick, mb: mb(memoryUsage().heapUsed) });
       const budget = scale.state.budget;
@@ -898,6 +942,12 @@ async function soakHour(): Promise<SoakRun> {
   }
   const wallMs = performance.now() - wallStart - waitedMs;
   progress("the hour is done; finishing jobs, then the replay");
+  if (autosave) {
+    const last = autosave;
+    // The handlers set on `outputs` when it was taken run first, and record a failure for the write to throw.
+    await last.save.outputs.catch(() => undefined);
+    writeAutosave(last);
+  }
   await finishJobs();
   takeCollections({ getEntries: () => gcObserver.takeRecords() });
   gcObserver.disconnect();

@@ -1,4 +1,5 @@
 import {
+  AssignedRoutes,
   ROAD_LEVELS,
   bridgeDeckLevel,
   connectionEnd,
@@ -53,6 +54,7 @@ import { createWorkerTransport } from "./protocol/transport";
 import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
 import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
+import { makeTrafficLoops } from "./sound/traffic-synth";
 import { humRadius } from "./sound/city-layers";
 import { ZOOM_BANDS } from "./camera/config";
 import { HUM } from "./sound/config";
@@ -74,10 +76,12 @@ import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geomet
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
+import { isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
+import { createRouteLineLayer } from "./render/route-lines";
+import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, CARS, LANDMARK_PREVIEW, PLAN_OUTLINES, ROAD_CELLS, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -89,7 +93,7 @@ import { EditToolController, editShapes, type EditPreview } from "./tools/edit-t
 import { GridToolController, gridMarks, gridShapes, gridSideMarks } from "./tools/grid-tool";
 import { dragSamples, pickSegment } from "./tools/pick-segment";
 import { alongSegment, sectionAt, sectionKey } from "./tools/edit-section";
-import { RoadToolController, previewShapes, type RoadPreview } from "./tools/road-tool";
+import { RoadToolController, previewShapes, undergroundAfterStep, type RoadPreview } from "./tools/road-tool";
 import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
@@ -111,6 +115,7 @@ import {
   setPlanItemHover,
   setRoadHover,
   setTrafficHover,
+  setTrafficRoutes,
   setTrafficSegment,
   setTrafficTrips,
   setViewReadout,
@@ -119,13 +124,14 @@ import {
   useCarPanel,
   useGraphics,
   useSound,
+  useTrafficRoutes,
   useTrafficTrips,
   useUi,
   type BlockLabel,
   type CarCard,
 } from "./ui/store";
 import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
-import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
+import { busiestPairs, squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
@@ -133,8 +139,10 @@ import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
 import { distanceAt } from "./render/car-path";
+import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
+import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
-import { goingLabel } from "./ui/CarPanel";
+import { goingLabel, tripEnds } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -559,6 +567,12 @@ useUi.subscribe((now, before) => {
 // segment never waits on one that went the other way.
 useUi.subscribe((now, before) => {
   if (now.planOn !== before.planOn) roadTool.planSwitched();
+});
+// Lowering a road into a tunnel opens the underground view, where the tunnel is drawn, and raising it out closes the view again.
+useUi.subscribe((now, before) => {
+  if (now.roadLevel === before.roadLevel) return;
+  const underground = undergroundAfterStep(before.roadLevel, now.roadLevel, now.underground);
+  if (underground !== now.underground) useUi.setState({ underground });
 });
 
 const roadTool = new RoadToolController({
@@ -1838,6 +1852,65 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     return tripMarks;
   };
+  // The routes through the panel's road (#621): the busiest pairs the sim's answer lists, each routed on the copy with the
+  // pass's own search (`AssignedRoutes`), as the cars are, and drawn along its roads in its direction's colour. Worked out
+  // once an answer, and again when the copy's roads change. A pair whose route on the copy misses the road, or drives it
+  // the other way, is still drawn, and counted, since that is a disagreement worth seeing: the city changed since the
+  // routing, or the routing does not agree with itself. A pair the copy finds no route for is counted apart.
+  const routeLayer = createRouteLineLayer(view.scene, { name: "traffic routes", opacity: TRAFFIC_SCALE.routes.opacity, gapPx: TRAFFIC_SCALE.routes.gapPx, lift: TRAFFIC_SCALE.routes.lift });
+  let routesFor: unknown = null;
+  let routesRoads = -1;
+  let routeLines: RouteLine[] = [];
+  // Counts the updates that changed the roads, which the routes are drawn along.
+  let roadsVersion = 0;
+  mirror.subscribe((u) => {
+    if (u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0) roadsVersion++;
+  });
+  const routeLinesOf = (trips: ReturnType<typeof useTrafficTrips.getState>["trips"]): RouteLine[] => {
+    if (trips === routesFor && roadsVersion === routesRoads) return routeLines;
+    routeLines = [];
+    const state = mirror.state;
+    const terrain = hooks.terrain;
+    if (trips?.status !== "done" || !trips.result.ok || !state) {
+      // Kept only once there is a copy to route on.
+      routesFor = state ? trips : null;
+      routesRoads = roadsVersion;
+      if (useTrafficRoutes.getState().routes) setTrafficRoutes(null);
+      return routeLines;
+    }
+    routesFor = trips;
+    routesRoads = roadsVersion;
+    const look = TRAFFIC_SCALE.routes;
+    const { pairs, routable } = busiestPairs(trips.result, look.most);
+    const routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
+    const net = state.roads as RoadNet;
+    const deck = bridgeDeckLevel(terrain.waterLevel);
+    const busiest = pairs[0]?.cars ?? 0;
+    let astray = 0;
+    let unrouted = 0;
+    // The busiest last, so it is drawn over the rest.
+    for (const pair of [...pairs].reverse()) {
+      let route: ReturnType<AssignedRoutes["route"]> = null;
+      try {
+        route = routes.route(pair.origin, pair.destination, trips.period);
+      } catch {
+        // A pair from an answer about a city since replaced: no route.
+      }
+      if (!route || route.segments.length === 0) {
+        unrouted++;
+        continue;
+      }
+      if (crossingDirection(net, route, trips.segment) !== pair.dir) astray++;
+      const share = busiest > 0 ? Math.sqrt(pair.cars / busiest) : 1;
+      routeLines.push({
+        points: routeCentreLine(net, route, (f) => roadHeightAlong(net, terrain, f, deck), look.step),
+        colour: look.colours[pair.dir] ?? look.colours[0],
+        widthPx: look.minPx + (look.maxPx - look.minPx) * share,
+      });
+    }
+    setTrafficRoutes({ segment: trips.segment, period: trips.period, tick: trips.tick, listed: pairs.length, drawn: routeLines.length, routable, astray, unrouted });
+    return routeLines;
+  };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
   // With its freight delay, from the copy, and a home's average commute, asked of the sim, which holds the pops (#485):
@@ -2049,12 +2122,92 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const q = rig.pose;
     return `${q.target.x},${q.target.z},${q.distance},${q.yaw},${q.pitch}`;
   };
-  /** The pose the camera was left in after following a car last frame, or null when no car is followed. */
-  let followPose: string | null = null;
+  /**
+   * Where following a car left the camera last frame: the player's pan count and the target,
+   * or null when no car is followed. Turning, tilting and zooming keep the car (#619); a pan,
+   * or anything else that moves the target, lets it go.
+   */
+  let followMark: { pans: number; x: number; z: number } | null = null;
+  const followKept = (): boolean => followMark !== null && followMark.pans === controls.panned() && followMark.x === rig.pose.target.x && followMark.z === rig.pose.target.z;
+  const markFollow = (): void => {
+    followMark = { pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z };
+  };
+  // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
+  controls.holdTarget(() => trafficCars.followed() !== null);
+  /** The route still to drive and the pins of the car panel's car (#619). */
+  const carRouteLayer = createGpsRouteLayer(view.scene, "car route");
+  const pinLayer = createMapPinLayer(view.scene);
+  const pins: MapPin[] = [];
+  /** The panel's trip ends' pins, kept while the panel shows the same car and the mirror has not changed: a new city or a lot gone moves them. */
+  let endPins: { key: string; pins: MapPin[] } | null = null;
+  /** What the body's test attributes say now, written only when it changes. */
+  let tripShown = "";
+  /** The middle of building `id`'s lot on the ground, `MAP_PINS.lotLift` up, or null when it is gone. */
+  const lotPin = (id: number, colour: number): MapPin | null => {
+    const c = mirror.building(id)?.corners;
+    if (!c || c.length < 2) return null;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < c.length; i += 2) {
+      x += c[i] ?? 0;
+      z += c[i + 1] ?? 0;
+    }
+    x /= c.length / 2;
+    z /= c.length / 2;
+    return { x, y: heightAt(hooks.terrain, x, z) + MAP_PINS.lotLift, z, colour };
+  };
+  /** Draws the panel's car's route ahead of it, a pin over it and a pin over each end of its trip, or none with no panel. */
+  const showTrip = (): void => {
+    const panel = useCarPanel.getState();
+    pins.length = 0;
+    let routePoints = 0;
+    if (!panel.car) {
+      endPins = null;
+    } else {
+      const key = `${panel.car.id}|${mirrorVersion}`;
+      if (endPins?.key !== key) {
+        const { origin, destination } = tripEnds(panel.car);
+        endPins = { key, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
+      }
+      pins.push(...endPins.pins);
+    }
+    const car = panel.car && !panel.arrived ? trafficCars.car(panel.car.id) : null;
+    if (car) {
+      pins.push({ x: car.at.x, y: car.at.y + MAP_PINS.carLift, z: car.at.z, colour: MAP_PINS.car });
+      // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
+      const c = view.camera.position;
+      const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel));
+      const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
+      const width = (1 + ROUTE_LINE.rebuildScale) ** step;
+      // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
+      routePoints = carRouteLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
+      carRouteLayer.hideBefore(distanceAt(car.path, car.seconds));
+    } else {
+      carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
+    }
+    pinLayer.show(pins, view.camera, canvas.clientHeight);
+    const names = pins.map((p) => (p.colour === MAP_PINS.car ? "car" : p.colour === MAP_PINS.origin ? "origin" : "destination")).join(" ");
+    if (`${routePoints}|${names}` !== tripShown) {
+      tripShown = `${routePoints}|${names}`;
+      document.body.dataset["carRoute"] = String(routePoints);
+      document.body.dataset["carPins"] = names;
+    }
+  };
+  /** The trip's drawing, kept apart from the cars': a fault in one does not take the other with it. */
+  const drawTrip = (): void => {
+    try {
+      showTrip();
+    } catch (error) {
+      console.error("car route:", error);
+      carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
+      pinLayer.show([], view.camera, canvas.clientHeight);
+    }
+  };
   /**
    * The cars' frame (M5-19): Follow from the car panel, the cars moved on
    * their own clock unless the game is paused, the followed car kept under the camera until it
-   * arrives or the player moves the camera, and the cars handed to the view.
+   * arrives or the player pans the camera, and the cars handed to the view.
    */
   /** World point (x, y, z) on screen, or null when it is behind the camera. */
   const projectAhead = (x: number, y: number, z: number): { x: number; y: number } | null => {
@@ -2079,6 +2232,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       console.error("cars:", error);
       trafficCars.reset();
       view.setCars([]);
+      // After the reset, so the route and pins of a car now gone go with it.
+      drawTrip();
     }
   };
   const carsFrame = (seconds: number, drive: boolean): void => {
@@ -2086,7 +2241,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const want = panel.following && panel.car ? panel.car.id : null;
     if (want !== trafficCars.followed()) {
       trafficCars.follow(want);
-      followPose = null;
+      followMark = null;
       if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
     }
     // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
@@ -2095,8 +2250,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: drive && (mirror.state?.speed ?? 0) > 0 });
     const arrived = trafficCars.takeArrived();
-    // The camera ends where the followed car stopped, unless the player moved it since the last frame.
-    if (arrived && arrived.id === wasFollowed && (followPose === null || poseKey() === followPose)) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
+    // The camera ends where the followed car stopped, unless the player panned it since the last frame.
+    if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
     const shown = useCarPanel.getState();
@@ -2107,18 +2262,19 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
     }
     const id = trafficCars.followed();
-    if (id === null) followPose = null;
-    else if (followPose !== null && poseKey() !== followPose) {
-      // The player moved the camera: the car is let go.
+    if (id === null) followMark = null;
+    else if (followMark !== null && !followKept()) {
+      // The player panned the camera: the car is let go.
       trafficCars.follow(null);
-      followPose = null;
+      followMark = null;
       useCarPanel.setState({ following: false });
     } else {
       const car = trafficCars.car(id);
       if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
-      followPose = poseKey();
+      markFollow();
     }
     view.setCars(trafficCars.draws());
+    drawTrip();
   };
   carsFrameHook = moveCars;
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
@@ -2312,6 +2468,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const marksNow = tripMarksOf(tripsNow);
     tripZoneLayer.show(() => marksNow, () => [], tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${marksNow.length}` : "");
     document.body.dataset["trafficMarks"] = String(marksNow.length);
+    // And the routes through its road (#621), sized for the scale at the road.
+    const linesNow = routeLinesOf(tripsNow);
+    const routeRoads = mirror.state?.roads;
+    const routeA = tripsNow && routeRoads ? (routeRoads.segA[tripsNow.segment] ?? 0) : 0;
+    const routeB = tripsNow && routeRoads ? (routeRoads.segB[tripsNow.segment] ?? 0) : 0;
+    const routesScale = routeRoads && linesNow.length > 0 ? scaleAt(((routeRoads.nodeX[routeA] ?? 0) + (routeRoads.nodeX[routeB] ?? 0)) / 2, ((routeRoads.nodeZ[routeA] ?? 0) + (routeRoads.nodeZ[routeB] ?? 0)) / 2) : 1;
+    routeLayer.show(linesNow, routesScale, tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${routesRoads}:${linesNow.length}` : "");
+    document.body.dataset["trafficRoutes"] = String(linesNow.length);
     const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
@@ -2564,6 +2728,8 @@ declare global {
         ambience: () => AmbienceReport;
         /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
         layersCost: (seconds?: number) => Promise<LayersCost>;
+        /** Makes the traffic's loops now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
+        makeTrafficLoops: () => boolean;
       };
     };
   }
@@ -2588,7 +2754,7 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds) },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
   holdCars: (held) => {
     carsHeld = held;

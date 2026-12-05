@@ -42,6 +42,8 @@ export interface CameraRig {
    * point (sx, sy) where it is. With no ground there, zooms on the target.
    */
   zoomAt(factor: number, sx: number, sy: number): void;
+  /** Multiplies the distance by `factor`, keeping the target where it is: zooming in on a followed car (#619). */
+  zoom(factor: number): void;
   /** Starts a drag that keeps the ground under (sx, sy) under the cursor. */
   grab(sx: number, sy: number): void;
   /** Continues a drag started by `grab`. */
@@ -188,6 +190,10 @@ export function createCameraRig(camera: PerspectiveCamera, terrain: Terrain, vie
       // The target snaps to the ground, which moves the camera up or down a
       // little; nudge it so the hit point is back under the cursor.
       keepUnder(hit, sx, sy);
+    },
+    zoom(factor) {
+      pose.distance = clamp(pose.distance * factor, CAMERA_LIMITS.minDistance, CAMERA_LIMITS.maxDistance);
+      apply();
     },
     grab(sx, sy) {
       const hit = pickGround(sx, sy);

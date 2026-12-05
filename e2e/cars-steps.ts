@@ -322,6 +322,97 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await setSpeed(page, 1);
   });
 
+  await test.step("a clicked car shows its route and pins; followed, Space resumes the game and the camera turns and zooms on it (#619)", async () => {
+    await lookAt(page, 5592, 960, 120, 0.15);
+    await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
+    // Paused, so the car stands where it was clicked however slow the runner is.
+    const car = await clickStillCar(page, 8, 1e9, false, 40);
+    if (!car) throw new Error("no car could be clicked");
+    const panel = page.locator("#car-panel");
+    // Its route still to drive, a pin over it and one over each end of its trip that has a lot on the map.
+    const ends = await page.evaluate((c) => {
+      const has = (id: number) => (window.cityCouncil.mirror.building(id)?.corners?.length ?? 0) >= 2;
+      const [origin, destination] = c.trip === 1 ? [c.place, c.home] : [c.home, c.place];
+      return [has(origin) ? "origin" : "", has(destination) ? "destination" : ""].filter((s) => s !== "");
+    }, car);
+    expect(ends.length, "the car's trip has a lot at one end at least").toBeGreaterThan(0);
+    await expect(page.locator("body")).toHaveAttribute("data-car-pins", [...ends, "car"].join(" "));
+    expect(Number(await page.locator("body").getAttribute("data-car-route"))).toBeGreaterThan(1);
+    await expect(page.locator("#car-origin .car-place-dot")).toBeVisible();
+    await expect(page.locator("#car-destination .car-place-dot")).toBeVisible();
+    // From above the middle of what is left of the trip, high enough to take in both ends but below where cars go.
+    const across = Math.hypot(car.endX - car.x, car.endZ - car.z);
+    await lookAt(page, (car.x + car.endX) / 2, (car.z + car.endZ) / 2, Math.min(800, Math.max(220, 1.1 * across)), 0.35);
+    // The pointer off the map, so no readout covers it.
+    await page.mouse.move(640, 20);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
+    await page.screenshot({ path: `${shots}/car-route.png` });
+    await testInfo.attach("a clicked car's route, with pins over it and its trip's ends", { path: `${shots}/car-route.png`, contentType: "image/png" });
+
+    await page.locator("#car-follow").click();
+    await expect(panel).toHaveAttribute("data-following", "true");
+    // The click leaves no focus on Follow, so Space resumes the game rather than letting the car go.
+    expect(await page.evaluate(() => (globalThis as unknown as { document: { activeElement: { id: string } | null } }).document.activeElement?.id ?? "")).not.toBe("car-follow");
+    // The cars are held while the game runs, so the car does not drive on to its end however slow the runner is.
+    await page.evaluate(() => window.cityCouncil.holdCars(true));
+    await page.keyboard.press("Space");
+    // The page holds the worker's clock: the speed lands on the next step.
+    await page.evaluate(() => window.cityCouncil.advance(1));
+    await expect(page.locator("#sim-speed")).toHaveText("1x");
+    await expect(panel).toHaveAttribute("data-following", "true");
+    await page.screenshot({ path: `${shots}/car-follow-space.png` });
+    await testInfo.attach("Space resumes the game and the car is still followed", { path: `${shots}/car-follow-space.png`, contentType: "image/png" });
+    // Paused again for the camera moves, so the car stands still while they are checked.
+    await setSpeed(page, 0);
+    await page.evaluate(() => window.cityCouncil.holdCars(false));
+
+    const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
+    const pose = () =>
+      page.evaluate(async (id) => {
+        const camera = await window.cityCouncil.camera;
+        const p = camera.rig.pose as unknown as { target: { x: number; z: number }; distance: number; yaw: number };
+        const c = window.cityCouncil.cars().cars.find((c) => c.id === id);
+        return { x: p.target.x, z: p.target.z, distance: p.distance, yaw: p.yaw, car: c ? { x: c.x, z: c.z } : null, following: document.querySelector("#car-panel")?.getAttribute("data-following") };
+      }, car.id);
+    const before = await pose();
+    expect(before.car).not.toBeNull();
+    // The wheel off to one side zooms on the car, not on the ground under the pointer.
+    const box = await page.locator("#view").boundingBox();
+    if (!box) throw new Error("no canvas");
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6);
+    await page.mouse.wheel(0, -400);
+    await twoFrames();
+    // A right drag turns the camera round the car.
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.6);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(box.x + box.width * 0.5 + 160, box.y + box.height * 0.55, { steps: 8 });
+    await page.mouse.up({ button: "right" });
+    // Page Up tilts it, from the keyboard: held for two frames, which read the keys held.
+    await page.keyboard.down("PageUp");
+    await twoFrames();
+    await page.keyboard.up("PageUp");
+    await twoFrames();
+    const after = await pose();
+    expect(after.following).toBe("true");
+    expect(after.distance).toBeLessThan(before.distance);
+    expect(Math.abs(after.yaw - before.yaw)).toBeGreaterThan(0.05);
+    expect(Math.hypot(after.x - (after.car?.x ?? Infinity), after.z - (after.car?.z ?? Infinity))).toBeLessThan(0.5);
+    await page.mouse.move(640, 20);
+    await twoFrames();
+    await page.screenshot({ path: `${shots}/car-follow-turned.png` });
+    await testInfo.attach("a followed car, the camera turned and zoomed round it", { path: `${shots}/car-follow-turned.png`, contentType: "image/png" });
+    // A pan, by keys or drag, lets the car go.
+    await page.keyboard.down("KeyW");
+    await twoFrames();
+    await page.keyboard.up("KeyW");
+    await expect(panel).toHaveAttribute("data-following", "false");
+    await page.locator("#car-panel .stats-close").click();
+    await expect(panel).toBeHidden();
+    await expect(page.locator("body")).toHaveAttribute("data-car-pins", "");
+    await expect(page.locator("body")).toHaveAttribute("data-car-route", "0");
+    await setSpeed(page, 1);
+  });
+
   await test.step("a followed car on a short trip ends at its workplace", async () => {
     await lookAt(page, 5592, 960, 120, 0.15);
     const car = await clickStillCar(page, 3, 40, true, 80);
