@@ -2135,7 +2135,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
   controls.holdTarget(() => trafficCars.followed() !== null);
   /** The route still to drive and the pins of the car panel's car (#619). */
-  const routeLayer = createGpsRouteLayer(view.scene, "car route");
+  const carRouteLayer = createGpsRouteLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
   const pins: MapPin[] = [];
   /** The panel's trip ends' pins, kept while the panel shows the same car and the mirror has not changed: a new city or a lot gone moves them. */
@@ -2181,10 +2181,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
-      routePoints = routeLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
-      routeLayer.hideBefore(distanceAt(car.path, car.seconds));
+      routePoints = carRouteLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
+      carRouteLayer.hideBefore(distanceAt(car.path, car.seconds));
     } else {
-      routeLayer.show(() => ({ lines: [], styles: [] }), "");
+      carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
     }
     pinLayer.show(pins, view.camera, canvas.clientHeight);
     const names = pins.map((p) => (p.colour === MAP_PINS.car ? "car" : p.colour === MAP_PINS.origin ? "origin" : "destination")).join(" ");
@@ -2200,7 +2200,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       showTrip();
     } catch (error) {
       console.error("car route:", error);
-      routeLayer.show(() => ({ lines: [], styles: [] }), "");
+      carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
       pinLayer.show([], view.camera, canvas.clientHeight);
     }
   };
