@@ -705,10 +705,57 @@ export const CARS = {
   ],
   /** Body colours, sRGB hex, picked at spawn. */
   colours: [0xd9d9d9, 0x2b2b2b, 0x8a1c1c, 0x1f3f7a, 0x6b6f73, 0xf2f2f0, 0x3d5c3a, 0xb8860b],
-  /** The followed or picked car's colour, sRGB hex. */
-  picked: 0xffcc33,
   /** Screen pixels around a car a click still picks it within. */
   pickPixels: 10,
+} as const;
+
+/**
+ * A route drawn on the roads (#619): a blue core on a white casing, like a
+ * satnav's, with white chevrons pointing the way it is driven. Widths and
+ * spacing are CSS pixels on screen, turned into metres at the car, so the
+ * line reads the same at every zoom in the street band. Colours are sRGB hex.
+ */
+export const ROUTE_LINE = {
+  coreColour: 0x2f7df6,
+  casingColour: 0xffffff,
+  arrowColour: 0xffffff,
+  /** Width of the core, CSS pixels, and never less than `leastWidth` metres, nor more than `mostWidth`. */
+  widthPx: 7,
+  leastWidth: 1.2,
+  mostWidth: 14,
+  /** The casing's width over the core's. */
+  casing: 1.45,
+  /** CSS pixels between chevrons. */
+  arrowEveryPx: 70,
+  /** A chevron's size over the core's width, and its arms' thickness over its size. */
+  arrowSize: 0.9,
+  arrowThickness: 0.28,
+  /** Metres the ribbon floats over the road surface, past the surface's own lift (ROADS.lift), so it is over the lane markings. */
+  lift: 0.1,
+  /** Opacity of the line where a building or a hill stands in front of it. */
+  hiddenOpacity: 0.3,
+  /** The line is built once per car, and again only when the scale at the car changes by this share; the part driven is hidden without a rebuild. */
+  rebuildScale: 0.15,
+} as const;
+
+/**
+ * Map pins (#619): a ball on a downward cone, over the car the panel shows
+ * and over its origin and destination. Drawn through the buildings and the
+ * terrain, so a pin is never hidden, and sized in CSS pixels on screen.
+ * Colours are sRGB hex: the car's pin is the route's blue, so the two read as
+ * one, the origin green and the destination red, as the panel's dots are.
+ */
+export const MAP_PINS = {
+  car: 0x2f7df6,
+  origin: 0x2e9e4f,
+  destination: 0xd64545,
+  /** The ball's inner dot. */
+  dot: 0xffffff,
+  /** Height from tip to the ball's top, CSS pixels. */
+  heightPx: 40,
+  /** Metres above the car's roof, or the lot's ground, that the tip stands. */
+  carLift: 2.6,
+  lotLift: 0.5,
 } as const;
 
 /**
