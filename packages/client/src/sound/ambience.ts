@@ -9,7 +9,8 @@
 import { ZOOM_BANDS } from "../camera/config";
 import type { ZoomBand } from "../camera/zoom-band";
 import { HUM, INDUSTRY_SOUND, CONSTRUCTION_SOUND, TRAFFIC_SOUND, WIND } from "./config";
-import { humLevel, industryLevel, panOf, startHum, startIndustry, startTraffic, trafficLevel } from "./city-layers";
+import { humLevel, industryLevel, panOf, startHum, startIndustry, startTraffic, trafficLevel, type TrafficSource } from "./city-layers";
+import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 import type { AmbienceBlock, CueOutcome, SoundContext, SoundEngine } from "./engine";
 
 /** The wind layer's level for a camera `height` metres above the ground: faint in the street band, rising through the district band, full in the city band. */
@@ -107,6 +108,12 @@ export interface AmbienceReport {
   blocked: AmbienceBlock | null;
 }
 
+/** Whether the traffic's mix moved enough to be worth setting again: not on every frame's small change in load. */
+function mixMoved(a: TrafficMix, b: TrafficMix): boolean {
+  if (Math.abs(a.jam - b.jam) > 0.01) return true;
+  return b.copies.some((c, i) => Math.abs(c - (a.copies[i] ?? 0)) > 0.01);
+}
+
 /** The longest frame the construction timer counts, so a tab coming back from the background does not owe a burst. */
 const LONGEST_FRAME = 0.5;
 
@@ -121,6 +128,18 @@ export class Ambience {
   private constructionOn = false;
   /** Seconds each city layer has been at zero, so its source runs on a little before it stops. */
   private readonly quiet = { traffic: Infinity, industry: Infinity, hum: Infinity };
+  /** The traffic's mix of loops from what is in view (#620), and the running source it is set on. */
+  private mix: TrafficMix = trafficMix(0, 0);
+  private trafficSource: TrafficSource | null = null;
+  /** Starts the traffic with the mix the view last asked for, and keeps it so later changes reach it. */
+  private readonly startTrafficHeld = (ctx: SoundContext, out: AudioNode): (() => void) => {
+    const source = startTraffic(ctx, out, this.mix);
+    this.trafficSource = source;
+    return () => {
+      source.stop();
+      if (this.trafficSource === source) this.trafficSource = null;
+    };
+  };
   /** Set when a Web Audio call threw: the ambience stays silent rather than stop the frame loop it runs in. */
   private failed = false;
   private report_: AmbienceReport = {
@@ -153,7 +172,7 @@ export class Ambience {
       console.warn("Ambient sound stopped after an error", error);
       try {
         this.engine.hold("wind", false, startWind);
-        this.engine.hold("traffic", false, startTraffic);
+        this.engine.hold("traffic", false, this.startTrafficHeld);
         this.engine.hold("industry", false, startIndustry);
         this.engine.hold("hum", false, startHum);
       } catch {
@@ -200,6 +219,11 @@ export class Ambience {
     const hum = humLevel(city.density, view.height);
     this.traffic.setLevel(traffic);
     this.traffic.setPan(trafficPan);
+    const mix = trafficMix(city.cars.length, city.load);
+    if (mixMoved(this.mix, mix)) {
+      this.mix = mix;
+      this.trafficSource?.setMix(mix);
+    }
     this.industry.setLevel(industry);
     this.industry.setPan(industryPan);
     this.hum.setLevel(hum);
@@ -209,7 +233,9 @@ export class Ambience {
       this.quiet[name] = level > 0 ? 0 : this.quiet[name] + frame;
       return this.quiet[name] < HUM.linger;
     };
-    const trafficPlaying = this.engine.hold("traffic", wanted("traffic", traffic), startTraffic, true);
+    // Traffic waits for its loops, made a couple of milliseconds a frame while the ambience can be heard (#620), so no frame waits for all of them.
+    const loopsMade = blocked === null && makeTrafficLoops(Infinity, TRAFFIC_SOUND.msPerFrame) !== null;
+    const trafficPlaying = this.engine.hold("traffic", wanted("traffic", traffic) && loopsMade, this.startTrafficHeld, true);
     const industryPlaying = this.engine.hold("industry", wanted("industry", industry), startIndustry, true);
     const humPlaying = this.engine.hold("hum", wanted("hum", hum), startHum, true);
 
@@ -222,6 +248,11 @@ export class Ambience {
       voices: this.engine.voices,
       blocked,
     };
+  }
+
+  /** The traffic's mix of loops the view last asked for (#620). */
+  trafficMix(): TrafficMix {
+    return { copies: [...this.mix.copies], jam: this.mix.jam };
   }
 
   report(): AmbienceReport {
@@ -331,7 +362,9 @@ export async function layersCost(seconds = 20, sampleRate = 48_000): Promise<Lay
     const ctx = offline as unknown as SoundContext;
     startWind(ctx, offline.destination);
     if (all) {
-      for (const start of [startTraffic, startIndustry]) {
+      // Traffic as busy as it gets: every copy of its loop and the jam playing.
+      const busyTraffic = (c: SoundContext, out: AudioNode): (() => void) => startTraffic(c, out, trafficMix(Infinity, 0.8)).stop;
+      for (const start of [busyTraffic, startIndustry]) {
         const pan = offline.createStereoPanner();
         pan.pan.value = 0.4;
         pan.connect(offline.destination);

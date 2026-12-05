@@ -1,4 +1,5 @@
 import {
+  AssignedRoutes,
   ROAD_LEVELS,
   bridgeDeckLevel,
   connectionEnd,
@@ -53,6 +54,7 @@ import { createWorkerTransport } from "./protocol/transport";
 import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
 import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
+import { makeTrafficLoops } from "./sound/traffic-synth";
 import { humRadius } from "./sound/city-layers";
 import { ZOOM_BANDS } from "./camera/config";
 import { HUM } from "./sound/config";
@@ -74,7 +76,9 @@ import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geomet
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import { isRaised, levelLift, segPath, type RoadNet } from "./render/road-geometry";
+import { isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
+import { createRouteLineLayer } from "./render/route-lines";
+import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
@@ -89,7 +93,7 @@ import { EditToolController, editShapes, type EditPreview } from "./tools/edit-t
 import { GridToolController, gridMarks, gridShapes, gridSideMarks } from "./tools/grid-tool";
 import { dragSamples, pickSegment } from "./tools/pick-segment";
 import { alongSegment, sectionAt, sectionKey } from "./tools/edit-section";
-import { RoadToolController, previewShapes, type RoadPreview } from "./tools/road-tool";
+import { RoadToolController, previewShapes, undergroundAfterStep, type RoadPreview } from "./tools/road-tool";
 import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
@@ -111,6 +115,7 @@ import {
   setPlanItemHover,
   setRoadHover,
   setTrafficHover,
+  setTrafficRoutes,
   setTrafficSegment,
   setTrafficTrips,
   setViewReadout,
@@ -119,13 +124,14 @@ import {
   useCarPanel,
   useGraphics,
   useSound,
+  useTrafficRoutes,
   useTrafficTrips,
   useUi,
   type BlockLabel,
   type CarCard,
 } from "./ui/store";
 import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
-import { squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
+import { busiestPairs, squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
@@ -561,6 +567,12 @@ useUi.subscribe((now, before) => {
 // segment never waits on one that went the other way.
 useUi.subscribe((now, before) => {
   if (now.planOn !== before.planOn) roadTool.planSwitched();
+});
+// Lowering a road into a tunnel opens the underground view, where the tunnel is drawn, and raising it out closes the view again.
+useUi.subscribe((now, before) => {
+  if (now.roadLevel === before.roadLevel) return;
+  const underground = undergroundAfterStep(before.roadLevel, now.roadLevel, now.underground);
+  if (underground !== now.underground) useUi.setState({ underground });
 });
 
 const roadTool = new RoadToolController({
@@ -1840,6 +1852,65 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     return tripMarks;
   };
+  // The routes through the panel's road (#621): the busiest pairs the sim's answer lists, each routed on the copy with the
+  // pass's own search (`AssignedRoutes`), as the cars are, and drawn along its roads in its direction's colour. Worked out
+  // once an answer, and again when the copy's roads change. A pair whose route on the copy misses the road, or drives it
+  // the other way, is still drawn, and counted, since that is a disagreement worth seeing: the city changed since the
+  // routing, or the routing does not agree with itself. A pair the copy finds no route for is counted apart.
+  const routeLayer = createRouteLineLayer(view.scene, { name: "traffic routes", opacity: TRAFFIC_SCALE.routes.opacity, gapPx: TRAFFIC_SCALE.routes.gapPx, lift: TRAFFIC_SCALE.routes.lift });
+  let routesFor: unknown = null;
+  let routesRoads = -1;
+  let routeLines: RouteLine[] = [];
+  // Counts the updates that changed the roads, which the routes are drawn along.
+  let roadsVersion = 0;
+  mirror.subscribe((u) => {
+    if (u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0) roadsVersion++;
+  });
+  const routeLinesOf = (trips: ReturnType<typeof useTrafficTrips.getState>["trips"]): RouteLine[] => {
+    if (trips === routesFor && roadsVersion === routesRoads) return routeLines;
+    routeLines = [];
+    const state = mirror.state;
+    const terrain = hooks.terrain;
+    if (trips?.status !== "done" || !trips.result.ok || !state) {
+      // Kept only once there is a copy to route on.
+      routesFor = state ? trips : null;
+      routesRoads = roadsVersion;
+      if (useTrafficRoutes.getState().routes) setTrafficRoutes(null);
+      return routeLines;
+    }
+    routesFor = trips;
+    routesRoads = roadsVersion;
+    const look = TRAFFIC_SCALE.routes;
+    const { pairs, routable } = busiestPairs(trips.result, look.most);
+    const routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
+    const net = state.roads as RoadNet;
+    const deck = bridgeDeckLevel(terrain.waterLevel);
+    const busiest = pairs[0]?.cars ?? 0;
+    let astray = 0;
+    let unrouted = 0;
+    // The busiest last, so it is drawn over the rest.
+    for (const pair of [...pairs].reverse()) {
+      let route: ReturnType<AssignedRoutes["route"]> = null;
+      try {
+        route = routes.route(pair.origin, pair.destination, trips.period);
+      } catch {
+        // A pair from an answer about a city since replaced: no route.
+      }
+      if (!route || route.segments.length === 0) {
+        unrouted++;
+        continue;
+      }
+      if (crossingDirection(net, route, trips.segment) !== pair.dir) astray++;
+      const share = busiest > 0 ? Math.sqrt(pair.cars / busiest) : 1;
+      routeLines.push({
+        points: routeCentreLine(net, route, (f) => roadHeightAlong(net, terrain, f, deck), look.step),
+        colour: look.colours[pair.dir] ?? look.colours[0],
+        widthPx: look.minPx + (look.maxPx - look.minPx) * share,
+      });
+    }
+    setTrafficRoutes({ segment: trips.segment, period: trips.period, tick: trips.tick, listed: pairs.length, drawn: routeLines.length, routable, astray, unrouted });
+    return routeLines;
+  };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
   // With its freight delay, from the copy, and a home's average commute, asked of the sim, which holds the pops (#485):
@@ -2397,6 +2468,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const marksNow = tripMarksOf(tripsNow);
     tripZoneLayer.show(() => marksNow, () => [], tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${marksNow.length}` : "");
     document.body.dataset["trafficMarks"] = String(marksNow.length);
+    // And the routes through its road (#621), sized for the scale at the road.
+    const linesNow = routeLinesOf(tripsNow);
+    const routeRoads = mirror.state?.roads;
+    const routeA = tripsNow && routeRoads ? (routeRoads.segA[tripsNow.segment] ?? 0) : 0;
+    const routeB = tripsNow && routeRoads ? (routeRoads.segB[tripsNow.segment] ?? 0) : 0;
+    const routesScale = routeRoads && linesNow.length > 0 ? scaleAt(((routeRoads.nodeX[routeA] ?? 0) + (routeRoads.nodeX[routeB] ?? 0)) / 2, ((routeRoads.nodeZ[routeA] ?? 0) + (routeRoads.nodeZ[routeB] ?? 0)) / 2) : 1;
+    routeLayer.show(linesNow, routesScale, tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${routesRoads}:${linesNow.length}` : "");
+    document.body.dataset["trafficRoutes"] = String(linesNow.length);
     const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
@@ -2649,6 +2728,8 @@ declare global {
         ambience: () => AmbienceReport;
         /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
         layersCost: (seconds?: number) => Promise<LayersCost>;
+        /** Makes the traffic's loops now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
+        makeTrafficLoops: () => boolean;
       };
     };
   }
@@ -2673,7 +2754,7 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds) },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
   holdCars: (held) => {
     carsHeld = held;

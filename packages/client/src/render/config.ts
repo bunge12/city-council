@@ -921,6 +921,17 @@ export const TRAFFIC_SCALE = {
   listed: 8,
   /** Metres a side of the square an outside connection is marked by. */
   outsideMark: 120,
+  /**
+   * The routes through the panel's road drawn on the map (#621): the `most`
+   * pairs of zones with the most cars each way it is driven, each a line in its direction's
+   * colour on the road (`FORWARD`, node A to B, first), to the right of the
+   * way it is driven. A line's width runs from `minPx` to `maxPx` by the
+   * square root of its cars over the busiest pair's, at the scale of the
+   * road clicked: a part of a route much nearer the camera draws wider.
+   * `step` is metres between points along a straight. The panel names each
+   * direction by its colour, `names`, since the map shows no north.
+   */
+  routes: { most: 12, colours: [0x0fb5c9, 0xffffff], names: ["teal", "white"], minPx: 1.5, maxPx: 6, gapPx: 1.5, lift: 0.5, opacity: 0.75, step: 25 },
   /** The texture the road shaders read each segment's colour from is this many segments wide. */
   textureWidth: 1024,
 } as const;

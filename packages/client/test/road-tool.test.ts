@@ -32,6 +32,7 @@ import {
   previewShapes,
   roadPayload,
   steppedLevel,
+  undergroundAfterStep,
   type RoadToolState,
 } from "../src/tools/road-tool";
 import type { PlanItemInput } from "@city-council/sim";
@@ -670,6 +671,22 @@ describe("the level keys (M5-08)", () => {
     expect(steppedLevel("ground", -1)).toBe("tunnel");
     expect(steppedLevel("tunnel", -1)).toBe("tunnel");
     expect(steppedLevel("elevated2", -1)).toBe("elevated1");
+  });
+
+  it("open the underground view going down into a tunnel and close it coming back up, and leave it alone otherwise", () => {
+    expect(undergroundAfterStep("ground", "tunnel", false)).toBe(true);
+    expect(undergroundAfterStep("tunnel", "ground", true)).toBe(false);
+    // Held at the bottom, the view stays as the player left it.
+    expect(undergroundAfterStep("tunnel", "tunnel", false)).toBe(false);
+    for (const [from, to] of [
+      ["ground", "elevated1"],
+      ["elevated1", "elevated2"],
+      ["elevated2", "elevated1"],
+      ["elevated1", "ground"],
+    ] as const) {
+      expect(undergroundAfterStep(from, to, false)).toBe(false);
+      expect(undergroundAfterStep(from, to, true)).toBe(true);
+    }
   });
 
   it("turn the road tool on and set the level the next road starts at", async () => {

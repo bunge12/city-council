@@ -19,6 +19,7 @@ import {
 import { NETWORK_RAIL, NETWORK_ROAD, SEG_FIXED, addNode, addSegment, isNode, isSegment, nodeIdLimit, segmentIdLimit, segmentsAt, otherEnd } from "../src/roads/network";
 import { growNetwork, churnNetwork } from "./road-network-helper";
 import { cloneState } from "../src/state";
+import { outsideReachVersion } from "../src/roads/outside";
 import { withEnds } from "./seen-ends";
 
 // M3-06: whether a piece of the road network has a route to an outside
@@ -132,6 +133,32 @@ describe("which pieces of road reach outside", () => {
     const bulldozed = command(state, "BulldozeRoad", withEnds(state.roads, { segments: [joined] }));
     expect(bulldozed).toEqual({ ok: true });
     expect(segmentsReachingOutside(state)).toBe(0);
+    expectSound(state);
+  });
+
+  it("moves its version only when a node that was there changes whether it reaches outside (#627)", () => {
+    const state = createState(2026);
+    const street = fromStub(state, 0, 300);
+    expect(command(state, "BuildRoad", { ...street, type: "street" }).ok).toBe(true);
+    const dx = (street.to.x - street.from.x) / 300;
+    const dz = (street.to.z - street.from.z) / 300;
+    const v0 = outsideReachVersion(state);
+    // On along the street from its far end: new nodes, every old one as it was.
+    const on = { x: street.to.x + dx * 200, z: street.to.z + dz * 200 };
+    expect(command(state, "BuildRoad", { from: street.to, to: on, type: "street" }).ok).toBe(true);
+    expect(outsideReachVersion(state)).toBe(v0);
+    // A loose street, with nothing joining it: its nodes are new and reach nothing.
+    const side = { x: street.to.x - dz * 150, z: street.to.z + dx * 150 };
+    const along = { x: side.x + dx * 200, z: side.z + dz * 200 };
+    expect(command(state, "BuildRoad", { from: side, to: along, type: "street" }).ok).toBe(true);
+    expect(outsideReachVersion(state)).toBe(v0);
+    // Joined: the loose street's nodes reach outside now.
+    expect(command(state, "BuildRoad", { from: street.to, to: side, type: "street" }).ok).toBe(true);
+    const v1 = outsideReachVersion(state);
+    expect(v1).not.toBe(v0);
+    // Cut off again.
+    expect(command(state, "Undo", {}).ok).toBe(true);
+    expect(outsideReachVersion(state)).not.toBe(v1);
     expectSound(state);
   });
 

@@ -3,14 +3,16 @@
 // the cars drawn on screen, the factories on screen and the people round the
 // point the camera looks at (main.ts); nothing here asks the sim.
 //
-// Each layer is one source whose gain and pan follow the view, never one
-// sound per car or factory, so their cost on the audio thread stays flat
-// however busy the city is.
+// Each layer is a fixed set of sources whose gain and pan follow the view
+// (one each for industry and the hum, a few looped copies for traffic),
+// never one sound per car or factory, so their cost on the audio thread
+// stays flat however busy the city is.
 
 import { ZOOM_BANDS } from "../camera/config";
 import { HUM, INDUSTRY_SOUND, STREET_BLEND, TRAFFIC_SOUND } from "./config";
 import { levelEnds, panAt } from "./ambience";
 import type { SoundContext } from "./engine";
+import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
@@ -122,28 +124,68 @@ function stopper(ctx: SoundContext, fade: GainNode, sources: readonly AudioSched
   };
 }
 
-/** Starts the traffic: noise through a band-pass, swelling slowly as if cars pass. */
-export function startTraffic(ctx: SoundContext, out: AudioNode): () => void {
-  const source = ctx.createBufferSource();
-  source.buffer = noiseLoop(ctx, "traffic", TRAFFIC_SOUND.loopSeconds, false);
-  source.loop = true;
-  const band = filterAt(ctx, "bandpass", TRAFFIC_SOUND.centre);
-  band.Q.setValueAtTime(TRAFFIC_SOUND.q, ctx.currentTime);
+/** The traffic's two loops (#620) as audio buffers, made once per audio context from the loops made once a page. */
+const trafficLoops = new WeakMap<SoundContext, { flow: AudioBuffer; jam: AudioBuffer }>();
+
+function trafficBuffers(ctx: SoundContext): { flow: AudioBuffer; jam: AudioBuffer } {
+  const kept = trafficLoops.get(ctx);
+  if (kept) return kept;
+  // In play the ambience has made the loops a little each frame before it starts the traffic; anything else makes them now.
+  const loops = makeTrafficLoops(Infinity);
+  if (!loops) throw new Error("the traffic's loops were not made");
+  const buffer = (data: Float32Array): AudioBuffer => {
+    const b = ctx.createBuffer(1, data.length, TRAFFIC_SOUND.renderRate);
+    b.getChannelData(0).set(data);
+    return b;
+  };
+  const made = { flow: buffer(loops.flow), jam: buffer(loops.jam) };
+  trafficLoops.set(ctx, made);
+  return made;
+}
+
+/** A running traffic source: what stops it, and what changes its mix of loops as the view changes. */
+export interface TrafficSource {
+  stop(): void;
+  setMix(mix: TrafficMix): void;
+}
+
+/**
+ * Starts the traffic (#620): the loop of cars going by, played as several
+ * copies, and the loop of a jam, each through its own gain, mixed by `mix`.
+ * However many cars are on screen, it is these few sources.
+ */
+export function startTraffic(ctx: SoundContext, out: AudioNode, mix: TrafficMix = trafficMix(0, 0)): TrafficSource {
+  const { flow, jam } = trafficBuffers(ctx);
   const level = gainAt(ctx, TRAFFIC_SOUND.gain);
-  const fade = gainAt(ctx, 1);
-  source.connect(band);
-  band.connect(level);
+  // The loops start part way through a car, so the traffic fades in rather than start on a step.
+  const fade = gainAt(ctx, 0);
+  fade.gain.linearRampToValueAtTime(1, ctx.currentTime + TRAFFIC_SOUND.fadeIn);
   level.connect(fade);
   fade.connect(out);
-  const swell = ctx.createOscillator();
-  swell.type = "sine";
-  swell.frequency.setValueAtTime(TRAFFIC_SOUND.swell.hz, ctx.currentTime);
-  const depth = gainAt(ctx, TRAFFIC_SOUND.gain * TRAFFIC_SOUND.swell.depth);
-  swell.connect(depth);
-  depth.connect(level.gain);
-  source.start(ctx.currentTime);
-  swell.start(ctx.currentTime);
-  return stopper(ctx, fade, [source, swell]);
+  const now = ctx.currentTime;
+  const loop = (buffer: AudioBuffer, rate: number, offset: number, gain: number): { source: AudioBufferSourceNode; gain: GainNode } => {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.playbackRate.setValueAtTime(rate, now);
+    const g = gainAt(ctx, gain);
+    source.connect(g);
+    g.connect(level);
+    source.start(now, offset);
+    return { source, gain: g };
+  };
+  const copies = TRAFFIC_SOUND.flow.copies.map((c, i) => loop(flow, c.rate, c.offset * TRAFFIC_SOUND.flow.loopSeconds, mix.copies[i] ?? 0));
+  const jammed = loop(jam, 1, 0, mix.jam);
+  const set = (g: GainNode, v: number): void => {
+    g.gain.setTargetAtTime(v, ctx.currentTime, TRAFFIC_SOUND.mixSmoothing / 3);
+  };
+  return {
+    stop: stopper(ctx, fade, [...copies.map((c) => c.source), jammed.source]),
+    setMix(next) {
+      copies.forEach((c, i) => set(c.gain, next.copies[i] ?? 0));
+      set(jammed.gain, next.jam);
+    },
+  };
 }
 
 /** Starts industry: low-passed brown noise with a saw drone under it. */

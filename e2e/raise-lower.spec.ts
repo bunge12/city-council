@@ -190,18 +190,21 @@ test("a highway raised part way climbs on a ramp, passes over a street and comes
     await page.keyboard.press("KeyJ");
     await expect(page.locator("#road-type-highway")).toHaveAttribute("aria-pressed", "true");
     await expect(level).toHaveAttribute("data-level", "ground");
-    for (const [key, want] of [
-      ["Digit5", "elevated1"],
-      ["Digit5", "elevated2"],
-      ["Digit5", "elevated2"],
-      ["Digit4", "elevated1"],
-      ["Digit4", "ground"],
-      ["Digit4", "tunnel"],
-      ["Digit4", "tunnel"],
-      ["Digit5", "ground"],
+    // Going down into a tunnel opens the underground view, and coming back up closes it.
+    const view = page.locator("#underground-view");
+    for (const [key, want, underground] of [
+      ["Digit5", "elevated1", false],
+      ["Digit5", "elevated2", false],
+      ["Digit5", "elevated2", false],
+      ["Digit4", "elevated1", false],
+      ["Digit4", "ground", false],
+      ["Digit4", "tunnel", true],
+      ["Digit4", "tunnel", true],
+      ["Digit5", "ground", false],
     ] as const) {
       await page.keyboard.press(key);
       await expect(level).toHaveAttribute("data-level", want);
+      await expect(view).toHaveAttribute("aria-pressed", String(underground));
     }
     await attach(page, testInfo, "the level keys in the road menu", page.locator("#road-menu"), 12);
   });
@@ -285,11 +288,12 @@ test("a highway raised part way climbs on a ramp, passes over a street and comes
     await expect(level).toHaveAttribute("data-level", "ground");
     await click(page, MOUTH);
     await page.keyboard.press("Digit4");
+    await expect(page.locator("#underground-view")).toHaveAttribute("aria-pressed", "true");
     await hover(page, DOWN);
     await expect(readout).toHaveAttribute("data-ok", "true");
     await expect(readout).toHaveAttribute("data-level-to", String(LEVEL_TUNNEL));
     await expect(page.locator("#road-height")).toHaveText(`Tunnel, ${-ROAD_LEVELS.tunnel} m below the ground`);
-    await attach(page, testInfo, "a street going down into a tunnel, with its mouth and dashed outline");
+    await attach(page, testInfo, "a street going down into a tunnel, with its mouth and dashed outline, in the underground view the lowering opened");
     // The first click makes the plan and then adds the road to it, each a command the held clock has to step.
     const planned = async (n: number) => {
       await expect
