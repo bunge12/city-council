@@ -23,8 +23,9 @@ import { frames, openCity } from "./helpers";
 // picks Highway ramp with I and draws one from the highway's side to the
 // street. The readout prices it at the highway's price per lane-metre for
 // its one lane, and it is built: a street could not join the highway there.
-// Then a diamond interchange built from highway ramps, for the pull
-// request's screenshots.
+// Then a diamond interchange built from highway ramps, and ramps onto
+// elevated highways, a steep one across a gore and one onto a bent
+// highway at a junction, for the pull requests' screenshots.
 //
 // The cities are built in Node with the sim and saved paused, and the page
 // holds the worker's clock (`?heldclock`), so the sim steps only when the
@@ -154,5 +155,31 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     await attach(page, testInfo, "a diamond interchange from above");
     await look(page, DIAMOND_AT[0] - 240, DIAMOND_AT[1], 160, 1.1);
     await attach(page, testInfo, "the west ramps, one leaving the overpass and one joining it, landing at one junction on the street");
+    await look(page, DIAMOND_AT[0] - 260, DIAMOND_AT[1] + 20, 40, 1.0);
+    await attach(page, testInfo, "the gore where the north-west ramp leaves the overpass, with its channelizing line and the ramp's edge lines");
+  });
+
+  await test.step("a steep ramp joins an elevated highway across a gore, and a ramp onto a bent one gets a junction with railings", async () => {
+    const state = city();
+    // A straight elevated highway, and a ramp climbing onto it about 79 degrees off its line.
+    build(state, { from: at(3800, 2800), to: at(4100, 2800), type: "highway", level: "ground", toLevel: "elevated1" });
+    build(state, { from: at(4100, 2800), to: at(4600, 2800), type: "highway", level: "elevated1" });
+    build(state, { from: at(4600, 2800), to: at(4900, 2800), type: "highway", level: "elevated1", toLevel: "ground" });
+    build(state, { from: at(4000, 2550), to: at(4700, 2550), type: "avenue" });
+    build(state, { from: at(4250, 2550), to: at(4300, 2800), type: "highwayRamp", level: "ground", toLevel: "elevated1" });
+    // An elevated highway bent at a node, which gets no gore, on ground that is not flat.
+    const [x, z] = [4750, 7235];
+    build(state, { from: at(x - 500, z + 15), to: at(x - 250, z + 15), type: "highway", level: "ground", toLevel: "elevated1" });
+    build(state, { from: at(x - 250, z + 15), to: at(x, z), control: at(x - 125, z), type: "highway", level: "elevated1" });
+    build(state, { from: at(x, z), to: at(x + 250, z + 15), control: at(x + 125, z), type: "highway", level: "elevated1" });
+    build(state, { from: at(x + 250, z + 15), to: at(x + 500, z + 15), type: "highway", level: "elevated1", toLevel: "ground" });
+    build(state, { from: at(x - 300, z - 250), to: at(x + 300, z - 250), type: "avenue" });
+    build(state, { from: at(x - 150, z - 250), to: at(x, z), type: "highwayRamp", level: "ground", toLevel: "elevated1" });
+    await openCity(page, serialize(state), { query: "webgl&heldclock", name: "Ramps onto elevated highways" });
+    await expect.poll(() => rampsBuilt(page)).toBeGreaterThanOrEqual(2);
+    await look(page, 4330, 2800, 90, 1.0);
+    await attach(page, testInfo, "a steep ramp joins the elevated highway, which runs on through with its lanes and railings");
+    await look(page, x, z, 25, 1.6);
+    await attach(page, testInfo, "a ramp onto a bent elevated highway: the junction meets each deck and has its fascia, railings and pier");
   });
 });

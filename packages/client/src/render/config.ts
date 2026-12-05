@@ -165,6 +165,18 @@ export const ROADS = {
     gap: 6,
     /** How far a solid edge line sits in from the kerb, metres. */
     edgeInset: 0.4,
+    /**
+     * One-way types with a shoulder each side, metres from the kerb to the
+     * edge line: a yellow line on the left and a white one on the right, as
+     * on a US ramp (MUTCD 3B.06). A highway ramp is 8 m for a 3.6 m lane
+     * and its shoulders (M5-26); even shoulders keep the arrows centred.
+     * Where it leaves or joins a highway across a gore, a white
+     * channelizing line `channel` times a line's width runs from the
+     * ramp's edge line along the gore's outer edge to its tip (MUTCD
+     * figure 3B-8).
+     */
+    shoulders: { highwayRamp: 1.6 } as Readonly<Record<string, number>>,
+    channel: 2,
     /** One-way arrows: metres between arrows, and the arrow's shaft and head. */
     arrowSpacing: 36,
     arrowShaft: { length: 3, width: 0.35 },
