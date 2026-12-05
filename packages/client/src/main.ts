@@ -53,6 +53,7 @@ import { createWorkerTransport } from "./protocol/transport";
 import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
 import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
+import { makeTrafficLoops } from "./sound/traffic-synth";
 import { humRadius } from "./sound/city-layers";
 import { ZOOM_BANDS } from "./camera/config";
 import { HUM } from "./sound/config";
@@ -2570,6 +2571,8 @@ declare global {
         ambience: () => AmbienceReport;
         /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
         layersCost: (seconds?: number) => Promise<LayersCost>;
+        /** Makes the traffic's loops now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
+        makeTrafficLoops: () => boolean;
       };
     };
   }
@@ -2594,7 +2597,7 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds) },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
   holdCars: (held) => {
     carsHeld = held;

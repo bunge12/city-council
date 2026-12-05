@@ -2253,6 +2253,7 @@ How it is built:
 - **A small number of voices.** A cap on how many sounds play at once keeps the cost low.
 - **Settings.** Separate volumes for interface, ambience and music, and a mute. The choice is remembered.
 - **Generated in code where that is good enough.** Interface cues and simple layers such as wind, hum and traffic are synthesised, which keeps them MIT and the download small. Layers that synthesis does badly, such as birds and voices, would need recordings under a licence that allows it.
+- **Traffic is cars, not noise** (#620). M5-20's traffic was filtered noise with a slow swell, and players heard static or the sea. Traffic is now made from cars: each an engine, harmonics of its firing rate that are a little uneven from one cylinder to the next, under the rush of its tyres, loud and bright as it passes and dull far off, its pitch dropping as it goes by. Two loops are made in code once a page, 50 to 150 ms of work spread at about 2 ms a frame, so no frame waits for all of it: cars going by, and cars idling and pulling away in a jam. More cars on screen play more copies of the first, each offset and at its own speed, and congestion fades it toward the jam. That is four looped sources and one voice however many cars there are.
 
 ### After v1
 
