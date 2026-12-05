@@ -108,6 +108,14 @@ export class SimHost {
   private readonly state: SimState;
   private readonly transport: HostTransport;
   private readonly now: Clock;
+  /**
+   * The clock each system's time in a step is read from, for the timings a
+   * delta carries: the host's clock unless the constructor is given one.
+   * The soak gives the time this thread has run, so a step's figure is the
+   * worker time the sim took and not the time the thread spent waiting for
+   * a core (soak/soak.soak.ts, #612).
+   */
+  private readonly timingClock: Clock;
   private readonly playerId: string | null;
   /** Absolute log index up to which entries have been read out of state. */
   private logCursor: number;
@@ -204,6 +212,7 @@ export class SimHost {
     pagedLog: readonly LogEntry[] = [],
     playerId: string | null = null,
     jobs: HostJobs | null = null,
+    timingClock: Clock = now,
   ) {
     if (pagedLog.length !== state.logOffset) {
       throw new RangeError(`pagedLog has ${pagedLog.length} entries but ${state.logOffset} have left live state`);
@@ -219,6 +228,7 @@ export class SimHost {
     this.fullLog = [...pagedLog, ...state.log];
     this.transport = transport;
     this.now = now;
+    this.timingClock = timingClock;
     this.playerId = playerId;
     this.logCursor = logLength(state);
     this.sentTick = state.tick;
@@ -638,8 +648,8 @@ export class SimHost {
     const timings: SystemTiming[] = [];
     const starts = new Map<string, number>();
     const timer: SystemTimer = {
-      start: (system) => void starts.set(system, this.now()),
-      end: (system) => timings.push({ system, ms: this.now() - (starts.get(system) ?? 0) }),
+      start: (system) => void starts.set(system, this.timingClock()),
+      end: (system) => timings.push({ system, ms: this.timingClock() - (starts.get(system) ?? 0) }),
     };
     for (const dropped of step(this.state, timer, this.jobs)) this.unsentDropped.push(dropped);
     this.lastTimings = timings;
