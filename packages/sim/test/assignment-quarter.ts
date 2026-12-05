@@ -12,7 +12,7 @@ import { TIME_BALANCE } from "../src/index";
 import { NONE, isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { assignmentPeriod } from "../src/traffic/assign";
+import { assignmentRoutes } from "../src/traffic/assign";
 import { TRAFFIC_PERIODS, isRoadSegment, trafficRoadVolume } from "../src/traffic/traffic";
 import { credited } from "./credited";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
@@ -97,11 +97,11 @@ export function morning(state: SimState, period = MORNING): Float64Array {
   return Float64Array.from({ length: segmentIdLimit(state.roads) }, (_, seg) => (isRoadSegment(state.roads, seg) ? trafficRoadVolume(state, seg, period) : 0));
 }
 
-/** Steps until a job that routed period `period` has landed: each job routes one period, in turn by game day (#478). */
+/** Steps until a job that routed period `period` has landed: each job routes the periods the schedule gives its game day (#569). */
 export function untilPeriodLanded(state: SimState, period: number): void {
   for (let k = 0; k < P; k++) {
     untilLanded(state);
-    if (assignmentPeriod(state.traffic.from) === period) return;
+    if (assignmentRoutes(state.traffic.from, period)) return;
   }
   throw new Error(`no job routed period ${period} in ${P} landings`);
 }

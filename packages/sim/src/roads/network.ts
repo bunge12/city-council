@@ -26,6 +26,7 @@
 
 import { ROAD_TYPES } from "./balance";
 import { CURVE_STEPS, curvePolyline } from "./curve";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * A segment's vertical level at each end (issue 22, PRD "Levels and grade
@@ -178,8 +179,8 @@ export interface NetworkObserver {
 
 // Observers by network object. Not state: a network loaded, cloned or
 // replayed is a new object with none, and its derived data is rebuilt from
-// the arrays. A WeakMap, so a network nobody holds takes its observers with it.
-const observers = new WeakMap<RoadNetwork, NetworkObserver[]>();
+// the arrays. A DerivedCache, so a network nobody holds takes its observers with it once another is read.
+const observers = new DerivedCache<RoadNetwork, NetworkObserver[]>();
 
 /** Tells `observer` about every later change to `net` made through this module. */
 export function observeNetwork(net: RoadNetwork, observer: NetworkObserver): void {
@@ -421,7 +422,7 @@ export type NetworkOp =
 
 // Open journals by network object. Only open while one command applies, so
 // never part of state.
-const journals = new WeakMap<RoadNetwork, NetworkOp[]>();
+const journals = new DerivedCache<RoadNetwork, NetworkOp[]>();
 
 /** Starts writing down every change to `net`, and holding removed ids. */
 export function startJournal(net: RoadNetwork): void {

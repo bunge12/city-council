@@ -101,6 +101,7 @@ import {
   stationsInto,
   surfaceInto,
 } from "./shape";
+import { DerivedCache } from "../derived-cache";
 
 /** Why a cell can or cannot be zoned. The values are not saved. */
 export const CELL_OPEN = 0;
@@ -1528,7 +1529,7 @@ function offsetBuffer(spare: Int32Array | undefined, current: Int32Array, length
 // Live indexes by network object, like the spatial index and the blocks. A
 // network loaded from a save, cloned or replayed is a new object, so it
 // gets a fresh index built from its arrays.
-const live = new WeakMap<RoadNetwork, CellIndex>();
+const live = new DerivedCache<RoadNetwork, CellIndex>();
 
 /**
  * The cell index of `state`'s roads, built on first use, without walking

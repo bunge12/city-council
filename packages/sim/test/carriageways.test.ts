@@ -10,7 +10,8 @@ import { findRoute, findRouteBetween, routingGraphOf } from "../src/roads/routin
 import { buildCongestedGraph, congestedGraphOf } from "../src/roads/junctions";
 import { NONE } from "../src/roads/network";
 import { rebuildTravelTimesNow, travelZoneSources, zoneTravelTime } from "../src/travel-times";
-import { routeRowsOf, routerOf, type RouteGraph } from "../src/traffic/assign";
+import { ASSIGNMENT_PARTS, assignmentInput, routeRowsOf, routerOf, runAssignment, type RouteGraph } from "../src/traffic/assign";
+import { dealParts, type JobData } from "../src/jobs/jobs";
 import { buildTrafficZones } from "../src/traffic/zones";
 import { junctionDelays } from "../src/traffic/assign";
 import { credited } from "./credited";
@@ -264,5 +265,17 @@ describe("the travel table", () => {
     // From the ramp's foot to the west end, the car drives east first and turns at the highway's end.
     const route = findRoute(graph, sources[foot] ?? NONE, sources[west] ?? NONE);
     expect(route.ok && route.route.nodes).toContain(nodeAt(state, EAST[0], EAST[1]));
+  });
+
+  it("route on a helper, from its share alone, as on the worker that built the trip table: a share carries the control points (#569)", () => {
+    const state = merge();
+    const input = assignmentInput(state, [0, 1, 2]);
+    const whole = runAssignment(assignmentInput(state, [0, 1, 2]));
+    const work = ASSIGNMENT_PARTS.prepare(input);
+    const deal = dealParts(ASSIGNMENT_PARTS.count(work), 3);
+    ASSIGNMENT_PARTS.runHere(work, deal[0] ?? []);
+    for (const ks of deal.slice(1)) ASSIGNMENT_PARTS.takeShare(work, ks, ASSIGNMENT_PARTS.runShare(ASSIGNMENT_PARTS.share(work, ks)));
+    const parted = ASSIGNMENT_PARTS.finish(work) as JobData;
+    for (const key of Object.keys(whole)) expect(parted[key], key).toEqual(whole[key as keyof typeof whole]);
   });
 });

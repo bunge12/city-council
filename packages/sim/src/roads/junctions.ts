@@ -26,6 +26,7 @@ import { ROAD_TYPES } from "./balance";
 import { LEVEL_GROUND, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
 import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
 import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
+import { DerivedCache } from "../derived-cache";
 
 /** Fewest road segments at a node that make it a junction. Two make a bend or a joint. */
 export const JUNCTION_MIN_ROADS = 3;
@@ -110,7 +111,7 @@ export function refreshCongestedNode(graph: RoutingGraph, node: number): void {
 }
 
 // Live graphs by network object, as with the free-flow graph.
-const live = new WeakMap<RoadNetwork, RoutingGraph>();
+const live = new DerivedCache<RoadNetwork, RoutingGraph>();
 
 /**
  * The congested routing graph of `net`, kept current through every change

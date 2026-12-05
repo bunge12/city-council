@@ -275,7 +275,62 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // an older build refuses a save made part way through a landing as one
   // from a newer build, not as a damaged one.
   47: (old) => ({ ...old, version: 48 }),
+  // Version 49 (M5-30, #569) lets an assignment job route several periods:
+  // its saved output names them in `periods`, its figures laid out over
+  // them. A job saved before routed one, named in `period`, laid out by
+  // edge, which is that layout for one period: only the name changes. A
+  // job part way through landing keeps the parts it has landed; its output
+  // lands the rest as before. The traffic gains, by period, the start tick
+  // of the last job that routed it and finished landing (`periodFrom`),
+  // worked out from the rule before it.
+  48: (old) => ({ ...old, version: 49, jobs: jobsWithPeriods(old["jobs"]), traffic: trafficWithPeriodFrom(old["traffic"]) }),
+  // Version 50 (#605) stops a change of roads starting a running travel
+  // rebuild again: it marks it dirty, and the rebuild finishes the table
+  // for the roads it started from before a new one starts. State gains the
+  // tick the last rebuild started on, -1 where an older build did not keep
+  // it, the dirty flag and the graph a dirty rebuild builds on. An older
+  // save's rebuild, if one runs, is for the roads as they are. Saved on a
+  // paused tick of a rebuild's start steps, the next change on it marks the
+  // rebuild dirty where the build that saved it started it again: the
+  // start tick was not kept to tell.
+  49: (old) => ({ ...old, version: 50, travelStart: -1, travelDirty: false, travelGraph: null }),
 };
+
+/**
+ * Version 48 traffic with version 49's `periodFrom` (#569). Before it a job
+ * routed one period, the one its start's game day fell on in the order of
+ * PERIODS, one job a game day at the same tick of the day: so `from`'s job
+ * routed that one, and each other period was routed last by the job of the
+ * latest day before that fell on it. A day before the first is -1.
+ */
+export function trafficWithPeriodFrom(value: unknown): unknown {
+  const traffic = value as Record<string, unknown> & { from: number };
+  const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
+  const from = traffic.from;
+  if (from >= 0) {
+    const day = TIME_BALANCE.ticksPerDay;
+    const fromDay = Math.floor(from / day);
+    for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+      const back = (((fromDay - p) % TRAFFIC_PERIODS) + TRAFFIC_PERIODS) % TRAFFIC_PERIODS;
+      if (fromDay - back >= 0) periodFrom[p] = from - back * day;
+    }
+  }
+  return { ...traffic, periodFrom };
+}
+
+/** Version 48 jobs in flight, with each assignment's output naming the one period it routed as version 49's list of them (#569). */
+export function jobsWithPeriods(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null || !("period" in j.output)) return job;
+    const { start, period, ...rest } = j.output as Record<string, unknown>;
+    // In the order version 49's outputs hold their fields.
+    return { ...j, output: { start, periods: period, ...rest } };
+  });
+  return { ...jobs, flight };
+}
 
 type Figures = { volume: Float64Array; freight: Float64Array; time: Float64Array; routed: Float64Array };
 

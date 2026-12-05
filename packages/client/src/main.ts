@@ -22,7 +22,6 @@ import {
   ITEM_REF,
   ITEM_REMOVE_BUILDING,
   MORNING_PEAK,
-  assignmentPeriod,
   ITEM_ROAD,
   fundCity,
   isRoadSegment,
@@ -1083,9 +1082,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const c = mirror.state?.centre;
     const centre = c ? `${c.x},${c.z},${c.weight}` : "";
     // A morning peak's landing moves congestion and noise anywhere on the map, as a move of the centre moves every value.
-    // The other periods' landings move neither: land value reads the morning peak alone.
+    // A landing that left the morning peak alone moves neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
-    const morning = from !== trafficFrom && from >= 0 && assignmentPeriod(from) === MORNING_PEAK;
+    const morning = from !== trafficFrom && from >= 0 && mirror.state?.traffic.periodFrom[MORNING_PEAK] === from;
     const moved = centre !== centreKey || morning;
     centreKey = centre;
     trafficFrom = from;
@@ -1766,9 +1765,6 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   let tripsAsked = "";
   let tripsOut = false;
   let snapshots = 0;
-  /** By period, the start tick of the last landed job that routed it, as this page saw them land. */
-  const periodFrom = new Map<number, number>();
-  let fromSeen = -2;
   const askTrips = () => {
     const ui = useUi.getState();
     const state = mirror.state;
@@ -1784,12 +1780,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       return;
     }
     const from = state.traffic.from;
-    if (from !== fromSeen) {
-      fromSeen = from;
-      if (from >= 0) periodFrom.set(assignmentPeriod(from), from);
-    }
     const period = ui.trafficPeriod;
-    const key = `${seg}:${period}:${periodFrom.get(period) ?? -1}:${snapshots}`;
+    // A landing that left the period shown alone does not ask again (#569).
+    const key = `${seg}:${period}:${state.traffic.periodFrom[period] ?? -1}:${snapshots}`;
     if (key === tripsAsked || tripsOut) return;
     tripsAsked = key;
     tripsOut = true;
@@ -1808,8 +1801,6 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   mirror.subscribe((update) => {
     if (update.kind === "snapshot") {
       snapshots++;
-      periodFrom.clear();
-      fromSeen = -2;
     }
     if (useUi.getState().trafficSegment !== null) askTrips();
   });

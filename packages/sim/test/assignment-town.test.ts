@@ -5,11 +5,11 @@ import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, assignmentInput, assignmentPeriod, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
 import { OUTSIDE_DESTINATION, TRIP_CLASSES } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { FORWARD, TRAFFIC_DIRECTIONS, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
+import { FORWARD, TRAFFIC_DIRECTIONS, checkTraffic, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, PARTS, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 import { roadNoiseSets } from "../src/buildings/where";
@@ -41,20 +41,37 @@ describe("assignment in a town (#477)", () => {
     while (state.tick <= (job?.start ?? 0) + LAND) step(state);
     expect(state.traffic.from).toBe(job?.start);
     expect(state.jobs.flight.some((j) => j.kind === "assignment")).toBe(false);
-    // It routed the period of its start's game day, and only that one.
-    const routed = assignmentPeriod(job?.start ?? 0);
-    expect(routed).toBe(Math.floor((job?.start ?? 0) / DAY) % P);
-    expect(morning(state, routed).some((v) => v > 0)).toBe(true);
+    // It routed every period its start's game day is given (#569): the two peaks every day, midday on even days and night on odd ones. Any other it left alone.
+    const routed = assignmentPeriods(job?.start ?? 0);
+    expect(routed).toEqual(Math.floor((job?.start ?? 0) / DAY) % 2 === 0 ? [0, 1, 2] : [0, 2, 3]);
     for (let p = 0; p < P; p++) {
-      if (p === routed) expect(morning(state, p)).not.toEqual(before[p]);
-      else expect(morning(state, p), `period ${p}`).toEqual(before[p]);
+      if (routed.includes(p)) {
+        expect(morning(state, p).some((v) => v > 0), `period ${p}`).toBe(true);
+        expect(morning(state, p), `period ${p}`).not.toEqual(before[p]);
+      } else expect(morning(state, p), `period ${p}`).toEqual(before[p]);
     }
+    expect(landedPeriods(state.traffic)).toEqual(routed);
+  });
+
+  it("keeps, by period, the job that last routed it, as each output named its periods, whatever the schedule gives its day (#569)", () => {
+    const state = cloneState(town);
+    const start = state.tick;
+    // Midday alone, on a day the schedule gives the peaks and night or the peaks and midday: the output says what landed.
+    applyAssignment(state, runAssignment(assignmentInput(state, [1])));
+    expect(landedPeriods(state.traffic)).toEqual([1]);
+    expect(state.traffic.periodFrom[1]).toBe(start);
+    // A later job of the peaks keeps midday's tick.
+    state.tick += DAY;
+    applyAssignment(state, runAssignment(assignmentInput(state, [0, 2])));
+    expect(landedPeriods(state.traffic)).toEqual([0, 2]);
+    expect(Array.from(state.traffic.periodFrom)).toEqual([start + DAY, start, start + DAY, state.traffic.periodFrom[3]]);
+    expect(checkTraffic(state.traffic, state.tick + 1)).toBeNull();
   });
 
   it("settles over ten game days with nothing changing, each day's change smaller than the last", () => {
     // The city held still: the same city each day, one job a day on it, as
-    // a town where nothing moves would run. The morning peak moves on every
-    // fourth day, the day its job routes it.
+    // a town where nothing moves would run. The morning peak moves on each
+    // day whose job routes it: every day (#569).
     const state = cloneState(town);
     let before = morning(state);
     const changes: number[] = [];
@@ -64,7 +81,7 @@ describe("assignment in a town (#477)", () => {
       state.tick += DAY;
       applyAssignment(state, output);
       const now = morning(state);
-      if (input.period[0] !== MORNING) {
+      if (!input.periods.includes(MORNING)) {
         expect(now).toEqual(before);
         continue;
       }
@@ -89,7 +106,12 @@ describe("assignment in a town (#477)", () => {
     send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
     const bypass = segmentNear(state, STUB, GATE);
     expect(trafficRoadVolume(state, bypass, MORNING)).toBe(0);
-    const olds = [oldBefore];
+    // A job started before the build lands nothing on the bypass: with the morning peak routed every day (#569), one may be in flight.
+    if (state.jobs.flight.some((j) => j.kind === "assignment")) {
+      untilLanded(state);
+      expect(trafficRoadVolume(state, bypass, MORNING)).toBe(0);
+    }
+    const olds = [trafficRoadVolume(state, old, MORNING)];
     const bypasses = [0];
     for (let k = 0; k < 3; k++) {
       untilPeriodLanded(state, MORNING);
@@ -107,7 +129,7 @@ describe("assignment in a town (#477)", () => {
   it("lands in parts on the ticks fixed when it started, every fourth segment id a tick, and the whole of it on the last (#592)", () => {
     const state = cloneState(town);
     // A morning peak's job, the one land value reads.
-    while (assignmentPeriod(state.tick) !== MORNING || state.tick % DAY > START) step(state);
+    while (!assignmentRoutes(state.tick, MORNING) || state.tick % DAY > START) step(state);
     toStartTick(state);
     step(state);
     const job = state.jobs.flight.find((j) => j.kind === "assignment");
@@ -117,7 +139,7 @@ describe("assignment in a town (#477)", () => {
     // The output it lands, worked out on the side from the same copy, and every segment it gives a volume.
     const whole = cloneState(state);
     whole.jobs = { ...whole.jobs, flight: [] };
-    applyAssignment(whole, runAssignment(assignmentInput(state, MORNING)));
+    applyAssignment(whole, runAssignment(assignmentInput(state, assignmentPeriods(start))));
     const full = morning(whole);
     const old = morning(state);
     const changed = [...full.keys()].filter((seg) => full[seg] !== old[seg]);
@@ -143,7 +165,7 @@ describe("assignment in a town (#477)", () => {
 
   it("gives the same city saved and loaded on any tick of its landing, and its road noise caught up part by part is the one built afresh (#592)", () => {
     const base = cloneState(town);
-    while (assignmentPeriod(base.tick) !== MORNING || base.tick % DAY > START) step(base);
+    while (!assignmentRoutes(base.tick, MORNING) || base.tick % DAY > START) step(base);
     toStartTick(base);
     step(base);
     const start = base.tick - 1;
@@ -167,12 +189,12 @@ describe("assignment in a town (#477)", () => {
 
   it("refuses a save with figures from no job unless an assignment is part way through landing (#592)", () => {
     const base = cloneState(town);
-    while (assignmentPeriod(base.tick) !== MORNING || base.tick % DAY > START) step(base);
+    while (!assignmentRoutes(base.tick, MORNING) || base.tick % DAY > START) step(base);
     toStartTick(base);
     step(base);
     const job = base.jobs.flight.find((j) => j.kind === "assignment") as NonNullable<(typeof base.jobs.flight)[number]>;
     // As a city's first landing leaves it part way: the parts in the arrays, no job's start in `from` yet, no zones' figures.
-    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0) } });
+    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, periodFrom: new Float64Array(P).fill(-1), shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0) } });
     while (base.tick < job.land + 1) step(base);
     expect(() => deserialize(serialize(noJob(base)))).not.toThrow();
     // Before the land tick's step, or with no job, figures from no job are damage.
@@ -194,14 +216,14 @@ describe("assignment in a town (#477)", () => {
     const kept = busy.map(([seg]) => seg).find((seg) => seg !== split && seg !== gone) as number;
     expect([split, gone, kept].every((s) => s !== undefined)).toBe(true);
     // The morning peak's next job: the one that moves the morning figures.
-    while (assignmentPeriod(state.tick) !== MORNING || state.tick % DAY > START) step(state);
+    while (!assignmentRoutes(state.tick, MORNING) || state.tick % DAY > START) step(state);
     const keptBefore = trafficRoadVolume(state, kept, MORNING);
 
     toStartTick(state);
     step(state);
     const job = state.jobs.flight.find((j) => j.kind === "assignment");
     expect(job).toBeDefined();
-    expect(assignmentPeriod(job?.start ?? 0)).toBe(MORNING);
+    expect(assignmentRoutes(job?.start ?? 0, MORNING)).toBe(true);
     // Between start and land: a street from off the grid onto the split segment's middle, and the bulldozer.
     const sa = { x: r.nodeX[ends(split).a] ?? 0, z: r.nodeZ[ends(split).a] ?? 0 };
     const sb = { x: r.nodeX[ends(split).b] ?? 0, z: r.nodeZ[ends(split).b] ?? 0 };
@@ -313,7 +335,7 @@ describe("assignment in a town (#477)", () => {
 describe("routing long trips by group (#478)", () => {
   it("loads every pair on the route pairRoute gives it, near and long, outside connections included", () => {
     const state = cloneState(town);
-    const work = prepareAssignment(assignmentInput(state, MORNING));
+    const work = prepareAssignment(assignmentInput(state, [MORNING]));
     const { cars: pass } = passOf(work);
     const cost = wayCosts(work, work.input.time);
     const expected = new Float64Array(pass.length);
@@ -363,7 +385,7 @@ describe("routing long trips by group (#478)", () => {
 
   it("starts a long trip's route at its own zone and ends it at its destination", () => {
     const state = cloneState(town);
-    const work = prepareAssignment(assignmentInput(state, MORNING));
+    const work = prepareAssignment(assignmentInput(state, [MORNING]));
     const r = state.roads;
     // A commute out through the stub: from a zone of the town to the outside connection.
     const o = work.zones.buildingZone.find((z, id) => z >= 0 && (state.buildings.flags[id] ?? 0) !== 0) as number;

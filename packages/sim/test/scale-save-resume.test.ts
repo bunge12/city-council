@@ -1,9 +1,10 @@
 // A save and resume half way through a scripted session of road commands on
 // the M1 scale network (issue M1-17). Split from scale.test.ts (issue #230).
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { cellsSettled, deserialize, createScaleState, hashState, replayFrom, serialize, step, type SimState } from "../src/index";
 import { submit } from "./seen-ends";
+import { cloneState } from "../src/state";
 import { SEG_FIXED, isSegment, segmentIdLimit } from "../src/roads/network";
 import { loadScaleCity, scaleCityMeta } from "./scale-fixture";
 
@@ -66,32 +67,33 @@ function scriptedTick(state: SimState, grids: readonly { x: number; z: number }[
 describe("save and resume on the scale city", () => {
   const { grids } = scaleCityMeta();
   const TICKS = 1000;
-
-  it("a session saved and reloaded half way ends on the same hash as one that ran straight through", () => {
-    // Straight through, on the city as the generator left it. Its cells
-    // are settled first: an undo that puts roads back waits for them, and
-    // the generator's last grids leave a walk of thousands of ticks (M2
-    // review, #147). The replay at the end runs the same session with every
-    // piece of derived data kept current since the first road.
-    const fresh = (): SimState => {
-      const state = loadScaleCity().state;
-      while (!cellsSettled(state)) step(state);
-      return state;
-    };
-    const straight = fresh();
-    const start = straight.tick;
+  // The city as the generator left it, its cells settled, and the session
+  // run straight through on a copy of it. Its cells are settled first: an
+  // undo that puts roads back waits for them, and the generator's last grids
+  // leave a walk of thousands of ticks (M2 review, #147). Settled once and
+  // copied: settling took about 9 s of each run, and the two checks below
+  // each had to fit one limit with the other (#569).
+  let settled: SimState;
+  let straight: SimState;
+  let start = 0;
+  beforeAll(() => {
+    settled = loadScaleCity().state;
+    while (!cellsSettled(settled)) step(settled);
+    straight = cloneState(settled);
+    start = straight.tick;
     const seqA = { n: 100_000 };
     while (straight.tick < start + TICKS) scriptedTick(straight, grids, seqA);
+  }, 120_000);
 
+  it("a session saved and reloaded half way ends on the same hash as one that ran straight through", () => {
     // Half way, then a save, a load into a new state with no derived data,
     // and the rest.
-    let resumed = fresh();
+    let resumed = cloneState(settled);
     const seqB = { n: 100_000 };
     while (resumed.tick < start + TICKS / 2) scriptedTick(resumed, grids, seqB);
     const bytes = serialize(resumed);
     resumed = deserialize(bytes).state;
     while (resumed.tick < start + TICKS) scriptedTick(resumed, grids, seqB);
-
     const sessionEntries = straight.log.filter((e) => e.tick >= start);
     // Enough of each command applied for the check to mean something.
     for (const type of ["BuildRoad", "BulldozeRoad", "UpgradeRoad", "Undo", "BuildRoadGrid"]) {
@@ -100,10 +102,12 @@ describe("save and resume on the scale city", () => {
     expect(resumed.tick).toBe(straight.tick);
     expect(hashState(resumed)).toBe(hashState(straight));
     expect(resumed.log).toEqual(straight.log);
-    // And a replay of the whole log agrees with both.
-    // Both runs above start from the saved snapshot, so this replay is the one run here built from
-    // the first road with every piece of derived data kept current. Keep it.
+  });
+
+  it("a replay of the whole log, from the first road, ends on the same hash as the session", () => {
+    // The session above starts from a settled copy of the saved snapshot, so
+    // this replay is the one run here built from the first road with every
+    // piece of derived data kept current. Keep it.
     expect(hashState(replayFrom(createScaleState(), [...straight.log], straight.tick))).toBe(hashState(straight));
   }, 120_000);
 });
-

@@ -31,6 +31,7 @@ import {
   segmentIdLimit,
   type RoadNetwork,
 } from "./network";
+import { DerivedCache } from "../derived-cache";
 
 /** The answer for one network. Derived data: not state. */
 interface OutsideIndex {
@@ -48,7 +49,7 @@ interface OutsideIndex {
   parent: Int32Array;
 }
 
-const live = new WeakMap<RoadNetwork, OutsideIndex>();
+const live = new DerivedCache<RoadNetwork, OutsideIndex>();
 
 /** `roadPieceByNode` for a removed node. */
 export const NO_PIECE = -1;

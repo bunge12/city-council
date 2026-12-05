@@ -1,5 +1,5 @@
 // Which zoning cells changed since a host last looked (M2-05). Not state: it
-// lives in a WeakMap keyed by the road network, like the road change list
+// lives in a DerivedCache keyed by the road network, like the road change list
 // (roads/delta.ts), so it is left out of the hash and the save, and a city
 // behaves the same whether or not anyone reads it. Recording starts the
 // first time a host asks for it.
@@ -11,6 +11,7 @@
 
 import type { RoadNetwork } from "../roads/network";
 import { segmentOfSlot, type CellState } from "./cells";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * A painted cell is kept as `segment * CELL_KEY_STRIDE + its place in the
@@ -42,7 +43,7 @@ interface Recorder {
   paintedCount: number;
 }
 
-const recorders = new WeakMap<RoadNetwork, Recorder>();
+const recorders = new DerivedCache<RoadNetwork, Recorder>();
 
 /**
  * Starts recording changes to the cells along `net`, if nothing is yet.

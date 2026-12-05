@@ -40,7 +40,9 @@
 // row's search part way when the share runs out and carrying it on in the
 // next step, and the step whose tick is last before the ready tick
 // finishes it, so the table is whole on that tick on every machine
-// (CLAUDE.md rule 5). A change while one rebuilds starts it again.
+// (CLAUDE.md rule 5). A change while one rebuilds starts it again. A step
+// that applied a command reading the zoning cells leaves its share to the
+// steps after it (#602), which changes only which steps build the rows.
 //
 // Nothing in the sim may read the table before the ready tick
 // (`travelTimesReady`): it is being built over. A reader that cannot wait,
@@ -65,7 +67,9 @@ import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./road
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { FORWARD, MORNING_PEAK, trafficHolds, trafficIndex } from "./traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "./traffic/traffic";
+import { DerivedCache } from "./derived-cache";
+
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
 export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
@@ -82,6 +86,29 @@ export interface TravelLast {
   sources: Int32Array;
   /** The tick of the change that copied it, or of the last change while it was held. */
   tick: number;
+}
+
+/**
+ * The road graph a dirty rebuild builds its table on, compacted from the
+ * roads it began from, as a save stores it (`state.travelGraph`, #605): a
+ * city loaded from the save has only the roads as they are now. The
+ * `CompactGraph` and the sources a `Rebuild` reads.
+ */
+export interface TravelGraph {
+  /** Edges out of compact node `i` are `first[i]` up to `first[i + 1]`: one more than the nodes. */
+  first: Int32Array;
+  /** Where each edge goes, as a compact node. */
+  to: Int32Array;
+  /** Seconds along each edge. */
+  time: Float64Array;
+  /** For each compact node, the zone it is the source of, or -1. */
+  zoneOf: Int32Array;
+  /** Each zone's source node, or NONE. */
+  sources: Int32Array;
+  /** Each zone's source as a compact node, or -1. */
+  compactSources: Int32Array;
+  /** Each zone's source's second carriageway as a compact node, or -1. */
+  secondSources: Int32Array;
 }
 
 /** A table entry for a pair of zones with no route between them. */
@@ -196,11 +223,25 @@ interface TravelTimes {
   reached: Int32Array;
   /** Nodes the last step's share settled. For tests. */
   stepSettled: number;
+  /**
+   * Nodes of the rebuild under way that a step left to the steps after it,
+   * as one that applied a command reading the zoning cells does (#602):
+   * each step after settles up to a `MAKE_UP_STEPS`th of a share more until
+   * none is owed. Derived, as the rows built so far are: the step before the
+   * ready tick finishes the rebuild whatever is owed.
+   */
+  owed: number;
+  /**
+   * The graph the last rebuild compacted and its sources, which state
+   * copies when a change marks the rebuild dirty (#605). Its arrays, the
+   * kept buffers among them, stay that graph until the next compaction.
+   */
+  compacted: { graph: CompactGraph; sources: Int32Array; compactSources: Int32Array; secondSources: Int32Array } | null;
   heapTime: Float64Array;
   heapNode: Int32Array;
 }
 
-const live = new WeakMap<RoadNetwork, TravelTimes>();
+const live = new DerivedCache<RoadNetwork, TravelTimes>();
 
 /** The travel times of `net`, watching it for changes from now on, with no table built yet if it has none. */
 function watched(net: RoadNetwork): TravelTimes {
@@ -233,6 +274,8 @@ function watched(net: RoadNetwork): TravelTimes {
       dist: new Float64Array(0),
       reached: new Int32Array(0),
       stepSettled: 0,
+      owed: 0,
+      compacted: null,
       heapTime: new Float64Array(64),
       heapNode: new Int32Array(64),
     };
@@ -518,6 +561,19 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
  */
 const START_STEPS = 3;
 
+/**
+ * The steps a rebuild makes up a share over that a step left to them
+ * (#602). On the steps of the soak's city of 200,000 that applied a
+ * ZoneCells or a BulldozeBuilding, the command took 2 to 12 ms and the
+ * rebuild's share 2 to 6 ms on the slowest CI runners, and together they
+ * passed the 20 ms tick. Such a step now settles nothing, and the next
+ * eight each settle an eighth of a share more. A step that applies such a
+ * command while a share is still owed settles its own as before, so no
+ * more than one share is ever owed. Not balance: it moves no tick, only
+ * which steps build the rows.
+ */
+const MAKE_UP_STEPS = 8;
+
 /** The first half of starting a rebuild: each zone's source, and the road nodes marked for `compact`. */
 function findStart(tt: TravelTimes): void {
   tt.found = findSources(tt).sources;
@@ -537,7 +593,17 @@ function startRebuild(tt: TravelTimes, basis: Float32Array | null): void {
   if (tt.found === null || tt.foundAt !== tt.events || tt.foundLimit !== nodeIdLimit(tt.net)) findStart(tt);
   const sources = tt.found as Int32Array;
   tt.found = null;
-  const { graph, compactSources, secondSources } = compact(tt, sources, basis);
+  startRows(tt, compact(tt, sources, basis), sources);
+}
+
+/**
+ * Starts the rows of a rebuild on `compacted`, a graph `compact` gave or a
+ * save stored (#605), with no row built, and keeps it in `tt.compacted`, for
+ * a save of a dirty rebuild.
+ */
+function startRows(tt: TravelTimes, compacted: { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array }, sources: Int32Array): void {
+  const { graph, compactSources, secondSources } = compacted;
+  tt.compacted = { graph, sources, compactSources, secondSources };
   const rows: number[] = [];
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((compactSources[zone] ?? -1) >= 0) rows.push(zone);
   tt.dist = room(tt.dist, graph.size, (k) => new Float64Array(k));
@@ -698,6 +764,7 @@ function advance(tt: TravelTimes, budget: number): void {
 /** Rebuilds the whole table now, from the roads as they are. */
 function rebuildNow(tt: TravelTimes, basis: Float32Array | null): void {
   tt.changed = false;
+  tt.owed = 0;
   tt.waiting = 0;
   tt.found = null;
   startRebuild(tt, basis);
@@ -722,7 +789,45 @@ export function startTravelWatch(state: SimState): void {
   // that has run from its first tick builds it here, on its first command,
   // with next to no roads. Not while this step's earlier command changed
   // the roads: the table is still the one from before that.
-  if (!tt.changed && state.tick >= state.travelReadyAt && (!tt.table || !tt.sources || tt.rebuild || tt.waiting)) rebuildNow(tt, state.travelBasis);
+  // On the ready tick of a dirty rebuild, before its step starts the next,
+  // the table is the dirty one's, for the roads it began from (#605).
+  if (!tt.changed && state.tick >= state.travelReadyAt && (!tt.table || !tt.sources || tt.rebuild || tt.waiting)) {
+    if (state.travelDirty) finishDirty(state, tt);
+    else rebuildNow(tt, state.travelBasis);
+  }
+  // A change now would mark the running rebuild dirty (#605), and it needs
+  // the graph of the roads it began from, which are gone once the command
+  // applies. A rebuild past its start steps has compacted it, unless the
+  // city never asked for a table and its rebuild only gave the ready tick:
+  // then the table is built whole now, while the roads are those.
+  else if (!tt.changed && !state.travelDirty && marksDirty(state) && !tt.rebuild && !tt.waiting && (!tt.table || !tt.sources)) rebuildNow(tt, state.travelBasis);
+}
+
+/**
+ * Whether a change of roads now marks the running rebuild dirty (#605):
+ * one runs, and its start steps are over, so it has compacted the graph of
+ * the roads it began from. A change in its start steps, before any row is
+ * built, starts it again, as a change on the tick it began always did.
+ */
+function marksDirty(state: SimState): boolean {
+  return state.tick < state.travelReadyAt && state.tick > state.travelStart + START_STEPS;
+}
+
+/** A copy of the graph `tt` last compacted and its sources, as `state.travelGraph` holds it (#605). */
+function copyGraph(tt: TravelTimes): TravelGraph {
+  const c = tt.compacted;
+  if (!c) throw new Error("a dirty travel rebuild with no compacted graph");
+  const { size, first, to, time, zoneOf } = c.graph;
+  const edges = first[size] ?? 0;
+  return {
+    first: first.slice(0, size + 1),
+    to: to.slice(0, edges),
+    time: time.slice(0, edges),
+    zoneOf: zoneOf.slice(0, size),
+    sources: c.sources.slice(),
+    compactSources: c.compactSources.slice(),
+    secondSources: c.secondSources.slice(),
+  };
 }
 
 /** Ends the watch `startTravelWatch` began: a command that applied and touched a segment changed the roads. */
@@ -772,8 +877,12 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
     state.travelLast = { table: tt.table.slice(), sources: tt.sources.slice(), tick: state.tick };
   }
   state.travelBasis = basis;
+  state.travelStart = state.tick;
+  state.travelDirty = false;
+  state.travelGraph = null;
   const ticks = rebuildTicks(tt);
   tt.rebuild = null;
+  tt.owed = 0;
   tt.waiting = 0;
   tt.found = null;
   if (ticks <= 1) {
@@ -809,17 +918,24 @@ export function congestedBasis(state: SimState): Float32Array {
   // `trafficTime` each way, over locals: one check of whether the figures
   // hold and at most one free-flow time a segment. Two calls a segment ran
   // both twice on every road command's step, and made it 1.4 ms slower on
-  // the 200,000 city (#568).
-  const traffic = state.traffic;
-  const { time } = traffic;
+  // the 200,000 city (#568). `trafficHolds` and `trafficIndex` are written
+  // out too: as calls, the loop took about 1.5 ms of a road command's step
+  // there with every segment holding its figures (#602).
+  const { time, stamp, from } = state.traffic;
+  const stamps = stamp.length;
+  const covered = from >= 0 ? Math.floor(time.length / TRAFFIC_FIGURES) : 0;
+  const at0 = trafficIndex(0, MORNING_PEAK, FORWARD);
+  const alive = SEG_ALIVE;
+  const road = NETWORK_ROAD;
   const { segFlags, segNetwork } = net;
   for (let seg = 0; seg < segs; seg++) {
-    if (((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
-    if (trafficHolds(traffic, seg)) {
-      const at = trafficIndex(seg, MORNING_PEAK, FORWARD);
-      basis[2 * seg] = time[at] ?? 0;
-      basis[2 * seg + 1] = time[at + 1] ?? 0;
-    } else basis[2 * seg] = basis[2 * seg + 1] = freeFlowTime(net, seg, true);
+    if (((segFlags[seg] as number) & alive) === 0 || segNetwork[seg] !== road) continue;
+    const e = 2 * seg;
+    if (seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from) {
+      const at = seg * TRAFFIC_FIGURES + at0;
+      basis[e] = time[at] as number;
+      basis[e + 1] = time[at + 1] as number;
+    } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
   return basis;
 }
@@ -850,7 +966,10 @@ export function travelAfterAssignment(state: SimState): void {
   // the rebuild runs, so it is built now if nothing has built it, as a city
   // loaded without `prepareDerived` has not; `startTravelWatch` does the same
   // before a change of roads. From the copy the last rebuild read.
-  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
+  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) {
+    if (state.travelDirty) finishDirty(state, tt);
+    else rebuildNow(tt, state.travelBasis);
+  }
   beginRebuild(state, tt, basis);
 }
 
@@ -867,7 +986,11 @@ export function checkTravelBasis(value: unknown): string | null {
  * Once a step, paused or not, after the commands. If the roads changed,
  * starts a rebuild (`beginRebuild`). Otherwise settles one share of the
  * nodes of a rebuild under way, or all that is left on the step before the
- * ready tick.
+ * ready tick. A step that applied a command reading the zoning cells
+ * (`state.cellReads`) settles none, and the steps after it make its share
+ * up (`MAKE_UP_STEPS`, #602): the command and a share together passed the
+ * tick on slow machines. Which steps build the rows is derived, so this
+ * moves no tick: the table is whole on the ready tick as before.
  *
  * `landingBasis` gives the congested times a rebuild reads while a morning
  * peak's assignment is part way through landing, or null when none is
@@ -880,8 +1003,42 @@ export function checkTravelBasis(value: unknown): string | null {
 export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
+  const changed = tt.changed;
   if (tt.changed) {
     tt.changed = false;
+    if (marksDirty(state)) {
+      // A change once the running rebuild's start steps are over marks it
+      // dirty and moves no tick (#605): the rebuild finishes the table for
+      // the roads it began from, and its ready tick starts the next. State
+      // takes a copy of the graph it builds on, about 1 MB on the city of
+      // 200,000, once a dirty rebuild: a city saved, loaded or copied from
+      // here has only the roads as they are now. Nothing compacts again
+      // until the ready tick, so `tt.compacted` is that graph. Only
+      // `markRoadsChanged`, which no game calls, gets here with no graph
+      // taken from the roads it began from: those roads are then built from
+      // as they are.
+      if (!state.travelDirty) {
+        if (tt.waiting > 0) {
+          tt.waiting = 0;
+          startRebuild(tt, state.travelBasis);
+        } else if (!tt.rebuild && (!tt.table || !tt.sources)) rebuildNow(tt, state.travelBasis);
+        state.travelGraph = copyGraph(tt);
+        state.travelDirty = true;
+      }
+    } else {
+      // Nothing running, or a change in its start steps, before any row is
+      // built: it starts again. A change on the tick it began does, so a
+      // host that applies a tick's commands over paused steps and a replay
+      // that applies them in one step agree.
+      beginRebuild(state, tt, landingBasis(state) ?? congestedBasis(state));
+      return;
+    }
+  }
+  if (state.travelDirty && state.tick >= state.travelReadyAt) {
+    // The dirty rebuild's table is whole, for the roads it began from: it
+    // is the last whole one while the next, from the roads as they are,
+    // runs from this tick.
+    finishDirty(state, tt);
     beginRebuild(state, tt, landingBasis(state) ?? congestedBasis(state));
     return;
   }
@@ -907,7 +1064,20 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState) => F
   // A step's share: no row settles more nodes than a road reaches, and the
   // ticks were given at one share a tick for every row, so the rows are
   // done by the last step and it has at most a share left (#326).
-  advance(tt, ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick);
+  const share = ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick;
+  // A step that applied a command reading the zoning cells leaves its
+  // share to the steps after it, unless one is owed already (#602), and so
+  // does one that changed the roads while a rebuild runs (#605): before
+  // #605 that step started a new rebuild and built no rows, and paying the
+  // command, the copy of the graph and a share together passed the tick on
+  // CI's runners.
+  if ((state.cellReads > 0 || changed) && tt.owed === 0) {
+    tt.owed = share;
+    return;
+  }
+  const extra = tt.owed < share / MAKE_UP_STEPS ? tt.owed : Math.ceil(share / MAKE_UP_STEPS);
+  advance(tt, share + extra);
+  tt.owed = tt.rebuild ? Math.max(0, tt.owed - Math.max(0, tt.stepSettled - share)) : 0;
 }
 
 /**
@@ -954,16 +1124,64 @@ export function checkTravelLast(value: unknown, tick: number): string | null {
   return null;
 }
 
-/** The table, whole and for the roads as they are now, built on first use. */
+/**
+ * The table, whole and built on first use: for the roads as they are now,
+ * or, while the rebuild is dirty (#605), for the roads it began from.
+ */
 function tableOf(state: SimState): { table: Uint16Array; sources: Int32Array } {
   const tt = watched(state.roads);
   // Between a command that changed the roads and `stepTravel` in the same
   // step: a read here would rebuild and swallow the change, and the step
   // would never give it a ready tick.
   if (tt.changed) throw new Error("the roads changed in this step and the travel times have not caught up");
+  if (state.travelDirty) finishDirty(state, tt);
   // A change the step has not seen yet, or a rebuild cut short: only outside the step.
-  if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
+  else if (!tt.table || !tt.sources || tt.rebuild || tt.waiting) rebuildNow(tt, state.travelBasis);
   return { table: tt.table as Uint16Array, sources: tt.sources as Int32Array };
+}
+
+/**
+ * Makes the table of a dirty rebuild whole (#605): the rows still to build,
+ * or, in a city loaded from a save or copied, whose travel times hold none,
+ * all of them, on the graph state took when the rebuild turned dirty
+ * (`state.travelGraph`). The roads have changed since, so they cannot.
+ */
+function finishDirty(state: SimState, tt: TravelTimes): void {
+  if (!tt.rebuild && tt.table && tt.sources && !tt.waiting) return;
+  if (!tt.rebuild) {
+    const saved = state.travelGraph;
+    if (!saved) throw new Error("a dirty travel rebuild with no graph in state");
+    const graph: CompactGraph = { size: saved.zoneOf.length, first: saved.first, to: saved.to, time: saved.time, zoneOf: saved.zoneOf };
+    tt.waiting = 0;
+    tt.found = null;
+    startRows(tt, { graph, compactSources: saved.compactSources, secondSources: saved.secondSources }, saved.sources);
+  }
+  advance(tt, Infinity);
+}
+
+/** What is wrong with a saved `travelStart`, `travelDirty` and `travelGraph`, or null. */
+export function checkTravelRebuild(start: unknown, dirty: unknown, saved: unknown, tick: number, readyAt: number): string | null {
+  if (!Number.isSafeInteger(start) || (start as number) < -1 || (start as number) > tick) return "the tick its rebuild started on is not -1 or a whole number up to the city's tick";
+  if (typeof dirty !== "boolean") return "whether its rebuild is dirty is not true or false";
+  if (dirty && tick > readyAt) return "its rebuild is dirty after its ready tick";
+  if (dirty !== (saved !== null)) return dirty ? "its rebuild is dirty with no graph: a save stores it" : "it has a rebuild's graph with no dirty rebuild";
+  if (saved === null) return null;
+  if (typeof saved !== "object" || saved === undefined) return "its rebuild's graph is not a graph or null";
+  const { first, to, time, zoneOf, sources, compactSources, secondSources, ...rest } = saved as Record<string, unknown>;
+  if (Object.keys(rest).length !== 0) return "its rebuild's graph has fields it should not";
+  if (!(zoneOf instanceof Int32Array) || !(first instanceof Int32Array) || first.length !== zoneOf.length + 1) return "its rebuild's graph does not have one edge start for each node and one more";
+  const size = zoneOf.length;
+  if (!(to instanceof Int32Array) || !(time instanceof Float64Array) || to.length !== time.length) return "its rebuild's graph does not have one end and one time for each edge";
+  if (first[0] !== 0 || first[size] !== to.length) return "its rebuild's graph's edges do not start at 0 and end with the last";
+  for (let i = 0; i < size; i++) if ((first[i] as number) > (first[i + 1] as number)) return "its rebuild's graph's edge starts go back";
+  for (const v of to) if (!(v >= 0 && v < size)) return "its rebuild's graph has an edge to no node";
+  for (const t of time) if (!(t >= 0 && t < Infinity)) return "its rebuild's graph has an edge time that is not a finite number of seconds of at least 0";
+  for (const z of zoneOf) if (!(z >= -1 && z < TRAVEL_ZONES)) return "its rebuild's graph has a node the source of no zone";
+  for (const [name, a] of [["sources", sources], ["compactSources", compactSources], ["secondSources", secondSources]] as const) {
+    if (!(a instanceof Int32Array) || a.length !== TRAVEL_ZONES) return `its rebuild's graph's ${name} are not one for each zone`;
+  }
+  for (const a of [compactSources, secondSources] as Int32Array[]) for (const v of a) if (!(v >= -1 && v < size)) return "its rebuild's graph has a source that is no node";
+  return null;
 }
 
 /** Builds the whole table again now, as a load does. For the bench. */

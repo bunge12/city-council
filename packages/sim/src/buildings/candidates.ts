@@ -1,6 +1,6 @@
 // The grower's candidates (M2-10): every free zoned cell by the road, the
 // cells a lot can start from. Derived data, like the building index: kept
-// in a WeakMap keyed by the buildings object, never saved or hashed, built
+// in a DerivedCache keyed by the buildings object, never saved or hashed, built
 // from state on first use (`prepareDerived` does that at load) and kept
 // current after, so a grower tick never scans the city.
 //
@@ -57,6 +57,7 @@ import {
   type LotOrder,
 } from "./lot-order";
 import type { LandGrids } from "../landvalue/grids";
+import { DerivedCache } from "../derived-cache";
 
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 /** Zone numbers run from 1 to this. Counts at index 0 are for every zone together. */
@@ -100,7 +101,7 @@ interface Candidates {
   changed: number[];
 }
 
-const live = new WeakMap<BuildingState, Candidates>();
+const live = new DerivedCache<BuildingState, Candidates>();
 
 /**
  * The building on each cell, by segment and place in its run, as

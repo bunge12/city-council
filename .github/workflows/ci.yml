@@ -88,8 +88,12 @@ jobs:
   # Lint, sim tests, soak, bench and build, a job each so they run side by
   # side (issue #230). In one job, one after another, they took about 6.5
   # minutes on an EPYC 9V45 runner and 9.5 to 10.5 on an EPYC 7763 (issue
-  # #220). Apart, test and bench take about 2.5 to 3 minutes each on the
-  # first CI run, so 10 minutes is still twice the slowest on a 7763.
+  # #220). Apart, test and bench took about 2.5 to 3 minutes each on the
+  # first CI run, so 10 minutes was twice the slowest on a 7763. By December
+  # 2026 the unit tests took 6 to 10 minutes in one job, and a slow runner
+  # ran out of time with every test passing, so they run as three Vitest
+  # shards side by side, each with the same 10 minutes (issue #610). A
+  # shard took about 2.5 minutes in the development container.
   lint-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -111,6 +115,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
@@ -119,7 +127,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # Each package's Vitest takes its own third of its test files.
+      - run: pnpm -r --parallel --if-present test --shard=${{ matrix.shard }}/3
 
   # On a pull request, only when it changes what the soak runs or the
   # toolchain (`MEASURED` in scripts/ci-plan.mjs). Always on main.

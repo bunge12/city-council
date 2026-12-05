@@ -30,6 +30,7 @@ import type { System } from "../step";
 import { dailyShare, moveMoney } from "./budget";
 import { landmarkUpkeepPerYear } from "../buildings/landmarks";
 import { ECONOMY } from "./balance";
+import { DerivedCache } from "../derived-cache";
 
 /**
  * What segment `seg` costs a year to keep, in whole dollars: its build cost,
@@ -64,7 +65,7 @@ interface UpkeepSum {
   stale: boolean;
 }
 
-const sums = new WeakMap<RoadNetwork, UpkeepSum>();
+const sums = new DerivedCache<RoadNetwork, UpkeepSum>();
 
 function sumOf(net: RoadNetwork): UpkeepSum {
   let sum = sums.get(net);
