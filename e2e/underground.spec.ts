@@ -312,6 +312,10 @@ test("a tunnel under houses is hidden until the underground view, where the bull
     await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[3880, g + 30, TUNNEL_Z + 50], [3955, g + 3, TUNNEL_Z]] as const);
     await frames(page, 6);
     await attach(page, testInfo, "the tunnel's portal where the ramp meets the ground");
+    // From above and to one side: earth only behind the headwall, none beside the wing walls.
+    await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[3915, g + 32, TUNNEL_Z + 45], [3960, g + 1, TUNNEL_Z]] as const);
+    await frames(page, 6);
+    await attach(page, testInfo, "the tunnel's portal from above, its wing walls standing clear of the earth");
   });
 
   await test.step("6 opens the underground view: the houses and trees go, the terrain fades and the tunnel is drawn, with the other roads as outlines", async () => {
