@@ -17,7 +17,8 @@ export default defineConfig({
     hookTimeout: 60_000,
     // The benches collect before each case they hold to a budget, so the
     // garbage of the setup or the case before is not collected inside its
-    // runs (test/budget.ts, issue #231). The tests do not call it.
+    // runs (test/budget.ts, issue #231). Of the tests, only derived-cache.test.ts
+    // calls it, to see that a cache lets an older city go (#612).
     execArgv: ["--expose-gc"],
     benchmark: {
       // In bench mode Vitest wraps every export in a getter that counts its

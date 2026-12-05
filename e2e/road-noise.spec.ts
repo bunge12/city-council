@@ -16,7 +16,7 @@ import {
   type SimState,
 } from "../packages/sim/src/index";
 import { isSegment, segmentIdLimit } from "../packages/sim/src/roads/network";
-import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "../packages/sim/src/traffic/traffic";
+import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "../packages/sim/src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../packages/sim/src/traffic/balance";
 import { syncCells } from "../packages/sim/src/zoning/cell-index";
 import { frames, openCity } from "./helpers";
@@ -107,7 +107,9 @@ function trafficCity(): { bytes: Uint8Array; jammed: [number, number]; quiet: [n
   }
   const empty = () => new Float64Array(n * TRAFFIC_FIGURES);
 
-  state.traffic = { ...state.traffic, from: state.tick - 1, volume, freight: empty(), time: empty(), routed: empty() };
+  // A job that routed the morning peak alone, as its output would have named it (#569).
+  const periodFrom = Float64Array.from({ length: TRAFFIC_PERIODS }, (_, p) => (p === MORNING_PEAK ? state.tick - 1 : -1));
+  state.traffic = { ...state.traffic, from: state.tick - 1, periodFrom, volume, freight: empty(), time: empty(), routed: empty() };
   state.speed = 0;
   const jammed = frontCell(state, 4250, AVENUE_Z, -1);
   const quiet = frontCell(state, 4550, AVENUE_Z, -1);

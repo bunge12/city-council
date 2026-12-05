@@ -77,9 +77,10 @@ function answersWithin(state: SimState, zones: readonly number[]): (number | nul
   return zones.flatMap((a) => zones.map((b) => zoneTravelTime(state, a, b)));
 }
 
+/** Steps until the table for the roads as they are is ready: past a dirty rebuild's ready tick to the one after it (#605). */
 function stepUntilReady(state: SimState): number {
   let steps = 0;
-  while (!travelTimesReady(state)) {
+  while (!travelTimesReady(state) || state.travelDirty) {
     step(state);
     steps++;
     if (steps > 10_000) throw new Error("the travel times never settled");
@@ -284,6 +285,49 @@ describe("keeping the table current", () => {
     });
   });
 
+  it("leaves the share of a step that applied a command reading the cells to the steps after it, on the same ready tick (#602)", () => {
+    withSettlesPerTick(40, () => {
+      /** The grid with an avenue added, eleven steps into its rebuild: past the start, the rows building a share a step. */
+      const rebuilding = (): SimState => {
+        const state = createBareState(1);
+        const ids = grid(state.roads, 1010, 1010, 16, 11, 100);
+        prepareTravelTimes(state);
+        addSegment(state.roads, ids[0] ?? 0, ids[ids.length - 1] ?? 0, { type: AVENUE });
+        markRoadsChanged(state);
+        for (let k = 0; k < 11; k++) step(state);
+        return state;
+      };
+      const state = rebuilding();
+      const plain = rebuilding();
+      expect(travelStepSettled(state)).toBe(40);
+      const readyAt = state.travelReadyAt;
+      // A step that applied a ZoneCells, as `applyPending` counts it, settles nothing.
+      state.cellReads = 1;
+      step(state);
+      step(plain);
+      expect(travelStepSettled(state)).toBe(0);
+      expect(travelStepSettled(plain)).toBe(40);
+      // A second while one is owed settles its share as any step does: an eighth of the owed share more, until it is made up.
+      state.cellReads = 1;
+      step(state);
+      step(plain);
+      const made = [travelStepSettled(state)];
+      for (let k = 0; k < 8; k++) {
+        step(state);
+        step(plain);
+        made.push(travelStepSettled(state));
+      }
+      expect(made).toEqual([45, 45, 45, 45, 45, 45, 45, 45, 40]);
+      // Ready on the same tick, with the same table and the same city.
+      stepUntilReady(state);
+      stepUntilReady(plain);
+      expect(state.travelReadyAt).toBe(readyAt);
+      expect(plain.tick).toBe(state.tick);
+      expect(allAnswers(state)).toEqual(allAnswers(plain));
+      expect(hashState(state)).toBe(hashState(plain));
+    });
+  });
+
   it("opens a row from a small island of road for the nodes it reaches, and still matches a fresh city (#326)", () => {
     // The grid and a dozen short streets apart from it, each its own zone:
     // most rows reach two nodes, and the table must still be the fresh one.
@@ -415,7 +459,13 @@ describe("a town in two halves", () => {
         }
       }
       expect(readyOn).toBeGreaterThan(0);
+      // The bulldoze's rebuild came in dirty, so the street's is the one after it (#605).
+      expect(live.travelDirty).toBe(false);
+      stepUntilReady(live);
+      stepUntilReady(loaded);
+      expect(hashState(loaded)).toBe(hashState(live));
       expect(zoneTravelTime(live, WEST, EAST)).toBeGreaterThan(0);
+      expect(answersWithin(loaded, [WEST, EAST])).toEqual(answersWithin(live, [WEST, EAST]));
       const replayed = replay(live.seed, live.log, live.tick);
       expect(hashState(replayed)).toBe(hashState(live));
     });
@@ -429,6 +479,168 @@ function readable(state: SimState, from: number, to: number): number | null | "n
   const seconds = r.table[from * TRAVEL_ZONES + to] ?? NO_ROUTE_SECONDS;
   return seconds === NO_ROUTE_SECONDS ? null : seconds;
 }
+
+describe("a change while the table rebuilds (#605)", () => {
+  /** The town in two halves, its table built, rebuilding at `settles` nodes a tick. */
+  const town = (): SimState => {
+    const state = createState(SEED);
+    prepareDerived(state);
+    twoHalves(state);
+    stepUntilReady(state);
+    return state;
+  };
+  const STREET_AT = { from: { x: 4300, z: 4700 }, to: { x: 4600, z: 4700 }, type: "street" };
+
+  it("completes a table at least every two rebuilds while the roads change every 40 ticks", () => {
+    withSettlesPerTick(1, () => {
+      const state = town();
+      let seq = 10;
+      // A street, then its undo, every 40 ticks: each a change of roads.
+      const change = () => send(state, seq++, (seq & 1) === 0 ? "BuildRoad" : "Undo", (seq & 1) === 0 ? STREET_AT : {});
+      change();
+      const length = state.travelReadyAt - state.tick;
+      // Longer than the 40 ticks between changes: until #605 each change started it again and none ever finished.
+      expect(length).toBeGreaterThan(80);
+      const completed: number[] = [];
+      const end = state.tick + 8 * length;
+      while (state.tick < end) {
+        if (state.tick % 40 === 0) change();
+        else step(state);
+        // The tick a rebuild is ready on, which a dirty one's successor leaves on the next step.
+        if (state.tick === state.travelReadyAt || (state.travelDirty && state.tick >= state.travelReadyAt)) completed.push(state.tick);
+        // A reader that cannot wait always has a whole table.
+        expect(readableTravelTimes(state)).not.toBeNull();
+      }
+      expect(completed.length).toBeGreaterThan(3);
+      const gaps = completed.slice(1).map((t, i) => t - (completed[i] as number));
+      // One rebuild for the roads it began from, then one for every change since, each a rebuild's length and its start steps.
+      for (const gap of gaps) expect(gap).toBeLessThanOrEqual(2 * (length + 4));
+    });
+  });
+
+  it("gives the same city saved and loaded on any tick of a dirty rebuild as the one never saved", () => {
+    withSettlesPerTick(5, () => {
+      const live = town();
+      send(live, 10, "BuildRoad", STREET_AT);
+      for (let k = 0; k < 6; k++) step(live);
+      // A second change on a later tick: dirty, on the same ready tick.
+      const readyAt = live.travelReadyAt;
+      send(live, 11, "Undo", {});
+      expect(live.travelDirty).toBe(true);
+      expect(live.travelReadyAt).toBe(readyAt);
+      // Every tick from here until the rebuild after the dirty one is ready.
+      const saves: { tick: number; bytes: Uint8Array }[] = [];
+      const ticks: number[] = [];
+      const hashes: string[] = [];
+      const answers: (number | null | "none")[] = [];
+      while (live.travelDirty || !travelTimesReady(live)) {
+        saves.push({ tick: live.tick, bytes: serialize(live) });
+        step(live);
+        ticks.push(live.tick);
+        hashes.push(hashState(live));
+        answers.push(readable(live, WEST, EAST));
+      }
+      expect(saves.length).toBeGreaterThan(20);
+      // The saves while it was dirty carry the graph it builds on, which a loaded city builds the table from.
+      const dirtySaves = saves.filter(({ bytes }) => deserialize(bytes).state.travelGraph !== null).length;
+      expect(dirtySaves).toBeGreaterThan(10);
+      // The street came and went: the table after the dirty one is the town's again, and it was built.
+      expect(live.travelDirty).toBe(false);
+      for (const { tick, bytes } of saves) {
+        const loaded = deserialize(bytes).state;
+        if (tick % 2 === 0) prepareDerived(loaded);
+        let at = ticks.indexOf(tick + 1);
+        while (at < ticks.length) {
+          step(loaded);
+          expect(hashState(loaded), `saved on tick ${tick}, at tick ${loaded.tick}`).toBe(hashes[at]);
+          expect(readable(loaded, WEST, EAST), `saved on tick ${tick}, at tick ${loaded.tick}`).toBe(answers[at]);
+          at++;
+        }
+      }
+    });
+  });
+});
+
+describe("a dirty rebuild, copied or loaded (#605)", () => {
+  /** The town in two halves with a dirty rebuild: a street, then its undo past the start steps. */
+  const dirtyTown = (): SimState => {
+    const live = createState(SEED);
+    prepareDerived(live);
+    twoHalves(live);
+    stepUntilReady(live);
+    send(live, 10, "BuildRoad", { from: { x: 4300, z: 4700 }, to: { x: 4600, z: 4700 }, type: "street" });
+    for (let k = 0; k < 6; k++) step(live);
+    send(live, 11, "Undo", {});
+    expect(live.travelDirty).toBe(true);
+    // The step of the change builds no rows: the steps after it make its share up (#602, #605).
+    expect(travelStepSettled(live)).toBe(0);
+    step(live);
+    expect(travelStepSettled(live)).toBeGreaterThan(0);
+    return live;
+  };
+
+  it("reads the dirty rebuild's table on its ready tick in a city loaded without its derived data, a command on that tick included", () => {
+    withSettlesPerTick(5, () => {
+      const live = dirtyTown();
+      const loaded = deserialize(serialize(live)).state;
+      while (live.tick < live.travelReadyAt) {
+        step(live);
+        step(loaded);
+      }
+      // On the ready tick, before its step: a command reads the table first (startTravelWatch).
+      for (const s of [live, loaded]) send(s, 12, "SetSpeed", { speed: 2 });
+      expect(hashState(loaded)).toBe(hashState(live));
+      stepUntilReady(live);
+      stepUntilReady(loaded);
+      expect(hashState(loaded)).toBe(hashState(live));
+      expect(readable(loaded, WEST, EAST)).toBe(readable(live, WEST, EAST));
+    });
+  });
+
+  it("saves and steps a copy of a dirty city, as a replay that paused makes one, to the same city", () => {
+    withSettlesPerTick(5, () => {
+      const live = dirtyTown();
+      send(live, 12, "SetSpeed", { speed: 0 });
+      send(live, 13, "BuildRoad", { from: { x: 4300, z: 4800 }, to: { x: 4600, z: 4800 }, type: "street" });
+      const replayed = replay(live.seed, live.log, live.tick);
+      expect(hashState(replayed)).toBe(hashState(live));
+      // The copy holds the graph, so it saves, and loaded steps on as the live city does.
+      const loaded = deserialize(serialize(replayed)).state;
+      for (const s of [live, replayed, loaded]) send(s, 14, "SetSpeed", { speed: 1 });
+      for (const s of [live, replayed, loaded]) stepUntilReady(s);
+      expect(hashState(replayed)).toBe(hashState(live));
+      expect(hashState(loaded)).toBe(hashState(live));
+    });
+  });
+});
+
+describe("a dirty rebuild in a save (#605)", () => {
+  it("will not write or load a save whose rebuild is dirty with no graph, has a graph with none dirty, or a graph that is not one", () => {
+    withSettlesPerTick(5, () => {
+      const state = createState(SEED);
+      prepareDerived(state);
+      twoHalves(state);
+      stepUntilReady(state);
+      send(state, 10, "BuildRoad", { from: { x: 4300, z: 4700 }, to: { x: 4600, z: 4700 }, type: "street" });
+      for (let k = 0; k < 6; k++) step(state);
+      send(state, 11, "Undo", {});
+      expect(state.travelDirty).toBe(true);
+      const good = deserialize(serialize(state)).state;
+      const graph = good.travelGraph as NonNullable<SimState["travelGraph"]>;
+      expect(graph).not.toBeNull();
+      const breaks: SimState[] = [
+        { ...good, travelGraph: null },
+        { ...good, travelDirty: false },
+        { ...good, travelStart: good.tick + 1 },
+        { ...good, travelGraph: { ...graph, first: graph.first.slice(1) } },
+        { ...good, travelGraph: { ...graph, to: Int32Array.from(graph.to, () => graph.zoneOf.length) } },
+        { ...good, travelGraph: { ...graph, time: Float64Array.from(graph.time, () => -1) } },
+        { ...good, travelGraph: { ...graph, compactSources: new Int32Array(3) } },
+      ];
+      for (const bad of breaks) expect(() => deserialize(serialize(bad))).toThrow(/travel rebuild/);
+    });
+  });
+});
 
 describe("the last whole table (#313)", () => {
   it("is read while a change of roads rebuilds, through further changes, and let go once the rebuild is ready", () => {
@@ -593,8 +805,10 @@ describe("paused steps", () => {
       const tick = live.tick;
       expect(live.travelReadyAt).toBeGreaterThan(tick);
       // Paused, part way through: the street and the join go, which leaves less to rebuild than before either.
+      // A tick after the street's, in the rebuild's start steps, so it starts again rather than turn dirty (#605).
       send(live, 22, "Undo", {});
       send(live, 23, "BulldozeRoad", { segments: [join] });
+      expect(live.travelDirty).toBe(false);
       expect(live.travelReadyAt).toBe(tick);
       const loaded = deserialize(serialize(live)).state;
       prepareDerived(loaded);

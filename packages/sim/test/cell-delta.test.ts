@@ -72,6 +72,9 @@ function pair() {
     expect(applyStatsDelta(copy.stats, encodeStatsDelta(sim.stats, copy.stats.next))).not.toBeTypeOf("string");
     // So does the tick the travel times are rebuilt by (issue #177).
     copy.travelReadyAt = sim.travelReadyAt;
+    // A mirror leaves the rebuild's start and dirty flag out (hashMirrored, #605); this copy follows them.
+    copy.travelStart = sim.travelStart;
+    copy.travelDirty = sim.travelDirty;
     // And the demand bars (M3-06).
     copy.demand = copyDemand(sim.demand);
     // And the treasury and ledger (M4-02).

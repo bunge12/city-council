@@ -28,7 +28,7 @@ The M5 exit test runs automatically, the three scale cities hold up with traffic
 - [ ] The three scenario tests the exit test names pass
 - [ ] Every measurement is recorded in the pull request and under "M5 exit numbers" in the PRD, and anything over budget has an issue
 - [ ] The save and resume hashes match
-- [ ] The M5 row in the PRD roadmap is ticked and `docs/milestones/M6.md` is opened as the next task
+- [ ] The M5 row in the PRD roadmap is ticked and `docs/milestones/M5.5.md` is opened as the next task
 
 ## Notes
 

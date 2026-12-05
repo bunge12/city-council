@@ -32,9 +32,9 @@ export async function bundleJobThread(): Promise<string> {
   return join(outDir, "job-thread.mjs");
 }
 
-/** A job worker in a worker thread of its own, from the bundle at `file`, and the host's port to it. */
-export function startJobThread(file: string): { port: JobPort; stop(): Promise<number> } {
-  const worker = new Worker(file);
+/** A job worker in a worker thread of its own, from the bundle at `file`, with `helpers` helper threads of its own (#569), and the host's port to it. */
+export function startJobThread(file: string, helpers = 0): { port: JobPort; stop(): Promise<number> } {
+  const worker = new Worker(file, { workerData: { helpers } });
   return {
     port: {
       post: (message, transfer) => worker.postMessage(message, transfer),
@@ -61,9 +61,9 @@ const GIVE_UP_MS = 120_000;
  * output is in, reading the worker's port directly. It waits for the
  * worker to say it is ready before it returns.
  */
-export function startSyncJobThread(file: string): { runner: JobRunner; stop(): Promise<number> } {
+export function startSyncJobThread(file: string, helpers = 0): { runner: JobRunner; stop(): Promise<number> } {
   const { port1, port2 } = new MessageChannel();
-  const worker = new Worker(file, { workerData: { port: port2 }, transferList: [port2] });
+  const worker = new Worker(file, { workerData: { port: port2, helpers }, transferList: [port2] });
   const sleep = new Int32Array(new SharedArrayBuffer(4));
   const outputs = new Map<number, JobData>();
   let ready = false;

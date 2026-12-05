@@ -63,6 +63,7 @@ import type { LandGrids } from "../landvalue/grids";
 import { LAND_VALUE_BALANCE, falloff } from "../landvalue/balance";
 import { waterDistanceAt } from "../landvalue/water";
 import { CHUNKS_PER_SIDE } from "../chunks";
+import { DerivedCache } from "../derived-cache";
 
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 /** Copied, as candidates.ts copies it: under the test runner each read of an import costs a property read (issue #306). */
@@ -144,7 +145,7 @@ interface BuildingIndex {
   lost: Set<number>;
 }
 
-const live = new WeakMap<BuildingState, BuildingIndex>();
+const live = new DerivedCache<BuildingState, BuildingIndex>();
 
 /**
  * The `width` columns of a lot from `first` on, or null if `first` is not
@@ -1027,6 +1028,26 @@ export function landGrids(state: SimState): LandGrids {
   const { bi } = indexOf(state, false);
   const noise = roadNoiseOf(bi, state);
   return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion };
+}
+
+/** Whether the road noise and congestion are built and behind the traffic in state, without catching them up: for tests (#626). */
+export function landGridsBehind(state: SimState): boolean {
+  const bi = current(state);
+  return bi?.roadNoise != null && roadNoiseBehind(bi.roadNoise, state);
+}
+
+/**
+ * Brings the road noise and congestion up to date with the traffic in
+ * state, if the building index and its road noise are built and behind.
+ * The step calls it right after background jobs land (derived.ts,
+ * `catchUpAfterJobs`), so the catch-up of an assignment's landing part is
+ * paid where the part lands, and not by the first system to read a land
+ * value on that tick: that was the tax sweep, whose slice it put at 20 to 40
+ * times its usual cost (#626). Builds nothing: a city that has never asked
+ * builds them on first use.
+ */
+export function catchUpLandGrids(state: SimState): void {
+  if (landGridsBehind(state)) landGrids(state);
 }
 
 /**
