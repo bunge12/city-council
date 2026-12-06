@@ -268,25 +268,28 @@ describe("a tunnel's portal", () => {
     }
   });
 
-  it("lays no earth beside its wing walls, only behind the headwall and a little past its face", () => {
+  it("lays earth only behind the headwall and no wider than it, none beside the road", () => {
     const chunk = chunkAt(4250, Z);
     const built = buildRoadChunk(net, terrain, chunk, [ramp], []);
     const k = ROADS.portals;
-    // The opening faces west, toward the road coming in. The headwall's back is the furthest east its top reaches.
+    // The opening faces west, toward the road coming in. The headwall's top reaches furthest west at its face, and furthest across at its sides.
     const q = built.portals.positions;
     const top = heightAt(terrain, 4250, Z) + k.height;
-    let back = -Infinity;
-    for (let i = 0; i < q.length; i += 3) if (Math.abs((q[i + 1] ?? 0) - top) < 0.5) back = Math.max(back, q[i] ?? 0);
-    const face = back - k.thickness;
+    let face = Infinity;
+    let side = 0;
+    for (let i = 0; i < q.length; i += 3)
+      if (Math.abs((q[i + 1] ?? 0) - top) < 0.5) {
+        face = Math.min(face, q[i] ?? 0);
+        side = Math.max(side, Math.abs((q[i + 2] ?? 0) - Z));
+      }
     expect(face).toBeGreaterThan(4240);
+    const back = face + k.thickness;
     const p = built.cover.positions;
-    let west = Infinity;
-    for (let i = 0; i < p.length; i += 3) west = Math.min(west, p[i] ?? 0);
-    // From the headwall's back, the mound's front falls forward one metre for every frontRun.
-    const ahead = (k.height - k.cover.below + k.cover.sink) * k.cover.frontRun;
-    expect(west).toBeGreaterThan(back - ahead - 0.01);
-    // Well short of the wing walls' far ends.
-    expect(face - west).toBeLessThan(k.wingLength / 4);
+    expect(p.length).toBeGreaterThan(0);
+    for (let i = 0; i < p.length; i += 3) {
+      expect(p[i] ?? 0).toBeGreaterThan(back - 0.01);
+      expect(Math.abs((p[i + 2] ?? 0) - Z)).toBeLessThan(side + 0.01);
+    }
   });
 
   it("keeps the street lights of the road coming in clear of its opening", () => {

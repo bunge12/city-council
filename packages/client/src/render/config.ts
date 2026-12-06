@@ -248,14 +248,11 @@ export const ROADS = {
    * falls to the ground where the ramp behind is `hideDepth` metres under
    * it, so the shallow ramp, which is lifted over the grass to draw, never
    * shows through. That is at least `minLength` and at most `maxLength`
-   * metres behind the headwall. Its sides fall one metre for every
-   * `sideRun` across, and its edges end `sink` metres into the ground so
-   * they meet it cleanly. None lies beside the wing walls, which stand
-   * clear on the grass: at the headwall each side of the mound turns, over
-   * `turnSteps` rows, to fall forward one metre for every `frontRun`, so it
-   * reaches only a little past the headwall's face. That is steeper than
-   * the terrain draws as grass, so it is lit as if it faced at least
-   * `leastUp` of the way up, which keeps it green.
+   * metres behind the headwall, with a row every `step` metres. It is only
+   * as wide as the headwall: no earth slopes away beside the road. A side
+   * wall each side, `wingThickness` thick, holds it in, its top `below`
+   * metres over the earth and stepping down with it, and its edges end
+   * `sink` metres into the ground so they meet it cleanly.
    */
   portals: {
     height: 7,
@@ -269,7 +266,7 @@ export const ROADS = {
     concrete: 0xb7b2a6,
     cap: 0x9d988c,
     inside: 0x16181b,
-    cover: { below: 0.4, plateau: 5, hideDepth: 1.5, minLength: 32, maxLength: 120, sideRun: 2.5, frontRun: 0.6, turnSteps: 6, leastUp: 0.9, sink: 0.4, step: 4 },
+    cover: { below: 0.4, plateau: 5, hideDepth: 1.5, minLength: 32, maxLength: 120, sink: 0.4, step: 4 },
   },
   /**
    * Rounded kerb corners (issue 87). Where two roads meet at under 180
