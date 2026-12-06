@@ -62,27 +62,9 @@ export function createCarLayer(scene: Scene): CarLayer {
   const colour = new Color();
   let visible = true;
   let drawn = 0;
-  /** What the last draw put in the instance buffers: x, y, z, heading, model and colour of each car. */
-  let last = new Float64Array(0);
-
-  /** Whether `cars` are the cars of the last draw, in the same places. A frame with the clock standing uploads nothing. */
-  function same(cars: readonly CarDraw[]): boolean {
-    if (last.length !== cars.length * 6) return false;
-    for (let k = 0; k < cars.length; k++) {
-      const c = cars[k];
-      const o = k * 6;
-      if (!c || last[o] !== c.x || last[o + 1] !== c.y || last[o + 2] !== c.z || last[o + 3] !== c.heading || last[o + 4] !== c.model || last[o + 5] !== c.colour) return false;
-    }
-    return true;
-  }
 
   return {
     draw(cars) {
-      // Writing the same instances again each frame changed a few pixels from one frame to the next on WebGPU in
-      // software, so a frame with nothing moved draws the buffers as they are (M5.5-01).
-      if (same(cars)) return;
-      if (last.length !== cars.length * 6) last = new Float64Array(cars.length * 6);
-      cars.forEach((c, k) => last.set([c.x, c.y, c.z, c.heading, c.model, c.colour], k * 6));
       const counts = meshes.map(() => 0);
       for (const car of cars) {
         const mesh = meshes[car.model];
