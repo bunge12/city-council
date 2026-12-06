@@ -123,7 +123,7 @@ export interface Car extends CarTrip {
   waited: number;
   /** The index in its path's crossings of the next junction it crosses. */
   crossing: number;
-  /** The junction clock when it came within `CARS.junctionApproach` of that junction, or -1. */
+  /** The junction clock when it came up to that junction, near enough to join its turn (holdAtJunctions), or -1. */
   queued: number;
   /** Whether it may go through that junction: once let through, it is not stopped again. */
   cleared: boolean;
@@ -215,7 +215,8 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
  * along each car's path it must stop short of (Infinity where it may go).
  * `clock` is the junctions' real seconds, which stand still while the game is
  * paused. A car comes up to a junction `CARS.junctionApproach` before its
- * stop line, and from then on:
+ * stop line, or further out where it needs more room to stop, and from then
+ * on:
  *
  * - at signals it goes on green, or on amber or red if it is too near to stop,
  *   but not while a car let through from another phase is still in the box;
@@ -247,8 +248,16 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       c.held = 0;
     }
     const x = crossings[i];
-    if (!x || x.entry - d > CARS.junctionApproach || !controlOf(x.node)) continue;
-    if (c.queued < 0) c.queued = clock;
+    if (!x || !controlOf(x.node)) continue;
+    // A car joins its turn where it can still stop short of the line, from where the longest frame takes it: on a
+    // fast road further out than `CARS.junctionApproach`, or it would come up too near to stop and run every red.
+    // Once it has joined it stays, so slowing down does not drop it from the queue.
+    if (c.queued < 0) {
+      const v = speedAt(c.path, c.seconds) * c.rate;
+      const stopping = Number.isFinite(v) ? (CARS.models[c.model]?.length ?? 4.6) / 2 + (v * v) / (2 * CARS.brake) + v * CARS.mostSecondsPerFrame : 0;
+      if (x.entry - d > Math.max(CARS.junctionApproach, stopping)) continue;
+      c.queued = clock;
+    }
     const group = at.get(x.node);
     if (group) group.push(k);
     else at.set(x.node, [k]);
@@ -419,7 +428,8 @@ function routePieces(net: RoadNet, route: AssignedRoute): { seg: number; from: n
  *
  * `stops` holds, for each car, the metres along its path it must stop short
  * of, its junction's stop line (holdAtJunctions), or Infinity. It closes on
- * the line as on a stopped car, `CARS.stopShort` from it. A car queued behind
+ * the line as on a stopped car, `CARS.stopShort` from it, braking no harder
+ * than `CARS.brake` so a car that could stop does. A car queued behind
  * one held at a junction is waiting its turn, not knotted, and does not count
  * towards `CARS.mostWait`.
  */
@@ -461,7 +471,10 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     if (stop < Infinity) {
       // The stop line ahead, as a stopped car whose back is on it.
       const gap = stop - distanceAt(c.path, c.seconds) - (half[k] ?? 0);
-      const want = gap < CARS.stopShort ? 0 : (gap - CARS.stopShort) / CARS.relax;
+      // No faster than it can stop from at `CARS.brake` after this frame's move, as holdAtJunctions reckons the next
+      // frame, so a fast car slows in time and is not let through on red for being too near to stop.
+      const room = Math.max(0, gap - CARS.stopShort - f * seconds);
+      const want = gap < CARS.stopShort ? 0 : Math.min((gap - CARS.stopShort) / CARS.relax, Math.sqrt(2 * CARS.brake * room));
       rate[k] = Math.min(1, want / f);
     }
     if (c.waited >= CARS.mostWait) continue;

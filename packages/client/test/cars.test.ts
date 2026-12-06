@@ -409,7 +409,7 @@ describe("cars take turns at a junction", () => {
     const junction = junctionAt(net, node);
     expect(junction).not.toBeNull();
     const control = junctionControl(net, node, junction?.segs ?? []);
-    const path = (a: { x: number; z: number }, b: { x: number; z: number }) => carPath(net, [piece(a, corner, 14), piece(corner, b, 14)], flat, 0, { junction: (n) => junctionAt(net, n) });
+    const path = (a: { x: number; z: number }, b: { x: number; z: number }, speed = 14) => carPath(net, [piece(a, corner, speed), piece(corner, b, speed)], flat, 0, { junction: (n) => junctionAt(net, n) });
     return { net, node, control, path };
   }
 
@@ -531,6 +531,29 @@ describe("cars take turns at a junction", () => {
     expect(closest).toBeGreaterThan(0);
     expect(inBox(first) || distanceAt(first.path, first.seconds) > (first.path.crossings[0]?.exit ?? 0)).toBe(true);
     expect(second.waited).toBeLessThan(CARS.mostWait);
+  });
+
+  it("stops a car at an avenue's full speed for a red, though it needs more room than CARS.junctionApproach to stop", () => {
+    const { control, path } = crossroads("avenue");
+    // 60 km/h at carTimeScale: a car at that speed needs over 30 m to stop.
+    const speed = ((60 * 1000) / 3600) * CARS.carTimeScale;
+    expect((speed * speed) / (2 * CARS.brake)).toBeGreaterThan(CARS.junctionApproach);
+    const down = path(north, south, speed);
+    const road = down.crossings[0]?.from ?? -1;
+    let clock = 0;
+    while (lightAt(control as JunctionControl, road, clock) !== "red" || lightAt(control as JunctionControl, road, clock - 0.1) === "red") clock += 0.1;
+    // Far enough back to be at full speed, and to reach the line well before the red ends.
+    const car = carAt(1, down, 90);
+    expect(speedAt(down, car.seconds)).toBeCloseTo(speed, 0);
+    let wentOn = "";
+    let closest = Infinity;
+    run([car], control, clock, 30, (now) => {
+      const d = distanceAt(car.path, car.seconds) + CARS.models[0].length / 2;
+      if (!wentOn && !inBox(car)) closest = Math.min(closest, (car.path.crossings[0]?.entry ?? 0) - d);
+      if (!wentOn && inBox(car)) wentOn = lightAt(control as JunctionControl, road, now);
+    });
+    expect(wentOn).toBe("green");
+    expect(closest).toBeGreaterThan(0);
   });
 
   it("lets the first car of a road go after CARS.junctionMostWait when a car from another road never leaves the box", () => {
