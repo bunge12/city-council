@@ -341,6 +341,8 @@ export interface TrafficCars {
   /** A new city was loaded: every car and every answer about the old one goes. */
   reset(): void;
   setPeriod(period: number): void;
+  /** For tests: drops every trip the view was given, as if each had stopped coming into it. */
+  dropTrips(): void;
   report(): CarsReport;
 }
 
@@ -528,6 +530,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let still = 0;
   let askedAt: { x: number; z: number } | null = null;
   let askedFrom = -2;
+  /**
+   * After the roads change, the period's routing then, read on the next frame: a landing past it may send
+   * traffic onto roads the view never asked about. Null when the roads have not changed since the last ask.
+   */
+  let roadsChanging = false;
+  let roadsFrom: number | null = null;
   let askedPeriod = -1;
   let askedRadius = 0;
   let generation = 0;
@@ -674,6 +682,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     asking = true;
     askedAt = { x, z };
     askedFrom = state.traffic.periodFrom[period] ?? -1;
+    roadsFrom = null;
     askedPeriod = period;
     askedRadius = radius;
     const counts = CAR_COUNTS[preset];
@@ -858,13 +867,22 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         lastPose = view.pose;
         return;
       }
+      if (roadsChanging) {
+        roadsChanging = false;
+        roadsFrom = state.traffic.periodFrom[period] ?? -1;
+      }
       still = view.pose === lastPose ? still + seconds : 0;
       lastPose = view.pose;
       const from = state.traffic.from;
       if (!asking && still >= CARS.settleSeconds && from >= 0) {
         const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > Math.max(CARS.askAgainMetres, radius - CARS.viewRadius + CARS.askAgainMetres) || radius - askedRadius > CARS.askAgainMetres;
-        // Only a landing that routed the period shown changes its routes (#569).
-        const landed = (state.traffic.periodFrom[period] ?? -1) !== askedFrom;
+        // Only a landing that routed the period shown changes its routes (#569). Asking again for one holds up
+        // the sim worker for seconds on a big city (`segmentTrips`), so a still view asks again only once the
+        // trips it was given have all dropped out, or the roads changed since it asked, and otherwise keeps
+        // them until the camera moves (#652). A road the player built in view gets cars once a job routes it.
+        const dry = sources.every((s) => s.trips.length === 0);
+        const routed = state.traffic.periodFrom[period] ?? -1;
+        const landed = (dry && routed !== askedFrom) || (roadsFrom !== null && routed !== roadsFrom);
         if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset, moved || askedPeriod !== period);
       }
 
@@ -919,6 +937,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       return a;
     },
     roadsChanged() {
+      roadsChanging = true;
       forgetRoutes();
     },
     reset() {
@@ -927,6 +946,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       asking = false;
       askedAt = null;
       askedFrom = -2;
+      roadsChanging = false;
+      roadsFrom = null;
       sources = [];
       target = 0;
       list = [];
@@ -936,6 +957,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       arrived = null;
       routesFrom = -2;
       forgetRoutes();
+    },
+    dropTrips() {
+      for (const source of sources) source.trips.length = 0;
     },
     setPeriod(next) {
       if (next === period) return;

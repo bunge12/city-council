@@ -138,7 +138,7 @@ import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-li
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
-import { distanceAt } from "./render/car-path";
+import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
@@ -2650,7 +2650,36 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[] }[];
+}
+
+/** For tests (M5 review, #652): the fastest a car's path goes along one segment, one way, in real metres a second. */
+interface CarCruise {
+  seg: number;
+  /** True from the segment's node A toward node B. */
+  forward: boolean;
+  speed: number;
+}
+
+/** The top speed of `path` on each segment and way it drives, from its points. */
+function cruiseOf(path: CarPath): CarCruise[] {
+  const net = mirror.state?.roads;
+  const out = new Map<string, CarCruise>();
+  if (!net) return [];
+  for (let i = 1; i < path.x.length; i++) {
+    const seg = path.seg[i] ?? -1;
+    const dt = (path.time[i] ?? 0) - (path.time[i - 1] ?? 0);
+    if (seg < 0 || dt <= 0) continue;
+    const a = net.segA[seg] ?? 0;
+    const b = net.segB[seg] ?? 0;
+    const along = ((path.x[i] ?? 0) - (path.x[i - 1] ?? 0)) * ((net.nodeX[b] ?? 0) - (net.nodeX[a] ?? 0)) + ((path.z[i] ?? 0) - (path.z[i - 1] ?? 0)) * ((net.nodeZ[b] ?? 0) - (net.nodeZ[a] ?? 0));
+    const forward = along >= 0;
+    const speed = ((path.dist[i] ?? 0) - (path.dist[i - 1] ?? 0)) / dt;
+    const key = `${seg}:${forward}`;
+    const was = out.get(key);
+    if (!was || speed > was.speed) out.set(key, { seg, forward, speed });
+  }
+  return [...out.values()];
 }
 
 function carsState(): CarsState {
@@ -2678,6 +2707,7 @@ function carsState(): CarsState {
       leader: c.leader,
       rate: c.rate,
       stoppedAt: c.stoppedAt,
+      cruise: cruiseOf(c.path),
     })),
   };
 }
