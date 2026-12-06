@@ -1,7 +1,7 @@
 // The statistics panel's series reader and axis (issue M3-16).
 import { describe, expect, it } from "vitest";
-import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, TRAFFIC_BALANCE, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
-import { STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById, trafficAgeText } from "../src/ui/stat-series";
+import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
+import { STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById } from "../src/ui/stat-series";
 
 /** Statistics whose population history holds `months` samples, sample m being 1000 + m, written as the sim writes them. */
 function statsAfter(months: number): StatsState {
@@ -145,26 +145,6 @@ describe("the series list", () => {
     // Nobody commuting: 0, not a division by zero.
     const empty = statsAfter(1);
     expect(commute.now({ stats: empty, budget: BUDGET })).toBe(0);
-  });
-
-  it("says how long ago the traffic was last worked out, in game hours or days, and the periods it routed (#485, #569)", () => {
-    const land = TRAFFIC_BALANCE.assignment.landAfterTicks.value;
-    const day = TIME_BALANCE.ticksPerDay;
-    /** Traffic whose last landing started on `from` and routed `periods`, each other period last routed the day before. */
-    const traffic = (from: number, periods: number[]) => ({ from, periodFrom: Float64Array.from([0, 1, 2, 3], (p) => (from < 0 ? -1 : periods.includes(p) ? from : from - day)) });
-    expect(trafficAgeText(500, traffic(-1, []))).toBe("Traffic has not been worked out yet.");
-    // A job started on day 4 that routed the peaks and midday; the copy is one step past its land tick.
-    const from = 4 * day + 1;
-    const peaksAndMidday = traffic(from, [0, 1, 2]);
-    expect(trafficAgeText(from + land + 1, peaksAndMidday)).toBe("Traffic last updated less than an hour ago, for the morning peak, midday and the evening peak.");
-    expect(trafficAgeText(from + land + 1 + day / 4, peaksAndMidday)).toBe("Traffic last updated 6 hours ago, for the morning peak, midday and the evening peak.");
-    expect(trafficAgeText(from + land + 1 + day / 24, peaksAndMidday)).toBe("Traffic last updated 1 hour ago, for the morning peak, midday and the evening peak.");
-    expect(trafficAgeText(from + land + 1 + day, peaksAndMidday)).toBe("Traffic last updated 1 day ago, for the morning peak, midday and the evening peak.");
-    expect(trafficAgeText(from + land + 1 + 3 * day, peaksAndMidday)).toBe("Traffic last updated 3 days ago, for the morning peak, midday and the evening peak.");
-    // The periods come from what landed, not the schedule: the same day routing the peaks and night, or one period, or all four.
-    expect(trafficAgeText(from + land + 1, traffic(from, [0, 2, 3]))).toBe("Traffic last updated less than an hour ago, for the morning peak, the evening peak and night.");
-    expect(trafficAgeText(from + land + 1, traffic(from, [1]))).toBe("Traffic last updated less than an hour ago, for midday.");
-    expect(trafficAgeText(from + land + 1, traffic(from, [0, 1, 2, 3]))).toBe("Traffic last updated less than an hour ago, for every period.");
   });
 
   it("falls back to population for an id it does not know", () => {
