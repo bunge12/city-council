@@ -2859,9 +2859,11 @@ export function coverReach(length: number, t: number, facing: 1 | -1, depth: (t:
  * A tunnel portal on `f` at `t` metres along it, its opening facing along
  * the road by `facing`, on ground at height `g`: a headwall across the road
  * with a dark opening as wide as the road, and a wing wall each side
- * sloping down to the ground along the approach. It is set into a mound of
- * earth in `cover` that reaches `reach` metres back from its face, over the
- * ramp behind it, with `groundAt` the terrain's height. See `ROADS.portals`.
+ * sloping down to the ground along the approach. Behind it is a mound of
+ * earth in `cover`, as wide as the headwall and held by a side wall each
+ * side, that reaches `reach` metres back from its face, over the ramp
+ * behind it, with `groundAt` the terrain's height. No earth lies beside the
+ * road. See `ROADS.portals`.
  */
 function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number, reach: number, groundAt: (x: number, z: number) => number): void {
   const k = ROADS.portals;
@@ -2918,68 +2920,82 @@ function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, 
     face(mesh, v(w, c0, low, concrete, toward), v(w, c1, low, concrete, toward), v(w, c1, top1, concrete, toward), v(w, c0, top1, concrete, toward), toward);
   }
 
-  // The earth. Its height over the ground at `out` along the approach, at the wing walls' and the headwall's outer faces and over the road behind.
+  // The earth, only behind the headwall and only as wide as it, between two side walls: none beside the road. Its height over the ground at `out` along the approach.
   const c = k.cover;
   const crest = k.height - c.below;
   const level = back - c.plateau;
   const tail = Math.max(reach - c.plateau - k.thickness, 1);
   const rise = (out: number): number => {
-    // Beside the wing walls, just under their sloping tops.
-    if (out > 0) return Math.min(crest, top0 - g - ((top0 - top1) * out) / w - c.below);
     if (out >= level) return crest;
-    // Behind, falling from the crest to just under the ground, level at the top and easing out at the foot.
+    // Falling from the crest to just under the ground, level at the top and easing out at the foot.
     const u = Math.min((level - out) / tail, 1);
     return crest * (1 - u) * (1 - u) * (1 + 2 * u) - c.sink * u;
   };
   // Near the headwall the earth sits on its ground, so it meets the wall's top evenly however the ground slopes across; further back, on the terrain.
   const onTerrain = (out: number): number => Math.min(Math.max((back - out) / (c.plateau + k.thickness), 0), 1);
-  const outs: number[] = [];
-  for (let k2 = 0; k2 <= 4; k2++) outs.push(w - (w * k2) / 4);
-  outs.push(back);
-  for (let o = level; o > -reach; o -= c.step) outs.push(o);
-  outs.push(-reach);
-  const behind = outs.filter((o) => o <= back);
-  /** A sheet of earth: rows along `rows`, each with `cols` points across, `y` its height at a row and column. Smooth normals, facing up. */
-  const sheet = (rows: number[], cols: number, point: (out: number, j: number) => [number, number, number]): void => {
-    const pts = rows.map((o) => Array.from({ length: cols }, (_, j) => point(o, j)));
-    const ids: number[][] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const row: number[] = [];
-      for (let j = 0; j < cols; j++) {
-        const p = pts[i]?.[j] ?? [0, 0, 0];
-        const a = pts[Math.max(i - 1, 0)]?.[j] ?? p;
-        const b = pts[Math.min(i + 1, pts.length - 1)]?.[j] ?? p;
-        const l = pts[i]?.[Math.max(j - 1, 0)] ?? p;
-        const r = pts[i]?.[Math.min(j + 1, cols - 1)] ?? p;
-        const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-        const vx = r[0] - l[0], vy = r[1] - l[1], vz = r[2] - l[2];
-        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        if (ny < 0) [nx, ny, nz] = [-nx, -ny, -nz];
-        const len = Math.hypot(nx, ny, nz) || 1;
-        row.push(lit(cover, p[0], p[1], p[2], concrete, [nx / len, ny / len, nz / len]));
-      }
-      ids.push(row);
-    }
-    for (let i = 0; i + 1 < ids.length; i++)
-      for (let j = 0; j + 1 < cols; j++) face(cover, ids[i]?.[j] ?? 0, ids[i + 1]?.[j] ?? 0, ids[i + 1]?.[j + 1] ?? 0, ids[i]?.[j + 1] ?? 0, up);
-  };
+  const behind: number[] = [back];
+  for (let o = level; o > -reach; o -= c.step) behind.push(o);
+  behind.push(-reach);
   const ground = (out: number, across: number, h: number, terrainShare: number): [number, number, number] => {
     const [x, z] = at(out, across);
     return [x, g + (groundAt(x, z) - g) * terrainShare + h, z];
   };
-  // Over the road behind the headwall, from one side's top edge to the other's.
-  const across = Math.max(2, Math.ceil((2 * outer) / c.step) + 1);
-  sheet(behind, across, (o, j) => ground(o, -outer + (2 * outer * j) / (across - 1), rise(o), onTerrain(o)));
-  // Each side: from that top edge, beside the headwall and its wing wall too, down to the ground.
-  const steps = 4;
-  for (const s of [1, -1])
-    sheet(outs, steps + 1, (o, j) => {
-      const h = rise(o);
-      const a = j / steps;
-      // Never narrower than a little, even where the earth is down at the ground, so the corners keep sound normals.
-      const out = outer + Math.max(h + c.sink, 1) * c.sideRun * a;
-      return ground(o, s * out, h * (1 - a) - c.sink * a, onTerrain(o) + (1 - onTerrain(o)) * a);
-    });
+  // Over the road, from one side wall's inner face to the other's. Smooth normals, facing up.
+  const inner = outer - k.wingThickness;
+  const cols = Math.max(2, Math.ceil((2 * inner) / c.step) + 1);
+  const pts = behind.map((o) => Array.from({ length: cols }, (_, j) => ground(o, -inner + (2 * inner * j) / (cols - 1), rise(o), onTerrain(o))));
+  const ids: number[][] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const row: number[] = [];
+    for (let j = 0; j < cols; j++) {
+      const p = pts[i]?.[j] ?? [0, 0, 0];
+      const a = pts[Math.max(i - 1, 0)]?.[j] ?? p;
+      const b = pts[Math.min(i + 1, pts.length - 1)]?.[j] ?? p;
+      const l = pts[i]?.[Math.max(j - 1, 0)] ?? p;
+      const r = pts[i]?.[Math.min(j + 1, cols - 1)] ?? p;
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = r[0] - l[0], vy = r[1] - l[1], vz = r[2] - l[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      if (ny < 0) [nx, ny, nz] = [-nx, -ny, -nz];
+      const len = Math.hypot(nx, ny, nz) || 1;
+      row.push(lit(cover, p[0], p[1], p[2], concrete, [nx / len, ny / len, nz / len]));
+    }
+    ids.push(row);
+  }
+  for (let i = 0; i + 1 < ids.length; i++)
+    for (let j = 0; j + 1 < cols; j++) face(cover, ids[i]?.[j] ?? 0, ids[i + 1]?.[j] ?? 0, ids[i + 1]?.[j + 1] ?? 0, ids[i]?.[j + 1] ?? 0, up);
+  // A side wall each side, on from the headwall's back as far as the earth: its top `below` over the earth, stepping down with it, its foot `footing` under the ground.
+  for (const s of [1, -1]) {
+    const c0 = s * inner;
+    const c1 = s * outer;
+    const top = (o: number, across: number) => ground(o, across, rise(o) + c.below, onTerrain(o));
+    const foot = (o: number, across: number) => ground(o, across, -k.footing, onTerrain(o));
+    const at3 = (p: [number, number, number], rgb: readonly number[], n: readonly [number, number, number]) => lit(mesh, p[0], p[1], p[2], rgb, n);
+    for (let i = 0; i + 1 < behind.length; i++) {
+      const o0 = behind[i] ?? 0;
+      const o1 = behind[i + 1] ?? 0;
+      const n = side(s);
+      face(mesh, at3(foot(o0, c1), concrete, n), at3(foot(o1, c1), concrete, n), at3(top(o1, c1), concrete, n), at3(top(o0, c1), concrete, n), n);
+      // The inner face shows over the earth by `below`.
+      const m = side(-s);
+      const e0 = ground(o0, c0, rise(o0), onTerrain(o0));
+      const e1 = ground(o1, c0, rise(o1), onTerrain(o1));
+      face(mesh, at3(e0, concrete, m), at3(e1, concrete, m), at3(top(o1, c0), concrete, m), at3(top(o0, c0), concrete, m), m);
+      // The cap, sloping as the wall steps down.
+      const t0 = top(o0, c1);
+      const t1 = top(o1, c1);
+      const dx = t1[0] - t0[0], dy = t1[1] - t0[1], dz = t1[2] - t0[2];
+      const run = Math.hypot(dx, dz) || 1;
+      const tilt = dy / run;
+      const cn: [number, number, number] = [(-dx / run) * tilt, 1, (-dz / run) * tilt];
+      const cl = Math.hypot(cn[0], cn[1], cn[2]);
+      const capN: [number, number, number] = [cn[0] / cl, cn[1] / cl, cn[2] / cl];
+      face(mesh, at3(top(o0, c0), cap, capN), at3(top(o1, c0), cap, capN), at3(t1, cap, capN), at3(t0, cap, capN), capN);
+    }
+    // Its end, where it meets the ground.
+    const oe = behind[behind.length - 1] ?? 0;
+    face(mesh, at3(foot(oe, c0), concrete, away), at3(foot(oe, c1), concrete, away), at3(top(oe, c1), concrete, away), at3(top(oe, c0), concrete, away), away);
+  }
 }
 
 /**

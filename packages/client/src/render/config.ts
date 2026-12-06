@@ -238,20 +238,21 @@ export const ROADS = {
    * wide as the road, dark inside so the road is seen to go in rather than
    * sink into the grass. Each side stands `wing` metres beyond the road,
    * and a wing wall runs `wingLength` metres out along the approach,
-   * sloping down to the ground, long enough that the earth it holds back
-   * falls at a grass slope and not a rock one. `footing` is how far it reaches below the
+   * sloping down to the ground. `footing` is how far it reaches below the
    * ground, so it never floats on a slope. No street light stands within
    * `lampClear` metres of a portal along the road leading up to it.
    *
-   * The portal is set into a mound of earth, `cover`, drawn with the
+   * Behind the portal is a mound of earth, `cover`, drawn with the
    * terrain's own material so it reads as ground. It stands `below` metres
    * under the headwall's top, level for `plateau` metres behind it, then
    * falls to the ground where the ramp behind is `hideDepth` metres under
    * it, so the shallow ramp, which is lifted over the grass to draw, never
    * shows through. That is at least `minLength` and at most `maxLength`
-   * metres behind the headwall. Its sides fall one metre for every
-   * `sideRun` across, beside the wing walls too, and its edges end `sink`
-   * metres into the ground so they meet it cleanly.
+   * metres behind the headwall, with a row every `step` metres. It is only
+   * as wide as the headwall: no earth slopes away beside the road. A side
+   * wall each side, `wingThickness` thick, holds it in, its top `below`
+   * metres over the earth and stepping down with it, and its edges end
+   * `sink` metres into the ground so they meet it cleanly.
    */
   portals: {
     height: 7,
@@ -265,7 +266,7 @@ export const ROADS = {
     concrete: 0xb7b2a6,
     cap: 0x9d988c,
     inside: 0x16181b,
-    cover: { below: 0.4, plateau: 5, hideDepth: 1.5, minLength: 32, maxLength: 120, sideRun: 2.5, sink: 0.4, step: 4 },
+    cover: { below: 0.4, plateau: 5, hideDepth: 1.5, minLength: 32, maxLength: 120, sink: 0.4, step: 4 },
   },
   /**
    * Rounded kerb corners (issue 87). Where two roads meet at under 180
