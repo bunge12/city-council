@@ -13,6 +13,7 @@
     "typecheck": "tsc -b && tsc -p tsconfig.tooling.json",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
     "verify:ci": "pnpm verify && pnpm soak && pnpm bench",
+    "check": "pnpm typecheck && pnpm lint",
     "build": "pnpm typecheck && pnpm --filter @city-council/client build",
     "e2e": "playwright test",
     "e2e:shard": "node scripts/e2e-shard-run.mjs",
