@@ -59,10 +59,17 @@ function segmentBetween(state: SimState, a: P, b: P, type: number): number {
 const WEST: P = [4000, 4500];
 const MERGE: P = [4300, 4500];
 const EAST: P = [4600, 4500];
+/** Between the merge and the east end, where a highway built in two pieces has a joint. */
+const JOINT: P = [4450, 4500];
 /** From the south-west, pointing north-east: it joins the eastbound carriageway. */
 const ON_FROM: P = [4100, 4650];
 /** To the north-west, pointing north-west: it leaves the westbound carriageway. */
 const OFF_TO: P = [4100, 4350];
+
+/** The nodes where a route between nodes goes straight back over the segment it came along. */
+function turnsBack(route: { segments: readonly number[]; nodes: readonly number[] }): number[] {
+  return route.segments.flatMap((seg, i) => (i > 0 && route.segments[i - 1] === seg ? [route.nodes[i] ?? NONE] : []));
+}
 
 /**
  * A highway running east from x 4000 to 4600 along z 4500, with an on-ramp
@@ -175,6 +182,26 @@ describe("carriageways at a merge", () => {
     expect(across.ok && across.route.nodes).toContain(nodeAt(state, EAST[0], EAST[1]));
   });
 
+  it("never turn a car back where two highway segments meet, to reach the other carriageway's ramp", () => {
+    // The highway built in two pieces, so it has a joint east of the merge, and an off-ramp for westbound traffic.
+    const state = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
+    ok(state, road(WEST, JOINT, "highway"));
+    ok(state, road(JOINT, EAST, "highway"));
+    ok(state, road(MERGE, OFF_TO, "highwayRamp"));
+    const joint = nodeAt(state, JOINT[0], JOINT[1]);
+    const sides = carriagewaysAt(state.roads, joint);
+    expect(sides).not.toBeNull();
+    for (const graph of [routingGraphOf(state.roads), buildCongestedGraph(state.roads)]) {
+      // Eastbound passes the off-ramp, which leaves the westbound side: it drives on to the end and comes back.
+      const route = findRoute(graph, nodeAt(state, WEST[0], WEST[1]), nodeAt(state, OFF_TO[0], OFF_TO[1]));
+      expect(route.ok).toBe(true);
+      if (!route.ok) return;
+      // It turns round only at the highway's dead end, never at the joint.
+      expect(turnsBack(route.route)).toEqual([nodeAt(state, EAST[0], EAST[1])]);
+      expect(route.route.nodes).toContain(joint);
+    }
+  });
+
   it("leave a node with a street at it, or three highways, as one", () => {
     const state = merge();
     // The ramp's foot holds no highway.
@@ -228,7 +255,30 @@ describe("the assignment's roads", () => {
     expect(route.nodes).toEqual([nodeAt(state, EAST[0], EAST[1]), nodeAt(state, MERGE[0], MERGE[1]), nodeAt(state, OFF_TO[0], OFF_TO[1])]);
     expect(route.nodes.every((n) => n < nodes)).toBe(true);
   });
+  it("never turn a car back at a joint between two highway segments", () => {
+    const state = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
+    ok(state, road(WEST, JOINT, "highway"));
+    ok(state, road(JOINT, EAST, "highway"));
+    ok(state, road(MERGE, OFF_TO, "highwayRamp"));
+    const router = routerOf(routeGraph(state), buildTrafficZones(state), junctionDelays(state.roads));
+    const { local, rows } = router;
+    // The merge and the joint each have a second node.
+    expect(rows.real.length).toBe(state.roads.nodeFlags.length + 2);
+    const offRamp = nodeAt(state, OFF_TO[0], OFF_TO[1]);
+    const reach = (from: P) => {
+      local.begin();
+      local.start(nodeAt(state, from[0], from[1]), 0);
+      local.aim(offRamp);
+      local.go(rows, new Float64Array(rows.to.length).fill(1));
+      return local.routeTo(offRamp);
+    };
+    // Westbound takes the off-ramp.
+    expect(reach(EAST).nodes).toEqual([EAST, JOINT, MERGE, OFF_TO].map((p) => nodeAt(state, p[0], p[1])));
+    // Eastbound could only reach it by turning back, and the assignment turns no car round, not even at the dead end.
+    expect(reach(WEST).segments).toEqual([]);
+  });
 });
+
 
 describe("the travel table", () => {
   it("gives the time of the pathfinder's route between zones, which keeps to the carriageways", () => {

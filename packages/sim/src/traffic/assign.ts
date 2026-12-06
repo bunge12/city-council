@@ -1257,10 +1257,11 @@ export interface RouteRows {
 
 /**
  * The ways out of every node of `input`'s roads, in segment order at each
- * node. A node where a highway ramp meets a highway is two, one for each
- * carriageway (roads/carriageways.ts): the node itself and a second past
- * the network's nodes, so a car keeps to the side of the highway its ramp
- * joins and no route turns across the highway there.
+ * node. A node where a highway ramp meets a highway, or two highway
+ * segments meet, is two, one for each carriageway (roads/carriageways.ts):
+ * the node itself and a second past the network's nodes, so a car keeps to
+ * the side of the highway its ramp joins and no route turns across the
+ * highway there.
  */
 export function routeRowsOf(input: RouteGraph): RouteRows {
   const nodes = input.nodeFlags.length;
@@ -1325,7 +1326,7 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
     roads[b] = (roads[b] ?? 0) + 1;
   }
   for (let w = 0; w < ways; w++) waysIn[to[w] ?? 0] = (waysIn[to[w] ?? 0] ?? 0) + 1;
-  // A split node has a highway and a ramp, so it is never a dead end.
+  // A split node has two roads at least, so it is never a dead end.
   const deadEnd = new Uint8Array(total);
   for (let n = 0; n < nodes; n++) if (roads[n] === 1 && waysIn[n] === 1) deadEnd[n] = 1;
   return { first, to, seg, edge, deadEnd, real };

@@ -1,5 +1,6 @@
 // Carriageways at a highway merge: where a highway ramp meets a highway,
-// traffic keeps to the side of the highway the ramp joins.
+// traffic keeps to the side of the highway the ramp joins. And where two
+// highway segments meet with nothing else, traffic keeps going.
 //
 // A highway is one two-way segment, and where a ramp joins it the network
 // has one node, with no carriageways. Without this a car off an on-ramp
@@ -8,7 +9,13 @@
 // it came. So a search treats such a node as two: one for each carriageway.
 //
 // A node is split when its road segments are one or two highways and one
-// or more highway ramps, and nothing else. Each carriageway is named by
+// or more highway ramps, and nothing else. A joint, where two highway
+// segments meet with nothing else, is split too. Left as one node, it lets
+// a search walk from one carriageway of a split node next to it out to the
+// joint, turn round there, and come back on the other: a U-turn in the
+// middle of a highway (#650). Split, each carriageway of a joint has one way
+// in and one way on, so a car only turns round at a highway's dead end or
+// at a junction with another road. Each carriageway is named by
 // the highway it leaves over: with two highways, carriageway 0 arrives
 // over the higher segment id and leaves over the lower, and carriageway 1
 // the other way. With one, carriageway 0 leaves over it and carriageway 1
@@ -92,7 +99,7 @@ function classify(roads: CarriagewayRoads, node: number, segments: readonly numb
     if (roads.segType[seg] === HIGHWAY) highways.push(seg);
     else ramps++;
   }
-  if (ramps === 0 || highways.length === 0 || highways.length > 2) return null;
+  if (highways.length === 0 || highways.length > 2 || (ramps === 0 && highways.length === 1)) return null;
   const h0 = highways[0] ?? NONE;
   const h1 = highways[1] ?? NONE;
   // The direction carriageway 0 runs at the node, from the second highway to the first, of length 1.
@@ -142,14 +149,14 @@ function classify(roads: CarriagewayRoads, node: number, segments: readonly numb
 
 /** The carriageways at `node` of a network, or null where it is not split. Walks its segments once. */
 export function carriagewaysAt(roads: CarriagewayNodeRoads, node: number): NodeCarriageways | null {
-  // A first walk with no array: most nodes have a street, and a node along a highway no ramp.
-  let ramps = 0;
+  // A first walk with no array: most nodes have a street, and a highway's dead end has one segment.
+  let roadsAt = 0;
   for (let seg = roads.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = roads.segA[seg] === node ? (roads.segNextA[seg] ?? NONE) : (roads.segNextB[seg] ?? NONE)) {
     if (!liveRoad(roads, seg)) continue;
     if (!mergeRoad(roads, seg)) return null;
-    if (roads.segType[seg] !== HIGHWAY) ramps++;
+    roadsAt++;
   }
-  if (ramps === 0) return null;
+  if (roadsAt < 2) return null;
   const segments: number[] = [];
   for (let seg = roads.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = roads.segA[seg] === node ? (roads.segNextA[seg] ?? NONE) : (roads.segNextB[seg] ?? NONE)) {
     if (liveRoad(roads, seg)) segments.push(seg);
