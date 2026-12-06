@@ -183,13 +183,13 @@ function features(page: Page): Promise<Record<string, string>> {
 }
 
 /**
- * Draws every camera of `scenes` at every preset on the page as it stands,
+ * Draws every camera of `scenes` at each of `presets` on the page as it stands,
  * twice each, writing the first picture and failing softly if the second
  * differs. Returns the figures of each.
  */
-async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[]): Promise<FigureEntry[]> {
+async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[], presets: readonly string[] = PRESETS): Promise<FigureEntry[]> {
   const entries: FigureEntry[] = [];
-  for (const preset of PRESETS) {
+  for (const preset of presets) {
     await usePreset(page, preset);
     for (const scene of scenes) {
       for (const cam of scene.cameras) {
@@ -229,22 +229,24 @@ async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scene
 
 for (const backend of BACKENDS) {
   test.describe(`on ${backend.name}`, () => {
-    test(`the lab city's scenes at every preset on ${backend.name}`, async ({ page }, testInfo) => {
-      // Ten cameras, three presets, two pictures each, in software; WebGPU's frames are the slow ones.
-      test.setTimeout(25 * 60_000);
-      mkdirSync(OUT, { recursive: true });
-      const { bytes, state } = labCityFile();
-      const scenes = labCityScenes(state);
-      const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=low`, name: "Look lab", timeout: 180_000 });
-      expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
-      expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
-      await expect(page.locator("#sim-speed")).toHaveText("paused");
-      const entries = await drawScenes(page, testInfo, backend.name, scenes);
-      writeFigures(entries, scenes);
-    });
+    // One test per preset: on WebGPU in software each takes minutes, so no one test comes near a third of a runner's job.
+    for (const preset of PRESETS) {
+      test(`the lab city at ${preset} on ${backend.name}`, async ({ page }, testInfo) => {
+        test.setTimeout(15 * 60_000);
+        mkdirSync(OUT, { recursive: true });
+        const { bytes, state } = labCityFile();
+        const scenes = labCityScenes(state);
+        const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=${preset}`, name: "Look lab", timeout: 180_000 });
+        expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
+        expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
+        await expect(page.locator("#sim-speed")).toHaveText("paused");
+        const entries = await drawScenes(page, testInfo, backend.name, scenes, [preset]);
+        writeFigures(entries, scenes);
+      });
+    }
 
     test(`the 50,000 resident city from the city band at every preset on ${backend.name}`, async ({ page }, testInfo) => {
-      test.setTimeout(20 * 60_000);
+      test.setTimeout(15 * 60_000);
       mkdirSync(OUT, { recursive: true });
       // The file is saved running: saved again paused, so nothing grows while the page opens or between the pictures.
       const { bytes, state } = pausedFile(scaleCityFile(50_000).bytes);
