@@ -4,7 +4,7 @@ Milestone: M5.5 Look. Spec: [M5_5.md](../M5_5.md). Depends on: 03.
 
 ## Goal
 
-The frame goes through a post-processing pipeline at Balanced and High, with a time budget that someone can measure on a real GPU. See "The frame" and "Rules for the look" under "M5.5 Look" in the PRD.
+The frame goes through a post-processing pipeline at Balanced and High, with a time budget that someone can read on a real GPU and that the close-out reports. See "The frame" and "Rules for the look" under "M5.5 Look" in the PRD.
 
 ## Scope
 
@@ -13,7 +13,7 @@ The frame goes through a post-processing pipeline at Balanced and High, with a t
 - Moved out of `lookSlice`: the slice's tone mapping and ambient occlusion now serve every scene
 - Low draws in one pass with no post-processing, as now
 - A GPU timer: WebGPU timestamp queries, and `EXT_disjoint_timer_query_webgl2` on WebGL 2 where the browser offers it, averaged over a few seconds and shown in the debug panel and the test hook, for the pipeline and for the whole frame
-- The budget in `packages/client/src/render/frame-budgets.json`, beside the district band's draw call and triangle budgets: the PRD's proposed 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city, marked as proposed until measured on that class. The PRD's "sets the real figure in `budgets.json`" changes to `frame-budgets.json`: `budgets.json` is the sim's, and holds what the bench and the soak time
+- The budget in `packages/client/src/render/frame-budgets.json`, beside the district band's draw call and triangle budgets: the PRD's proposed 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city, reported and not held (#672): no CI runner has a GPU, so a reading over it gets an issue, not a failed check.
 - What CI can hold, also in `frame-budgets.json` and checked by the perf project: render passes, full-screen passes and render target memory at each preset at 1080p, and draw calls and triangles in each band at each preset. Today the file has only the district band at Low. The new figures are estimates with their reasoning in `source`, as that one is
 - The first-run benchmark: measure the start view's draw at Balanced before and after on the development container, and scale `PRESET_BENCHMARK`'s thresholds by that ratio until they are measured on the reference classes. Say so in the config's comment
 
@@ -28,7 +28,6 @@ The frame goes through a post-processing pipeline at Balanced and High, with a t
 - [ ] Unit tests for the timer's averaging and for the benchmark's scaled thresholds
 - [ ] The perf project holds passes, render target memory, draw calls and triangles at each preset, and they are in the pull request
 - [ ] A Playwright check finds a zoning, land value and traffic legend swatch matching its colour on the map at Balanced
-- [ ] The PRD's "sets the real figure in `budgets.json`" under "Rules for the look" says `frame-budgets.json`
 - [ ] The GPU timer's reading on any GPU anyone has to hand, with the machine named, or a note that none was available
 - [ ] The look lab's pictures before and after at each preset on both backends
 - [ ] The time from the first frame to the Balanced and High switches on the 500,000 city, before and after

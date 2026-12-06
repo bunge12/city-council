@@ -13,7 +13,7 @@ The M5.5 exit test runs automatically, the look holds up on the three scale citi
 - Screenshots from the walkthrough saved as CI artifacts and published as browser evidence on the pull request
 - The whole look lab at every preset on both backends, on an artifact for the project owner to approve
 - The scale checkpoints, on the cities of 50,000, 200,000 and 500,000 residents, at Low, Balanced and High: draw calls, triangles, passes and render target memory in each band, frame time in each band, the time from the first frame to each preset's switch, the time to open each city against the 30 s target, and tab memory against the 500 MB budget
-- The pipeline's GPU time at 1080p on the 500,000 city from issue 04's timer, on the Balanced reference class if anyone has one, with the machine named
+- The pipeline's GPU time at 1080p on the 500,000 city from issue 04's timer, reported against its budget and not held (#672), on the Balanced reference class or on any GPU to hand, with the machine named
 - `lookSlice` is gone from the client
 - Step 14 of the exit test: no M5.5 pull request changed `packages/sim`, and the snapshot and protocol versions and every replay fixture's hash are `main`'s just before the close-out. A fix from #652 or #629 may have moved them, which is not M5.5's
 - Update the PRD with every decision M5.5 made, under "M5.5 Look" and "Graphics presets", with "M5.5 exit numbers", and tick the M5.5 row in the roadmap
