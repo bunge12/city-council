@@ -142,7 +142,8 @@ export class CityStore {
    * in one transaction. The old latest becomes the previous one if it is
    * good; if it is damaged, the previous good one is kept instead. Fields
    * `meta` leaves out keep their stored values, and `createdAt` is set on
-   * the first save. `pages` are log pages the snapshot counts on that are
+   * the first save. The name is set by the first save only, so a tab with
+   * an old copy of it cannot undo a rename (`touch`). `pages` are log pages the snapshot counts on that are
    * not stored yet; they are written in the same transaction, so a stored
    * snapshot never points at a page that is missing.
    */
@@ -159,7 +160,7 @@ export class CityStore {
       previous: isGood(old?.latest) ? (old?.latest ?? null) : (old?.previous ?? null),
     };
     snapshots.put(record);
-    cities.put({ createdAt: meta.savedAt, ...oldMeta, ...meta });
+    cities.put({ createdAt: meta.savedAt, ...oldMeta, ...meta, name: oldMeta?.name ?? meta.name });
     const logPages = tx.objectStore(LOG_PAGES);
     for (const page of pages) {
       logPages.put({ city: meta.id, index: page.index, entries: page.entries } satisfies LogPageRecord);
@@ -204,7 +205,7 @@ export class CityStore {
   }
 
   /** Merges `fields` into a city's list entry. Does nothing if there is no such city. */
-  async touch(id: string, fields: Pick<CityMeta, "openedAt" | "exportedAt">): Promise<void> {
+  async touch(id: string, fields: Partial<Pick<CityMeta, "name" | "openedAt" | "exportedAt">>): Promise<void> {
     const tx = this.db.transaction(CITIES, "readwrite");
     const finished = done(tx);
     const cities = tx.objectStore(CITIES);

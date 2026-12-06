@@ -11,6 +11,9 @@ export const SAVE_DB_NAME = "city-council";
 export const NEW_CITY_SEED = 1;
 export const NEW_CITY_NAME = "New city";
 
+/** The longest name a city can be given in the city menu. */
+export const CITY_NAME_MAX_LENGTH = 60;
+
 /**
  * Real milliseconds a city can go without being downloaded as a file before
  * the page suggests downloading a copy. Counted from the last download, or

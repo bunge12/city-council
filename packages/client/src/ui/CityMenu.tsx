@@ -1,4 +1,5 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { CITY_NAME_MAX_LENGTH } from "../save/config";
 import { useSaveStatus, useServices } from "./hooks";
 import { parseSeed, randomSeed } from "./seed";
 import { usePanelOrder, useUi } from "./store";
@@ -31,7 +32,7 @@ function NewCityForm() {
     <form className="new-city" onSubmit={submit} aria-label="New city">
       <h3>New city</h3>
       <label htmlFor={nameId}>Name</label>
-      <input id={nameId} name="name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+      <input id={nameId} name="name" value={name} maxLength={CITY_NAME_MAX_LENGTH} onChange={(e) => setName(e.target.value)} />
       <label htmlFor={seedId}>Seed</label>
       <div className="row">
         <input
@@ -49,6 +50,77 @@ function NewCityForm() {
         {seed === null ? "A seed is a whole number from 0 to 4294967295." : "The same seed always makes the same map."}
       </p>
       <button type="submit" disabled={seed === null || busy}>Start new city</button>
+    </form>
+  );
+}
+
+/** The running city's name with a button to rename it, or the field to rename it in. */
+function RunningCity({ name, seed, saved }: { name: string; seed: number; saved: number }) {
+  const { renameCity } = useServices();
+  const open = useUi((s) => s.menuOpen);
+  const busy = useUi((s) => s.busy);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(name);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const stop = () => {
+    setEditing(false);
+    setProblem(null);
+  };
+  // The menu stays mounted when it closes, so a rename left open there is dropped.
+  useEffect(() => {
+    if (open) return;
+    setEditing(false);
+    setProblem(null);
+  }, [open]);
+  if (!editing) {
+    return (
+      <span className="running-city">
+        <span>{`${name}, seed ${seed} (${saved} saved)`}</span>
+        <button
+          type="button"
+          className="city-rename"
+          title="Give this city a new name"
+          disabled={busy}
+          onClick={() => {
+            setText(name);
+            setEditing(true);
+          }}
+        >
+          Rename
+        </button>
+      </span>
+    );
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setSending(true);
+    void renameCity(text).then((error) => {
+      setSending(false);
+      if (error === null) stop();
+      else setProblem(error);
+    });
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Escape") return;
+    // The field answers Escape itself, so the page does not close the menu as well.
+    e.preventDefault();
+    stop();
+  };
+  return (
+    <form className="city-rename-form" onSubmit={submit} aria-label="Rename city">
+      <input
+        aria-label={`New name for ${name}`}
+        value={text}
+        autoFocus
+        maxLength={CITY_NAME_MAX_LENGTH}
+        aria-invalid={problem !== null}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKey}
+      />
+      <button type="submit" disabled={sending || busy || text.trim() === ""}>Save</button>
+      <button type="button" onClick={stop}>Cancel</button>
+      {problem && <span className="hint bad" role="alert">{problem}</span>}
     </form>
   );
 }
@@ -79,7 +151,7 @@ export function CityMenu() {
             ? "loading"
             : elsewhere
               ? `nothing, "${status.city.name}" is open in another tab (${status.cities.length} saved)`
-              : `${status.city.name}, seed ${status.city.seed} (${status.cities.length} saved)`}
+              : <RunningCity name={status.city.name} seed={status.city.seed} saved={status.cities.length} />}
         </dd>
         <dt>Saved</dt>
         <dd id="save-status">{saveText}</dd>
