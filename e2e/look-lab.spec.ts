@@ -20,7 +20,7 @@ import { scaleCityFile } from "./scale-city-files";
 // the cars fill each view from the seed (`resetCars`) and then hold.
 //
 // What CI can count for each picture, read from the renderer after a frame
-// (`view.frameFigures()`), goes to figures.json beside them, with the
+// (`view.frameFigures()`, the next frame of the loop), goes to figures.json beside them, with the
 // debug panel's feature list. `pnpm look` (scripts/look.mjs) runs this spec
 // and makes the contact sheet of the pictures. In the evidence project,
 // which takes pictures and does not gate a merge. Headed, under `xvfb-run`
@@ -41,7 +41,7 @@ interface CarsReport {
 declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
-    view: Promise<{ frameFigures(): Figures }>;
+    view: Promise<{ frameFigures(): Promise<Figures> }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void; heightAboveGround(): number } }>;
     cars(): CarsReport;
     resetCars(): void;

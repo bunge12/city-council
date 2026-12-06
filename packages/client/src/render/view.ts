@@ -177,11 +177,11 @@ export interface View {
   /** Cars drawn in the last frame. */
   carCount(): number;
   /**
-   * Draws the frame once now and counts what it drew (M5.5-01): passes,
-   * full-screen passes, render target bytes, draw calls and triangles. For
-   * the look lab.
+   * Counts what the next frame of the animation loop draws (M5.5-01):
+   * passes, full-screen passes, render target bytes, draw calls and
+   * triangles. That frame is drawn even under cheap frames. For the look lab.
    */
-  frameFigures(): FrameFigures;
+  frameFigures(): Promise<FrameFigures>;
   /** Switches the lighting to a graphics preset once its shaders are compiled. */
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
@@ -254,6 +254,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
 
   const figures = watchFrameFigures(renderer);
+  /** Set by frameFigures: given what the next frame of the loop drew. */
+  let countFrame: ((counted: FrameFigures) => void) | null = null;
   const scene = new Scene();
   scene.background = skyColour();
 
@@ -524,7 +526,16 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       gapCount++;
     }
     last = time;
-    const stats = draw(false);
+    // A frame being counted (frameFigures) is drawn whatever cheap frames say.
+    const counting = countFrame;
+    countFrame = null;
+    if (counting) figures.begin();
+    let stats: FrameStats;
+    try {
+      stats = draw(counting !== null);
+    } finally {
+      if (counting) counting(figures.end());
+    }
     for (const l of listeners) l(stats);
   });
 
@@ -586,17 +597,14 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     carCount: () => cars.count(),
     frameFigures() {
-      // Out of the animation loop, whose start zeroes the renderer's counts.
-      renderer.info.reset();
-      figures.begin();
-      let counted: FrameFigures | null = null;
-      try {
-        draw(true);
-      } finally {
-        counted = figures.end();
-        dirty = true;
-      }
-      return counted;
+      // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
+      return new Promise<FrameFigures>((resolve) => {
+        const earlier = countFrame;
+        countFrame = (counted) => {
+          earlier?.(counted);
+          resolve(counted);
+        };
+      });
     },
     setZoomBand(next, nextHeight) {
       band = next;
