@@ -46,6 +46,12 @@ declare const window: {
   };
 };
 declare function requestAnimationFrame(callback: () => void): number;
+declare function atob(data: string): string;
+declare function createImageBitmap(blob: Blob): Promise<{ width: number; height: number }>;
+declare class OffscreenCanvas {
+  constructor(width: number, height: number);
+  getContext(kind: "2d"): { drawImage(image: unknown, x: number, y: number): void; getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } | null;
+}
 declare const document: {
   body: { dataset: Record<string, string | undefined> };
   querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
@@ -71,6 +77,38 @@ const BACKENDS = [
 /** How long the cars of a view get to fill before the spec gives up: a hang, not a speed. */
 const CARS_FILL_MS = 120_000;
 
+/**
+ * Pixels that may differ between two drawings of a still view. WebGL 2 draws the same frame to the pixel every
+ * time. SwiftShader's WebGPU does not: the same scene and camera, rendered by hand with the loop stopped, came out
+ * with 5 to 100 edge pixels changed each time, from no part of the scene in particular (#654). A frame held on
+ * screen screenshots the same, so it is the drawing. WebGL 2 holds the exact check for anything that moves on
+ * its own; on WebGPU it catches what moves more than a few pixels.
+ */
+const NOISE_PIXELS: Record<string, number> = { webgl2: 0, webgpu: 250 };
+
+/** How many pixels two screenshots of the canvas differ in, decoded in the page. */
+function differingPixels(page: Page, a: Buffer, b: Buffer): Promise<number> {
+  return page.evaluate(
+    async ([x, y]) => {
+      const decode = async (base64: string) => {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("no 2D context to compare pictures in");
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      };
+      const [p, q] = await Promise.all([decode(x), decode(y)]);
+      if (p.length !== q.length) return Infinity;
+      let n = 0;
+      for (let k = 0; k < p.length; k += 4) if (p[k] !== q[k] || p[k + 1] !== q[k + 1] || p[k + 2] !== q[k + 2] || p[k + 3] !== q[k + 3]) n++;
+      return n;
+    },
+    [a.toString("base64"), b.toString("base64")] as const,
+  );
+}
+
 /** One picture's entry in figures.json. */
 interface FigureEntry extends Figures {
   scene: string;
@@ -79,6 +117,8 @@ interface FigureEntry extends Figures {
   backend: string;
   file: string;
   cars: number;
+  /** Pixels that differed when the camera was drawn a second time. */
+  againPixels: number;
   features: Record<string, string>;
 }
 
@@ -172,12 +212,13 @@ async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scene
           const second = await canvasShot(page);
           writeFileSync(`${OUT}/${file}`, first);
           await testInfo.attach(file, { path: `${OUT}/${file}`, contentType: "image/png" });
-          if (!first.equals(second)) {
+          const againPixels = first.equals(second) ? 0 : await differingPixels(page, first, second);
+          if (againPixels > 0) {
             writeFileSync(`${OUT}/${file.replace(/\.png$/, "-again.png")}`, second);
             await testInfo.attach(`${file}, drawn again`, { path: `${OUT}/${file.replace(/\.png$/, "-again.png")}`, contentType: "image/png" });
           }
-          expect.soft(first.equals(second), `${file} drawn twice is the same picture`).toBe(true);
-          entries.push({ scene: scene.name, camera: cam.name, preset, backend, file, cars, features: await features(page), ...figures });
+          expect.soft(againPixels, `${file} drawn twice is the same picture`).toBeLessThanOrEqual(NOISE_PIXELS[backend] ?? 0);
+          entries.push({ scene: scene.name, camera: cam.name, preset, backend, file, cars, againPixels, features: await features(page), ...figures });
           console.log(`look lab: ${file} in ${((Date.now() - start) / 1000).toFixed(1)} s, ${cars} cars, ${figures.passes} passes, ${figures.drawCalls} draw calls`);
         });
       }
@@ -216,3 +257,4 @@ for (const backend of BACKENDS) {
     });
   });
 }
+

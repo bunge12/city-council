@@ -133,6 +133,7 @@ function figuresLine(now, was) {
     figure("draws", now.drawCalls, was?.drawCalls, count),
     figure("triangles", now.triangles, was?.triangles, count),
     figure("cars", now.cars, was?.cars, String),
+    figure("changed drawn again", now.againPixels, was?.againPixels, (n) => `${n} px`),
   ].join("")}</div>`;
 }
 
