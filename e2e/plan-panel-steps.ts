@@ -21,7 +21,7 @@ interface Preview {
   ok: boolean;
   reason?: string;
   netCost: number;
-  construction: { total: number };
+  construction: { total: number; lines: { kind: string; type: number; level: number; cost: number }[] };
   eminentDomain: { buildings: { id: number; compensation: number }[]; compensation: { total: number } };
   grants: { total: number };
   items: { id: number; reason: string | null }[];
@@ -43,6 +43,7 @@ declare const window: {
         log: { seq: number; type: string; playerId: string; payload: unknown }[];
         logSpent: Float64Array;
         plans: { itemPlan: Int32Array };
+        roads: { segFlags: Uint8Array; segA: Int32Array; segB: Int32Array; nodeX: Float64Array; nodeZ: Float64Array };
       } | null;
       planPreview(plan: number, items?: number[]): { preview: Preview; current: boolean } | null;
       reservedSlots(): number[];
@@ -278,6 +279,30 @@ export async function drawFirstPlan(page: Page, testInfo: TestInfo): Promise<Pla
 }
 
 /**
+ * Step 2 again, once the first plan also holds a curve raised at its end and
+ * a road marked for removal (M5 review, #652): every construction line is
+ * the sim's, by kind, road type and level, there are lines at two levels and
+ * one for the removal, and the net cost is construction plus eminent domain
+ * less grants.
+ */
+export async function pricedInFull(page: Page, walk: PlanWalk): Promise<void> {
+  await panelCurrent(page);
+  const p = await previewOf(page, walk.one);
+  const construction = await line(page, "construction");
+  const eminent = await line(page, "eminentDomain");
+  const grants = await line(page, "grants");
+  expect(construction).toBe(p.construction.total);
+  expect(eminent).toBe(p.eminentDomain.compensation.total);
+  expect(grants).toBe(p.grants.total);
+  expect(await line(page, "net")).toBe(construction + eminent - grants);
+  expect(p.netCost).toBe(construction + eminent - grants);
+  for (const l of p.construction.lines) expect(await line(page, `construction:${l.kind}:${l.type}:${l.level}`)).toBe(l.cost);
+  await expect(page.locator("#plan-costs tr[data-line^='construction:']")).toHaveCount(p.construction.lines.length);
+  expect(p.construction.lines.map((l) => l.kind)).toContain("removeRoad");
+  expect(new Set(p.construction.lines.filter((l) => l.kind === "road").map((l) => l.level)).size).toBeGreaterThan(1);
+}
+
+/**
  * Step 3: the town grows for a game day or so, and a house that goes up in
  * the plan's path is highlighted and raises the eminent domain line. Then
  * the back street the plan upgrades is bulldozed, and the upgrade is
@@ -456,8 +481,12 @@ export async function buildSelection(page: Page, testInfo: TestInfo, walk: PlanW
   const treasuryBefore = await treasury(page);
   const logBefore = await page.evaluate(() => window.cityCouncil.mirror.state?.log.length ?? 0);
   const itemsBefore = await itemCount(page, walk.one);
+  const roadsBefore = await liveSegments(page);
   await page.locator("#plan-build-selected").click();
   await expect.poll(() => itemCount(page, walk.one)).toBe(itemsBefore - 1);
+  // The avenue stands: at least one segment more, its middle on a road (M5 review, #652).
+  expect(await liveSegments(page)).toBeGreaterThan(roadsBefore);
+  expect(await roadAt(page, OPEN_MIDDLE)).toBe(true);
   expect(await treasury(page)).toBe(treasuryBefore - part.netCost);
   const entries = await page.evaluate((n) => (window.cityCouncil.mirror.state?.log ?? []).slice(n).map((e) => e.type), logBefore);
   expect(entries).toEqual(["BuildPlan"]);
@@ -468,6 +497,37 @@ export async function buildSelection(page: Page, testInfo: TestInfo, walk: PlanW
   await page.keyboard.press("Control+KeyZ");
   await expect.poll(() => itemCount(page, walk.one)).toBe(itemsBefore);
   expect(await treasury(page)).toBe(treasuryBefore);
+  expect(await liveSegments(page)).toBe(roadsBefore);
+  expect(await roadAt(page, OPEN_MIDDLE)).toBe(false);
+}
+
+/** The middle of the open-ground avenue of the first plan. */
+const OPEN_MIDDLE = { x: (PLAN_ONE.openGround.from[0] + PLAN_ONE.openGround.to[0]) / 2, z: (PLAN_ONE.openGround.from[1] + PLAN_ONE.openGround.to[1]) / 2 };
+
+/** Live road segments in the page's copy of the city. */
+const liveSegments = (page: Page) =>
+  page.evaluate(() => {
+    let n = 0;
+    for (const f of window.cityCouncil.mirror.state?.roads.segFlags ?? []) n += f & 1;
+    return n;
+  });
+
+/** Whether a live segment in the page's copy passes within 2 m of `p`, measured to its chord. */
+function roadAt(page: Page, p: { x: number; z: number }): Promise<boolean> {
+  return page.evaluate(({ x, z }) => {
+    const net = window.cityCouncil.mirror.state?.roads;
+    if (!net) return false;
+    for (let seg = 0; seg < net.segFlags.length; seg++) {
+      if (((net.segFlags[seg] ?? 0) & 1) === 0) continue;
+      const a = net.segA[seg] ?? 0;
+      const b = net.segB[seg] ?? 0;
+      const ax = net.nodeX[a] ?? 0, az = net.nodeZ[a] ?? 0, bx = net.nodeX[b] ?? 0, bz = net.nodeZ[b] ?? 0;
+      const dx = bx - ax, dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(ax + t * dx - x, az + t * dz - z) < 2) return true;
+    }
+    return false;
+  }, p);
 }
 
 /** Step 6: after a reload, the plans and their names come back, and a plan hidden in this browser stays hidden. */

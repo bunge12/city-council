@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { TRAFFIC_SCALE } from "../packages/client/src/render/config";
+import { CARS, TRAFFIC_SCALE } from "../packages/client/src/render/config";
 import {
   CELL_ROAD,
   LEVEL_ELEVATED_1,
@@ -13,6 +13,7 @@ import {
   TRAFFIC_ZONES_PER_SIDE,
   TRAFFIC_ZONE_SIZE,
   deserialize,
+  freeFlowTime,
   generateTerrain,
   hashState,
   heightAt,
@@ -44,7 +45,7 @@ import {
   walkthroughCityFile,
 } from "./m5-walkthrough-city";
 import { planTown } from "./plan-panel-city";
-import { buildSelection, drawFirstPlan, keepShotsIn, plansAfterReload, secondPlanReserved, townGrowsAndChanges } from "./plan-panel-steps";
+import { buildSelection, drawFirstPlan, keepShotsIn, plansAfterReload, pricedInFull, secondPlanReserved, townGrowsAndChanges } from "./plan-panel-steps";
 import { middleOf, northboundOf, ratioOf, segmentNear } from "./traffic-town";
 
 // The M5 exit test from docs/milestones/M5.md (issue M5-23, #487), as one
@@ -129,6 +130,7 @@ declare const window: {
     sound: { unlocked(): boolean; ambience(): AmbienceReport; makeTrafficLoops(): boolean };
     mirror: { playerId: string; state: MirrorState | null; cellAt(x: number, z: number): { segment: number; status: number } | null };
     renderStatus(): { backend: string } | null;
+    cars(): { asks: number; asking: boolean; cars: { cruise: { seg: number; forward: boolean; speed: number }[] }[] };
     view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void };
@@ -444,6 +446,8 @@ for (const variant of [
       await pp.keyboard.press("KeyY");
       await click(pp, [4620, 4760]);
       await click(pp, [4700, 4760]);
+      // Raised to Elevated 1 at its end, so the panel prices a second level.
+      await pp.keyboard.press("Digit5");
       await click(pp, [4740, 4840]);
       await expect.poll(() => pp.evaluate(() => document.body.dataset["planDrawn"])).toBe("road:4,upgrade:1,removeRoad:0,removeBuilding:0");
       await pp.keyboard.press("KeyT");
@@ -453,6 +457,8 @@ for (const variant of [
       await expect.poll(() => pp.evaluate(() => document.body.dataset["planDrawn"])).toBe("road:4,upgrade:1,removeRoad:1,removeBuilding:0");
       await pp.keyboard.press("Escape");
       await away(pp);
+      // Step 2 over every kind drawn: the curve, at two levels, and the removal priced too.
+      await pricedInFull(pp, walk);
       // Nothing was spent, and every plan command in the log is the player's, in the page's copy and in the activity log.
       expect(await treasuryOf(pp)).toBe(before);
       const player = await pp.evaluate(() => window.cityCouncil.mirror.playerId);
@@ -582,6 +588,27 @@ for (const variant of [
       await shot(page, info, dir, "10-average-commute-risen");
       await page.locator("#stats-toggle").click();
       info.annotations.push({ type: "step 10", description: `commute part ${part}; monthly average commutes ${averages.map((a) => Math.round(a)).join(", ")} s; now ${Math.round(await commuteNow(page))} s` });
+    });
+
+    await test.step("12, on the overloaded avenue. at street level, the cars driving it north in the morning peak go no faster than its congested speed, well under its free-flow speed", async () => {
+      // M5 review (#652): the cars town's avenue is not congested, so this part of step 12 is shown here.
+      const length = city.state.roads.segLength[link] ?? 0;
+      const free = freeFlowTime(city.state.roads, link, true);
+      const congested = await page.evaluate(([seg, d]) => (window.cityCouncil.mirror.state as unknown as { traffic: { time: ArrayLike<number> } }).traffic.time[(seg * 4) * 2 + d] ?? 0, [link, north] as const);
+      expect(congested).toBeGreaterThan(1.1 * free);
+      const slow = (length / congested) * CARS.carTimeScale;
+      const fast = (length / free) * CARS.carTimeScale;
+      await look(page, linkMid.x, linkMid.z, 220);
+      const forward = north === 0;
+      const tops = async () => page.evaluate(([seg, f]) => window.cityCouncil.cars().cars.flatMap((c) => c.cruise.filter((k) => k.seg === seg && k.forward === f).map((k) => k.speed)), [link, forward] as const);
+      await expect.poll(async () => (await tops()).length, { timeout: 60_000 }).toBeGreaterThan(0);
+      const seen = await tops();
+      // None faster than the congested speed; at least one up to it, so the limit is the congestion and not a turn.
+      for (const top of seen) expect(top).toBeLessThanOrEqual(slow * 1.001);
+      expect(Math.max(...seen)).toBeGreaterThan(0.9 * slow);
+      expect(slow).toBeLessThan(fast / 1.1);
+      await shot(page, info, dir, "12-cars-slow-on-the-overloaded-avenue");
+      info.annotations.push({ type: "step 12, the avenue", description: `${seen.length} cars north on it, top ${Math.max(...seen).toFixed(1)} m/s against ${slow.toFixed(1)} congested and ${fast.toFixed(1)} free` });
     });
 
     await test.step("14, the avenue. with the land value overlay on, ground beside the overloaded avenue is worth less for its traffic and noise", async () => {
