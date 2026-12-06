@@ -1721,7 +1721,7 @@ The M5 walkthrough (`e2e/m5-walkthrough.spec.ts`) runs the sixteen exit test ste
 
 The save and resume test (`packages/sim/test/m5-save-resume.test.ts`) runs a credited, funded city on seed 2026 through the assignment town's quarter, a diamond interchange, a plan of two avenues with one built, and a second plan whose corridor is reserved beside zoned ground, with the daily assignment run in the step and the travel table rebuilding a few nodes a step. It runs straight through, and again saved and loaded between an assignment's start and land ticks, on a tick of its landing, during a travel table rebuild and through the autosave's path. Every run ends on the straight run's hash, and its log replays to it from the seed.
 
-M5.5's spec, `docs/milestones/M5.5.md`, is next.
+M5.5's spec, [`docs/milestones/M5_5.md`](milestones/M5_5.md), is next.
 
 ### M5.5 Look
 
@@ -1745,7 +1745,7 @@ The full detail shows in the street band. In the district and city bands the loo
 
 #### The work, in five layers
 
-About 35 to 40 issues, in this order, since each layer is judged in the light of the one before. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
+Eighteen issues, in this order, since each layer is judged in the light of the one before. The list below was first planned as about 35 to 40 issues. #653 combined them, one issue per part of the renderer a pull request changes, and [M5_5.md](milestones/M5_5.md) says which issue does each item. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
 
 It starts with a vertical slice. One downtown block and one street of houses are taken to the full High look before the work fans out. If the house street cannot be made to look right, that shows in three issues and not thirty.
 
