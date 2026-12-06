@@ -77,7 +77,8 @@ describe("the balance stamp", () => {
     // #592 moved it again: traffic.json gained landTicks, the ticks an assignment lands over.
     // #569 moved it again: traffic.json gained the assignment schedule, the periods each game day routes.
     // #486 moved it again: demand.json's commute neutral figure went from 300 to 600 seconds and its scale from 600 to 1,200.
-    expect(BALANCE_STAMP).toBe("ae7e1e4b0151da55");
+    // #646 moved it again: buildings.json's bulldozeMaxBuildings went from 1,000 to 500.
+    expect(BALANCE_STAMP).toBe("36edafc43a555225");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
