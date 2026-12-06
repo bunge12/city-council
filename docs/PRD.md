@@ -1745,7 +1745,7 @@ The full detail shows in the street band. In the district and city bands the loo
 
 #### The work, in five layers
 
-Eighteen issues, in this order, since each layer is judged in the light of the one before. The list below was first planned as about 35 to 40 issues. #653 combined them, one issue per part of the renderer a pull request changes, and [M5_5.md](milestones/M5_5.md) says which issue does each item. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
+Nineteen issues, in this order, since each layer is judged in the light of the one before. The list below was first planned as about 35 to 40 issues. #653 combined them into eighteen, one issue per part of the renderer a pull request changes, and [M5_5.md](milestones/M5_5.md) says which issue does each item. #673 adds more models to the types that repeat most: plexes, density 2 and 3 residential, and density 1 mixed. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
 
 It starts with a vertical slice. One downtown block and one street of houses are taken to the full High look before the work fans out. If the house street cannot be made to look right, that shows in three issues and not thirty.
 

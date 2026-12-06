@@ -78,7 +78,7 @@ M5, traffic, is done:
 - Traffic and industry sounds at street level and a city hum further out
 - Scale checks of the routing on the three test cities, the largest with 500,000 residents
 
-M5.5, the look, is in progress: the city made to look real in daylight, with no change to the sim. It has 18 issues, worked in five layers: light and atmosphere first, then the ground, the buildings, what moves, and the interface. A look lab draws a fixed set of scenes at every preset, so each change shows before and after. One downtown block and one street of houses are taken to the full look first, for the project owner to approve before the rest starts. Low stays bare, Balanced gets most of the look, and High all of it. The spec is [docs/milestones/M5_5.md](docs/milestones/M5_5.md).
+M5.5, the look, is in progress: the city made to look real in daylight, with no change to the sim. It has 19 issues, worked in five layers: light and atmosphere first, then the ground, the buildings, what moves, and the interface. A look lab draws a fixed set of scenes at every preset, so each change shows before and after. One downtown block and one street of houses are taken to the full look first, for the project owner to approve before the rest starts. Low stays bare, Balanced gets most of the look, and High all of it. The spec is [docs/milestones/M5_5.md](docs/milestones/M5_5.md).
 
 ## Roadmap
 
