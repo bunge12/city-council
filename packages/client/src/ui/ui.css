@@ -1099,6 +1099,18 @@ kbd {
   color: var(--ink-soft);
 }
 
+/* The debug panel's feature list (M5.5-01): each visual feature, on or off and why, the off ones dimmed. */
+.feature-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-list [data-state="offAtPreset"],
+.feature-list [data-state="offOnWebGL2"] {
+  opacity: 0.6;
+}
+
 /* The debug panel's route tool (issue M1-15). */
 .route-tool {
   display: flex;

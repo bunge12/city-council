@@ -1,0 +1,223 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { deserialize } from "../packages/sim/src/index";
+import { PRESETS } from "../packages/client/src/render/config";
+import { LOOK_LAB_STATE } from "./browser-state";
+import { canvasShot, openCity, openSettings, settle } from "./helpers";
+import { labCityFile } from "./look-lab-city";
+import { labCityScenes, scaleCityScene, type LabScene, type Vec3 } from "./look-lab-scenes";
+import { scaleCityFile } from "./scale-city-files";
+
+// Issue M5.5-01 (#654): the look lab. Today's look, the "before" of every
+// look issue, drawn the same way each time so a change can be judged on the
+// same pictures. The lab city (look-lab-city.ts) and the 50,000 resident
+// scale city open paused, and each fixed camera (look-lab-scenes.ts) is
+// drawn at Low, Balanced and High, on WebGPU and on WebGL 2, into
+// `<scene>-<camera>-<preset>-<backend>.png` under LOOK_LAB_DIR
+// (test-results/look-lab unless set). Each camera is drawn twice, and the
+// spec fails if the two pictures differ: anything on screen that moves on
+// its own reads the motion clock, which LOOK_LAB_STATE stands still, and
+// the cars fill each view from the seed (`resetCars`) and then hold.
+//
+// What CI can count for each picture, read from the renderer after a frame
+// (`view.frameFigures()`), goes to figures.json beside them, with the
+// debug panel's feature list. `pnpm look` (scripts/look.mjs) runs this spec
+// and makes the contact sheet of the pictures. In the evidence project,
+// which takes pictures and does not gate a merge. Headed, under `xvfb-run`
+// on Linux: a headless page's screenshots leave out a WebGPU canvas.
+
+interface Figures {
+  passes: number;
+  fullScreenPasses: number;
+  renderTargetBytes: number;
+  drawCalls: number;
+  triangles: number;
+}
+interface CarsReport {
+  asks: number;
+  asking: boolean;
+  cars: { id: number; x: number; z: number }[];
+}
+declare const window: {
+  cityCouncil: {
+    sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
+    view: Promise<{ frameFigures(): Figures }>;
+    camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void; heightAboveGround(): number } }>;
+    cars(): CarsReport;
+    resetCars(): void;
+    motionClock(): { seconds: number; frozen: boolean } | null;
+  };
+};
+declare const document: {
+  body: { dataset: Record<string, string | undefined> };
+  querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
+};
+
+/**
+ * WebGPU as the walkthrough gets it (playwright.config.ts): headed, and on
+ * Linux through SwiftShader's Vulkan. The WebGL 2 runs ask for it with `?webgl`.
+ */
+const WEBGPU_ARGS =
+  process.platform === "linux"
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader"]
+    : ["--enable-unsafe-webgpu"];
+
+test.use({ viewport: { width: 1280, height: 800 }, headless: false, channel: "chromium", launchOptions: { args: WEBGPU_ARGS }, storageState: LOOK_LAB_STATE });
+
+/** Where the pictures and figures.json go. scripts/look.mjs sets it for a `--before` run. */
+const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
+const BACKENDS = [
+  { name: "webgpu", query: "" },
+  { name: "webgl2", query: "webgl" },
+] as const;
+/** How long the cars of a view get to fill and hold before the camera is drawn. */
+const CARS_FILL_MS = 60_000;
+
+/** One picture's entry in figures.json. */
+interface FigureEntry extends Figures {
+  scene: string;
+  camera: string;
+  preset: string;
+  backend: string;
+  file: string;
+  cars: number;
+  features: Record<string, string>;
+}
+
+/** Adds `entries` to figures.json, keeping what other tests wrote, keyed by file. */
+function writeFigures(entries: FigureEntry[], scenes: LabScene[]): void {
+  const path = `${OUT}/figures.json`;
+  let kept: { scenes: Record<string, { about: string; cameras: Record<string, string> }>; pictures: FigureEntry[] } = { scenes: {}, pictures: [] };
+  try {
+    kept = JSON.parse(readFileSync(path, "utf8")) as typeof kept;
+  } catch {
+    // The first test to write.
+  }
+  for (const s of scenes) kept.scenes[s.name] = { about: s.about, cameras: Object.fromEntries(s.cameras.map((c) => [c.name, c.about])) };
+  const byFile = new Map(kept.pictures.map((p) => [p.file, p]));
+  for (const e of entries) byFile.set(e.file, e);
+  kept.pictures = [...byFile.values()].sort((a, b) => a.file.localeCompare(b.file));
+  writeFileSync(path, `${JSON.stringify(kept, null, 2)}\n`);
+}
+
+/** Switches the preset in the settings menu, without a reload, closes the menu, and waits until the preset is on screen. */
+async function usePreset(page: Page, preset: string): Promise<void> {
+  const start = Date.now();
+  const select = page.locator("#graphics-preset");
+  if ((await select.inputValue()) !== preset) {
+    await openSettings(page);
+    await select.selectOption(preset);
+    await page.locator("#settings-toggle").click();
+    await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeHidden();
+  }
+  await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 300_000 });
+  console.log(`look lab: ${preset} on screen in ${((Date.now() - start) / 1000).toFixed(1)} s`);
+}
+
+/** Waits until the cars of the view have been asked about and stand: the same cars in the same places twice running. */
+async function carsStand(page: Page): Promise<number> {
+  const read = () => page.evaluate(() => JSON.stringify(window.cityCouncil.cars().cars.map((c) => [c.id, c.x, c.z])));
+  const end = Date.now() + CARS_FILL_MS;
+  let last = "";
+  while (Date.now() < end) {
+    const report = await page.evaluate(() => {
+      const c = window.cityCouncil.cars();
+      return { asked: c.asks > 0 && !c.asking, n: c.cars.length };
+    });
+    const now = await read();
+    if (report.asked && now === last) return report.n;
+    last = now;
+    await page.waitForTimeout(1_000);
+  }
+  // Above the height cars are drawn to nothing is asked: a view without cars stands too.
+  return page.evaluate(() => window.cityCouncil.cars().cars.length);
+}
+
+/** The debug panel's feature list as the page shows it now. */
+function features(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => {
+    const out: Record<string, string> = {};
+    const items = document.querySelectorAll("#render-features [data-feature]");
+    for (let k = 0; k < items.length; k++) {
+      const item = items[k];
+      const name = item?.getAttribute("data-feature");
+      if (name) out[name] = item?.getAttribute("data-state") ?? "";
+    }
+    return out;
+  });
+}
+
+/**
+ * Draws every camera of `scenes` at every preset on the page as it stands,
+ * twice each, writing the first picture and failing softly if the second
+ * differs. Returns the figures of each.
+ */
+async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[]): Promise<FigureEntry[]> {
+  const entries: FigureEntry[] = [];
+  for (const preset of PRESETS) {
+    await usePreset(page, preset);
+    for (const scene of scenes) {
+      for (const cam of scene.cameras) {
+        const file = `${scene.name}-${cam.name}-${preset}-${backend}.png`;
+        await test.step(file, async () => {
+          const start = Date.now();
+          await page.evaluate(
+            async ([p, t]) => {
+              (await window.cityCouncil.camera).rig.setPose(p, t);
+              // The cars of this view come from the seed, whatever views came before it.
+              window.cityCouncil.resetCars();
+            },
+            [cam.position, cam.target] as const,
+          );
+          await settle(page);
+          const cars = await carsStand(page);
+          await settle(page);
+          const first = await canvasShot(page);
+          const figures = await page.evaluate(async () => (await window.cityCouncil.view).frameFigures());
+          const second = await canvasShot(page);
+          writeFileSync(`${OUT}/${file}`, first);
+          await testInfo.attach(file, { path: `${OUT}/${file}`, contentType: "image/png" });
+          if (!first.equals(second)) {
+            writeFileSync(`${OUT}/${file.replace(/\.png$/, "-again.png")}`, second);
+            await testInfo.attach(`${file}, drawn again`, { path: `${OUT}/${file.replace(/\.png$/, "-again.png")}`, contentType: "image/png" });
+          }
+          expect.soft(first.equals(second), `${file} drawn twice is the same picture`).toBe(true);
+          entries.push({ scene: scene.name, camera: cam.name, preset, backend, file, cars, features: await features(page), ...figures });
+          console.log(`look lab: ${file} in ${((Date.now() - start) / 1000).toFixed(1)} s, ${cars} cars, ${figures.passes} passes, ${figures.drawCalls} draw calls`);
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+for (const backend of BACKENDS) {
+  test.describe(`on ${backend.name}`, () => {
+    test(`the lab city's scenes at every preset on ${backend.name}`, async ({ page }, testInfo) => {
+      // Ten cameras, three presets, two pictures each, in software; WebGPU's frames are the slow ones.
+      test.setTimeout(25 * 60_000);
+      mkdirSync(OUT, { recursive: true });
+      const { bytes, state } = labCityFile();
+      const scenes = labCityScenes(state);
+      const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=low`, name: "Look lab", timeout: 180_000 });
+      expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
+      expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
+      const entries = await drawScenes(page, testInfo, backend.name, scenes);
+      writeFigures(entries, scenes);
+    });
+
+    test(`the 50,000 resident city from the city band at every preset on ${backend.name}`, async ({ page }, testInfo) => {
+      test.setTimeout(20 * 60_000);
+      mkdirSync(OUT, { recursive: true });
+      const { bytes } = scaleCityFile(50_000);
+      const scenes = [scaleCityScene(deserialize(bytes).state)];
+      const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=low`, name: "Scale 50000", timeout: 300_000 });
+      expect(opened).toBe(backend.name);
+      // The file is saved running: paused, so nothing grows between the pictures.
+      expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toMatchObject({ ok: true });
+      await expect(page.locator("#sim-speed")).toHaveText("paused");
+      const entries = await drawScenes(page, testInfo, backend.name, scenes);
+      writeFigures(entries, scenes);
+    });
+  });
+}

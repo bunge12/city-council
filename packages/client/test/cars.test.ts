@@ -769,3 +769,68 @@ async function townCars(): Promise<void> {
   terrainHost.update(0.1, { ...view, height: CARS.highest });
   expect(terrainHost.cars()).toHaveLength(0);
 }
+
+describe("the cars on a frozen motion clock (M5.5-01)", () => {
+  it("fill a view from its answer, then stand and keep the same cars, and drive again when the clock is stepped", async () => {
+    const was = TRAFFIC_BALANCE.assignment.enabled;
+    TRAFFIC_BALANCE.assignment.enabled = true;
+    try {
+      await frozenCars();
+    } finally {
+      TRAFFIC_BALANCE.assignment.enabled = was;
+    }
+  });
+});
+
+async function frozenCars(): Promise<void> {
+  const state = trafficTown();
+  const pair = memoryTransportPair();
+  const host = new SimHost(state, pair.host, () => 0);
+  host.hold();
+  const mirror = new SimMirror(pair.client, "p1");
+  for (let t = 0; t < 600 && (state.traffic.from < 0 || Math.floor(state.traffic.from / 100) % 4 !== 0); t++) host.advance(1);
+  const terrain = terrainOf(2026);
+  const make = () =>
+    createTrafficCars({
+      state: () => mirror.state,
+      terrain: () => terrain,
+      building: (id) => mirror.building(id),
+      segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
+      tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+    });
+  // The game runs, but the clock stands: frames pass and it does not move.
+  const view: CarsView = { height: 200, x: 5700, z: 960, pose: "still", preset: "balanced", running: true, clock: 0, frozen: true };
+  /** Frames until the view has its answer and its tries are spent, then the cars as they stand. */
+  const filled = async (cars: ReturnType<typeof make>) => {
+    for (let k = 0; k < 30; k++) {
+      cars.update(1 / 30, view);
+      await settle();
+    }
+    for (let k = 0; k < 600; k++) cars.update(1 / 30, view);
+    return cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }));
+  };
+  const cars = make();
+  const first = await filled(cars);
+  expect(first.length).toBeGreaterThan(0);
+  expect(cars.report().target).toBeGreaterThan(0);
+  // However many more frames pass, no car moves, comes or goes, though the fill's seconds have long run out on the frames.
+  for (let k = 0; k < 30 * CARS.fillSeconds * 4; k++) cars.update(1 / 30, view);
+  expect(cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
+  // The same view on a city opened again fills with the same cars, however its frames were split.
+  const again = make();
+  for (let k = 0; k < 60; k++) {
+    again.update(1 / 60, view);
+    await settle();
+  }
+  for (let k = 0; k < 1200; k++) again.update(1 / 60, view);
+  expect(again.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
+  // So does the first after a reset.
+  cars.reset();
+  expect(await filled(cars)).toEqual(first.map((c) => ({ ...c, id: c.id + first.length })));
+  // Stepped by hand, the clock moves the cars by the step.
+  const car = cars.cars().find((c) => c.leader < 0 && c.rate === 1);
+  if (!car) throw new Error("no car with the road clear");
+  const at = car.seconds;
+  cars.update(1 / 30, { ...view, clock: 0.1 });
+  expect(car.seconds).toBeCloseTo(at + 0.1, 9);
+}

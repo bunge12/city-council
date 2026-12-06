@@ -1,0 +1,144 @@
+// The look lab's scenes and their fixed cameras (M5.5-01, #654). Each camera
+// is worked out from the city it looks at, so it still finds its subject if
+// a change to the sim moves a building: the lab city (look-lab-city.ts) for
+// every scene but the last, and the 50,000 resident scale city, loaded from
+// its file (scale-city-files.ts), from the city band.
+//
+// A scene's name and a camera's name make the picture's file name,
+// `<scene>-<camera>-<preset>-<backend>.png`, so neither may change without
+// a reason: a look pull request's before and after pair up by them.
+
+import { buildingInfo, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
+import { isSegment } from "../packages/sim/src/roads/network";
+import { CONSTRUCTION } from "../packages/client/src/render/config";
+import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, MIXED_STREET, SEED } from "./look-lab-city";
+
+export type Vec3 = readonly [number, number, number];
+
+export interface LabCamera {
+  name: string;
+  /** What it is there to show, for the contact sheet. */
+  about: string;
+  position: Vec3;
+  target: Vec3;
+}
+
+export interface LabScene {
+  name: string;
+  /** What the scene holds, for the contact sheet. */
+  about: string;
+  cameras: LabCamera[];
+}
+
+const TERRAIN = generateTerrain(SEED);
+/** The ground at (x, z), or the water where it is under it. */
+const top = (x: number, z: number): number => Math.max(heightAt(TERRAIN, x, z), TERRAIN.waterLevel);
+
+/** A camera `up` metres over the ground at (x, z), looking at the ground at (tx, tz) and `lift` metres over it. */
+function camera(name: string, about: string, x: number, z: number, up: number, tx: number, tz: number, lift = 0): LabCamera {
+  return { name, about, position: [x, top(x, z) + up, z], target: [tx, top(tx, tz) + lift, tz] };
+}
+
+/** The middle of building `id`'s lot. */
+function lotMiddle(state: SimState, id: number): { x: number; z: number } {
+  const c = buildingInfo(state, id)?.corners;
+  if (!c || c.length < 8) throw new Error(`no lot for building ${id}`);
+  return { x: ((c[0] ?? 0) + (c[2] ?? 0) + (c[4] ?? 0) + (c[6] ?? 0)) / 4, z: ((c[1] ?? 0) + (c[3] ?? 0) + (c[5] ?? 0) + (c[7] ?? 0)) / 4 };
+}
+
+/** The building furthest into its construction on the site street, which the lab city saved part way up. */
+function siteBuilding(state: SimState): number {
+  const b = state.buildings;
+  let best = -1;
+  for (let id = 0; id < b.flags.length; id++) {
+    if (b.flags[id] === 0) continue;
+    const age = state.tick - (b.builtAt[id] ?? 0);
+    if (age >= CONSTRUCTION.ticks) continue;
+    if (best < 0 || (b.builtAt[id] ?? 0) < (b.builtAt[best] ?? 0)) best = id;
+  }
+  if (best < 0) throw new Error("no building is under construction in the lab city");
+  return best;
+}
+
+/** The lab city's scenes, each with its cameras. */
+export function labCityScenes(state: SimState): LabScene[] {
+  const midZ = (DOWNTOWN.z0 + DOWNTOWN.z1) / 2;
+  const site = lotMiddle(state, siteBuilding(state));
+  const f = FLYOVER;
+  return [
+    {
+      name: "downtown",
+      about: "Towers, offices and shops on blocks at density 3, City Hall at the south edge",
+      cameras: [
+        camera("street", "Street level, north up the avenue's street through downtown", GATE.x + 3, DOWNTOWN.z1 - 8, 12, GATE.x, DOWNTOWN.z0 + 40, 25),
+        camera("corner", "From the south-east, over City Hall to the towers", DOWNTOWN.x1 + 80, DOWNTOWN.z1 + 220, 170, GATE.x, midZ),
+      ],
+    },
+    {
+      name: "houses",
+      about: "A street of houses at density 1, with yards",
+      cameras: [camera("street", "Street level, west along the houses' street", HOUSE_STREET.x1 - 50, HOUSE_STREET.z + 14, 10, HOUSE_STREET.x0 + 40, HOUSE_STREET.z, 2)],
+    },
+    {
+      name: "mixed",
+      about: "A mid-rise mixed street at density 2: homes over shops",
+      cameras: [camera("street", "Street level, north along the mixed street", MIXED_STREET.x + 6, MIXED_STREET.z1 - 6, 12, MIXED_STREET.x, MIXED_STREET.z0 + 30, 8)],
+    },
+    {
+      name: "factories",
+      about: "A factory yard: sheds, factories and plants at densities 2 and 3",
+      cameras: [camera("yard", "From the south, over the factories' street", FACTORY_STREET.x0 + 160, FACTORY_STREET.z + 130, 60, FACTORY_STREET.x0 + 160, FACTORY_STREET.z)],
+    },
+    {
+      name: "site",
+      about: "A building under construction, a third of the way up, on a street zoned last",
+      cameras: [camera("close", "The site from the south-east, across the street", site.x + 70, site.z + 90, 45, site.x, site.z, 6)],
+    },
+    {
+      name: "highway",
+      about: "A highway off the north one: up a ramp onto an elevated stretch, down again and into a tunnel, with ramps to the avenue under it",
+      cameras: [
+        camera("elevated", "The elevated stretch over the avenue, and its ramps", FLYOVER_STREET.x - 140, f.z + 150, 40, FLYOVER_STREET.x, f.z, 8),
+        camera("tunnel", "The tunnel's mouth", f.tunnelFrom - 150, f.z + 90, 30, f.tunnelFrom + 60, f.z),
+      ],
+    },
+    {
+      name: "shore",
+      about: "A street across seed 2026's inlet on a bridge, the banks sloping down to the water",
+      cameras: [camera("bridge", "From the west bank, across the bridge", BRIDGE.x0 - 80, BRIDGE.z + 160, 35, (BRIDGE.x0 + BRIDGE.x1) / 2, BRIDGE.z)],
+    },
+    {
+      name: "district",
+      about: "Downtown and the streets round it from the district band, with traffic",
+      cameras: [camera("traffic", "650 m up from the south, below the height cars are drawn to", GATE.x, DOWNTOWN.z1 + 650, 650, GATE.x, midZ)],
+    },
+  ];
+}
+
+/** The 50,000 resident scale city from the city band: the middle of its roads, from high enough to take them all in. */
+export function scaleCityScene(state: SimState): LabScene {
+  const net = state.roads;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (let seg = 0; seg < net.segFlags.length; seg++) {
+    if (!isSegment(net, seg)) continue;
+    for (const node of [net.segA[seg] ?? 0, net.segB[seg] ?? 0]) {
+      const x = net.nodeX[node] ?? 0;
+      const z = net.nodeZ[node] ?? 0;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      z0 = Math.min(z0, z);
+      z1 = Math.max(z1, z);
+    }
+  }
+  const x = (x0 + x1) / 2;
+  const z = (z0 + z1) / 2;
+  const span = Math.max(x1 - x0, z1 - z0);
+  return {
+    name: "scale",
+    about: "The 50,000 resident scale city, loaded from its file",
+    cameras: [camera("city", "The city band, from the south over the middle of its roads", x, z + span * 0.55, span * 0.75, x, z)],
+  };
+}

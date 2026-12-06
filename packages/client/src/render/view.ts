@@ -22,7 +22,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -30,8 +30,10 @@ import { createBuildingLayer, type BuildingLayer, type BuildingSource, type Buil
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer } from "./decor-meshes";
+import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
+import { createMotionClock, type MotionClock } from "./motion-clock";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -39,7 +41,7 @@ import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
 import { buildChunk, chunkCentre, chunksPerSide, surfaceHeightAt } from "./terrain-chunks";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 
-export type Backend = "webgpu" | "webgl2";
+export type { Backend } from "./config";
 
 /** What the render loop reports, for the debug readout. */
 export interface FrameStats {
@@ -69,8 +71,17 @@ export interface View {
   setCamera(position: readonly [number, number, number], target: readonly [number, number, number]): void;
   /** Builds the terrain chunks and water for a map, replacing any already shown. */
   showTerrain(terrain: Terrain): void;
-  /** Called before each frame is drawn, with the seconds since the last one. */
-  onBeforeFrame(listener: (seconds: number) => void): void;
+  /**
+   * The one clock for everything on screen that moves on its own (M5.5-01):
+   * real seconds, moved on by each frame unless a test stands it still.
+   */
+  clock: MotionClock;
+  /**
+   * Called before each frame is drawn, with the seconds since the last one
+   * and the seconds the motion clock moved in them: what a thing that moves
+   * on its own moves by.
+   */
+  onBeforeFrame(listener: (seconds: number, moved: number) => void): void;
   /** Called after each frame with the latest stats. */
   onFrame(listener: (stats: FrameStats) => void): void;
   /** Chunks drawn at each level of detail in the last frame, nearest level first. */
@@ -165,6 +176,12 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
+  /**
+   * Draws the frame once now and counts what it drew (M5.5-01): passes,
+   * full-screen passes, render target bytes, draw calls and triangles. For
+   * the look lab.
+   */
+  frameFigures(): FrameFigures;
   /** Switches the lighting to a graphics preset once its shaders are compiled. */
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
@@ -220,10 +237,13 @@ export function viewOptions(search: string): { flush: boolean } {
 /**
  * `cheapFrames` is the test switch's (test-switch.ts, issue #226): no
  * antialiasing, a pixel ratio of 1, and a frame drawn only when something
- * changed or is animating. A player's page has it off.
+ * changed or is animating, with the motion clock standing still.
+ * `frozenClock` is the switch's too (M5.5-01): the seconds the clock stands
+ * at from the start, or null. A player's page has both off.
  */
-export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean } = { flush: false }): Promise<View> {
+export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
   const cheapFrames = options.cheapFrames ?? false;
+  const clock = createMotionClock({ frozenAt: options.frozenClock ?? null, cheapFrames });
   const useWebGL = forceWebGL || !("gpu" in navigator);
   const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL });
   const pixelRatio = () => (cheapFrames ? 1 : Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
@@ -233,6 +253,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const backendObj = renderer.backend as { isWebGPUBackend?: boolean };
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
 
+  const figures = watchFrameFigures(renderer);
   const scene = new Scene();
   scene.background = skyColour();
 
@@ -241,7 +262,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // Fixed daylight: one sun and one ambient light, lit as the graphics
   // preset says. No day and night cycle in v1. Until a preset is set the
   // scene is lit as Low, so the first frame needs no shadow shaders.
-  const lighting = createLighting(renderer, scene);
+  const lighting = createLighting(renderer, scene, backend);
 
   let terrainRoot: {
     terrain: Terrain;
@@ -406,7 +427,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   window.addEventListener("resize", resize);
 
   let gameTick: number | null = null;
-  const before: ((seconds: number) => void)[] = [];
+  const before: ((seconds: number, moved: number) => void)[] = [];
   const listeners: ((stats: FrameStats) => void)[] = [];
   const frustum = new Frustum();
   const viewProjection = new Matrix4();
@@ -493,7 +514,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
 
   renderer.setAnimationLoop((time: number) => {
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
-    for (const b of before) b(seconds);
+    const moved = clock.frame(seconds);
+    for (const b of before) b(seconds, moved);
     build(seconds, false);
     if (last >= 0) {
       const slot = gapCount % FRAME_TIME_WINDOW;
@@ -513,7 +535,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    * rounds at most. The frame clock does not see it.
    */
   function flush(): void {
-    for (const b of before) b(0);
+    for (const b of before) b(0, 0);
     for (let round = 0; round < FLUSH_ROUNDS; round++) {
       build(0, true);
       if (settled()) break;
@@ -527,6 +549,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     renderer,
     scene,
     camera,
+    clock,
     setCamera,
     showTerrain,
     onBeforeFrame: (b) => before.push(b),
@@ -562,6 +585,19 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
+    frameFigures() {
+      // Out of the animation loop, whose start zeroes the renderer's counts.
+      renderer.info.reset();
+      figures.begin();
+      let counted: FrameFigures | null = null;
+      try {
+        draw(true);
+      } finally {
+        counted = figures.end();
+        dirty = true;
+      }
+      return counted;
+    },
     setZoomBand(next, nextHeight) {
       band = next;
       height = nextHeight;

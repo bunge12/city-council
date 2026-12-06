@@ -22,7 +22,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { LIGHTING, SHADOWS } from "./config";
+import { LIGHTING, SHADOWS, type Backend } from "./config";
 import { lightingFor, type LightingSettings, type Preset } from "./presets";
 
 /** A world point as x, y, z in metres. */
@@ -113,7 +113,7 @@ function shaderKey(mesh: Mesh): string {
 }
 
 /** Adds the sun and the ambient light to `scene`, lit as Low until `setPreset` says otherwise. */
-export function createLighting(renderer: WebGPURenderer, scene: Scene): Lighting {
+export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: Backend): Lighting {
   // Always on: whether a frame draws shadows is the sun's castShadow. Turning
   // the renderer's flag on and off would change every material's shaders.
   renderer.shadowMap.enabled = true;
@@ -132,7 +132,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene): Lighting
   ambient.name = "ambient";
   scene.add(ambient);
 
-  let settings: LightingSettings = lightingFor("low");
+  let settings: LightingSettings = lightingFor("low", backend);
   let focus: Vec3 | null = null;
   /** Bumped by every setPreset, so a slow compile does not land after a newer choice. */
   let request = 0;
@@ -208,7 +208,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene): Lighting
     preset: () => settings.preset,
     async setPreset(preset) {
       const mine = ++request;
-      const next = lightingFor(preset);
+      const next = lightingFor(preset, backend);
       // Only shadows change the shaders. The ambient colours are uniforms.
       if (next.shadows !== null && settings.shadows === null && camera) {
         try {

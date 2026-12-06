@@ -543,9 +543,20 @@ export type Preset = (typeof PRESETS)[number];
 /** The preset a player gets when nothing else decides. */
 export const DEFAULT_PRESET: Preset = "balanced";
 
+/** The renderer's backend: WebGPU, or the WebGL 2 fallback. */
+export type Backend = "webgpu" | "webgl2";
+
+/**
+ * A visual feature's entry: the cheapest preset that turns it on, or that
+ * and `webgpu: true` for a feature only the WebGPU backend draws (M5.5-01),
+ * which is off on the WebGL 2 fallback whatever the preset.
+ */
+export type FeatureEntry = Preset | { preset: Preset; webgpu: true };
+
 /**
  * Every visual feature and the cheapest preset that turns it on. A preset
- * draws a feature when it is this one or a later one in `PRESETS`. A new
+ * draws a feature when it is this one or a later one in `PRESETS`, and on
+ * the WebGL 2 fallback only if the feature does not need WebGPU. A new
  * feature goes in this list, so nothing costly lands in Low by accident.
  */
 export const VISUAL_FEATURES = {
@@ -573,12 +584,23 @@ export const VISUAL_FEATURES = {
   sunShadows: "balanced",
   /** The same shadows out to `SHADOWS.far`, with a larger shadow map to keep them sharp. */
   longShadows: "high",
-} as const satisfies Record<string, Preset>;
+} as const satisfies Record<string, FeatureEntry>;
 export type VisualFeature = keyof typeof VISUAL_FEATURES;
 
-/** True when `preset` draws `feature`. */
-export function featureOn(feature: VisualFeature, preset: Preset): boolean {
-  return PRESETS.indexOf(preset) >= PRESETS.indexOf(VISUAL_FEATURES[feature]);
+/** Whether a feature is on, and if not, why: the preset is below its own, or it needs WebGPU and the backend is WebGL 2. */
+export type FeatureState = "on" | "offAtPreset" | "offOnWebGL2";
+
+/** What `entry` comes to at `preset` on `backend`. A feature below the preset says so first, whatever the backend. */
+export function featureState(entry: FeatureEntry, preset: Preset, backend: Backend): FeatureState {
+  const least = typeof entry === "string" ? entry : entry.preset;
+  if (PRESETS.indexOf(preset) < PRESETS.indexOf(least)) return "offAtPreset";
+  if (typeof entry !== "string" && entry.webgpu && backend !== "webgpu") return "offOnWebGL2";
+  return "on";
+}
+
+/** True when `preset` draws `feature` on `backend`. */
+export function featureOn(feature: VisualFeature, preset: Preset, backend: Backend): boolean {
+  return featureState(VISUAL_FEATURES[feature], preset, backend) === "on";
 }
 
 /**
@@ -688,6 +710,14 @@ export const CARS = {
   mostViewRadius: 1000,
   /** Real seconds after the answer about a new view, a new place or period, in which its cars come in anywhere along their routes in it. Past them, or once the view carries its target, cars set out from their lots or come in at its edge (#643). */
   fillSeconds: 3,
+  /**
+   * With the motion clock standing still (render/motion-clock.ts, M5.5-01),
+   * the spawn tries each answer gives a view, per car of its target. A try
+   * places a car or finds no clear place for it; once they are spent no car
+   * comes in, so a still view keeps its cars and draws the same picture
+   * twice. Four is enough for a view at its target to fill.
+   */
+  frozenTriesPerCar: 4,
   /** Once the view is full a car whose lot is out of view comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
   entryPoints: 8,
   /** Most real seconds the cars move on in one frame: after a hidden tab they go on, not jump. */

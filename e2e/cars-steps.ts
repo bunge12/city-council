@@ -11,7 +11,9 @@ import { loadReport, openCity } from "./helpers";
 // morning commute and a quiet street with a few houses on it. The page
 // holds the worker's clock (`?heldclock`), so the sim moves only a tick at
 // a time when the spec unpauses, and `tripPops` gives the same pops to the
-// spec as it gave the page; the cars run on a clock of their own. At street
+// spec as it gave the page; the cars run on the motion clock (M5.5-01),
+// which stands still under the chromium project's cheap frames, so the spec
+// drives it wherever it waits for the cars to move. At street
 // level over the avenue the spec finds more cars on it than on the quiet
 // street, clicks a car and finds the home and workplace `tripPops` gave in
 // its panel with who is in it (M5-28), and follows a car on a short trip to
@@ -47,7 +49,8 @@ declare const window: {
     sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
     advance(steps: number): Promise<void>;
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
-    holdCars(held: boolean): void;
+    freezeClock(at?: number): void;
+    freeClock(): void;
     driveCars(seconds: number): void;
     mirror: {
       building(id: number): { corners: number[] | null; density: number } | null;
@@ -159,6 +162,8 @@ async function clickStillCar(page: Page, least: number, most: number, toWork: bo
     if (opened && fits(opened, least, most, toWork)) return opened;
     if (drive) {
       await setSpeed(page, 1);
+      // Driven too: under cheap frames the clock stands, and the cars move only when the spec drives it.
+      await page.evaluate(() => window.cityCouncil.driveCars(0.5));
       await page.waitForTimeout(500);
     }
   }
@@ -229,12 +234,12 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
 
   await test.step("cars wait their turn at the lights where the street meets the avenue", async () => {
     // Both ends of the avenue's busy stretch meet a street, and an avenue among the roads gives each junction signals.
-    // The cars run on a clock of their own that a frame moves by its length, at most `CARS.mostSecondsPerFrame`, so a
-    // slow page drives fewer car seconds in the same wall time, in bigger steps, and different cars meet the red. The
-    // spec holds the cars and drives their clock itself in fixed steps until a red holds one short of the junction:
+    // The cars run on the motion clock, which a frame moves by its length, the cars at most `CARS.mostSecondsPerFrame`
+    // of it, so a slow page drives fewer car seconds in the same wall time, in bigger steps, and different cars meet the
+    // red. The spec freezes the clock and drives it itself in fixed steps until a red holds one short of the junction:
     // the same car seconds on any runner. The avenue is red half of each cycle, and cars keep coming along it.
     await lookAt(page, GATE.x, GATE.z, 220);
-    await page.evaluate(() => window.cityCouncil.holdCars(true));
+    await page.evaluate(() => window.cityCouncil.freezeClock());
     try {
       let held: CarRow | null = null;
       let driven = 0;
@@ -256,7 +261,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
       await page.screenshot({ path: `${shots}/cars-at-lights.png` });
       await testInfo.attach("a car held at the lights", { path: `${shots}/cars-at-lights.png`, contentType: "image/png" });
     } finally {
-      await page.evaluate(() => window.cityCouncil.holdCars(false));
+      await page.evaluate(() => window.cityCouncil.freeClock());
     }
   });
 
@@ -353,8 +358,8 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await expect(panel).toHaveAttribute("data-following", "true");
     // The click leaves no focus on Follow, so Space resumes the game rather than letting the car go.
     expect(await page.evaluate(() => (globalThis as unknown as { document: { activeElement: { id: string } | null } }).document.activeElement?.id ?? "")).not.toBe("car-follow");
-    // The cars are held while the game runs, so the car does not drive on to its end however slow the runner is.
-    await page.evaluate(() => window.cityCouncil.holdCars(true));
+    // The clock is frozen while the game runs, so the car does not drive on to its end however slow the runner is.
+    await page.evaluate(() => window.cityCouncil.freezeClock());
     await page.keyboard.press("Space");
     // The page holds the worker's clock: the speed lands on the next step.
     await page.evaluate(() => window.cityCouncil.advance(1));
@@ -364,7 +369,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await testInfo.attach("Space resumes the game and the car is still followed", { path: `${shots}/car-follow-space.png`, contentType: "image/png" });
     // Paused again for the camera moves, so the car stands still while they are checked.
     await setSpeed(page, 0);
-    await page.evaluate(() => window.cityCouncil.holdCars(false));
+    await page.evaluate(() => window.cityCouncil.freeClock());
 
     const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
     const pose = () =>
@@ -430,10 +435,19 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     }
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
-    // Followed while still, then on its way.
+    // Followed while still, then on its way, driven a second at a time: under cheap frames the clock stands, and
+    // otherwise the frames drive it too. Twice its time left at least, since it may queue behind another car or a red.
     await setSpeed(page, 1);
     const left = car.duration - car.seconds;
-    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true", { timeout: (2 * left + 30) * 1000 });
+    await expect
+      .poll(
+        async () => {
+          await page.evaluate(() => window.cityCouncil.driveCars(1));
+          return page.locator("#car-panel").getAttribute("data-arrived");
+        },
+        { timeout: (2 * left + 30) * 1000 },
+      )
+      .toBe("true");
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     await expect(page.locator("#car-progress")).toHaveAttribute("data-percent", "100");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.

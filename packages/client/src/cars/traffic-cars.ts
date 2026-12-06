@@ -14,10 +14,14 @@
 // pathfinder (`findRouteBetween`), as the pass's zone joins stand for. A
 // route is worked out once, when a car is spawned, never per frame.
 //
-// Cars run on a clock of their own, the page's frames, never the game's
-// (render/config.ts `CARS`), so 4x does not speed them up, but pausing the
-// game stops them where they are. A new assignment changes only the cars
-// spawned after it. Nothing here writes
+// Cars run on the motion clock (render/motion-clock.ts, M5.5-01), real
+// seconds from the page's frames, never the game's (render/config.ts
+// `CARS`), so 4x does not speed them up, but pausing the game stops them
+// where they are. A test can stand the clock still: then the cars stand
+// still too, a filling view keeps filling anywhere in it however slow the
+// page is, and once the tries an answer gives are spent no car comes or
+// goes, so the view draws the same picture twice. A new assignment changes
+// only the cars spawned after it. Nothing here writes
 // state or sends a command (CLAUDE.md rules 2 and 8).
 //
 // A car turns through a junction on a curve, keeps a lane of each road and
@@ -84,6 +88,10 @@ export interface CarsView {
   preset: Preset;
   /** Whether the game runs: while it is paused the cars stand where they are. */
   running: boolean;
+  /** Seconds the motion clock moved this frame, which the cars drive by. The frame's own seconds if left out. */
+  clock?: number;
+  /** Whether the motion clock stands still. Then cars come into view only from the tries each answer gives (`CARS.frozenTriesPerCar`). */
+  frozen?: boolean;
 }
 
 /** A pop's trip a car may stand for, as `tripPopsMany` gave it. */
@@ -512,7 +520,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
 }
 
 export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
-  const random = generator(seed);
+  let random = generator(seed);
   let period: number = CARS.period;
   let list: Car[] = [];
   const drawList: CarDraw[] = [];
@@ -542,6 +550,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
    * edge of the view, so none appears on a stretch of road being watched.
    */
   let filling = 0;
+  /** Spawn tries left while the motion clock stands still, given afresh by each answer. */
+  let frozenTries = 0;
 
   // Routes, worked out on the mirror and kept until the roads or the traffic change.
   let routes: AssignedRoutes | null = null;
@@ -721,6 +731,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       sources = found;
       target = found.length === 0 ? 0 : Math.min(counts.most, Math.max(1, Math.round(total * counts.share)));
       if (fresh) filling = CARS.fillSeconds;
+      frozenTries = target * CARS.frozenTriesPerCar;
       asks++;
     } finally {
       if (gen === generation) asking = false;
@@ -821,9 +832,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (!state) return;
       // After a hidden tab or a long frame the cars go on from where they were, not all at once.
       const seconds = Math.min(elapsed, CARS.mostSecondsPerFrame);
+      const moved = Math.min(view.clock ?? elapsed, CARS.mostSecondsPerFrame);
       const radius = viewRadiusFor(view.height);
-      // Paused, the cars stand still; the view is still asked about and filled.
-      const driven = view.running ? seconds : 0;
+      // Paused, or with the clock standing, the cars stand still; the view is still asked about and filled.
+      const driven = view.running ? moved : 0;
       // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
       clock += driven;
       keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf));
@@ -872,8 +884,16 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const shown = perPop();
       // Within a few milliseconds of the frame: a route on a big city is worked out on this thread.
       const start = performance.now();
-      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, radius, shown);
-      filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - seconds);
+      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) {
+        // With the clock standing, a view fills from its answer's tries and then holds, so the picture holds too.
+        if (view.frozen === true) {
+          if (frozenTries <= 0) break;
+          frozenTries--;
+        }
+        spawn(state, view.x, view.z, radius, shown);
+      }
+      // The fill's time is the clock's: standing, every car fills in anywhere in view, however slow the page.
+      filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - moved);
       // A preset with fewer cars takes the newest off. A smaller target after a landing does not: the cars on
       // screen drive on until they arrive or leave the view, and none comes in until there are fewer (#643).
       const most = CAR_COUNTS[view.preset].most;
@@ -922,7 +942,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       forgetRoutes();
     },
     reset() {
-      // A new city: nothing asked about the old one is used, and its cars go.
+      // A new city: nothing asked about the old one is used, and its cars go. The picks start again from the seed,
+      // so a city opened twice fills a view with the same cars.
+      random = generator(seed);
+      frozenTries = 0;
       generation++;
       asking = false;
       askedAt = null;
