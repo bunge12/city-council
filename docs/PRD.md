@@ -186,7 +186,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M3 ✓ | Demand | M2 | Growth follows four demand bars for residential, commercial, office and industrial. Pops move in, take jobs, and leave when there are none. An all-residential city stalls. Each cell builds at the density it is zoned for. A first land value orders which lots fill. Population shows in the top bar and its history is graphed. Pops turn over at a steady yearly rate. The tools make sounds. |
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
-| M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline stays inside its time budget on the three scale cities. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
+| M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
 | M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
@@ -1721,7 +1721,7 @@ The M5 walkthrough (`e2e/m5-walkthrough.spec.ts`) runs the sixteen exit test ste
 
 The save and resume test (`packages/sim/test/m5-save-resume.test.ts`) runs a credited, funded city on seed 2026 through the assignment town's quarter, a diamond interchange, a plan of two avenues with one built, and a second plan whose corridor is reserved beside zoned ground, with the daily assignment run in the step and the travel table rebuilding a few nodes a step. It runs straight through, and again saved and loaded between an assignment's start and land ticks, on a tick of its landing, during a travel table rebuild and through the autosave's path. Every run ends on the straight run's hash, and its log replays to it from the seed.
 
-M5.5's spec, `docs/milestones/M5.5.md`, is next.
+M5.5's spec is [`docs/milestones/M5_5.md`](milestones/M5_5.md).
 
 ### M5.5 Look
 
@@ -1745,11 +1745,11 @@ The full detail shows in the street band. In the district and city bands the loo
 
 #### The work, in five layers
 
-About 35 to 40 issues, in this order, since each layer is judged in the light of the one before. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
+Nineteen issues, in this order, since each layer is judged in the light of the one before. The list below was first planned as about 35 to 40 issues. #653 combined them into eighteen, one issue per part of the renderer a pull request changes, and [M5_5.md](milestones/M5_5.md) says which issue does each item. #673 adds more models to the types that repeat most: plexes, density 2 and 3 residential, and density 1 mixed. Items marked "port" are adapted from Slop New York. The items of the look pass once planned for M6 are folded in.
 
 It starts with a vertical slice. One downtown block and one street of houses are taken to the full High look before the work fans out. If the house street cannot be made to look right, that shows in three issues and not thirty.
 
-The frame, about 9 issues:
+The frame, about 9 items:
 
 - [ ] The look lab: about eight fixed scenes and cameras, drawn at each preset by an evidence spec
 - [ ] The vertical slice
@@ -1761,7 +1761,7 @@ The frame, about 9 issues:
 - [ ] Physically based materials in place of Lambert, with a warm sun and a cool sky light tuned together
 - [ ] Water with a depth tint near the shore and a sun glint, and wave simulation at High (port)
 
-The ground, about 9 issues:
+The ground, about 9 items:
 
 - [ ] Asphalt with wear, cracks and patches, and road paint that fades (port)
 - [ ] Kerbs, and sidewalks with joints, lighter than the road (port)
@@ -1772,7 +1772,7 @@ The ground, about 9 issues:
 - [ ] Forest and yard trees to match
 - [ ] Parked cars in lots and along streets
 
-The buildings, about 11 issues:
+The buildings, about 11 items:
 
 - [ ] Curtain wall and masonry facade shaders with floor bands, and rooms behind the glass at High (port)
 - [ ] Shopfronts, awnings and signs on commercial ground floors (port)
@@ -1785,14 +1785,14 @@ The buildings, about 11 issues:
 - [ ] The simplified far models, in the same materials
 - [ ] Construction sites in the new look
 
-Life, about 4 issues:
+Life, about 4 items:
 
 - [ ] Car paint and glass on M5's traffic (port)
 - [ ] Clouds, and their shadows drifting over the map
 - [ ] Smoke, steam and moving water
 - [ ] Trees that sway in the street band
 
-The interface, about 4 issues:
+The interface, about 4 items:
 
 - [ ] A type scale, an icon set and one panel style for the bars, panels and readouts
 - [ ] Overlay legends and the build bar in that style
@@ -1803,12 +1803,12 @@ The interface, about 4 issues:
 
 - All of it is client work. Nothing touches `packages/sim`, the snapshot version or a replay, so saves and shared cities are unaffected.
 - Every feature names its preset in `VISUAL_FEATURES`, and nothing expensive lands in Low.
-- The render pipeline has a time budget. The proposed figure is 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city. The pipeline issue measures it and sets the real figure in `budgets.json`.
+- The render pipeline has a time budget. The proposed figure is 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city. No CI runner has a GPU, so the figure goes in the client's `frame-budgets.json` and is reported, not held (#672). CI holds what it can count: render passes, render target memory, draw calls and triangles.
 - WebGL 2 keeps working. Slop New York dropped it. We do not.
 - three.js stays pinned. Slop New York follows a development build of r188. If a ported feature needs a newer version, moving the pin is an issue of its own.
 - Every look pull request posts the look lab's pictures, before and after, from the same cameras.
 
-**Exit test.** The look lab scenes are approved at all three presets. The pipeline is inside its budget on the 50,000, 200,000 and 500,000 resident cities. The interface is restyled. The M0 to M5 walkthroughs pass.
+**Exit test.** The look lab scenes are approved at all three presets. The pipeline's GPU time is reported against its budget, and its countable figures are inside theirs on the 50,000, 200,000 and 500,000 resident cities. The interface is restyled. The M0 to M5 walkthroughs pass.
 
 **Risks.**
 

@@ -78,7 +78,7 @@ M5, traffic, is done:
 - Traffic and industry sounds at street level and a city hum further out
 - Scale checks of the routing on the three test cities, the largest with 500,000 residents
 
-M5.5, the look, is next: the city made to look real in daylight, with no change to the sim. Its spec will be written in docs/milestones/M5.5.md.
+M5.5, the look, is in progress: the city made to look real in daylight, with no change to the sim. It has 19 issues, worked in five layers: light and atmosphere first, then the ground, the buildings, what moves, and the interface. A look lab draws a fixed set of scenes at every preset, so each change shows before and after. One downtown block and one street of houses are taken to the full look first, for the project owner to approve before the rest starts. Low stays bare, Balanced gets most of the look, and High all of it. The spec is [docs/milestones/M5_5.md](docs/milestones/M5_5.md).
 
 ## Roadmap
 
@@ -92,7 +92,7 @@ Fourteen milestones, built in order. There are no dates. The full table, with th
 | M3 | Demand | Done |
 | M4 | Economy | Done |
 | M5 | Traffic | Done |
-| M5.5 | Look | |
+| M5.5 | Look | In progress |
 | M5.6 | Interchange and roundabout tools | |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
@@ -139,8 +139,8 @@ The whole plan rests on one rule. `sim` takes commands and produces state, and i
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestone just closed: [docs/milestones/M5.md](docs/milestones/M5.md). M5.5's spec comes next
-- The ones before it: [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
+- The milestone in progress: [docs/milestones/M5_5.md](docs/milestones/M5_5.md)
+- The ones before it: [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 MIT licensed.
