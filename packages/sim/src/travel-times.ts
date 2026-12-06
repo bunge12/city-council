@@ -448,8 +448,9 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const index = tt.index;
   let n = 0;
   for (let node = 0; node < limit; node++) if (mark[node] !== 0) index[node] = n++;
-  // A node where a highway ramp meets a highway is two, one for each
-  // carriageway (roads/carriageways.ts): its second after every node.
+  // A node where a highway ramp meets a highway, or two highway segments
+  // meet, is two, one for each carriageway (roads/carriageways.ts): its
+  // second after every node.
   const sides = carriagewaysOf(net);
   const split = sides.nodes;
   const second = new Map<number, number>();

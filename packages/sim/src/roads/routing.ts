@@ -24,7 +24,8 @@
 // the machine.
 //
 // Where a highway ramp meets a highway the search keeps to the carriageway
-// the ramp joins (carriageways.ts). It walks such a node as two: its own id
+// the ramp joins, and where two highway segments meet it keeps going
+// (carriageways.ts). It walks such a node as two: its own id
 // for carriageway 0 and its id plus the node id limit for carriageway 1, and
 // a way leaves only from the carriageway its segment leaves.
 //
