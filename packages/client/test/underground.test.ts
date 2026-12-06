@@ -21,7 +21,7 @@ import {
   type SimState,
 } from "@city-council/sim";
 import { ROADS } from "../src/render/config";
-import { PROP_STRIDE, buildOutlineChunk, buildRoadChunk, buildStreetChunk, chunkAt, isBelow, nodeBelow, portalAt } from "../src/render/road-geometry";
+import { PROP_STRIDE, buildOutlineChunk, buildRoadChunk, buildStreetChunk, chunkAt, isBelow, nodeBelow, portalAt, wingReach } from "../src/render/road-geometry";
 import { createRoadLayer } from "../src/render/road-meshes";
 import { pickSegment, type PickView } from "../src/tools/pick-segment";
 import { shortcutFor } from "../src/ui/shortcuts";
@@ -290,6 +290,29 @@ describe("a tunnel's portal", () => {
       expect(p[i] ?? 0).toBeGreaterThan(back - 0.01);
       expect(Math.abs((p[i + 2] ?? 0) - Z)).toBeLessThan(side + 0.01);
     }
+  });
+
+  it("runs its wing walls out beside a road that only runs on into it", () => {
+    const length = net.segLength[ramp] ?? 0;
+    const at = portalAt(net, ramp, length, 0, length);
+    expect(at).not.toBeNull();
+    if (at) expect(wingReach(net, ramp, at, 0, length)).toBe(ROADS.portals.wingLength);
+  });
+
+  it("keeps out of the junction the road coming in starts at", () => {
+    // A street north to south at x = 4250, and the ramp leaving it east at a T.
+    const t = cityWith([
+      { from: [4250, Z - 100], to: [4250, Z + 100] },
+      { from: [4250, Z], to: [4450, Z], toLevel: "tunnel" },
+    ]);
+    const tRamp = segmentsAt(t, LEVEL_GROUND, LEVEL_TUNNEL)[0] ?? NONE;
+    expect(tRamp).not.toBe(NONE);
+    const q = buildRoadChunk(t.roads, terrain, chunkAt(4250, Z), [tRamp], []).portals.positions;
+    expect(q.length).toBeGreaterThan(0);
+    // Nothing of the portal stands west of the junction's cut on the ramp, out over the street it meets.
+    let west = Infinity;
+    for (let i = 0; i < q.length; i += 3) west = Math.min(west, q[i] ?? 0);
+    expect(west).toBeGreaterThan(4250);
   });
 
   it("keeps the street lights of the road coming in clear of its opening", () => {
