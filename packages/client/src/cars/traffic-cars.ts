@@ -316,6 +316,12 @@ export interface CarsReport {
   asks: number;
   /** The cars the view should carry. */
   target: number;
+  /**
+   * Whether the view holds every car it will get while it and the clock stand still: above the height cars are
+   * drawn to; or answered since the last reset, nothing out, and the fill done (with the clock standing, its tries
+   * spent or the target met). The look lab waits for it before a picture (M5.5-01).
+   */
+  filled: boolean;
   /** The segments asked about with their share of the cars and the trips found on them. */
   sources: { seg: number; weight: number; trips: number }[];
   followed: number | null;
@@ -552,6 +558,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let filling = 0;
   /** Spawn tries left while the motion clock stands still, given afresh by each answer. */
   let frozenTries = 0;
+  /** Whether an answer has landed since the last reset or change of period, and whether the view is filled (CarsReport.filled). */
+  let answered = false;
+  let filled = false;
 
   // Routes, worked out on the mirror and kept until the roads or the traffic change.
   let routes: AssignedRoutes | null = null;
@@ -733,6 +742,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (fresh) filling = CARS.fillSeconds;
       frozenTries = target * CARS.frozenTriesPerCar;
       asks++;
+      answered = true;
     } finally {
       if (gen === generation) asking = false;
     }
@@ -863,6 +873,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (view.height >= CARS.highest) {
         // Cars vanish high up; what was asked is asked again on the way back down.
         clear();
+        filled = true;
         if (asking) generation++;
         asking = false;
         askedAt = null;
@@ -894,6 +905,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       }
       // The fill's time is the clock's: standing, every car fills in anywhere in view, however slow the page.
       filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - moved);
+      filled = answered && !asking && (list.length >= goal || (view.frozen === true && frozenTries <= 0));
       // A preset with fewer cars takes the newest off. A smaller target after a landing does not: the cars on
       // screen drive on until they arrive or leave the view, and none comes in until there are fewer (#643).
       const most = CAR_COUNTS[view.preset].most;
@@ -946,6 +958,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       // so a city opened twice fills a view with the same cars.
       random = generator(seed);
       frozenTries = 0;
+      answered = false;
+      filled = false;
       generation++;
       asking = false;
       askedAt = null;
@@ -965,6 +979,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       period = next;
       generation++;
       asking = false;
+      answered = false;
+      filled = false;
       sources = [];
       target = 0;
       filling = 0;
@@ -972,6 +988,6 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       clear();
       forgetRoutes();
     },
-    report: () => ({ asking, asks, target, sources: sources.map((s) => ({ seg: s.seg, weight: s.weight, trips: s.trips.length })), followed: followedId }),
+    report: () => ({ asking, asks, target, filled, sources: sources.map((s) => ({ seg: s.seg, weight: s.weight, trips: s.trips.length })), followed: followedId }),
   };
 }

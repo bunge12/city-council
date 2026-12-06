@@ -810,9 +810,13 @@ async function frozenCars(): Promise<void> {
     return cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }));
   };
   const cars = make();
+  // Nothing is filled until the view's answer lands and its tries are spent.
+  cars.update(1 / 30, view);
+  expect(cars.report().filled).toBe(false);
   const first = await filled(cars);
   expect(first.length).toBeGreaterThan(0);
   expect(cars.report().target).toBeGreaterThan(0);
+  expect(cars.report().filled).toBe(true);
   // However many more frames pass, no car moves, comes or goes, though the fill's seconds have long run out on the frames.
   for (let k = 0; k < 30 * CARS.fillSeconds * 4; k++) cars.update(1 / 30, view);
   expect(cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
@@ -824,8 +828,11 @@ async function frozenCars(): Promise<void> {
   }
   for (let k = 0; k < 1200; k++) again.update(1 / 60, view);
   expect(again.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
-  // So does the first after a reset.
+  // So does the first after a reset, which is not filled again until its own answer lands, though it was asked before.
   cars.reset();
+  cars.update(1 / 30, view);
+  expect(cars.report().filled).toBe(false);
+  expect(cars.report().asks).toBeGreaterThan(0);
   expect(await filled(cars)).toEqual(first.map((c) => ({ ...c, id: c.id + first.length })));
   // Stepped by hand, the clock moves the cars by the step.
   const car = cars.cars().find((c) => c.leader < 0 && c.rate === 1);
@@ -833,4 +840,9 @@ async function frozenCars(): Promise<void> {
   const at = car.seconds;
   cars.update(1 / 30, { ...view, clock: 0.1 });
   expect(car.seconds).toBeCloseTo(at + 0.1, 9);
+  // Above the height cars are drawn to, a view has none and nothing more comes: it is filled.
+  cars.reset();
+  cars.update(1 / 30, { ...view, height: CARS.highest + 1 });
+  expect(cars.report()).toMatchObject({ filled: true });
+  expect(cars.cars()).toHaveLength(0);
 }

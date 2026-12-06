@@ -34,8 +34,7 @@ interface Figures {
   triangles: number;
 }
 interface CarsReport {
-  asks: number;
-  asking: boolean;
+  filled: boolean;
   cars: { id: number; x: number; z: number }[];
 }
 declare const window: {
@@ -48,6 +47,7 @@ declare const window: {
     motionClock(): { seconds: number; frozen: boolean } | null;
   };
 };
+declare function requestAnimationFrame(callback: () => void): number;
 declare const document: {
   body: { dataset: Record<string, string | undefined> };
   querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
@@ -70,8 +70,8 @@ const BACKENDS = [
   { name: "webgpu", query: "" },
   { name: "webgl2", query: "webgl" },
 ] as const;
-/** How long the cars of a view get to fill and hold before the camera is drawn. */
-const CARS_FILL_MS = 60_000;
+/** How long the cars of a view get to fill before the spec gives up: a hang, not a speed. */
+const CARS_FILL_MS = 120_000;
 
 /** One picture's entry in figures.json. */
 interface FigureEntry extends Figures {
@@ -114,23 +114,20 @@ async function usePreset(page: Page, preset: string): Promise<void> {
   console.log(`look lab: ${preset} on screen in ${((Date.now() - start) / 1000).toFixed(1)} s`);
 }
 
-/** Waits until the cars of the view have been asked about and stand: the same cars in the same places twice running. */
+/**
+ * Waits until the cars of the view are filled (`CarsReport.filled`: asked about since the reset, answered, and
+ * their tries spent, or above the height cars are drawn to), then checks they hold over a few frames of the loop.
+ * Counted in frames, not seconds: a WebGPU frame in software can take longer than a second.
+ */
 async function carsStand(page: Page): Promise<number> {
-  const read = () => page.evaluate(() => JSON.stringify(window.cityCouncil.cars().cars.map((c) => [c.id, c.x, c.z])));
-  const end = Date.now() + CARS_FILL_MS;
-  let last = "";
-  while (Date.now() < end) {
-    const report = await page.evaluate(() => {
-      const c = window.cityCouncil.cars();
-      return { asked: c.asks > 0 && !c.asking, n: c.cars.length };
-    });
-    const now = await read();
-    if (report.asked && now === last) return report.n;
-    last = now;
-    await page.waitForTimeout(1_000);
-  }
-  // Above the height cars are drawn to nothing is asked: a view without cars stands too.
-  return page.evaluate(() => window.cityCouncil.cars().cars.length);
+  await page.waitForFunction(() => window.cityCouncil.cars().filled, null, { timeout: CARS_FILL_MS });
+  return page.evaluate(async () => {
+    const read = () => JSON.stringify(window.cityCouncil.cars().cars.map((c) => [c.id, c.x, c.z]));
+    const before = read();
+    for (let f = 0; f < 3; f++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (read() !== before) throw new Error("the cars moved after the view was filled");
+    return window.cityCouncil.cars().cars.length;
+  });
 }
 
 /** The debug panel's feature list as the page shows it now. */
