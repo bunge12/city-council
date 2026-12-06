@@ -424,6 +424,12 @@ async function openCity(id: string): Promise<void> {
   reloadInto(result.city.id, `Opened "${result.city.name}" at tick ${result.city.tick}.`);
 }
 
+/** Gives the running city a new name, or says why not. No reload: the top bar and the list follow the status. */
+async function renameCity(name: string): Promise<string | null> {
+  const result = await saves.renameCity(name);
+  return result.ok ? null : result.error;
+}
+
 try {
   const note = sessionStorage.getItem(RELOAD_NOTE_KEY);
   sessionStorage.removeItem(RELOAD_NOTE_KEY);
@@ -727,6 +733,7 @@ const services: AppServices = {
   importCityFile,
   newCity,
   openCity,
+  renameCity,
   roadTool,
   gridTool,
   editTool,

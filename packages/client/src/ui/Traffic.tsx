@@ -84,8 +84,8 @@ export function TrafficLegend() {
       </table>
       <p className="hint">
         {landed
-          ? "Each road's cars in the period over what it can carry. A road in its own colour carries none, or has no figures yet: it is new or changed since the last routing. Click a road to see where its traffic comes from and goes to, and the routes through it."
-          : "No traffic yet: the city's trips are routed once a game day, and the first routing has not landed."}
+          ? "Click a road to see where its traffic comes from and goes to."
+          : "No traffic yet."}
       </p>
     </section>
   );
@@ -194,9 +194,10 @@ function TripEnds({ title, kind, ends, total, at, more }: { title: string; kind:
 }
 
 /**
- * What the panel says of the routes through its road drawn on the map
- * (#621): how many, of how many, a swatch for each way's colour, and how
- * many miss the road, or find no route, when routed again on the copy.
+ * The key to the routes through its road drawn on the map (#621): a swatch
+ * for each way's colour. How many are drawn, of how many, and how many miss
+ * the road or find no route when routed again on the copy, are on data
+ * attributes, for tests.
  */
 function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: number; name: string }[] }) {
   return (
@@ -208,16 +209,6 @@ function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: numbe
       data-astray={String(routes.astray)}
       data-unrouted={String(routes.unrouted)}
     >
-      <p className="hint">
-        {routes.routable === 0
-          ? "No route through this road to draw: its trips stay inside one zone."
-          : routes.listed === routes.routable
-            ? `The map draws ${routes.listed === 1 ? "the route" : `all ${routes.listed} routes`} through this road, wider for more cars.`
-            : `The map draws the ${routes.listed} busiest of the ${routes.routable} routes through this road, up to ${TRAFFIC_SCALE.routes.most} each way, wider for more cars.`}
-        {routes.astray > 0 ? ` ${routes.astray} of them ${routes.astray === 1 ? "misses this road, or drives it" : "miss this road, or drive it"} the other way, when routed again now.` : ""}
-        {routes.unrouted > 0 ? ` ${routes.unrouted} of them ${routes.unrouted === 1 ? "finds" : "find"} no route at all when routed again now, and ${routes.unrouted === 1 ? "is" : "are"} not drawn.` : ""}
-        {routes.astray + routes.unrouted > 0 ? " The roads or the city have changed since that routing, or the routing disagrees with itself." : ""}
-      </p>
       {routes.drawn > 0 && (
         <div className="legend-marks">
           {ways.map((w) => (
@@ -333,10 +324,6 @@ export function TrafficPanel() {
           </tr>
         </tbody>
       </table>
-      <p className="hint source">
-        Where it comes from and goes to is from the last day's routing of the {periodLabel.toLowerCase()}, each way apart, with the city's people as they are now. The cars above blend that
-        day with the days before, so the two can differ.
-      </p>
       {current?.status !== "done" ? (
         <p className="waiting" id="traffic-waiting" role="status">
           Asking the sim which trips use this road…
@@ -347,11 +334,7 @@ export function TrafficPanel() {
         </p>
       ) : summary ? (
         <>
-          <p className="hint" id="traffic-pairs" data-cars={String(summary.cars)} data-pairs={String(summary.pairs)} data-ms={current.ms.toFixed(0)}>
-            {formatCars(summary.cars)} cars on {summary.pairs} {summary.pairs === 1 ? "pair" : "pairs"} of zones in that routing
-            {summary.freight >= 0.5 ? `, ${formatCars(summary.freight)} of them freight` : ""}.
-          </p>
-          <div className="legend-marks">
+          <div className="legend-marks" id="traffic-pairs" data-cars={String(summary.cars)} data-pairs={String(summary.pairs)} data-ms={current.ms.toFixed(0)}>
             <span>
               <span className="swatch" style={{ background: hex(TRAFFIC_SCALE.marks.origin) }} /> comes from
             </span>

@@ -171,7 +171,6 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const panel = page.locator("#traffic-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute("data-segment", String(avenue));
-  await expect(panel).toContainText("last day's routing");
   await expect(panel).toHaveAttribute("data-status", "done", { timeout: 60_000 });
   // A column a direction: the northbound one holds the cars the readout gave.
   const ways = page.locator("#traffic-ways");
@@ -227,7 +226,7 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   await look(page, mid.x, mid.z, 2200);
   await attach(page, testInfo, "4b the routes through the avenue, further out");
   await routes.scrollIntoViewIfNeeded();
-  await attach(page, testInfo, "4c the panel's note on the routes it draws");
+  await attach(page, testInfo, "4c the panel's key to the routes it draws");
 
   // Its close button puts it, its marks and its routes away.
   await page.locator("#traffic-panel .close").click();

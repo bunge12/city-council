@@ -99,6 +99,17 @@ export interface OpenCityRequest {
 }
 
 /**
+ * Page to worker: give the running city a new name. The name is trimmed,
+ * and a name that is empty, too long or another saved city's is refused.
+ */
+export interface RenameCityRequest {
+  channel: typeof SAVES_CHANNEL;
+  type: "rename";
+  requestId: number;
+  name: string;
+}
+
+/**
  * Page to worker, once, when the page was opened with a city file's address
  * (`?load=`): the file, for the worker to store and open in place of the
  * city it would otherwise open, so the page does not reload into it. `bytes`
@@ -124,7 +135,7 @@ export function parseLoadFile(raw: unknown): LoadFileMessage | null {
   return { channel: SAVES_CHANNEL, type: "load", fileName, bytes, error };
 }
 
-export type ToSaver = SaveRequest | ExportRequest | ImportRequest | NewCityRequest | OpenCityRequest;
+export type ToSaver = SaveRequest | ExportRequest | ImportRequest | NewCityRequest | OpenCityRequest | RenameCityRequest;
 
 /** Worker to page. */
 export interface StatusMessage {
@@ -160,6 +171,14 @@ export interface SwitchReply {
   type: "switched";
   requestId: number;
   result: { ok: true; city: CityMeta } | { ok: false; error: string };
+}
+
+/** Worker to page: the answer to a `RenameCityRequest`, with the name the city now has. */
+export interface RenameReply {
+  channel: typeof SAVES_CHANNEL;
+  type: "renamed";
+  requestId: number;
+  result: { ok: true; name: string } | { ok: false; error: string };
 }
 
 /**
@@ -206,7 +225,7 @@ export function isDerivedStage(stage: unknown): stage is DerivedStage {
   return (DERIVED_STAGES as readonly unknown[]).includes(stage);
 }
 
-export type FromSaver = StatusMessage | ExportReply | ImportReply | SwitchReply | OpeningMessage | LoadingMessage | ReadingMessage;
+export type FromSaver = StatusMessage | ExportReply | ImportReply | SwitchReply | RenameReply | OpeningMessage | LoadingMessage | ReadingMessage;
 
 export type PageSaveTransport = SimTransport<ToSaver | LoadFileMessage, FromSaver>;
 export type WorkerSaveTransport = SimTransport<FromSaver, unknown>;
@@ -243,6 +262,11 @@ export function parseSaveRequest(raw: unknown): ToSaver | null {
       const { id } = message;
       if (typeof id !== "string") return null;
       return { channel: SAVES_CHANNEL, type: "open", requestId, id };
+    }
+    case "rename": {
+      const { name } = message;
+      if (typeof name !== "string") return null;
+      return { channel: SAVES_CHANNEL, type: "rename", requestId, name };
     }
     default:
       return null;
