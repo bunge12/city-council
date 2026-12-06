@@ -1139,13 +1139,13 @@ None adds state: each reads what the sim keeps, so the snapshot version does not
 
 | Measurement | 50,000 | 200,000 | 500,000 | Budget |
 | --- | --- | --- | --- | --- |
-| A step, mean over two game days | 0.22 to 0.34 ms | 1.1 to 1.6 ms | 2.2 to 2.8 ms | 20 ms tick |
-| A step, worst | 2.6 to 5.7 ms | 7.7 to 9.2 ms | 6.3 to 10.8 ms. 16 to 23 ms on tick 4899 before #354 | 20 ms tick |
+| A step, mean over two game days | 1.11 ms | 2.57 ms | 3.39 ms | 20 ms tick |
+| A step, worst | 14.3 ms | 15.5 ms | 15.8 ms | 20 ms tick |
 | Demand, worst | 0.04 ms | 0.04 to 0.05 ms | 0.09 to 0.12 ms, over once | 0.1 ms |
 | The grower, worst | 0.3 to 0.6 ms | 1.3 to 1.6 ms | 2.1 to 3.2 ms. 7.5 to 9.7 ms before #354, and 4.6 to 7.5 ms between #354 and #371 (#366) | 5 ms |
 | Arrivals, worst | 0.4 to 5.3 ms, **over** once | 5.8 to 6.2 ms, **over** both runs | 3.2 to 4.0 ms, over once by 0.02 ms (#372) | 4 ms |
 | Job matching, worst | 2.0 to 2.5 ms | 0.5 to 0.8 ms | 1.0 to 1.1 ms. 7.1 to 10.6 ms before #354 | 10 ms |
-| Satisfaction, worst | 0.1 to 0.2 ms | 1.0 to 7.6 ms, over once | 1.2 to 1.8 ms | 4 ms |
+| Satisfaction, worst | 1.3 ms | 3.2 ms | 6.3 ms, 2 ticks past | 4 ms |
 | Vacancy, worst | 0.06 to 0.08 ms | 0.2 to 1.5 ms | 0.3 to 0.4 ms | 4 ms |
 | Turnover, worst | 0.1 ms | 0.2 to 3.4 ms | 0.4 to 0.5 ms | 4 ms |
 | Land value, worst | 0 ms | 0.03 ms | 0.01 ms | 2 ms |
@@ -1155,7 +1155,7 @@ None adds state: each reads what the sim keeps, so the snapshot version does not
 | The travel table's rebuild after one `BuildRoad` | 512 steps, 659 to 732 ms in all, worst travel step 3.9 to 5.5 ms, worst tick 13.2 to 13.5 ms | 512 steps, 772 to 833 ms, 4.4 to 7.5 ms, 11.7 to 13.2 ms | 512 steps, 622 to 670 ms, 4.5 to 5.3 ms, 12.9 to 19.0 ms. 19 to 38 ms before #363 and #367 (#364) | 20 ms tick |
 | A game day's deltas | 184 KB, the largest 2 KB | 206 KB, 2 KB | 212 KB, 2 KB | none |
 | Snapshot | 11.1 MB | 12.8 MB | 14.7 MB | none |
-| An autosave in the worker: the capture on its tick, the worst part between ticks, all parts | 4.6 to 5.4 ms, 4.1 to 5.8 ms, 32 to 34 ms | 4.6 to 5.2 ms, 4.9 to 6.8 ms, 30 to 31 ms | 4.6 to 4.7 ms, 6.0 to 7.0 ms, 32 to 38 ms | 20 ms tick, each part |
+| An autosave in the worker: the wait for the job in flight, the capture, the worst part between ticks | 195 ms, 12.2 ms, 26.5 ms, **over** | 397 ms, 12.5 ms, 24.3 ms, **over** | 683 ms, 13.2 ms, 23.5 ms, **over** | 20 ms tick, each part |
 | A save from the page, the snapshot and the write to IndexedDB, three in a row | 318, 396, 329 ms | 405, 390, 312 ms | 565, 507, 409 ms | off the tick |
 | Opening the city file, until the city is drawn and the worker has loaded it | 13.3 s | 13.9 s | 13.1 s | 30 s on the Low class |
 | The step's systems in the browser at 4x for 20 s, as the deltas carry them: one step in two or three, read once a frame, without the delta's own work | 0.41 ms mean, 4.3 ms worst | 1.05 ms, 6.4 ms | 1.67 ms, 8.0 ms | 20 ms tick |
@@ -1367,14 +1367,14 @@ Changed in M3-21 (#192): 17,000 a game year is no longer a ceiling. A healthy to
 | --- | --- | --- | --- | --- |
 | A step, mean over two game days | 0.33 to 0.34 ms | 1.25 to 1.33 ms | 2.59 to 2.94 ms | 20 ms tick |
 | A step, worst | 0.97 to 0.99 ms | 3.5 to 4.3 ms | 6.4 to 17.7 ms, on the first tick the bench times | 20 ms tick |
-| The tax sweep, mean and worst | 0.05 ms, 0.17 to 0.19 ms | 0.16 to 0.17 ms, 0.42 to 1.02 ms, **over** once | 0.32 to 0.39 ms, 1.11 to 1.69 ms, **over** both runs (#454) | 1 ms |
+| The tax sweep, mean and worst | 0.15 ms, 9.4 ms, **over**, 2 ticks past | 0.25 ms, 1.07 ms, 1 tick past | 0.31 ms, 0.81 ms | 1 ms |
 | Upkeep, worst | 0.24 ms | 0.29 to 0.30 ms | 0.56 to 0.83 ms | 1 ms |
 | Satisfaction with its tax and displacement inputs, worst | 0.16 to 0.19 ms | 0.44 to 0.67 ms | 1.6 to 1.9 ms | 4 ms |
 | The other systems' worst | all inside their shares | all inside | arrivals 9.5 ms and vacancy 6.2 ms once each on the bench's first timed ticks, inside in the other run | their shares |
 | The worker's tick, step and delta together, over a game day | 0.76 to 0.91 ms mean, 1.7 to 5.1 ms worst | 1.5 to 1.8 ms, 2.4 to 3.9 ms | 2.5 to 2.6 ms, 3.9 to 4.4 ms | 20 ms tick |
 | One `BulldozeBuilding` at its cap over occupied buildings, at the eminent domain price, the treasury first topped up by its price so the overdraft does not refuse it | 1,000 buildings of 16,688 people, $2.71B: 15.6 to 25.2 ms for the tick that applies it, the command 6.4 to 10.2 ms | 1,000 of 19,827, $2.99B: 23.0 to 23.2 ms, 8.0 to 8.5 ms | 1,000 of 26,724, $3.37B: 14.1 to 24.7 ms, 4.8 to 8.4 ms. **Over** in three of six (#452) | 20 ms tick |
 | The game day after it | worst tick 8.0 to 10.9 ms, satisfaction 2.6 to 5.2 ms | 6.8 to 7.9 ms, 3.4 to 3.8 ms | 7.5 to 7.7 ms, 2.4 to 4.7 ms | 20 ms tick, 4 ms satisfaction |
-| The travel table's rebuild after one `BuildRoad`, worst tick | 16.7 to 25.4 ms | 17.2 to 25.7 ms | 18.4 to 19.8 ms. **Over** in two of six (#453; since #453, 11.6 to 19.1 ms over nine runs, none over) | 20 ms tick |
+| The travel table's rebuild after one `BuildRoad`, worst tick | 17.0 ms | 47.4 ms, **over** | 25.5 ms, **over** | 20 ms tick |
 | Clearing the occupied house farthest from the centre, and the occupied tower nearest it | $549K, $47.1M | $503K, $62.4M | $283K, $131.2M | none |
 | The budget overlay's figures for every block and chunk, in Node | 14.5 to 31.2 ms | 28.7 to 52.6 ms | 44.5 to 50.7 ms | aim 50 ms on the 500,000 city (M4-18) |
 | The budget overlay's figures in the page, the first time it is turned on and the second | 33 to 37 ms, 9 to 14 ms | 36 to 49 ms, 16 to 22 ms | 43 to 49 ms, 22 ms | aim 50 ms |
@@ -1670,7 +1670,7 @@ Roads alone cannot carry a dense city. A density 3 district produces more peak t
 
 #### M5 exit numbers
 
-**M5 exit numbers** (issue M5-23, #487). Measured on the three scale cities of M3-20, with M4-20's money in them, on the development container: a 4-core Intel Xeon at 2.1 GHz with no GPU, drawing in software. The sim's figures are runs of `pnpm bench` (`packages/client/test/scale-cities.bench.ts`) on the close-out branch, two for most rows. The job worker's own rows, its work and the land ticks' wait, are from the last run alone: before it, each city's run shared one job worker with the run before, the cities' jobs have the same ids, and a job could take the output of one an earlier run left in flight. Each run now has a worker of its own. The browser's are one run of `e2e/scale-checkpoints.ts` in the perf project. Since M5-23 the bench's checkpoint host runs its background jobs in a job worker over a port it pumps itself, as the page does, so the assignment's work no longer lands in a step it times. The cities hold 50,031 residents in 14,992 pops and 7,669 buildings, 200,117 in 49,637 and 29,094, and 500,298 in 93,149 and 47,776.
+**M5 exit numbers** (issue M5-23, #487). Measured on the three scale cities of M3-20, with M4-20's money in them, on the development container: a 4-core Intel Xeon at 2.1 GHz with no GPU, drawing in software. The sim's figures are from one run of `pnpm bench` (`packages/client/test/scale-cities.bench.ts`) on the M5 review branch (#652), after #626, #627, #628 and #646 landed; the close-out branch's two runs had the step's mean at 0.98 to 3.96 ms, the tax sweep's worst at 5.8 to 12.8 ms on every city and `BulldozeBuilding` at its old cap of 1,000 at 15 to 26 ms. The rows measured in the page (a save from the page, opening the city file, the step in the browser, the traffic overlay, `segmentTrips`, the cars, memory and frame time) and the budget overlay's page figures are still the close-out's. The job worker's own rows, its work and the land ticks' wait, are from the last run alone: before it, each city's run shared one job worker with the run before, the cities' jobs have the same ids, and a job could take the output of one an earlier run left in flight. Each run now has a worker of its own. The browser's are one run of `e2e/scale-checkpoints.ts` in the perf project. Since M5-23 the bench's checkpoint host runs its background jobs in a job worker over a port it pumps itself, as the page does, so the assignment's work no longer lands in a step it times. The cities hold 50,031 residents in 14,992 pops and 7,669 buildings, 200,117 in 49,637 and 29,094, and 500,298 in 93,149 and 47,776.
 
 | Measurement | 50,000 | 200,000 | 500,000 | Budget |
 | --- | --- | --- | --- | --- |
@@ -1678,17 +1678,17 @@ Roads alone cannot carry a dense city. A density 3 district produces more peak t
 | A step, worst | 12.3 to 13.0 ms | 11.7 to 12.0 ms | 14.5 to 15.6 ms | 20 ms tick |
 | The tax sweep, mean and worst | 0.22 ms, 5.8 to 7.4 ms, **over** | 0.31 ms, 6.0 to 6.6 ms, **over** | 0.51 to 0.53 ms, 9.2 to 12.8 ms, **over** (#626) | 1 ms |
 | Satisfaction, worst | 2.6 to 4.4 ms, once past in one run | 2.4 to 2.8 ms | 5.7 to 6.9 ms, past in both runs | 4 ms |
-| Background jobs on the start tick, the assignment's input copied out of state and posted | 2.0 to 9.5 ms, 8.6 MB | 2.8 to 5.1 ms, 9.5 MB | 3.5 to 5.5 ms, 10.4 MB | 20 ms tick |
-| The assignment's work in the job worker | 0.30 to 0.32 s | 0.69 to 0.71 s | 1.21 to 1.23 s | 2.4 s, its window at 4x |
+| Background jobs on the start tick, the assignment's input copied out of state and posted | 2.4 to 4.0 ms, 8.6 MB | 2.6 to 2.8 ms, 9.5 MB | 3.5 ms, 10.4 MB | 20 ms tick |
+| The assignment's work in the job worker | 0.26 to 0.32 s | 0.61 to 0.65 s | 1.13 s | 2.4 s, its window at 4x |
 | The first land tick's wait for it | none | none | none | none |
-| The worst of its four land ticks | 6.4 to 10.0 ms | 7.4 to 8.3 ms | 12.2 to 13.2 ms | 20 ms tick |
-| The same work on one thread, as a server runs it | 0.46 to 0.55 s | 1.20 to 1.30 s | 2.14 to 2.23 s | none |
-| Its CPU over a game hour, 360 game days | 170 to 187 s | 438 to 501 s | 779 to 898 s | none (M10) |
-| The worker's tick over a game day, mean and worst | 1.17 to 1.43 ms, 13.2 to 18.4 ms | 2.55 to 2.64 ms, 12.4 ms | 3.74 to 4.86 ms, 15.5 to 20.6 ms | 20 ms tick |
+| The worst of its four land ticks | 3.6 to 4.8 ms | 6.0 to 8.8 ms | 9.5 to 11.1 ms | 20 ms tick |
+| The same work on one thread, as a server runs it | 0.48 to 0.50 s | 1.06 to 1.18 s | 1.86 to 1.87 s | none |
+| Its CPU over a game hour, 360 game days | 176 s | 403 s | 671 s | none (M10) |
+| The worker's tick over a game day, mean and worst | 1.68 ms, 14.8 ms | 3.36 ms, 19.3 ms | 4.14 ms, 17.7 ms | 20 ms tick |
 | The travel table's rebuild after one `BuildRoad`, worst tick | 20.0 to 22.9 ms, **over** | 28.3 to 38.7 ms, **over** | 47.6 to 48.5 ms, **over** (#627) | 20 ms tick |
-| One `BulldozeBuilding` at its cap, the tick that applies it | 16.8 to 17.9 ms | 15.0 to 15.1 ms | 24.2 to 26.0 ms | 20 ms tick |
-| `previewPlan` on a plan of 200 items, fastest and slowest of three | 235 to 359 ms | 247 to 366 ms | 255 to 289 ms | 20 ms on the 30,000 segment city, reported, about 200 ms there (M5-02) |
-| The budget overlay's figures, in Node and in the page the first time and the second | 17 to 28 ms; 28, 8 ms | 30 to 44 ms; 42, 17 ms | 31 to 62 ms; 74, 29 ms, past the aim (#629) | aim 50 ms |
+| One `BulldozeBuilding` at its cap, 500 since #646, the tick that applies it | 10.5 ms | 10.7 ms | 14.3 ms | 20 ms tick |
+| `previewPlan` on a plan of 200 items, fastest and slowest of three | 215 to 321 ms | 240 to 266 ms | 199 to 230 ms | 20 ms on the 30,000 segment city, reported, about 200 ms there (M5-02) |
+| The budget overlay's figures, in Node and in the page the first time and the second | 16 to 17 ms; 28, 8 ms | 31 to 39 ms; 42, 17 ms | 27 to 31 ms; 74, 29 ms, the page past the aim (#629) | aim 50 ms |
 | A game day's deltas, and the largest | 8.2 MB, 2.1 MB | 8.2 MB, 2.1 MB | 8.2 MB, 2.1 MB | none |
 | Snapshot | 25.7 MB | 27.7 MB | 29.8 MB | none |
 | An autosave in the worker: the wait for the job in flight, the capture, the worst part between ticks | 275 to 278 ms, 9.5 to 10.9 ms, 23.4 to 28.7 ms | 575 to 606 ms, 10.4 to 11.9 ms, 29.0 to 30.8 ms | 891 to 924 ms, 11.9 to 14.8 ms, 28.4 to 28.9 ms, **over** (#628) | 20 ms tick, each part |
@@ -1696,7 +1696,7 @@ Roads alone cannot carry a dense city. A density 3 district produces more peak t
 | Opening the city file | 14.5 s | 14.7 s | 15.6 s | 30 s on the Low class |
 | The step's systems in the browser at 4x, mean and worst | 2.1 ms, 10.6 ms | 3.6 ms, 12.4 ms | 5.0 ms, 17.5 ms | 20 ms tick |
 | The traffic overlay: colouring every road when a job lands, then showing it the first time and the second | 3.5 ms; 10, 7 ms | 7.8 ms; 17, 11 ms | 5.5 ms; 10, 11 ms | none |
-| A busy segment's breakdown (`segmentTrips`), asked twice, as the panel waits for it | 303, 315 ms | 580, 570 ms | 824, 768 ms | none, see the traffic overlay |
+| A busy segment's breakdown (`segmentTrips`), asked twice, as the panel waits for it; since #652 the second comes from the host's kept answers | 303, 315 ms | 580, 570 ms | 824, 768 ms | none, see the traffic overlay |
 | Cars at street level at Balanced, drawn and asked for, and the frame | 12 of 12, 473 ms | 43 of 43, 521 ms | 71 of 89, 500 ms | none |
 | Tab memory in the city band at Low: the page's heap, the worker's heap, merged building meshes | 98 + 66 + 3 MB | 115 + 69 + 20 MB | 131 + 72 + 42 MB, 246 MB in all | 500 MB |
 | Frame time at Low in the street, district and city bands | 247, 300, 197 ms | 284, 306, 211 ms | 244, 281, 230 ms | 60 fps on the reference classes, not measured |
@@ -1704,18 +1704,18 @@ Roads alone cannot carry a dense city. A density 3 district produces more peak t
 
 Against M4 the mean step is up by 0.8 to 1.3 ms. The assignment's share of it, its copy on the start tick and its landing, is 0.15 ms on average (background jobs). The largest means now are satisfaction's, 0.3 to 1.6 ms, arrivals' and jobs'. The snapshot doubled, from 11 to 15 MB to 26 to 30 MB, and a game day's deltas grew from 0.3 MB to 8.2 MB, nearly all of it the volumes and times each landing carries. Memory in the city band is up 11 to 25 MB, the worker's heap 5 to 6 MB of it. A frame in the street band at Balanced takes 60 to 90 ms longer than at M4, which drew no cars. Opening a city takes 1 to 3 s longer, and a save from the page takes 0.5 to 1 s against 0.3 to 0.5 s, since it too may wait for the assignment in flight.
 
-The assignment fits its window. Its slowest job on the 500,000 city used 1.23 s of the 2.4 s between its start tick and its first land tick at 4x, and no land tick waited for it. In the soak's game hour on the 200,000 city, 374 assignments landed from the worker, the slowest in 1.6 s, and none was late. The copy out of state costs 2 to 5.5 ms on the start tick, once 9.5 ms, which is why the transfer stayed a plain `postMessage` (see the `SharedArrayBuffer` paragraph under M0).
+The assignment fits its window. Its slowest job on the 500,000 city used 1.23 s of the 2.4 s between its start tick and its first land tick at 4x at the close-out, 1.13 s in the review's run, and no land tick waited for it. In the soak's game hour on the 200,000 city, 374 assignments landed from the worker, the slowest in 1.6 s at the close-out and 1.5 s in the review's, and none was late. The copy out of state costs 2 to 5.5 ms on the start tick, once 9.5 ms, which is why the transfer stayed a plain `postMessage` (see the `SharedArrayBuffer` paragraph under M0).
 
-Four things are over a budget or an aim, each with an issue:
+At the close-out four things were over a budget or an aim, each with an issue. The M5 review's run (#652) finds them so:
 
-- **The tax sweep's worst tick** (#626). Its mean is 0.2 to 0.5 ms, but a few slices on day ticks 7 and 9 take 6 to 13 ms. At M4, after #454, it was 0.17 to 1.69 ms.
-- **The travel table's rebuild** (#627). Its worst tick is always the step that applies the `BuildRoad`, not a rebuild step, and the command is only 7.5 to 22 ms of it. The rest of that step grows with the city.
-- **An autosave** (#628). It waits for the assignment in flight, 0.3 to 0.9 s with the city stopped, and the parts that write the bigger snapshot take 23 to 31 ms.
-- **The budget overlay on the 500,000 city** (#629). 31 to 62 ms in Node over two runs and 74 ms the first time in the page, against the aim of 50 that M4 was at, 44 to 51 ms in Node.
+- **The tax sweep's worst tick** (#626, closed). Under 1.1 ms on the 200,000 and 500,000 cities now. On the 50,000 city two ticks still passed 1 ms in this run, the worst 9.4 ms; a single run on the development container, so it may be the host's stalls (#460).
+- **The step that applies a `BuildRoad`** (#627, closed). 17 ms on the 50,000 city, but 25 and 47 ms on the 500,000 and 200,000, the `BuildRoad` command itself 10 and 21 ms of it. Still over on this container.
+- **An autosave** (#628, closed). It no longer holds the steps while it waits for the job in flight (0.2 to 0.7 s now), but the parts that write the snapshot still take 23.5 to 26.5 ms here.
+- **The budget overlay on the 500,000 city** (#629, open). 27 to 31 ms in Node now, under the aim; the page's figure was not measured again.
 
-`previewPlan` on 200 items takes 235 to 366 ms on every city, about what M5-02 measured on the 30,000 segment city, and the client asks for it only when the plan or the ground under it changes. It is over its 20 ms, which is reported and not held, as it was when M5-02 merged.
+`previewPlan` on 200 items takes 199 to 366 ms on every city, over both runs, about what M5-02 measured on the 30,000 segment city, and the client asks for it only when the plan or the ground under it changes. It is over its 20 ms, which is reported and not held, as it was when M5-02 merged.
 
-The soak (`pnpm soak`) on the 200,000 city, with the daily assignment in its job worker, passed five of its six tests on the development container, the traffic tests among them. Its heap went from 153 MB to 174 MB over the hour, at most 190 MB. It failed the per-source budget on idle steps, 10 and 16 of 34,290 over in its two attempts, with 2 allowed. That is #612, which `main` has too: travel and the assignment's landing on idle steps.
+The soak (`pnpm soak`) on the 200,000 city, with the daily assignment in its job worker, passed five of its six tests on the development container, the traffic tests among them. Its heap went from 153 MB to 174 MB over the hour, at most 190 MB. It failed the per-source budget on idle steps, 10 and 16 of 34,290 over in its two attempts, with 2 allowed. That is #612, which `main` has too: travel and the assignment's landing on idle steps. #612 has since moved the soak to time the sim thread's own time. In the M5 review's run (#652) the heap went the same way, 153 MB to 174 MB, at most 190, and the idle steps still missed on this container, 12 and 6 over in the two attempts with the worst at 28 ms, on different ticks each time. `main` at the same commit missed it here too, 8 over with the worst at 24 ms, while its CI soak on a 4-core EPYC had none over: it is this container's 2.1 GHz cores, not the code.
 
 The M5 walkthrough (`e2e/m5-walkthrough.spec.ts`) runs the sixteen exit test steps in M5.md on the production build, on WebGPU where the browser has an adapter and on WebGL 2, with a screenshot of each step. Steps 1 to 5 and the plans of step 15 run on the plan panel's town, with every demand bar held so a house grows in the plan's path within a game day. Steps 12 and 13 run on the cars town. The rest run on a walkthrough city built in Node from commands alone (`e2e/m5-walkthrough-city.ts`): two density 3 districts of towers and offices joined by one avenue, grown for 420 game days, the first 360 with every bar held. Since #486 moved the commute's neutral time to 600 s, a district grown with the bars held all the way had commutes too short for step 10's commute part to pull residential demand down. Letting the last 60 days grow on the city's own demand gives an average commute of about 860 s and a commute part of about −3. The fixture's highway runs in from the outside connection's stub and on to the districts as an avenue, and step 6 branches its new highway off that highway, since a stub can be neither joined nor crossed. Step 6 does not build a ramp from the overpass down to the street it crosses, and draws no highway ramp: the highway itself comes down on a ramp onto the street beyond, and the highway ramp type is proved by `diamondInterchange` in the save and resume test (M5 review, #652). The review tightened three steps. Step 2 prices the plan again once it holds the curve, raised to Elevated 1 at its end, and the removal, line by line against the sim's, at two levels. Step 5 checks that the built avenue stands and that undo takes it away. Step 12's "slower where a road is congested" runs on the walkthrough city after step 10, since the cars town's avenue is not congested: every car driving the overloaded avenue north tops out at its congested speed, more than a tenth under its free-flow speed. Step 16 replays the log in Node with each assignment run in the step, with demand held for the part of the log that was held, and gets the page's hash. On the development container it took 3.5 minutes on WebGL 2 and 11 on software WebGPU. CI runs both variants on runners of their own, and the deploy runs the WebGL 2 one against the public address.
 
