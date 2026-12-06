@@ -36,17 +36,6 @@ export function uniqueCityName(name: string, taken: readonly string[]): string {
   }
 }
 
-/**
- * Whether to suggest downloading a copy of `city`: true when it has not been
- * downloaded for `intervalMs`, counted from its first save if it never has.
- * A city with neither time, as saves from before city files have until their
- * next save, gets no reminder yet.
- */
-export function wantsExportReminder(city: CityMeta, now: number, intervalMs: number): boolean {
-  const since = city.exportedAt ?? city.createdAt;
-  return since !== undefined && now - since >= intervalMs;
-}
-
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

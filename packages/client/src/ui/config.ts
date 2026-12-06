@@ -9,3 +9,11 @@ export const TICK_BUDGET_MS = 20;
  * is closed and a slow machine shows it as long as a fast one.
  */
 export const MILESTONE_NOTICE_DAYS = 3;
+
+/**
+ * Real milliseconds a note about city files, such as "Downloaded ... at tick
+ * ...", stays up before it goes by itself. Counted from when the page is
+ * ready, so a note set before a reload is not spent behind the loading
+ * screen.
+ */
+export const FILE_NOTE_MS = 8_000;

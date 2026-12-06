@@ -48,8 +48,8 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   fileProblem: string | null;
   /** Shown when the browser will not promise to keep saved cities. */
   storageNote: string | null;
-  /** The player chose "Not now" on the download reminder this visit. */
-  reminderDismissed: boolean;
+  /** The page has drawn the city and the loading screen is down. */
+  pageReady: boolean;
   /** A city switch or import is under way; the page reloads when it lands. */
   busy: boolean;
   /** Why the sim refused the last undo, until the next one is sent. */
@@ -93,7 +93,7 @@ export const useUi = create<UiState>(() => ({
   fileNote: null,
   fileProblem: null,
   storageNote: null,
-  reminderDismissed: false,
+  pageReady: false,
   busy: false,
   undoNote: null,
   milestoneNotice: null,

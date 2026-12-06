@@ -927,6 +927,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
         readyMs: performance.now(),
       };
       document.body.dataset["renderReady"] = "true";
+      useUi.setState({ pageReady: true });
       // This frame draws the city, so the screen comes down with it.
       loading.done();
       if (!graphicsStarted) {

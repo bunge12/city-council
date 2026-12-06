@@ -536,6 +536,27 @@
   color: var(--warn-ink);
 }
 
+.note.dismissible {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.note.dismissible[hidden] {
+  display: none;
+}
+
+.note.dismissible p {
+  flex: 1;
+  margin: 0;
+}
+
+.note.dismissible .close {
+  min-width: 0;
+  padding: 0 6px;
+  line-height: 1.4;
+}
+
 .note.problem {
   background: var(--bad-bg);
   color: var(--bad-ink);

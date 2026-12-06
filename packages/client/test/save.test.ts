@@ -21,7 +21,7 @@ import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { HostJobs, type FromJobWorker, type JobPort } from "../src/protocol/jobs";
 import { bufferUntilListening, memoryTransportPair, type SimTransport } from "../src/protocol/transport";
 import { SAVES_CHANNEL, parseLoadFile, parseSaveRequest, type FromSaver, type LoadFileMessage, type SaveStatus } from "../src/save/channel";
-import { cityFileName, cityNameFromFile, uniqueCityName, wantsExportReminder } from "../src/save/city-file";
+import { cityFileName, cityNameFromFile, uniqueCityName } from "../src/save/city-file";
 import { NEW_CITY_SEED } from "../src/save/config";
 import { openLatestCity, openLoadedFile } from "../src/save/load";
 import { SaveClient, fetchCityFile, takeLoadAddress } from "../src/save/page";
@@ -654,15 +654,6 @@ describe("city files", () => {
     expect(cityNameFromFile(".city")).toBe("Imported city");
     expect(uniqueCityName("Riverside", ["Harbour"])).toBe("Riverside");
     expect(uniqueCityName("Riverside", ["Riverside", "Riverside 2"])).toBe("Riverside 3");
-  });
-
-  it("reminds after the interval since the last download, or since the city was made", () => {
-    const day = 86_400_000;
-    const city = { id: "a", name: "a", seed: 1, tick: 0, savedAt: 10 * day };
-    expect(wantsExportReminder(city, 20 * day, day)).toBe(false); // nothing to count from yet
-    expect(wantsExportReminder({ ...city, createdAt: 9 * day }, 9.5 * day, day)).toBe(false);
-    expect(wantsExportReminder({ ...city, createdAt: 9 * day }, 10 * day, day)).toBe(true);
-    expect(wantsExportReminder({ ...city, createdAt: 1 * day, exportedAt: 9.5 * day }, 10 * day, day)).toBe(false);
   });
 
   it("downloads the running city with the same hash and records when", async () => {

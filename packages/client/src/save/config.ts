@@ -11,12 +11,5 @@ export const SAVE_DB_NAME = "city-council";
 export const NEW_CITY_SEED = 1;
 export const NEW_CITY_NAME = "New city";
 
-/**
- * Real milliseconds a city can go without being downloaded as a file before
- * the page suggests downloading a copy. Counted from the last download, or
- * from when the city was first stored if it never has been.
- */
-export const EXPORT_REMINDER_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
-
 /** Extension of a city file. */
 export const CITY_FILE_EXTENSION = ".city";
