@@ -284,7 +284,10 @@ function readRoad(value: Record<string, unknown>, row: number[], size: number): 
   if (!isPoint(from) || !isPoint(to)) return "A planned road needs a start and an end, each with a finite x and z";
   if (control !== undefined && !isPoint(control)) return "A curved road's control point needs a finite x and z";
   const onMap = (p: BuildPoint) => p.x >= 0 && p.x <= size && p.z >= 0 && p.z <= size;
-  if (!onMap(from) || !onMap(to) || (control !== undefined && !onMap(control))) return "A planned road runs off the map";
+  if (!onMap(from) || !onMap(to)) return "A planned road runs off the map";
+  // A control point within a map width of the map, as BuildRoad takes one (M5 review, #652).
+  const curve = control === undefined ? null : { x: snapToGrid(control.x), z: snapToGrid(control.z) };
+  if (curve && !(curve.x >= -size && curve.x <= 2 * size && curve.z >= -size && curve.z <= 2 * size)) return "A planned curve's control point is too far off the map";
   const index = typeIndex(type);
   if (index === null) return `There is no road type "${String(type)}"`;
   let levelA = LEVEL_GROUND;
@@ -308,8 +311,9 @@ function readRoad(value: Record<string, unknown>, row: number[], size: number): 
   row[6] = levelA;
   row[7] = levelB;
   // A straight road keeps its midpoint as its control point, as a segment does.
-  const cx = control !== undefined ? control.x : (ax + bx) / 2;
-  const cz = control !== undefined ? control.z : (az + bz) / 2;
+  // A curve's control point snapped as BuildRoad snaps it, so the corridor reserved is the curve built and no -0 is stored (#652).
+  const cx = curve ? curve.x : (ax + bx) / 2;
+  const cz = curve ? curve.z : (az + bz) / 2;
   [ax, az, cx, cz, bx, bz].forEach((v, k) => (row[GEOM + k] = v));
   return row;
 }

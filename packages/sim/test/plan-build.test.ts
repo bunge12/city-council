@@ -26,6 +26,7 @@ import {
   previewPlan,
   readItem,
   replayFrom,
+  roadTypeIndex,
   reservedCells,
   reservedSlots,
   segmentEnds,
@@ -232,6 +233,29 @@ describe("BuildPlan", () => {
     expect([month(state, "construction"), month(state, "demolition")]).toEqual(lines);
     expect(planItems(state.plans, id)).toEqual(items);
     expect(items.map((i) => readItem(state.plans, i))).toEqual(rows);
+  });
+
+  it("builds and undoes two changes to stretches of one road, as the preview priced them (#652)", () => {
+    const state = city();
+    const seg = streetOf(state);
+    const ends = segmentEnds(state.roads, seg);
+    const id = plan(state, [
+      { kind: "upgrade", segment: seg, ends, seen: "street", type: "avenue", section: [0.2, 0.5] },
+      { kind: "removeRoad", segment: seg, ends, seen: "street", section: [0.75, 1] },
+    ]);
+    const p = preview(state, id);
+    expect(p.items.map((i) => i.reason)).toEqual([null, null]);
+    const network = roads(state);
+    const treasury = state.budget.treasury;
+    ok(state, "BuildPlan", { plan: id });
+    expect(state.budget.treasury).toBe(treasury - p.netCost);
+    const street = roadTypeIndex("street");
+    const av = roadTypeIndex("avenue");
+    // Cut at 4260, 4350 and 4425: the middle stretch an avenue, the last quarter gone.
+    expect(roads(state).filter((r) => /^\d+,4450,\d+,4450:/.test(r))).toEqual([`4200,4450,4260,4450:${street}`, `4260,4450,4350,4450:${av}`, `4350,4450,4425,4450:${street}`].sort());
+    ok(state, "Undo", {});
+    expect(roads(state)).toEqual(network);
+    expect(state.budget.treasury).toBe(treasury);
   });
 
   it("makes the plan again with its old name and drawer when it was deleted before the undo", () => {
