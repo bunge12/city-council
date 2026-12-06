@@ -1721,7 +1721,7 @@ The M5 walkthrough (`e2e/m5-walkthrough.spec.ts`) runs the sixteen exit test ste
 
 The save and resume test (`packages/sim/test/m5-save-resume.test.ts`) runs a credited, funded city on seed 2026 through the assignment town's quarter, a diamond interchange, a plan of two avenues with one built, and a second plan whose corridor is reserved beside zoned ground, with the daily assignment run in the step and the travel table rebuilding a few nodes a step. It runs straight through, and again saved and loaded between an assignment's start and land ticks, on a tick of its landing, during a travel table rebuild and through the autosave's path. Every run ends on the straight run's hash, and its log replays to it from the seed.
 
-M5.5's spec, [`docs/milestones/M5_5.md`](milestones/M5_5.md), is next.
+M5.5's spec is [`docs/milestones/M5_5.md`](milestones/M5_5.md).
 
 ### M5.5 Look
 
@@ -1749,7 +1749,7 @@ Eighteen issues, in this order, since each layer is judged in the light of the o
 
 It starts with a vertical slice. One downtown block and one street of houses are taken to the full High look before the work fans out. If the house street cannot be made to look right, that shows in three issues and not thirty.
 
-The frame, about 9 issues:
+The frame, about 9 items:
 
 - [ ] The look lab: about eight fixed scenes and cameras, drawn at each preset by an evidence spec
 - [ ] The vertical slice
@@ -1761,7 +1761,7 @@ The frame, about 9 issues:
 - [ ] Physically based materials in place of Lambert, with a warm sun and a cool sky light tuned together
 - [ ] Water with a depth tint near the shore and a sun glint, and wave simulation at High (port)
 
-The ground, about 9 issues:
+The ground, about 9 items:
 
 - [ ] Asphalt with wear, cracks and patches, and road paint that fades (port)
 - [ ] Kerbs, and sidewalks with joints, lighter than the road (port)
@@ -1772,7 +1772,7 @@ The ground, about 9 issues:
 - [ ] Forest and yard trees to match
 - [ ] Parked cars in lots and along streets
 
-The buildings, about 11 issues:
+The buildings, about 11 items:
 
 - [ ] Curtain wall and masonry facade shaders with floor bands, and rooms behind the glass at High (port)
 - [ ] Shopfronts, awnings and signs on commercial ground floors (port)
@@ -1785,14 +1785,14 @@ The buildings, about 11 issues:
 - [ ] The simplified far models, in the same materials
 - [ ] Construction sites in the new look
 
-Life, about 4 issues:
+Life, about 4 items:
 
 - [ ] Car paint and glass on M5's traffic (port)
 - [ ] Clouds, and their shadows drifting over the map
 - [ ] Smoke, steam and moving water
 - [ ] Trees that sway in the street band
 
-The interface, about 4 issues:
+The interface, about 4 items:
 
 - [ ] A type scale, an icon set and one panel style for the bars, panels and readouts
 - [ ] Overlay legends and the build bar in that style

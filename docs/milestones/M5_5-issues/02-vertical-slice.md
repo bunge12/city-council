@@ -28,7 +28,7 @@ One downtown block and one street of houses are taken to the full High look befo
 
 ## Notes
 
-The slice is a probe. Its code is the first version of issues 03 to 13's, and each of them moves its part out of `lookSlice` into a feature of its own. The close-out checks that `lookSlice` is gone.
+The slice is a throwaway probe, judged on its pictures and not on its code. Hard-code what it needs, skip the config and the presets' plumbing, and port only as much as the two scenes show. Issues 03 to 13 may take from it or rewrite it, and each removes its part from `lookSlice`. The close-out checks that `lookSlice` is gone.
 
 If the house street cannot be made to look right with generated parts, say so plainly in the pull request with the pictures, and what would fix it: more parts, a different light, or an authored model for the house. That choice goes to the project owner before the layers start.
 

@@ -9,7 +9,7 @@ Walls stop being flat window patterns. Glass towers have curtain walls with floo
 ## Scope
 
 - Curtain wall and masonry facade shaders, ported from Slop New York, for the theme's `FACADE` kinds (`windows`, `curtain`, `bands`, `storefront`, `doors`), keeping each building's spacing and floor height from its generator
-- Windows with depth from the shader: a frame, a recess, a sill, and glass that reads issue 04's reflections at High
+- Windows with depth from the shader: a frame, a recess, a sill, and glass that reads issue 06's reflections at High, once that lands
 - Rooms behind the glass at High, ported: an interior from the shader, varied by a hash of the building and the window, never lit, since the sun is fixed and there is no night
 - Shopfronts, awnings and signs on commercial and mixed ground floors, ported, with sign shapes and colours from a hash and a palette in `palettes.json`. The signs carry no words
 - Facade shaders at Balanced, rooms at High. Low keeps today's window pattern

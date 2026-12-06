@@ -1,6 +1,6 @@
 # M5.5-16: A type scale, an icon set and one panel style
 
-Milestone: M5.5 Look. Spec: [M5_5.md](../M5_5.md). Depends on: 02.
+Milestone: M5.5 Look. Spec: [M5_5.md](../M5_5.md). Depends on: 02, 03.
 
 ## Goal
 
@@ -13,7 +13,7 @@ The bars, panels, readouts, overlay legends and build bar share one type scale, 
 - An icon set as SVG in code: an open-licensed set such as Lucide (ISC), credited in the README, for the general icons, and the game's own icons for zones, road types, overlays and tools drawn in the same stroke. No image file ships
 - One panel style: background, border, radius, shadow, spacing and headings, as custom properties, used by every panel and readout: the top bar, the budget, statistics, plan, traffic, car and building panels, the readouts and the debug panel
 - The overlay legends (`ZoneLegend`, the land value, budget and traffic legends) and the build bar (`BuildBar`, `OverlayBar`) in that style, with icons in place of text where a tooltip names the button
-- Contrast: text and icons readable over the bright sky and over the city at every preset, checked by a unit test on the style's colours
+- Contrast: text and icons readable over the bright sky and over the city at every preset, checked by a unit test on the style's colours against the sky's colours from issue 03 and the ground's from the render config. Issue 17 runs the check again once the new ground exists
 
 ## Out of scope
 

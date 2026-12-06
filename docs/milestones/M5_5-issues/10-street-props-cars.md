@@ -8,8 +8,9 @@ The sidewalks have trees, lamp posts and hydrants, cars are parked in driveways,
 
 ## Scope
 
-- Street trees with real canopies, ported from Slop New York, along the sidewalks of streets and avenues at a spacing in the render config
-- Lamp posts, hydrants, and the traffic lights and yield signs of `roadProps` in the new materials
+- Street trees, from issue 08's tree model, along the sidewalks of streets and avenues at a spacing in the render config
+- Hydrants, new, and the traffic lights and yield signs of `roadProps` in the new materials
+- Lamp posts (`ROADS.lamps`, #151) stay as they are at every preset, and take the new materials at Balanced and High
 - Parked cars in driveways, in parking bays and along the kerb of streets, by a share of spaces in the render config, placed by a hash of the seed and the lot or segment, never `Math.random`
 - Car paint and glass, ported, on parked cars and on M5's traffic, with a palette of paint colours in `palettes.json`
 - Props and parked cars in the street band only, at Balanced and denser at High
@@ -22,7 +23,7 @@ The sidewalks have trees, lamp posts and hydrants, cars are parked in driveways,
 
 ## Done when
 
-- [ ] `VISUAL_FEATURES` has street props and parked cars at Balanced, and the denser props at High
+- [ ] `VISUAL_FEATURES` has street trees, hydrants and parked cars at Balanced, and the denser props at High. The lamps are drawn at Low as before
 - [ ] Unit tests that props keep clear of junctions, driveways and crossings, and that the same street gets the same props twice
 - [ ] The look lab's pictures before and after at each preset on both backends
 - [ ] Draw calls, triangles and frame figures in the street band on the 500,000 city at Balanced and High, against `main`'s
