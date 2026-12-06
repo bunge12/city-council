@@ -915,6 +915,83 @@ describe("switching cities from the city menu", () => {
   });
 });
 
+async function renamed(saves: ReturnType<typeof pair<FromSaver>>, requestId: number, name: string) {
+  const reply = await ask(saves, { type: "rename", requestId, name });
+  if (reply.type !== "renamed") throw new Error("expected a renamed reply");
+  return reply.result;
+}
+
+describe("renaming the running city", () => {
+  it("renames it in the list, the status, later saves and downloads, and keeps the name after a reload", async () => {
+    const store = await openStore();
+    const wall = { now: 1_000 };
+    const first = await hostCity(store, wall);
+    first.run(500);
+    expect(await renamed(first.saves, 1, "  Riverside  ")).toEqual({ ok: true, name: "Riverside" });
+    expect(first.statuses.at(-1)?.city.name).toBe("Riverside");
+    expect(first.statuses.at(-1)?.cities.find((c) => c.id === first.city.id)?.name).toBe("Riverside");
+    expect((await exported(first.saves, 2)).fileName).toBe("Riverside.city");
+
+    await first.saver.save("manual");
+    const listed = (await store.list()).find((c) => c.id === first.city.id);
+    expect(listed).toMatchObject({ name: "Riverside", tick: first.host.tick });
+
+    const again = await hostCity(store, wall);
+    expect(again.city).toMatchObject({ id: first.city.id, name: "Riverside" });
+  });
+
+  it("keeps the new name when a tab with the old one saves the city", async () => {
+    const store = await openStore();
+    await store.save(meta("a", 1, 100, "Old"), snapshotAt(1));
+    await store.touch("a", { name: "New" });
+    await store.save(meta("a", 2, 200, "Old"), snapshotAt(2));
+    expect((await store.list())[0]).toMatchObject({ name: "New", tick: 2 });
+  });
+
+  it("refuses an empty name, a name too long and another saved city's, and keeps the old one", async () => {
+    const store = await openStore();
+    const first = await hostCity(store);
+    const made = await switched(first.saves, { type: "new", requestId: 1, name: "Harbour", seed: 9 });
+    if (!made.ok) throw new Error(made.error);
+    const name = first.city.name;
+
+    expect(await renamed(first.saves, 2, "   ")).toEqual({ ok: false, error: "A city needs a name." });
+    expect(await renamed(first.saves, 3, "x".repeat(61))).toEqual({ ok: false, error: "A city's name can be at most 60 characters." });
+    expect(await renamed(first.saves, 4, "Harbour")).toEqual({ ok: false, error: 'Another saved city is called "Harbour".' });
+    expect((await store.list()).find((c) => c.id === first.city.id)?.name).toBe(name);
+    // Its own name is not another city's.
+    expect(await renamed(first.saves, 5, name)).toEqual({ ok: true, name });
+  });
+
+  it("refuses to rename a city another tab runs, which would save its old name back", async () => {
+    const store = await openStore();
+    const first = await hostCity(store);
+    await first.saver.save("manual");
+    const saves = pair<FromSaver>();
+    new Saver({
+      store,
+      host: null,
+      elsewhere: { seed: 4, tick: 9 },
+      transport: saves.worker,
+      city: { id: first.city.id, name: first.city.name },
+      loadedFrom: "latest save",
+      problem: null,
+      wallClock: () => 0,
+    });
+    expect(await renamed(saves, 1, "Elsewhere")).toEqual({ ok: false, error: `"${first.city.name}" is open in another tab. Rename it from there.` });
+    expect((await store.list()).find((c) => c.id === first.city.id)?.name).toBe(first.city.name);
+  });
+
+  it("renames the running city when local saves are not available, for its downloads", async () => {
+    const city = await openLatestCity(await openStore(), nextId);
+    const saves = pair<FromSaver>();
+    const host = new SimHost(city.state, memoryTransportPair().host, () => 0, city.pagedLog);
+    new Saver({ store: null, storeError: "no IndexedDB", host, transport: saves.worker, city, loadedFrom: city.from, problem: null, wallClock: () => 0 });
+    expect(await renamed(saves, 1, "Offline")).toEqual({ ok: true, name: "Offline" });
+    expect((await exported(saves, 2)).fileName).toBe("Offline.city");
+  });
+});
+
 describe("worker plumbing", () => {
   it("holds messages until something listens", () => {
     const { client, host } = memoryTransportPair();
@@ -938,6 +1015,8 @@ describe("worker plumbing", () => {
     expect(parseSaveRequest({ channel: "saves", type: "new", requestId: 1, name: "a", seed: "3" })).toBeNull();
     expect(parseSaveRequest({ channel: "saves", type: "open", requestId: 1, id: "a" })).not.toBeNull();
     expect(parseSaveRequest({ channel: "saves", type: "open", requestId: 1 })).toBeNull();
+    expect(parseSaveRequest({ channel: "saves", type: "rename", requestId: 1, name: "a" })).not.toBeNull();
+    expect(parseSaveRequest({ channel: "saves", type: "rename", requestId: 1, name: 3 })).toBeNull();
     expect(parseSaveRequest({ v: PROTOCOL_VERSION, type: "requestSnapshot" })).toBeNull();
   });
 

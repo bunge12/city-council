@@ -40,6 +40,8 @@ export interface AppServices {
   newCity(name: string, seed: number): Promise<void>;
   /** Reloads into saved city `id`, or reports why not. */
   openCity(id: string): Promise<void>;
+  /** Gives the running city a new name. Resolves with null once it has one, or with why not. */
+  renameCity(name: string): Promise<string | null>;
   /**
    * Sends `Undo` for this player's newest road or zoning change. A refusal's reason
    * goes in the UI store as `undoNote`, for the build bar to show.

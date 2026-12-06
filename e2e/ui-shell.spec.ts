@@ -223,11 +223,25 @@ test("the city menu starts a new city from a seed and opens a saved one from the
   await expect(page.locator("#file-note")).toHaveText('Started "Harbourside" from seed 20261112.');
   await page.waitForFunction(() => document.body.dataset["renderReady"] === "true", null, { timeout: 15_000 });
 
-  // The first city is in the list and opens again.
+  // The running city takes a new name, with no reload. Another saved city's name is refused.
   await settingsButton(page, "City");
+  await menu.getByRole("button", { name: "Rename" }).click();
+  const rename = menu.getByRole("form", { name: "Rename city" });
+  await rename.getByLabel("New name for Harbourside").fill(first.city.name);
+  await rename.getByRole("button", { name: "Save" }).click();
+  await expect(rename.getByRole("alert")).toHaveText(`Another saved city is called "${first.city.name}".`);
+  await rename.getByLabel("New name for Harbourside").fill("Harbourside Bay");
+  await testInfo.attach("city menu, renaming the running city", { body: await page.screenshot(), contentType: "image/png" });
+  await rename.getByRole("button", { name: "Save" }).click();
+  await expect(rename).toBeHidden();
+  await expect(page.locator("#city-name")).toHaveText("Harbourside Bay");
+  await expect(page.locator("#save-city")).toContainText("Harbourside Bay, seed 20261112");
+  expect((await status(page)).city.name).toBe("Harbourside Bay");
+
+  // The first city is in the list and opens again.
   const items = menu.getByRole("list", { name: "Saved cities" }).getByRole("listitem");
   await expect(items).toHaveCount(first.cities.length + 1);
-  await expect(items.filter({ hasText: "Harbourside" })).toContainText("open now");
+  await expect(items.filter({ hasText: "Harbourside Bay" })).toContainText("open now");
   await testInfo.attach("city menu, saved cities", { body: await page.screenshot(), contentType: "image/png" });
   const reopened = page.waitForEvent("load");
   await menu.getByRole("button", { name: `Open ${first.city.name}` }).click();

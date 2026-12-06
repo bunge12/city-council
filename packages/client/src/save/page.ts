@@ -11,6 +11,7 @@ import {
   type ImportReply,
   type LoadFileMessage,
   type PageSaveTransport,
+  type RenameReply,
   type SaveReason,
   type SaveStatus,
   type SwitchReply,
@@ -112,6 +113,13 @@ export class SaveClient {
     return this.ask((requestId) => {
       this.transport.send({ channel: SAVES_CHANNEL, type: "open", requestId, id });
     }, (m) => (m.type === "switched" ? m.result : null));
+  }
+
+  /** Asks the worker to give the running city a new name. */
+  renameCity(name: string): Promise<RenameReply["result"]> {
+    return this.ask((requestId) => {
+      this.transport.send({ channel: SAVES_CHANNEL, type: "rename", requestId, name });
+    }, (m) => (m.type === "renamed" ? m.result : null));
   }
 
   private ask<T>(send: (requestId: number) => void, pick: (message: FromSaver) => T | null): Promise<T> {
