@@ -175,6 +175,8 @@ export class SimHost {
   private lastPump: number;
   /** While true, `pump` steps nothing and only `advance` moves the sim (see `hold`). */
   private held = false;
+  /** While true the page's tab is hidden and `pump` steps nothing (see `setHidden`). */
+  private hidden = false;
   /** Where the background jobs' work runs (jobs.ts, M5-11). */
   private readonly jobs: HostJobs;
   /** The jobs as the last delta or snapshot left them, the state's own: they are replaced, never changed in place. */
@@ -542,7 +544,7 @@ export class SimHost {
     const now = this.now();
     this.owedMs += now - this.lastPump;
     this.lastPump = now;
-    if (this.held) {
+    if (this.held || this.hidden) {
       this.owedMs = 0;
       this.flushDelta();
       return;
@@ -588,6 +590,28 @@ export class SimHost {
   /** True while `hold` has stopped the clock. */
   get isHeld(): boolean {
     return this.held;
+  }
+
+  /**
+   * Stops the clock stepping the sim while the page's tab is hidden, and
+   * gives it back when the tab shows again, from then: the time away is not
+   * caught up. A tab left in the background would otherwise run the city on
+   * for years of game time, upkeep and interest included (#680). Apart from `hold`,
+   * so a test's hold outlasts the tab hiding and showing. One host and one
+   * page only: a shared city does not stop for one player's tab.
+   */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
+    if (!hidden) {
+      this.owedMs = 0;
+      this.lastPump = this.now();
+    }
+  }
+
+  /** True while `setHidden` has stopped the clock. */
+  get isHidden(): boolean {
+    return this.hidden;
   }
 
   /**

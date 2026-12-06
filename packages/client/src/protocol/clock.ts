@@ -1,6 +1,7 @@
 // Messages that hold the worker's clock and step the sim by hand, for tests
-// (issue #224). Like saves, this is local hosting, not the sim protocol: the
-// messages share the worker's port and are told apart by `channel`.
+// (issue #224), and that stop it while the page's tab is hidden. Like saves,
+// this is local hosting, not the sim protocol: the messages share the
+// worker's port and are told apart by `channel`.
 import type { SimHost } from "./host";
 import type { SimTransport } from "./transport";
 
@@ -10,12 +11,14 @@ export const CLOCK_CHANNEL = "clock";
  * Page to worker. `hold` stops the clock stepping the sim, `advance` runs
  * steps, `release` hands back to the clock. `holdJobs` keeps the job
  * worker's outputs back, as if it were slow, until `releaseJobs` (M5-11).
+ * `hidden` says whether the page's tab is hidden: the clock stops while it is.
  */
 export type ToClock =
   | { channel: typeof CLOCK_CHANNEL; type: "hold"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "release"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "holdJobs"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "releaseJobs"; requestId: number }
+  | { channel: typeof CLOCK_CHANNEL; type: "hidden"; hidden: boolean; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "advance"; steps: number; requestId: number };
 
 /**
@@ -51,6 +54,11 @@ export function parseClockRequest(raw: unknown): ToClock | null {
       return { channel: CLOCK_CHANNEL, type: "holdJobs", requestId };
     case "releaseJobs":
       return { channel: CLOCK_CHANNEL, type: "releaseJobs", requestId };
+    case "hidden": {
+      const hidden = message["hidden"];
+      if (typeof hidden !== "boolean") return null;
+      return { channel: CLOCK_CHANNEL, type: "hidden", hidden, requestId };
+    }
     case "advance": {
       const steps = message["steps"];
       if (typeof steps !== "number" || !Number.isInteger(steps) || steps < 0) return null;
@@ -80,6 +88,9 @@ export function serveClock(host: SimHost | null, transport: SimTransport<FromClo
         return done();
       case "releaseJobs":
         host.releaseJobs();
+        return done();
+      case "hidden":
+        host.setHidden(request.hidden);
         return done();
       case "advance":
         // Told once every step has run, after any wait for a job's output (M5-11).
@@ -135,12 +146,19 @@ export class ClockClient {
     return this.request({ type: "releaseJobs" });
   }
 
+  /** Tells the worker whether the page's tab is hidden: its clock steps nothing while it is. */
+  setHidden(hidden: boolean): Promise<number> {
+    return this.request({ type: "hidden", hidden });
+  }
+
   /** Runs `steps` steps and resolves once their delta is in the page's copy. */
   advance(steps: number): Promise<number> {
     return this.request({ type: "advance", steps });
   }
 
-  private request(body: { type: "hold" | "release" | "holdJobs" | "releaseJobs" } | { type: "advance"; steps: number }): Promise<number> {
+  private request(
+    body: { type: "hold" | "release" | "holdJobs" | "releaseJobs" } | { type: "advance"; steps: number } | { type: "hidden"; hidden: boolean },
+  ): Promise<number> {
     const requestId = this.nextRequest++;
     return new Promise((resolve, reject) => {
       this.waiting.set(requestId, (message) => (message.ok ? resolve(message.tick) : reject(new Error("this tab hosts no city"))));

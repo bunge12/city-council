@@ -170,6 +170,40 @@ test("hiding the tab saves the city", async ({ page }) => {
   await expect(page.locator("#save-status")).toContainText("(hidden)");
 });
 
+/** Makes the page take its tab as hidden or shown, as switching tabs would. */
+async function setTabHidden(page: Page, hidden: boolean): Promise<void> {
+  await page.evaluate((h) => {
+    Object.defineProperty(document, "visibilityState", { value: h ? "hidden" : "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+/** True when the page's tick has not moved over one real second. */
+async function standingStill(page: Page): Promise<boolean> {
+  const before = await page.evaluate(() => window.cityCouncil.mirror.state?.tick ?? -1);
+  await page.waitForTimeout(1_000);
+  return before === (await page.evaluate(() => window.cityCouncil.mirror.state?.tick ?? -1));
+}
+
+test("hiding the tab stops the city, and showing it goes on at the speed it had", async ({ page }) => {
+  await open(page);
+  await setSpeed(page, 4);
+  await expect.poll(() => tick(page)).toBeGreaterThan(10);
+  await setTabHidden(page, true);
+  // A delta out as the tab hid can still land; after that the tick stands, however long the tab stays hidden.
+  await expect.poll(() => standingStill(page), { intervals: [0] }).toBe(true);
+  const hiddenAt = await page.evaluate(() => window.cityCouncil.mirror.state?.tick ?? -1);
+  await page.waitForTimeout(2_000);
+  expect(await page.evaluate(() => window.cityCouncil.mirror.state?.tick)).toBe(hiddenAt);
+  // Not a pause: the speed is the player's and stays.
+  await expect(page.locator("#sim-speed")).toHaveText("4x");
+  await page.screenshot({ path: "test-results/tab-hidden.png" });
+  await setTabHidden(page, false);
+  await expect.poll(() => tick(page)).toBeGreaterThan(hiddenAt + 10);
+  await expect(page.locator("#sim-speed")).toHaveText("4x");
+  await page.screenshot({ path: "test-results/tab-shown.png" });
+});
+
 test("the page asks to keep storage and says so when the browser declines", async ({ page }) => {
   await open(page);
   await page.waitForFunction(() => document.body.dataset["persistence"] !== undefined);

@@ -90,4 +90,72 @@ describe("the clock channel", () => {
     expect(parseClockRequest({ channel: "saves", type: "hold", requestId: 1 })).toBeNull();
     expect(parseClockRequest({ channel: "clock", type: "advance", steps: 0, requestId: 1 })).toEqual({ channel: "clock", type: "advance", steps: 0, requestId: 1 });
   });
+
+  it("steps nothing while the tab is hidden, and goes on at the same speed from when it shows, the time away not caught up", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    let now = 0;
+    const host = new SimHost(createBareState(3), hostEnd, () => now);
+    const mirror = new SimMirror(client, "p1");
+    const { page, worker } = clockPair();
+    serveClock(host, worker);
+    const clock = new ClockClient(page);
+    const settled = mirror.sendCommandSettled("SetSpeed", { speed: 4 });
+    now += 100;
+    host.pump();
+    await expect(settled).resolves.toEqual({ ok: true });
+    const before = mirror.state?.tick ?? -1;
+    expect(before).toBeGreaterThan(0);
+
+    await clock.setHidden(true);
+    expect(host.isHidden).toBe(true);
+    for (let i = 0; i < 100; i++) {
+      now += 60_000;
+      host.pump();
+    }
+    expect(mirror.state?.tick).toBe(before);
+
+    await clock.setHidden(false);
+    now += 100;
+    host.pump();
+    // 100 ms at 4x is four steps, as if the hour and a half away had not passed.
+    expect(mirror.state?.tick).toBe(before + 4);
+    expect(mirror.state?.speed).toBe(4);
+  });
+
+  it("keeps a test's hold when the tab hides and shows, and its own stop when a test releases", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    let now = 0;
+    const host = new SimHost(createBareState(3), hostEnd, () => now);
+    const mirror = new SimMirror(client, "p1");
+    const { page, worker } = clockPair();
+    serveClock(host, worker);
+    const clock = new ClockClient(page);
+    const pumpFor = (ms: number): void => {
+      for (let t = 0; t < ms; t += 100) {
+        now += 100;
+        host.pump();
+      }
+    };
+
+    await clock.hold();
+    await clock.setHidden(true);
+    await clock.setHidden(false);
+    pumpFor(1_000);
+    expect(mirror.state?.tick).toBe(0);
+    // An advance still runs while hidden: a test says how many steps.
+    await clock.setHidden(true);
+    await expect(clock.advance(5)).resolves.toBe(5);
+    await clock.release();
+    pumpFor(1_000);
+    expect(mirror.state?.tick).toBe(5);
+    await clock.setHidden(false);
+    pumpFor(1_000);
+    expect(mirror.state?.tick).toBe(15);
+  });
+
+  it("ignores a visibility message without a yes or no", () => {
+    expect(parseClockRequest({ channel: "clock", type: "hidden", requestId: 1 })).toBeNull();
+    expect(parseClockRequest({ channel: "clock", type: "hidden", hidden: "yes", requestId: 1 })).toBeNull();
+    expect(parseClockRequest({ channel: "clock", type: "hidden", hidden: false, requestId: 1 })).toEqual({ channel: "clock", type: "hidden", hidden: false, requestId: 1 });
+  });
 });
