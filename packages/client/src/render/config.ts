@@ -685,7 +685,9 @@ export const CARS = {
   /** Metres of view radius for each metre of camera height, between `viewRadius` and `mostViewRadius`. */
   radiusPerHeight: 1,
   mostViewRadius: 1000,
-  /** Once the view is full a car comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
+  /** Real seconds after the answer about a new view, a new place or period, in which its cars come in anywhere along their routes in it. Past them, or once the view carries its target, cars set out from their lots or come in at its edge (#643). */
+  fillSeconds: 3,
+  /** Once the view is full a car whose lot is out of view comes in at one of the first this many points of its path in view, so cars on one route do not stack. */
   entryPoints: 8,
   /** Most real seconds the cars move on in one frame: after a hidden tab they go on, not jump. */
   mostSecondsPerFrame: 0.25,

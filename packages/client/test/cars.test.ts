@@ -589,6 +589,79 @@ describe("the cars over the traffic town (#483)", () => {
   });
 });
 
+describe("where a car comes into a view being watched (#643)", () => {
+  it("sets out from its lot or comes in at the edge after the view fills, through the landings, and a smaller target takes no car off", async () => {
+    const was = TRAFFIC_BALANCE.assignment.enabled;
+    TRAFFIC_BALANCE.assignment.enabled = true;
+    try {
+      await carsThroughLandings();
+    } finally {
+      TRAFFIC_BALANCE.assignment.enabled = was;
+    }
+  });
+});
+
+async function carsThroughLandings(): Promise<void> {
+  const state = trafficTown();
+  const pair = memoryTransportPair();
+  const host = new SimHost(state, pair.host, () => 0);
+  host.hold();
+  const mirror = new SimMirror(pair.client, "p1");
+  for (let t = 0; t < 600 && (state.traffic.from < 0 || Math.floor(state.traffic.from / 100) % 4 !== 0); t++) host.advance(1);
+  const terrain = terrainOf(2026);
+  let refuse = false;
+  const cars = createTrafficCars({
+    state: () => mirror.state,
+    terrain: () => terrain,
+    building: (id) => mirror.building(id),
+    segmentTrips: (segment, period) => (refuse ? Promise.resolve({ tick: 0, result: { ok: false as const, reason: "test" } }) : mirror.segmentTrips(segment, period)),
+    tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+  });
+  const view: CarsView = { height: 200, x: 5700, z: 960, pose: "still", preset: "balanced", running: true };
+  const radius = viewRadiusFor(view.height);
+  // A frame of 1/30 s, the game at 1x: a tick every three frames, a landing every game day.
+  let frame = 0;
+  const run = async (): Promise<void> => {
+    if (frame++ % 3 === 0) host.advance(1);
+    cars.update(1 / 30, view);
+    await settle();
+  };
+  // The new view fills, anywhere along the routes in it, for CARS.fillSeconds.
+  while (cars.cars().length === 0 && frame < 30 * 60) await run();
+  for (let k = 0; k < 30 * CARS.fillSeconds; k++) await run();
+  const asksBefore = cars.report().asks;
+  const known = new Set(cars.cars().map((c) => c.id));
+  let checked = 0;
+  // Every car after that comes in at its lot, at rest, or at the edge of the view: none on a road being watched.
+  for (let k = 0; k < 30 * 120; k++) {
+    await run();
+    for (const c of cars.cars()) {
+      if (known.has(c.id)) continue;
+      known.add(c.id);
+      checked++;
+      const edge = Math.hypot(c.at.x - view.x, c.at.z - view.z) > radius - CARS.entryPoints * CARS.pathStep;
+      expect(c.seconds === 0 || edge, `car ${c.id} came in ${c.seconds.toFixed(2)} s along its path, ${Math.hypot(c.at.x - view.x, c.at.z - view.z).toFixed(0)} m from the view's middle`).toBe(true);
+    }
+  }
+  // Landings were asked about while the cars ran, and cars came in after the fill.
+  expect(cars.report().asks).toBeGreaterThan(asksBefore + 2);
+  expect(checked).toBeGreaterThan(2);
+
+  // A landing that leaves the view nothing to show takes no car off: each drives on until it arrives or leaves.
+  while (cars.cars().length === 0) await run();
+  const shown = new Map(cars.cars().map((c) => [c.id, c]));
+  refuse = true;
+  const asks = cars.report().asks;
+  while (cars.report().asks === asks || cars.report().asking) await run();
+  expect(cars.report().target).toBe(0);
+  await run();
+  for (const [id, c] of shown) {
+    if (cars.car(id)) continue;
+    expect(c.seconds, `car ${id} was taken off before it arrived`).toBeGreaterThanOrEqual(c.path.duration);
+  }
+  expect(cars.cars().every((c) => shown.has(c.id))).toBe(true);
+}
+
 async function townCars(): Promise<void> {
   const state = trafficTown();
   const pair = memoryTransportPair();

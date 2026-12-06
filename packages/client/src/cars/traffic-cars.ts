@@ -535,8 +535,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let asks = 0;
   let target = 0;
   let sources: Source[] = [];
-  /** Once the view has carried its target, new cars come in from the edge of the view instead of anywhere in it. */
-  let filled = false;
+  /**
+   * Real seconds left in which a new car may come in anywhere in view: the
+   * fill of a view the player has not watched yet (#643). Past them, or
+   * once the view carries its target, a car comes in at its lot or at the
+   * edge of the view, so none appears on a stretch of road being watched.
+   */
+  let filling = 0;
 
   // Routes, worked out on the mirror and kept until the roads or the traffic change.
   let routes: AssignedRoutes | null = null;
@@ -656,8 +661,15 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return out;
   }
 
-  /** Asks the sim about the view at (x, z): the busiest segments' pairs, then the pops on the pairs picked. */
-  async function ask(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, preset: Preset): Promise<void> {
+  /**
+   * Asks the sim about the view at (x, z): the busiest segments' pairs, then
+   * the pops on the pairs picked. `fresh` is a view the player has not
+   * watched with these cars, a new place or period: its answer fills it
+   * anywhere for `CARS.fillSeconds`. An answer after a landing on the view
+   * being watched changes only which cars come in next, and where they come
+   * in stays the lot or the edge.
+   */
+  async function ask(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, preset: Preset, fresh: boolean): Promise<void> {
     const gen = ++generation;
     asking = true;
     askedAt = { x, z };
@@ -708,7 +720,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       }
       sources = found;
       target = found.length === 0 ? 0 : Math.min(counts.most, Math.max(1, Math.round(total * counts.share)));
-      filled = false;
+      if (fresh) filling = CARS.fillSeconds;
       asks++;
     } finally {
       if (gen === generation) asking = false;
@@ -766,12 +778,15 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       s.trips.splice(s.trips.indexOf(trip), 1);
       return false;
     }
-    // Once the view is full, near where it comes into view, a little apart from any other car doing the same.
+    // While a new view fills, anywhere along its route in view. After that a car the player could be watching
+    // sets out from its lot when the lot is in view, and otherwise comes in near where its route enters the view,
+    // a little apart from any other car doing the same (#643).
     // Never on top of a car already there: a few places are tried, and none clear means no car this time.
+    const fromLot = filling <= 0 && inside[0] === 0;
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     let seconds = -1;
-    for (let attempt = 0; attempt < 4 && seconds < 0; attempt++) {
-      const metres = filled ? (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0) : (inside[Math.floor(random() * inside.length)] ?? 0);
+    for (let attempt = 0; attempt < (fromLot ? 1 : 4) && seconds < 0; attempt++) {
+      const metres = filling > 0 ? (inside[Math.floor(random() * inside.length)] ?? 0) : fromLot ? 0 : (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0);
       const t = secondsAt(path, metres);
       placeAt(path, t, at);
       if (clearAt(at.x, at.z)) seconds = t;
@@ -850,7 +865,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         const moved = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > Math.max(CARS.askAgainMetres, radius - CARS.viewRadius + CARS.askAgainMetres) || radius - askedRadius > CARS.askAgainMetres;
         // Only a landing that routed the period shown changes its routes (#569).
         const landed = (state.traffic.periodFrom[period] ?? -1) !== askedFrom;
-        if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset);
+        if (moved || landed || askedPeriod !== period) void ask(state, view.x, view.z, radius, view.preset, moved || askedPeriod !== period);
       }
 
       const goal = Math.min(target, CAR_COUNTS[view.preset].most);
@@ -858,9 +873,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       // Within a few milliseconds of the frame: a route on a big city is worked out on this thread.
       const start = performance.now();
       for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, radius, shown);
-      if (list.length >= goal && goal > 0) filled = true;
-      // A preset with fewer cars takes the newest off.
-      if (list.length > goal) list = list.filter((c, i) => i < goal || held(c.id));
+      filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - seconds);
+      // A preset with fewer cars takes the newest off. A smaller target after a landing does not: the cars on
+      // screen drive on until they arrive or leave the view, and none comes in until there are fewer (#643).
+      const most = CAR_COUNTS[view.preset].most;
+      if (list.length > most) list = list.filter((c, i) => i < most || held(c.id));
     },
     cars: () => list,
     car: (id) => list.find((c) => c.id === id) ?? null,
@@ -913,6 +930,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       sources = [];
       target = 0;
       list = [];
+      filling = 0;
       followedId = null;
       keptId = null;
       arrived = null;
@@ -926,6 +944,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       asking = false;
       sources = [];
       target = 0;
+      filling = 0;
+      // The other period's cars go, but a followed or kept one, and the view fills again with this period's.
+      clear();
       forgetRoutes();
     },
     report: () => ({ asking, asks, target, sources: sources.map((s) => ({ seg: s.seg, weight: s.weight, trips: s.trips.length })), followed: followedId }),
