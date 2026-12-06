@@ -556,6 +556,77 @@ describe("cars take turns at a junction", () => {
     expect(behind.held).toBe(0);
   });
 
+  it("at yield signs lets the road across go with it, and keeps a road that crosses them out", () => {
+    const { control, path } = crossroads("street");
+    const down = path(north, south);
+    const up = path(south, north);
+    const across = path(west, east);
+    const cars = [carAt(1, down, 4), carAt(2, up, 4), carAt(3, across, 6), carAt(4, down, 16), carAt(5, up, 16)];
+    let together = false;
+    run(cars, control, 0, 40, () => {
+      const inside = cars.filter(inBox);
+      if (inside.some((c) => c.path === down) && inside.some((c) => c.path === up)) together = true;
+      // A car from the crossing road is never in the box with one from either road across it.
+      if (inside.some((c) => c.path === across)) expect(inside.every((c) => c.path === across)).toBe(true);
+    });
+    expect(together).toBe(true);
+    expect(cars.every((c) => distanceAt(c.path, c.seconds) > (c.path.crossings[0]?.exit ?? 0))).toBe(true);
+  });
+
+  it("does not stop for good when a car let through is queued behind a held one on each road", () => {
+    for (const type of ["street", "avenue"]) {
+      const { control, path } = crossroads(type);
+      const down = path(north, south);
+      const across = path(west, east);
+      const behind = (id: number, p: CarPath) => Object.assign(carAt(id, p, 4 + CARS.models[0].length + 4), { cleared: true });
+      // Each road's front car waits at the line, and the car behind it was let through: neither can go in.
+      const cars = [carAt(1, down, 4), behind(2, down), carAt(3, across, 4), behind(4, across)];
+      for (const c of cars) c.rate = 0;
+      let firstIn = -1;
+      run(cars, control, 0, 60, (clock) => {
+        if (firstIn < 0 && cars.some(inBox)) firstIn = clock;
+      });
+      // A car goes on its first turn, not after the longest wait.
+      const cycle = (control?.phases ?? 1) * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
+      expect(firstIn, type).toBeGreaterThanOrEqual(0);
+      expect(firstIn, type).toBeLessThan(type === "street" ? 5 : cycle);
+      expect(cars.every((c) => distanceAt(c.path, c.seconds) > (c.path.crossings[0]?.exit ?? 0)), type).toBe(true);
+    }
+  });
+
+  it("waits at the line while the car ahead stands past the junction, and lets the road across go meanwhile", () => {
+    const { control, path } = crossroads("street");
+    const across = path(west, east);
+    const down = path(north, south);
+    // A car standing on the road out, just past the junction, and one coming up behind it.
+    const parked = carAt(1, across, -((across.crossings[0]?.exit ?? 0) - (across.crossings[0]?.entry ?? 0)) - 8);
+    const follower = carAt(2, across, 12);
+    const crossing = carAt(3, down, 20);
+    const cars = [parked, follower, crossing];
+    const dt = 1 / 30;
+    let clock = 0;
+    let crossed = false;
+    for (let t = 0; t < 30; t += dt) {
+      clock += dt;
+      keepGaps(cars, dt, holdAtJunctions(cars, dt, clock, () => control));
+      // The parked car stands for the first 20 seconds.
+      if (t < 20) parked.rate = 0;
+      for (const c of cars) {
+        c.seconds = Math.min(c.path.duration, c.seconds + dt * c.rate);
+        placeAt(c.path, c.seconds, c.at);
+      }
+      if (t < 20) {
+        expect(inBox(follower), `at ${t.toFixed(1)} s`).toBe(false);
+        // From the second frame: keepGaps finds its leader after the first.
+        if (t > dt) expect(follower.cleared, `at ${t.toFixed(1)} s`).toBe(false);
+      }
+      if (distanceAt(crossing.path, crossing.seconds) > (crossing.path.crossings[0]?.exit ?? 0)) crossed ||= t < 20;
+    }
+    // The road across went while it waited, and once the car ahead moved on it followed.
+    expect(crossed).toBe(true);
+    expect(distanceAt(follower.path, follower.seconds)).toBeGreaterThan(follower.path.crossings[0]?.exit ?? 0);
+  });
+
   it("lets a car too near to stop through on red, and does nothing at a junction without signs", () => {
     const { control, path } = crossroads("avenue");
     const down = path(north, south);
