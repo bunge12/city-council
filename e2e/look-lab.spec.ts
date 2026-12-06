@@ -1,10 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { deserialize } from "../packages/sim/src/index";
 import { PRESETS } from "../packages/client/src/render/config";
 import { LOOK_LAB_STATE } from "./browser-state";
 import { canvasShot, openCity, openSettings, settle } from "./helpers";
-import { labCityFile } from "./look-lab-city";
+import { labCityFile, pausedFile } from "./look-lab-city";
 import { labCityScenes, scaleCityScene, type LabScene, type Vec3 } from "./look-lab-scenes";
 import { scaleCityFile } from "./scale-city-files";
 
@@ -39,7 +38,6 @@ interface CarsReport {
 }
 declare const window: {
   cityCouncil: {
-    sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
     view: Promise<{ frameFigures(): Promise<Figures> }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void; heightAboveGround(): number } }>;
     cars(): CarsReport;
@@ -199,6 +197,7 @@ for (const backend of BACKENDS) {
       const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=low`, name: "Look lab", timeout: 180_000 });
       expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
       expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
+      await expect(page.locator("#sim-speed")).toHaveText("paused");
       const entries = await drawScenes(page, testInfo, backend.name, scenes);
       writeFigures(entries, scenes);
     });
@@ -206,12 +205,11 @@ for (const backend of BACKENDS) {
     test(`the 50,000 resident city from the city band at every preset on ${backend.name}`, async ({ page }, testInfo) => {
       test.setTimeout(20 * 60_000);
       mkdirSync(OUT, { recursive: true });
-      const { bytes } = scaleCityFile(50_000);
-      const scenes = [scaleCityScene(deserialize(bytes).state)];
+      // The file is saved running: saved again paused, so nothing grows while the page opens or between the pictures.
+      const { bytes, state } = pausedFile(scaleCityFile(50_000).bytes);
+      const scenes = [scaleCityScene(state)];
       const opened = await openCity(page, bytes, { query: `${backend.query}${backend.query ? "&" : ""}preset=low`, name: "Scale 50000", timeout: 300_000 });
       expect(opened).toBe(backend.name);
-      // The file is saved running: paused, so nothing grows between the pictures.
-      expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toMatchObject({ ok: true });
       await expect(page.locator("#sim-speed")).toHaveText("paused");
       const entries = await drawScenes(page, testInfo, backend.name, scenes);
       writeFigures(entries, scenes);

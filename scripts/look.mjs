@@ -15,9 +15,13 @@
 // sets each figure from figures.json beside its counterpart.
 //
 // The lab runs headed: on Linux without a display it runs under
-// `xvfb-run -a`, as CI does.
+// `xvfb-run -a`, as CI does. It starts its own dev server on port 5173 and
+// will not run while another holds that port: Playwright would draw from
+// that server, whatever checkout it serves. Stop `pnpm dev` first. Compare
+// with `origin/main` rather than `main` when the local branch may be behind.
 
 import { spawnSync } from "node:child_process";
+import { createConnection } from "node:net";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -41,36 +45,63 @@ function parse(argv) {
   return options;
 }
 
-/** Runs `command` with its output on this terminal, and throws when it fails. */
+// Ctrl+C reaches the child as well. With a handler this process lives on to see the child stop, and to remove
+// the worktree in runBefore's `finally`, rather than leave it registered and a whole checkout in the temp folder.
+process.on("SIGINT", () => undefined);
+process.on("SIGTERM", () => undefined);
+
+/** Runs `command` with its output on this terminal, and returns its exit status. Throws when it was stopped by a signal. */
 function run(command, args, options = {}) {
   console.log(`look: ${[command, ...args].join(" ")}${options.cwd ? ` (in ${options.cwd})` : ""}`);
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
   if (result.error) throw result.error;
+  if (result.signal || result.status === 130 || result.status === 143) throw new Error(`${command} was stopped`);
   return result.status ?? 1;
+}
+
+/** Whether something answers on localhost:`port`. */
+function portBusy(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "localhost", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
 }
 
 /** Runs the lab in checkout `cwd`, its pictures to `out`. Returns Playwright's exit status: a picture drawn twice that differed fails it, and the pictures are still there. */
 function runLab(cwd, out, backend) {
   const playwright = ["exec", "playwright", "test", "--project", "evidence", "--no-deps", "--workers=1", "look-lab.spec.ts", ...(backend ? ["-g", `on ${backend}`] : [])];
   const headless = process.platform === "linux" && !process.env.DISPLAY;
-  const env = { ...process.env, LOOK_LAB_DIR: out };
+  // Only the dev server: the lab does not use the production build, which takes minutes to make.
+  const env = { ...process.env, LOOK_LAB_DIR: out, E2E_DEV_SERVER_ONLY: "1" };
   return headless ? run("xvfb-run", ["-a", "pnpm", ...playwright], { cwd, env }) : run("pnpm", playwright, { cwd, env });
 }
 
 /** The lab at `ref`, in a worktree of its own, its pictures left in a fresh folder whose path is returned. */
 function runBefore(ref, backend) {
+  // A worktree left by a run stopped some other way is forgotten first.
+  run("git", ["worktree", "prune"], { cwd: root });
   const tree = mkdtempSync(join(tmpdir(), "look-before-"));
   const out = mkdtempSync(join(tmpdir(), "look-before-pictures-"));
-  if (run("git", ["worktree", "add", "--detach", tree, ref], { cwd: root }) !== 0) throw new Error(`could not check out ${ref}`);
+  let added = false;
   try {
+    if (run("git", ["worktree", "add", "--detach", tree, ref], { cwd: root }) !== 0) throw new Error(`could not check out ${ref}`);
+    added = true;
     if (!existsSync(join(tree, "e2e", "look-lab.spec.ts"))) throw new Error(`${ref} has no look lab (e2e/look-lab.spec.ts): pick a commit since #654`);
     if (run("pnpm", ["install", "--frozen-lockfile"], { cwd: tree }) !== 0) throw new Error(`pnpm install failed at ${ref}`);
     const status = runLab(tree, out, backend);
     if (status !== 0) console.warn(`look: the lab at ${ref} failed (exit ${status}); the sheet uses the pictures it took`);
+    return out;
+  } catch (error) {
+    rmSync(out, { recursive: true, force: true });
+    throw error;
   } finally {
-    run("git", ["worktree", "remove", "--force", tree], { cwd: root });
+    if (added) spawnSync("git", ["worktree", "remove", "--force", tree], { cwd: root, stdio: "inherit" });
+    rmSync(tree, { recursive: true, force: true });
   }
-  return out;
 }
 
 const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -112,7 +143,7 @@ function sheet(before) {
   const byFile = new Map(after.pictures.map((p) => [p.file, p]));
   const wasByFile = new Map((was?.pictures ?? []).map((p) => [p.file, p]));
   const files = new Set(readdirSync(OUT).filter((f) => /^[a-z0-9]+-[a-z0-9]+-(low|balanced|high)-(webgpu|webgl2)\.png$/.test(f)));
-  const beforeFiles = new Set(before ? readdirSync(join(OUT, "before")).filter((f) => f.endsWith(".png")) : []);
+  const beforeFiles = new Set(before && existsSync(join(OUT, "before")) ? readdirSync(join(OUT, "before")).filter((f) => f.endsWith(".png")) : []);
   const scenes = { ...(was?.scenes ?? {}), ...after.scenes };
   // Cameras in the lab's order, as figures.json lists its scenes, then any picture it does not name.
   const order = [];
@@ -151,7 +182,10 @@ function sheet(before) {
       return `<tr><th>${preset} · ${backend === "webgpu" ? "WebGPU" : "WebGL 2"}</th><td>${escape(on.join(", "))}</td><td>${escape(off.join(", ") || "none")}</td></tr>`;
     }),
   );
-  const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  // The pictures are of the working tree, which may hold changes not yet committed.
+  const head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const edited = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: root, encoding: "utf8" }).stdout.trim() !== "";
+  const commit = edited ? `${head} with changes` : head;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -195,6 +229,10 @@ function sheet(before) {
 const options = parse(process.argv.slice(2));
 let beforeDir = null;
 let status = 0;
+if (!options.sheetOnly && (await portBusy(5173))) {
+  console.error("look: something already serves localhost:5173, and the lab would draw from it whatever checkout it serves. Stop `pnpm dev` and run again.");
+  process.exit(1);
+}
 if (!options.sheetOnly) {
   if (options.before) beforeDir = runBefore(options.before, options.backend);
   status = runLab(root, OUT, options.backend);

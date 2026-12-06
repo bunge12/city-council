@@ -874,6 +874,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         // Cars vanish high up; what was asked is asked again on the way back down.
         clear();
         filled = true;
+        // Back down, the view is filled again only by its own answer.
+        answered = false;
         if (asking) generation++;
         asking = false;
         askedAt = null;
@@ -897,7 +899,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const start = performance.now();
       for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) {
         // With the clock standing, a view fills from its answer's tries and then holds, so the picture holds too.
-        if (view.frozen === true) {
+        // A test stepping the frozen clock (driveCars) moves time on, and cars come in as they would.
+        if (view.frozen === true && moved <= 0) {
           if (frozenTries <= 0) break;
           frozenTries--;
         }

@@ -591,7 +591,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       cars.setVisible(on);
       cars.setOpacity(carsOpacity());
       cars.draw(on ? list : []);
-      // Moving cars change the frame every time; under cheap frames it is drawn.
+      // Cars in view mark the frame changed, as before the motion clock: under cheap frames the clock stands, but a
+      // car still comes in or moves when the clock is stepped, and telling those frames apart is not worth the check.
       if (cars.count() > 0 || carsShown > 0) dirty = true;
       carsShown = cars.count();
     },

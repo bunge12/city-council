@@ -24,6 +24,7 @@
 import {
   TIME_BALANCE,
   createState,
+  deserialize,
   creditMilestones,
   fundCity,
   placeCityHallNear,
@@ -184,7 +185,20 @@ export function labCity(): SimState {
 }
 
 /** The city as a city file, with the state it was made from. */
+let built: { bytes: Uint8Array; state: SimState } | null = null;
+
+/** The lab city's file, built once per worker: both backends' tests open the same bytes. */
 export function labCityFile(): { bytes: Uint8Array; state: SimState } {
-  const state = labCity();
+  if (!built) {
+    const state = labCity();
+    built = { bytes: serialize(state), state };
+  }
+  return built;
+}
+
+/** A city file saved running, saved again paused: it then opens with nothing growing, however long the page takes. */
+export function pausedFile(bytes: Uint8Array): { bytes: Uint8Array; state: SimState } {
+  const { state } = deserialize(bytes);
+  send(state, "SetSpeed", { speed: 0 });
   return { bytes: serialize(state), state };
 }

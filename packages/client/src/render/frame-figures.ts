@@ -7,8 +7,10 @@
 // three.js 0.187 draws every pass through the renderer's `_renderScene`: the
 // scene, each shadow map, a full-screen quad of post-processing and the
 // output pass that converts the frame for the canvas. Its `setRenderTarget`
-// names each target a pass draws into. Both are watched on the renderer
-// itself while a frame is counted, and only then.
+// names each target a pass draws into, except its own frame buffer target,
+// which a pass to the canvas draws into first and `_getFrameBufferTarget`
+// returns. Both are watched on the renderer itself while a frame is counted,
+// and only then.
 
 import type { RenderTarget, Texture, WebGPURenderer } from "three/webgpu";
 import {
@@ -59,7 +61,9 @@ export function renderTargetBytes(target: Pick<RenderTarget, "width" | "height" 
 }
 
 type Watched = WebGPURenderer & {
-  _renderScene?: (scene: { isQuadMesh?: boolean }, ...rest: unknown[]) => unknown;
+  _renderScene?: (scene: { isQuadMesh?: boolean }, camera: unknown, useFrameBufferTarget?: boolean) => unknown;
+  _renderTarget?: RenderTarget | null;
+  _getFrameBufferTarget?: () => RenderTarget | null;
 };
 
 /** Counts frames of `renderer`: `begin` before a frame is drawn, `end` after it, which returns what it drew. */
@@ -71,12 +75,19 @@ export function watchFrameFigures(renderer: WebGPURenderer): { begin(): void; en
   const targets = new Set<RenderTarget>();
   const renderScene = watched._renderScene;
   if (typeof renderScene === "function") {
-    watched._renderScene = function (this: Watched, scene, ...rest) {
+    watched._renderScene = function (this: Watched, scene, camera, useFrameBufferTarget = true) {
+      const out = renderScene.call(this, scene, camera, useFrameBufferTarget);
       if (counting) {
         passes++;
         if (scene.isQuadMesh === true) fullScreen++;
+        // A pass to the canvas draws into the renderer's own frame buffer target, the largest of all, which no
+        // setRenderTarget names: three.js picks it inside _renderScene when the output needs converting.
+        if (useFrameBufferTarget && (this._renderTarget ?? null) === null) {
+          const target = this._getFrameBufferTarget?.call(this) ?? null;
+          if (target) targets.add(target);
+        }
       }
-      return renderScene.call(this, scene, ...rest);
+      return out;
     };
   }
   const setRenderTarget = renderer.setRenderTarget.bind(renderer);

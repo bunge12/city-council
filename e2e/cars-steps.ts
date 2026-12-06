@@ -435,19 +435,20 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     }
     await page.locator("#car-follow").click();
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "true");
-    // Followed while still, then on its way, driven a second at a time: under cheap frames the clock stands, and
-    // otherwise the frames drive it too. Twice its time left at least, since it may queue behind another car or a red.
+    // Followed while still, then on its way, driven a second of car time at a time, with a frame between for the
+    // panel: under cheap frames the clock stands, and otherwise the frames drive it too. The limit is in car seconds,
+    // so a slow runner drives as far as a fast one: twice its time left, since it may queue behind another car, and a
+    // whole cycle of the lights.
     await setSpeed(page, 1);
     const left = car.duration - car.seconds;
-    await expect
-      .poll(
-        async () => {
-          await page.evaluate(() => window.cityCouncil.driveCars(1));
-          return page.locator("#car-panel").getAttribute("data-arrived");
-        },
-        { timeout: (2 * left + 30) * 1000 },
-      )
-      .toBe("true");
+    await page.evaluate(async (most) => {
+      const arrived = () => document.querySelector("#car-panel")?.getAttribute("data-arrived") === "true";
+      for (let driven = 0; driven < most && !arrived(); driven++) {
+        window.cityCouncil.driveCars(1);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+    }, Math.ceil(2 * left + LIGHTS_CYCLE));
+    await expect(page.locator("#car-panel")).toHaveAttribute("data-arrived", "true");
     await expect(page.locator("#car-panel")).toHaveAttribute("data-following", "false");
     await expect(page.locator("#car-progress")).toHaveAttribute("data-percent", "100");
     // Its path ends at the front of its workplace's lot, and the camera followed it there.
