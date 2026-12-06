@@ -51,6 +51,7 @@ declare const window: {
     cars(): { asks: number; asking: boolean; target: number; sources: { seg: number }[]; followed: number | null; cars: CarRow[] };
     freezeClock(at?: number): void;
     freeClock(): void;
+    resetCars(): void;
     driveCars(seconds: number): void;
     mirror: {
       building(id: number): { corners: number[] | null; density: number } | null;
@@ -239,7 +240,11 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     // red. The spec freezes the clock and drives it itself in fixed steps until a red holds one short of the junction:
     // the same car seconds on any runner. The avenue is red half of each cycle, and cars keep coming along it.
     await lookAt(page, GATE.x, GATE.z, 220);
-    await page.evaluate(() => window.cityCouncil.freezeClock());
+    // From the seed: the cars of this view are the same whatever the steps before drove.
+    await page.evaluate(() => {
+      window.cityCouncil.freezeClock();
+      window.cityCouncil.resetCars();
+    });
     try {
       let held: CarRow | null = null;
       let driven = 0;
