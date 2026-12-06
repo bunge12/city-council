@@ -1848,7 +1848,8 @@ export function buildRoadChunk(
       const p = f.point(mouth.t);
       if (chunkAt(p.x, p.z) === chunk) {
         const reach = coverReach(f.length, mouth.t, mouth.facing, (t) => groundUnder(t) - deckAt(t));
-        portal(portals, cover, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z), reach, (x, z) => heightAt(terrain, x, z));
+        const wings = wingReach(net, seg, mouth, t0, t1);
+        portal(portals, cover, f, mouth.t, mouth.facing, heightAt(terrain, p.x, p.z), reach, wings, (x, z) => heightAt(terrain, x, z));
       }
     }
     if (drew) segCount++;
@@ -2836,6 +2837,22 @@ export function portalAt(net: RoadNet, seg: number, length: number, t0: number, 
 }
 
 /**
+ * How far out along the approach a portal's wing walls may run, for the
+ * portal `mouth` on segment `seg` cut at `t0` and `t1`. Up to
+ * `ROADS.portals.wingLength`, but where the road coming in starts at a
+ * junction, no further than the junction's cut, so they never stand out
+ * over the junction or the road it meets. A road that only runs on through
+ * the node, or none, leaves them their full length.
+ */
+export function wingReach(net: RoadNet, seg: number, mouth: { t: number; facing: 1 | -1 }, t0: number, t1: number): number {
+  const full = ROADS.portals.wingLength;
+  const node = (mouth.facing < 0 ? net.segA[seg] : net.segB[seg]) ?? NONE;
+  if (roadSegmentsAt(net, node).length <= 2) return full;
+  const room = mouth.facing < 0 ? mouth.t - t0 : t1 - mouth.t;
+  return Math.min(Math.max(room, 0), full);
+}
+
+/**
  * How far behind a portal's face, at `t` along a segment `length` long and
  * facing along it by `facing`, its earth cover reaches: to where the ramp
  * behind it is `ROADS.portals.cover.hideDepth` metres under the ground, by
@@ -2859,13 +2876,14 @@ export function coverReach(length: number, t: number, facing: 1 | -1, depth: (t:
  * A tunnel portal on `f` at `t` metres along it, its opening facing along
  * the road by `facing`, on ground at height `g`: a headwall across the road
  * with a dark opening as wide as the road, and a wing wall each side
- * sloping down to the ground along the approach. Behind it is a mound of
+ * sloping down to the ground over `wings` metres along the approach, none
+ * when that is under a metre. Behind it is a mound of
  * earth in `cover`, as wide as the headwall and held by a side wall each
  * side, that reaches `reach` metres back from its face, over the ramp
  * behind it, with `groundAt` the terrain's height. No earth lies beside the
  * road. See `ROADS.portals`.
  */
-function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number, reach: number, groundAt: (x: number, z: number) => number): void {
+function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, g: number, reach: number, wings: number, groundAt: (x: number, z: number) => number): void {
   const k = ROADS.portals;
   const concrete = linearRgb(k.concrete);
   const cap = linearRgb(k.cap);
@@ -2905,10 +2923,10 @@ function portal(mesh: Mesh, cover: Mesh, f: SegPath, t: number, facing: 1 | -1, 
   const inside = back + 0.05;
   face(mesh, v(inside, -half, low, dark, toward), v(inside, half, low, dark, toward), v(inside, half, g + k.opening, dark, toward), v(inside, -half, g + k.opening, dark, toward), toward);
   // A wing wall each side, its top sloping from the headwall's down to the ground.
-  const w = k.wingLength;
+  const w = wings;
   const top0 = g + k.height;
   const top1 = g + 0.3;
-  for (const s of [1, -1]) {
+  for (const s of w < 1 ? [] : [1, -1]) {
     const c0 = s * (outer - k.wingThickness);
     const c1 = s * outer;
     face(mesh, v(0, c1, low, concrete, side(s)), v(w, c1, low, concrete, side(s)), v(w, c1, top1, concrete, side(s)), v(0, c1, top0, concrete, side(s)), side(s));
