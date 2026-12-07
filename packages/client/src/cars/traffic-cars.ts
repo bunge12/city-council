@@ -139,14 +139,16 @@ export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleare
 }
 
 /**
- * How the cars take turns at a junction. Signals give each phase its green
- * in turn, a phase being a road and any road straight across from it; the
- * cycle starts at `offset` seconds so neighbouring junctions are not in step.
- * Yield signs let the car that came first go first.
+ * How the cars take turns at a junction. A phase is a road and the road
+ * straight across from it, which go together as they do in a real
+ * junction. Signals give each phase its green in turn; the cycle starts at
+ * `offset` seconds so neighbouring junctions are not in step. Yield signs
+ * let the car that came first go first, and a car from the road across
+ * from it goes with it.
  */
 export interface JunctionControl {
   kind: "signals" | "priority";
-  /** For signals, the phase of each road at the junction. */
+  /** The phase of each road at the junction. */
   phase: Map<number, number>;
   phases: number;
   offset: number;
@@ -175,35 +177,43 @@ export function lightAt(control: JunctionControl, seg: number, clock: number): "
 export function junctionControl(net: RoadNet, node: number, segs: readonly number[]): JunctionControl | null {
   const type = junctionTypeOf(net as unknown as RoadNetwork, node);
   if (type !== "signals" && type !== "priority") return null;
-  const phase = new Map<number, number>();
-  let phases = 0;
-  if (type === "signals") {
-    // Each road's way out of the node; a road nearly straight across from a road alone in its phase joins it.
-    const away = segs.map((seg) => {
-      const f = segPath(net, seg);
-      const atA = net.segA[seg] === node;
-      const fr = f.frame(atA ? 0 : f.length);
-      return atA ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
-    });
-    const members: number[][] = [];
-    const order = segs.map((_, i) => i).sort((a, b) => (segs[a] ?? 0) - (segs[b] ?? 0));
-    for (const i of order) {
-      const d = away[i] ?? { x: 1, z: 0 };
-      let joined = -1;
-      for (let p = 0; p < members.length && joined < 0; p++) {
-        const m = members[p] ?? [];
-        const o = away[m[0] ?? 0] ?? { x: 1, z: 0 };
-        if (m.length === 1 && d.x * o.x + d.z * o.z < -CARS.signalOppositeCos) joined = p;
-      }
-      if (joined < 0) {
-        joined = members.length;
-        members.push([]);
-      }
-      members[joined]?.push(i);
-      phase.set(segs[i] ?? 0, joined);
+  // Each road's way out of the node.
+  const away = segs.map((seg) => {
+    const f = segPath(net, seg);
+    const atA = net.segA[seg] === node;
+    const fr = f.frame(atA ? 0 : f.length);
+    return atA ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
+  });
+  // Roads nearly straight across from each other pair up, the most nearly opposite pair first, each road in one pair at most.
+  const pairs: { i: number; j: number; cos: number }[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const a = away[i] ?? { x: 1, z: 0 };
+      const b = away[j] ?? { x: 1, z: 0 };
+      const cos = a.x * b.x + a.z * b.z;
+      if (cos < -CARS.signalOppositeCos) pairs.push({ i, j, cos });
     }
-    phases = Math.max(1, members.length);
   }
+  pairs.sort((p, q) => p.cos - q.cos || (segs[p.i] ?? 0) - (segs[q.i] ?? 0) || (segs[p.j] ?? 0) - (segs[q.j] ?? 0));
+  const partner = new Int32Array(segs.length).fill(-1);
+  for (const { i, j } of pairs) {
+    if (partner[i] !== -1 || partner[j] !== -1) continue;
+    partner[i] = j;
+    partner[j] = i;
+  }
+  // Phases numbered in the order of each one's lowest road, so a junction's phases do not depend on the order `segs` came in.
+  const phase = new Map<number, number>();
+  const order = segs.map((_, i) => i).sort((a, b) => (segs[a] ?? 0) - (segs[b] ?? 0));
+  let phases = 0;
+  for (const i of order) {
+    const seg = segs[i] ?? 0;
+    if (phase.has(seg)) continue;
+    phase.set(seg, phases);
+    const j = partner[i] ?? -1;
+    if (j >= 0) phase.set(segs[j] ?? 0, phases);
+    phases++;
+  }
+  phases = Math.max(1, phases);
   // Golden-ratio steps put each junction's cycle at its own point.
   const cycle = phases * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
   const offset = ((node * 0.6180339887) % 1) * cycle;
@@ -220,11 +230,15 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
  *
  * - at signals it goes on green, or on amber or red if it is too near to stop,
  *   but not while a car let through from another phase is still in the box;
- * - at yield signs it goes once no car from another road is in the box and
- *   no car from another road came up before it.
+ * - at yield signs it goes once no car from a road of another phase is in the
+ *   box or let through, and none came up before it. A car from the road
+ *   across from it is of its phase and goes with it.
  *
- * A car let through stays let through, and a car held `CARS.junctionMostWait`
- * goes regardless. Cars on one road follow each other through by keeping
+ * A car short of the line behind a car that stands, queued on its own road
+ * or with no room past the junction, waits at the line and is not let
+ * through, so it holds up no other road and does not block the box.
+ * A car at the front of its road held `CARS.junctionMostWait` goes
+ * regardless. Cars on one road follow each other through by keeping
  * their gaps.
  */
 export function holdAtJunctions(list: readonly Car[], seconds: number, clock: number, controlOf: (node: number) => JunctionControl | null): Float64Array {
@@ -233,8 +247,10 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
   const along = new Float64Array(n);
   /** Each node's cars coming up to it or in it, by index in `list`. */
   const at = new Map<number, number[]>();
+  const byId = new Map<number, Car>();
   for (let k = 0; k < n; k++) {
     const c = list[k] as Car;
+    byId.set(c.id, c);
     const d = distanceAt(c.path, c.seconds);
     along[k] = d;
     c.stoppedAt = -1;
@@ -274,6 +290,20 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       const c = list[k] as Car;
       return c.path.crossings[c.crossing]?.from ?? -1;
     };
+    // A road the junction was not worked out with (the roads changed under a car's path) is a phase of its own.
+    const phaseOf = (road: number) => control.phase.get(road) ?? -1 - road;
+    // Short of the line behind a car that stands: queued behind it, or with no room past the junction.
+    const blocked = (k: number) => {
+      const c = list[k] as Car;
+      if (inBox(k) || c.leader < 0) return false;
+      const ahead = byId.get(c.leader);
+      return !!ahead && ahead.rate < 0.05;
+    };
+    // A car let through that cannot go in holds up no other road; it takes its turn again.
+    for (const k of group) {
+      const c = list[k] as Car;
+      if (c.cleared && blocked(k)) c.cleared = false;
+    }
     // In arrival order, so a car let through this frame counts for the cars after it.
     const order = [...group].sort((a, b) => (list[a] as Car).queued - (list[b] as Car).queued || (list[a] as Car).id - (list[b] as Car).id);
     for (const k of order) {
@@ -287,31 +317,42 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       const canStop = Number.isFinite(v) && (v * v) / (2 * CARS.brake) <= Math.max(0, toLine);
       const cycle = control.phases * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
       const mostWait = control.kind === "signals" ? cycle + CARS.junctionMostWait : CARS.junctionMostWait;
-      if (inBox(k) || c.held >= mostWait) {
+      if (inBox(k)) {
         c.cleared = true;
         continue;
       }
+      // Behind a car that stands it waits at the line, so it does not block the box; its turn comes once that car moves.
+      if (blocked(k)) {
+        stops[k] = x.entry;
+        continue;
+      }
+      if (c.held >= mostWait) {
+        c.cleared = true;
+        continue;
+      }
+      // A car of another phase let through, in the box or on its way to it.
+      const otherPhase = order.some((m) => m !== k && (list[m] as Car).cleared && phaseOf(from(m)) !== phaseOf(road));
       if (control.kind === "signals") {
         // Let through only once it is too near to stop: a car on green further back still stops if the light turns.
         const light = lightAt(control, road, clock);
-        // A car of another phase let through, in the box or still on its way to it after running the amber.
-        const otherPhase = order.some((m) => m !== k && (list[m] as Car).cleared && control.phase.get(from(m)) !== control.phase.get(road));
         const go = light === "green" ? !otherPhase : !canStop;
         if (go && !canStop) c.cleared = true;
         if (go) continue;
       } else {
-        // A car from another road in the box or let through ahead of it, or one that came up first: it waits its turn.
-        const wait = order.some((m) => m !== k && from(m) !== road && ((list[m] as Car).cleared || (list[m] as Car).queued < c.queued || ((list[m] as Car).queued === c.queued && (list[m] as Car).id < c.id)));
-        if (!wait) {
+        // Or a car of another phase at the front of its road that came up first: it waits its turn.
+        const earlier = order.some((m) => {
+          const o = list[m] as Car;
+          return m !== k && phaseOf(from(m)) !== phaseOf(road) && !blocked(m) && (o.queued < c.queued || (o.queued === c.queued && o.id < c.id));
+        });
+        if (!otherPhase && !earlier) {
           c.cleared = true;
           continue;
         }
       }
       stops[k] = x.entry;
       c.stoppedAt = node;
-      // Only the first car of its road counts its wait: one behind it waits on it, not on the junction.
-      const first = !order.some((m) => m !== k && from(m) === road && (along[m] ?? 0) > (along[k] ?? 0));
-      if (c.rate < 0.05 && first) c.held += seconds;
+      // Only a car at the front of its road counts its wait: one behind it waits on it, not on the junction.
+      if (c.rate < 0.05) c.held += seconds;
     }
   }
   return stops;

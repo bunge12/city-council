@@ -695,7 +695,7 @@ export const CARS = {
   stopShort: 1,
   /** Real seconds a car held at a junction waits before it goes regardless, so no junction stops for good. */
   junctionMostWait: 20,
-  /** Two roads at a signal junction this close to straight across (cosine below the negative of this) share a green. */
+  /** Two roads at a junction this close to straight across (cosine below the negative of this) share a phase: a green at signals, a turn at yield signs. */
   signalOppositeCos: 0.85,
   /** Real seconds of green, amber and all-red in each phase of a signal junction. */
   signalGreen: 9,
