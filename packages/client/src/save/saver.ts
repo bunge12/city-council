@@ -118,7 +118,7 @@ export class Saver {
 
   /**
    * Writes the running city out as file bytes for the page to download, and
-   * records the time so the reminder can wait. The snapshot is taken when
+   * records the time in the city list. The snapshot is taken when
    * this is called. A download still works when local saves do not, since
    * then it is the only copy the player can keep.
    */
@@ -165,7 +165,7 @@ export class Saver {
           await store.touch(city.id, { exportedAt: wallClock() });
           await this.refreshList();
         } catch {
-          // The time is only for the reminder; the file is what matters.
+          // The time is a record; the file is what matters.
         }
       }
       const buffer = bytes.slice().buffer;

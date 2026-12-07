@@ -27,20 +27,6 @@ declare const window: {
     saves: { status: SaveStatus | null };
   };
 };
-declare const indexedDB: {
-  open(name: string): { result: IdbDb; onsuccess: (() => void) | null; onerror: (() => void) | null };
-};
-interface IdbDb {
-  transaction(store: string, mode: string): {
-    objectStore(name: string): {
-      get(key: string): { result: unknown; onsuccess: (() => void) | null };
-      put(value: unknown): void;
-    };
-    oncomplete: (() => void) | null;
-  };
-  close(): void;
-}
-
 const ORIGIN = "http://localhost:5173";
 
 // Each test loads the page three or four times, and the map takes a few
@@ -114,6 +100,8 @@ test("a downloaded city comes back with the same hash after site data is cleared
   expect(file.tick).toBe(await tick(page));
   await expect(page.locator("#file-note")).toContainText(`Downloaded ${file.fileName} at tick ${file.tick}`);
   await page.screenshot({ path: "test-results/city-file-downloaded.png" });
+  // The note goes by itself a few seconds later.
+  await expect(page.locator("#file-note")).toBeHidden({ timeout: 30_000 });
 
   page = await clearSiteData(page);
   await open(page);
@@ -131,6 +119,8 @@ test("a downloaded city comes back with the same hash after site data is cleared
   expect(await tick(page)).toBe(file.tick);
   await expect(page.locator("#sim-speed")).toHaveText("paused");
   await expect(page.locator("#file-note")).toContainText(`from ${file.fileName}`);
+  await page.getByRole("button", { name: "Close the note" }).click();
+  await expect(page.locator("#file-note")).toBeHidden();
   // The city that was there before the import is still in the list.
   expect(after.cities.map((c) => c.id).sort()).toEqual([after.city.id, cleared.city.id].sort());
   await page.screenshot({ path: "test-results/city-file-imported.png" });
@@ -190,42 +180,4 @@ test("importing the same file twice gives two separate cities", async ({ page })
   for (const city of [first, second]) expect(city.loadedTick).toBe(file.tick);
   expect((await download(page)).hash).toBe(file.hash);
   await page.screenshot({ path: "test-results/city-file-imported-twice.png" });
-});
-
-test("the page reminds the player to download a copy now and then", async ({ page }) => {
-  await open(page);
-  await expect(page.locator("#export-reminder")).toBeHidden();
-
-  // Pretend the city was made four days ago and never downloaded. The page
-  // and the worker read the same wall clock, so this moves the stored time
-  // rather than the clock.
-  const { city } = await status(page);
-  await page.evaluate(async (id) => {
-    const db = await new Promise<IdbDb>((resolve, reject) => {
-      const req = indexedDB.open("city-council");
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(new Error("open failed"));
-    });
-    const tx = db.transaction("cities", "readwrite");
-    const store = tx.objectStore("cities");
-    const get = store.get(id);
-    get.onsuccess = () => store.put({ ...(get.result as object), createdAt: Date.now() - 4 * 24 * 60 * 60 * 1000 });
-    await new Promise<void>((resolve) => (tx.oncomplete = () => resolve()));
-    db.close();
-  }, city.id);
-  await page.reload();
-  await cityLoaded(page);
-  await expect(page.locator("#export-reminder")).toBeVisible();
-  await expect(page.locator("#export-reminder")).toContainText("have not downloaded a copy");
-  await page.screenshot({ path: "test-results/city-file-reminder.png" });
-  await page.getByRole("button", { name: "Not now" }).click();
-  await expect(page.locator("#export-reminder")).toBeHidden();
-
-  // It comes back next time, until a copy is downloaded.
-  await page.reload();
-  await cityLoaded(page);
-  await expect(page.locator("#export-reminder")).toBeVisible();
-  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download a copy" }).click()]);
-  expect(file.suggestedFilename()).toMatch(/\.city$/);
-  await expect(page.locator("#export-reminder")).toBeHidden();
 });

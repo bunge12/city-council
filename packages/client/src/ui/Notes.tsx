@@ -1,7 +1,6 @@
-import { EXPORT_REMINDER_INTERVAL_MS } from "../save/config";
-import { wantsExportReminder } from "../save/city-file";
-import { useEffect, useState } from "react";
-import { useSaveStatus, useServices } from "./hooks";
+import { useEffect } from "react";
+import { FILE_NOTE_MS } from "./config";
+import { useSaveStatus } from "./hooks";
 import { useUi } from "./store";
 
 function Note({ id, text, problem = false }: { id: string; text: string | null; problem?: boolean }) {
@@ -12,31 +11,26 @@ function Note({ id, text, problem = false }: { id: string; text: string | null; 
   );
 }
 
-/** Wall time, re-read every minute so the reminder can appear while the page is open. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
+/** Clears `fileNote` once it has been on a ready page for `FILE_NOTE_MS`. */
+function useFileNoteTimeout(fileNote: string | null): void {
+  const pageReady = useUi((s) => s.pageReady);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+    if (fileNote === null || !pageReady) return;
+    const timer = setTimeout(() => useUi.setState((s) => (s.fileNote === fileNote ? { fileNote: null } : {})), FILE_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [fileNote, pageReady]);
 }
 
 /** Messages to the player about saving, storage and city files. */
 export function Notes() {
-  const { downloadCity } = useServices();
   const status = useSaveStatus();
   const fileNote = useUi((s) => s.fileNote);
   const fileProblem = useUi((s) => s.fileProblem);
   const storageNote = useUi((s) => s.storageNote);
-  const dismissed = useUi((s) => s.reminderDismissed);
-  const now = useMinuteClock();
+  useFileNoteTimeout(fileNote);
 
   const saveProblem = status ? [status.problem, status.saveError].filter(Boolean).join(" ") || null : null;
   const elsewhere = status?.openElsewhere ?? false;
-  const city = elsewhere ? undefined : status?.cities.find((c) => c.id === status.city.id);
-  // A save status that arrives after the minute tick still counts from now.
-  const reminder = !dismissed && city !== undefined && wantsExportReminder(city, Math.max(now, Date.now()), EXPORT_REMINDER_INTERVAL_MS);
 
   return (
     <section className="notes" aria-label="Notes">
@@ -55,18 +49,11 @@ export function Notes() {
       <Note id="save-problem" text={saveProblem} problem />
       <Note id="storage-note" text={storageNote} />
       <Note id="file-problem" text={fileProblem} problem />
-      <Note id="file-note" text={fileNote} />
-      <div id="export-reminder" className="note" role="status" hidden={!reminder}>
-        <span>
-          {city
-            ? `You have not downloaded a copy of "${city.name}" for a while. ` +
-              "The browser can clear saved cities, so a file is the copy to keep."
-            : null}
-        </span>
-        <div className="actions">
-          <button type="button" onClick={() => void downloadCity().catch(() => undefined)}>Download a copy</button>
-          <button type="button" onClick={() => useUi.setState({ reminderDismissed: true })}>Not now</button>
-        </div>
+      <div className="note dismissible" hidden={fileNote === null}>
+        <p id="file-note" role="status">{fileNote}</p>
+        <button type="button" className="close" aria-label="Close the note" title="Close" onClick={() => useUi.setState({ fileNote: null })}>
+          ×
+        </button>
       </div>
     </section>
   );
