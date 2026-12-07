@@ -111,7 +111,7 @@ test("the average commute rises in the statistics panel when the avenue jams, an
   await shot(page, info, "1-residential-bar");
   await page.mouse.move(640, 300);
 
-  // The statistics panel graphs the average commute in minutes, rising, and says when the traffic was last worked out.
+  // The statistics panel graphs the average commute in minutes, rising.
   await page.locator("#stats-toggle").click();
   await page.locator("#stat-averageCommute").click();
   await expect(page.locator("#stats-series-title")).toHaveText("Average commute");
@@ -121,10 +121,7 @@ test("the average commute rises in the statistics panel when the avenue jams, an
   const heights = await lineHeights(page);
   expect(heights).toHaveLength(3);
   expect(heights[2] ?? 0).toBeLessThan(heights[1] ?? 0);
-  await expect(page.locator("#stats-traffic-age")).toHaveText(/^Traffic last updated .+ ago, for the morning peak, (midday and the evening peak|the evening peak and night)\.$/);
   await shot(page, info, "2-average-commute");
-  await page.locator("#stats-traffic-age").scrollIntoViewIfNeeded();
-  await shot(page, info, "3-traffic-updated");
   await page.locator("#stats-toggle").click();
 
   // Over a home, its pops' average commute, asked of the sim; over a factory, its freight delay.

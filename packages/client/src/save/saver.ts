@@ -11,12 +11,14 @@ import {
   type ExportReply,
   type ImportReply,
   type LoadedFrom,
+  type RenameReply,
   type SaveReason,
   type SaveStatus,
   type SwitchReply,
   type WorkerSaveTransport,
 } from "./channel";
 import { cityFileName, storeCityFile, uniqueCityName } from "./city-file";
+import { CITY_NAME_MAX_LENGTH } from "./config";
 import type { CityStore } from "./store";
 
 export interface SaverOptions {
@@ -63,10 +65,13 @@ export class Saver {
   private autosaveWaiting = false;
   /** Ends the pause between two parts of an autosave early. */
   private wake: (() => void) | null = null;
+  /** The running city's name, which the player can change. Saves and downloads use it. */
+  private cityName: string;
 
   constructor(options: SaverOptions) {
     this.options = options;
     this.logPagesStored = options.logPagesStored ?? 0;
+    this.cityName = options.city.name;
     const { host, city, loadedFrom, problem, elsewhere } = options;
     this.status = {
       city: { ...city, seed: host?.seed ?? elsewhere?.seed ?? 0 },
@@ -97,6 +102,9 @@ export class Saver {
         case "open":
           void this.openCity(request.id, request.requestId);
           return;
+        case "rename":
+          void this.renameCity(request.name, request.requestId);
+          return;
       }
     });
   }
@@ -115,9 +123,9 @@ export class Saver {
    * then it is the only copy the player can keep.
    */
   exportCity(requestId: number): Promise<void> {
-    const { host, city } = this.options;
+    const { host } = this.options;
     if (!host) {
-      this.reply({ channel: SAVES_CHANNEL, type: "exported", requestId, result: { ok: false, error: `"${city.name}" is open in another tab. Download it from there.` } });
+      this.reply({ channel: SAVES_CHANNEL, type: "exported", requestId, result: { ok: false, error: `"${this.cityName}" is open in another tab. Download it from there.` } });
       return Promise.resolve();
     }
     // A file stores each background job's output, so the jobs in flight
@@ -162,7 +170,7 @@ export class Saver {
       }
       const buffer = bytes.slice().buffer;
       this.reply(
-        { channel: SAVES_CHANNEL, type: "exported", requestId, result: { ok: true, fileName: cityFileName(city.name), tick, bytes: buffer } },
+        { channel: SAVES_CHANNEL, type: "exported", requestId, result: { ok: true, fileName: cityFileName(this.cityName), tick, bytes: buffer } },
         [buffer],
       );
       this.send(null);
@@ -269,6 +277,53 @@ export class Saver {
       } catch (error) {
         refuse(`Could not open the city: ${message(error)}.`);
       }
+    });
+  }
+
+  /**
+   * Gives the running city a new name, in the store and in every save and
+   * download from now on. The name is trimmed. One that is empty, longer
+   * than the city menu allows or already another saved city's is refused,
+   * and so is a rename here of a city another tab runs: that tab would
+   * write its old name back with its next save.
+   */
+  renameCity(name: string, requestId: number): Promise<void> {
+    return this.enqueue(async () => {
+      const { store, host, city } = this.options;
+      const refuse = (error: string): void =>
+        this.reply({ channel: SAVES_CHANNEL, type: "renamed", requestId, result: { ok: false, error } });
+      if (!host) {
+        refuse(`"${this.cityName}" is open in another tab. Rename it from there.`);
+        return;
+      }
+      const wanted = name.trim();
+      if (wanted === "") {
+        refuse("A city needs a name.");
+        return;
+      }
+      if (wanted.length > CITY_NAME_MAX_LENGTH) {
+        refuse(`A city's name can be at most ${CITY_NAME_MAX_LENGTH} characters.`);
+        return;
+      }
+      try {
+        if (store) {
+          const others = (await store.list()).filter((c) => c.id !== city.id);
+          if (others.some((c) => c.name === wanted)) {
+            refuse(`Another saved city is called "${wanted}".`);
+            return;
+          }
+          await store.touch(city.id, { name: wanted });
+        }
+      } catch (error) {
+        refuse(`Could not rename the city: ${message(error)}.`);
+        return;
+      }
+      this.cityName = wanted;
+      this.status = { ...this.status, city: { ...this.status.city, name: wanted } };
+      await this.refreshList();
+      // The status goes first, so the page has the new name by the time the rename resolves.
+      this.send(null);
+      this.reply({ channel: SAVES_CHANNEL, type: "renamed", requestId, result: { ok: true, name: wanted } });
     });
   }
 
@@ -426,7 +481,7 @@ export class Saver {
       if (!store) throw new Error(storeError ?? "saving is not available in this browser");
       if (!save) throw new Error(snapshotError ?? "the city could not be written out");
       const savedAt = wallClock();
-      await store.save({ id: city.id, name: city.name, seed, tick, savedAt }, save.bytes, save.pages);
+      await store.save({ id: city.id, name: this.cityName, seed, tick, savedAt }, save.bytes, save.pages);
       // Only now are the pages known to be stored. A save queued before this
       // one finished carries the same pages again, which is harmless.
       this.logPagesStored = Math.max(this.logPagesStored, save.pageCount);
@@ -451,7 +506,7 @@ export class Saver {
     this.options.transport.send({ channel: SAVES_CHANNEL, type: "status", status: this.status, requestId });
   }
 
-  private reply(message: ExportReply | ImportReply | SwitchReply, transfer: Transferable[] = []): void {
+  private reply(message: ExportReply | ImportReply | SwitchReply | RenameReply, transfer: Transferable[] = []): void {
     this.options.transport.send(message, transfer);
   }
 }

@@ -52,7 +52,8 @@ import { roadUpkeepPerYear } from "../economy/upkeep";
 import { grantFor, payloadTypeLock, programFor, roadTypeLock } from "../progression/milestones";
 import { ROAD_BUILD, ROAD_TYPES } from "../roads/balance";
 import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
-import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planUpgrade, upgradeRoad, type BulldozeRoadPayload, type UpgradeRoadPayload } from "../roads/edit";
+import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planSection, planUpgrade, segmentEnds, upgradeRoad, type BulldozeRoadPayload, type SectionCut, type UpgradeRoadPayload } from "../roads/edit";
+import { segmentQuad, type Quad } from "../roads/curve";
 import { assignTiers } from "../roads/frontage";
 import { GRID_BRIDGE, planRoadGrid, type GridPlan, type GridProblem } from "../roads/grid";
 import { BUILD_LEVELS, levelCostMultiplier } from "../roads/levels";
@@ -105,6 +106,8 @@ const KIND_NAMES: Readonly<Record<number, PlanItemKind>> = Object.freeze({
 
 /** Why an upgrade or road removal is flagged when its stretch is gone or has changed. */
 export const ITEM_ROAD_GONE = "The road this changes has been removed or changed since it was planned";
+/** Why a stretch item is flagged when an earlier item of its plan already changes part of the same stretch (#652). */
+export const ITEM_STRETCH_TAKEN = "Another change in this plan already takes part of this stretch of road";
 /** Why a building removal is flagged when its building is gone. */
 export const ITEM_BUILDING_GONE = "The building this removes has gone, or another stands in its place";
 
@@ -412,6 +415,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
   // Stretches first, then roads, each kind in the order given.
   const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
   const gridAge: { order?: number } = {};
+  const cutRoads: CutRoads = new Map();
   // By build order, the item whose surface a segment is: a road's new
   // segments each take a fresh order, and the pieces of a road an upgrade
   // restyled keep that road's. A grid's items share one order, GRID. A
@@ -436,7 +440,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
       let mine: number[] = [];
       const firstOrder = net.segOrderNext;
       const gridOrder = gridAge.order;
-      const stepped = stepItem(net, terrain, row, gridAge, (type) => roadTypeLock(state, type));
+      const stepped = stepItem(net, terrain, row, gridAge, cutRoads, (type) => roadTypeLock(state, type));
       if (stepped.reason !== null) reason = stepped.reason;
       else {
         ({ cost, length } = stepped);
@@ -533,6 +537,88 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
   return { boxes, checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
 }
 
+/**
+ * A road that stretch items of one pass have cut, by the segment and ends
+ * the items recorded (#652): its shape as they saw it, the cuts made in it
+ * since and the stretches already changed, both in that shape's curve
+ * parameters. Without it the second item on one road found the segment's
+ * ends moved by the first's cut and was flagged as if the city had changed.
+ */
+interface CutRoad {
+  shape: Quad;
+  /** Ascending by `u`. */
+  cuts: SectionCut[];
+  taken: [number, number][];
+}
+type CutRoads = Map<string, CutRoad>;
+
+const cutKey = (row: Row): string => `${at(row, REF)}:${at(row, GEOM)}:${at(row, GEOM + 1)}:${at(row, GEOM + 2)}:${at(row, GEOM + 3)}`;
+
+/**
+ * How far apart, in the road's curve parameter, two marks may be and still be
+ * one: a grid step over the chord. The cuts are snapped to the grid and a
+ * later item's stretch is not, so a stretch that meets an earlier one at
+ * the mark the player saw may begin a few centimetres short of its cut.
+ */
+function snapSlack(road: CutRoad): number {
+  const { ax, az, bx, bz } = road.shape;
+  const chord = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+  return chord > 0 ? ROAD_BUILD.gridStep / chord : 0;
+}
+
+/** The curve parameters of the piece of `road` between the cuts either side of stretch [`from`, `to`]. */
+function pieceRange(road: CutRoad, from: number, to: number): [number, number] {
+  const slack = snapSlack(road);
+  let p0 = 0;
+  let p1 = 1;
+  for (const c of road.cuts) {
+    if (c.u <= from + slack) p0 = c.u;
+    else if (c.u >= to - slack) {
+      p1 = c.u;
+      break;
+    }
+  }
+  return [p0, p1];
+}
+
+/**
+ * Item `row`, a stretch of a road earlier items of this pass cut, named
+ * as it is now: the piece that holds its stretch, that piece's ends, and
+ * the stretch in the piece's own curve parameters. A piece of a quadratic
+ * curve is the same curve with its parameter scaled, so the stretch lands
+ * where the player put it. Refused when an earlier item changed any of it,
+ * or the piece is gone.
+ */
+function carryStretch(net: RoadNetwork, row: Row, road: CutRoad): Row | string {
+  const from = at(row, GEOM + 4);
+  const to = at(row, GEOM + 5);
+  const slack = snapSlack(road);
+  if (road.taken.some(([t0, t1]) => from < t1 - slack && to > t0 + slack)) return ITEM_STRETCH_TAKEN;
+  if (road.cuts.some((c) => c.u > from + slack && c.u < to - slack)) return ITEM_STRETCH_TAKEN;
+  const [p0, p1] = pieceRange(road, from, to);
+  const pointAt = (u: number): { x: number; z: number } => {
+    if (u === 0) return { x: at(row, GEOM), z: at(row, GEOM + 1) };
+    if (u === 1) return { x: at(row, GEOM + 2), z: at(row, GEOM + 3) };
+    const c = road.cuts.find((k) => k.u === u);
+    return c ? { x: c.x, z: c.z } : { x: NaN, z: NaN };
+  };
+  const a = pointAt(p0);
+  const b = pointAt(p1);
+  let piece = -1;
+  for (let seg = 0; seg < segmentIdLimit(net) && piece < 0; seg++) {
+    if (!isSegment(net, seg)) continue;
+    const [ax, az, bx, bz] = segmentEnds(net, seg);
+    if (ax === a.x && az === a.z && bx === b.x && bz === b.z) piece = seg;
+  }
+  if (piece < 0) return ITEM_ROAD_GONE;
+  const out = [...row];
+  out[REF] = piece;
+  [a.x, a.z, b.x, b.z].forEach((v, k) => (out[GEOM + k] = v));
+  out[GEOM + 4] = from <= p0 ? 0 : Math.min(1, (from - p0) / (p1 - p0));
+  out[GEOM + 5] = to >= p1 ? 1 : Math.max(0, (to - p0) / (p1 - p0));
+  return out;
+}
+
 /** What one item did to the network: why it was refused, or what it cost and the construction line it goes on. */
 type Stepped = { reason: string } | { reason: null; kind: ConstructionLine["kind"]; type: number; level: number; cost: number; length: number };
 
@@ -543,10 +629,29 @@ type Stepped = { reason: string } | { reason: null; kind: ConstructionLine["kind
  * build order as a grid's do. The one place a plan item is turned into a
  * change of roads, so a rehearsal and a build cannot part.
  */
-function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order?: number }, lock: (type: string) => string | null): Stepped {
-  const kind = at(row, 1);
+function stepItem(net: RoadNetwork, terrain: Terrain, given: Row, gridAge: { order?: number }, cutRoads: CutRoads, lock: (type: string) => string | null): Stepped {
+  const kind = at(given, 1);
   if (kind === ITEM_UPGRADE || kind === ITEM_REMOVE_ROAD) {
+    // A road an earlier item of this pass cut: this item's stretch, on the piece of it that holds it now (#652).
+    const key = cutKey(given);
+    const earlier = cutRoads.get(key);
+    const row = earlier ? carryStretch(net, given, earlier) : given;
+    if (typeof row === "string") return { reason: row };
     const seg = at(row, REF);
+    // Where the item will cut its segment, read before it does, to carry the items after it on the same road.
+    const section = isSegment(net, seg) ? planSection(net, seg, [at(row, GEOM + 4), at(row, GEOM + 5)]) : null;
+    const shape = isSegment(net, seg) ? segmentQuad(net, seg) : null;
+    const noteCut = (): void => {
+      if (typeof section !== "object" || section === null || shape === null) return;
+      const road = earlier ?? { shape, cuts: [], taken: [] };
+      // The piece's curve parameters as the road the plan saw it: [0, 1] the first time.
+      const [p0, p1] = earlier ? pieceRange(earlier, at(given, GEOM + 4), at(given, GEOM + 5)) : [0, 1];
+      const along = (u: number) => (u === 0 ? p0 : u === 1 ? p1 : p0 + u * (p1 - p0));
+      for (const c of section.cuts) road.cuts.push({ u: along(c.u), x: c.x, z: c.z });
+      road.cuts.sort((p, q) => p.u - q.u);
+      road.taken.push([along(section.from), along(section.to)]);
+      cutRoads.set(key, road);
+    };
     // A ramp's line is its dearer end's, as a new road's is.
     const levelA = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
     const levelB = isSegment(net, seg) ? (net.segLevelB[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
@@ -559,13 +664,16 @@ function stepItem(net: RoadNetwork, terrain: Terrain, row: Row, gridAge: { order
       const locked = lock(planned.plan.type.id);
       if (locked !== null) return { reason: locked };
       upgradeRoad(net, terrain, planned.plan);
+      noteCut();
       return { reason: null, kind: "upgrade", type: planned.plan.type.index, level, cost: planned.plan.cost, length: planned.plan.length };
     }
     const planned = planBulldoze(net, stretchPayload(row));
     if (!planned.ok) return { reason: stretchReason(planned.reason) };
     bulldozeRoad(net, terrain, planned.plan);
+    noteCut();
     return { reason: null, kind: "removeRoad", type: at(row, 5), level, cost: planned.plan.cost, length: planned.plan.length };
   }
+  const row = given;
   const grid = (at(row, 2) & ITEM_GRID) !== 0;
   const planned = planRoad(net, terrain, roadPayload(row));
   if (!planned.ok) return { reason: planned.reason };
@@ -600,9 +708,10 @@ export function buildEntries(state: SimState, ids: readonly number[]): PlanCharg
   const entries = ids.map((id) => ({ id, row: readItem(state.plans, id) }));
   const order = [...entries.filter((e) => STRETCH(e.row)), ...entries.filter((e) => at(e.row, 1) === ITEM_ROAD)];
   const gridAge: { order?: number } = {};
+  const cutRoads: CutRoads = new Map();
   const charges: PlanCharges = { construction: 0, demolition: 0 };
   for (const e of order) {
-    const stepped = stepItem(net, terrain, e.row, gridAge, (type) => roadTypeLock(state, type));
+    const stepped = stepItem(net, terrain, e.row, gridAge, cutRoads, (type) => roadTypeLock(state, type));
     // The rehearsal on this same network took it: a refusal now is a bug, not a player's mistake.
     if (stepped.reason !== null) throw new Error(`Plan item ${e.id} was buildable in the rehearsal and is refused now: ${stepped.reason}`);
     if (stepped.kind === "removeRoad") charges.demolition += stepped.cost;

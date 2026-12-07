@@ -31,6 +31,7 @@ import {
   replay,
   roadTypeIndex,
   segmentEnds,
+  snapToGrid,
   serialize,
   step,
   submit,
@@ -39,6 +40,8 @@ import {
   type PlanItemInput,
   type SimState,
 } from "../src/index";
+import { mapSize } from "../src/terrain/terrain";
+import { terrainOf } from "../src/terrain/cache";
 import { checkUndoHistory } from "../src/undo";
 import { expectReplay, type ReplayFixture } from "./replay-helper";
 import plansFixture from "./fixtures/replay/plans.json" with { type: "json" };
@@ -164,6 +167,22 @@ describe("plans", () => {
     expect(state.plans.itemPlan.length).toBe(3);
     ok(state, "DeletePlan", { plan: 0 });
     expect(state.plans).toEqual(createPlans());
+  });
+
+  it("snap a curve's control point to the build grid and take one off the map, as BuildRoad does (#652)", () => {
+    const state = paused();
+    ok(state, "CreatePlan", { name: "Curves" });
+    const size = mapSize(terrainOf(state.seed));
+    ok(state, "AddPlanItems", {
+      plan: 0,
+      items: [road(4600, 4300, 4700, 4300, { control: { x: 4650.3, z: 4349.8 } }), road(10, 100, 10, 300, { control: { x: -0.2, z: 200 } }), road(10, 500, 200, 500, { control: { x: -size + 1, z: 2 * size } })],
+    });
+    expect(readItem(state.plans, 0).slice(10, 12)).toEqual([snapToGrid(4650.3), snapToGrid(4349.8)]);
+    // No -0 in state, which a replay read back from JSON would not have.
+    expect(Object.is(readItem(state.plans, 1)[10], -0)).toBe(false);
+    expect(readItem(state.plans, 2).slice(10, 12)).toEqual([snapToGrid(-size + 1), 2 * size]);
+    const refused = submit(state, { seq: 99, playerId: "p1", type: "AddPlanItems", payload: { plan: 0, items: [road(10, 500, 200, 500, { control: { x: 2 * size + 50, z: 500 } })] } });
+    expect(refused).toMatchObject({ ok: false, reason: "A planned curve's control point is too far off the map" });
   });
 
   it("join their road ends to each other and to road nodes by position, as BuildRoad does", () => {

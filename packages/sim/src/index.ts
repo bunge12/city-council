@@ -319,6 +319,7 @@ export { cellReserved, hasReserved, reservedCells, reservedPieces, reservedSlots
 export {
   ITEM_BUILDING_GONE,
   ITEM_ROAD_GONE,
+  ITEM_STRETCH_TAKEN,
   previewBuildRoadGrid,
   buildingsMatter,
   nothingToBuild,

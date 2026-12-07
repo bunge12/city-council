@@ -571,14 +571,18 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
   let count = 0;
   for (const part of landed) count += partSegments(segs, part, parts);
   const out = { volume: new Float64Array(count * TRAFFIC_FIGURES), freight: new Float64Array(count * TRAFFIC_FIGURES), time: new Float64Array(count * TRAFFIC_FIGURES), routed: new Float64Array(count * TRAFFIC_FIGURES) };
+  // An index loop, not four subarray views a segment: those were about 33,000 objects a part on the scale cities (M5 review, #652).
+  const { volume, freight, time, routed } = now;
   let at = 0;
   for (const part of landed) {
     for (let seg = part; seg < segs; seg += parts) {
       const from = seg * TRAFFIC_FIGURES;
-      out.volume.set(now.volume.subarray(from, from + TRAFFIC_FIGURES), at);
-      out.freight.set(now.freight.subarray(from, from + TRAFFIC_FIGURES), at);
-      out.time.set(now.time.subarray(from, from + TRAFFIC_FIGURES), at);
-      out.routed.set(now.routed.subarray(from, from + TRAFFIC_FIGURES), at);
+      for (let k = 0; k < TRAFFIC_FIGURES; k++) {
+        out.volume[at + k] = volume[from + k] ?? 0;
+        out.freight[at + k] = freight[from + k] ?? 0;
+        out.time[at + k] = time[from + k] ?? 0;
+        out.routed[at + k] = routed[from + k] ?? 0;
+      }
       at += TRAFFIC_FIGURES;
     }
   }

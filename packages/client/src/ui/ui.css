@@ -617,6 +617,35 @@ kbd {
   color: var(--ink-soft);
 }
 
+.running-city,
+.city-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.city-rename-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid #8a96a3;
+  border-radius: 4px;
+}
+
+.city-rename-form input[aria-invalid="true"] {
+  border-color: var(--bad-ink);
+}
+
+.city-rename-form .hint {
+  flex-basis: 100%;
+}
+
+.city-rename {
+  font-size: 11px;
+  padding: 1px 6px;
+}
+
 .new-city {
   display: grid;
   grid-template-columns: auto 1fr;

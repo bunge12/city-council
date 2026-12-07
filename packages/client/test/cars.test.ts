@@ -630,6 +630,7 @@ async function carsThroughLandings(): Promise<void> {
   while (cars.cars().length === 0 && frame < 30 * 60) await run();
   for (let k = 0; k < 30 * CARS.fillSeconds; k++) await run();
   const asksBefore = cars.report().asks;
+  const fillFrom = state.traffic.from;
   const known = new Set(cars.cars().map((c) => c.id));
   let checked = 0;
   // Every car after that comes in at its lot, at rest, or at the edge of the view: none on a road being watched.
@@ -643,14 +644,27 @@ async function carsThroughLandings(): Promise<void> {
       expect(c.seconds === 0 || edge, `car ${c.id} came in ${c.seconds.toFixed(2)} s along its path, ${Math.hypot(c.at.x - view.x, c.at.z - view.z).toFixed(0)} m from the view's middle`).toBe(true);
     }
   }
-  // Landings were asked about while the cars ran, and cars came in after the fill.
-  expect(cars.report().asks).toBeGreaterThan(asksBefore + 2);
+  // Cars came in after the fill. The landings were not asked about: the view kept its trips (#652).
+  expect(state.traffic.from).toBeGreaterThan(fillFrom + 100);
+  expect(cars.report().asks).toBe(asksBefore);
   expect(checked).toBeGreaterThan(2);
 
-  // A landing that leaves the view nothing to show takes no car off: each drives on until it arrives or leaves.
+  // Once the roads change, the next landing of the period shown is asked about, so a road built in view gets
+  // cars; nothing is asked before it lands.
+  cars.roadsChanged();
+  const changedAt = [...(mirror.state?.traffic.periodFrom ?? [])];
+  const asksAtChange = cars.report().asks;
+  for (let k = 0; k < 30 * 120 && cars.report().asks === asksAtChange; k++) await run();
+  expect(cars.report().asks).toBe(asksAtChange + 1);
+  expect([...(mirror.state?.traffic.periodFrom ?? [])]).not.toEqual(changedAt);
+  while (cars.report().asking) await run();
+
+  // A view whose trips have all dropped out asks again at the next landing. One that leaves it nothing to
+  // show takes no car off: each drives on until it arrives or leaves.
   while (cars.cars().length === 0) await run();
   const shown = new Map(cars.cars().map((c) => [c.id, c]));
   refuse = true;
+  cars.dropTrips();
   const asks = cars.report().asks;
   while (cars.report().asks === asks || cars.report().asking) await run();
   expect(cars.report().target).toBe(0);

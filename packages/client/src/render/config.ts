@@ -238,7 +238,9 @@ export const ROADS = {
    * wide as the road, dark inside so the road is seen to go in rather than
    * sink into the grass. Each side stands `wing` metres beyond the road,
    * and a wing wall runs `wingLength` metres out along the approach,
-   * sloping down to the ground. `footing` is how far it reaches below the
+   * sloping down to the ground. Where the road coming in starts at a
+   * junction, the wings stop at the junction's cut, shorter or gone, so
+   * they never stand out over it. `footing` is how far it reaches below the
    * ground, so it never floats on a slope. No street light stands within
    * `lampClear` metres of a portal along the road leading up to it.
    *

@@ -24,7 +24,8 @@ pnpm dev
 ```
 pnpm test    sim unit, scenario and replay tests, client protocol tests
 pnpm lint
-pnpm verify  typecheck, lint and test: run it before every push
+pnpm check   typecheck and lint: run it before every push
+pnpm verify  typecheck, lint and the full test suite, as CI runs them
 pnpm e2e     Playwright walkthroughs
 pnpm soak    one hour of game time at 4x, headless; writes packages/client/soak-report.json
 ```
@@ -109,13 +110,22 @@ Don't edit the figures in `e2e/projects.json` by hand, except a new spec file's 
 
 ### Running a CI job on your machine
 
-Before every push, run what the `lint-build` and `test` jobs run. A branch that changes only Markdown files skips this, as those jobs do:
+Before every push, run typecheck and lint, and the test files for the code you changed. A branch that changes only Markdown files skips this, as CI does:
+
+```bash
+pnpm check
+pnpm --filter @city-council/sim test roads
+```
+
+The full suite is CI's job. On the development container `pnpm test` takes about five and a half minutes, while CI splits it over three runners side by side, and the required `check` job blocks a merge until it passes. Running only the tests a change reaches does not help either: most sim tests import `src/index`, so a one-line sim change reaches all of them (#684).
+
+To reproduce a failed `lint-build` or `test` job, run everything they run, `pnpm typecheck`, `pnpm lint` and `pnpm test`:
 
 ```bash
 pnpm verify
 ```
 
-That is `pnpm typecheck`, `pnpm lint` and `pnpm test`. A change to the sim, the worker host, or anything the bench or soak measures needs the `soak` and `bench` jobs too:
+To reproduce a failed `soak` or `bench` job, add those two. CI runs them on a pull request that changes what they measure, and its bench compares against the commit before on the same runner, which a local run cannot:
 
 ```bash
 pnpm verify:ci
@@ -176,7 +186,7 @@ E2E_DEV_SERVER_ONLY=1 taskset -c 0-1 xvfb-run -a pnpm e2e --project chromium --w
 
 - One issue per pull request.
 - Tests pass in CI. There is no second reviewer, so the tests are the gate.
-- Run `pnpm verify` before every push, unless every file the branch changes against `main` is Markdown, which CI does not test either. If CI fails, see [Diagnosing CI](#diagnosing-ci).
+- Run `pnpm check` and the tests for what you changed before every push, unless every file the branch changes against `main` is Markdown, which CI does not test either. CI runs the full suite. If CI fails, see [Diagnosing CI](#diagnosing-ci).
 - If your branch on GitHub has commits your clone lacks, from "Update branch" or another session, fetch it and rebase onto it, test again, then push. Never force-push over it.
 - Your branch does not need to be up to date with `main` to merge. Rebase only when GitHub shows a conflict or you need something that landed since. CI runs again on every commit to `main`, and a failure there opens an issue titled "CI failed on main", labelled `CI Failure`. While one is open, fix `main` before merging anything else.
 - Anything visible to a player comes with a Playwright walkthrough and screenshots.

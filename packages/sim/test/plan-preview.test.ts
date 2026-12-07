@@ -10,6 +10,7 @@ import {
   ECONOMY,
   ITEM_BUILDING_GONE,
   ITEM_ROAD_GONE,
+  ITEM_STRETCH_TAKEN,
   NONE,
   TIME_BALANCE,
   ZONING_BALANCE,
@@ -112,8 +113,10 @@ function upgradeOf(state: SimState, seg: number, type = "avenue", section?: [num
   return item;
 }
 
-function removalOf(state: SimState, seg: number): PlanItemInput {
-  return { kind: "removeRoad", segment: seg, ends: segmentEnds(state.roads, seg), seen: "street" };
+function removalOf(state: SimState, seg: number, section?: [number, number]): PlanItemInput {
+  const item: PlanItemInput = { kind: "removeRoad", segment: seg, ends: segmentEnds(state.roads, seg), seen: "street" };
+  if (section) item.section = section;
+  return item;
 }
 
 // ---- A town, for the buildings in a plan's way ----
@@ -253,6 +256,54 @@ describe("previewPlan", () => {
     expect(r.netCost).toBe(removal.price);
     // A removed road costs nothing a year to keep any more.
     expect(r.upkeepChange).toBe(-roadUpkeepPerYear(state.roads));
+  });
+
+  it("prices two changes to stretches of one road, the second carried onto the piece the first left (#652)", () => {
+    const state = paused();
+    const seg = streetOf(state);
+    const ends = segmentEnds(state.roads, seg);
+    const id = plan(state, [upgradeOf(state, seg, "avenue", [0.2, 0.5]), removalOf(state, seg, [0.75, 1])]);
+    const p = preview(state, id);
+    expect(p.items.map((i) => [i.kind, i.reason])).toEqual([
+      ["upgrade", null],
+      ["removeRoad", null],
+    ]);
+    // Each as its own tool prices it on the road as the one before left it.
+    const upgrade = previewUpgradeRoad(state, { segments: [seg], ends: [ends], types: ["street"], type: "avenue", sections: [[0.2, 0.5]] });
+    if (!upgrade.ok) throw new Error(upgrade.reason);
+    const after = cloneState(state);
+    after.speed = 1;
+    ok(after, "UpgradeRoad", { segments: [seg], ends: [ends], types: ["street"], type: "avenue", sections: [[0.2, 0.5]] });
+    // The street from 4200 is cut at 4260 and 4350: the last piece runs 4350 to 4500, and 0.75 of the whole is 0.5 of it.
+    const last = segmentAt(after, 4350, 4450, 4500, 4450);
+    const removal = previewBulldozeRoad(after, { segments: [last], ends: [segmentEnds(after.roads, last)], types: ["street"], sections: [[0.5, 1]] });
+    if (!removal.ok) throw new Error(removal.reason);
+    expect(p.items[0]?.cost).toBe(upgrade.plan.cost);
+    expect(p.items[1]).toMatchObject({ cost: removal.plan.cost, length: removal.plan.length });
+    expect(removal.plan.length).toBeCloseTo(75, 6);
+    expect(p.construction.lines.map((l) => l.kind)).toEqual(["upgrade", "removeRoad"]);
+  });
+
+  it("carries a stretch that meets the one before at a mark the grid snapped (#652)", () => {
+    const state = paused();
+    const seg = streetOf(state);
+    // 0.49999 of the 300 m street is 3 mm short of 4350, where the first item's cut snaps to.
+    const id = plan(state, [upgradeOf(state, seg, "avenue", [0.2, 0.49999]), removalOf(state, seg, [0.49999, 1])]);
+    const p = preview(state, id);
+    expect(p.items.map((i) => i.reason)).toEqual([null, null]);
+    expect(p.items[1]?.length).toBeCloseTo(150, 6);
+  });
+
+  it("flags a second change to a road that overlaps a stretch the first already changes (#652)", () => {
+    const state = paused();
+    const seg = streetOf(state);
+    const id = plan(state, [upgradeOf(state, seg, "avenue", [0.2, 0.5]), removalOf(state, seg, [0.4, 1]), removalOf(state, seg, [0, 0.2])]);
+    const p = preview(state, id);
+    expect(p.items.map((i) => [i.kind, i.reason])).toEqual([
+      ["upgrade", null],
+      ["removeRoad", ITEM_STRETCH_TAKEN],
+      ["removeRoad", null],
+    ]);
   });
 
   it("rehearses an upgrade before a road that cuts the same stretch, and prices both", () => {
