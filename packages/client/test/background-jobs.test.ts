@@ -11,6 +11,7 @@ import {
   deserialize,
   hashState,
   runJob,
+  serialize,
   step,
   submit,
   type FromSimMessage,
@@ -110,8 +111,13 @@ function inlineSession(): string[] {
  * a fake clock. `late` holds every output back until the step on its land
  * tick is waiting for it. The hash after each tick.
  */
-async function hostedSession(jobs: HostJobs, late: boolean): Promise<{ hashes: string[]; waits: number; landed: number }> {
-  const state = createState(21);
+async function hostedSession(
+  jobs: HostJobs,
+  late: boolean,
+  state: SimState = createState(21),
+  end = SESSION_TICKS,
+  commands: (tick: number, state: SimState) => { type: string; payload: unknown }[] = sessionCommands,
+): Promise<{ hashes: string[]; waits: number; landed: number }> {
   const { client, host: hostEnd } = memoryTransportPair();
   client.onMessage(() => undefined);
   let now = 0;
@@ -125,10 +131,10 @@ async function hostedSession(jobs: HostJobs, late: boolean): Promise<{ hashes: s
   if (late) host.holdJobs();
   const send = (type: string, payload: unknown): void => client.send({ v: PROTOCOL_VERSION, type: "command", command: { seq: ++seq, playerId: "p1", type, payload } });
   let sentFor = -1;
-  while (state.tick < SESSION_TICKS) {
+  while (state.tick < end) {
     if (sentFor !== state.tick) {
       sentFor = state.tick;
-      for (const c of sessionCommands(state.tick, state)) send(c.type, c.payload);
+      for (const c of commands(state.tick, state)) send(c.type, c.payload);
     }
     const before = state.tick;
     now += PUMP_INTERVAL_MS;
@@ -303,6 +309,40 @@ describe("a session with test jobs", () => {
       expect(noWorker.hashes[tick], `tick ${tick}, no worker`).toBe(inline[tick]);
     }
   });
+});
+
+describe("the traffic town hosted with its daily assignment (M5 review, #652)", () => {
+  // M5.md's third scenario: the same session gives the same hash with the
+  // assignment worker fast, slowed until every result is late, and run inline.
+  it("gives the same state hash at every tick with a fast worker, a worker whose every output is late, and inline", async () => {
+    const town = trafficTown();
+    const from = town.tick;
+    // Three game days and the land ticks of the third day's assignment.
+    const end = from + 3 * TIME_BALANCE.ticksPerDay + 10;
+    const before = town.jobs.next - town.jobs.flight.length;
+    const start = serialize(town);
+    const commands = (tick: number) => (tick === from ? [{ type: "SetSpeed", payload: { speed: 4 } }] : []);
+    const inline: string[] = [];
+    const straight = deserialize(start).state;
+    expect(submit(straight, { seq: 1, playerId: "p1", type: "SetSpeed", payload: { speed: 4 } })).toEqual({ ok: true });
+    while (straight.tick < end) {
+      step(straight);
+      inline[straight.tick] = hashState(straight);
+    }
+    const fast = await hostedSession(new HostJobs(jobThread(), () => performance.now()), false, deserialize(start).state, end, commands);
+    const late = await hostedSession(new HostJobs(jobThread(), () => performance.now()), true, deserialize(start).state, end, commands);
+    const noWorker = await hostedSession(new HostJobs(null, () => 0), false, deserialize(start).state, end, commands);
+    expect(straight.traffic.from, "an assignment landed").toBeGreaterThan(from);
+    // Four land: the one in flight at the save, whose output the save holds, and three started in the session.
+    expect(late.landed - before, "assignments landed in the session").toBe(4);
+    // Every assignment the late run started made its land tick wait.
+    expect(late.waits).toBeGreaterThanOrEqual(3);
+    for (let tick = from + 1; tick <= end; tick++) {
+      expect(fast.hashes[tick], `tick ${tick}, fast worker`).toBe(inline[tick]);
+      expect(late.hashes[tick], `tick ${tick}, late worker`).toBe(inline[tick]);
+      expect(noWorker.hashes[tick], `tick ${tick}, no worker`).toBe(inline[tick]);
+    }
+  }, 120_000);
 });
 
 /** A host of a new city at 1x with a test job asked for, on a memory job port, and its received messages. */

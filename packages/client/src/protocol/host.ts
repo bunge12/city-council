@@ -38,6 +38,8 @@ import {
   type SnapshotBuffer,
   type SnapshotSteps,
   type RoadChanges,
+  type SegmentTrips,
+  type TripQueryRefusal,
   type SimState,
   type StatTotals,
   type BudgetState,
@@ -86,6 +88,9 @@ export const MAX_DELTAS_OUT = 2;
 
 /** How often the worker calls `pump`, in real milliseconds. */
 export const PUMP_INTERVAL_MS = 10;
+
+/** `segmentTrips` answers a host keeps: the busiest segments in a street-level view and a panel or two (#652). About 0.4 MB each on the 500,000 city. */
+const TRIPS_KEPT = 16;
 
 /**
  * Real milliseconds between steps. At 1x one step per TICK_MS; faster speeds
@@ -185,6 +190,16 @@ export class SimHost {
   private sentJobWorker: JobWorkerStatus;
   /** True after a snapshot: the next delta carries the job reports and the worker's status, whether or not they changed, for the copy the snapshot started. */
   private jobReportsOwed = true;
+  /**
+   * `segmentTrips` answers by segment, period and the tick that period was
+   * last routed, newest last (M5 review, #652). Each takes about one pass of
+   * searches on this thread, 0.7 to 1 s on the 500,000 city, and the cars
+   * and the traffic panel ask for the same busy segments again and again.
+   * Emptied when a road changes. A kept answer has the pops as they were at
+   * its first asking since the period was routed, not as they are now.
+   */
+  private readonly tripsKept = new Map<string, SegmentTrips | TripQueryRefusal>();
+  private tripsWorkedCount = 0;
   /** The steps an `advance` has still to run, held up by a job whose output had not arrived, and who to tell once they have run. */
   private advancing: { steps: number; done: (() => void)[] } | null = null;
   /** Saves waiting in `finishJobs`. While any does, the host takes no step, so no new job starts before the save is copied. */
@@ -494,7 +509,9 @@ export class SimHost {
         // The rehearsal builds on the roads and takes everything back, leaving them byte for byte as they were,
         // but the road recorder hears each change: what it heard before is kept for the next delta, and what
         // the rehearsal made it hear is dropped, so no delta carries rows that did not change.
-        this.unsentRoads = mergeRoadChanges(this.unsentRoads, drainRoadChanges(this.state.roads));
+        const before = drainRoadChanges(this.state.roads);
+        if (before !== null) this.tripsKept.clear();
+        this.unsentRoads = mergeRoadChanges(this.unsentRoads, before);
         const result = rehearsePlan(this.state, message.plan, message.items);
         drainRoadChanges(this.state.roads);
         this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result });
@@ -502,7 +519,7 @@ export class SimHost {
       }
       case "askSegmentTrips":
         // Between two pumps, on the sim's own state, which they only read (M5-25).
-        this.send({ v: PROTOCOL_VERSION, type: "segmentTrips", id: message.id, tick: this.state.tick, result: segmentTrips(this.state, message.segment, message.period) });
+        this.send({ v: PROTOCOL_VERSION, type: "segmentTrips", id: message.id, tick: this.state.tick, result: this.segmentTripsKept(message.segment, message.period) });
         return;
       case "askTripPops":
         this.send({
@@ -662,7 +679,28 @@ export class SimHost {
       this.fullLog.push(entry);
       this.unsent.push(entry);
     }
-    this.unsentRoads = mergeRoadChanges(this.unsentRoads, drainRoadChanges(this.state.roads));
+    const roads = drainRoadChanges(this.state.roads);
+    if (roads !== null) this.tripsKept.clear();
+    this.unsentRoads = mergeRoadChanges(this.unsentRoads, roads);
+  }
+
+  /** How many `segmentTrips` questions this host has worked out rather than answered from those kept, for tests. */
+  get segmentTripsWorked(): number {
+    return this.tripsWorkedCount;
+  }
+
+  /** `segmentTrips` for `segment` in `period`, from those kept while the period's routes and the roads are as they were. */
+  private segmentTripsKept(segment: number, period: number): SegmentTrips | TripQueryRefusal {
+    const key = `${segment}:${period}:${this.state.traffic.periodFrom[period] ?? -1}`;
+    const kept = this.tripsKept.get(key);
+    if (kept) return kept;
+    const result = segmentTrips(this.state, segment, period);
+    this.tripsWorkedCount++;
+    // A refusal is cheap and may stop holding (no landing yet), so only answers are kept.
+    if (!result.ok) return result;
+    this.tripsKept.set(key, result);
+    if (this.tripsKept.size > TRIPS_KEPT) this.tripsKept.delete(this.tripsKept.keys().next().value as string);
+    return result;
   }
 
   /**

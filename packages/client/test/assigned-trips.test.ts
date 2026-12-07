@@ -96,3 +96,48 @@ async function askAboutTrips(): Promise<void> {
   host.advance(1);
   expect(hashMirrored(copy())).toBe(hashMirrored(state));
 }
+
+describe("the host keeps segmentTrips answers (M5 review, #652)", () => {
+  it("answers a segment asked again from what it kept, until the period is routed again or a road changes", async () => {
+    const state = trafficTown();
+    const pair = memoryTransportPair();
+    const host = new SimHost(state, pair.host, () => 0);
+    host.hold();
+    const mirror = new SimMirror(pair.client, "p1");
+    const was = TRAFFIC_BALANCE.assignment.enabled;
+    TRAFFIC_BALANCE.assignment.enabled = true;
+    try {
+      for (let t = 0; t < DAY && state.traffic.from < 0; t++) host.advance(1);
+      let seg = -1;
+      for (let s = 0; s < state.roads.segFlags.length && seg < 0; s++) {
+        const a = segmentTrips(state, s, 0);
+        if (a.ok && a.cars.length > 0) seg = s;
+      }
+      expect(seg).toBeGreaterThanOrEqual(0);
+      const first = await mirror.segmentTrips(seg, 0);
+      const worked = host.segmentTripsWorked;
+      // Asked again, with the routes and roads as they were: the kept answer, which is the sim's.
+      const again = await mirror.segmentTrips(seg, 0);
+      expect(host.segmentTripsWorked).toBe(worked);
+      expect(again.result).toEqual(first.result);
+      expect(again.result).toEqual(segmentTrips(state, seg, 0));
+      // Another period is its own question.
+      await mirror.segmentTrips(seg, 1);
+      expect(host.segmentTripsWorked).toBe(worked + 1);
+      // Once the morning peak is routed again, worked out anew.
+      const from = state.traffic.periodFrom[0];
+      for (let t = 0; t < 2 * DAY && state.traffic.periodFrom[0] === from; t++) host.advance(1);
+      expect(state.traffic.periodFrom[0]).not.toBe(from);
+      expect((await mirror.segmentTrips(seg, 0)).result).toEqual(segmentTrips(state, seg, 0));
+      expect(host.segmentTripsWorked).toBe(worked + 2);
+      // A road built: worked out anew.
+      const sent = mirror.sendCommand("BuildRoad", { from: { x: 5592 + 384, z: 960 }, to: { x: 5592 + 384, z: 1200 }, type: "street" });
+      host.advance(1);
+      expect(await sent).toMatchObject({ ok: true });
+      expect((await mirror.segmentTrips(seg, 0)).result).toEqual(segmentTrips(state, seg, 0));
+      expect(host.segmentTripsWorked).toBe(worked + 3);
+    } finally {
+      TRAFFIC_BALANCE.assignment.enabled = was;
+    }
+  });
+});
