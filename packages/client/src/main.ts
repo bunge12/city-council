@@ -292,9 +292,18 @@ function saveNow(): Promise<SaveStatus> {
   return saves.save("manual");
 }
 
+// The city stops while its tab is hidden, and goes on at the same speed when
+// it shows again, so a tab left in the background does not run it on for
+// years. Not a pause: the speed is the city's own state and stays as the
+// player left it. Sent before the save, so the city saved is the one the
+// player comes back to. A page opened in a background tab starts stopped (#680).
+const tellHidden = (): void => void simClock.setHidden(document.visibilityState === "hidden").catch(() => undefined);
+if (document.visibilityState === "hidden") tellHidden();
+
 // Save when the tab is hidden: the player may be closing it, and a hidden
 // tab may be frozen or discarded without further warning.
 document.addEventListener("visibilitychange", () => {
+  tellHidden();
   if (document.visibilityState === "hidden") void saves.save("hidden");
   // No frame comes in a hidden tab to stop the wind, so its audio is paused there (issue M3-19).
   sound.setHidden(document.visibilityState === "hidden");

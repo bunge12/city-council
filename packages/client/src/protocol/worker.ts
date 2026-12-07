@@ -123,7 +123,8 @@ async function start(): Promise<void> {
   if (host) {
     setInterval(() => host.pump(), PUMP_INTERVAL_MS);
     // Off only under the test switch (issue #226): the page still saves on request.
-    if (asked.autosave) setInterval(() => void saver.save("autosave"), AUTOSAVE_INTERVAL_MS);
+    // None while the tab is hidden: the clock steps nothing then, and the page saved the city as it hid.
+    if (asked.autosave) setInterval(() => void (host.isHidden ? undefined : saver.save("autosave")), AUTOSAVE_INTERVAL_MS);
   }
   await saver.start();
 }
