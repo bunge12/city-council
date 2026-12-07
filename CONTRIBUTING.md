@@ -28,6 +28,7 @@ pnpm check   typecheck and lint: run it before every push
 pnpm verify  typecheck, lint and the full test suite, as CI runs them
 pnpm e2e     Playwright walkthroughs
 pnpm soak    one hour of game time at 4x, headless; writes packages/client/soak-report.json
+pnpm look    the look lab and its contact sheet; --before <ref> pairs each picture with the ref's
 ```
 
 `e2e/walkthrough.spec.ts` is the M0 exit test. It runs in its own Playwright project against a production build, once on WebGPU and once with `?webgl`, and saves a screenshot of each step under `walkthrough-screenshots/`. It opens a real browser window, because headless Chromium cannot show a WebGPU canvas. On Linux without a display, run the e2e suite under `xvfb-run -a`. To check the deployed game, point the walkthrough at it:
@@ -49,6 +50,14 @@ CI deals spec files, and the roads project's tests, out to its runners by the se
 The replay tests feed a recorded command log and a seed to the sim and compare a hash of the final state. If one fails after your change, the sim has become nondeterministic or its behaviour changed. Both need an explanation in the pull request.
 
 Fixtures live in `packages/sim/test/fixtures/replay/`. Each holds a seed, a log, the tick to replay to and the expected hash. When a change to the sim is meant to change the result, the failing test prints the new hash. Put it in the fixture and say why in the pull request.
+
+### The look lab and screenshot baselines
+
+`e2e/look-lab.spec.ts`, in the `evidence` project, is the before picture of every change to the look (M5.5). It opens the lab city (`e2e/look-lab-city.ts`, built from commands with seed 2026) and the 50,000 resident scale city paused, and draws each fixed camera in `e2e/look-lab-scenes.ts` at Low, Balanced and High, on WebGPU and on WebGL 2. Each camera is drawn twice and the spec fails if the two pictures differ: on WebGL 2 by a single pixel, and on WebGPU by more than 250, since SwiftShader's WebGPU changes a few edge pixels from one render of a still scene to the next. `figures.json` records how many changed. Pictures go to `test-results/look-lab/`, with `figures.json`: render passes, full-screen passes, render target memory, draw calls and triangles for each. `pnpm look` runs it and writes a contact sheet, `test-results/look-lab/index.html`. `pnpm look --before main` also runs the lab at `main` in a worktree and puts each picture beside its counterpart, with the figures it had. `--backend webgl2` runs one backend, and `--sheet-only` remakes the sheet from pictures already there.
+
+Anything on screen that moves on its own reads the one motion clock (`packages/client/src/render/motion-clock.ts`), which counts real seconds. The test switch's `frozenClock` stands it still at a given second, and `cheapFrames` always does. A test moves it with `window.cityCouncil.driveCars(seconds)`, or frees and freezes it with `freeClock()` and `freezeClock()`.
+
+A pull request that moves a baseline in an `e2e/*-snapshots` folder shows the old and the new picture in its evidence and names the feature in `VISUAL_FEATURES` that moved it. A Low baseline moves only with a feature that Low takes.
 
 ## Diagnosing CI
 

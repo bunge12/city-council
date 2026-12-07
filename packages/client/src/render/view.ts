@@ -22,7 +22,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -30,8 +30,10 @@ import { createBuildingLayer, type BuildingLayer, type BuildingSource, type Buil
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer } from "./decor-meshes";
+import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
+import { createMotionClock, type MotionClock } from "./motion-clock";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -39,7 +41,7 @@ import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
 import { buildChunk, chunkCentre, chunksPerSide, surfaceHeightAt } from "./terrain-chunks";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 
-export type Backend = "webgpu" | "webgl2";
+export type { Backend } from "./config";
 
 /** What the render loop reports, for the debug readout. */
 export interface FrameStats {
@@ -69,8 +71,17 @@ export interface View {
   setCamera(position: readonly [number, number, number], target: readonly [number, number, number]): void;
   /** Builds the terrain chunks and water for a map, replacing any already shown. */
   showTerrain(terrain: Terrain): void;
-  /** Called before each frame is drawn, with the seconds since the last one. */
-  onBeforeFrame(listener: (seconds: number) => void): void;
+  /**
+   * The one clock for everything on screen that moves on its own (M5.5-01):
+   * real seconds, moved on by each frame unless a test stands it still.
+   */
+  clock: MotionClock;
+  /**
+   * Called before each frame is drawn, with the seconds since the last one
+   * and the seconds the motion clock moved in them: what a thing that moves
+   * on its own moves by.
+   */
+  onBeforeFrame(listener: (seconds: number, moved: number) => void): void;
   /** Called after each frame with the latest stats. */
   onFrame(listener: (stats: FrameStats) => void): void;
   /** Chunks drawn at each level of detail in the last frame, nearest level first. */
@@ -165,6 +176,12 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
+  /**
+   * Counts what the next frame of the animation loop draws (M5.5-01):
+   * passes, full-screen passes, render target bytes, draw calls and
+   * triangles. That frame is drawn even under cheap frames. For the look lab.
+   */
+  frameFigures(): Promise<FrameFigures>;
   /** Switches the lighting to a graphics preset once its shaders are compiled. */
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
@@ -220,10 +237,13 @@ export function viewOptions(search: string): { flush: boolean } {
 /**
  * `cheapFrames` is the test switch's (test-switch.ts, issue #226): no
  * antialiasing, a pixel ratio of 1, and a frame drawn only when something
- * changed or is animating. A player's page has it off.
+ * changed or is animating, with the motion clock standing still.
+ * `frozenClock` is the switch's too (M5.5-01): the seconds the clock stands
+ * at from the start, or null. A player's page has both off.
  */
-export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean } = { flush: false }): Promise<View> {
+export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
   const cheapFrames = options.cheapFrames ?? false;
+  const clock = createMotionClock({ frozenAt: options.frozenClock ?? null, cheapFrames });
   const useWebGL = forceWebGL || !("gpu" in navigator);
   const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL });
   const pixelRatio = () => (cheapFrames ? 1 : Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
@@ -233,6 +253,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const backendObj = renderer.backend as { isWebGPUBackend?: boolean };
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
 
+  const figures = watchFrameFigures(renderer);
+  /** Set by frameFigures: given what the next frame of the loop drew. */
+  let countFrame: ((counted: FrameFigures) => void) | null = null;
   const scene = new Scene();
   scene.background = skyColour();
 
@@ -241,7 +264,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // Fixed daylight: one sun and one ambient light, lit as the graphics
   // preset says. No day and night cycle in v1. Until a preset is set the
   // scene is lit as Low, so the first frame needs no shadow shaders.
-  const lighting = createLighting(renderer, scene);
+  const lighting = createLighting(renderer, scene, backend);
 
   let terrainRoot: {
     terrain: Terrain;
@@ -406,7 +429,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   window.addEventListener("resize", resize);
 
   let gameTick: number | null = null;
-  const before: ((seconds: number) => void)[] = [];
+  const before: ((seconds: number, moved: number) => void)[] = [];
   const listeners: ((stats: FrameStats) => void)[] = [];
   const frustum = new Frustum();
   const viewProjection = new Matrix4();
@@ -493,7 +516,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
 
   renderer.setAnimationLoop((time: number) => {
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
-    for (const b of before) b(seconds);
+    const moved = clock.frame(seconds);
+    for (const b of before) b(seconds, moved);
     build(seconds, false);
     if (last >= 0) {
       const slot = gapCount % FRAME_TIME_WINDOW;
@@ -502,7 +526,16 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       gapCount++;
     }
     last = time;
-    const stats = draw(false);
+    // A frame being counted (frameFigures) is drawn whatever cheap frames say.
+    const counting = countFrame;
+    countFrame = null;
+    if (counting) figures.begin();
+    let stats: FrameStats;
+    try {
+      stats = draw(counting !== null);
+    } finally {
+      if (counting) counting(figures.end());
+    }
     for (const l of listeners) l(stats);
   });
 
@@ -513,7 +546,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    * rounds at most. The frame clock does not see it.
    */
   function flush(): void {
-    for (const b of before) b(0);
+    for (const b of before) b(0, 0);
     for (let round = 0; round < FLUSH_ROUNDS; round++) {
       build(0, true);
       if (settled()) break;
@@ -527,6 +560,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     renderer,
     scene,
     camera,
+    clock,
     setCamera,
     showTerrain,
     onBeforeFrame: (b) => before.push(b),
@@ -557,11 +591,22 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       cars.setVisible(on);
       cars.setOpacity(carsOpacity());
       cars.draw(on ? list : []);
-      // Moving cars change the frame every time; under cheap frames it is drawn.
+      // Cars in view mark the frame changed, as before the motion clock: under cheap frames the clock stands, but a
+      // car still comes in or moves when the clock is stepped, and telling those frames apart is not worth the check.
       if (cars.count() > 0 || carsShown > 0) dirty = true;
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
+    frameFigures() {
+      // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
+      return new Promise<FrameFigures>((resolve) => {
+        const earlier = countFrame;
+        countFrame = (counted) => {
+          earlier?.(counted);
+          resolve(counted);
+        };
+      });
+    },
     setZoomBand(next, nextHeight) {
       band = next;
       height = nextHeight;

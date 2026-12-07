@@ -14,10 +14,14 @@
 // pathfinder (`findRouteBetween`), as the pass's zone joins stand for. A
 // route is worked out once, when a car is spawned, never per frame.
 //
-// Cars run on a clock of their own, the page's frames, never the game's
-// (render/config.ts `CARS`), so 4x does not speed them up, but pausing the
-// game stops them where they are. A new assignment changes only the cars
-// spawned after it. Nothing here writes
+// Cars run on the motion clock (render/motion-clock.ts, M5.5-01), real
+// seconds from the page's frames, never the game's (render/config.ts
+// `CARS`), so 4x does not speed them up, but pausing the game stops them
+// where they are. A test can stand the clock still: then the cars stand
+// still too, a filling view keeps filling anywhere in it however slow the
+// page is, and once the tries an answer gives are spent no car comes or
+// goes, so the view draws the same picture twice. A new assignment changes
+// only the cars spawned after it. Nothing here writes
 // state or sends a command (CLAUDE.md rules 2 and 8).
 //
 // A car turns through a junction on a curve, keeps a lane of each road and
@@ -84,6 +88,10 @@ export interface CarsView {
   preset: Preset;
   /** Whether the game runs: while it is paused the cars stand where they are. */
   running: boolean;
+  /** Seconds the motion clock moved this frame, which the cars drive by. The frame's own seconds if left out. */
+  clock?: number;
+  /** Whether the motion clock stands still. Then cars come into view only from the tries each answer gives (`CARS.frozenTriesPerCar`). */
+  frozen?: boolean;
 }
 
 /** A pop's trip a car may stand for, as `tripPopsMany` gave it. */
@@ -115,7 +123,7 @@ export interface Car extends CarTrip {
   waited: number;
   /** The index in its path's crossings of the next junction it crosses. */
   crossing: number;
-  /** The junction clock when it came within `CARS.junctionApproach` of that junction, or -1. */
+  /** The junction clock when it came up to that junction, near enough to join its turn (holdAtJunctions), or -1. */
   queued: number;
   /** Whether it may go through that junction: once let through, it is not stopped again. */
   cleared: boolean;
@@ -207,7 +215,8 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
  * along each car's path it must stop short of (Infinity where it may go).
  * `clock` is the junctions' real seconds, which stand still while the game is
  * paused. A car comes up to a junction `CARS.junctionApproach` before its
- * stop line, and from then on:
+ * stop line, or further out where it needs more room to stop, and from then
+ * on:
  *
  * - at signals it goes on green, or on amber or red if it is too near to stop,
  *   but not while a car let through from another phase is still in the box;
@@ -239,8 +248,16 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       c.held = 0;
     }
     const x = crossings[i];
-    if (!x || x.entry - d > CARS.junctionApproach || !controlOf(x.node)) continue;
-    if (c.queued < 0) c.queued = clock;
+    if (!x || !controlOf(x.node)) continue;
+    // A car joins its turn where it can still stop short of the line, from where the longest frame takes it: on a
+    // fast road further out than `CARS.junctionApproach`, or it would come up too near to stop and run every red.
+    // Once it has joined it stays, so slowing down does not drop it from the queue.
+    if (c.queued < 0) {
+      const v = speedAt(c.path, c.seconds) * c.rate;
+      const stopping = Number.isFinite(v) ? (CARS.models[c.model]?.length ?? 4.6) / 2 + (v * v) / (2 * CARS.brake) + v * CARS.mostSecondsPerFrame : 0;
+      if (x.entry - d > Math.max(CARS.junctionApproach, stopping)) continue;
+      c.queued = clock;
+    }
     const group = at.get(x.node);
     if (group) group.push(k);
     else at.set(x.node, [k]);
@@ -308,6 +325,12 @@ export interface CarsReport {
   asks: number;
   /** The cars the view should carry. */
   target: number;
+  /**
+   * Whether the view holds every car it will get while it and the clock stand still: above the height cars are
+   * drawn to; or answered since the last reset, nothing out, and the fill done (with the clock standing, its tries
+   * spent or the target met). The look lab waits for it before a picture (M5.5-01).
+   */
+  filled: boolean;
   /** The segments asked about with their share of the cars and the trips found on them. */
   sources: { seg: number; weight: number; trips: number }[];
   followed: number | null;
@@ -407,7 +430,8 @@ function routePieces(net: RoadNet, route: AssignedRoute): { seg: number; from: n
  *
  * `stops` holds, for each car, the metres along its path it must stop short
  * of, its junction's stop line (holdAtJunctions), or Infinity. It closes on
- * the line as on a stopped car, `CARS.stopShort` from it. A car queued behind
+ * the line as on a stopped car, `CARS.stopShort` from it, braking no harder
+ * than `CARS.brake` so a car that could stop does. A car queued behind
  * one held at a junction is waiting its turn, not knotted, and does not count
  * towards `CARS.mostWait`.
  */
@@ -449,7 +473,10 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     if (stop < Infinity) {
       // The stop line ahead, as a stopped car whose back is on it.
       const gap = stop - distanceAt(c.path, c.seconds) - (half[k] ?? 0);
-      const want = gap < CARS.stopShort ? 0 : (gap - CARS.stopShort) / CARS.relax;
+      // No faster than it can stop from at `CARS.brake` after this frame's move, as holdAtJunctions reckons the next
+      // frame, so a fast car slows in time and is not let through on red for being too near to stop.
+      const room = Math.max(0, gap - CARS.stopShort - f * seconds);
+      const want = gap < CARS.stopShort ? 0 : Math.min((gap - CARS.stopShort) / CARS.relax, Math.sqrt(2 * CARS.brake * room));
       rate[k] = Math.min(1, want / f);
     }
     if (c.waited >= CARS.mostWait) continue;
@@ -514,7 +541,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
 }
 
 export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
-  const random = generator(seed);
+  let random = generator(seed);
   let period: number = CARS.period;
   let list: Car[] = [];
   const drawList: CarDraw[] = [];
@@ -550,6 +577,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
    * edge of the view, so none appears on a stretch of road being watched.
    */
   let filling = 0;
+  /** Spawn tries left while the motion clock stands still, given afresh by each answer. */
+  let frozenTries = 0;
+  /** Whether an answer has landed since the last reset or change of period, and whether the view is filled (CarsReport.filled). */
+  let answered = false;
+  let filled = false;
 
   // Routes, worked out on the mirror and kept until the roads or the traffic change.
   let routes: AssignedRoutes | null = null;
@@ -730,7 +762,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       sources = found;
       target = found.length === 0 ? 0 : Math.min(counts.most, Math.max(1, Math.round(total * counts.share)));
       if (fresh) filling = CARS.fillSeconds;
+      frozenTries = target * CARS.frozenTriesPerCar;
       asks++;
+      answered = true;
     } finally {
       if (gen === generation) asking = false;
     }
@@ -830,9 +864,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (!state) return;
       // After a hidden tab or a long frame the cars go on from where they were, not all at once.
       const seconds = Math.min(elapsed, CARS.mostSecondsPerFrame);
+      const moved = Math.min(view.clock ?? elapsed, CARS.mostSecondsPerFrame);
       const radius = viewRadiusFor(view.height);
-      // Paused, the cars stand still; the view is still asked about and filled.
-      const driven = view.running ? seconds : 0;
+      // Paused, or with the clock standing, the cars stand still; the view is still asked about and filled.
+      const driven = view.running ? moved : 0;
       // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
       clock += driven;
       keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf));
@@ -860,6 +895,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (view.height >= CARS.highest) {
         // Cars vanish high up; what was asked is asked again on the way back down.
         clear();
+        filled = true;
+        // Back down, the view is filled again only by its own answer.
+        answered = false;
         if (asking) generation++;
         asking = false;
         askedAt = null;
@@ -890,8 +928,18 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const shown = perPop();
       // Within a few milliseconds of the frame: a route on a big city is worked out on this thread.
       const start = performance.now();
-      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) spawn(state, view.x, view.z, radius, shown);
-      filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - seconds);
+      for (let tries = 0; list.length < goal && tries < CARS.spawnsPerFrame && (tries === 0 || performance.now() - start < CARS.spawnBudgetMs); tries++) {
+        // With the clock standing, a view fills from its answer's tries and then holds, so the picture holds too.
+        // A test stepping the frozen clock (driveCars) moves time on, and cars come in as they would.
+        if (view.frozen === true && moved <= 0) {
+          if (frozenTries <= 0) break;
+          frozenTries--;
+        }
+        spawn(state, view.x, view.z, radius, shown);
+      }
+      // The fill's time is the clock's: standing, every car fills in anywhere in view, however slow the page.
+      filling = list.length >= goal && goal > 0 ? 0 : Math.max(0, filling - moved);
+      filled = answered && !asking && (list.length >= goal || (view.frozen === true && frozenTries <= 0));
       // A preset with fewer cars takes the newest off. A smaller target after a landing does not: the cars on
       // screen drive on until they arrive or leave the view, and none comes in until there are fewer (#643).
       const most = CAR_COUNTS[view.preset].most;
@@ -941,7 +989,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       forgetRoutes();
     },
     reset() {
-      // A new city: nothing asked about the old one is used, and its cars go.
+      // A new city: nothing asked about the old one is used, and its cars go. The picks start again from the seed,
+      // so a city opened twice fills a view with the same cars.
+      random = generator(seed);
+      frozenTries = 0;
+      answered = false;
+      filled = false;
       generation++;
       asking = false;
       askedAt = null;
@@ -966,6 +1019,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       period = next;
       generation++;
       asking = false;
+      answered = false;
+      filled = false;
       sources = [];
       target = 0;
       filling = 0;
@@ -973,6 +1028,6 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       clear();
       forgetRoutes();
     },
-    report: () => ({ asking, asks, target, sources: sources.map((s) => ({ seg: s.seg, weight: s.weight, trips: s.trips.length })), followed: followedId }),
+    report: () => ({ asking, asks, target, filled, sources: sources.map((s) => ({ seg: s.seg, weight: s.weight, trips: s.trips.length })), followed: followedId }),
   };
 }

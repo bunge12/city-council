@@ -3,7 +3,7 @@
 // this browser's local storage, never in sim state or a city file, so two
 // players on different presets see the same city.
 
-import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, featureOn, type Preset } from "./config";
+import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, featureOn, type Backend, type Preset } from "./config";
 
 export type { Preset } from "./config";
 
@@ -106,9 +106,9 @@ export interface LightingSettings {
   shadows: { range: number; mapSize: number } | null;
 }
 
-export function lightingFor(preset: Preset): LightingSettings {
-  const shadows = featureOn("longShadows", preset) ? SHADOWS.far : featureOn("sunShadows", preset) ? SHADOWS.near : null;
-  return { preset, softAmbient: featureOn("softAmbient", preset), shadows: shadows && { ...shadows } };
+export function lightingFor(preset: Preset, backend: Backend): LightingSettings {
+  const shadows = featureOn("longShadows", preset, backend) ? SHADOWS.far : featureOn("sunShadows", preset, backend) ? SHADOWS.near : null;
+  return { preset, softAmbient: featureOn("softAmbient", preset, backend), shadows: shadows && { ...shadows } };
 }
 
 /** The preset's name for people. */

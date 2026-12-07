@@ -45,6 +45,7 @@ pnpm e2e        Playwright walkthroughs
 pnpm soak       sim host at 4x for one game hour, reports tick time and memory
 pnpm bench      times the spatial index, routing, blocks, levels, grids and commands on 30,000 segments
 pnpm balance    runs the standard cities for ten game years and prints a line a year; --set file.path=value changes one balance number
+pnpm look       the look lab: draws fixed cameras at each preset and backend, writes a contact sheet; --before <ref> pairs each picture with the ref's
 pnpm build
 pnpm check      typecheck and lint, before every push
 pnpm verify     typecheck, lint and the full test suite, as CI runs them

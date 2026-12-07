@@ -17,6 +17,10 @@
 //   credited, without grants (M4-12), so a walkthrough can zone densities 2
 //   and 3 on an empty city. A credited city replays to its own hash only
 //   from a city credited the same way.
+// - `frozenClock`: the seconds the motion clock (render/motion-clock.ts,
+//   M5.5-01) stands at from the page's start, or null for a clock that runs.
+//   Apart from `cheapFrames`, under which the clock always stands: the look
+//   lab and the walkthroughs draw every frame and still compare pictures.
 
 /** The localStorage key that holds the switch, as JSON. */
 export const TEST_SWITCH_KEY = "city-council:test";
@@ -26,10 +30,11 @@ export interface TestSwitch {
   autosave: boolean;
   heldDemand: number | null;
   milestones: boolean;
+  frozenClock: number | null;
 }
 
-/** What a player gets: every frame drawn at the real settings, autosave on, and the bars as the city has them. */
-export const PLAYER_SETTINGS: TestSwitch = { cheapFrames: false, autosave: true, heldDemand: null, milestones: false };
+/** What a player gets: every frame drawn at the real settings, autosave on, the bars as the city has them, and a clock that runs. */
+export const PLAYER_SETTINGS: TestSwitch = { cheapFrames: false, autosave: true, heldDemand: null, milestones: false, frozenClock: null };
 
 /** The switch stored in `storage`, with each missing or unreadable field as a player has it. */
 export function readTestSwitch(storage: Pick<Storage, "getItem"> | null): TestSwitch {
@@ -53,5 +58,6 @@ export function readTestSwitch(storage: Pick<Storage, "getItem"> | null): TestSw
     autosave: typeof value.autosave === "boolean" ? value.autosave : PLAYER_SETTINGS.autosave,
     heldDemand: typeof value.heldDemand === "number" && value.heldDemand >= -100 && value.heldDemand <= 100 ? value.heldDemand : PLAYER_SETTINGS.heldDemand,
     milestones: typeof value.milestones === "boolean" ? value.milestones : PLAYER_SETTINGS.milestones,
+    frozenClock: typeof value.frozenClock === "number" && Number.isFinite(value.frozenClock) && value.frozenClock >= 0 ? value.frozenClock : PLAYER_SETTINGS.frozenClock,
   };
 }

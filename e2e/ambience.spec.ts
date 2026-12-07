@@ -48,6 +48,7 @@ declare const window: {
     mirror: { state: { tick: number } | null };
     sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost>; makeTrafficLoops(): boolean };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
+    driveCars(seconds: number): void;
   };
 };
 declare const document: { body: { dataset: Record<string, string | undefined> } };
@@ -204,8 +205,18 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {
     await look(page, (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z + 40, 220);
     await expect.poll(() => dataset(page, "zoomBand")).toBe("street");
-    // The cars fill the view over a few frames once the sim has answered about it. The cars spec waits for as many.
-    await expect.poll(async () => (await ambience(page)).traffic.cars, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+    // The cars fill the view once the sim has answered about it. The cars spec waits for as many. Under the chromium
+    // project's cheap frames the motion clock stands, and a still view fills only from its answer's spawn tries, so
+    // the spec drives the clock half a second a poll: cars come in as they would with time passing (M5.5-01).
+    await expect
+      .poll(
+        async () => {
+          await page.evaluate(() => window.cityCouncil.driveCars(0.5));
+          return (await ambience(page)).traffic.cars;
+        },
+        { timeout: 60_000 },
+      )
+      .toBeGreaterThanOrEqual(2);
     await expect.poll(async () => (await ambience(page)).traffic.playing).toBe(true);
     const r = await ambience(page);
     expect(r.traffic.level).toBeGreaterThan(0);

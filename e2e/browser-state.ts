@@ -13,7 +13,9 @@
 // draw as a player's page does: roads compares WebGPU with WebGL 2 pixel for
 // pixel. Every switch but the player's has a new city start with its
 // milestones credited (M4-12), so specs zone densities 2 and 3 on an empty
-// city as they did before the locks.
+// city as they did before the locks. Only the look lab's state stands the
+// motion clock still from the start (`frozenClock`, M5.5-01); under cheap
+// frames it always stands, and a spec drives it with `driveCars`.
 
 import { TEST_SWITCH_KEY, type TestSwitch } from "../packages/client/src/test-switch";
 
@@ -43,7 +45,7 @@ function state(testSwitch: TestSwitch | null, origins: readonly string[] = ORIGI
 export const PLAYER_STATE = state(null);
 
 /** The chromium project's default: cheap frames, and saves only when a test asks. */
-export const TEST_STATE = state({ cheapFrames: true, autosave: false, heldDemand: null, milestones: true });
+export const TEST_STATE = state({ cheapFrames: true, autosave: false, heldDemand: null, milestones: true, frozenClock: null });
 
 /**
  * For the perf and evidence projects, and a chromium spec that times the
@@ -51,16 +53,23 @@ export const TEST_STATE = state({ cheapFrames: true, autosave: false, heldDemand
  * figures compare with earlier runs and pictures look as a player sees them.
  * Autosave stays off, so a save does not land in a measurement.
  */
-export const MEASURE_STATE = state({ cheapFrames: false, autosave: false, heldDemand: null, milestones: true });
+export const MEASURE_STATE = state({ cheapFrames: false, autosave: false, heldDemand: null, milestones: true, frozenClock: null });
+
+/**
+ * For the look lab (M5.5-01): `MEASURE_STATE` with the motion clock standing
+ * at 0 from the page's start, so each picture is the same however long the
+ * page took to draw it.
+ */
+export const LOOK_LAB_STATE = state({ cheapFrames: false, autosave: false, heldDemand: null, milestones: true, frozenClock: 0 });
 
 /** For a spec about saving: cheap frames, and the worker's autosave on as a player has it. */
-export const SAVING_STATE = state({ cheapFrames: true, autosave: true, heldDemand: null, milestones: true });
+export const SAVING_STATE = state({ cheapFrames: true, autosave: true, heldDemand: null, milestones: true, frozenClock: null });
 
 /** The bar the plan panel's walkthrough holds every demand bar at (M5-05): high, so houses grow in a plan's path within a game day. */
 export const PLAN_PANEL_DEMAND = 50;
 
 /** For the plan panel's walkthrough (M5-05): the chromium project's switch, with every demand bar held so the town grows. */
-export const PLAN_PANEL_STATE = state({ cheapFrames: true, autosave: false, heldDemand: PLAN_PANEL_DEMAND, milestones: true });
+export const PLAN_PANEL_STATE = state({ cheapFrames: true, autosave: false, heldDemand: PLAN_PANEL_DEMAND, milestones: true, frozenClock: null });
 
 /** The bar the M2 walkthrough holds every demand bar at (M3-07). */
 export const WALKTHROUGH_DEMAND = 25;
@@ -73,7 +82,7 @@ export const WALKTHROUGH_DEMAND = 25;
  * empty city and step 4 waits in vain for shops and factories (issue #283).
  */
 export const HELD_DEMAND_STATE = state(
-  { cheapFrames: false, autosave: true, heldDemand: WALKTHROUGH_DEMAND, milestones: true },
+  { cheapFrames: false, autosave: true, heldDemand: WALKTHROUGH_DEMAND, milestones: true, frozenClock: null },
   REMOTE_ORIGIN === null ? ORIGINS : [...ORIGINS, REMOTE_ORIGIN],
 );
 
@@ -85,6 +94,6 @@ export const HELD_DEMAND_STATE = state(
  * too, as `HELD_DEMAND_STATE`'s does.
  */
 export const M5_PLAN_STATE = state(
-  { cheapFrames: false, autosave: true, heldDemand: PLAN_PANEL_DEMAND, milestones: true },
+  { cheapFrames: false, autosave: true, heldDemand: PLAN_PANEL_DEMAND, milestones: true, frozenClock: null },
   REMOTE_ORIGIN === null ? ORIGINS : [...ORIGINS, REMOTE_ORIGIN],
 );

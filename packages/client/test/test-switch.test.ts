@@ -9,12 +9,12 @@ const storage = (value: string | null): Pick<Storage, "getItem"> => ({ getItem: 
 describe("the test switch (issue #226)", () => {
   it("is off for a player, whose storage has no key", () => {
     expect(readTestSwitch(null)).toEqual(PLAYER_SETTINGS);
-    expect(readTestSwitch(storage(null))).toEqual({ cheapFrames: false, autosave: true, heldDemand: null, milestones: false });
+    expect(readTestSwitch(storage(null))).toEqual({ cheapFrames: false, autosave: true, heldDemand: null, milestones: false, frozenClock: null });
   });
 
   it("reads what the test stored, and a player's setting for anything missing or unreadable", () => {
-    expect(readTestSwitch(storage(JSON.stringify({ cheapFrames: true, autosave: false, heldDemand: 100 })))).toEqual({ cheapFrames: true, autosave: false, heldDemand: 100, milestones: false });
-    expect(readTestSwitch(storage(JSON.stringify({ cheapFrames: true })))).toEqual({ cheapFrames: true, autosave: true, heldDemand: null, milestones: false })
+    expect(readTestSwitch(storage(JSON.stringify({ cheapFrames: true, autosave: false, heldDemand: 100 })))).toEqual({ cheapFrames: true, autosave: false, heldDemand: 100, milestones: false, frozenClock: null });
+    expect(readTestSwitch(storage(JSON.stringify({ cheapFrames: true })))).toEqual({ cheapFrames: true, autosave: true, heldDemand: null, milestones: false, frozenClock: null })
     expect(readTestSwitch(storage(JSON.stringify({ heldDemand: 101 }))).heldDemand).toBeNull();
     expect(readTestSwitch(storage(JSON.stringify({ heldDemand: "100" }))).heldDemand).toBeNull();;
     expect(readTestSwitch(storage(JSON.stringify({ cheapFrames: "yes", autosave: 0 })))).toEqual(PLAYER_SETTINGS);

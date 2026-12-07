@@ -69,6 +69,7 @@ import type { GroundHit } from "./camera/pick";
 import { createCameraRig, type CameraRig } from "./camera/rig";
 import { startPose } from "./camera/start-pose";
 import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
+import type { MotionClock } from "./render/motion-clock";
 import { choosePreset, loadPreset, presetForBenchmark, savePreset, type Preset } from "./render/presets";
 import { createRoadPreviewLayer } from "./render/road-preview";
 import { createPlanLayer } from "./render/plan-layer";
@@ -481,19 +482,24 @@ useUi.subscribe((now, before) => {
   if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
 });
 /**
- * For tests: while held, frames drive the cars no further, as if paused, and
- * `driveCars` moves them on by game-running seconds in fixed steps. A frame
- * moves the cars by its own length, at most `CARS.mostSecondsPerFrame`, so a
- * slow page drives fewer car seconds in the same wall time and in bigger
- * steps; a test that waits for something on the cars' clock drives it.
+ * For tests: `driveCars` steps the motion clock (render/motion-clock.ts) by
+ * hand in fixed steps, and the cars with it, while the game runs, even with
+ * the clock frozen by the test hook or the test switch. A frame moves the
+ * clock by its own length, and the cars at most `CARS.mostSecondsPerFrame`
+ * of it, so a slow page drives fewer car seconds in the same wall time and
+ * in bigger steps; a test that waits for something on the cars' clock
+ * freezes it and drives it.
  */
-let carsHeld = false;
-/** Moves the cars on one frame of `seconds`, driven while the game runs; set once the view is up. */
-let carsFrameHook: (seconds: number, drive: boolean) => void = () => undefined;
+let carsFrameHook: (seconds: number, moved: number) => void = () => undefined;
+/** The view's motion clock, once the view is up. */
+let motionClock: MotionClock | null = null;
 /** The step `driveCars` moves the cars in, seconds: a frame at 30 frames a second. */
 const CARS_DRIVE_STEP = 1 / 30;
 function driveCars(seconds: number): void {
-  for (let left = seconds; left > 1e-9; left -= CARS_DRIVE_STEP) carsFrameHook(Math.min(CARS_DRIVE_STEP, left), true);
+  for (let left = seconds; left > 1e-9; left -= CARS_DRIVE_STEP) {
+    const step = Math.min(CARS_DRIVE_STEP, left);
+    carsFrameHook(step, motionClock?.step(step) ?? 0);
+  }
 }
 
 /** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
@@ -886,8 +892,9 @@ const cameraReady = new Promise<CameraHooks>((resolve) => {
   resolveCamera = resolve;
 });
 
-const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptions(location.search), cheapFrames: testSwitch.cheapFrames }).then((view) => {
+const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptions(location.search), cheapFrames: testSwitch.cheapFrames, frozenClock: testSwitch.frozenClock }).then((view) => {
   setViewReadout({ backend: view.backend === "webgpu" ? "WebGPU" : "WebGL 2" });
+  useGraphics.setState({ backend: view.backend });
   let shownSeed: number | null = null;
   let graphicsStarted = false;
   let lastReadout = 0;
@@ -2240,10 +2247,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
     return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
   }
-  const moveCars = (seconds: number, drive = !carsHeld): void => {
+  const moveCars = (seconds: number, moved: number): void => {
     if (!carsOn) return;
     try {
-      carsFrame(seconds, drive);
+      carsFrame(seconds, moved);
     } catch (error) {
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
@@ -2253,7 +2260,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       drawTrip();
     }
   };
-  const carsFrame = (seconds: number, drive: boolean): void => {
+  const carsFrame = (seconds: number, moved: number): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
     if (want !== trafficCars.followed()) {
@@ -2265,7 +2272,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
     const wasFollowed = trafficCars.followed();
     const target = rig.pose.target;
-    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: drive && (mirror.state?.speed ?? 0) > 0 });
+    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
     const arrived = trafficCars.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
     if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
@@ -2294,6 +2301,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     drawTrip();
   };
   carsFrameHook = moveCars;
+  motionClock = view.clock;
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
@@ -2355,13 +2363,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // People and jobs filled per hectare of the circle counted.
     heard.density = people / ((Math.PI * r * r) / 10_000);
   };
-  view.onBeforeFrame((seconds) => {
+  view.onBeforeFrame((seconds, moved) => {
     controls.update(seconds);
     const p = view.camera.position;
     const band = rig.zoomBand();
     document.body.dataset["zoomBand"] = band;
     view.setZoomBand(band, rig.heightAboveGround());
-    moveCars(seconds);
+    moveCars(seconds, moved);
     // The construction layer is heard in the street band only, so only there are the buildings going up looked for.
     sites.length = 0;
     const width = canvas.clientWidth;
@@ -2762,10 +2770,19 @@ declare global {
       releaseJobs: () => Promise<number>;
       /** The cars on screen and what they stand for (M5-19). Read only. */
       cars: () => CarsState;
-      /** Holds the cars still in every frame, or hands them back to the frames. The view is still asked about and filled. */
-      holdCars: (held: boolean) => void;
-      /** Moves the cars on by `seconds` of running game in fixed steps, as frames would; nothing while the game is paused. */
+      /**
+       * Stands the motion clock still, at `at` seconds if given (M5.5-01): the cars stand, and once a view has
+       * filled from its answer no car comes or goes. The view is still asked about and filled.
+       */
+      freezeClock: (at?: number) => void;
+      /** Lets frames move the motion clock again. Under the test switch's cheap frames it stays frozen. */
+      freeClock: () => void;
+      /** The motion clock's seconds and whether it stands. */
+      motionClock: () => { seconds: number; frozen: boolean } | null;
+      /** Moves the motion clock and the cars on by `seconds` in fixed steps, as frames would, even while it stands; the cars drive only while the game runs. */
       driveCars: (seconds: number) => void;
+      /** Takes every car off and starts their picks again from the seed, so the next view fills as it would on a city just opened. */
+      resetCars: () => void;
       /** The cues the sound engine was asked to play, oldest first, and what became of each (issue M3-02). */
       sound: {
         cues: () => CueRecord[];
@@ -2803,8 +2820,9 @@ window.cityCouncil = {
   releaseJobs: () => simClock.releaseJobs(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
-  holdCars: (held) => {
-    carsHeld = held;
-  },
+  freezeClock: (at) => motionClock?.freeze(at),
+  freeClock: () => motionClock?.free(),
+  motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),
   driveCars,
+  resetCars: () => trafficCars.reset(),
 };

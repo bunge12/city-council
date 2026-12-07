@@ -409,7 +409,7 @@ describe("cars take turns at a junction", () => {
     const junction = junctionAt(net, node);
     expect(junction).not.toBeNull();
     const control = junctionControl(net, node, junction?.segs ?? []);
-    const path = (a: { x: number; z: number }, b: { x: number; z: number }) => carPath(net, [piece(a, corner, 14), piece(corner, b, 14)], flat, 0, { junction: (n) => junctionAt(net, n) });
+    const path = (a: { x: number; z: number }, b: { x: number; z: number }, speed = 14) => carPath(net, [piece(a, corner, speed), piece(corner, b, speed)], flat, 0, { junction: (n) => junctionAt(net, n) });
     return { net, node, control, path };
   }
 
@@ -531,6 +531,29 @@ describe("cars take turns at a junction", () => {
     expect(closest).toBeGreaterThan(0);
     expect(inBox(first) || distanceAt(first.path, first.seconds) > (first.path.crossings[0]?.exit ?? 0)).toBe(true);
     expect(second.waited).toBeLessThan(CARS.mostWait);
+  });
+
+  it("stops a car at an avenue's full speed for a red, though it needs more room than CARS.junctionApproach to stop", () => {
+    const { control, path } = crossroads("avenue");
+    // 60 km/h at carTimeScale: a car at that speed needs over 30 m to stop.
+    const speed = ((60 * 1000) / 3600) * CARS.carTimeScale;
+    expect((speed * speed) / (2 * CARS.brake)).toBeGreaterThan(CARS.junctionApproach);
+    const down = path(north, south, speed);
+    const road = down.crossings[0]?.from ?? -1;
+    let clock = 0;
+    while (lightAt(control as JunctionControl, road, clock) !== "red" || lightAt(control as JunctionControl, road, clock - 0.1) === "red") clock += 0.1;
+    // Far enough back to be at full speed, and to reach the line well before the red ends.
+    const car = carAt(1, down, 90);
+    expect(speedAt(down, car.seconds)).toBeCloseTo(speed, 0);
+    let wentOn = "";
+    let closest = Infinity;
+    run([car], control, clock, 30, (now) => {
+      const d = distanceAt(car.path, car.seconds) + CARS.models[0].length / 2;
+      if (!wentOn && !inBox(car)) closest = Math.min(closest, (car.path.crossings[0]?.entry ?? 0) - d);
+      if (!wentOn && inBox(car)) wentOn = lightAt(control as JunctionControl, road, now);
+    });
+    expect(wentOn).toBe("green");
+    expect(closest).toBeGreaterThan(0);
   });
 
   it("lets the first car of a road go after CARS.junctionMostWait when a car from another road never leaves the box", () => {
@@ -782,4 +805,81 @@ async function townCars(): Promise<void> {
   // High up the cars go.
   terrainHost.update(0.1, { ...view, height: CARS.highest });
   expect(terrainHost.cars()).toHaveLength(0);
+}
+
+describe("the cars on a frozen motion clock (M5.5-01)", () => {
+  it("fill a view from its answer, then stand and keep the same cars, and drive again when the clock is stepped", async () => {
+    const was = TRAFFIC_BALANCE.assignment.enabled;
+    TRAFFIC_BALANCE.assignment.enabled = true;
+    try {
+      await frozenCars();
+    } finally {
+      TRAFFIC_BALANCE.assignment.enabled = was;
+    }
+  });
+});
+
+async function frozenCars(): Promise<void> {
+  const state = trafficTown();
+  const pair = memoryTransportPair();
+  const host = new SimHost(state, pair.host, () => 0);
+  host.hold();
+  const mirror = new SimMirror(pair.client, "p1");
+  for (let t = 0; t < 600 && (state.traffic.from < 0 || Math.floor(state.traffic.from / 100) % 4 !== 0); t++) host.advance(1);
+  const terrain = terrainOf(2026);
+  const make = () =>
+    createTrafficCars({
+      state: () => mirror.state,
+      terrain: () => terrain,
+      building: (id) => mirror.building(id),
+      segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
+      tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+    });
+  // The game runs, but the clock stands: frames pass and it does not move.
+  const view: CarsView = { height: 200, x: 5700, z: 960, pose: "still", preset: "balanced", running: true, clock: 0, frozen: true };
+  /** Frames until the view has its answer and its tries are spent, then the cars as they stand. */
+  const filled = async (cars: ReturnType<typeof make>) => {
+    for (let k = 0; k < 30; k++) {
+      cars.update(1 / 30, view);
+      await settle();
+    }
+    for (let k = 0; k < 600; k++) cars.update(1 / 30, view);
+    return cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }));
+  };
+  const cars = make();
+  // Nothing is filled until the view's answer lands and its tries are spent.
+  cars.update(1 / 30, view);
+  expect(cars.report().filled).toBe(false);
+  const first = await filled(cars);
+  expect(first.length).toBeGreaterThan(0);
+  expect(cars.report().target).toBeGreaterThan(0);
+  expect(cars.report().filled).toBe(true);
+  // However many more frames pass, no car moves, comes or goes, though the fill's seconds have long run out on the frames.
+  for (let k = 0; k < 30 * CARS.fillSeconds * 4; k++) cars.update(1 / 30, view);
+  expect(cars.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
+  // The same view on a city opened again fills with the same cars, however its frames were split.
+  const again = make();
+  for (let k = 0; k < 60; k++) {
+    again.update(1 / 60, view);
+    await settle();
+  }
+  for (let k = 0; k < 1200; k++) again.update(1 / 60, view);
+  expect(again.cars().map((c) => ({ id: c.id, pop: c.pop, seconds: c.seconds, x: c.at.x, z: c.at.z }))).toEqual(first);
+  // So does the first after a reset, which is not filled again until its own answer lands, though it was asked before.
+  cars.reset();
+  cars.update(1 / 30, view);
+  expect(cars.report().filled).toBe(false);
+  expect(cars.report().asks).toBeGreaterThan(0);
+  expect(await filled(cars)).toEqual(first.map((c) => ({ ...c, id: c.id + first.length })));
+  // Stepped by hand, the clock moves the cars by the step.
+  const car = cars.cars().find((c) => c.leader < 0 && c.rate === 1);
+  if (!car) throw new Error("no car with the road clear");
+  const at = car.seconds;
+  cars.update(1 / 30, { ...view, clock: 0.1 });
+  expect(car.seconds).toBeCloseTo(at + 0.1, 9);
+  // Above the height cars are drawn to, a view has none and nothing more comes: it is filled.
+  cars.reset();
+  cars.update(1 / 30, { ...view, height: CARS.highest + 1 });
+  expect(cars.report()).toMatchObject({ filled: true });
+  expect(cars.cars()).toHaveLength(0);
 }

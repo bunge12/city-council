@@ -7,6 +7,7 @@ import { formatSpeed } from "./format";
 import { useSaveStatus, useServices, useSim } from "./hooks";
 import { TickRateMeter } from "./rate";
 import { CAMERA_KEYS, SHORTCUTS } from "./shortcuts";
+import { VISUAL_FEATURES, featureState, type Backend, type FeatureState, type Preset, type VisualFeature } from "../render/config";
 import { presetLabel } from "../render/presets";
 import { useGraphics, usePanelOrder, useUi, useViewReadout, type GraphicsState } from "./store";
 
@@ -24,6 +25,38 @@ export function graphicsReadout(g: GraphicsState): string {
   else if (g.source === "player") why = `chosen in settings${b.ms === null ? "" : `; the benchmark measured ${b.ms.toFixed(1)} ms per draw on its first run`}`;
   else why = b.thisVisit ? `picked by the benchmark on this visit${measured}` : `picked by the benchmark on an earlier visit${measured}`;
   return `${shown}${switching} (${why})`;
+}
+
+/** One line of the debug panel's feature list (M5.5-01): a feature, whether it is on, and if not, why. */
+export interface FeatureLine {
+  feature: VisualFeature;
+  state: FeatureState;
+  text: string;
+}
+
+/** Every visual feature as `preset` on `backend` draws it: on, off at this preset, or off on WebGL 2. */
+export function featureList(preset: Preset, backend: Backend): FeatureLine[] {
+  return (Object.keys(VISUAL_FEATURES) as VisualFeature[]).map((feature) => {
+    const state = featureState(VISUAL_FEATURES[feature], preset, backend);
+    const why = state === "on" ? "on" : state === "offAtPreset" ? `off at ${presetLabel(preset)}` : "off on WebGL 2, needs WebGPU";
+    return { feature, state, text: `${feature}: ${why}` };
+  });
+}
+
+/** The feature list for the preset on screen, once the view is up. */
+function FeatureList() {
+  const preset = useGraphics((g) => g.shown ?? g.wanted);
+  const backend = useGraphics((g) => g.backend);
+  if (backend === null) return <span>-</span>;
+  return (
+    <ul className="feature-list">
+      {featureList(preset, backend).map((line) => (
+        <li key={line.feature} data-feature={line.feature} data-state={line.state}>
+          {line.text}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** Ticks per second as the page sees them, refreshed a few times a second. */
@@ -256,6 +289,10 @@ export function DebugPanel() {
         <dd id="render-backend">{view.backend}</dd>
         <dt>Graphics</dt>
         <dd id="render-preset">{graphics}</dd>
+        <dt>Features</dt>
+        <dd id="render-features">
+          <FeatureList />
+        </dd>
         <dt>Frame</dt>
         <dd id="render-frame">{view.frame}</dd>
         <dt>Draw calls</dt>

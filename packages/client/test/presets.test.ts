@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, VISUAL_FEATURES, featureOn } from "../src/render/config";
+import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, VISUAL_FEATURES, featureOn, featureState, type FeatureEntry } from "../src/render/config";
 import { shadowFocus, snapToTexels } from "../src/render/lighting";
 import {
   PRESET_STORAGE_KEY,
@@ -11,7 +11,7 @@ import {
   savePreset,
   type StoredPreset,
 } from "../src/render/presets";
-import { graphicsReadout } from "../src/ui/DebugPanel";
+import { featureList, graphicsReadout } from "../src/ui/DebugPanel";
 
 /** A Storage stand-in over a Map. */
 function memoryStorage(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, string> } {
@@ -25,36 +25,71 @@ function memoryStorage(): Pick<Storage, "getItem" | "setItem"> & { data: Map<str
 
 describe("the feature list", () => {
   it("names a real preset for every feature", () => {
-    for (const [feature, preset] of Object.entries(VISUAL_FEATURES)) expect(PRESETS, feature).toContain(preset);
+    for (const [feature, entry] of Object.entries(VISUAL_FEATURES) as [string, FeatureEntry][]) expect(PRESETS, feature).toContain(typeof entry === "string" ? entry : entry.preset);
   });
 
-  it("turns a feature on at its preset and every later one", () => {
-    expect(featureOn("sunShadows", "low")).toBe(false);
-    expect(featureOn("sunShadows", "balanced")).toBe(true);
-    expect(featureOn("sunShadows", "high")).toBe(true);
-    expect(featureOn("longShadows", "balanced")).toBe(false);
-    expect(featureOn("longShadows", "high")).toBe(true);
-    expect(featureOn("trees", "low")).toBe(true);
+  it("turns a feature on at its preset and every later one, on either backend", () => {
+    for (const backend of ["webgpu", "webgl2"] as const) {
+      expect(featureOn("sunShadows", "low", backend)).toBe(false);
+      expect(featureOn("sunShadows", "balanced", backend)).toBe(true);
+      expect(featureOn("sunShadows", "high", backend)).toBe(true);
+      expect(featureOn("longShadows", "balanced", backend)).toBe(false);
+      expect(featureOn("longShadows", "high", backend)).toBe(true);
+      expect(featureOn("trees", "low", backend)).toBe(true);
+    }
   });
 
   it("puts nothing that costs a shader in Low", () => {
-    expect(featureOn("sunShadows", "low")).toBe(false);
-    expect(featureOn("softAmbient", "low")).toBe(false);
+    expect(featureOn("sunShadows", "low", "webgpu")).toBe(false);
+    expect(featureOn("softAmbient", "low", "webgpu")).toBe(false);
+  });
+
+  it("keeps a feature that needs WebGPU off on WebGL 2 at every preset, and says which reason comes first (M5.5-01)", () => {
+    const needsWebGPU: FeatureEntry = { preset: "high", webgpu: true };
+    expect(featureState(needsWebGPU, "high", "webgpu")).toBe("on");
+    expect(featureState(needsWebGPU, "high", "webgl2")).toBe("offOnWebGL2");
+    // Below its preset it is off for that reason first, on either backend.
+    expect(featureState(needsWebGPU, "balanced", "webgpu")).toBe("offAtPreset");
+    expect(featureState(needsWebGPU, "balanced", "webgl2")).toBe("offAtPreset");
+    const atLow: FeatureEntry = { preset: "low", webgpu: true };
+    for (const preset of PRESETS) {
+      expect(featureState(atLow, preset, "webgpu")).toBe("on");
+      expect(featureState(atLow, preset, "webgl2")).toBe("offOnWebGL2");
+    }
+    // A plain entry does not care about the backend.
+    expect(featureState("balanced", "balanced", "webgl2")).toBe("on");
+    expect(featureState("balanced", "low", "webgl2")).toBe("offAtPreset");
+  });
+});
+
+describe("the debug panel's feature list (M5.5-01)", () => {
+  it("lists every feature once, in the order of VISUAL_FEATURES", () => {
+    expect(featureList("high", "webgpu").map((l) => l.feature)).toEqual(Object.keys(VISUAL_FEATURES));
+  });
+
+  it("says each is on, off at this preset, or off on WebGL 2", () => {
+    const low = featureList("low", "webgl2");
+    expect(low.find((l) => l.feature === "terrain")).toEqual({ feature: "terrain", state: "on", text: "terrain: on" });
+    expect(low.find((l) => l.feature === "sunShadows")).toEqual({ feature: "sunShadows", state: "offAtPreset", text: "sunShadows: off at Low" });
+    expect(featureList("balanced", "webgpu").find((l) => l.feature === "longShadows")?.text).toBe("longShadows: off at Balanced");
+    expect(featureList("high", "webgl2").every((l) => l.state === featureState(VISUAL_FEATURES[l.feature], "high", "webgl2"))).toBe(true);
+    // At High on WebGPU everything is on.
+    expect(featureList("high", "webgpu").every((l) => l.state === "on")).toBe(true);
   });
 });
 
 describe("lighting per preset", () => {
   it("gives Low flat light and no shadows", () => {
-    expect(lightingFor("low")).toEqual({ preset: "low", softAmbient: false, shadows: null });
+    expect(lightingFor("low", "webgpu")).toEqual({ preset: "low", softAmbient: false, shadows: null });
   });
 
   it("gives Balanced soft ambient and shadows near the camera", () => {
-    expect(lightingFor("balanced")).toEqual({ preset: "balanced", softAmbient: true, shadows: { ...SHADOWS.near } });
+    expect(lightingFor("balanced", "webgl2")).toEqual({ preset: "balanced", softAmbient: true, shadows: { ...SHADOWS.near } });
   });
 
   it("gives High a longer shadow range and a larger map than Balanced", () => {
-    const balanced = lightingFor("balanced").shadows;
-    const high = lightingFor("high").shadows;
+    const balanced = lightingFor("balanced", "webgpu").shadows;
+    const high = lightingFor("high", "webgpu").shadows;
     expect(high && balanced && high.range > balanced.range).toBe(true);
     expect(high && balanced && high.mapSize > balanced.mapSize).toBe(true);
   });
@@ -140,7 +175,7 @@ describe("keeping the preset in the browser", () => {
 });
 
 describe("the debug panel's readout", () => {
-  const base = { wanted: "balanced", shown: "balanced", source: "benchmark", benchmark: { state: "done", ms: 6.25, backend: "WebGPU", thisVisit: true } } as const;
+  const base = { wanted: "balanced", shown: "balanced", source: "benchmark", benchmark: { state: "done", ms: 6.25, backend: "WebGPU", thisVisit: true }, backend: "webgpu" } as const;
 
   it("says what the benchmark measured and when it ran", () => {
     expect(graphicsReadout(base)).toBe("Balanced (picked by the benchmark on this visit: 6.3 ms per draw on WebGPU)");

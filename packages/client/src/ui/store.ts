@@ -6,7 +6,7 @@
 import { create } from "zustand";
 import type { AreaBudget, BuildingGround, BuildingInfo, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
 import type { StatRange } from "./stat-series";
-import { DEFAULT_PRESET } from "../render/config";
+import { DEFAULT_PRESET, type Backend } from "../render/config";
 import type { Occupants, Stage } from "./BuildingReadout";
 import type { Preset, PresetSource } from "../render/presets";
 import { DEFAULT_SOUND } from "../sound/config";
@@ -570,6 +570,8 @@ export interface GraphicsState {
    * this visit or the one it ran on. `running` while it runs.
    */
   benchmark: { state: "none" | "running" | "done"; ms: number | null; backend: string | null; thisVisit: boolean };
+  /** The renderer's backend, once the view is up: which features are on depends on it (M5.5-01). */
+  backend: Backend | null;
 }
 
 export const useGraphics = create<GraphicsState>(() => ({
@@ -577,6 +579,7 @@ export const useGraphics = create<GraphicsState>(() => ({
   shown: null,
   source: "benchmark",
   benchmark: { state: "none", ms: null, backend: null, thisVisit: false },
+  backend: null,
 }));
 
 /** The sound settings, kept per browser by main.ts, never in sim state. */
