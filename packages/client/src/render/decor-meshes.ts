@@ -16,7 +16,6 @@ import {
   Group,
   IcosahedronGeometry,
   InstancedMesh,
-  MeshLambertNodeMaterial,
   Object3D,
   Vector3,
 } from "three/webgpu";

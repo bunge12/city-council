@@ -3,7 +3,7 @@
 // are, and their paths, come from outside the renderer (cars/traffic-cars.ts);
 // this only draws them.
 
-import { BoxGeometry, BufferGeometry, Color, InstancedMesh, MeshLambertNodeMaterial, Object3D, type Scene } from "three/webgpu";
+import { BoxGeometry, BufferGeometry, Color, InstancedMesh, Object3D, type Scene } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CARS, CAR_COUNTS } from "./config";
 import { litMaterial } from "./look-slice";
