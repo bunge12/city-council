@@ -126,6 +126,8 @@ export type Compile = (proxy: Scene, camera: Camera, preset: Preset) => Promise<
  */
 export function standInScene(scene: Scene): Scene {
   const proxy = new Scene();
+  // Marks a whole-scene stand-in, which the pipeline takes as its scene compiled (pipeline.ts).
+  proxy.userData["standIn"] = true;
   proxy.fogNode = scene.fogNode;
   proxy.environment = scene.environment;
   const seen = new Set<string>();

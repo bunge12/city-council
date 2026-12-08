@@ -266,6 +266,9 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
       // then. A frame drawn meanwhile clears them for itself (`render`, `clear`), and compiles go one at a time, so
       // none puts back another's.
       await renderer.compileAsync(object, cam, targetScene);
+      // A whole-scene stand-in's compile (the lighting's, at the switch to shadows) covers the one `setPreset` would make: building
+      // every material's nodes again for a proxy with other light ids costs seconds on a big city and saves nothing.
+      if (!targetScene && object.userData["standIn"] === true) compiled = true;
     } finally {
       renderer.setRenderTarget(before);
       renderer.setMRT(beforeMRT);
@@ -299,7 +302,7 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
       const s = pipelineFor(next, backend);
       if (usesPipeline(s) && !compiled) {
         try {
-          // The lighting's switch usually compiled these already, into the same target: cached, this is quick.
+          // Only when nothing else compiled the scene into the scene pass: the lighting's switch to shadows does.
           const proxy = standInScene(scene);
           // The lights as the lighting set them for this preset; a directional light's clone brings a target of its own.
           for (const name of ["sun", "ambient"]) {
