@@ -95,6 +95,7 @@
     "loading-screen.spec.ts": 25,
     "look-lab.spec.ts": 675,
     "money.spec.ts": 26,
+    "overlay-colours.spec.ts": 90,
     "plan-mode.spec.ts": 53,
     "plan-panel.spec.ts": 62,
     "population.spec.ts": 162,

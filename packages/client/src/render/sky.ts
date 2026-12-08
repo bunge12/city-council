@@ -103,6 +103,8 @@ import {
 } from "three/tsl";
 import { BackSide, BoxGeometry, Color, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, Scene, Vector2, Vector3, type Camera, type Material, type Node, type WebGPURenderer } from "three/webgpu";
 import { HAZE, LIGHTING, SKY, featureOn, type Backend, type Preset } from "./config";
+import type { Compile } from "./lighting";
+import { keepOverlayColour } from "./pipeline";
 
 /** A direction or a point, x, y, z. */
 export type Vec3 = readonly [number, number, number];
@@ -307,10 +309,20 @@ function facingNode(dir: Node<"vec3">): Node<"float"> {
   return clamp(dot(across.div(max(length(across), 1e-6)), sunAcrossU).mul(0.5).add(0.5), 0, 1) as unknown as Node<"float">;
 }
 
-/** The horizon's colour in the view direction `dir`, as `horizonColour` works it out. */
-function horizonNode(dir: Node<"vec3">): Node<"vec3"> {
-  return mix(awayU, towardU, pow(facingNode(dir), towardPowerU)) as unknown as Node<"vec3">;
+/**
+ * The horizon's colour in the view direction `dir`, as `horizonColour` works
+ * it out, from the sky's colours in use or the `toward` and `away` given.
+ */
+function horizonNode(dir: Node<"vec3">, toward: Node<"color"> = towardU, away: Node<"color"> = awayU): Node<"vec3"> {
+  return mix(away, toward, pow(facingNode(dir), towardPowerU)) as unknown as Node<"vec3">;
 }
+
+// The horizon's colours as the screen shows them, Low's sky output, for the overlays' haze. An overlay is drawn over
+// the render pipeline's tone mapping (pipeline.ts, M5.5-04), so it hazes toward the colour the far city is shown in,
+// not the light the tone mapping takes in: `PIPELINE.sky` is set so the two match.
+const shownColours = skyColours(LIGHTING.sun.direction);
+const shownTowardU = uniform(new Color().setRGB(...shownColours.toward, LinearSRGBColorSpace));
+const shownAwayU = uniform(new Color().setRGB(...shownColours.away, LinearSRGBColorSpace));
 
 /**
  * The share of the haze a material takes, as its `userData.hazeShare`: 1 when
@@ -319,8 +331,14 @@ function horizonNode(dir: Node<"vec3">): Node<"vec3"> {
  */
 type HazeShare = number | Node<"float">;
 
-/** Marks `material` as an overlay's, which takes `HAZE.overlayShare` of the haze, or as much of that as `cover` says its overlay colour covers. */
+/**
+ * Marks `material` as an overlay's, which takes `HAZE.overlayShare` of the
+ * haze, or as much of that as `cover` says its overlay colour covers, and
+ * whose colour the render pipeline draws over its grade (pipeline.ts).
+ */
 export function hazeLess(material: Material, cover?: Node<"float">): void {
+  // Its colour also goes over the render pipeline's grade (M5.5-04), keyed by the same name below.
+  keepOverlayColour(material, cover);
   const share: HazeShare = cover ? (mix(float(1), overlayShareU, cover) as unknown as Node<"float">) : (overlayShareU as unknown as Node<"float">);
   material.userData["hazeShare"] = share;
   // three leaves `userData` out of the key it shares a built shader by, so the share goes into it here: two materials
@@ -348,7 +366,12 @@ const hazeFog = Fn((builder: { material?: Material | null }) => {
   const depth = hazeDensityU.mul(max(dist.sub(hazeStartU), 0)).mul(mean);
   let amount: Node<"float"> = float(1).sub(exp(depth.mul(depth).negate())) as unknown as Node<"float">;
   if (share !== undefined && share !== 1) amount = amount.mul(share) as unknown as Node<"float">;
-  return vec4(mix(output.rgb, horizonNode(toFrag), amount), output.a);
+  // An overlay's own colour is shown as it is, so its haze is the horizon as shown; the rest is light, hazed by the light.
+  // A road takes it only where its traffic colour covers it (`overlayCover`, pipeline.ts).
+  const cover = builder.material?.userData["overlayCover"] as Node<"float"> | number | undefined;
+  const lit = horizonNode(toFrag);
+  const horizon = cover === undefined ? lit : cover === 1 ? horizonNode(toFrag, shownTowardU, shownAwayU) : mix(lit, horizonNode(toFrag, shownTowardU, shownAwayU), cover);
+  return vec4(mix(output.rgb, horizon, amount), output.a);
 });
 
 /** The model's uniforms: what it works out from the sun alone. */
@@ -444,7 +467,7 @@ export interface Sky {
 const srgbHex = (c: Rgb) => new Color().setRGB(...c, LinearSRGBColorSpace).getHex();
 
 /** Adds the sky and the haze to `scene`, as Low until `setPreset` says otherwise. */
-export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend): Sky {
+export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, compile: Compile = (proxy, cam) => renderer.compileAsync(proxy, cam)): Sky {
   let out: SkyOutput = { exposure: SKY.exposure, shoulder: SKY.shoulder };
   let colours = skyColours(LIGHTING.sun.direction, SKY, out);
   setColours(colours);
@@ -498,7 +521,7 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
           stand.frustumCulled = false;
           proxy.add(stand);
           try {
-            await renderer.compileAsync(proxy, camera);
+            await compile(proxy, camera, next);
           } catch {
             // The switch still lands; the sky's shader then compiles on the frame that needs it, or the next switch tries again.
             compiling = null;

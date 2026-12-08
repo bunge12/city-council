@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { MeshBasicNodeMaterial } from "three/webgpu";
+import { PIPELINE, VISUAL_FEATURES } from "../src/render/config";
+import { keepOverlayColour, pipelineFor, usesPipeline } from "../src/render/pipeline";
+import { hazeLess } from "../src/render/sky";
+
+// The render pipeline (M5.5-04, #657): which parts each preset draws, and how an overlay's material is marked.
+
+describe("the render pipeline's parts", () => {
+  it("are in the feature list at the presets the spec gives", () => {
+    expect(VISUAL_FEATURES.ambientOcclusion).toBe("balanced");
+    expect(VISUAL_FEATURES.toneMapping).toBe("balanced");
+    expect(VISUAL_FEATURES.colourGrade).toBe("balanced");
+    expect(VISUAL_FEATURES.bloom).toBe("high");
+  });
+
+  it("are all off at Low, so Low draws to the canvas in one pass", () => {
+    for (const backend of ["webgpu", "webgl2"] as const) {
+      const low = pipelineFor("low", backend);
+      expect(low).toEqual({ occlusion: false, toneMapping: false, grade: false, bloom: false });
+      expect(usesPipeline(low)).toBe(false);
+    }
+  });
+
+  it("has occlusion, tone mapping and the grade at Balanced, and bloom too at High, on both backends", () => {
+    for (const backend of ["webgpu", "webgl2"] as const) {
+      expect(pipelineFor("balanced", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: false });
+      expect(pipelineFor("high", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: true });
+      expect(usesPipeline(pipelineFor("balanced", backend))).toBe(true);
+    }
+  });
+
+  it("goes through the scene pass when any one part is on", () => {
+    const off = { occlusion: false, toneMapping: false, grade: false, bloom: false };
+    for (const part of Object.keys(off) as (keyof typeof off)[]) expect(usesPipeline({ ...off, [part]: true }), part).toBe(true);
+  });
+
+  it("keeps a midtone about where Low drew it, through the exposure and ACES", () => {
+    // three.js's ACES filmic fit (ToneMappingFunctions.js), for a grey: the matrices keep a grey grey.
+    const aces = (x: number) => {
+      const c = x / 0.6;
+      const a = c * (c + 0.0245786) - 0.000090537;
+      const b = c * (0.983729 * c + 0.432951) + 0.238081;
+      return Math.min(1, Math.max(0, a / b));
+    };
+    for (const grey of [0.2, 0.5]) expect(Math.abs(aces(grey * PIPELINE.exposure) - grey) / grey, String(grey)).toBeLessThan(0.1);
+  });
+});
+
+describe("an overlay's material", () => {
+  it("is marked by hazeLess, with its cover, and keyed apart from one that is not", () => {
+    const plain = new MeshBasicNodeMaterial();
+    const overlay = new MeshBasicNodeMaterial();
+    hazeLess(overlay);
+    expect(plain.userData["overlayCover"]).toBeUndefined();
+    expect(overlay.userData["overlayCover"]).toBe(1);
+    expect(overlay.customProgramCacheKey()).not.toBe(plain.customProgramCacheKey());
+  });
+
+  it("can be marked on its own", () => {
+    const m = new MeshBasicNodeMaterial();
+    keepOverlayColour(m);
+    expect(m.userData["overlayCover"]).toBe(1);
+  });
+});

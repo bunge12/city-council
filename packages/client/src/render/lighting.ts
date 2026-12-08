@@ -112,8 +112,55 @@ function shaderKey(mesh: Mesh): string {
   return `${mats}|${attrs}|${inst}|${g.index ? "x" : "-"}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}`;
 }
 
-/** Adds the sun and the ambient light to `scene`, lit as Low until `setPreset` says otherwise. */
-export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: Backend): Lighting {
+/**
+ * Compiles the shaders of a stand-in scene as `preset` will draw them: to
+ * the canvas, or into the render pipeline's scene pass at a preset that has
+ * one (pipeline.ts).
+ */
+export type Compile = (proxy: Scene, camera: Camera, preset: Preset) => Promise<void>;
+
+/**
+ * A stand-in for `scene`'s shaders: one mesh per distinct shader in it,
+ * sharing its geometry and material, with the scene's fog and environment
+ * and none of its lights, which the caller adds as it wants them.
+ */
+export function standInScene(scene: Scene): Scene {
+  const proxy = new Scene();
+  // Marks a whole-scene stand-in, which the pipeline takes as its scene compiled (pipeline.ts).
+  proxy.userData["standIn"] = true;
+  proxy.fogNode = scene.fogNode;
+  proxy.environment = scene.environment;
+  const seen = new Set<string>();
+  scene.traverse((o: Object3D) => {
+    if (!(o instanceof Mesh) || o.parent === null) return;
+    if (!(o.geometry as BufferGeometry).getAttribute("position")) return;
+    const key = shaderKey(o);
+    if (seen.has(key)) return;
+    seen.add(key);
+    let stand: Mesh;
+    if (o instanceof InstancedMesh) {
+      const inst = new InstancedMesh(o.geometry, o.material, o.count);
+      inst.instanceMatrix = o.instanceMatrix;
+      inst.instanceColor = o.instanceColor;
+      stand = inst;
+    } else {
+      stand = new Mesh(o.geometry, o.material);
+    }
+    stand.castShadow = o.castShadow;
+    stand.receiveShadow = o.receiveShadow;
+    stand.renderOrder = o.renderOrder;
+    stand.frustumCulled = false;
+    proxy.add(stand);
+  });
+  return proxy;
+}
+
+/**
+ * Adds the sun and the ambient light to `scene`, lit as Low until `setPreset`
+ * says otherwise. `compile` compiles the shaders a switch needs before it
+ * lands; by default to the canvas.
+ */
+export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: Backend, compile: Compile = (proxy, camera) => renderer.compileAsync(proxy, camera)): Lighting {
   // Always on: whether a frame draws shadows is the sun's castShadow. Turning
   // the renderer's flag on and off would change every material's shaders.
   renderer.shadowMap.enabled = true;
@@ -165,45 +212,17 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   apply(settings, sun, ambient);
 
   /**
-   * Compiles the shaders `next` needs on a stand-in scene: one mesh per
-   * distinct shader in the real scene, sharing its geometry and material,
+   * Compiles the shaders `next` needs on a stand-in scene (`standInScene`),
    * lit by a copy of the lights set up as `next`. Shader programs are cached
    * by their code, so when the real scene switches it finds them ready.
    */
   async function compileFor(next: LightingSettings, camera: Camera): Promise<void> {
-    const proxy = new Scene();
-    // The shaders take the scene's haze (sky.ts) and environment map, so the stand-in has them too, or its programs
-    // would be ones the real scene never draws with.
-    proxy.fogNode = scene.fogNode;
-    proxy.environment = scene.environment;
     const light = sun.clone();
     const fill = ambient.clone();
     apply(next, light, fill);
+    const proxy = standInScene(scene);
     proxy.add(light, light.target, fill);
-    const seen = new Set<string>();
-    scene.traverse((o: Object3D) => {
-      if (!(o instanceof Mesh) || o.parent === null) return;
-      // Empty layers, such as a preview with nothing to show, have no shader yet.
-      if (!(o.geometry as BufferGeometry).getAttribute("position")) return;
-      const key = shaderKey(o);
-      if (seen.has(key)) return;
-      seen.add(key);
-      let stand: Mesh;
-      if (o instanceof InstancedMesh) {
-        const inst = new InstancedMesh(o.geometry, o.material, o.count);
-        inst.instanceMatrix = o.instanceMatrix;
-        inst.instanceColor = o.instanceColor;
-        stand = inst;
-      } else {
-        stand = new Mesh(o.geometry, o.material);
-      }
-      stand.castShadow = o.castShadow;
-      stand.receiveShadow = o.receiveShadow;
-      stand.renderOrder = o.renderOrder;
-      stand.frustumCulled = false;
-      proxy.add(stand);
-    });
-    await renderer.compileAsync(proxy, camera);
+    await compile(proxy, camera, next.preset);
   }
 
   let camera: Camera | null = null;
