@@ -89,11 +89,11 @@ test("the fixture has buildings of every type", () => {
 for (const preset of ["balanced", "low"] as const) {
   for (const { name, query } of BACKENDS) {
     test(`every building type draws the same at ${preset} (${name})`, async ({ page }, testInfo) => {
-      const backend = await openCity(page, fixture.bytes, { query: `?${query}preset=${preset}`, name: "Built" });
+      // Waits for the preset's shaders as openCity waits for the page: a hang guard, not a speed check (#656 made Balanced's take longer).
+      const backend = await openCity(page, fixture.bytes, { query: `?${query}preset=${preset}`, name: "Built", presetSettled: true });
       if (query.startsWith("webgl")) expect(backend).toBe("webgl2");
       else if (process.env["CI"]) expect(backend).toBe("webgpu");
       testInfo.annotations.push({ type: "backend", description: backend });
-      await expect.poll(() => page.evaluate(() => document.body.dataset["presetSettled"])).toBe("true");
       await buildingsDrawn(page, fixture.buildings);
       expect((await stats(page)).buildings).toBe(fixture.buildings);
       await setPose(page, STREET.position, STREET.target);

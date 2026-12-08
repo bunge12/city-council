@@ -51,6 +51,7 @@ import { CHUNKS_PER_SIDE, CHUNK_SIZE, type ChunkCellShapes } from "@city-council
 import type { ZoomBand } from "../camera/zoom-band";
 import { buildCellChunk, buildCityCells, paintCells, paintCity, type CellArrays, type CellColouring, type CityCellArrays } from "./cell-geometry";
 import { CELLS } from "./config";
+import { hazeLess } from "./sky";
 
 /** Where the overlay reads cells from: the mirror's copy of state. */
 export interface CellSource {
@@ -190,6 +191,7 @@ function overlayMaterial(): { material: MeshBasicNodeMaterial; hatching: { value
   const colour = mix(mix(shaded, hatch, stripe.mul(noLotMark).mul(line.oneMinus()).mul(hatching)), reservedHatch, reservedShown);
   // A reserved cell's stripes show on unzoned ground too, where only the outline would.
   m.colorNode = vec4(colour, max(max(zoned, line), reservedShown));
+  hazeLess(m);
   m.alphaTest = 0.5;
   m.side = DoubleSide;
   m.polygonOffset = true;
@@ -206,6 +208,7 @@ function cityMaterial(): MeshBasicNodeMaterial {
   m.positionNode = positionLocal.add(vec3(0, distance.mul(CELLS.lift.perMetre).add(CELLS.lift.base), 0));
   const fill = attribute<"vec4">("cellFill", "vec4");
   m.colorNode = vec4(sRGBTransferEOTF(fill.rgb) as unknown as typeof fill.rgb, 1);
+  hazeLess(m);
   m.side = DoubleSide;
   m.polygonOffset = true;
   m.polygonOffsetFactor = -1;

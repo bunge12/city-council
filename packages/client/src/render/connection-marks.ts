@@ -6,6 +6,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { CONNECTION_MARKS } from "./config";
+import { hazeLess } from "./sky";
 import { buildConnectionMarks, connectionMarksKey, type ConnectionMark } from "./connection-marks-geometry";
 
 export interface ConnectionMarkLayer {
@@ -23,6 +24,7 @@ export function createConnectionMarkLayer(scene: Scene, terrain: () => Terrain):
     depthWrite: false,
     side: DoubleSide,
   });
+  hazeLess(material);
   const mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = "connection marks";
   // Over the roads (2) and the water, under the road preview (9).

@@ -136,6 +136,10 @@ packages/server   empty until the multiplayer spike
 
 The whole plan rests on one rule. `sim` takes commands and produces state, and it never touches rendering, the clock or `Math.random`. In single player it runs in a worker. In multiplayer the same package will run on a server, and the client will not know the difference. The rules that keep this true are short, and they are in [CLAUDE.md](CLAUDE.md). Lint enforces the ones it can.
 
+## Credits
+
+The look is heading toward [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT licensed, and some of its code is ported here: the sky and the haze (`packages/client/src/render/sky.ts`), and the vertical slice's materials and post-processing (`look-slice.ts` and `look-slice-materials.ts` beside it). Each ported file keeps its MIT notice and says what changed. The sky's model is three.js's SkyMesh (the Preetham model), which Slop New York draws, ported to our own shader without its clouds.
+
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)

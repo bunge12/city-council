@@ -211,8 +211,8 @@ const asphalt = (r: number, g: number, b: number) => Math.max(r, g, b) - Math.mi
 
 for (const preset of ["low", "high"] as const) {
   test(`cells show the legend's colours, unlit and unshaded, over the ground and under the roads (${preset})`, async ({ page }, testInfo) => {
-    await openCity(page, fixture.bytes, { query: `?webgl&preset=${preset}`, name: "Zoned" });
-    await expect.poll(() => page.evaluate(() => document.body.dataset["presetSettled"])).toBe("true");
+    // Waits for the preset's shaders as openCity waits for the page: a hang guard, not a speed check (#656 made High's take longer).
+    await openCity(page, fixture.bytes, { query: `?webgl&preset=${preset}`, name: "Zoned", presetSettled: true });
     await overlayOn(page);
     // The legend's swatches, by "zone,density", as the page draws them.
     const legend = await page.evaluate(() => {

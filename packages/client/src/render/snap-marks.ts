@@ -6,6 +6,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { SNAP_MARKS } from "./config";
+import { hazeLess } from "./sky";
 import { buildSnapMarks, snapMarksKey, type SnapMark } from "./snap-marks-geometry";
 
 export interface SnapMarkLayer {
@@ -22,6 +23,7 @@ export function createSnapMarkLayer(scene: Scene, terrain: () => Terrain): SnapM
     depthWrite: false,
     side: DoubleSide,
   });
+  hazeLess(material);
   const mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = "snap marks";
   // Over the road preview (9), under the cursor marker (10).

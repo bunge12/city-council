@@ -8,6 +8,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { PLAN_OUTLINES } from "./config";
+import { hazeLess } from "./sky";
 import { buildPlanGeometry, outlinesByChunk, outlinesKey, type PlanOutline } from "./plan-geometry";
 import type { PreviewArrays } from "./road-preview-geometry";
 
@@ -38,7 +39,11 @@ function geometryOf(a: PreviewArrays): BufferGeometry {
 }
 
 export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer {
-  const material = (opacity: number) => new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+  const material = (opacity: number) => {
+    const m = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+    hazeLess(m);
+    return m;
+  };
   const lineMaterial = material(PLAN_OUTLINES.lineOpacity);
   const fillMaterial = material(PLAN_OUTLINES.fillOpacity);
   const group = new Group();

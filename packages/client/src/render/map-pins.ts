@@ -6,6 +6,7 @@
 
 import { ConeGeometry, Group, Mesh, MeshBasicNodeMaterial, SphereGeometry, type PerspectiveCamera, type Scene } from "three/webgpu";
 import { MAP_PINS } from "./config";
+import { hazeLess } from "./sky";
 
 /** One pin: where its tip is and its colour, sRGB hex. */
 export interface MapPin {
@@ -33,11 +34,13 @@ export function createMapPinLayer(scene: Scene): MapPinLayer {
   const ball = new SphereGeometry(0.24, 20, 12).translate(0, 0.76, 0);
   const dot = new SphereGeometry(0.1, 12, 8).translate(0, 0.76, 0);
   const dotMaterial = new MeshBasicNodeMaterial({ color: MAP_PINS.dot, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+  hazeLess(dotMaterial);
   const materials = new Map<number, MeshBasicNodeMaterial>();
   const material = (colour: number): MeshBasicNodeMaterial => {
     let m = materials.get(colour);
     if (!m) {
       m = new MeshBasicNodeMaterial({ color: colour, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+      hazeLess(m);
       materials.set(colour, m);
     }
     return m;

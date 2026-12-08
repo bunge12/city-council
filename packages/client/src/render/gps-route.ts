@@ -7,6 +7,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { attribute, cameraPosition, positionLocal, step, uniform, vec3 } from "three/tsl";
 import { ROADS, ROUTE_LINE } from "./config";
+import { hazeLess } from "./sky";
 import { buildGpsRoutes, type GpsRouteStyle, type RoutePolyline } from "./gps-route-geometry";
 
 export interface GpsRouteLayer {
@@ -27,6 +28,7 @@ export function createGpsRouteLayer(scene: Scene, name = "route lines"): GpsRout
   // Raised as the road surfaces are, more the further from the camera (ROADS.lift), so the line stays over the road it is on.
   const lifted = positionLocal.add(vec3(0, cameraPosition.distance(positionLocal).mul(ROADS.lift.perMetre).add(ROADS.lift.base), 0));
   material.positionNode = lifted;
+  hazeLess(material);
   // What lies before `from` metres along the route is cut away per pixel, so the line starts at the car wherever it is.
   const from = uniform(0);
   const ahead = step(from, attribute("along", "float"));
@@ -41,6 +43,7 @@ export function createGpsRouteLayer(scene: Scene, name = "route lines"): GpsRout
   // The same line faint through whatever stands in front of it, drawn first, so a street between towers still shows where it goes.
   const ghostMaterial = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity: ROUTE_LINE.hiddenOpacity, depthTest: false, depthWrite: false, side: DoubleSide });
   ghostMaterial.positionNode = lifted;
+  hazeLess(ghostMaterial);
   ghostMaterial.opacityNode = ahead.mul(ROUTE_LINE.hiddenOpacity);
   ghostMaterial.alphaTest = 0.01;
   const ghost = new Mesh(mesh.geometry, ghostMaterial);
