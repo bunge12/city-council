@@ -7,7 +7,7 @@
 // The noise table, gridLine, the asphalt's patches and
 // cracks, the sidewalk's flags and the paint's wear are ported from Slop New
 // York (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT
-// License, Copyright (c) 2026 Mr.doob. Changed: typed for three.js 0.187's
+// License, Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts). Changed: typed for three.js 0.187's
 // TSL; noise2D and hash2D (a hash through sin) replaced by the noise table,
 // which needs no sin; no wetness, puddles, potholes, manholes, chewing gum,
 // stone chips, relief or bump normals; the asphalt and concrete take the
@@ -37,6 +37,7 @@ import {
   vec2,
   vec3,
 } from "three/tsl";
+import { SLICE_CODES as SLICE_SURFACE } from "../theme/model";
 import { Color, DataTexture, LinearFilter, RGBAFormat, RepeatWrapping, type Node } from "three/webgpu";
 
 type F = Node<"float">;
@@ -233,8 +234,6 @@ export function paintLeft(): F {
   return smoothstep(0.1, 0.6, wear).mul(0.4).add(0.5);
 }
 
-/** Slice surface codes the house generators write with the slice on (theme/model.ts `SURFACE`). */
-export const SLICE_SURFACE = { lawn: 7, cladding: 8, paint: 9, rubber: 10, canvas: 11 } as const;
 
 /** Car paint colours: whites, silvers, greys, blacks, a few colours. */
 const CAR_PAINTS = [0xe8e8e6, 0xb9bcbf, 0x6d7177, 0x1d1f22, 0x7d1d1d, 0x1f3a63, 0x2f4f3a, 0xc7c2b4];

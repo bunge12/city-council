@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, clamp, dot, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -64,7 +64,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { SURFACE, simplify, type ModelArrays } from "../theme/model";
+import { SLICE_CODES, SURFACE, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -283,7 +283,7 @@ const FIRST_CAPACITY = 16;
  * (issue #503). The box form, the scaffolding and picking take the building,
  * not the ground and trees round it.
  */
-const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark, SLICE_CODES.lawn, SLICE_CODES.paint, SLICE_CODES.rubber, SLICE_CODES.fence, SLICE_CODES.windscreen];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -513,7 +513,9 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
 function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMaterial {
   const m = litMaterial();
   m.name = "buildings";
-  const surface = attribute<"float">("buildingSurface", "float");
+  const stored = attribute<"float">("buildingSurface", "float");
+  // The slice's fence draws as trim and a car's windows as glass (theme/model.ts, SLICE_SURFACE).
+  const surface = lookSlice() ? select(stored.greaterThan(SLICE_CODES.fence - 0.5).and(stored.lessThan(SLICE_CODES.fence + 0.5)), float(SURFACE.trim), select(stored.greaterThan(SLICE_CODES.windscreen - 0.5), float(SURFACE.glass), stored)) : stored;
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
   const tint = attribute<"vec4">("buildingTint", "vec4");

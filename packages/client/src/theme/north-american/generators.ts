@@ -66,10 +66,13 @@ function paving(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number)
   b.box(x0, x1, -BASE_DEPTH, 0.12, z0, z1, PAVING, PAVING);
 }
 
-/** A flat roof with a cornice: the roof's top at `y` over x0..x1, z0..z1, edged in trim. */
-function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number, lip = 0.35): void {
+/**
+ * A flat roof with a cornice: the roof's top at `y` over x0..x1, z0..z1, edged in trim. With the slice, the roof
+ * kit too, unless `kit` is false: a roof with more building on it.
+ */
+function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number, lip = 0.35, kit = true): void {
   b.box(x0 - lip, x1 + lip, y - 0.5, y + 0.4, z0 - lip, z1 + lip, TRIM, ROOF);
-  if (slice) roofKit(b, x0, x1, z0, z1, y + 0.4);
+  if (slice && kit) roofKit(b, x0, x1, z0, z1, y + 0.4);
 }
 
 /**
@@ -105,7 +108,7 @@ function roofKit(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number
  * The vertical slice's awnings (M5.5-02) along a shopfront at z = front over x0..x1, its fascia's foot at y: one
  * awning per shop `bay` metres wide, in canvas, sloping out 1.3 m over the sidewalk with a valance, and a sign on
  * the fascia above it. Ported in spirit from Slop New York's js/storefront-details.js (MIT, Copyright (c) 2026
- * Mr.doob): its shed awning's slope and valance, without its lettering, its blade signs and its lights.
+ * Mr.doob; the license in full in render/look-slice.ts): its shed awning's slope and valance, without its lettering, its blade signs and its lights.
  */
 function awnings(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number): void {
   const shops = Math.max(1, Math.round((x1 - x0) / bay));
@@ -373,7 +376,7 @@ function houseLot(
   const hedge = v.chimney;
   const run = (x0: number, x1: number, z0: number, z1: number) => {
     if (hedge) b.box(x0 - 0.3, x1 + 0.3, 0, 1.25, z0 - 0.3, z1 + 0.3, LEAVES, LEAVES);
-    else b.box(x0, x1, 0, 1.6, z0, z1, TRIM, TRIM);
+    else b.box(x0, x1, 0, 1.6, z0, z1, SLICE_SURFACE.fence, SLICE_SURFACE.fence);
   };
   const t = 0.04;
   const e = hedge ? 0.55 : 0.12;
@@ -384,16 +387,16 @@ function houseLot(
   if (house.right < hw - e - 0.3) run(house.right, hw - e, zc - t, zc + t);
   // A street tree at the front corner away from the drive.
   if (v.trees !== "both") plant(b, body, drives, -hw + 2, hd - 1.6, 1.9, false);
-  // A car on the drive, nose to the road, where the drive is long enough.
+  // A car on the drive, nose to the road, where the drive is long and wide enough.
   const drive = drives[0];
-  if (drive && drive[3] - drive[2] >= 5.6) car(b, (drive[0] + drive[1]) / 2, drive[3] - 0.6 - 2.25);
+  if (drive && drive[3] - drive[2] >= 5.6 && drive[1] - drive[0] >= 2.3) car(b, (drive[0] + drive[1]) / 2, drive[3] - 0.6 - 2.25);
 }
 
 /** A parked car centred on (x, z), along z: a body in paint, a glass cabin with a painted roof, four tyres. */
 function car(b: ModelBuilder, x: number, z: number): void {
-  const { paint, rubber } = SLICE_SURFACE;
+  const { paint, rubber, windscreen } = SLICE_SURFACE;
   b.box(x - 0.9, x + 0.9, 0.32, 0.95, z - 2.25, z + 2.25, paint, paint);
-  b.box(x - 0.78, x + 0.78, 0.95, 1.45, z - 1.25, z + 0.85, GLASS, paint);
+  b.box(x - 0.78, x + 0.78, 0.95, 1.45, z - 1.25, z + 0.85, windscreen, paint);
   for (const [dx, dz] of [
     [-1, -1],
     [1, -1],
@@ -581,7 +584,7 @@ export function block(lot: Lot, v: BlockVariant): ModelArrays {
   let [r0, r1, q0, q1, roofY] = [x0, x1, z0, z1, top];
   if (back > 0) {
     const inset = Math.min(3, (x1 - x0) * 0.15, (z1 - z0) * 0.2);
-    flatRoof(b, x0, x1, z0, z1, lowTop, 0.25);
+    flatRoof(b, x0, x1, z0, z1, lowTop, 0.25, false);
     [r0, r1, q0, q1, roofY] = [x0 + inset, x1 - inset, z0 + inset * 0.5, z1 - inset, top + 0.4];
     b.box(r0, r1, lowTop + 0.4, roofY, q0, q1, WALL, null, upper);
   }
@@ -639,7 +642,7 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
       b.box(x0, x1, y, y + (v.podium - 1) * 4, z0, z1, WALL, null, facade(FACADE.windows, 4, 4));
       y += (v.podium - 1) * 4;
     }
-    flatRoof(b, x0, x1, z0, z1, y + 0.1, 0.3);
+    flatRoof(b, x0, x1, z0, z1, y + 0.1, 0.3, false);
     y += 0.5;
   } else {
     paving(b, -lot.w / 2 + 0.5, lot.w / 2 - 0.5, z1, lot.d / 2);
@@ -676,7 +679,7 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
       b.box(r0, r1, at, at + these * v.storey, q0, q1, WALL, null, walls);
       at += these * v.storey;
       if (last) break;
-      flatRoof(b, r0, r1, q0, q1, at + 0.2, 0.3);
+      flatRoof(b, r0, r1, q0, q1, at + 0.2, 0.3, false);
       at += 0.6;
       const ix = (r1 - r0) * 0.13;
       const iz = (q1 - q0) * 0.13;
@@ -689,10 +692,11 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const xm = (r0 + r1) / 2;
   const zm = (q0 + q1) / 2;
   // Every crown closes the shaft's top: a roof the camera cannot see past.
-  flatRoof(b, r0, r1, q0, q1, top + 0.2, 0.3);
+  // No roof kit on a tower: every crown has its own plant room, steps or roof.
+  flatRoof(b, r0, r1, q0, q1, top + 0.2, 0.3, false);
   if (v.crown === "step") {
     b.box(r0 + 1.2, r1 - 1.2, top + 0.6, top + 0.6 + v.storey * 1.5, q0 + 1.2, q1 - 1.2, TRIM, null, facade(FACADE.windows, v.spacing, v.storey));
-    flatRoof(b, r0 + 1.2, r1 - 1.2, q0 + 1.2, q1 - 1.2, top + 0.6 + v.storey * 1.5 + 0.3, 0.25);
+    flatRoof(b, r0 + 1.2, r1 - 1.2, q0 + 1.2, q1 - 1.2, top + 0.6 + v.storey * 1.5 + 0.3, 0.25, false);
   } else if (v.crown === "pyramid") {
     b.hip(r0, r1, q0, q1, top + 0.6, Math.min(rw, rd) * 0.45, ROOF, 0);
   } else {

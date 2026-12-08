@@ -269,6 +269,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // scene is lit as Low, so the first frame needs no shadow shaders.
   const lighting = createLighting(renderer, scene, backend);
   const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, camera) : null;
+  /** Counts preset switches, so a switch that ends after a later one leaves the slice alone. */
+  let presetRequest = 0;
 
   let terrainRoot: {
     terrain: Terrain;
@@ -678,8 +680,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     forEachRising: (fn) => terrainRoot?.buildings?.forEachRising(fn),
     forEachBuildingNear: (x, z, radius, fn) => terrainRoot?.buildings?.forEachNear(x, z, radius, fn),
     setPreset: async (preset) => {
+      // The slice follows only the last preset asked for: an earlier switch still waiting on its shaders must not land after it.
+      const mine = ++presetRequest;
       await lighting.setPreset(preset);
-      await slice?.setPreset(preset);
+      if (mine === presetRequest) await slice?.setPreset(preset);
       dirty = true;
     },
     lighting: () => lighting.report(),
