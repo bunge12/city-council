@@ -111,6 +111,11 @@ test("a downloaded city comes back with the same hash after site data is cleared
   expect(cleared.cities).toHaveLength(1);
 
   await importFile(page, file.path);
+  // The note goes by itself FILE_NOTE_MS after the page is ready, so read and
+  // close it first: the checks below can take that long on a slow runner.
+  await expect(page.locator("#file-note")).toContainText(`from ${file.fileName}`);
+  await page.getByRole("button", { name: "Close the note" }).click();
+  await expect(page.locator("#file-note")).toBeHidden();
   const after = await status(page);
   expect(after.loadedFrom).toBe("latest save");
   expect(after.city.id).not.toBe(cleared.city.id);
@@ -118,9 +123,6 @@ test("a downloaded city comes back with the same hash after site data is cleared
   expect(after.loadedTick).toBe(file.tick);
   expect(await tick(page)).toBe(file.tick);
   await expect(page.locator("#sim-speed")).toHaveText("paused");
-  await expect(page.locator("#file-note")).toContainText(`from ${file.fileName}`);
-  await page.getByRole("button", { name: "Close the note" }).click();
-  await expect(page.locator("#file-note")).toBeHidden();
   // The city that was there before the import is still in the list.
   expect(after.cities.map((c) => c.id).sort()).toEqual([after.city.id, cleared.city.id].sort());
   await page.screenshot({ path: "test-results/city-file-imported.png" });
