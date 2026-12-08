@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { FILE_NOTE_MS } from "./config";
 import { useSaveStatus } from "./hooks";
-import { useUi } from "./store";
+import { useGraphics, useUi } from "./store";
 
 function Note({ id, text, problem = false }: { id: string; text: string | null; problem?: boolean }) {
   return (
@@ -11,14 +11,20 @@ function Note({ id, text, problem = false }: { id: string; text: string | null; 
   );
 }
 
-/** Clears `fileNote` once it has been on a ready page for `FILE_NOTE_MS`. */
+/**
+ * Clears `fileNote` once it has been up for `FILE_NOTE_MS` on a ready page
+ * whose preset has landed: a preset switch compiles shaders on the main
+ * thread for seconds on a slow machine, and the note's time should not run
+ * out while the page cannot be used.
+ */
 function useFileNoteTimeout(fileNote: string | null): void {
   const pageReady = useUi((s) => s.pageReady);
+  const presetSettled = useGraphics((g) => g.shown !== null && g.shown === g.wanted && g.benchmark.state !== "running");
   useEffect(() => {
-    if (fileNote === null || !pageReady) return;
+    if (fileNote === null || !pageReady || !presetSettled) return;
     const timer = setTimeout(() => useUi.setState((s) => (s.fileNote === fileNote ? { fileNote: null } : {})), FILE_NOTE_MS);
     return () => clearTimeout(timer);
-  }, [fileNote, pageReady]);
+  }, [fileNote, pageReady, presetSettled]);
 }
 
 /** Messages to the player about saving, storage and city files. */
