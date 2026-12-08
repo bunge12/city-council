@@ -252,7 +252,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   };
 }
 
-/** Sky colour behind everything. */
+/** The colour the frame is cleared to, under the sky (sky.ts). */
 export function skyColour(): Color {
   return new Color(LIGHTING.sky);
 }

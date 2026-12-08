@@ -6,6 +6,7 @@
 
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { buildRouteLines, type RouteLine, type RouteLineLayout } from "./route-line-geometry";
+import { hazeLess } from "./sky";
 
 export interface RouteLineLayer {
   /**
@@ -27,6 +28,7 @@ export interface RouteLineLook extends RouteLineLayout {
 
 export function createRouteLineLayer(scene: Scene, look: RouteLineLook): RouteLineLayer {
   const material = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity: look.opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+  hazeLess(material);
   const mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = look.name;
   // Over the zone marks (8), under the road preview (9).

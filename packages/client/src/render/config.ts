@@ -586,6 +586,12 @@ export const VISUAL_FEATURES = {
   sunShadows: "balanced",
   /** The same shadows out to `SHADOWS.far`, with a larger shadow map to keep them sharp. */
   longShadows: "high",
+  /** The sky as a gradient from the atmospheric sky's colours: overhead, and at the horizon toward the sun and away from it (M5.5-03). */
+  skyGradient: "low",
+  /** Haze by distance from the camera and height above the ground, in the sky's horizon colour, on everything drawn (M5.5-03). */
+  haze: "low",
+  /** The atmospheric sky in place of the gradient, worked out for each pixel from the sun (M5.5-03, ported from Slop New York). */
+  atmosphericSky: "balanced",
 } as const satisfies Record<string, FeatureEntry>;
 export type VisualFeature = keyof typeof VISUAL_FEATURES;
 
@@ -797,12 +803,60 @@ export const MAP_PINS = {
  * The fixed daylight: one sun and one ambient light. No day and night cycle.
  * Colours are sRGB hex. `sun.direction` points from the scene towards the sun.
  * Without soft ambient the fill is one flat colour, `flat`, as bright overall
- * as the sky and ground pair.
+ * as the sky and ground pair. `sky` is the colour the frame is cleared to,
+ * under the sky drawn over it (`SKY`), and the loading screen's.
  */
 export const LIGHTING = {
   sky: 0xb7cfe0,
   sun: { colour: 0xfff4e0, intensity: 2.2, direction: [0.55, 0.55, 0.3] as const },
   ambient: { sky: 0xdfeaf5, ground: 0x5a5040, flat: 0xbec3c8, intensity: 1.1 },
+} as const;
+
+/**
+ * The atmospheric sky (M5.5-03): Slop New York's midday sky, the Preetham
+ * model as three.js's SkyMesh draws it, with its settings, for the sun in
+ * `LIGHTING`. `exposure` scales its light into the output's range, and
+ * `shoulder` rolls the brightest of it off toward white, as
+ * `1 - exp(-exposure * light)`, so the glow round the sun does not clip
+ * while there is no tone mapping (issue M5.5-04 adds it). The gradient at
+ * Low and the haze take their colours from the same sky: overhead, and at
+ * the horizon toward the sun and away from it. Between those two, the
+ * horizon's colour goes by `towardPower` of how far the view turns to the
+ * sun, from 0 facing away to 1 facing it: 1.6 matches the model's colour side
+ * on to the sun. Low's gradient goes up from the horizon's colour to the
+ * sky's colour `high.elevation` degrees up, mixed toward the sun and away
+ * from it by `high.towardPower` the same way, then on to the zenith's, in a
+ * straight line by the sine of the elevation between them: the model's sky
+ * is bluer in its middle band than a blend of the horizon and the zenith.
+ */
+export const SKY = {
+  turbidity: 2,
+  rayleigh: 2,
+  mieCoefficient: 0.02,
+  mieDirectionalG: 0.7,
+  exposure: 0.26,
+  shoulder: true,
+  towardPower: 1.6,
+  high: { elevation: 20, towardPower: 2.4 },
+} as const;
+
+/**
+ * Haze (M5.5-03), after Slop New York's aerial fog: thicker with distance
+ * from the camera and thinner with height above the ground, in the sky's
+ * horizon colour toward the sun and away from it, on every material. Past
+ * `start` metres from the camera, the optical depth along a view is
+ * `density` per metre times the distance, times the mean of
+ * `exp(-height / height)` along it, height above sea level in metres, and
+ * the haze covers `1 - exp(-depth²)` of what is behind it. The street band
+ * stays clear; the city's far edge fades into the sky. An overlay's colours
+ * (zoning, land value, budget, traffic, the tools' marks and lines) take
+ * `overlayShare` of the haze, so they stay readable against their legends.
+ */
+export const HAZE = {
+  start: 400,
+  density: 0.00025,
+  height: 900,
+  overlayShare: 0.35,
 } as const;
 
 /**

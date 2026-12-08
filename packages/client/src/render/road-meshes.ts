@@ -70,6 +70,7 @@ import { ROADS, TRAFFIC_SCALE } from "./config";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 import { litMaterial, lookSlice, setSurface } from "./look-slice";
 import { asphalt, paintLeft, sidewalk } from "./look-slice-materials";
+import { hazeLess } from "./sky";
 import {
   PROP_STRIDE,
   RoadChunks,
@@ -214,9 +215,13 @@ function trafficNodes(): TrafficNodes {
 
 /** The road's own colour, or its segment's traffic colour over it while the colour shows. A junction (id -1) keeps its own. */
 function trafficColour(t: TrafficNodes, own: Node<"vec3"> = attribute<"vec3">("color", "vec3")) {
+  return vec4(mix(own, t.texel.rgb, trafficCover(t)), 1);
+}
+
+/** How much of a road the traffic colour covers: 1 where it shows, 0 where the road keeps its own. */
+function trafficCover(t: TrafficNodes): Node<"float"> {
   const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
-  const cover = t.texel.a.mul(step(0, id)).mul(t.on);
-  return vec4(mix(own, t.texel.rgb, cover), 1);
+  return t.texel.a.mul(step(0, id)).mul(t.on) as unknown as Node<"float">;
 }
 
 function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
@@ -230,6 +235,8 @@ function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
     setSurface(m, a.roughness);
   }
   m.name = "road surface";
+  // The traffic colour is an overlay's, hazed less where it shows (M5.5-03).
+  hazeLess(m, trafficCover(traffic));
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -1;
@@ -282,6 +289,7 @@ function lineMaterial(traffic: TrafficNodes): MeshBasicNodeMaterial {
   const m = new MeshBasicNodeMaterial({ vertexColors: false });
   m.colorNode = trafficColour(traffic);
   m.name = "road lines";
+  hazeLess(m, trafficCover(traffic));
   const side = attribute<"vec2">("lineSide", "vec2");
   const half = attribute<"float">("lineHalfWidth", "float");
   const width = max(half, distance().mul(ROADS.cityLines.perMetre));

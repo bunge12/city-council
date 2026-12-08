@@ -35,6 +35,7 @@ import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { createSliceFrame, lookFromAddress, setLookSlice, type SliceFrame } from "./look-slice";
+import { createSky, type SkyReport } from "./sky";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -187,6 +188,8 @@ export interface View {
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
   lighting(): LightingReport;
+  /** The sky on screen and whether the haze is on (M5.5-03). */
+  sky(): SkyReport;
   /**
    * The first-run benchmark: draws the current view into an offscreen
    * target, waits for the GPU, and returns the mean milliseconds per draw.
@@ -268,7 +271,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // preset says. No day and night cycle in v1. Until a preset is set the
   // scene is lit as Low, so the first frame needs no shadow shaders.
   const lighting = createLighting(renderer, scene, backend);
-  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, camera) : null;
+  // The sky behind everything and the haze over it (M5.5-03): the gradient at Low until a preset is set.
+  const sky = createSky(renderer, scene, camera, backend);
+  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, camera, sky) : null;
   /** Counts preset switches, so a switch that ends after a later one leaves the slice alone. */
   let presetRequest = 0;
 
@@ -682,11 +687,14 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     setPreset: async (preset) => {
       // The slice follows only the last preset asked for: an earlier switch still waiting on its shaders must not land after it.
       const mine = ++presetRequest;
+      // One after the other: two shader compiles at once on one renderer left it drawing nothing to the canvas.
       await lighting.setPreset(preset);
+      if (mine === presetRequest) await sky.setPreset(preset);
       if (mine === presetRequest) await slice?.setPreset(preset);
       dirty = true;
     },
     lighting: () => lighting.report(),
+    sky: () => sky.report(),
     settled,
     ...(options.flush ? { flush } : {}),
     async benchmark() {

@@ -7,6 +7,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
 import { ZONE_PREVIEW } from "./config";
+import { hazeLess } from "./sky";
 import { linearRgb } from "./road-geometry";
 
 /** One cell to mark: its corners and the colour to draw it in, as sRGB hex. */
@@ -77,6 +78,7 @@ const ZONE_LOOK: ZoneMarkLook = { name: "zone", opacity: ZONE_PREVIEW.opacity, p
 export function createZonePreviewLayer(scene: Scene, terrain: () => Terrain, look: ZoneMarkLook = ZONE_LOOK): ZonePreviewLayer {
   const make = (name: string, opacity: number, order: number) => {
     const material = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+    hazeLess(material);
     const mesh = new Mesh(new BufferGeometry(), material);
     mesh.name = name;
     mesh.renderOrder = order;

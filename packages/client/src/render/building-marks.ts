@@ -9,6 +9,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
 import { BUILDING_MARKS } from "./config";
+import { hazeLess } from "./sky";
 import { buildZoneMarks } from "./zone-preview";
 
 /** The marks to show: lots as their corners, x0, z0, ..., x3, z3. */
@@ -29,6 +30,7 @@ export interface BuildingMarkLayer {
 export function createBuildingMarkLayer(scene: Scene, terrain: () => Terrain): BuildingMarkLayer {
   const make = (name: string, opacity: number, order: number) => {
     const material = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+    hazeLess(material);
     const mesh = new Mesh(new BufferGeometry(), material);
     mesh.name = name;
     mesh.renderOrder = order;

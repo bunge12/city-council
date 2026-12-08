@@ -5,6 +5,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { ROAD_PREVIEW } from "./config";
+import { hazeLess } from "./sky";
 import { buildPreviewGeometry, previewKey, type PreviewShape } from "./road-preview-geometry";
 
 export interface RoadPreviewLayer {
@@ -21,6 +22,7 @@ export function createRoadPreviewLayer(scene: Scene, terrain: () => Terrain): Ro
     depthWrite: false,
     side: DoubleSide,
   });
+  hazeLess(material);
   const mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = "road preview";
   mesh.renderOrder = 9;
