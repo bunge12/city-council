@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { float } from "three/tsl";
 import { MeshBasicNodeMaterial } from "three/webgpu";
 import { HAZE, LIGHTING, SKY, VISUAL_FEATURES } from "../src/render/config";
 import { gradientColour, hazeAmount, hazeLess, horizonColour, skyColours, skyRadiance, toOutput, towardSun, type Rgb, type Vec3 } from "../src/render/sky";
@@ -78,6 +79,8 @@ describe("the sky's colours from the sun's direction", () => {
     expect(towardSun(at(0, sunAzimuth + Math.PI / 2), SUN)).toBeCloseTo(0.5 ** SKY.towardPower, 9);
     // Up and down from a heading leave it where it was.
     expect(towardSun(at(40, sunAzimuth + 1), SUN)).toBeCloseTo(towardSun(at(0, sunAzimuth + 1), SUN), 9);
+    // Facing straight away, rounding cannot take it below 0, whose power would be NaN.
+    for (const d of [1e-7, 0, -1e-7]) expect(towardSun(at(0, sunAzimuth + Math.PI + d), SUN)).toBeGreaterThanOrEqual(0);
   });
 
   it("makes Low's gradient from the horizon's colour up to the zenith's", () => {
@@ -178,6 +181,17 @@ describe("the haze at distances and heights", () => {
     expect(overlay.userData["hazeShare"]).toBeDefined();
     expect(HAZE.overlayShare).toBeGreaterThan(0);
     expect(HAZE.overlayShare).toBeLessThan(1);
+  });
+
+  it("builds an overlay's shader apart from a plain material's, since three leaves userData out of its key", () => {
+    const plain = new MeshBasicNodeMaterial();
+    const overlay = new MeshBasicNodeMaterial();
+    const covered = new MeshBasicNodeMaterial();
+    hazeLess(overlay);
+    hazeLess(covered, float(0.5));
+    const keys = [plain, overlay, covered].map((m) => m.customProgramCacheKey());
+    expect(new Set(keys).size).toBe(3);
+    expect(keys[1]?.startsWith(keys[0] ?? "-")).toBe(true);
   });
 });
 

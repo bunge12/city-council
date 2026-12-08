@@ -162,20 +162,22 @@ export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, camera:
     const visible = mesh.visible;
     mesh.visible = true;
     const envScene = new Scene();
-    sky.showSunDisc.value = 0;
-    sky.saturation.value = SLICE.sky.bakedSaturation;
-    envScene.add(mesh);
     // The ground below the horizon, so a reflection that looks down finds ground and not the sky's dark underside.
     const ground = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicNodeMaterial({ color: SLICE.envGround }));
     ground.scale.set(1000, 1, 1000);
     ground.position.y = -2;
-    envScene.add(ground);
-    baked = pmrem.fromScene(envScene, 0, 0.1, 1000);
-    sky.showSunDisc.value = 1;
-    sky.saturation.value = 1;
-    envScene.remove(mesh);
-    parent?.add(mesh);
-    mesh.visible = visible;
+    try {
+      sky.showSunDisc.value = 0;
+      sky.saturation.value = SLICE.sky.bakedSaturation;
+      envScene.add(mesh, ground);
+      baked = pmrem.fromScene(envScene, 0, 0.1, 1000);
+    } finally {
+      sky.showSunDisc.value = 1;
+      sky.saturation.value = 1;
+      envScene.remove(mesh);
+      parent?.add(mesh);
+      mesh.visible = visible;
+    }
     return baked;
   }
 

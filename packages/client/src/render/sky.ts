@@ -52,10 +52,36 @@
 //   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 //   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+//
+// three.js's license, for the SkyMesh shader ported here:
+//
+//   MIT License
+//
+//   Copyright © 2010-2026 three.js authors
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a
+//   copy of this software and associated documentation files (the
+//   "Software"), to deal in the Software without restriction, including
+//   without limitation the rights to use, copy, modify, merge, publish,
+//   distribute, sublicense, and/or sell copies of the Software, and to
+//   permit persons to whom the Software is furnished to do so, subject to
+//   the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included
+//   in all copies or substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+//   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+//   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+//   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+//   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+//   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+//   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import {
   Fn,
   acos,
+  clamp,
   cameraPosition,
   dot,
   exp,
@@ -131,7 +157,8 @@ function atmosphere(sun: Vec3, s: SkySettings) {
 /**
  * The sky's light in direction `dir` with the sun toward `sun`, in linear
  * light before any exposure: SkyMesh's colour without its clouds and its sun
- * disc. Below the horizon it is the horizon's.
+ * disc. Below the horizon it takes the horizon's height, though the sun's
+ * angle still uses the real direction.
  */
 export function skyRadiance(dir: Vec3, sun: Vec3, s: SkySettings = SKY): Rgb {
   const { dir: sd, sunE, betaR, betaM } = atmosphere(sun, s);
@@ -206,7 +233,8 @@ export function towardSun(dir: Vec3, sun: Vec3, power: number = SKY.towardPower)
   const n = Math.hypot(dir[0], dir[2]);
   // Straight up or down is side on.
   const [x, z] = sunAcross(sun);
-  const facing = n < 1e-9 ? 0.5 : ((dir[0] * x + dir[2] * z) / n) * 0.5 + 0.5;
+  // Clamped: the sun's direction across the ground is a hair over unit length in float32, and a power of a negative is NaN.
+  const facing = n < 1e-9 ? 0.5 : Math.min(1, Math.max(0, ((dir[0] * x + dir[2] * z) / n) * 0.5 + 0.5));
   return Math.pow(facing, power);
 }
 
@@ -275,7 +303,8 @@ setColours(skyColours(LIGHTING.sun.direction));
 /** How far the view direction `dir` turns toward the sun across the ground, from 0 facing away to 1 facing it, before any power. */
 function facingNode(dir: Node<"vec3">): Node<"float"> {
   const across = vec2(dir.x, dir.z);
-  return dot(across.div(max(length(across), 1e-6)), sunAcrossU).mul(0.5).add(0.5) as unknown as Node<"float">;
+  // Clamped as `towardSun` is: a power of a negative is NaN on the GPU.
+  return clamp(dot(across.div(max(length(across), 1e-6)), sunAcrossU).mul(0.5).add(0.5), 0, 1) as unknown as Node<"float">;
 }
 
 /** The horizon's colour in the view direction `dir`, as `horizonColour` works it out. */
@@ -294,6 +323,12 @@ type HazeShare = number | Node<"float">;
 export function hazeLess(material: Material, cover?: Node<"float">): void {
   const share: HazeShare = cover ? (mix(float(1), overlayShareU, cover) as unknown as Node<"float">) : (overlayShareU as unknown as Node<"float">);
   material.userData["hazeShare"] = share;
+  // three leaves `userData` out of the key it shares a built shader by, so the share goes into it here: two materials
+  // alike but for the share would otherwise draw with the haze of whichever was built first. A cover is a node of the
+  // material's own colour, which is in the key already.
+  const base = material.customProgramCacheKey.bind(material);
+  const key = cover ? "haze-cover" : "haze-overlay";
+  material.customProgramCacheKey = () => `${base()},${key}`;
 }
 
 /**
@@ -434,7 +469,8 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
   let preset: Preset = "low";
   let shown: SkyReport["sky"] = "flat";
   let request = 0;
-  let compiled = false;
+  /** The atmospheric sky's compile, once started: a second switch waits on it rather than starting another at once. */
+  let compiling: Promise<void> | null = null;
 
   // Both in the scene from the start, the one not drawn hidden: the lighting's shader compile for a preset
   // with shadows (lighting.ts) then builds the atmospheric sky's too, so the two are never compiled at once.
@@ -453,19 +489,22 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
   return {
     async setPreset(next) {
       const mine = ++request;
-      if (featureOn("atmosphericSky", next, backend) && !compiled) {
+      if (featureOn("atmosphericSky", next, backend)) {
         // Compiled off the frame loop, so the frame keeps drawing the gradient meanwhile: on a stand-in, since
         // the sky mesh stays in the scene. Its program is usually ready from the lighting's compile already.
-        const proxy = new Scene();
-        const stand = new Mesh(atmospheric.geometry, atmospheric.material);
-        stand.frustumCulled = false;
-        proxy.add(stand);
-        try {
-          await renderer.compileAsync(proxy, camera);
-          compiled = true;
-        } catch {
-          // The switch still lands; the sky's shader then compiles on the frame that needs it.
-        }
+        compiling ??= (async () => {
+          const proxy = new Scene();
+          const stand = new Mesh(atmospheric.geometry, atmospheric.material);
+          stand.frustumCulled = false;
+          proxy.add(stand);
+          try {
+            await renderer.compileAsync(proxy, camera);
+          } catch {
+            // The switch still lands; the sky's shader then compiles on the frame that needs it, or the next switch tries again.
+            compiling = null;
+          }
+        })();
+        await compiling;
       }
       if (mine !== request) return;
       apply(next);

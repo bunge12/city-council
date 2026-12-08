@@ -172,6 +172,10 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
    */
   async function compileFor(next: LightingSettings, camera: Camera): Promise<void> {
     const proxy = new Scene();
+    // The shaders take the scene's haze (sky.ts) and environment map, so the stand-in has them too, or its programs
+    // would be ones the real scene never draws with.
+    proxy.fogNode = scene.fogNode;
+    proxy.environment = scene.environment;
     const light = sun.clone();
     const fill = ambient.clone();
     apply(next, light, fill);
