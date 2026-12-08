@@ -593,7 +593,8 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
     const m = item.model;
     const c = Math.cos(item.angle);
     const s = Math.sin(item.angle);
-    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark)];
+    // Then the vertical slice's surfaces (theme/model.ts, SLICE_SURFACE), which only its models have: lawn, cladding, paint, tyres, canvas, fence, windscreen.
+    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark), rgbaOf(0x5a8431), rgbaOf(item.wall), rgbaOf(0x9a9da1), rgbaOf(0x1a1a1b), rgbaOf(0x8e1b23), rgbaOf(item.trim), rgbaOf(fixed.glass)];
     const n = m.surfaces.length;
     for (let k = 0; k < n; k++) {
       place(item, m.positions[k * 3] ?? 0, m.positions[k * 3 + 1] ?? 0, m.positions[k * 3 + 2] ?? 0, at, 0);

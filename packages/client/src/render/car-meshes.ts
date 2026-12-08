@@ -3,9 +3,10 @@
 // are, and their paths, come from outside the renderer (cars/traffic-cars.ts);
 // this only draws them.
 
-import { BoxGeometry, BufferGeometry, Color, InstancedMesh, MeshLambertNodeMaterial, Object3D, type Scene } from "three/webgpu";
+import { BoxGeometry, BufferGeometry, Color, InstancedMesh, Object3D, type Scene } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CARS, CAR_COUNTS } from "./config";
+import { litMaterial } from "./look-slice";
 
 /** One car to draw: where it is, the way it faces (radians from +x toward +z), its model and its body colour (sRGB hex). */
 export interface CarDraw {
@@ -45,7 +46,7 @@ function modelGeometry(length: number, width: number, height: number): BufferGeo
 }
 
 export function createCarLayer(scene: Scene): CarLayer {
-  const material = new MeshLambertNodeMaterial();
+  const material = litMaterial();
   const meshes = CARS.models.map((m) => {
     const mesh = new InstancedMesh(modelGeometry(m.length, m.width, m.height), material, CAPACITY);
     mesh.name = `cars ${m.name}`;

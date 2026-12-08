@@ -60,6 +60,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
+  type Node,
   type Object3D,
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -67,6 +68,8 @@ import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { ROADS, TRAFFIC_SCALE } from "./config";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
+import { litMaterial, lookSlice, setSurface } from "./look-slice";
+import { asphalt, paintLeft, sidewalk } from "./look-slice-materials";
 import {
   PROP_STRIDE,
   RoadChunks,
@@ -210,16 +213,22 @@ function trafficNodes(): TrafficNodes {
 }
 
 /** The road's own colour, or its segment's traffic colour over it while the colour shows. A junction (id -1) keeps its own. */
-function trafficColour(t: TrafficNodes) {
+function trafficColour(t: TrafficNodes, own: Node<"vec3"> = attribute<"vec3">("color", "vec3")) {
   const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
   const cover = t.texel.a.mul(step(0, id)).mul(t.on);
-  return vec4(mix(attribute<"vec3">("color", "vec3"), t.texel.rgb, cover), 1);
+  return vec4(mix(own, t.texel.rgb, cover), 1);
 }
 
 function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
   // The vertex colours are mixed in `colorNode`, with the traffic colour, rather than multiplied in by three.
-  const m = new MeshLambertNodeMaterial({ vertexColors: false });
+  const m = litMaterial({ vertexColors: false });
   m.colorNode = trafficColour(traffic);
+  if (lookSlice()) {
+    // The vertical slice (M5.5-02): worn asphalt round the road's own colour, under the traffic colour.
+    const a = asphalt(attribute<"vec3">("color", "vec3"));
+    m.colorNode = trafficColour(traffic, a.colour);
+    setSurface(m, a.roughness);
+  }
   m.name = "road surface";
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
@@ -230,8 +239,15 @@ function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
 
 /** Sidewalks: lit like the surface, and offset over it as the markings are, which never overlap them. */
 function sidewalkMaterial(): MeshLambertNodeMaterial {
-  const m = new MeshLambertNodeMaterial({ vertexColors: true });
+  const m = litMaterial({ vertexColors: true });
   m.name = "sidewalks";
+  if (lookSlice()) {
+    // The vertical slice (M5.5-02): concrete flags with their joints, round the vertex colour, which three then leaves out.
+    const s = sidewalk(attribute<"vec3">("color", "vec3"));
+    m.vertexColors = false;
+    m.colorNode = vec4(s.colour, 1);
+    setSurface(m, s.roughness);
+  }
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
@@ -240,7 +256,12 @@ function sidewalkMaterial(): MeshLambertNodeMaterial {
 }
 
 function markingMaterial(): MeshBasicNodeMaterial {
-  const m = new MeshBasicNodeMaterial({ vertexColors: true });
+  // The vertical slice (M5.5-02): lit paint, worn through in patches.
+  const m = lookSlice() ? (litMaterial({ vertexColors: true, transparent: true, depthWrite: false }) as unknown as MeshBasicNodeMaterial) : new MeshBasicNodeMaterial({ vertexColors: true });
+  if (lookSlice()) {
+    m.opacityNode = paintLeft();
+    setSurface(m as unknown as MeshLambertNodeMaterial, 0.6);
+  }
   m.name = "road markings";
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
@@ -416,11 +437,11 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   const belowMaterials = { surface: surfaceMaterial(traffic), markings: markingMaterial(), lines: lineMaterial(traffic) };
   const kerbMaterial = outlineMaterial();
   // Portals are lit walls, not road: no lift off the ground, which would float them.
-  const portalMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  const portalMaterial = litMaterial({ vertexColors: true });
   portalMaterial.name = "tunnel portals";
   // The earth a portal is set into is coloured as the ground is. Made when the first portal is drawn.
   let coverMaterial: MeshLambertNodeMaterial | null = null;
-  const propMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  const propMaterial = litMaterial({ vertexColors: true });
   propMaterial.name = "road props";
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
 

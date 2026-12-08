@@ -11,6 +11,8 @@ import { Color, DataTexture, LinearFilter, MeshLambertNodeMaterial, RedFormat, U
 import type { Node } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { DECOR } from "./config";
+import { litMaterial, lookSlice } from "./look-slice";
+import { natural } from "./look-slice-materials";
 
 /** Vertex attribute holding the surface height a vertex belongs to. See `ChunkGeometry`. */
 export const SURFACE_HEIGHT_ATTRIBUTE = "surfaceHeight";
@@ -121,8 +123,9 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const bed = mix(rgb(PALETTE.wetSand), rgb(PALETTE.deep), smoothstep(0, BANDS.deepAt, above.negate()));
   const underwater = float(1).sub(smoothstep(-0.5, 0, above));
 
-  const material = new MeshLambertNodeMaterial();
-  const colour = mix(land, bed, underwater);
+  const material = litMaterial();
+  // The vertical slice (M5.5-02) mutes the greens and mottles them, under the water's bed.
+  const colour = mix(lookSlice() ? natural(land) : land, bed, underwater);
   material.colorNode = faded ? mix(colour, rgb(faded.to), faded.amount) : colour;
   material.name = faded ? "terrain faded" : "terrain";
   material.addEventListener("dispose", () => forestMap.dispose());

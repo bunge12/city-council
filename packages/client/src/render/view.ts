@@ -34,6 +34,7 @@ import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
+import { createSliceFrame, lookFromAddress, setLookSlice, type SliceFrame } from "./look-slice";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -229,9 +230,9 @@ const WATER = 0x3a6f8f;
 /** Rounds of building `View.flush` runs at most before it draws, settled or not. */
 const FLUSH_ROUNDS = 8;
 
-/** Test hooks a page asks for in its query: `?flush` adds `View.flush`. */
-export function viewOptions(search: string): { flush: boolean } {
-  return { flush: new URLSearchParams(search).has("flush") };
+/** Test hooks a page asks for in its query: `?flush` adds `View.flush`, and `?look=slice` turns the vertical slice on (M5.5-02, look-slice.ts). */
+export function viewOptions(search: string): { flush: boolean; lookSlice: boolean } {
+  return { flush: new URLSearchParams(search).has("flush"), lookSlice: lookFromAddress(search) === "slice" };
 }
 
 /**
@@ -241,8 +242,10 @@ export function viewOptions(search: string): { flush: boolean } {
  * `frozenClock` is the switch's too (M5.5-01): the seconds the clock stands
  * at from the start, or null. A player's page has both off.
  */
-export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
+export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; lookSlice?: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
   const cheapFrames = options.cheapFrames ?? false;
+  // Before any layer makes its materials or the theme builds a model.
+  setLookSlice(options.lookSlice ?? false);
   const clock = createMotionClock({ frozenAt: options.frozenClock ?? null, cheapFrames });
   const useWebGL = forceWebGL || !("gpu" in navigator);
   const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL });
@@ -265,6 +268,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // preset says. No day and night cycle in v1. Until a preset is set the
   // scene is lit as Low, so the first frame needs no shadow shaders.
   const lighting = createLighting(renderer, scene, backend);
+  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, camera) : null;
+  /** Counts preset switches, so a switch that ends after a later one leaves the slice alone. */
+  let presetRequest = 0;
 
   let terrainRoot: {
     terrain: Terrain;
@@ -498,7 +504,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null);
     const drawn = !cheapFrames || changed() || always;
     if (drawn) {
-      renderer.render(scene, camera);
+      if (slice) slice.render();
+      else renderer.render(scene, camera);
       drawCalls = renderer.info.render.drawCalls;
       triangles = renderer.info.render.triangles;
     }
@@ -673,7 +680,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     forEachRising: (fn) => terrainRoot?.buildings?.forEachRising(fn),
     forEachBuildingNear: (x, z, radius, fn) => terrainRoot?.buildings?.forEachNear(x, z, radius, fn),
     setPreset: async (preset) => {
+      // The slice follows only the last preset asked for: an earlier switch still waiting on its shaders must not land after it.
+      const mine = ++presetRequest;
       await lighting.setPreset(preset);
+      if (mine === presetRequest) await slice?.setPreset(preset);
       dirty = true;
     },
     lighting: () => lighting.report(),

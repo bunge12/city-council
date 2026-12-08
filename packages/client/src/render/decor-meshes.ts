@@ -6,6 +6,7 @@
 // on screen until the new one replaces it in the same update, so a
 // building arriving on a lot does not blink the chunk's trees (issue 141).
 
+import { attribute, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -15,7 +16,6 @@ import {
   Group,
   IcosahedronGeometry,
   InstancedMesh,
-  MeshLambertNodeMaterial,
   Object3D,
   Vector3,
 } from "three/webgpu";
@@ -25,6 +25,8 @@ import { DECOR } from "./config";
 import { DECOR_STRIDE, placeDecor, withoutDropped, type DecorInstances } from "./decor";
 import { MASK_GRASS, MASK_TREES, masked } from "./road-geometry";
 import { chunkCentre, chunksPerSide } from "./terrain-chunks";
+import { litMaterial, lookSlice } from "./look-slice";
+import { natural } from "./look-slice-materials";
 
 /**
  * Milliseconds of each frame spent building chunks that came into range, so
@@ -184,10 +186,17 @@ export function createDecorLayer(
     conifer: coniferGeometry(),
     grass: grassGeometry(),
   };
-  const treeMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  const treeMaterial = litMaterial({ vertexColors: true });
   treeMaterial.name = "trees";
-  const grassMaterial = new MeshLambertNodeMaterial({ vertexColors: true });
+  const grassMaterial = litMaterial({ vertexColors: true });
   grassMaterial.name = "grass";
+  if (lookSlice()) {
+    // The vertical slice (M5.5-02): the greens muted as the ground's are.
+    for (const m of [treeMaterial, grassMaterial]) {
+      m.vertexColors = false;
+      m.colorNode = vec4(natural(attribute<"vec3">("color", "vec3"), false), 1);
+    }
+  }
 
   const root = new Group();
   root.name = "decor";

@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, clamp, dot, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -64,7 +64,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { SURFACE, simplify, type ModelArrays } from "../theme/model";
+import { SLICE_CODES, SURFACE, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -104,6 +104,8 @@ import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "./road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
 import { STYLES, lookFor, tintFor } from "./building-tint";
 import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMaterial, tickUniform, underConstruction } from "./construction";
+import { litMaterial, lookSlice, setSurface } from "./look-slice";
+import { buildingSurface } from "./look-slice-materials";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
 export interface BuildingSource {
@@ -281,7 +283,7 @@ const FIRST_CAPACITY = 16;
  * (issue #503). The box form, the scaffolding and picking take the building,
  * not the ground and trees round it.
  */
-const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark, SLICE_CODES.lawn, SLICE_CODES.paint, SLICE_CODES.rubber, SLICE_CODES.fence, SLICE_CODES.windscreen];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -495,6 +497,10 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   return {
     colour: mix(colour, opening, pane),
     emissive: glass.sky.mul(glassy.mul(high.mul(0.6).add(0.4)).mul(BUILDINGS.glass.reflection).mul(disuse.glass)),
+    // For the vertical slice (look-slice-materials.ts): how much is glass and how much a door, and the building's seed.
+    glassy,
+    door: select(door, pane, 0),
+    seed,
   };
 }
 
@@ -505,9 +511,11 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
  * pattern from the vertex's place on the facade (theme/model.ts).
  */
 function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMaterial {
-  const m = new MeshLambertNodeMaterial();
+  const m = litMaterial();
   m.name = "buildings";
-  const surface = attribute<"float">("buildingSurface", "float");
+  const stored = attribute<"float">("buildingSurface", "float");
+  // The slice's fence draws as trim and a car's windows as glass (theme/model.ts, SLICE_SURFACE).
+  const surface = lookSlice() ? select(stored.greaterThan(SLICE_CODES.fence - 0.5).and(stored.lessThan(SLICE_CODES.fence + 0.5)), float(SURFACE.trim), select(stored.greaterThan(SLICE_CODES.windscreen - 0.5), float(SURFACE.glass), stored)) : stored;
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
   const tint = attribute<"vec4">("buildingTint", "vec4");
@@ -533,9 +541,18 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMat
   // The look and the use share the tint's fourth number (`LOOK_STRIDE`).
   const lookUse = floor(tint.w.add(0.5));
   const use = floor(lookUse.add(0.5).div(LOOK_STRIDE));
-  const pattern = patterned(colour, glassColours(theme), facade.w, bay, facade.y, lookUse.sub(use.mul(LOOK_STRIDE)), use);
+  // The slice's house cladding (surface 8) takes the wall's colour and pattern (look-slice-materials.ts).
+  const base = lookSlice() ? select(surface.greaterThan(7.5).and(surface.lessThan(8.5)), wall, colour) : colour;
+  const pattern = patterned(base, glassColours(theme), facade.w, bay, facade.y, lookUse.sub(use.mul(LOOK_STRIDE)), use);
   m.colorNode = pattern.colour;
   m.emissiveNode = pattern.emissive;
+  if (lookSlice()) {
+    // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted.
+    const s = buildingSurface(surface, wall, pattern.colour, pattern.glassy, pattern.door, facade.w, pattern.seed, facade.y);
+    m.colorNode = s.colour;
+    m.emissiveNode = vec3(0, 0, 0);
+    setSurface(m, s.roughness, s.metalness);
+  }
   // After the instance's matrix, which turns about y only, so down is down.
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
   // A mask and not an opacity: three.js reads it in the shadow pass too, so a fading form's shadow fades with it.
@@ -572,7 +589,7 @@ function slotFade(slot: Node<"float">): Node<"float"> {
  * on its facade (building-lod.ts, `mergeModels`).
  */
 function simpleMaterial(theme: Theme, tick: Node<"float"> | null): MeshLambertNodeMaterial {
-  const m = new MeshLambertNodeMaterial();
+  const m = litMaterial();
   m.name = tick ? "rising simple buildings" : "simple buildings";
   const fill = attribute<"vec4">("mergedColour", "vec4");
   const facade = attribute<"vec2">("mergedFacade", "vec2");
@@ -585,6 +602,12 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): MeshLambertNo
   const pattern = patterned(colour, glassColours(theme), packedKind.sub(look.mul(KINDS)), facade.x, facade.y.sub(use.mul(USE_STRIDE)), look, use);
   m.colorNode = pattern.colour;
   m.emissiveNode = pattern.emissive;
+  if (lookSlice()) {
+    // The vertical slice (M5.5-02): glass lit by the environment, not emitted.
+    m.colorNode = mix(pattern.colour, pattern.colour.mul(0.55).add(0.25), pattern.glassy);
+    m.emissiveNode = vec3(0, 0, 0);
+    setSurface(m, mix(0.85, 0.1, pattern.glassy), pattern.glassy.mul(0.8));
+  }
   const shown = kept(objectFade()).greaterThan(0.5);
   if (!tick) {
     m.maskNode = shown;
