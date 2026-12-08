@@ -15,10 +15,12 @@
 // An overlay's material says it is one through `hazeLess` (sky.ts), which
 // calls `keepOverlayColour`. Every material writes the two overlay targets:
 // an overlay its colour and its cover, anything else nothing, at its own
-// alpha. Transparent materials blend every target by one blend state, whose
-// alpha channel adds rather than covers, so the cover has a colour channel of
-// its own: a transparent car or fading building in front of an overlay then
-// covers it as far as it is opaque, as it covers the light.
+// alpha. The two targets take each material's own blending, as the light
+// does (three.js leaves any target but the light unblended unless told), so
+// a transparent overlay covers as far as it is opaque. A blend state's alpha
+// channel adds rather than covers, so the cover has a colour channel of its
+// own, one byte: a transparent car or fading building in front of an overlay
+// then covers it as far as it is opaque, as it covers the light.
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/post-processing.js, MIT License, Copyright (c) 2026 Mr.doob (the
@@ -30,7 +32,7 @@
 
 import { Fn, dot, float, max, min, mix, mrt, normalView, output, packNormalToRGB, pass, pow, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
 import { acesFilmicToneMapping } from "three/tsl";
-import { NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type Scene, type WebGPURenderer } from "three/webgpu";
+import { BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type Scene, type WebGPURenderer } from "three/webgpu";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
@@ -121,6 +123,12 @@ export interface FramePipeline {
    * with the pipeline, to the canvas otherwise.
    */
   compile(object: Object3D, camera: Camera, preset: Preset, targetScene?: Scene): Promise<void>;
+  /**
+   * Runs `draw` with the renderer drawing to the canvas and no MRT, as a
+   * compile into the scene pass may have left it otherwise meanwhile: for
+   * anything that draws outside the frame, such as the benchmark.
+   */
+  clear<T>(draw: () => T): T;
   /** The exposure the light is tone mapped at, `PIPELINE.exposure` unless the vertical slice, whose light is brighter, sets its own. */
   readonly exposure: { value: number };
   report(): PipelineReport;
@@ -132,10 +140,16 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   renderer.toneMapping = NoToneMapping;
 
   const scenePass = pass(scene, camera);
-  scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), overlay: overlayTarget(), cover: coverTarget() }));
-  // Bytes, not half floats, where a byte holds it: a normal for the occlusion, and the cover. The overlay's colour keeps a half float, so a dark legend colour is not rounded off.
+  const targets = mrt({ output, normal: packNormalToRGB(normalView), overlay: overlayTarget(), cover: coverTarget() });
+  // Blended as each material says, as the light is: three.js leaves the others unblended.
+  targets.setBlendMode("overlay", new BlendMode(MaterialBlending));
+  targets.setBlendMode("cover", new BlendMode(MaterialBlending));
+  scenePass.setMRT(targets);
+  // Bytes, not half floats, where a byte holds it: a normal for the occlusion, and the cover in one channel. The overlay's colour keeps a half float, so a dark legend colour is not rounded off.
   scenePass.getTexture("normal").type = UnsignedByteType;
-  scenePass.getTexture("cover").type = UnsignedByteType;
+  const coverTexture = scenePass.getTexture("cover");
+  coverTexture.type = UnsignedByteType;
+  // RGBA: a one-channel target read back 0 here (WebGL 2, three.js 0.187).
   const colour = scenePass.getTextureNode("output");
   const depth = scenePass.getTextureNode("depth");
   const normalTexture = scenePass.getTextureNode("normal");
@@ -163,20 +177,26 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   const saturation = uniform(g.saturation);
   const balance = uniform(new Vector3(...g.balance));
 
-  /** The output node for `s`: the light through each part that is on, then the overlays over it. */
+  /** The output node for `s`: the light through each part that is on, then the overlays over it. Made once for each `s`. */
   function outputFor(s: PipelineSettings): Node<"vec4"> {
+    // The light as plain expressions, not a variable assigned in steps: the bloom reads it in a pass of its own, where
+    // only an expression carries the occlusion and the exposure with it.
+    let light = max(colour.rgb, vec3(0)) as unknown as Node<"vec3">;
+    if (s.occlusion) light = light.mul((denoised as unknown as Node<"vec4">).r) as unknown as Node<"vec3">;
+    if (s.toneMapping) light = light.mul(exposure) as unknown as Node<"vec3">;
+    let glow: Node<"vec4"> | null = null;
+    if (s.bloom) {
+      const b = PIPELINE.bloom;
+      const peak = max(max(light.x, light.y), light.z);
+      const node = bloom(vec4(light.mul(float(b.ceiling).div(max(peak, b.ceiling))), 1), b.strength, b.radius, b.threshold);
+      node.smoothWidth.value = b.smoothWidth;
+      node.setResolutionScale(b.resolution);
+      glow = node as unknown as Node<"vec4">;
+    }
+    const start = light;
+    const bloomed = glow;
     return Fn(() => {
-      const lit = max(colour.rgb, vec3(0)).toVar();
-      if (s.occlusion) lit.mulAssign((denoised as unknown as Node<"vec4">).r);
-      if (s.toneMapping) lit.mulAssign(exposure);
-      if (s.bloom) {
-        const b = PIPELINE.bloom;
-        const peak = max(max(lit.r, lit.g), lit.b);
-        const glow = bloom(vec4(lit.mul(float(b.ceiling).div(max(peak, b.ceiling))), 1), b.strength, b.radius, b.threshold);
-        glow.smoothWidth.value = b.smoothWidth;
-        glow.setResolutionScale(b.resolution);
-        lit.addAssign(glow.rgb);
-      }
+      const lit = (bloomed ? start.add(bloomed.rgb) : start).toVar();
       if (s.grade) {
         lit.mulAssign(balance);
         const luma = dot(lit, vec3(0.2126, 0.7152, 0.0722)).toVar();
@@ -217,7 +237,16 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   let compiled = false;
   const size = new Vector2();
 
-  async function compile(object: Object3D, cam: Camera, at: Preset, targetScene?: Scene): Promise<void> {
+  /** The compile running, if any: compiles go one after another, since two at once on one renderer left it drawing nothing (sky.ts). */
+  let compiling: Promise<void> = Promise.resolve();
+
+  function compile(object: Object3D, cam: Camera, at: Preset, targetScene?: Scene): Promise<void> {
+    const next = compiling.then(() => compileNow(object, cam, at, targetScene));
+    compiling = next.catch(() => undefined);
+    return next;
+  }
+
+  async function compileNow(object: Object3D, cam: Camera, at: Preset, targetScene?: Scene): Promise<void> {
     if (!usesPipeline(pipelineFor(at, backend))) {
       await renderer.compileAsync(object, cam, targetScene);
       return;
@@ -233,10 +262,27 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
     renderer.setRenderTarget(target);
     renderer.setMRT(scenePass.getMRT());
     try {
+      // Held until the compile ends: each material's shader is built during it, and reads the target and the MRT
+      // then. A frame drawn meanwhile clears them for itself (`render`, `clear`), and compiles go one at a time, so
+      // none puts back another's.
       await renderer.compileAsync(object, cam, targetScene);
     } finally {
       renderer.setRenderTarget(before);
       renderer.setMRT(beforeMRT);
+    }
+  }
+
+  /** Runs `draw` with the renderer's target and MRT cleared, as a compile into the scene pass may have left them, then puts them back. */
+  function clear<T>(draw: () => T): T {
+    const target = renderer.getRenderTarget();
+    const targetMRT = renderer.getMRT();
+    renderer.setRenderTarget(null);
+    renderer.setMRT(null);
+    try {
+      return draw();
+    } finally {
+      renderer.setRenderTarget(target);
+      renderer.setMRT(targetMRT);
     }
   }
 
@@ -273,19 +319,9 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
       apply(next, s);
     },
     render() {
-      // A compile in progress may have set the scene pass's target: the frame draws as if it had not.
-      const target = renderer.getRenderTarget();
-      const targetMRT = renderer.getMRT();
-      renderer.setRenderTarget(null);
-      renderer.setMRT(null);
-      try {
-        if (usesPipeline(settings)) pipelineOf(settings).render();
-        else renderer.render(scene, camera);
-      } finally {
-        renderer.setRenderTarget(target);
-        renderer.setMRT(targetMRT);
-      }
+      clear(() => (usesPipeline(settings) ? pipelineOf(settings).render() : renderer.render(scene, camera)));
     },
+    clear,
     compile,
     exposure,
     report: () => ({ preset, on: usesPipeline(settings), ...settings }),

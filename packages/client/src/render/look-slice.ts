@@ -169,7 +169,7 @@ export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, sky: Sk
       sky.showSunDisc.value = 0;
       sky.saturation.value = SLICE.sky.bakedSaturation;
       envScene.add(mesh, ground);
-      baked = pmrem.fromScene(envScene, 0, 0.1, 1000);
+      baked = pipeline.clear(() => pmrem.fromScene(envScene, 0, 0.1, 1000));
     } finally {
       sky.showSunDisc.value = 1;
       sky.saturation.value = 1;

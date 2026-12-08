@@ -712,11 +712,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     async benchmark() {
       const size = renderer.getDrawingBufferSize(new Vector2());
       const target = new RenderTarget(Math.max(1, size.x), Math.max(1, size.y));
-      const draw = () => {
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
-        renderer.setRenderTarget(null);
-      };
+      // Into its own target, with no MRT a compile into the render pipeline's scene pass may hold meanwhile.
+      const draw = () =>
+        frame.clear(() => {
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+        });
       // Waits for the GPU: reading a pixel back finishes once every draw before it has.
       const finish = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
       try {
