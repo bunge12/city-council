@@ -1,0 +1,189 @@
+import { writeFileSync } from "node:fs";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { generateTerrain, heightAt } from "../packages/sim/src/index";
+import { canvasShot, frames, openCity, openSettings } from "./helpers";
+import { decodePng, type Image } from "./png";
+import { OFFICES_Z, SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
+
+// Issue M5.5-04 (#657): at Balanced the frame goes through ambient
+// occlusion, a colour grade and tone mapping, and the overlays are drawn
+// over all three, so a legend's swatch is still its colour on the map. On
+// the traffic town, with the zoning, land value and traffic overlays each in
+// turn, from the district band and the city band, the canvas is read for
+// pixels within a few levels of a colour the legend shows: the zoning and traffic legends' swatches, and any colour
+// along the land value legend's bar, which mixes its stops in sRGB as the
+// cells do. Each count is set against the same view with the overlay off,
+// so ground that happens to be near a swatch does not pass for the overlay.
+// The same views are counted at Low first, then at Balanced after a switch
+// in the settings with no reload, and Balanced must find as many: an
+// overlay drawn inside the grade and the tone mapping falls off its
+// legend's colours. With the overlays left inside them on purpose, zoning
+// fell from 82,581 pixels to none and land value from 203,657 to 36,867.
+// Traffic's green alone stays within the tolerance graded, by chance.
+
+type Rgb = readonly [number, number, number];
+type Vec3 = readonly [number, number, number];
+declare const window: {
+  cityCouncil: {
+    view: Promise<{ trafficShown(): boolean; pipeline(): { on: boolean; occlusion: boolean; toneMapping: boolean; grade: boolean } }>;
+    camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
+  };
+};
+declare const document: {
+  body: { dataset: Record<string, string | undefined> };
+  querySelectorAll(selector: string): ArrayLike<unknown>;
+  querySelector(selector: string): unknown;
+};
+declare function getComputedStyle(element: unknown): { backgroundColor: string; backgroundImage: string };
+
+test.use({ viewport: { width: 1280, height: 800 } });
+test.setTimeout(300_000);
+
+/** Levels on each channel a pixel may be off its legend colour. */
+const TOLERANCE = 6;
+
+const terrain = generateTerrain(SEED);
+const ground = (x: number, z: number) => Math.max(heightAt(terrain, x, z), terrain.waterLevel);
+
+/** `rgb(r, g, b)` or `#rrggbb` to bytes. */
+function rgbOf(css: string): Rgb {
+  const hex = /#([0-9a-f]{6})/i.exec(css);
+  if (hex) {
+    const n = parseInt(hex[1] ?? "0", 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css);
+  if (!m) throw new Error(`not a colour: ${css}`);
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+/** Whether `p` is within the tolerance of a point on the straight line from `a` to `b`, in sRGB. */
+function nearSegment(p: Rgb, a: Rgb, b: Rgb): boolean {
+  const d: Rgb = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const length = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  const t = length === 0 ? 0 : Math.min(1, Math.max(0, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / length));
+  return ([0, 1, 2] as const).every((k) => Math.abs(p[k] - (a[k] + d[k] * t)) <= TOLERANCE);
+}
+
+/** Pixels of `image` within the tolerance of a legend colour: one of `swatches`, or a point on the bar through `bar`'s stops. */
+function legendPixels(image: Image, legend: { swatches: Rgb[]; bar: Rgb[] }): number {
+  let n = 0;
+  for (let k = 0; k < image.width * image.height * 4; k += 4) {
+    const p: Rgb = [image.rgba[k] ?? 0, image.rgba[k + 1] ?? 0, image.rgba[k + 2] ?? 0];
+    const swatch = legend.swatches.some((s) => ([0, 1, 2] as const).every((c) => Math.abs(p[c] - s[c]) <= TOLERANCE));
+    const bar = legend.bar.some((a, i) => i > 0 && nearSegment(p, legend.bar[i - 1] ?? a, a));
+    if (swatch || bar) n++;
+  }
+  return n;
+}
+
+/** The colours the open legend shows: each swatch's, and the land value bar's stops. */
+async function legendColours(page: Page): Promise<{ swatches: Rgb[]; bar: Rgb[] }> {
+  const raw = await page.evaluate(() => {
+    const swatches: string[] = [];
+    const found = document.querySelectorAll(".zone-legend .swatch");
+    for (let i = 0; i < found.length; i++) swatches.push(getComputedStyle(found[i]).backgroundColor);
+    const scale = document.querySelector("#land-value-legend .scale");
+    return { swatches, bar: scale ? getComputedStyle(scale).backgroundImage : "" };
+  });
+  const bar = [...raw.bar.matchAll(/rgb\(\d+,\s*\d+,\s*\d+\)/g)].map((m) => rgbOf(m[0]));
+  return { swatches: raw.swatches.map(rgbOf), bar };
+}
+
+/** Looks at (x, z) from `height` metres up, steeply in the city band, where the roads are lines a pixel or two wide. */
+async function look(page: Page, x: number, z: number, height: number): Promise<void> {
+  const g = ground(x, z);
+  const back = height > 3000 ? 0.15 : 0.6;
+  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[x, g + height, z + height * back], [x, g, z]] as const);
+  await page.waitForFunction(() => document.body.dataset["buildingsPending"] === "0" && (!["zoning", "landValue"].includes(document.body.dataset["overlay"] ?? "") || document.body.dataset["cellsPending"] === "0"), null, { timeout: 120_000 });
+  await frames(page, 4);
+}
+
+async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<void> {
+  const path = testInfo.outputPath(`${name.replace(/[^a-z0-9]+/gi, "-")}.png`);
+  writeFileSync(path, png);
+  await testInfo.attach(name, { path, contentType: "image/png" });
+}
+
+/** The overlays, each with how it is turned on and off and what says it is drawn. */
+/**
+ * The overlays, each with how it is turned on and off, what says it is drawn,
+ * and the fewest pixels it must put in its legend's colours. The cells fill
+ * the district band's view. Traffic is in the legend's colours only on the
+ * city band's lines, a pixel or two wide: the street and district bands
+ * light it on the road surface, at Low as at Balanced. On the development
+ * container Balanced put 82,581, 203,657 and 975 there, and Low the same to
+ * a pixel (#657).
+ */
+const OVERLAYS = [
+  { name: "zoning", toggle: (page: Page) => page.keyboard.press("k"), on: "zoning", least: 20_000 },
+  { name: "land value", toggle: (page: Page) => page.locator("#overlay-landValue").click(), on: "landValue", least: 20_000 },
+  { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", least: 300 },
+] as const;
+
+/** Each overlay at each height: the pixels in its legend's colours with it on, less those with it off. */
+async function countAll(page: Page, testInfo: TestInfo, preset: string, results: string[]): Promise<Map<string, number>> {
+  const x = 5592;
+  const z = (OFFICES_Z + TOWERS_Z) / 2;
+  const counts = new Map<string, number>();
+  for (const overlay of OVERLAYS) {
+    for (const height of HEIGHTS) {
+      await look(page, x, z, height);
+      const band = await page.evaluate(() => document.body.dataset["zoomBand"]);
+      const off = decodePng(await canvasShot(page));
+      await page.locator("#view").focus();
+      await overlay.toggle(page);
+      await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"])).toBe(overlay.on);
+      if (overlay.on === "traffic") await expect.poll(() => page.evaluate(async () => (await window.cityCouncil.view).trafficShown())).toBe(true);
+      await look(page, x, z, height);
+      const legend = await legendColours(page);
+      expect(legend.swatches.length + legend.bar.length, `${overlay.name}: the legend's colours`).toBeGreaterThan(1);
+      const shot = await canvasShot(page);
+      await attach(testInfo, `${overlay.name}, ${height} m up, ${band}, ${preset}`, shot);
+      const on = legendPixels(decodePng(shot), legend);
+      const without = legendPixels(off, legend);
+      counts.set(`${overlay.name} ${height}`, Math.max(0, on - without));
+      results.push(`${preset}, ${overlay.name}, ${height} m, ${band}: ${on} pixels in the legend's colours with the overlay on, ${without} with it off`);
+      await page.locator("#view").focus();
+      await overlay.toggle(page);
+      await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"])).toBe("");
+    }
+  }
+  return counts;
+}
+
+/** Heights the overlays are counted from: the district band, and the city band, where traffic shows unlit. */
+const HEIGHTS = [900, 3200] as const;
+
+test("at Balanced, the zoning, land value and traffic overlays each show their legend's colours on the map as at Low", async ({ page }, testInfo) => {
+  const { bytes } = trafficTownFile();
+  // The sim held: nothing grows or moves between the pictures.
+  await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Traffic town", presetSettled: true, timeout: 120_000 });
+  await page.mouse.move(5, 400);
+  const results: string[] = [];
+  const low = await countAll(page, testInfo, "Low", results);
+
+  // To Balanced in the settings, with no reload, so every view is the same.
+  await openSettings(page);
+  await page.locator("#graphics-preset").selectOption("balanced");
+  await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true" && document.body.dataset["preset"] === "balanced", null, { timeout: 120_000 });
+  await page.keyboard.press("Escape");
+  await page.mouse.move(5, 400);
+  const pipeline = await page.evaluate(async () => (await window.cityCouncil.view).pipeline());
+  expect(pipeline).toMatchObject({ on: true, occlusion: true, toneMapping: true, grade: true });
+  const balanced = await countAll(page, testInfo, "Balanced", results);
+  console.log(results.join("\n"));
+
+  const report = results.join("\n");
+  for (const overlay of OVERLAYS) {
+    // Many pixels in the legend's colours at Balanced, from one view or the other.
+    const best = Math.max(...HEIGHTS.map((h) => balanced.get(`${overlay.name} ${h}`) ?? 0));
+    expect(best, `${overlay.name}\n${report}`).toBeGreaterThan(overlay.least);
+    // And as many as Low puts there from each view, to a few pixels of antialiasing: an overlay graded and tone
+    // mapped falls off its legend's colours, and the count with it.
+    for (const h of HEIGHTS) {
+      const want = low.get(`${overlay.name} ${h}`) ?? 0;
+      expect(balanced.get(`${overlay.name} ${h}`) ?? 0, `${overlay.name}, ${h} m\n${report}`).toBeGreaterThanOrEqual(Math.floor(want * 0.95));
+    }
+  }
+});

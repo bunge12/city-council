@@ -13,7 +13,7 @@ export const MILESTONE_NOTICE_DAYS = 3;
 /**
  * Real milliseconds a note about city files, such as "Downloaded ... at tick
  * ...", stays up before it goes by itself. Counted from when the page is
- * ready, so a note set before a reload is not spent behind the loading
- * screen.
+ * ready and its graphics preset has landed, so a note set before a reload
+ * is not spent behind the loading screen or a shader compile.
  */
 export const FILE_NOTE_MS = 8_000;

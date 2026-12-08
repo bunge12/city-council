@@ -592,6 +592,14 @@ export const VISUAL_FEATURES = {
   haze: "low",
   /** The atmospheric sky in place of the gradient, worked out for each pixel from the sun (M5.5-03, ported from Slop New York). */
   atmosphericSky: "balanced",
+  /** Ambient occlusion over the frame, with a denoiser, from the depth and normals the scene pass writes (M5.5-04, ported from Slop New York). Overlays are drawn over it. */
+  ambientOcclusion: "balanced",
+  /** Filmic tone mapping of the frame's light, with `PIPELINE.exposure` (M5.5-04). Overlays keep their own colours. */
+  toneMapping: "balanced",
+  /** One colour grade before the tone mapping: contrast, saturation, cool shadows and warm highlights (M5.5-04, ported from Slop New York). Overlays keep their own colours. */
+  colourGrade: "balanced",
+  /** Bloom round the brightest of the frame's light (M5.5-04, ported from Slop New York). */
+  bloom: "high",
 } as const satisfies Record<string, FeatureEntry>;
 export type VisualFeature = keyof typeof VISUAL_FEATURES;
 
@@ -818,7 +826,8 @@ export const LIGHTING = {
  * `LIGHTING`. `exposure` scales its light into the output's range, and
  * `shoulder` rolls the brightest of it off toward white, as
  * `1 - exp(-exposure * light)`, so the glow round the sun does not clip
- * while there is no tone mapping (issue M5.5-04 adds it). The gradient at
+ * while there is no tone mapping; with tone mapping on, `PIPELINE.sky`
+ * takes its place (M5.5-04). The gradient at
  * Low and the haze take their colours from the same sky: overhead, and at
  * the horizon toward the sun and away from it. Between those two, the
  * horizon's colour goes by `towardPower` of how far the view turns to the
@@ -857,6 +866,74 @@ export const HAZE = {
   density: 0.00025,
   height: 900,
   overlayShare: 0.35,
+} as const;
+
+/**
+ * The render pipeline (M5.5-04): what a frame goes through at a preset with
+ * any of `ambientOcclusion`, `toneMapping`, `colourGrade` or `bloom` on.
+ * Ported from Slop New York's midday post-processing (js/post-processing.js),
+ * tuned for today's light, which is Lambert under `LIGHTING`'s sun until
+ * issue M5.5-05 brings physically based materials and the sky's light.
+ *
+ * The scene pass writes the frame's light, its normals for the occlusion,
+ * and the overlays' own colours apart (pipeline.ts). The light is darkened
+ * by the occlusion, times `exposure`, given the bloom, graded, then tone
+ * mapped by ACES filmic; the overlays go over that last, so a legend's
+ * swatch is its colour on the map at every preset.
+ *
+ * `exposure` puts today's light where ACES leaves a midtone about where it
+ * was at Low: three.js's ACES at an exposure of 1 takes a linear grey of
+ * 0.2 to 0.24, and at 0.85 it takes 0.2 and 0.5 to within 1% of themselves,
+ * while 0.05 darkens to 0.035 and 0.9 rolls off to 0.69, the filmic look.
+ * `sky.exposure` is the atmospheric sky's light into the tone-mapped frame:
+ * linear, with no shoulder of its own. 0.21 puts its zenith, its horizon
+ * toward the sun and away from it, and its colours 20 degrees up within a
+ * few levels of Low's sky (`SKY`, with its shoulder) through ACES at 0.85,
+ * the least difference of any setting in steps of 0.01; the haze takes its
+ * colours from the same sky, so the far city fades into the same colour.
+ *
+ * The grade: `contrast` about middle grey (0.18), every channel together;
+ * `saturation`, plus `vibrance` more on the greyest colours; and a tint by
+ * multiplying, so black stays black: `shadowTint` below `shadowTo` of
+ * luminance, fading out from `shadowFrom`, and `highlightTint` above
+ * `highlightTo`, fading in from `highlightFrom`; `balance` over everything.
+ *
+ * The bloom takes the light past `threshold`, with `smoothWidth` of soft
+ * edge, capped at `ceiling` so the sun's disc does not bloom the whole sky,
+ * at `strength` and `radius`, drawn at `resolution` of the frame.
+ *
+ * The occlusion (three.js's GTAO): `radius` metres around each point,
+ * `thickness` metres of what is in front taken as solid, `scale` its
+ * strength, `samples` per pixel, drawn at `resolution` of the frame, then
+ * the denoiser's settings, which blur it along surfaces and not across
+ * their edges. Its cost grows with the pixels, not the city: at 1080p and
+ * the `MAX_PIXEL_RATIO` cap of 1.5, a 1080p screen at a ratio of 1.5 draws
+ * 2.25 times the pixels; `resolution` 0.5 draws a quarter of them.
+ */
+export const PIPELINE = {
+  exposure: 0.85,
+  sky: { exposure: 0.21 },
+  grade: {
+    contrast: 1.1,
+    saturation: 0.96,
+    vibrance: 0.1,
+    shadowTint: [0.965, 1.005, 1.045] as const,
+    shadowFrom: 0.02,
+    shadowTo: 0.6,
+    highlightTint: [1.035, 1.005, 0.965] as const,
+    highlightFrom: 0.6,
+    highlightTo: 3,
+    balance: [1.015, 1, 0.985] as const,
+  },
+  bloom: { strength: 0.18, radius: 0.4, threshold: 1.35, smoothWidth: 0.3, ceiling: 8, resolution: 0.35 },
+  occlusion: {
+    radius: 2,
+    thickness: 1,
+    scale: 1,
+    samples: 16,
+    resolution: 0.5,
+    denoise: { lumaPhi: 5, depthPhi: 5, normalPhi: 5, radius: 5 },
+  },
 } as const;
 
 /**

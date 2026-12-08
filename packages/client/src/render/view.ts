@@ -20,6 +20,7 @@ import {
   Scene,
   Vector2,
   WebGPURenderer,
+  type Camera,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
 import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
@@ -35,6 +36,7 @@ import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { createSliceFrame, lookFromAddress, setLookSlice, type SliceFrame } from "./look-slice";
+import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
@@ -190,6 +192,8 @@ export interface View {
   lighting(): LightingReport;
   /** The sky on screen and whether the haze is on (M5.5-03). */
   sky(): SkyReport;
+  /** What the render pipeline does at the preset on screen (M5.5-04). */
+  pipeline(): PipelineReport;
   /**
    * The first-run benchmark: draws the current view into an offscreen
    * target, waits for the GPU, and returns the mean milliseconds per draw.
@@ -270,10 +274,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // Fixed daylight: one sun and one ambient light, lit as the graphics
   // preset says. No day and night cycle in v1. Until a preset is set the
   // scene is lit as Low, so the first frame needs no shadow shaders.
-  const lighting = createLighting(renderer, scene, backend);
+  // A switch compiles its shaders for where the preset draws them: the render pipeline's scene pass, or the canvas.
+  // The pipeline needs the sky, so it is made after the two that compile through it.
+  let pipeline: FramePipeline | null = null;
+  const compile = (proxy: Scene, cam: Camera, preset: Preset) => (pipeline ? pipeline.compile(proxy, cam, preset) : renderer.compileAsync(proxy, cam));
+  const lighting = createLighting(renderer, scene, backend, compile);
   // The sky behind everything and the haze over it (M5.5-03): the gradient at Low until a preset is set.
-  const sky = createSky(renderer, scene, camera, backend);
-  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, camera, sky) : null;
+  const sky = createSky(renderer, scene, camera, backend, compile);
+  // The frame (M5.5-04): straight to the canvas at Low, through ambient occlusion, a grade and tone mapping above it.
+  const frame = createPipeline(renderer, scene, camera, backend, sky);
+  pipeline = frame;
+  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, sky, frame) : null;
   /** Counts preset switches, so a switch that ends after a later one leaves the slice alone. */
   let presetRequest = 0;
 
@@ -388,7 +399,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // The overlay is hidden until the zone tool opens; its shader is compiled now, so that frame does not build it (issue #163).
     // Under cheap frames a chunk drawn before the compile settles is left out, and nothing else would draw it again.
     void cells
-      ?.precompile((o) => renderer.compileAsync(o, camera, scene))
+      ?.precompile((o) => frame.compile(o, camera, frame.report().preset, scene))
       .catch(() => undefined)
       .finally(() => {
         dirty = true;
@@ -509,8 +520,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null);
     const drawn = !cheapFrames || changed() || always;
     if (drawn) {
-      if (slice) slice.render();
-      else renderer.render(scene, camera);
+      frame.render();
       drawCalls = renderer.info.render.drawCalls;
       triangles = renderer.info.render.triangles;
     }
@@ -690,21 +700,24 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       // One after the other: two shader compiles at once on one renderer left it drawing nothing to the canvas.
       await lighting.setPreset(preset);
       if (mine === presetRequest) await sky.setPreset(preset);
+      if (mine === presetRequest) await frame.setPreset(preset);
       if (mine === presetRequest) await slice?.setPreset(preset);
       dirty = true;
     },
     lighting: () => lighting.report(),
     sky: () => sky.report(),
+    pipeline: () => frame.report(),
     settled,
     ...(options.flush ? { flush } : {}),
     async benchmark() {
       const size = renderer.getDrawingBufferSize(new Vector2());
       const target = new RenderTarget(Math.max(1, size.x), Math.max(1, size.y));
-      const draw = () => {
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
-        renderer.setRenderTarget(null);
-      };
+      // Into its own target, with no MRT a compile into the render pipeline's scene pass may hold meanwhile.
+      const draw = () =>
+        frame.clear(() => {
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+        });
       // Waits for the GPU: reading a pixel back finishes once every draw before it has.
       const finish = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
       try {
