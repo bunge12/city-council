@@ -24,6 +24,13 @@ export const SURFACE = { wall: 0, roof: 1, trim: 2, glass: 3, paving: 4, leaves:
 export type Surface = (typeof SURFACE)[keyof typeof SURFACE];
 
 /**
+ * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: a lawn, house
+ * cladding (siding or brick, in the wall's colour), car paint, tyres and awning canvas. The slice's material draws
+ * them (render/look-slice-materials.ts); nothing else meets them.
+ */
+export const SLICE_SURFACE = { lawn: 7, cladding: 8, paint: 9, rubber: 10, canvas: 11 } as unknown as { lawn: Surface; cladding: Surface; paint: Surface; rubber: Surface; canvas: Surface };
+
+/**
  * What a wall face shows. `windows` is a grid of windows, one per floor and
  * per `spacing` metres; `storefront` large panes of glass at street level;
  * `curtain` a glass wall with thin frames; `doors` wide loading or garage

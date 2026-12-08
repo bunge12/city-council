@@ -7,6 +7,7 @@
 //   pnpm look --before main          the same at `main` too, each picture beside its counterpart
 //   pnpm look --backend webgl2       one backend only, which is much quicker
 //   pnpm look --sheet-only           the sheet from the pictures already there
+//   pnpm look --look slice           every page opened with `look=slice` (M5.5-02); with --before, the before is not
 //
 // `--before <ref>` checks the commit out in a worktree, installs it, runs
 // its own lab there, and puts its pictures in test-results/look-lab/before/.
@@ -32,15 +33,17 @@ const PRESETS = ["low", "balanced", "high"];
 const BACKENDS = ["webgpu", "webgl2"];
 
 function parse(argv) {
-  const options = { before: null, backend: null, sheetOnly: false };
+  const options = { before: null, backend: null, look: null, sheetOnly: false };
   for (let k = 0; k < argv.length; k++) {
     const arg = argv[k];
     if (arg === "--before") options.before = argv[++k] ?? null;
     else if (arg === "--backend") options.backend = argv[++k] ?? null;
+    else if (arg === "--look") options.look = argv[++k] ?? null;
     else if (arg === "--sheet-only") options.sheetOnly = true;
     else throw new Error(`unknown argument ${arg}; see scripts/look.mjs`);
   }
   if (options.before === "") throw new Error("--before needs a commit, branch or tag");
+  if (options.look === "") throw new Error("--look needs a name, such as slice");
   if (options.backend !== null && !BACKENDS.includes(options.backend)) throw new Error(`--backend is one of ${BACKENDS.join(", ")}`);
   return options;
 }
@@ -71,12 +74,12 @@ function portBusy(port) {
   });
 }
 
-/** Runs the lab in checkout `cwd`, its pictures to `out`. Returns Playwright's exit status: a picture drawn twice that differed fails it, and the pictures are still there. */
-function runLab(cwd, out, backend) {
+/** Runs the lab in checkout `cwd`, its pictures to `out`, with `look` in every address when given. Returns Playwright's exit status: a picture drawn twice that differed fails it, and the pictures are still there. */
+function runLab(cwd, out, backend, look = null) {
   const playwright = ["exec", "playwright", "test", "--project", "evidence", "--no-deps", "--workers=1", "look-lab.spec.ts", ...(backend ? ["-g", `on ${backend}`] : [])];
   const headless = process.platform === "linux" && !process.env.DISPLAY;
   // Only the dev server: the lab does not use the production build, which takes minutes to make.
-  const env = { ...process.env, LOOK_LAB_DIR: out, E2E_DEV_SERVER_ONLY: "1" };
+  const env = { ...process.env, LOOK_LAB_DIR: out, E2E_DEV_SERVER_ONLY: "1", ...(look ? { LOOK_LAB_LOOK: look } : {}) };
   return headless ? run("xvfb-run", ["-a", "pnpm", ...playwright], { cwd, env }) : run("pnpm", playwright, { cwd, env });
 }
 
@@ -138,7 +141,7 @@ function figuresLine(now, was) {
 }
 
 /** The HTML contact sheet of the pictures in OUT, and with `before` those in OUT/before beside them. */
-function sheet(before) {
+function sheet(before, look) {
   const after = readFigures(OUT);
   const was = before ? readFigures(join(OUT, "before")) : null;
   const byFile = new Map(after.pictures.map((p) => [p.file, p]));
@@ -186,7 +189,7 @@ function sheet(before) {
   // The pictures are of the working tree, which may hold changes not yet committed.
   const head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
   const edited = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: root, encoding: "utf8" }).stdout.trim() !== "";
-  const commit = edited ? `${head} with changes` : head;
+  const commit = `${edited ? `${head} with changes` : head}${look ? ` with look=${look}` : ""}`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -236,7 +239,7 @@ if (!options.sheetOnly && (await portBusy(5173))) {
 }
 if (!options.sheetOnly) {
   if (options.before) beforeDir = runBefore(options.before, options.backend);
-  status = runLab(root, OUT, options.backend);
+  status = runLab(root, OUT, options.backend, options.look);
   if (status !== 0) console.warn(`look: the lab failed (exit ${status}); the sheet uses the pictures it took`);
 }
 mkdirSync(OUT, { recursive: true });
@@ -246,6 +249,6 @@ if (beforeDir) {
   rmSync(beforeDir, { recursive: true, force: true });
 }
 const before = options.before ?? (existsSync(join(OUT, "before")) && options.sheetOnly ? "before" : null);
-writeFileSync(join(OUT, "index.html"), sheet(before));
+writeFileSync(join(OUT, "index.html"), sheet(before, options.look));
 console.log(`look: the contact sheet is ${join(OUT, "index.html")}`);
 process.exit(status);

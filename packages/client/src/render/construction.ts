@@ -15,6 +15,7 @@ import { attribute, clamp, float, floor, fract, max, min, mix, positionGeometry,
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, MeshLambertNodeMaterial, Vector3, type Node, type UniformNode } from "three/webgpu";
 import { TICK_MS } from "@city-council/sim";
 import { CONSTRUCTION } from "./config";
+import { litMaterial } from "./look-slice";
 
 /** A `builtAt` that is always finished: for a building drawn before the animation, or with it off. */
 export const LONG_AGO = -1e9;
@@ -144,7 +145,7 @@ function lines(t: F, size: F, spacing: number, half: number) {
  * buildings' dither for a chunk changing form (building-meshes.ts).
  */
 export function scaffoldMaterial(tick: F, kept: (fade: Node<"float">) => Node<"float">): MeshLambertNodeMaterial {
-  const m = new MeshLambertNodeMaterial();
+  const m = litMaterial();
   m.name = "scaffolding";
   m.side = DoubleSide;
   const size = attribute<"vec3">("scaffoldSize", "vec3");

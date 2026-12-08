@@ -10,7 +10,7 @@
 // as one large house, a row of units, a block, a tower on a podium, a shed
 // and a tank farm. A house or a plex has trees in its yard (issue #503).
 
-import { FACADE, ModelBuilder, SURFACE, type Facade, type FacadeKind, type ModelArrays } from "../model";
+import { FACADE, ModelBuilder, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -30,6 +30,20 @@ export const BASE_DEPTH = 13;
 const BASE_TOP = 0.3;
 
 const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING, leaves: LEAVES, bark: BARK } = SURFACE;
+
+/**
+ * Whether the vertical slice's parts are on (M5.5-02, render/look-slice.ts): `?look=slice` only, set before any
+ * model is built. Each later look issue takes its part from here into the generators proper, or drops it.
+ */
+let slice = false;
+
+/** Turns the vertical slice's parts on or off. Models already built keep what they had. */
+export function setSliceParts(on: boolean): void {
+  slice = on;
+}
+
+/** A house's walls: cladding with the slice on. */
+const houseWall = (): Surface => (slice ? SLICE_SURFACE.cladding : WALL);
 
 function facade(kind: FacadeKind, spacing: number, floor: number): Facade {
   return { kind, spacing, floor };
@@ -55,6 +69,61 @@ function paving(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number)
 /** A flat roof with a cornice: the roof's top at `y` over x0..x1, z0..z1, edged in trim. */
 function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number, lip = 0.35): void {
   b.box(x0 - lip, x1 + lip, y - 0.5, y + 0.4, z0 - lip, z1 + lip, TRIM, ROOF);
+  if (slice) roofKit(b, x0, x1, z0, z1, y + 0.4);
+}
+
+/**
+ * The vertical slice's roof kit (M5.5-02) on a flat roof over x0..x1, z0..z1 with its top at y: a parapet round
+ * the edge, mechanical units in a row, vents and a skylight, placed from the roof's size so every roof of a size
+ * has the same kit.
+ */
+function roofKit(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number): void {
+  const w = x1 - x0;
+  const d = z1 - z0;
+  if (w < 8 || d < 8) return;
+  const p = 0.25;
+  b.box(x0, x1, y, y + 0.9, z1 - p, z1, TRIM, TRIM);
+  b.box(x0, x1, y, y + 0.9, z0, z0 + p, TRIM, TRIM);
+  b.box(x0, x0 + p, y, y + 0.9, z0 + p, z1 - p, TRIM, TRIM);
+  b.box(x1 - p, x1, y, y + 0.9, z0 + p, z1 - p, TRIM, TRIM);
+  // Mechanical units along the back third, one every 4.5 m.
+  const units = Math.max(1, Math.min(5, Math.floor((w - 3) / 4.5)));
+  const zu = z0 + d * 0.22;
+  for (let k = 0; k < units; k++) {
+    const xu = x0 + 1.8 + (k + 0.5) * ((w - 3.6) / units);
+    const tall = k % 2 === 0 ? 1.5 : 1.1;
+    b.box(xu - 1.2, xu + 1.2, y, y + tall, zu - 0.9, zu + 0.9, PAVING, PAVING);
+    // A fan on top.
+    b.prism(xu, zu, 0.5, y + tall, y + tall + 0.2, 8, TRIM, TRIM);
+  }
+  // Vents near the front, and a skylight.
+  for (let k = 0; k < Math.min(4, Math.floor(w / 6)); k++) b.prism(x0 + 2 + k * 5.3, z1 - 2.2 - (k % 2) * 1.4, 0.18, y, y + 0.9, 6, PAVING, TRIM);
+  if (w >= 14 && d >= 14) b.box(x0 + w * 0.55, x0 + w * 0.55 + 3, y, y + 0.35, z0 + d * 0.5, z0 + d * 0.5 + 2, GLASS, GLASS);
+}
+
+/**
+ * The vertical slice's awnings (M5.5-02) along a shopfront at z = front over x0..x1, its fascia's foot at y: one
+ * awning per shop `bay` metres wide, in canvas, sloping out 1.3 m over the sidewalk with a valance, and a sign on
+ * the fascia above it. Ported in spirit from Slop New York's js/storefront-details.js (MIT, Copyright (c) 2026
+ * Mr.doob): its shed awning's slope and valance, without its lettering, its blade signs and its lights.
+ */
+function awnings(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number): void {
+  const shops = Math.max(1, Math.round((x1 - x0) / bay));
+  const each = (x1 - x0) / shops;
+  const { canvas } = SLICE_SURFACE;
+  for (let k = 0; k < shops; k++) {
+    const a = x0 + k * each + 0.35;
+    const c = a + each - 0.7;
+    const top = y - 0.15;
+    const low = top - 0.7;
+    const out = front + 1.3;
+    // The slope, seen from above and from below, and the valance.
+    b.face([[a, top, front], [c, top, front], [c, low, out], [a, low, out]], canvas, [(a + c) / 2, low - 1, front]);
+    b.face([[a, top, front + 0.01], [a, low, out], [c, low, out], [c, top, front + 0.01]], canvas, [(a + c) / 2, top + 1, out]);
+    b.box(a, c, low - 0.28, low, out - 0.03, out, canvas, null);
+    // The sign on the fascia, a little proud of it.
+    b.box((a + c) / 2 - each * 0.3, (a + c) / 2 + each * 0.3, y + 0.05, y + 0.6, front, front + 0.08, canvas, canvas);
+  }
 }
 
 /** A small box on a roof: a plant room or a stair head. */
@@ -164,8 +233,8 @@ function porch(b: ModelBuilder, x0: number, x1: number, z1: number): void {
 function garage(b: ModelBuilder, x0: number, x1: number, z1: number, road: number): Rect {
   const z0 = z1 - 6.5;
   base(b, x0, x1, z0, z1);
-  b.box(x0, x1, BASE_TOP, 3, z0, z1, WALL, null, facade(FACADE.doors, 3.6, 3));
-  b.gable(x0, x1, z0, z1, 3, 1.2, false, ROOF, WALL, 0.25);
+  b.box(x0, x1, BASE_TOP, 3, z0, z1, houseWall(), null, facade(FACADE.doors, 3.6, 3));
+  b.gable(x0, x1, z0, z1, 3, 1.2, false, ROOF, houseWall(), 0.25);
   return drive(b, x0 + 0.3, x1 - 0.3, z1, road);
 }
 
@@ -192,10 +261,10 @@ function houseBlock(b: ModelBuilder, x0: number, x1: number, z0: number, z1: num
   const storey = 2.9;
   const top = BASE_TOP + floors * storey;
   base(b, x0, x1, z0, z1);
-  b.box(x0, x1, BASE_TOP, top, z0, z1, WALL, null, facade(FACADE.windows, spacing, storey));
+  b.box(x0, x1, BASE_TOP, top, z0, z1, houseWall(), null, facade(FACADE.windows, spacing, storey));
   const rise = Math.min(x1 - x0, z1 - z0) * pitch;
   if (roof === "hip") b.hip(x0, x1, z0, z1, top, rise, ROOF);
-  else b.gable(x0, x1, z0, z1, top, rise, roof === "gable", ROOF, WALL);
+  else b.gable(x0, x1, z0, z1, top, rise, roof === "gable", ROOF, houseWall());
   return { top, ridge: top + rise };
 }
 
@@ -206,8 +275,8 @@ function houseBlock(b: ModelBuilder, x0: number, x1: number, z0: number, z1: num
  */
 function wing(b: ModelBuilder, x0: number, x1: number, zm: number, front: number, top: number, ridge: number, spacing: number): void {
   base(b, x0, x1, zm, front);
-  b.box(x0, x1, BASE_TOP, top, zm, front, WALL, null, facade(FACADE.windows, spacing, 2.9));
-  b.gable(x0, x1, zm, front, top, Math.min((x1 - x0) * 0.5, (ridge - top) * 0.85), false, ROOF, WALL, 0.3);
+  b.box(x0, x1, BASE_TOP, top, zm, front, houseWall(), null, facade(FACADE.windows, spacing, 2.9));
+  b.gable(x0, x1, zm, front, top, Math.min((x1 - x0) * 0.5, (ridge - top) * 0.85), false, ROOF, houseWall(), 0.3);
 }
 
 /** A model turned over left to right: x negated, and each triangle wound the other way so it still faces out. */
@@ -270,8 +339,69 @@ export function house(lot: Lot, v: HouseVariant): ModelArrays {
     drives.push(drive(b, x0 + 0.6, x0 + 1.8, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
   }
   yardTrees(b, lot, [x0 - 0.4, right, z0 - 0.4, front], drives, v.trees, v.conifer, -1);
+  if (slice) {
+    const door = porched ? (p0 + p1) / 2 : (x0 + x1) / 2;
+    const garageBack = hasGarage ? z1 - 6.5 : Infinity;
+    houseLot(b, lot, { x0, x1, z0, z1, front: porched ? z1 + 1.8 : z1, right: garageBack <= Math.max(z0 + 0.5, z1 - 3.5) ? right : x1, door }, drives, [x0 - 0.4, right, z0 - 0.4, front], v);
+  }
   const m = b.build();
   return v.mirror ? mirrored(m) : m;
+}
+
+/**
+ * The vertical slice's lot round a house (M5.5-02): a lawn over the whole lot, a path from the door to the
+ * sidewalk, a fence or a hedge round the back yard, a street tree at the front corner away from the drive, and a
+ * car parked on the drive. Slop New York has no suburbs: written here.
+ */
+function houseLot(
+  b: ModelBuilder,
+  lot: Lot,
+  house: { x0: number; x1: number; z0: number; z1: number; front: number; right: number; door: number },
+  drives: readonly Rect[],
+  body: Rect,
+  v: HouseVariant,
+): void {
+  const hw = lot.w / 2;
+  const hd = lot.d / 2;
+  b.box(-hw, hw, -BASE_DEPTH, 0.06, -hd, hd, SLICE_SURFACE.lawn, SLICE_SURFACE.lawn);
+  // The path, unless the drive is where it would run.
+  const p0 = house.door - 0.55;
+  const p1 = house.door + 0.55;
+  if (!drives.some(([a, c]) => p1 > a && p0 < c)) b.box(p0, p1, -BASE_DEPTH, 0.1, house.front, hd, PAVING, PAVING);
+  // The back yard's fence or hedge: along the back, up both sides to behind the drive, and in to the house's walls.
+  const zc = Math.max(house.z0 + 0.5, house.z1 - 3.5);
+  const hedge = v.chimney;
+  const run = (x0: number, x1: number, z0: number, z1: number) => {
+    if (hedge) b.box(x0 - 0.3, x1 + 0.3, 0, 1.25, z0 - 0.3, z1 + 0.3, LEAVES, LEAVES);
+    else b.box(x0, x1, 0, 1.6, z0, z1, TRIM, TRIM);
+  };
+  const t = 0.04;
+  const e = hedge ? 0.55 : 0.12;
+  run(-hw + e, hw - e, -hd + e - t, -hd + e + t);
+  run(-hw + e - t, -hw + e + t, -hd + e, zc);
+  run(hw - e - t, hw - e + t, -hd + e, zc);
+  if (house.x0 > -hw + e + 0.3) run(-hw + e, house.x0, zc - t, zc + t);
+  if (house.right < hw - e - 0.3) run(house.right, hw - e, zc - t, zc + t);
+  // A street tree at the front corner away from the drive.
+  if (v.trees !== "both") plant(b, body, drives, -hw + 2, hd - 1.6, 1.9, false);
+  // A car on the drive, nose to the road, where the drive is long enough.
+  const drive = drives[0];
+  if (drive && drive[3] - drive[2] >= 5.6) car(b, (drive[0] + drive[1]) / 2, drive[3] - 0.6 - 2.25);
+}
+
+/** A parked car centred on (x, z), along z: a body in paint, a glass cabin with a painted roof, four tyres. */
+function car(b: ModelBuilder, x: number, z: number): void {
+  const { paint, rubber } = SLICE_SURFACE;
+  b.box(x - 0.9, x + 0.9, 0.32, 0.95, z - 2.25, z + 2.25, paint, paint);
+  b.box(x - 0.78, x + 0.78, 0.95, 1.45, z - 1.25, z + 0.85, GLASS, paint);
+  for (const [dx, dz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ] as const) {
+    b.box(x + dx * 0.92 - 0.12, x + dx * 0.92 + 0.12, 0.06, 0.66, z + dz * 1.45 - 0.33, z + dz * 1.45 + 0.33, rubber, rubber);
+  }
 }
 
 export interface PlexVariant {
@@ -388,6 +518,7 @@ export function row(lot: Lot, v: RowVariant): ModelArrays {
       b.box(a, c, BASE_TOP, BASE_TOP + ground, z0, uz1, WALL, null, facade(FACADE.storefront, Math.min(each, 6), ground));
       // The fascia wraps the unit, so none of its faces lies on a wall of storefronts.
       b.box(a - 0.1, c + 0.1, BASE_TOP + ground - 0.35, BASE_TOP + ground, z0 - 0.1, uz1 + 0.5, TRIM, TRIM);
+      if (slice) awnings(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4));
       if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
     } else {
       b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
@@ -437,7 +568,10 @@ export function block(lot: Lot, v: BlockVariant): ModelArrays {
   base(b, x0, x1, z0, z1);
   const groundFacade = v.ground === "windows" ? facade(FACADE.windows, v.spacing, v.storey) : facade(v.ground === "lobby" ? FACADE.curtain : FACADE.storefront, 5, groundH);
   b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade);
-  if (v.ground === "storefront") b.box(x0 - 0.1, x1 + 0.1, BASE_TOP + groundH - 0.45, BASE_TOP + groundH, z1, z1 + 1.2, TRIM, TRIM);
+  if (v.ground === "storefront") {
+    if (slice) awnings(b, x0, x1, z1, BASE_TOP + groundH - 0.9, 5);
+    else b.box(x0 - 0.1, x1 + 0.1, BASE_TOP + groundH - 0.45, BASE_TOP + groundH, z1, z1 + 1.2, TRIM, TRIM);
+  }
   const upper = facadeOf(v.upper, v.spacing, v.storey);
   // The top floors set back keep at least one floor in front of them.
   const back = v.roof === "flat" ? Math.max(0, Math.min(v.setback ?? 0, v.floors - 2)) : 0;
@@ -499,6 +633,7 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   if (v.podium > 0) {
     const ground = 4.5;
     b.box(x0, x1, y, y + ground, z0, z1, WALL, null, facade(v.shops ? FACADE.storefront : FACADE.curtain, v.shops ? 5 : 1.8, ground));
+    if (slice && v.shops) awnings(b, x0, x1, z1, y + ground - 0.9, 5);
     y += ground;
     if (v.podium > 1) {
       b.box(x0, x1, y, y + (v.podium - 1) * 4, z0, z1, WALL, null, facade(FACADE.windows, 4, 4));
