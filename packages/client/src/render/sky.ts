@@ -103,6 +103,8 @@ import {
 } from "three/tsl";
 import { BackSide, BoxGeometry, Color, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, Scene, Vector2, Vector3, type Camera, type Material, type Node, type WebGPURenderer } from "three/webgpu";
 import { HAZE, LIGHTING, SKY, featureOn, type Backend, type Preset } from "./config";
+import type { Compile } from "./lighting";
+import { keepOverlayColour } from "./pipeline";
 
 /** A direction or a point, x, y, z. */
 export type Vec3 = readonly [number, number, number];
@@ -319,8 +321,14 @@ function horizonNode(dir: Node<"vec3">): Node<"vec3"> {
  */
 type HazeShare = number | Node<"float">;
 
-/** Marks `material` as an overlay's, which takes `HAZE.overlayShare` of the haze, or as much of that as `cover` says its overlay colour covers. */
+/**
+ * Marks `material` as an overlay's, which takes `HAZE.overlayShare` of the
+ * haze, or as much of that as `cover` says its overlay colour covers, and
+ * whose colour the render pipeline draws over its grade (pipeline.ts).
+ */
 export function hazeLess(material: Material, cover?: Node<"float">): void {
+  // Its colour also goes over the render pipeline's grade (M5.5-04), keyed by the same name below.
+  keepOverlayColour(material, cover);
   const share: HazeShare = cover ? (mix(float(1), overlayShareU, cover) as unknown as Node<"float">) : (overlayShareU as unknown as Node<"float">);
   material.userData["hazeShare"] = share;
   // three leaves `userData` out of the key it shares a built shader by, so the share goes into it here: two materials
@@ -444,7 +452,7 @@ export interface Sky {
 const srgbHex = (c: Rgb) => new Color().setRGB(...c, LinearSRGBColorSpace).getHex();
 
 /** Adds the sky and the haze to `scene`, as Low until `setPreset` says otherwise. */
-export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend): Sky {
+export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, compile: Compile = (proxy, cam) => renderer.compileAsync(proxy, cam)): Sky {
   let out: SkyOutput = { exposure: SKY.exposure, shoulder: SKY.shoulder };
   let colours = skyColours(LIGHTING.sun.direction, SKY, out);
   setColours(colours);
@@ -498,7 +506,7 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
           stand.frustumCulled = false;
           proxy.add(stand);
           try {
-            await renderer.compileAsync(proxy, camera);
+            await compile(proxy, camera, next);
           } catch {
             // The switch still lands; the sky's shader then compiles on the frame that needs it, or the next switch tries again.
             compiling = null;

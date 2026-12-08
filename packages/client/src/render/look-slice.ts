@@ -10,14 +10,17 @@
 // - Low: the lot ground (house generators, theme/), today's flat light. One
 //   pass, no post-processing.
 // - Balanced: the sky lighting the scene from a baked environment map, the
-//   sun and the fill retuned for it, physically based materials
-//   (`litMaterial`), ambient occlusion, filmic tone mapping and one colour
-//   grade.
-// - High: Balanced, with bloom.
+//   sun and the fill retuned for it, and physically based materials
+//   (`litMaterial`), through the render pipeline every scene has now
+//   (pipeline.ts, M5.5-04): ambient occlusion, filmic tone mapping and one
+//   colour grade.
+// - High: Balanced, with the pipeline's bloom.
 //
 // The sky and the haze it drew at first serve every scene now (sky.ts,
 // M5.5-03). The slice still bakes that sky into the light on the city, and
-// takes the sky's light linear into its tone-mapped frame.
+// takes the sky's light linear into its tone-mapped frame. The
+// post-processing it ported moved to pipeline.ts (M5.5-04), which now
+// serves every scene; the slice sets the exposure its brighter light needs.
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/lighting.js and js/post-processing.js, MIT License, Copyright (c) 2026
@@ -53,29 +56,23 @@
 //   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { Fn, dot, float, max, min, mix, mrt, normalView, output, pass, pow, smoothstep, uniform, vec3, vec4 } from "three/tsl";
+import { float } from "three/tsl";
 import {
-  ACESFilmicToneMapping,
   BoxGeometry,
   Mesh,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
   MeshStandardNodeMaterial,
-  NoToneMapping,
   PMREMGenerator,
-  RenderPipeline,
   Scene,
-  Vector3,
-  type Camera,
   type DirectionalLight,
   type HemisphereLight,
   type Node,
   type RenderTarget,
   type WebGPURenderer,
 } from "three/webgpu";
-import { ao } from "three/addons/tsl/display/GTAONode.js";
-import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { LIGHTING, SKY } from "./config";
+import { LIGHTING, PIPELINE } from "./config";
+import type { FramePipeline } from "./pipeline";
 import type { Sky } from "./sky";
 import { setSliceParts } from "../theme/north-american/generators";
 import type { Preset } from "./presets";
@@ -111,10 +108,8 @@ export const SLICE = {
   envGround: 0xd8cbb6,
   /** The sky's light as the slice's tone-mapped frame takes it, linear, and how saturated it is baked into the light. */
   sky: { exposure: 0.14, bakedSaturation: 0.55 },
-  /** Midday's look. */
-  grade: { exposure: 0.34, contrast: 1.1, saturation: 0.96, balance: [1.015, 1, 0.985] as const, bloom: 0.18, threshold: 1.35 },
-  /** Ambient occlusion: its radius in metres and strength. */
-  occlusion: { radius: 2, thickness: 1, scale: 1, resolution: 0.5 },
+  /** The exposure its brighter light is tone mapped at, in the render pipeline (pipeline.ts) in place of `PIPELINE.exposure`. */
+  exposure: 0.34,
 } as const;
 
 /**
@@ -140,14 +135,18 @@ export function setSurface(m: MeshLambertNodeMaterial, roughness: Node<"float"> 
 }
 
 export interface SliceFrame {
-  /** Sets the frame up for `preset`, after the lighting has. */
+  /** Sets the slice's light up for `preset`, after the lighting, the sky and the render pipeline have. */
   setPreset(preset: Preset): Promise<void>;
-  /** Draws a frame. */
-  render(): void;
 }
 
-/** Creates the slice's frame on `scene`, lit by `sky`. Lit as Low until `setPreset` says otherwise. */
-export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, camera: Camera, sky: Sky): SliceFrame {
+/**
+ * Creates the slice's light on `scene`, lit by `sky`, drawn through
+ * `pipeline`. Lit as Low until `setPreset` says otherwise. The ambient
+ * occlusion, the tone mapping, the grade and the bloom are the render
+ * pipeline's, which every scene has (M5.5-04): the slice sets only the
+ * exposure its brighter light needs.
+ */
+export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, sky: Sky, pipeline: FramePipeline): SliceFrame {
   const sun = scene.getObjectByName("sun") as DirectionalLight;
   const fill = scene.getObjectByName("ambient") as HemisphereLight;
 
@@ -181,54 +180,7 @@ export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, camera:
     return baked;
   }
 
-  // The frame at Balanced and High: the scene with its normals, ambient occlusion, then the grade.
-  const scenePass = pass(scene, camera);
-  scenePass.setMRT(mrt({ output, normal: normalView }));
-  const colour = scenePass.getTextureNode("output");
-  const depth = scenePass.getTextureNode("depth");
-  const normals = scenePass.getTextureNode("normal");
-  const occlusion = ao(depth, normals, camera);
-  occlusion.radius.value = SLICE.occlusion.radius;
-  occlusion.thickness.value = SLICE.occlusion.thickness;
-  occlusion.scale.value = SLICE.occlusion.scale;
-  occlusion.resolutionScale = SLICE.occlusion.resolution;
-  const g = SLICE.grade;
-  const exposure = uniform(g.exposure);
-  const contrast = uniform(g.contrast);
-  const saturation = uniform(g.saturation);
-  const balance = uniform(new Vector3(...g.balance));
-  const exposed = max(colour.rgb.mul(occlusion.getTextureNode().r), vec3(0)).mul(exposure).mul(balance);
-  const peak = max(max(exposed.r, exposed.g), exposed.b);
-  const bloomPass = bloom(vec4(exposed.mul(float(8).div(max(peak, 8))), 1), g.bloom, 0.4, g.threshold);
-  bloomPass.smoothWidth.value = 0.3;
-  bloomPass.setResolutionScale(0.35);
-
-  /** The grade, after the bloom when there is one. */
-  const graded = (withBloom: boolean) => Fn(() => {
-    const c = (withBloom ? exposed.add(bloomPass.rgb) : exposed).toVar();
-    const luma = dot(c, vec3(0.2126, 0.7152, 0.0722)).toVar();
-    // Cool shadows and warm highlights, by multiplying, so black stays black.
-    const shadows = mix(vec3(0.965, 1.005, 1.045), vec3(1), smoothstep(0.02, 0.6, luma));
-    const highlights = mix(vec3(1), vec3(1.035, 1.005, 0.965), smoothstep(0.6, 3, luma));
-    c.mulAssign(shadows.mul(highlights));
-    // Contrast about middle grey, every channel together.
-    c.mulAssign(pow(max(luma, 0.0001).div(0.18), contrast.sub(1)));
-    const grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    const top = max(max(c.r, c.g), c.b);
-    const chroma = top.sub(min(min(c.r, c.g), c.b));
-    const vibrance = float(0.1).mul(float(1).sub(chroma.div(max(top, 0.0001))));
-    c.assign(max(mix(vec3(grey), c, saturation.add(vibrance)), vec3(0)));
-    return vec4(c, 1);
-  })();
-  const pipelines = {
-    balanced: new RenderPipeline(renderer, graded(false)),
-    high: new RenderPipeline(renderer, graded(true)),
-  };
-
-  let preset: Preset = "low";
-
   function apply(next: Preset): void {
-    preset = next;
     const lit = next !== "low";
     if (lit) {
       sky.setOutput({ exposure: SLICE.sky.exposure, shoulder: false });
@@ -240,15 +192,13 @@ export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, camera:
       fill.color.set(SLICE.fill.sky);
       fill.groundColor.set(SLICE.fill.ground);
       fill.intensity = SLICE.fill.intensity;
-      renderer.toneMapping = ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1;
+      pipeline.exposure.value = SLICE.exposure;
     } else {
-      sky.setOutput({ exposure: SKY.exposure, shoulder: SKY.shoulder });
       scene.environment = null;
       sun.color.set(LIGHTING.sun.colour);
       sun.intensity = LIGHTING.sun.intensity;
       fill.intensity = LIGHTING.ambient.intensity;
-      renderer.toneMapping = NoToneMapping;
+      pipeline.exposure.value = PIPELINE.exposure;
     }
   }
   apply("low");
@@ -257,10 +207,6 @@ export function createSliceFrame(renderer: WebGPURenderer, scene: Scene, camera:
     async setPreset(next) {
       apply(next);
       await Promise.resolve();
-    },
-    render() {
-      if (preset === "low") renderer.render(scene, camera);
-      else pipelines[preset].render();
     },
   };
 }
