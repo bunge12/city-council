@@ -309,10 +309,20 @@ function facingNode(dir: Node<"vec3">): Node<"float"> {
   return clamp(dot(across.div(max(length(across), 1e-6)), sunAcrossU).mul(0.5).add(0.5), 0, 1) as unknown as Node<"float">;
 }
 
-/** The horizon's colour in the view direction `dir`, as `horizonColour` works it out. */
-function horizonNode(dir: Node<"vec3">): Node<"vec3"> {
-  return mix(awayU, towardU, pow(facingNode(dir), towardPowerU)) as unknown as Node<"vec3">;
+/**
+ * The horizon's colour in the view direction `dir`, as `horizonColour` works
+ * it out, from the sky's colours in use or the `toward` and `away` given.
+ */
+function horizonNode(dir: Node<"vec3">, toward: Node<"color"> = towardU, away: Node<"color"> = awayU): Node<"vec3"> {
+  return mix(away, toward, pow(facingNode(dir), towardPowerU)) as unknown as Node<"vec3">;
 }
+
+// The horizon's colours as the screen shows them, Low's sky output, for the overlays' haze. An overlay is drawn over
+// the render pipeline's tone mapping (pipeline.ts, M5.5-04), so it hazes toward the colour the far city is shown in,
+// not the light the tone mapping takes in: `PIPELINE.sky` is set so the two match.
+const shownColours = skyColours(LIGHTING.sun.direction);
+const shownTowardU = uniform(new Color().setRGB(...shownColours.toward, LinearSRGBColorSpace));
+const shownAwayU = uniform(new Color().setRGB(...shownColours.away, LinearSRGBColorSpace));
 
 /**
  * The share of the haze a material takes, as its `userData.hazeShare`: 1 when
@@ -356,7 +366,12 @@ const hazeFog = Fn((builder: { material?: Material | null }) => {
   const depth = hazeDensityU.mul(max(dist.sub(hazeStartU), 0)).mul(mean);
   let amount: Node<"float"> = float(1).sub(exp(depth.mul(depth).negate())) as unknown as Node<"float">;
   if (share !== undefined && share !== 1) amount = amount.mul(share) as unknown as Node<"float">;
-  return vec4(mix(output.rgb, horizonNode(toFrag), amount), output.a);
+  // An overlay's own colour is shown as it is, so its haze is the horizon as shown; the rest is light, hazed by the light.
+  // A road takes it only where its traffic colour covers it (`overlayCover`, pipeline.ts).
+  const cover = builder.material?.userData["overlayCover"] as Node<"float"> | number | undefined;
+  const lit = horizonNode(toFrag);
+  const horizon = cover === undefined ? lit : cover === 1 ? horizonNode(toFrag, shownTowardU, shownAwayU) : mix(lit, horizonNode(toFrag, shownTowardU, shownAwayU), cover);
+  return vec4(mix(output.rgb, horizon, amount), output.a);
 });
 
 /** The model's uniforms: what it works out from the sun alone. */
