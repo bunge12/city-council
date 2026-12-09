@@ -77,9 +77,12 @@ export class LitMaterial extends MeshStandardNodeMaterial {
   }
 
   override copy(source: LitMaterial): this {
-    // NodeMaterial's copy takes every field, `physical` and `userData` with them, and shares the nodes.
     super.copy(source);
     this.physical = source.physical;
+    // NodeMaterial's copy sends userData through JSON, which turns a node kept there into a plain object: the
+    // road surface keeps its haze share there as a node (sky.ts, `hazeLess`), and its twin then built a broken mix.
+    // The same nodes, as the material's own node fields are shared.
+    this.userData = { ...source.userData };
     return this;
   }
 }

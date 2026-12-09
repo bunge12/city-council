@@ -76,6 +76,9 @@ describe("a lit material", () => {
     const m = litMaterial();
     m.colorNode = float(0.5);
     m.userData["overlayCover"] = 1;
+    // A node kept in userData, as hazeLess keeps the road surface's haze share, stays that node.
+    const share = float(0.35);
+    m.userData["hazeShare"] = share;
     setFinish(m, MATERIALS.cars);
     const twin = physicalTwin(m, true);
     expect(twin).not.toBe(m);
@@ -84,6 +87,7 @@ describe("a lit material", () => {
     expect(twin.colorNode).toBe(m.colorNode);
     expect(twin.roughnessNode).toBe(m.roughnessNode);
     expect(twin.userData["overlayCover"]).toBe(1);
+    expect(twin.userData["hazeShare"]).toBe(share);
     // A switch does not reach the twin: it stands for the material as the switch will make it.
     setPhysicalMaterials(true);
     setPhysicalMaterials(false);
