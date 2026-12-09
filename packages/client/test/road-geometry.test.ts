@@ -1546,6 +1546,29 @@ describe("a ramp leaving a highway along its length", () => {
     }
   });
 
+  it("keeps a ramp's gore short of the cut of a next junction that gets the usual junction", () => {
+    // Ramp nodes at x and x + 45, and a taper to an avenue at x + 75: the middle junction's ramp toward the taper has no room for its gore.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    for (const [from, to] of [
+      [x - 150, x],
+      [x, x + 45],
+      [x + 45, x + 75],
+    ] as const)
+      build(state, [from, z], [to, z], "highway");
+    build(state, [x + 75, z], [x + 250, z], "avenue");
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
+    build(state, [x + 45, z], [x - 105, z - 100], "highwayRamp");
+    build(state, [x + 45, z], [x + 195, z + 100], "highwayRamp");
+    const net = state.roads;
+    const b = junctionAt(net, nodeAt(net, x + 45, z));
+    expect(b?.gores).toBeUndefined();
+    const between = roadSegmentsAt(net, nodeAt(net, x, z)).find((seg) => net.segA[seg] === nodeAt(net, x + 45, z) || net.segB[seg] === nodeAt(net, x + 45, z)) ?? -1;
+    const cut = 45 - trimAt(b ?? null, between);
+    for (const g of junctionAt(net, nodeAt(net, x, z))?.gores ?? []) expect(g.open[1]).toBeLessThanOrEqual(cut);
+  });
+
   it("leaves ramps whose gores would overlap on one side of the highway, or run past the next junction's cut, to the usual junction", () => {
     // An off-ramp to the south, and 48 m on an on-ramp from the south-west whose gore would cover the same stretch of kerb.
     const same = pieces("ground", [], [

@@ -1017,10 +1017,13 @@ function taperJunction(net: RoadNet, node: number, x: number, z: number, arms: r
  * past the end of a half that stops there, past the middle of one that
  * meets a usual junction, or, where it meets another junction of gores,
  * past that junction's cut or over one of its gores on the same side.
- * That last is judged on both junctions' gores as `neighbours` false finds
- * them, with no such check, so the two junctions judge it alike.
+ * `depth` is how many junctions along each half are judged in turn: the
+ * next junction is judged with its own neighbours at one less, and at
+ * none it fits any gore. Where the next junction would get the usual
+ * junction, the gore keeps to the middle of the run, short of any cut it
+ * makes there.
  */
-function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[], neighbours = true): Junction | null {
+function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[], depth = GORE_DEPTH): Junction | null {
   const k = arms.length;
   if (k < 2) return null;
   let pair: [number, number] | null = null;
@@ -1065,14 +1068,14 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   const endOf = (i: number): RunEnd | null => {
     let e = ahead.get(i);
     if (e === undefined) {
-      e = runEnd(net, runOf(i));
+      e = runEnd(net, runOf(i), depth - 1);
       ahead.set(i, e);
     }
     return e;
   };
   /** Whether a gore may open `from` to `to` metres along half `i`'s run on its `side`. */
   const fits = (i: number, side: number, from: number, to: number): boolean => {
-    if (!neighbours) return true;
+    if (depth <= 0) return true;
     const run = runOf(i);
     const end = endOf(i);
     if (!end) return to <= run.share;
@@ -1278,19 +1281,22 @@ interface RunEnd {
   gores: { side: number; from: number; to: number }[];
 }
 
+/** How many junctions along a highway a gore is judged against in turn: the next one, judged against its own next ones. */
+const GORE_DEPTH = 2;
+
 /**
  * The junction of gores at run `run`'s far end, as `goreJunction` finds it
- * with no check against its own neighbours, or null where the run stops at
- * a dead end, short of its next junction, or at a junction of another kind.
+ * judged `depth` junctions on, or null where the run stops at a dead end,
+ * short of its next junction, or at a junction of another kind.
  */
-function runEnd(net: RoadNet, run: ThroughRun): RunEnd | null {
+function runEnd(net: RoadNet, run: ThroughRun, depth: number): RunEnd | null {
   if (!run.end) return null;
   const { node, length } = run.end;
   const arms = armsAt(net, node);
   if (arms.length < 2) return null;
   const k = arms.length;
   if (taperArms(arms, arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm)))) return null;
-  const j = goreJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms, false);
+  const j = goreJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms, depth);
   if (!j?.gores) return null;
   const via = (run.legs[run.legs.length - 1] as Leg).path.seg;
   const at = j.segs.indexOf(via);
@@ -3156,9 +3162,17 @@ function drawGore(
  * the gore's side, between its tip and its far corner, as `goreJunction`
  * measured them.
  */
+/** Each gore's through road, kept while the gore is: `inGoreOpening` asks for it at every step of a railing. */
+const goreRoads = new WeakMap<Gore, ThroughRoad>();
+
 function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number, from = 0): boolean {
   for (const g of j.gores ?? []) {
-    const q = throughPlace(goreRoad(net, j, g), x, z);
+    let road = goreRoads.get(g);
+    if (!road) {
+      road = goreRoad(net, j, g);
+      goreRoads.set(g, road);
+    }
+    const q = throughPlace(road, x, z);
     if (q.u > g.open[0] && q.u < g.open[1] && q.lat * g.side > from) return true;
   }
   return false;
@@ -3920,8 +3934,15 @@ export class RoadChunks {
       }
     }
     // A changed node or road can also change a gore at the next junction along a road running on past plain nodes.
+    // A gore is judged against the next junctions along the highway in turn, so a change can reach that many on.
     const touched = new Set([...nodes, ...ends]);
-    for (const node of [...touched]) this.runEnds(net, node, touched);
+    let frontier = [...touched];
+    for (let hop = 0; hop <= GORE_DEPTH && frontier.length > 0; hop++) {
+      const next = new Set<number>();
+      for (const node of frontier) this.runEnds(net, node, next);
+      frontier = [...next].filter((n) => !touched.has(n));
+      for (const n of frontier) touched.add(n);
+    }
     for (const node of touched) this.junctionReach(net, node, dirty);
     return dirty;
   }
