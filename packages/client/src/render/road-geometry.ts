@@ -1019,11 +1019,13 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   const k = arms.length;
   if (k < 2) return null;
   let pair: [number, number] | null = null;
+  // Only the widest roads can run through: two ramps leaving in line on either side are not a through road.
+  const widestHalf = Math.max(...arms.map((a) => a.half));
   for (let i = 0; i < k; i++) {
     for (let j = i + 1; j < k; j++) {
       const a = arms[i] as Arm;
       const b = arms[j] as Arm;
-      if (a.type.id !== b.type.id || a.dx * b.dx + a.dz * b.dz > -Math.cos(ROADS.gores.maxBend)) continue;
+      if (a.half < widestHalf - 1e-6 || a.type.id !== b.type.id || a.dx * b.dx + a.dz * b.dz > -Math.cos(ROADS.gores.maxBend)) continue;
       // Two such pairs are a crossing, not a road running through.
       if (pair) return null;
       pair = [i, j];
@@ -2965,10 +2967,11 @@ function drawGore(
 
 /**
  * Whether (x, z) lies in one of junction `j`'s gores' openings off the
- * through road's kerb: across the kerb on the gore's side, between its tip
- * and its far corner, as `goreJunction` measured them.
+ * through road's kerb: more than `from` metres out from its centre line on
+ * the gore's side, between its tip and its far corner, as `goreJunction`
+ * measured them.
  */
-function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number): boolean {
+function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number, from = 0): boolean {
   for (const g of j.gores ?? []) {
     const seg = j.segs[g.through] ?? 0;
     const f = segPath(net, seg);
@@ -2976,7 +2979,7 @@ function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number): boolean
     const back = j.segs[g.back] ?? 0;
     const road = j.bend ? throughRoad(f, fromA, f, fromA, j.x, j.z, true) : throughRoad(f, fromA, segPath(net, back), net.segA[back] === j.node, j.x, j.z);
     const q = throughPlace(road, x, z);
-    if (q.u > g.open[0] && q.u < g.open[1] && q.lat * g.side > 0) return true;
+    if (q.u > g.open[0] && q.u < g.open[1] && q.lat * g.side > from) return true;
   }
   return false;
 }
@@ -3019,7 +3022,6 @@ function drawBend(
     for (let k = 0; k + 3 < b.outer.length; k += 2) {
       const a = { x: b.outer[k] ?? 0, z: b.outer[k + 1] ?? 0 };
       const c = { x: b.outer[k + 2] ?? 0, z: b.outer[k + 3] ?? 0 };
-      if (inGoreOpening(net, j, (a.x + c.x) / 2, (a.z + c.z) / 2)) continue;
       let nx = -(c.z - a.z);
       let nz = c.x - a.x;
       const len = Math.hypot(nx, nz);
@@ -3030,7 +3032,15 @@ function drawBend(
         nx = -nx;
         nz = -nz;
       }
-      railingPiece(surface, a, c, deckY(a.x, a.z), deckY(c.x, c.z), nx, nz);
+      // In short steps, so the railing stops where a gore's opening starts rather than a whole piece early or late.
+      const steps = Math.max(1, Math.ceil(len / ROADS.gores.railStep));
+      const at = (s: number) => ({ x: a.x + ((c.x - a.x) * s) / steps, z: a.z + ((c.z - a.z) * s) / steps });
+      for (let s = 0; s < steps; s++) {
+        const p = at(s);
+        const q = at(s + 1);
+        if (inGoreOpening(net, j, (p.x + q.x) / 2, (p.z + q.z) / 2)) continue;
+        railingPiece(surface, p, q, deckY(p.x, p.z), deckY(q.x, q.z), nx, nz);
+      }
     }
     const under = linearRgb(r.underside);
     const down: [number, number, number] = [0, -1, 0];
@@ -3042,6 +3052,12 @@ function drawBend(
     }
     const mid = lit(surface, j.x, deckY(j.x, j.z) - r.deckDepth, j.z, under, down);
     for (let k = 0; k < low.length; k++) face(surface, mid, low[k] ?? 0, low[(k + 1) % low.length] ?? 0, low[(k + 1) % low.length] ?? 0, down);
+    // A pier under the node, as a usual raised junction has: the halves stand none at their ends.
+    const seg = j.segs[b.through[0]] ?? 0;
+    const f = segPath(net, seg);
+    const top = deckY(j.x, j.z);
+    const groundY = heightAt(terrain, j.x, j.z);
+    if (top - r.deckDepth > groundY) pier(surface, f, net.segA[seg] === j.node ? 0 : f.length, top, groundY);
   }
 
   // Each solid line, as an offset across the half to the left of the way away from the node, at its cut.
@@ -3080,7 +3096,9 @@ function drawBend(
     if (!match) continue;
     const lo = mitre(o - width / 2);
     const hi = mitre(o + width / 2);
-    if (inGoreOpening(net, j, lo.m.x, lo.m.z) || inGoreOpening(net, j, hi.m.x, hi.m.z)) continue;
+    // Only the edge line by a gore gives way to it, as along the halves; the centre lines run on.
+    const kerbward = carriageHalf(ea.f.type) / 2;
+    if (inGoreOpening(net, j, lo.m.x, lo.m.z, kerbward) || inGoreOpening(net, j, hi.m.x, hi.m.z, kerbward)) continue;
     const v = (q: { x: number; z: number }) => markings.vertex(q.x, y(q.x, q.z) + markLift, q.z, paint.rgb);
     markings.quad(v(lo.pa), v(lo.m), v(hi.m), v(hi.pa));
     markings.quad(v(lo.m), v(lo.pb), v(hi.pb), v(hi.m));

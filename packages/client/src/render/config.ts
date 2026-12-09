@@ -302,11 +302,13 @@ export const ROADS = {
    * road of no sidewalks gets with no narrow road leaving too. A gore that
    * starts before its half's cut there is measured against that half's
    * kerb run on straight, and only while that strays from the other half's
-   * by at most `bendSlack` metres. A narrow road leaving at an angle whose
+   * by at most `bendSlack` metres. The wedge's railing is cut into pieces
+   * of at most `railStep` metres, so it stops near where a gore opens it.
+   * A narrow road leaving at an angle whose
    * sine is under `minSine` would need too long a gore, and gets the usual
    * junction.
    */
-  gores: { maxBend: 0.35, straight: 0.001, bendSlack: 0.3, minSine: 0.2 },
+  gores: { maxBend: 0.35, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2 },
   /**
    * Zebra crossings, on each road at a junction of three or more (issue 87).
    * Metres: the crossing starts `gap` past the junction and is `length`

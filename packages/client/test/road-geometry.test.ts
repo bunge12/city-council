@@ -1637,6 +1637,19 @@ describe("a ramp leaving a highway along its length", () => {
     expect(colourNear(z + edge)).not.toBeNull();
   });
 
+  it("gives two ramps leaving on either side in nearly one line a gore each, not a crossing", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    // About 34 degrees off the highway to the south-east and 45 to the north-west: 11 degrees off one line.
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
+    build(state, [x, z], [x - 100, z - 100], "highwayRamp");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(net, node)?.gores).toHaveLength(2);
+  });
+
   it("keeps the usual junction where a road crosses the highway's line or no road runs through", () => {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
