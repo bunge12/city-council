@@ -1671,6 +1671,23 @@ describe("a ramp leaving a highway along its length", () => {
     }
   });
 
+  it("keeps a usual junction to half the highway's run on to a junction of gores past a node where it only runs on", () => {
+    // A highway from a sharp corner 100 m west, split 10 m short of a ramp's node: the corner wants more than half of the 110 m run.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 100, z], [x - 10, z], "highway");
+    build(state, [x - 10, z], [x, z], "highway");
+    build(state, [x, z], [x + 300, z], "highway");
+    build(state, [x - 100, z], [x + 73, z - 100], "highway");
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
+    const net = state.roads;
+    const u = junctionAt(net, nodeAt(net, x - 100, z));
+    const a = roadSegmentsAt(net, nodeAt(net, x - 100, z)).find((seg) => net.segA[seg] === nodeAt(net, x - 10, z) || net.segB[seg] === nodeAt(net, x - 10, z)) ?? -1;
+    expect(trimAt(u, a)).toBeLessThanOrEqual(55 + 1e-6);
+    expect(junctionAt(net, nodeAt(net, x, z))?.gores).toHaveLength(1);
+  });
+
   it("cuts a ramp back past the middle of its first piece where the piece after it runs on in line", () => {
     // A highway that ends where two ramps leave it, one on in line and one off to the south in two pieces, the first 27.3 m.
     const state = createBareState(SEED);
