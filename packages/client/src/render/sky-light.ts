@@ -3,6 +3,10 @@
 // read for their ambient and specular light, at a preset with `skyLight`.
 // The sun does not move, so the environment is built once when such a
 // preset is switched to, and freed at Low. It is never drawn per frame.
+// The PMREM generator, with its 256 texel cube and its shaders, is kept
+// after the first bake, so a later switch up bakes without compiling. The
+// first bake builds those shaders in the switch's handler: a pause of the
+// page then, never of a frame already drawing.
 //
 // Taken from the vertical slice's baked light (look-slice.ts, M5.5-02),
 // itself after Slop New York's js/lighting.js (MIT License, Copyright (c)

@@ -77,10 +77,9 @@ export class LitMaterial extends MeshStandardNodeMaterial {
   }
 
   override copy(source: LitMaterial): this {
+    // NodeMaterial's copy takes every field, `physical` and `userData` with them, and shares the nodes.
     super.copy(source);
     this.physical = source.physical;
-    // NodeMaterial's copy leaves userData out; the render pipeline reads its overlay mark from there.
-    this.userData = { ...source.userData };
     return this;
   }
 }

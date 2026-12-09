@@ -221,6 +221,13 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   let request = 0;
 
   let environment: SkyEnvironment | null = null;
+  /** Compiles running now: the environment is not freed under one that reads it. */
+  let compiling = 0;
+
+  /** Frees the environment when the preset on screen does not light with it and no compile reads it. */
+  function freeEnvironment(): void {
+    if (!settings.skyLight && compiling === 0) environment?.dispose();
+  }
 
   /** Sets the sun and the fill up as `next` lights them. Uniforms only: no shader changes. */
   function apply(next: LightingSettings, light: DirectionalLight, fill: HemisphereLight): void {
@@ -291,10 +298,15 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     const mine = ++request;
     const next = lightingFor(preset, backend);
     if (newShaders(settings, next) && camera) {
+      compiling++;
       try {
         await compileFor(next, camera);
       } catch {
         // The switch still lands; its shaders then compile on the frame that needs them.
+      } finally {
+        compiling--;
+        // A switch to Low that landed meanwhile left the environment for this compile to finish with.
+        freeEnvironment();
       }
     }
     return mine === request;
@@ -307,7 +319,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     scene.environment = environmentFor(settings);
     scene.environmentIntensity = LIGHTING.skyLit.environment;
     // Low holds no environment: it is baked again at the next switch up.
-    if (!settings.skyLight) environment?.dispose();
+    freeEnvironment();
   }
 
   return {
