@@ -1,5 +1,5 @@
 {
-  "_about": "Which spec files each Playwright project runs, read by playwright.config.ts and by scripts/e2e-shard.mjs, which deals the work of the chromium, roads, perf and evidence projects out to CI runners. `walkthrough` is a pattern of file names; the rest are lists of them. The chromium project runs every other spec file. `seconds` is how long each file of the chromium, perf and evidence projects takes on a CI runner with one worker, first attempts only. `testSeconds` is the same for each test of the roads project, which is dealt out test by test, named by its file and titles as Playwright's --test-list reads them. Do not edit either by hand: the weekly e2e timings run (.github/workflows/e2e-timings.yml, scripts/e2e-timings.mjs) takes them from the e2e-times.json files the CI jobs upload, and opens a pull request; `_timings` says which runs they came from (issue #229). A new spec file or roads test with no figure fails CI with a message that says what to add. The figures before the first weekly run came from single CI runs, by hand, from 16 to 19 November 2026, and the roads tests, frontage-ends.spec.ts, homes.spec.ts and undo-built-ground.spec.ts, which had none, from run 44562541789 (19 November 2026). guides.spec.ts, two-tabs.spec.ts and construction.spec.ts are estimates since issue #226 turned on cheap frames: their seconds before it times the ratio of their seconds after to before in the development container (4-core Xeon at 2.1 GHz, one worker, 19 November 2026, on main at d891dcd), 25/52, 24/47 and 19/36. The other files got cheaper too and keep their figures until the weekly run replaces them. `perf` and `evidence` are the files of those projects (issue #225): they run nightly, after each push to main and on pull requests that touch the renderer or carry the `perf` or `evidence` label, and they do not gate a merge (.github/workflows/perf.yml).",
+  "_about": "Which spec files each Playwright project runs, read by playwright.config.ts and by scripts/e2e-shard.mjs, which deals the work of the chromium, roads, perf and evidence projects out to CI runners. `walkthrough` is a pattern of file names; the rest are lists of them. The chromium project runs every other spec file. `seconds` is how long each file of the chromium, perf and evidence projects takes on a CI runner with one worker, first attempts only. `testSeconds` is the same for each test of the roads project, which is dealt out test by test, named by its file and titles as Playwright's --test-list reads them. Do not edit either by hand: the weekly e2e timings run (.github/workflows/e2e-timings.yml, scripts/e2e-timings.mjs) takes them from the e2e-times.json files the CI jobs upload, and opens a pull request; `_timings` says which runs they came from (issue #229). A new spec file or roads test with no figure fails CI with a message that says what to add. The figures before the first weekly run came from single CI runs, by hand, from 16 to 19 November 2026, and the roads tests, frontage-ends.spec.ts, homes.spec.ts and undo-built-ground.spec.ts, which had none, from run 44562541789 (19 November 2026). The four look-lab files, split from look-lab.spec.ts by issue #711, are estimates from perf.yml runs 48299909977 (an EPYC 9V45, before #658) and 48300408165 (an EPYC 7763, after it), each test's time divided by its CPU's time against plan in CONTRIBUTING.md, with WebGL 2 and the scale city taken 30% slower at Balanced and High for #658's materials, and about ten seconds for each test to open the city. guides.spec.ts, two-tabs.spec.ts and construction.spec.ts are estimates since issue #226 turned on cheap frames: their seconds before it times the ratio of their seconds after to before in the development container (4-core Xeon at 2.1 GHz, one worker, 19 November 2026, on main at d891dcd), 25/52, 24/47 and 19/36. The other files got cheaper too and keep their figures until the weekly run replaces them. `perf` and `evidence` are the files of those projects (issue #225): they run nightly, after each push to main and on pull requests that touch the renderer or carry the `perf` or `evidence` label, and they do not gate a merge (.github/workflows/perf.yml).",
   "walkthrough": "walkthrough\\.spec\\.ts$",
   "roads": [
     "roads.spec.ts",
@@ -33,7 +33,10 @@
     "building-looks.spec.ts",
     "presets-forest.spec.ts",
     "through-lots.spec.ts",
-    "look-lab.spec.ts"
+    "look-lab-low.spec.ts",
+    "look-lab-balanced.spec.ts",
+    "look-lab-high.spec.ts",
+    "look-lab-scale.spec.ts"
   ],
   "perfLimit": {
     "_about": "The one time limit of every test in the perf project, in minutes (issue #319). A perf test draws 30,000 segments in software at a frame every 1 to 4 seconds, so its time is the runner's speed: cells-scale.spec.ts took 4.2 minutes on a fast runner and 15.9 on an AMD EPYC 7763. The limits were raised by hand three times in four days (#257, #290, #295), each to just past the last slow run, and #318 proposed a fourth. The limit only has to stop a test that hangs, so there is one, well past the slowest run, and no spec sets its own: playwright.config.ts gives it to the perf project. scripts/check-e2e-timeouts.mjs fails when a perf spec sets a limit at all, when the limit is under timesSeconds times the longest perf file's `seconds` above, and when perf.yml's job cannot hold it. When that check fails after the weekly timings change, split or cheapen the spec that grew before raising testMinutes.",
@@ -95,7 +98,10 @@
     "land-value.spec.ts": 33,
     "levels.spec.ts": 27,
     "loading-screen.spec.ts": 25,
-    "look-lab.spec.ts": 675,
+    "look-lab-balanced.spec.ts": 780,
+    "look-lab-high.spec.ts": 860,
+    "look-lab-low.spec.ts": 340,
+    "look-lab-scale.spec.ts": 210,
     "money.spec.ts": 26,
     "overlay-colours.spec.ts": 90,
     "plan-mode.spec.ts": 53,

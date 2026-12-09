@@ -60,6 +60,12 @@ function siteBuilding(state: SimState): number {
   return best;
 }
 
+/**
+ * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
+ * preset and backend (#711), named before the lab city is built.
+ */
+export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "district"] as const;
+
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
   const midZ = (DOWNTOWN.z0 + DOWNTOWN.z1) / 2;

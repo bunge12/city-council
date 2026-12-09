@@ -1,4 +1,4 @@
-// `pnpm look` (M5.5-01, #654): runs the look lab (e2e/look-lab.spec.ts) and
+// `pnpm look` (M5.5-01, #654): runs the look lab (e2e/look-lab*.spec.ts) and
 // writes one HTML contact sheet of its pictures, test-results/look-lab/index.html,
 // beside them. A look pull request publishes that folder as its browser
 // evidence.
@@ -76,7 +76,7 @@ function portBusy(port) {
 
 /** Runs the lab in checkout `cwd`, its pictures to `out`, with `look` in every address when given. Returns Playwright's exit status: a picture drawn twice that differed fails it, and the pictures are still there. */
 function runLab(cwd, out, backend, look = null) {
-  const playwright = ["exec", "playwright", "test", "--project", "evidence", "--no-deps", "--workers=1", "look-lab.spec.ts", ...(backend ? ["-g", `on ${backend}`] : [])];
+  const playwright = ["exec", "playwright", "test", "--project", "evidence", "--no-deps", "--workers=1", "look-lab", ...(backend ? ["-g", `on ${backend}`] : [])];
   const headless = process.platform === "linux" && !process.env.DISPLAY;
   // Only the dev server: the lab does not use the production build, which takes minutes to make.
   const env = { ...process.env, LOOK_LAB_DIR: out, E2E_DEV_SERVER_ONLY: "1", ...(look ? { LOOK_LAB_LOOK: look } : {}) };
@@ -93,7 +93,8 @@ function runBefore(ref, backend) {
   try {
     if (run("git", ["worktree", "add", "--detach", tree, ref], { cwd: root }) !== 0) throw new Error(`could not check out ${ref}`);
     added = true;
-    if (!existsSync(join(tree, "e2e", "look-lab.spec.ts"))) throw new Error(`${ref} has no look lab (e2e/look-lab.spec.ts): pick a commit since #654`);
+    // One spec file until #711 split it in four, look-lab-<preset>.spec.ts and look-lab-scale.spec.ts.
+    if (!existsSync(join(tree, "e2e", "look-lab.spec.ts")) && !existsSync(join(tree, "e2e", "look-lab.ts"))) throw new Error(`${ref} has no look lab (e2e/look-lab.spec.ts): pick a commit since #654`);
     if (run("pnpm", ["install", "--frozen-lockfile"], { cwd: tree }) !== 0) throw new Error(`pnpm install failed at ${ref}`);
     const status = runLab(tree, out, backend);
     if (status !== 0) console.warn(`look: the lab at ${ref} failed (exit ${status}); the sheet uses the pictures it took`);
