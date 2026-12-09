@@ -94,6 +94,75 @@ export const DECOR = {
 } as const;
 
 /**
+ * The ground's cover at Balanced and High (`groundCover` in
+ * VISUAL_FEATURES, M5.5-08): the terrain material picks sand, meadow,
+ * scrub or rock from the height above the water, the slope and the
+ * distance to the water, blended at the edges and broken up by noise
+ * (ground-cover.ts). Low keeps the height and slope colours of
+ * terrain-material.ts. Colours are sRGB hex.
+ */
+export const GROUND_COVER = {
+  colours: {
+    /** Meadow on flat ground, between its two by a broad noise, so a field has drier and greener patches. */
+    meadow: 0x7c9c4c,
+    meadowDry: 0x9aa860,
+    /** Scrub on gentle slopes: low bushes, darker and browner than the meadow. */
+    scrub: 0x66703f,
+    scrubDark: 0x525d34,
+    /** Bare rock on steep slopes, between its two by a fine noise. */
+    rock: 0x8b857b,
+    rockDark: 0x6c665e,
+    /** Sand at the shore. */
+    sand: 0xd8ca9c,
+  },
+  /**
+   * The ground's slope, as the up part of its normal (1 is flat): at or
+   * above `to` it is none of the cover, at or below `from` all of it, and
+   * blended between. 0.93 is about 22 degrees, 0.98 about 11, 0.86 about 31.
+   */
+  scrub: { from: 0.93, to: 0.98 },
+  rock: { from: 0.78, to: 0.86 },
+  /**
+   * Sand: all of it within `from` metres of the water and none past `to`,
+   * on ground no higher than `topFrom` metres over the water, fading out by
+   * `topTo`. A cliff at the shore is rock: rock covers sand.
+   */
+  sand: { from: 16, to: 40, topFrom: 2.5, topTo: 6 },
+  /** Distances to the water past this, in metres, read as this: the texture holds no more. */
+  shoreReach: 64,
+  /**
+   * How far the noise moves each edge: the slope edges by this much of the
+   * normal's up part, the sand's by this many metres, either way.
+   */
+  jitter: { slope: 0.025, shore: 10 },
+  /** Metres across a patch of the broad noise, and of the fine noise that breaks the edges. */
+  patchMetres: 180,
+  detailMetres: 30,
+  /** Camera distance in metres over which the fine noise fades out, so it does not shimmer from far away. */
+  detailFade: { from: 900, to: 2600 },
+  /** Grass tufts' tints, between which each tuft picks by its shade: the meadow's greens. Low keeps `DECOR`'s. */
+  grassTints: [0x6f9142, 0x9cac5f],
+} as const;
+
+/**
+ * The trees with canopies at Balanced and High (`canopyTrees` in
+ * VISUAL_FEATURES, M5.5-08, ported from Slop New York's js/trees.js): bark
+ * tubes and leaf cards in three levels of detail (trees.ts). A chunk draws
+ * all its trees at one level, by the camera's distance to its centre. Low
+ * keeps the low-poly trees of decor-meshes.ts.
+ */
+export const CANOPY_TREES = {
+  /** Camera distance in metres to a chunk's centre within which its trees draw at the first, then the second level. Past both they draw as cards round the crown. */
+  levels: [300, 1200],
+  /** Share of the distance used as hysteresis, so a chunk on a line does not flicker between levels. */
+  hysteresis: 0.06,
+  /** Which species a broadleaf tree on forest or open land is, by weight (trees.ts `TREE_SPECIES`). The honey locust is a street tree. */
+  forestBroadleaf: { plane: 0.5, elm: 0.5 },
+  /** How far the tint of one tree strays from its species' tints, either way, as a share. */
+  tintSpread: 0.18,
+} as const;
+
+/**
  * Roads on screen. Presentation only: widths and lane counts come from the
  * sim's road types in `packages/sim/balance/roads.json`; this sets how they
  * look. Colours are sRGB hex.
@@ -584,6 +653,10 @@ export const VISUAL_FEATURES = {
   trees: "low",
   /** Grass tufts near the camera. */
   grass: "low",
+  /** The terrain's cover picked from height, slope and distance to the water: sand at the shore, meadow, scrub on gentle slopes and rock on steep ones, and the grass tufts in the meadow's greens (`GROUND_COVER`, M5.5-08). */
+  groundCover: "balanced",
+  /** Trees with bark and a canopy of leaf cards, in three levels of detail, in place of the low-poly trees (`CANOPY_TREES`, M5.5-08, ported from Slop New York). */
+  canopyTrees: "balanced",
   /** Buildings as instanced meshes from the theme's generators near the camera, boxes further out and flat blocks in the city band (issue M2-13). */
   buildings: "low",
   /** One fixed sun, lighting terrain, roads and trees from one side. */

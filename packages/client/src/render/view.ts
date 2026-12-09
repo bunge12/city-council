@@ -22,14 +22,15 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MATERIALS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MATERIALS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createBuildingLayer, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
-import { createDecorLayer, type DecorLayer } from "./decor-meshes";
+import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
+import { setGroundCover } from "./ground-cover";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
@@ -293,6 +294,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   pipeline = frame;
   // The sky's light on the city at Balanced and High (M5.5-05), baked from the sky at the first switch to them.
   lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
+  /** How `preset` draws the decoration (M5.5-08). */
+  const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend) });
+  setGroundCover(false);
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
 
@@ -401,7 +405,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     roads.setBand(band, height);
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
-    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null));
+    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null), decorLook(lighting.preset()));
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;
     cells?.setBand(band);
     cells?.setVisible(cellsVisible);
@@ -711,10 +715,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       // One after the other: two shader compiles at once on one renderer left it drawing nothing to the canvas.
       // The light lands last, with no frame between it and the pipeline's tone mapping, which is tuned to it:
       // the sky-lit sun drawn without its exposure would flash the frame white, and Low's under it dark.
+      // The canopy trees' material joins the scene first, so the lighting's precompile builds its shaders (M5.5-08).
+      terrainRoot?.decor.prepare(decorLook(preset));
       const ready = await lighting.prepare(preset);
       if (ready && mine === presetRequest) await sky.setPreset(preset);
       if (ready && mine === presetRequest) await frame.setPreset(preset);
-      if (ready && mine === presetRequest) lighting.land(preset);
+      if (ready && mine === presetRequest) {
+        lighting.land(preset);
+        // The ground's cover is a uniform; the decoration builds each chunk again in the new look.
+        setGroundCover(featureOn("groundCover", preset, backend));
+        terrainRoot?.decor.setLook(decorLook(preset));
+      }
       dirty = true;
     },
     lighting: () => lighting.report(),
