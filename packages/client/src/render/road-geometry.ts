@@ -4048,14 +4048,18 @@ export class RoadChunks {
   /**
    * Chunks the junction at `node` can reach: its own, and each road's
    * stretch it may cut back or open a gore over, which runs on past plain
-   * nodes.
+   * nodes, but no further than `junctionAt` lets it cut.
    */
   private junctionReach(net: RoadNet, node: number, into: Set<number>): void {
     if (!liveNode(net, node)) return;
     into.add(chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0));
     for (const seg of roadSegmentsAt(net, node)) {
       const run = throughRun(net, seg, node);
-      let left = JUNCTION_REACH;
+      // Half its run, or half its first piece, as before; past a plain node,
+      // a gore or a cut carried there may take the first piece and half the next.
+      const [first, second] = run.legs;
+      const most = second ? (first?.path.length ?? 0) + second.path.length / 2 : (first?.path.length ?? 0) / 2;
+      let left = Math.min(JUNCTION_REACH, Math.max(run.share, most));
       for (const { path: f, fromA } of run.legs) {
         if (left <= 0) break;
         const reach = Math.min(left, f.length);
