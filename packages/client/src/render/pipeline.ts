@@ -143,6 +143,35 @@ const coverTarget = Fn((builder: Built) => {
   return vec4(0, 0, 0, output.a);
 });
 
+/** The parts of three.js's SSRNode `weighHits` reaches into: not in its types. */
+interface SsrInternals {
+  _buildSSRMaterial(): void;
+  _ssrMaterial: Material & { fragmentNode: Node<"vec4"> | null };
+}
+
+/**
+ * Makes `node`'s reflection texture hold in alpha the share of the light a
+ * hit takes over, rather than the hit's distance in metres: the square of
+ * how far short of `maxDistance` it is, as SSRNode weakens the hit's colour
+ * by, and nothing on a miss. The texture is drawn at part of the frame's
+ * size, filtered when read and blurred into its mips, so at the edge of
+ * what the rays find, a pixel holds part hit and part miss: its colour then
+ * falls off with how much of it hit, and so does this weight. A distance
+ * did not: a pixel a hundredth hit still read as a whole hit, and the sky
+ * it replaced gave way to a fraction of the colour, a dark outline round
+ * every reflection, flickering with the waves.
+ */
+function weighHits(node: SsrInternals, maxDistance: number): void {
+  const build = node._buildSSRMaterial.bind(node);
+  node._buildSSRMaterial = () => {
+    build();
+    const shaded = node._ssrMaterial.fragmentNode;
+    if (!shaded) return;
+    const along = float(1).sub(shaded.a.div(maxDistance).clamp(0, 1));
+    node._ssrMaterial.fragmentNode = vec4(shaded.rgb, shaded.a.greaterThan(0).select(along.mul(along), 0)) as unknown as Node<"vec4">;
+  };
+}
+
 /** What the pipeline reports, for tests and the debug panel. */
 export interface PipelineReport extends PipelineSettings {
   preset: Preset;
@@ -214,15 +243,13 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
     node.thickness.value = r.thickness;
     node.quality.value = r.quality;
     node.intensity.value = r.intensity;
+    weighHits(node as unknown as SsrInternals, r.maxDistance);
     const found = node as unknown as Node<"vec4">;
-    // A hit holds its distance in metres in alpha, a miss nothing; the blur softens the edge between them. SSRNode
-    // weakens a hit by the square of how far along the ray it is, and that share of the light is what it takes over.
-    const along = float(1).sub(found.a.div(r.maxDistance).clamp(0, 1));
-    const hit = smoothstep(0, 1, found.a).mul(along.mul(along));
     // A rough surface's reflection is blurred, and the blur must not spread it onto a pixel that reflects nothing.
     const reflects = smoothstep(0, 0.02, cover.g);
-    // rgb: what it reflects of the city on screen, already weighted by the surface. a: the share of the light it replaces.
-    reflected = vec4(found.rgb.mul(reflects), hit.mul(cover.g).mul(reflects).clamp(0, 1)) as unknown as Node<"vec4">;
+    // rgb: what it reflects of the city on screen, already weighted by the surface. a: the share of the light it
+    // replaces. Both are filtered alike (`weighHits`), so where a hit gives way to a miss they fade out together.
+    reflected = vec4(found.rgb.mul(reflects), found.a.mul(cover.g).mul(reflects).clamp(0, 1)) as unknown as Node<"vec4">;
     return reflected;
   }
 
