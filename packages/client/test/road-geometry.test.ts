@@ -1448,13 +1448,13 @@ describe("a ramp leaving a highway along its length", () => {
   });
 
   it("meets each road's deck at its cut on a raised usual junction, with railings round its kerbs", () => {
-    // An elevated highway bent at the node, which gets no gore, on ground that is not flat.
+    // An elevated highway bent sharply at the node, about 23 degrees, which gets no gore, on ground that is not flat.
     const [cx, cz] = [4750, 7235];
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
-    build(state, [cx - 250, cz + 15], [cx, cz], "highway", undefined, "elevated1");
-    build(state, [cx, cz], [cx + 250, cz + 15], "highway", undefined, "elevated1");
+    build(state, [cx - 250, cz + 50], [cx, cz], "highway", undefined, "elevated1");
+    build(state, [cx, cz], [cx + 250, cz + 50], "highway", undefined, "elevated1");
     build(state, [cx - 150, cz - 250], [cx, cz], "highwayRamp", undefined, "ground", "elevated1");
     const net = state.roads;
     const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === cx && net.nodeZ[n] === cz) ?? -1;
@@ -1637,6 +1637,19 @@ describe("a ramp leaving a highway along its length", () => {
     expect(colourNear(z + edge)).not.toBeNull();
   });
 
+  it("gives two ramps leaving on either side in nearly one line a gore each, not a crossing", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    // About 34 degrees off the highway to the south-east and 45 to the north-west: 11 degrees off one line.
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
+    build(state, [x, z], [x - 100, z - 100], "highwayRamp");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(net, node)?.gores).toHaveLength(2);
+  });
+
   it("keeps the usual junction where a road crosses the highway's line or no road runs through", () => {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
@@ -1646,6 +1659,91 @@ describe("a ramp leaving a highway along its length", () => {
     const net = state.roads;
     const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     expect(junctionAt(net, node)?.gores).toBeUndefined();
+  });
+
+  /** A highway from the west to the node and on from it, bent there by `drop` metres over 250, with a ramp off it to the south when `ramp`. */
+  function bent(drop: number, level: string, ramp: boolean): { net: RoadNetwork; node: number } {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 250, z], [x, z], "highway", undefined, level);
+    build(state, [x, z], [x + 250, z - drop], "highway", undefined, level);
+    if (ramp) build(state, [x, z], [x + 150, z + 100], "highwayRamp", undefined, level, level);
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    return { net, node };
+  }
+
+  it("runs a highway bent where two of its pieces meet on through the node, with a ramp leaving across a gore", () => {
+    // About 3 degrees, as the road tool's pieces meet.
+    const { net, node } = bent(13, "ground", true);
+    const j = junctionAt(net, node);
+    expect(j?.gores).toHaveLength(1);
+    expect(j?.bend).toBeDefined();
+    // Each half is cut back only to where its inner kerbs meet, well under a metre.
+    for (const i of j?.bend?.through ?? []) expect(j?.trims[i] ?? 99).toBeLessThan(1);
+    expectTiled(net, x - 20, z - 30, x + 60, z + 40, 0.5);
+  });
+
+  it("mitres a bend in a highway, carrying its solid lines across and covering the outside of the bend once", () => {
+    // About 10 degrees.
+    const { net, node } = bent(44, "ground", false);
+    const j = junctionAt(net, node);
+    expect(j?.gores).toEqual([]);
+    expect(j?.bend).toBeDefined();
+    expectTiled(net, x - 30, z - 30, x + 30, z + 30, 0.5);
+    const tris: number[][] = [];
+    // The node lies on a chunk line: the halves are drawn in the chunks on either side of it.
+    for (const chunk of new Set([chunkAt(x - 5, z + 5), chunkAt(x + 5, z - 5)])) {
+      const { positions: p, indices } = buildRoadChunk(net, terrain, chunk, roadSegmentsAt(net, node), [node]).markings;
+      for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
+    }
+    const m = ROADS.markings;
+    const yellow = m.doubleGap / 2 + m.width / 2;
+    const edge = carriageHalf(roadType("highway")) - m.edgeInset;
+    const len = Math.hypot(250, 44);
+    // Away from the node along each half, and its normal.
+    const halves = [
+      { dx: -1, dz: 0 },
+      { dx: 250 / len, dz: -44 / len },
+    ];
+    let missed = 0;
+    for (const h of halves) {
+      for (const [o, from] of [
+        [yellow, 0.1],
+        [-yellow, 0.1],
+        [edge, 2],
+        [-edge, 2],
+      ] as const) {
+        // From where the line meets the other half's to 8 metres along this one, the line is painted throughout.
+        for (let u = from; u < 8; u += 0.25) {
+          const px = x + h.dx * u - h.dz * o;
+          const pz = z + h.dz * u + h.dx * o;
+          if (!tris.some((t) => inside(t, px, pz))) missed++;
+        }
+      }
+    }
+    expect(missed).toBe(0);
+  });
+
+  it("stands a railing along the outside of a bend in an elevated highway, level with its decks", () => {
+    const { net, node } = bent(44, "elevated1", false);
+    const j = junctionAt(net, node);
+    if (!j?.bend) throw new Error("no bend");
+    const surface = buildRoadChunk(net, terrain, chunkAt(x, z), roadSegmentsAt(net, node), [node]).surface.positions;
+    const deck = heightAt(terrain, x, z) + ROAD_LEVELS.elevated1;
+    const near = (qx: number, qz: number, y: number) => {
+      for (let i = 0; i < surface.length; i += 3) if (Math.hypot((surface[i] ?? 0) - qx, (surface[i + 2] ?? 0) - qz) < 0.6 && Math.abs((surface[i + 1] ?? 0) - y) < 0.1) return true;
+      return false;
+    };
+    const outer = j.bend.outer;
+    expect(outer.length).toBeGreaterThanOrEqual(6);
+    for (let k = 0; k + 1 < outer.length; k += 2) {
+      const qx = outer[k] ?? 0;
+      const qz = outer[k + 1] ?? 0;
+      expect(near(qx, qz, deck), `deck at ${qx}, ${qz}`).toBe(true);
+      expect(near(qx, qz, deck + ROADS.bridges.railingHeight), `railing at ${qx}, ${qz}`).toBe(true);
+    }
   });
 });
 
