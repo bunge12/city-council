@@ -138,6 +138,12 @@ export interface Lighting {
   useSkyEnvironment(environment: SkyEnvironment): void;
   /** Moves the shadow map to follow the camera. Call before each frame. */
   update(camera: Camera, groundAt: ((x: number, z: number) => number) | null): void;
+  /**
+   * For tests: draws the preset on screen with or without the sun's shadows, and
+   * nothing else changed, so a test can tell a shadow's edge from a thing's
+   * (e2e/shadow-pan.spec.ts). Stays until called again, across presets.
+   */
+  showShadows(on: boolean): void;
   report(): LightingReport;
 }
 
@@ -237,6 +243,8 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   scene.add(ambient);
 
   let settings: LightingSettings = lightingFor("low", backend);
+  /** False while a test asks for the preset without its shadows. */
+  let shadowsShown = true;
   let centres: Vec3[] | null = null;
   /** Bumped by every setPreset, so a slow compile does not land after a newer choice. */
   let request = 0;
@@ -334,6 +342,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   function land(preset: Preset): void {
     settings = lightingFor(preset, backend);
     apply(settings, sun, ambient, cascades);
+    if (!shadowsShown) sun.castShadow = false;
     setPhysicalMaterials(settings.physical);
     scene.environment = environmentFor(settings);
     scene.environmentIntensity = LIGHTING.skyLit.environment;
@@ -363,6 +372,10 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
       centres = cascadeCentres(eye, [tmpDir.x, tmpDir.y, tmpDir.z], groundAt, shadows, LIGHTING.sun.direction);
       const d = tmpDir.set(...LIGHTING.sun.direction).normalize();
       centres.forEach((at, i) => cascades.place(i, [at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth], at));
+    },
+    showShadows(on) {
+      shadowsShown = on;
+      sun.castShadow = on && settings.shadows !== null;
     },
     report() {
       return {

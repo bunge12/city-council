@@ -15,9 +15,11 @@ import { canvasShot, openPage, openSettings, settle } from "./helpers";
 // which on the ground near the camera is a pixel or more.
 //
 // Not every pixel is ground: a tree trunk shifts by its own depth. The same
-// two poses at Low, which has no shadows, say which pixels move with the
-// ground, and only those are counted. An edge is a shadow edge where Low has
-// no edge.
+// two poses at the same preset with the sun's shadows turned off say which
+// pixels move with the ground, and only those are counted. An edge is a
+// shadow edge where that frame has no edge. Low's frames will not do for the
+// mask: since M5.5-08 (#661) Balanced and High draw other trees and another
+// ground cover, whose leaf edges stand at their own depth.
 
 type Vec3 = [number, number, number];
 interface LightingReport {
@@ -27,7 +29,7 @@ interface LightingReport {
 }
 declare const window: {
   cityCouncil: {
-    view: Promise<{ lighting(): LightingReport }>;
+    view: Promise<{ lighting(): LightingReport; showShadows(on: boolean): void }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void; pickGround(sx: number, sy: number): { x: number; y: number; z: number } | null };
       project(x: number, y: number, z: number): { x: number; y: number };
@@ -147,8 +149,8 @@ interface PanResult {
 
 /**
  * Finds the shadow edges of frame `a` on the ground, and how many of them are not in their place in frame `b`,
- * each row shifted by `shifts`. `lowA` and `lowB` are the same poses at Low: a pixel counts only where Low's two
- * frames agree once shifted (it moves with the ground), and an edge only where Low has none (it is a shadow's).
+ * each row shifted by `shifts`. `lowA` and `lowB` are the same poses without shadows: a pixel counts only where
+ * those two frames agree once shifted (it moves with the ground), and an edge only where they have none (it is a shadow's).
  */
 async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, lowB: Buffer, shifts: [number, number][]): Promise<PanResult> {
   return page.evaluate(
@@ -189,10 +191,10 @@ async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, 
         for (let x = 3; x < w - 3; x++) {
           const x2 = x + sx;
           if (x2 < 3 + within || x2 > w - 4 - within) continue;
-          // Ground: Low's two frames agree here once shifted, a pixel either side as well.
+          // Ground: the shadowless frames agree here once shifted, a pixel either side as well.
           if (Math.abs(at(la, x, y) - sample(lb, x2, y2)) > 6) continue;
           if (Math.abs(at(la, x - 2, y) - sample(lb, x2 - 2, y2)) > 6 || Math.abs(at(la, x + 2, y) - sample(lb, x2 + 2, y2)) > 6) continue;
-          // A shadow's edge: a step here at Balanced, none at Low.
+          // A shadow's edge: a step here with shadows, none without.
           if (step(fa, x, y) < edge || step(la, x, y) > edge / 3) continue;
           edges++;
           // In place: the second frame has the same light within a pixel of where the ground took this one.
@@ -243,11 +245,6 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
   // The ground nearest the camera moves furthest: tens of pixels for a few metres.
   expect(Math.max(...ground.map(([sx]) => Math.abs(sx))), "the pan moves the ground across the screen").toBeGreaterThan(20);
 
-  await setPose(page, from);
-  const lowA = await canvasShot(page);
-  await setPose(page, to);
-  const lowB = await canvasShot(page);
-
   for (const preset of ["balanced", "high"] as const) {
     await usePreset(page, preset);
     await setPose(page, from);
@@ -256,9 +253,18 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     expect(report.shadows).toBe(true);
     await setPose(page, to);
     const b = await canvasShot(page);
+    // The same two poses with the sun's shadows off, for the mask.
+    await page.evaluate(async () => (await window.cityCouncil.view).showShadows(false));
+    await settle(page);
+    const plainB = await canvasShot(page);
+    await setPose(page, from);
+    const plainA = await canvasShot(page);
+    await page.evaluate(async () => (await window.cityCouncil.view).showShadows(true));
     await attach(testInfo, `${preset}, before the pan`, a);
     await attach(testInfo, `${preset}, after the pan`, b);
-    const result = await shadowEdgesMoved(page, a, b, lowA, lowB, shifts);
+    await attach(testInfo, `${preset} without shadows, before the pan`, plainA);
+    await attach(testInfo, `${preset} without shadows, after the pan`, plainB);
+    const result = await shadowEdgesMoved(page, a, b, plainA, plainB, shifts);
     testInfo.annotations.push({ type: `${preset} shadow edges`, description: `${result.moved} of ${result.edges} edge pixels not within ${WITHIN} px of their place` });
     console.log(`${preset}: ${result.moved} of ${result.edges} shadow edge pixels moved after a ${PAN} m pan; differences ${result.quantiles.join(", ")}`);
     // Enough shadow on screen for the check to mean something.
@@ -267,6 +273,4 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     // trunk's edge or the filter's soft edge meets the mask, and 5.6 and 5.9% with the snap turned off.
     expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.04);
   }
-  await attach(testInfo, "low, before the pan", lowA);
-  await attach(testInfo, "low, after the pan", lowB);
 });

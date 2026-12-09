@@ -193,6 +193,8 @@ export interface View {
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
   lighting(): LightingReport;
+  /** For tests: the preset on screen with or without the sun's shadows, nothing else changed (Lighting.showShadows). */
+  showShadows(on: boolean): void;
   /** The sky on screen and whether the haze is on (M5.5-03). */
   sky(): SkyReport;
   /** What the render pipeline does at the preset on screen (M5.5-04). */
@@ -729,6 +731,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       dirty = true;
     },
     lighting: () => lighting.report(),
+    showShadows(on) {
+      lighting.showShadows(on);
+      dirty = true;
+    },
     sky: () => sky.report(),
     pipeline: () => frame.report(),
     gpuTime: () => gpuTimer.report(),
