@@ -12,6 +12,20 @@
 // previews and marks and the plan layer keep the colours Low draws them in,
 // and a legend's swatch matches the map at every preset.
 //
+// The reflections (M5.5-06, High on WebGPU): three.js's SSRNode marches a
+// ray from each pixel that reflects through the scene pass's depth, and
+// where it finds something on screen, that takes the place of the share of
+// the pixel's light the surface reflects, before the grade. How much a pixel
+// reflects and how rough it is go in the cover target's green and blue,
+// which a lit material writes at every preset with the pipeline: its
+// metalness, as far as its roughness lets it reflect, faded out with depth
+// (`reflectionTarget`), and its roughness. So the scene pass's targets and
+// every material's shader are the same at Balanced and High, and the switch
+// between them compiles no material's shader again; the reflection pass's
+// own quads compile on its first frame, as the bloom's do. Where the ray
+// finds nothing on screen the light is left as it is, so the sky's
+// environment each material reflects shows.
+//
 // An overlay's material says it is one through `hazeLess` (sky.ts), which
 // calls `keepOverlayColour`. Every material writes the two overlay targets:
 // an overlay its colour and its cover, anything else nothing, at its own
@@ -28,16 +42,21 @@
 // 0.187's RenderPipeline with its GTAO and denoiser in place of the
 // occlusion Slop New York passes in; no vignette; the overlays drawn over
 // the grade; tone mapping in the pipeline's own output node rather than the
-// renderer's, so the overlays go in after it; settings in `PIPELINE`.
+// renderer's, so the overlays go in after it; settings in `PIPELINE`. The
+// reflections from js/main.js (M5.5-06): its SSR set up as there, without
+// its upscaling, its mask in the cover target's spare channels rather than
+// targets of their own, and weighted by the material's metalness.
 
-import { Fn, dot, float, max, min, mix, mrt, normalView, output, packNormalToRGB, pass, pow, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
+import { Fn, dot, float, max, metalness, min, mix, mrt, normalView, output, packNormalToRGB, pass, positionView, pow, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
 import { acesFilmicToneMapping } from "three/tsl";
 import { BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
+import { ssr } from "three/addons/tsl/display/SSRNode.js";
 import { PIPELINE, SKY, featureOn, type Backend, type Preset } from "./config";
 import { standInScene } from "./lighting";
+import { isLitMaterial } from "./materials";
 import type { Sky } from "./sky";
 
 /** What the pipeline does at a preset: each part on or off. */
@@ -46,6 +65,8 @@ export interface PipelineSettings {
   toneMapping: boolean;
   grade: boolean;
   bloom: boolean;
+  /** Screen space reflections (M5.5-06): High, on WebGPU only. */
+  reflections: boolean;
 }
 
 /** The pipeline's parts at `preset` on `backend`, from `VISUAL_FEATURES`. */
@@ -55,12 +76,13 @@ export function pipelineFor(preset: Preset, backend: Backend): PipelineSettings 
     toneMapping: featureOn("toneMapping", preset, backend),
     grade: featureOn("colourGrade", preset, backend),
     bloom: featureOn("bloom", preset, backend),
+    reflections: featureOn("reflections", preset, backend),
   };
 }
 
 /** Whether `settings` need the scene pass and the post-processing, or the frame draws straight to the canvas. */
 export function usesPipeline(settings: PipelineSettings): boolean {
-  return settings.occlusion || settings.toneMapping || settings.grade || settings.bloom;
+  return settings.occlusion || settings.toneMapping || settings.grade || settings.bloom || settings.reflections;
 }
 
 /** The key `userData` marks an overlay's material by: its cover, 1 or a node. */
@@ -89,7 +111,27 @@ const overlayTarget = Fn((builder: Built) => {
   return vec4(0, 0, 0, output.a);
 });
 
-/** What a material writes to the cover target: how much of the pixel an overlay covers, in red, blended as the colour is. */
+/**
+ * How much a lit material reflects at this pixel, for the reflections: its
+ * metalness, which is the water's Fresnel, as far as its roughness lets it
+ * reflect, faded out with depth. Nothing for a Lambert material or one that
+ * is not lit, nor for an overlay.
+ */
+function reflectionTarget(m: Material | null | undefined): Node<"float"> {
+  if (!m || !isLitMaterial(m) || !m.physical) return float(0);
+  const r = PIPELINE.reflections;
+  const smooth = smoothstep(r.maxRoughness, r.roughFrom, roughness);
+  const near = smoothstep(r.fadeTo, r.fadeFrom, positionView.z.negate());
+  return metalness.mul(smooth).mul(near) as unknown as Node<"float">;
+}
+
+/**
+ * What a material writes to the cover target, blended as the colour is: how
+ * much of the pixel an overlay covers, in red; and in green and blue how much
+ * the pixel reflects (`reflectionTarget`) and how rough it is, for the
+ * reflections (M5.5-06). An overlay reflects nothing, so one over the water
+ * hides the reflection as far as it covers it.
+ */
 const coverTarget = Fn((builder: Built) => {
   const m = builder.material;
   const cover = m?.userData[OVERLAY] as Node<"float"> | number | undefined;
@@ -97,6 +139,7 @@ const coverTarget = Fn((builder: Built) => {
     const c = typeof cover === "number" ? float(cover) : cover;
     return m.transparent ? vec4(1, 0, 0, output.a.mul(c)) : vec4(c, 0, 0, 1);
   }
+  if (m && isLitMaterial(m) && m.physical) return vec4(0, reflectionTarget(m), roughness, output.a);
   return vec4(0, 0, 0, output.a);
 });
 
@@ -158,6 +201,31 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   const overlay = scenePass.getTextureNode("overlay");
   const cover = scenePass.getTextureNode("cover");
 
+  /** The reflections, made the first time a preset asks for them. */
+  let reflected: Node<"vec4"> | null = null;
+  function reflections(): Node<"vec4"> {
+    if (reflected) return reflected;
+    const r = PIPELINE.reflections;
+    // The cover target holds how much each pixel reflects in green and its roughness in blue (`coverTarget`).
+    const node = ssr(colour, depth, normals, { metalnessNode: cover.g, roughnessNode: cover.b, camera, binaryRefine: true });
+    node.resolutionScale = r.resolution;
+    node.blurQuality = r.blur;
+    node.maxDistance.value = r.maxDistance;
+    node.thickness.value = r.thickness;
+    node.quality.value = r.quality;
+    node.intensity.value = r.intensity;
+    const found = node as unknown as Node<"vec4">;
+    // A hit holds its distance in metres in alpha, a miss nothing; the blur softens the edge between them. SSRNode
+    // weakens a hit by the square of how far along the ray it is, and that share of the light is what it takes over.
+    const along = float(1).sub(found.a.div(r.maxDistance).clamp(0, 1));
+    const hit = smoothstep(0, 1, found.a).mul(along.mul(along));
+    // A rough surface's reflection is blurred, and the blur must not spread it onto a pixel that reflects nothing.
+    const reflects = smoothstep(0, 0.02, cover.g);
+    // rgb: what it reflects of the city on screen, already weighted by the surface. a: the share of the light it replaces.
+    reflected = vec4(found.rgb.mul(reflects), hit.mul(cover.g).mul(reflects).clamp(0, 1)) as unknown as Node<"vec4">;
+    return reflected;
+  }
+
   const o = PIPELINE.occlusion;
   const occlusion = ao(depth, normals, camera);
   occlusion.radius.value = o.radius;
@@ -183,6 +251,12 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
     // only an expression carries the occlusion and the exposure with it.
     let light = max(colour.rgb, vec3(0)) as unknown as Node<"vec3">;
     if (s.occlusion) light = light.mul((denoised as unknown as Node<"vec4">).r) as unknown as Node<"vec3">;
+    // Where the ray finds the city on screen, it takes the place of the sky the surface reflected there: the
+    // reflected share of the light gives way to what it found. Unoccluded: the occlusion is of the light falling on it.
+    if (s.reflections) {
+      const r = reflections();
+      light = light.mul(float(1).sub(r.a)).add(r.rgb) as unknown as Node<"vec3">;
+    }
     if (s.toneMapping) light = light.mul(exposure) as unknown as Node<"vec3">;
     let glow: Node<"vec4"> | null = null;
     if (s.bloom) {
@@ -221,7 +295,7 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   /** One pipeline for each mix of parts asked for, made when first asked. */
   const pipelines = new Map<string, RenderPipeline>();
   function pipelineOf(s: PipelineSettings): RenderPipeline {
-    const key = `${+s.occlusion}${+s.toneMapping}${+s.grade}${+s.bloom}`;
+    const key = `${+s.occlusion}${+s.toneMapping}${+s.grade}${+s.bloom}${+s.reflections}`;
     let p = pipelines.get(key);
     if (!p) {
       p = new RenderPipeline(renderer, outputFor(s));
