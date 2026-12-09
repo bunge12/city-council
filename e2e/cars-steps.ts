@@ -69,6 +69,8 @@ const TERRAIN = generateTerrain(2026);
 const LIGHTS_CYCLE = 2 * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
 /** The step the spec drives the cars' clock in, seconds: a frame at 30 frames a second, as the unit tests drive them. */
 const DRIVE_STEP = 1 / 30;
+/** Car seconds a try of `clickStillCar` that finds no car to click drives before the next: enough for the cars in view to change. */
+const EMPTY_DRIVE = 3;
 const SHOTS = "test-results/cars";
 
 /** Puts the camera `height` metres over the ground at (x, z), looking at it from the south, `back` metres south for each metre up. */
@@ -149,25 +151,37 @@ async function setSpeed(page: Page, speed: number): Promise<void> {
  * picked with however long the click takes on a slow runner, and is where
  * it was drawn when the click lands. With `drive`, the cars drive on for a
  * moment between tries; unpausing steps a tick, so without it the game
- * stays paused on one tick and each try clicks a car not tried yet.
+ * stays paused on one tick and each try clicks a car not tried yet. A try
+ * that finds no car to click drives `EMPTY_DRIVE` car seconds, not half of
+ * one: a try costs seconds of wall time on a slow runner, and a view whose
+ * cars all have the wrong trip waits for one of them to go before another
+ * comes in (#702). How many tries it took is logged, so a slow search shows
+ * in the CI log.
  * Returns the car with its panel open and the game still paused, or null.
  */
 async function clickStillCar(page: Page, least: number, most: number, toWork: boolean, tries: number, drive = true): Promise<CarRow | null> {
   const tried: number[] = [];
+  let driven = 0;
   for (let attempt = 0; attempt < tries; attempt++) {
     await setSpeed(page, 0);
     const candidate = await carWithTime(page, least, most, toWork, drive ? [] : tried);
     if (candidate) tried.push(candidate.id);
     // Cars queue (#547), so the panel may open for one drawn over the candidate: the car it opened for has to fit too.
     const opened = candidate ? await clickCar(page, candidate.id) : null;
-    if (opened && fits(opened, least, most, toWork)) return opened;
+    if (opened && fits(opened, least, most, toWork)) {
+      if (attempt > 0) console.log(`cars: a car with ${least} to ${most} s left${toWork ? " on its way to work" : ""} clicked on try ${attempt + 1}, after ${driven} car seconds`);
+      return opened;
+    }
     if (drive) {
       await setSpeed(page, 1);
       // Driven too: under cheap frames the clock stands, and the cars move only when the spec drives it.
-      await page.evaluate(() => window.cityCouncil.driveCars(0.5));
+      const seconds = candidate ? 0.5 : EMPTY_DRIVE;
+      await page.evaluate((seconds) => window.cityCouncil.driveCars(seconds), seconds);
+      driven += seconds;
       await page.waitForTimeout(500);
     }
   }
+  console.log(`cars: no car with ${least} to ${most} s left${toWork ? " on its way to work" : ""} clicked in ${tries} tries, after ${driven} car seconds`);
   return null;
 }
 
