@@ -1,11 +1,88 @@
 {
-  "_about": "What one frame may ask of the GPU on a reference class, in units every machine counts the same: draw calls and triangles, as three.js's renderer.info reads them after a frame (issue #165). No reference machine is to hand, and the development container and CI draw WebGL 2 in software, whose frame time says little about a GPU, so these stand in for a frame time until one is measured on the class. They are estimates with the reasoning in `source`, not measurements, and they leave out fill: on integrated graphics a frame can be limited by the pixels it shades, which neither count holds, so a band inside them is not shown to hold the frame rate; when a frame time on the class comes in, it replaces them. e2e/district-band.spec.ts holds the district band of the scale town to them at 1,300 and 2,700 m, with the zoning overlay off and on, in the perf run.",
+  "_about": "What one frame may ask of the GPU on a reference class, in units every machine counts the same: draw calls and triangles, as three.js's renderer.info reads them after a frame (issue #165). No reference machine is to hand, and the development container and CI draw WebGL 2 in software, whose frame time says little about a GPU, so these stand in for a frame time until one is measured on the class. They are estimates with the reasoning in `source`, not measurements, and they leave out fill: on integrated graphics a frame can be limited by the pixels it shades, which neither count holds, so a band inside them is not shown to hold the frame rate; when a frame time on the class comes in, it replaces them. e2e/district-band.spec.ts holds the district band of the scale town to them at 1,300 and 2,700 m, with the zoning overlay off and on, in the perf run. Since M5.5-04 (#657) the file also holds the render pipeline: `gpuTime` is the GPU time the PRD proposes for the pipeline, reported by the GPU timer (render/gpu-timer.ts) and never held, since no CI runner has a GPU (#672); `presets` holds each preset's render passes, full-screen passes and render target memory at 1080p, and `bands` each zoom band's draw calls and triangles at each preset. e2e/frame-budgets.spec.ts holds `presets` and `bands` on the scale town in the perf run.",
   "districtBand": {
     "low": {
       "class": "Low reference class (PRD, Graphics presets): a laptop of about 2019 with Intel UHD 620 class graphics and 8 GB, at Low, for 30 fps at 1280 x 800",
       "drawCalls": 500,
       "triangles": 1000000,
       "source": "Draw calls: engine guidance puts low-end mobile at 100 to 200 a frame and desktops at thousands (PlayCanvas optimisation guidelines), and a WebGL game's own budget puts its low tier at 500 (Vibesmith WebGL constraints); a 2019 laptop's 4-core CPU sits between, and 30 fps leaves twice the time of 60. Triangles: UHD 620 has 24 execution units at up to 1.15 GHz and fills about 3 Gpixel/s (TechPowerUp, Notebookcheck); no source found gives a triangle rate, so 1 million is an unsourced estimate: drawn in a third of a 30 fps frame, it asks for about 90 million lit triangles a second, under a tenth of what a one-triangle-a-clock front end at that clock would set up. Set in November 2026."
+    }
+  },
+  "presets": {
+    "_about": "Per preset at 1920 x 1080 and a pixel ratio of 1, the same in every band. Passes and full-screen passes are what the frame is built from, held at what each preset draws today (December 2026: 2 and 1 at Low, the scene and the output pass; 4 and 2 at Balanced, adding the shadow map and the pipeline's pass; 16 and 14 at High, adding bloom's mip chain), so a new pass changes the budget on purpose. Render target memory is the bytes of every target the frame draws into, multisampled ones at each sample (frame-figures.ts). It was 63.3 MB at Low, 254.0 MB at Balanced and 357.1 MB at High, most of the last two the scene pass's four targets at four samples, about 28 bytes a sample; each budget leaves about a tenth over that, less than one more full-resolution multisampled target (66 MB in half float at 1080p) would add.",
+    "low": {
+      "passes": 2,
+      "fullScreenPasses": 1,
+      "renderTargetMb": 70,
+      "source": "Low reference class, Intel UHD 620 sharing 8 GB of system memory: 70 MB is under 1 percent of it, and Low draws no post-processing."
+    },
+    "balanced": {
+      "passes": 4,
+      "fullScreenPasses": 2,
+      "renderTargetMb": 280,
+      "source": "Balanced reference class: a GTX 1660 has 6 GB, an M1 laptop 8 GB shared; 280 MB is under 5 percent of the 6 GB, leaving the rest for geometry, the merged building meshes (about 50 MB on the scale town) and textures. Turning off multisampling on the pipeline's targets would take about three quarters of it off, at the cost of jagged edges at Balanced."
+    },
+    "high": {
+      "passes": 16,
+      "fullScreenPasses": 14,
+      "renderTargetMb": 400,
+      "source": "High is aimed at a discrete GPU, 8 GB and up: 400 MB is 5 percent of 8 GB."
+    }
+  },
+  "bands": {
+    "_about": "Draw calls and triangles in each zoom band at each preset, on the scale town at the band poses of e2e/building-lod-helpers.ts, at 1920 x 1080. Each preset is held to the budget of the class it is aimed at, as districtBand.low is, except where a band is over it today. Measured in December 2026 (draw calls, thousands of triangles): Low 289 and 369 in the street band, 288 and 618 in the district band, 970 and 388 in the city band; Balanced 503 and 602, 316 and 697, 975 and 388; High 666 and 1,250, 422 and 975, 987 and 388. Estimates, not measurements on the class, as districtBand.low's are.",
+    "street": {
+      "low": {
+        "drawCalls": 500,
+        "triangles": 1000000
+      },
+      "balanced": {
+        "drawCalls": 1500,
+        "triangles": 3000000
+      },
+      "high": {
+        "drawCalls": 2000,
+        "triangles": 5000000
+      }
+    },
+    "district": {
+      "low": {
+        "drawCalls": 500,
+        "triangles": 1000000
+      },
+      "balanced": {
+        "drawCalls": 1500,
+        "triangles": 3000000
+      },
+      "high": {
+        "drawCalls": 2000,
+        "triangles": 5000000
+      }
+    },
+    "city": {
+      "low": {
+        "drawCalls": 1000,
+        "triangles": 1000000,
+        "source": "Over the Low class's 500 draw calls today, and known to be since #133: the band draws one terrain mesh per chunk, 576, and the avenue and highway lines one mesh per chunk, about 375. Held at 1,000 so it does not grow until those are merged; the class's 500 is the aim."
+      },
+      "balanced": {
+        "drawCalls": 1500,
+        "triangles": 3000000
+      },
+      "high": {
+        "drawCalls": 2000,
+        "triangles": 5000000
+      }
+    },
+    "source": "Low: districtBand.low's budget for the Low class, with its sources. Balanced: engine guidance puts desktops at thousands of draw calls a frame (PlayCanvas optimisation guidelines) and the class's CPUs are newer than the Low class's 4-core laptop, but a 60 fps frame is half a 30 fps one, so 1,500 is three times the Low class's 500; 3 million triangles drawn in a third of a 60 fps frame asks about 540 million a second of a GTX 1660 or an M1, an unsourced estimate as the Low class's triangle figure is. High: a discrete GPU, 2,000 draw calls and 5 million triangles, also unsourced estimates. Set in December 2026."
+  },
+  "gpuTime": {
+    "balanced": {
+      "class": "Balanced reference class (PRD, Graphics presets): an Apple M1 laptop or a desktop with a GTX 1660 class card, at Balanced, for 60 fps",
+      "pipelineMs": 3,
+      "at": "1920 x 1080, the 500,000 resident city",
+      "held": false,
+      "source": "The PRD's proposed figure for the render pipeline (M5.5 Look, The frame): 3 ms of a 16.7 ms frame for ambient occlusion, its denoiser, tone mapping and the grade. Reported, not held (#672): the GPU timer reads it on a real GPU, in the debug panel and as window.cityCouncil.gpuTime(); on WebGL 2 its timer cannot split the pipeline out of the frame, so read it on WebGPU. Ambient occlusion and the full-screen passes grow with pixels, not with the city: MAX_PIXEL_RATIO (1.5) holds a high density panel to 2.25 times its CSS pixels, so a 1440 x 900 laptop panel at a device ratio of 2 draws 2160 x 1350, 1.4 times 1080p, and the ambient occlusion runs at half that resolution. A reading over 3 ms on the class gets an issue, not a failed check. Set in December 2026."
     }
   }
 }

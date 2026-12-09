@@ -25,6 +25,7 @@
     "scale-checkpoints-200000.spec.ts",
     "scale-checkpoints-500000.spec.ts",
     "district-band.spec.ts",
+    "frame-budgets.spec.ts",
     "city-hall-scale.spec.ts"
   ],
   "evidence": [
@@ -75,6 +76,7 @@
     "construction.spec.ts": 25,
     "decor.spec.ts": 16,
     "district-band.spec.ts": 612,
+    "frame-budgets.spec.ts": 351,
     "dock.spec.ts": 19,
     "downtown.spec.ts": 7,
     "drawing-modes.spec.ts": 101,

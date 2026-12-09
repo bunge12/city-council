@@ -202,6 +202,8 @@ export interface ViewReadout {
   backend: string;
   frame: string;
   draws: string;
+  /** The GPU timer's line (gpu-timer.ts). */
+  gpuTime: string;
   camPosition: string;
   camHeight: string;
   zoomBand: string;
@@ -224,6 +226,7 @@ export const useViewReadout = create<ViewReadout>(() => ({
   backend: "starting",
   frame: "-",
   draws: "-",
+  gpuTime: "-",
   camPosition: "-",
   camHeight: "-",
   zoomBand: "-",

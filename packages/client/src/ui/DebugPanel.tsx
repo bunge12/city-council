@@ -297,6 +297,8 @@ export function DebugPanel() {
         <dd id="render-frame">{view.frame}</dd>
         <dt>Draw calls</dt>
         <dd id="render-draws">{view.draws}</dd>
+        <dt>GPU time</dt>
+        <dd id="render-gpu-time">{view.gpuTime}</dd>
         <dt>Roads</dt>
         <dd id="road-stats">{view.roads}</dd>
         <dt>Road chunk rebuilds</dt>

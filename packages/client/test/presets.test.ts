@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, VISUAL_FEATURES, featureOn, featureState, type FeatureEntry } from "../src/render/config";
+import { BENCHMARK_BASE, BENCHMARK_PIPELINE_RATIO, DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, scaledThresholds, VISUAL_FEATURES, featureOn, featureState, type FeatureEntry } from "../src/render/config";
 import { shadowFocus, snapToTexels } from "../src/render/lighting";
 import {
   PRESET_STORAGE_KEY,
@@ -136,6 +136,27 @@ describe("the benchmark's rule", () => {
 
   it("has thresholds in order", () => {
     expect(PRESET_BENCHMARK.highBelow).toBeLessThan(PRESET_BENCHMARK.lowAbove);
+  });
+});
+
+describe("the benchmark's thresholds, scaled for the render pipeline (M5.5-04)", () => {
+  it("scales both thresholds by the ratio", () => {
+    expect(scaledThresholds({ lowAbove: 12, highBelow: 4 }, 1.2)).toEqual({ lowAbove: 12 * 1.2, highBelow: 4 * 1.2 });
+    expect(scaledThresholds({ lowAbove: 12, highBelow: 4 }, 1)).toEqual({ lowAbove: 12, highBelow: 4 });
+  });
+
+  it("are the base thresholds times the measured ratio: 14.4 and 4.8 ms", () => {
+    expect(BENCHMARK_PIPELINE_RATIO).toBeGreaterThan(1);
+    expect(PRESET_BENCHMARK.lowAbove).toBeCloseTo(BENCHMARK_BASE.lowAbove * BENCHMARK_PIPELINE_RATIO, 10);
+    expect(PRESET_BENCHMARK.highBelow).toBeCloseTo(BENCHMARK_BASE.highBelow * BENCHMARK_PIPELINE_RATIO, 10);
+    expect(PRESET_BENCHMARK.lowAbove).toBeCloseTo(14.4, 10);
+    expect(PRESET_BENCHMARK.highBelow).toBeCloseTo(4.8, 10);
+  });
+
+  it("give the old pick to a draw exactly the ratio slower (the assumption the scaling rests on)", () => {
+    const before = (ms: number) => presetForBenchmark(ms, BENCHMARK_BASE);
+    const after = (ms: number) => presetForBenchmark(ms * BENCHMARK_PIPELINE_RATIO);
+    for (const ms of [1, 3.9, 4, 4.1, 8, 11.9, 12, 12.1, 30]) expect(after(ms)).toBe(before(ms));
   });
 });
 

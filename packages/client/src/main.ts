@@ -69,6 +69,7 @@ import type { GroundHit } from "./camera/pick";
 import { createCameraRig, type CameraRig } from "./camera/rig";
 import { startPose } from "./camera/start-pose";
 import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
+import { gpuTimeText, type GpuTimeReport } from "./render/gpu-timer";
 import type { MotionClock } from "./render/motion-clock";
 import { choosePreset, loadPreset, presetForBenchmark, savePreset, type Preset } from "./render/presets";
 import { createRoadPreviewLayer } from "./render/road-preview";
@@ -892,7 +893,10 @@ const cameraReady = new Promise<CameraHooks>((resolve) => {
   resolveCamera = resolve;
 });
 
+/** The view once it is up, for the test hook's synchronous reads. */
+let shownView: View | null = null;
 const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptions(location.search), cheapFrames: testSwitch.cheapFrames, frozenClock: testSwitch.frozenClock }).then((view) => {
+  shownView = view;
   setViewReadout({ backend: view.backend === "webgpu" ? "WebGPU" : "WebGL 2" });
   useGraphics.setState({ backend: view.backend });
   let shownSeed: number | null = null;
@@ -904,6 +908,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     setViewReadout({
       frame: `${stats.frameMs.toFixed(1)} ms (${stats.fps.toFixed(0)} fps)`,
       draws: `${stats.drawCalls}, ${(stats.triangles / 1000).toFixed(0)}k triangles`,
+      gpuTime: gpuTimeText(view.gpuTime()),
     });
   });
   let hooks: CameraHooks | null = null;
@@ -2754,6 +2759,8 @@ declare global {
       view: Promise<View>;
       camera: Promise<CameraHooks>;
       renderStatus: () => RenderStatus | null;
+      /** The GPU timer's averages, or why it is off (gpu-timer.ts); null before the view is up. */
+      gpuTime: () => GpuTimeReport | null;
       /** When each stage of the loading screen began and when it came down, by `performance.now()` (issue #327). */
       loading: () => { stages: LoadStageTime[]; doneAt: number | null };
       /** The steps of reading a saved city before the loading screen's stages, by `performance.now()` (#450). */
@@ -2811,6 +2818,7 @@ window.cityCouncil = {
   view: viewReady,
   camera: cameraReady,
   renderStatus: () => status,
+  gpuTime: () => shownView?.gpuTime() ?? null,
   loading: () => loading.report(),
   readSteps: () => readSteps.slice(),
   holdClock: () => simClock.hold(),
