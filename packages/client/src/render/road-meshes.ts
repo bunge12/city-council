@@ -889,6 +889,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
           const j = current(node);
           if (j && j.ring.length >= 6) rings.push(j.ring);
           for (const g of j?.gores ?? []) rings.push(g.kerb.length > 0 ? [...g.points, ...reversedPairs(g.kerb)] : g.points);
+          if (j?.bend) rings.push(j.bend.ring);
         }
       }
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
