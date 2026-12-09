@@ -580,8 +580,10 @@ export const VISUAL_FEATURES = {
   buildings: "low",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
-  /** Sky light from above and earth light from below, in place of one flat fill. */
-  softAmbient: "balanced",
+  /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
+  skyLight: "balanced",
+  /** Every lit surface drawn as a physically based material with its roughness and metalness, in place of Lambert (`MATERIALS` and the theme's `surfaces`, M5.5-05). */
+  physicalMaterials: "balanced",
   /** The sun casts shadows within `SHADOWS.near` of the point the camera looks at. */
   sunShadows: "balanced",
   /** The same shadows out to `SHADOWS.far`, with a larger shadow map to keep them sharp. */
@@ -810,15 +812,69 @@ export const MAP_PINS = {
 /**
  * The fixed daylight: one sun and one ambient light. No day and night cycle.
  * Colours are sRGB hex. `sun.direction` points from the scene towards the sun.
- * Without soft ambient the fill is one flat colour, `flat`, as bright overall
- * as the sky and ground pair. `sky` is the colour the frame is cleared to,
- * under the sky drawn over it (`SKY`), and the loading screen's.
+ * At Low the fill is one flat colour, `ambient.flat`. `sky` is the colour the
+ * frame is cleared to, under the sky drawn over it (`SKY`), and the loading
+ * screen's.
+ *
+ * `skyLit` is the light at a preset with `skyLight` (M5.5-05): the vertical
+ * slice's midday (M5.5-02, after Slop New York's js/lighting.js), tuned
+ * together under the render pipeline's tone mapping (`PIPELINE.exposure`
+ * and `PIPELINE.sky`). The atmospheric sky (`SKY`) is baked into an
+ * environment, without the sun's disc and at `bake.saturation` of its
+ * colour, its light taken in at `bake.exposure`, over ground in `ground`
+ * colour below the horizon, so glass looking down reflects sunlit ground and
+ * not the sky's dark underside. The physically based materials read it for
+ * their ambient and specular light at `environment`. A warm sun, brighter
+ * than Low's since the tone mapping rolls it off, and a weak fill of sky blue
+ * above and earth below, which lifts what neither the sun nor the
+ * environment reaches, such as the inside of a shadow on a wall facing away
+ * from the sky. Lambert at Low takes none of it.
  */
 export const LIGHTING = {
   sky: 0xb7cfe0,
   sun: { colour: 0xfff4e0, intensity: 2.2, direction: [0.55, 0.55, 0.3] as const },
-  ambient: { sky: 0xdfeaf5, ground: 0x5a5040, flat: 0xbec3c8, intensity: 1.1 },
+  ambient: { flat: 0xbec3c8, intensity: 1.1 },
+  skyLit: {
+    sun: { colour: 0xfff5e8, intensity: 6.6 },
+    fill: { sky: 0xaad2ff, ground: 0xb89678, intensity: 0.5 },
+    environment: 1,
+    ground: 0xd8cbb6,
+    bake: { exposure: 0.14, saturation: 0.55 },
+  },
 } as const;
+
+/**
+ * The sky's environment (M5.5-05): the side of each face of the cube the
+ * sky is drawn into, in texels, before three.js's PMREM blurs it into the
+ * levels of roughness. Built once when a preset with `skyLight` is switched
+ * to, since the sun does not move, and freed when Low is. Never drawn per
+ * frame. `near` and `far` are the cube camera's planes, metres.
+ */
+export const SKY_ENVIRONMENT = { size: 256, near: 0.1, far: 1000 } as const;
+
+/**
+ * How each lit surface that is not a building's is finished at a preset with
+ * `physicalMaterials` (materials.ts): `roughness` from 0, a mirror, to 1,
+ * fully diffuse, and `metalness` from 0 to 1. A building's surfaces take
+ * theirs from the theme (`surfaces` in palettes.json). Lambert at Low has
+ * neither. Detail inside a surface, such as asphalt wear, is for the ground
+ * and building issues; these are each surface's mean.
+ */
+export const MATERIALS = {
+  terrain: { roughness: 0.95, metalness: 0 },
+  /** Still water, smooth enough to take the sky's light at a glance; waves and reflections are issue M5.5-06's. */
+  water: { roughness: 0.12, metalness: 0 },
+  roadSurface: { roughness: 0.9, metalness: 0 },
+  sidewalks: { roughness: 0.85, metalness: 0 },
+  tunnelPortals: { roughness: 0.85, metalness: 0 },
+  /** Signal heads, signs and lamp posts: painted metal. */
+  roadProps: { roughness: 0.55, metalness: 0.3 },
+  trees: { roughness: 0.8, metalness: 0 },
+  grass: { roughness: 0.9, metalness: 0 },
+  /** Car paint: a clear coat over colour, as the slice's paint (M5.5-02). */
+  cars: { roughness: 0.3, metalness: 0.5 },
+  scaffolding: { roughness: 0.7, metalness: 0.2 },
+} as const satisfies Record<string, { roughness: number; metalness: number }>;
 
 /**
  * The atmospheric sky (M5.5-03): Slop New York's midday sky, the Preetham
@@ -872,8 +928,8 @@ export const HAZE = {
  * The render pipeline (M5.5-04): what a frame goes through at a preset with
  * any of `ambientOcclusion`, `toneMapping`, `colourGrade` or `bloom` on.
  * Ported from Slop New York's midday post-processing (js/post-processing.js),
- * tuned for today's light, which is Lambert under `LIGHTING`'s sun until
- * issue M5.5-05 brings physically based materials and the sky's light.
+ * tuned with the physically based materials and the sky's light
+ * (`LIGHTING.skyLit`, M5.5-05), which are on wherever the tone mapping is.
  *
  * The scene pass writes the frame's light, its normals for the occlusion,
  * and the overlays' own colours apart (pipeline.ts). The light is darkened
@@ -881,16 +937,18 @@ export const HAZE = {
  * mapped by ACES filmic; the overlays go over that last, so a legend's
  * swatch is its colour on the map at every preset.
  *
- * `exposure` puts today's light where ACES leaves a midtone about where it
- * was at Low: three.js's ACES at an exposure of 1 takes a linear grey of
- * 0.2 to 0.24, and at 0.85 it takes 0.2 and 0.5 to within 1% of themselves,
- * while 0.05 darkens to 0.035 and 0.9 rolls off to 0.69, the filmic look.
+ * `exposure` takes the sky-lit scene, whose sun is three times Low's, to
+ * about the brightness Low draws: the vertical slice's tuning (M5.5-02),
+ * which the project owner approved. Under it a sunlit wall is a little
+ * brighter than at Low and the shade a little darker, the filmic look.
  * `sky.exposure` is the atmospheric sky's light into the tone-mapped frame:
- * linear, with no shoulder of its own. 0.21 puts its zenith, its horizon
- * toward the sun and away from it, and its colours 20 degrees up within a
- * few levels of Low's sky (`SKY`, with its shoulder) through ACES at 0.85,
- * the least difference of any setting in steps of 0.01; the haze takes its
- * colours from the same sky, so the far city fades into the same colour.
+ * linear, with no shoulder of its own. The frame's `exposure` scales it too,
+ * so 0.53 keeps the sky on screen where M5.5-04 tuned it against Low's (0.21
+ * under an exposure of 0.85; 0.53 × 0.34 is the same 0.18). The haze takes
+ * its colours from the same sky, so the far city fades into the same colour.
+ * The environment baked from the sky takes its own, lower exposure
+ * (`LIGHTING.skyLit.bake`): it is the light on the city, tuned with the sun
+ * in the vertical slice, and not the sky as it is seen.
  *
  * The grade: `contrast` about middle grey (0.18), every channel together;
  * `saturation`, plus `vibrance` more on the greyest colours; and a tint by
@@ -911,8 +969,8 @@ export const HAZE = {
  * 2.25 times the pixels; `resolution` 0.5 draws a quarter of them.
  */
 export const PIPELINE = {
-  exposure: 0.85,
-  sky: { exposure: 0.21 },
+  exposure: 0.34,
+  sky: { exposure: 0.53 },
   grade: {
     contrast: 1.1,
     saturation: 0.96,

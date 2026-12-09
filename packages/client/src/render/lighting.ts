@@ -1,12 +1,16 @@
 // The scene's light: one fixed sun and one ambient light, set up for the
-// graphics preset in use. Low has a flat fill and no shadows. Balanced and
-// High fill from the sky and the ground, and the sun casts shadows from one
-// shadow map that follows the point the camera looks at.
+// graphics preset in use. Low has a flat fill, Lambert materials and no
+// shadows. Balanced and High are lit by the sky's environment (sky-light.ts)
+// with a warmer, stronger sun and a weak sky and earth fill tuned to it
+// (`LIGHTING.skyLit`), draw every lit surface as a physically based material
+// (materials.ts), and the sun casts shadows from one shadow map that follows
+// the point the camera looks at.
 //
-// Shadows cost new shaders for every lit material. They are compiled before
-// the switch, on a stand-in scene that shares the real scene's geometry and
-// materials, so the frame loop keeps drawing the old lighting meanwhile and
-// the first frame never waits for them.
+// Shadows, the physically based materials and the environment cost new
+// shaders for every lit material. They are compiled before the switch, on a
+// stand-in scene that shares the real scene's geometry and copies of its
+// materials lit the new way, so the frame loop keeps drawing the old
+// lighting meanwhile and the first frame never waits for them.
 
 import {
   Color,
@@ -20,10 +24,13 @@ import {
   type Camera,
   type Material,
   type Object3D,
+  type Texture,
   type WebGPURenderer,
 } from "three/webgpu";
 import { LIGHTING, SHADOWS, type Backend } from "./config";
+import { isLitMaterial, physicalTwin, setPhysicalMaterials } from "./materials";
 import { lightingFor, type LightingSettings, type Preset } from "./presets";
+import type { SkyEnvironment } from "./sky-light";
 
 /** A world point as x, y, z in metres. */
 export type Vec3 = readonly [number, number, number];
@@ -81,7 +88,12 @@ export interface LightingReport {
   /** Half-width of the square the shadow map covers, metres, or 0. */
   shadowRange: number;
   shadowMapSize: number;
-  softAmbient: boolean;
+  /** The sky's environment, sun and fill are on. */
+  skyLight: boolean;
+  /** The lit materials are physically based. */
+  physical: boolean;
+  /** Whether the sky's environment is baked and held now: at a preset with sky light, and not at Low. */
+  environment: boolean;
   /** Where the shadow map centres now. */
   focus: Vec3 | null;
 }
@@ -95,6 +107,16 @@ export interface Lighting {
    * an earlier one still compiling.
    */
   setPreset(preset: Preset): Promise<void>;
+  /**
+   * Compiles the shaders `preset` needs, off the frame loop, without
+   * switching. Resolves true when nothing newer was asked for meanwhile, so
+   * the caller may `land` it once the rest of the frame is ready too.
+   */
+  prepare(preset: Preset): Promise<boolean>;
+  /** Switches to `preset` now: call after `prepare`, or its shaders compile on the frame that needs them. */
+  land(preset: Preset): void;
+  /** Gives the lighting the sky's environment, which it bakes at the first switch to a preset with sky light. */
+  useSkyEnvironment(environment: SkyEnvironment): void;
   /** Moves the shadow map to follow the camera. Call before each frame. */
   update(camera: Camera, groundAt: ((x: number, z: number) => number) | null): void;
   report(): LightingReport;
@@ -122,15 +144,28 @@ export type Compile = (proxy: Scene, camera: Camera, preset: Preset) => Promise<
 /**
  * A stand-in for `scene`'s shaders: one mesh per distinct shader in it,
  * sharing its geometry and material, with the scene's fog and environment
- * and none of its lights, which the caller adds as it wants them.
+ * and none of its lights, which the caller adds as it wants them. With
+ * `physical` given, each lit material (materials.ts) is a copy lit that way,
+ * so the stand-in builds the shaders a switch to it will need.
  */
-export function standInScene(scene: Scene): Scene {
+export function standInScene(scene: Scene, physical?: boolean): Scene {
   const proxy = new Scene();
   // Marks a whole-scene stand-in, which the pipeline takes as its scene compiled (pipeline.ts).
   proxy.userData["standIn"] = true;
   proxy.fogNode = scene.fogNode;
   proxy.environment = scene.environment;
+  proxy.environmentIntensity = scene.environmentIntensity;
   const seen = new Set<string>();
+  const twins = new Map<Material, Material>();
+  const lit = (m: Material): Material => {
+    if (physical === undefined || !isLitMaterial(m)) return m;
+    let twin = twins.get(m);
+    if (!twin) {
+      twin = physicalTwin(m, physical);
+      twins.set(m, twin);
+    }
+    return twin;
+  };
   scene.traverse((o: Object3D) => {
     if (!(o instanceof Mesh) || o.parent === null) return;
     if (!(o.geometry as BufferGeometry).getAttribute("position")) return;
@@ -138,13 +173,14 @@ export function standInScene(scene: Scene): Scene {
     if (seen.has(key)) return;
     seen.add(key);
     let stand: Mesh;
+    const material = Array.isArray(o.material) ? (o.material as Material[]).map(lit) : lit(o.material as Material);
     if (o instanceof InstancedMesh) {
-      const inst = new InstancedMesh(o.geometry, o.material, o.count);
+      const inst = new InstancedMesh(o.geometry, material, o.count);
       inst.instanceMatrix = o.instanceMatrix;
       inst.instanceColor = o.instanceColor;
       stand = inst;
     } else {
-      stand = new Mesh(o.geometry, o.material);
+      stand = new Mesh(o.geometry, material);
     }
     stand.castShadow = o.castShadow;
     stand.receiveShadow = o.receiveShadow;
@@ -175,7 +211,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   sun.shadow.camera.far = SHADOWS.depth * 2;
   scene.add(sun, sun.target);
 
-  const ambient = new HemisphereLight(LIGHTING.ambient.sky, LIGHTING.ambient.ground, LIGHTING.ambient.intensity);
+  const ambient = new HemisphereLight(LIGHTING.ambient.flat, LIGHTING.ambient.flat, LIGHTING.ambient.intensity);
   ambient.name = "ambient";
   scene.add(ambient);
 
@@ -184,13 +220,30 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   /** Bumped by every setPreset, so a slow compile does not land after a newer choice. */
   let request = 0;
 
+  let environment: SkyEnvironment | null = null;
+  /** Compiles running now: the environment is not freed under one that reads it. */
+  let compiling = 0;
+
+  /** Frees the environment when the preset on screen does not light with it and no compile reads it. */
+  function freeEnvironment(): void {
+    if (!settings.skyLight && compiling === 0) environment?.dispose();
+  }
+
+  /** Sets the sun and the fill up as `next` lights them. Uniforms only: no shader changes. */
   function apply(next: LightingSettings, light: DirectionalLight, fill: HemisphereLight): void {
-    if (next.softAmbient) {
-      fill.color.set(LIGHTING.ambient.sky);
-      fill.groundColor.set(LIGHTING.ambient.ground);
+    if (next.skyLight) {
+      const lit = LIGHTING.skyLit;
+      light.color.set(lit.sun.colour);
+      light.intensity = lit.sun.intensity;
+      fill.color.set(lit.fill.sky);
+      fill.groundColor.set(lit.fill.ground);
+      fill.intensity = lit.fill.intensity;
     } else {
+      light.color.set(LIGHTING.sun.colour);
+      light.intensity = LIGHTING.sun.intensity;
       fill.color.set(LIGHTING.ambient.flat);
       fill.groundColor.set(LIGHTING.ambient.flat);
+      fill.intensity = LIGHTING.ambient.intensity;
     }
     const shadows = next.shadows;
     light.castShadow = shadows !== null;
@@ -210,6 +263,13 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     }
   }
   apply(settings, sun, ambient);
+  setPhysicalMaterials(settings.physical);
+
+  /** The environment `next` lights the scene with, baked now if it is not already, or null. */
+  function environmentFor(next: LightingSettings): Texture | null {
+    if (!next.skyLight || !environment) return null;
+    return environment.texture();
+  }
 
   /**
    * Compiles the shaders `next` needs on a stand-in scene (`standInScene`),
@@ -220,29 +280,57 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     const light = sun.clone();
     const fill = ambient.clone();
     apply(next, light, fill);
-    const proxy = standInScene(scene);
+    const proxy = standInScene(scene, next.physical);
+    proxy.environment = environmentFor(next);
+    proxy.environmentIntensity = LIGHTING.skyLit.environment;
     proxy.add(light, light.target, fill);
     await compile(proxy, camera, next.preset);
   }
 
   let camera: Camera | null = null;
 
+  /** Whether switching from `now` to `next` needs shaders the scene has not drawn. The light's colours are uniforms. */
+  function newShaders(now: LightingSettings, next: LightingSettings): boolean {
+    return (next.shadows !== null && now.shadows === null) || (next.physical && !now.physical) || (next.skyLight && !now.skyLight);
+  }
+
+  async function prepare(preset: Preset): Promise<boolean> {
+    const mine = ++request;
+    const next = lightingFor(preset, backend);
+    if (newShaders(settings, next) && camera) {
+      compiling++;
+      try {
+        await compileFor(next, camera);
+      } catch {
+        // The switch still lands; its shaders then compile on the frame that needs them.
+      } finally {
+        compiling--;
+        // A switch to Low that landed meanwhile left the environment for this compile to finish with.
+        freeEnvironment();
+      }
+    }
+    return mine === request;
+  }
+
+  function land(preset: Preset): void {
+    settings = lightingFor(preset, backend);
+    apply(settings, sun, ambient);
+    setPhysicalMaterials(settings.physical);
+    scene.environment = environmentFor(settings);
+    scene.environmentIntensity = LIGHTING.skyLit.environment;
+    // Low holds no environment: it is baked again at the next switch up.
+    freeEnvironment();
+  }
+
   return {
     preset: () => settings.preset,
     async setPreset(preset) {
-      const mine = ++request;
-      const next = lightingFor(preset, backend);
-      // Only shadows change the shaders. The ambient colours are uniforms.
-      if (next.shadows !== null && settings.shadows === null && camera) {
-        try {
-          await compileFor(next, camera);
-        } catch {
-          // The switch still lands; its shaders then compile on the frame that needs them.
-        }
-      }
-      if (mine !== request) return;
-      settings = next;
-      apply(settings, sun, ambient);
+      if (await prepare(preset)) land(preset);
+    },
+    prepare,
+    land,
+    useSkyEnvironment(env) {
+      environment = env;
     },
     update(cam, groundAt) {
       camera = cam;
@@ -268,7 +356,9 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
         shadows: settings.shadows !== null,
         shadowRange: settings.shadows?.range ?? 0,
         shadowMapSize: settings.shadows?.mapSize ?? 0,
-        softAmbient: settings.softAmbient,
+        skyLight: settings.skyLight,
+        physical: settings.physical,
+        environment: environment?.built() ?? false,
         focus,
       };
     },

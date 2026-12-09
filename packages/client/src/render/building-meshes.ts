@@ -54,7 +54,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
-  MeshLambertNodeMaterial,
   Quaternion,
   Sphere,
   Vector3,
@@ -104,7 +103,8 @@ import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "./road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
 import { STYLES, lookFor, tintFor } from "./building-tint";
 import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMaterial, tickUniform, underConstruction } from "./construction";
-import { litMaterial, lookSlice, setSurface } from "./look-slice";
+import { lookSlice } from "./look-slice";
+import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
@@ -505,12 +505,27 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
 }
 
 /**
+ * How rough and how metal each surface is (the theme's `surfaces`, M5.5-05),
+ * picked by the vertex's `SURFACE`, and the glass's where a wall shows a
+ * pane (`glassy`). Lambert at Low leaves both out.
+ */
+function finishOf(theme: Theme, surface: Node<"float">, glassy: Node<"float">): { roughness: Node<"float">; metalness: Node<"float"> } {
+  const order = ["wall", "roof", "trim", "glass", "paving", "leaves", "bark"] as const satisfies readonly (keyof typeof SURFACE)[];
+  const pick = (figure: "roughness" | "metalness"): Node<"float"> => {
+    let out: Node<"float"> = float(theme.surfaces.bark[figure]);
+    for (let k = order.length - 2; k >= 0; k--) out = select(surface.lessThan(k + 0.5), float(theme.surfaces[order[k] ?? "wall"][figure]), out);
+    return mix(out, float(theme.surfaces.glass[figure]), glassy);
+  };
+  return { roughness: pick("roughness"), metalness: pick("metalness") };
+}
+
+/**
  * The buildings' material: lit like the terrain and the trees, so it takes
- * the preset's sun, fill and shadows (lighting.ts). Each surface takes its
+ * the preset's sun, fill and shadows (lighting.ts), and each surface's finish. Each surface takes its
  * colour from the instance's tints or the theme, and walls draw their
  * pattern from the vertex's place on the facade (theme/model.ts).
  */
-function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMaterial {
+function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const m = litMaterial();
   m.name = "buildings";
   const stored = attribute<"float">("buildingSurface", "float");
@@ -545,7 +560,10 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): MeshLambertNodeMat
   const base = lookSlice() ? select(surface.greaterThan(7.5).and(surface.lessThan(8.5)), wall, colour) : colour;
   const pattern = patterned(base, glassColours(theme), facade.w, bay, facade.y, lookUse.sub(use.mul(LOOK_STRIDE)), use);
   m.colorNode = pattern.colour;
-  m.emissiveNode = pattern.emissive;
+  // The glass's painted sky gives way to the sky's own light where the materials are physically based.
+  m.emissiveNode = pattern.emissive.mul(fakedLight);
+  const finish = finishOf(theme, surface, pattern.glassy);
+  setSurface(m, finish.roughness, finish.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted.
     const s = buildingSurface(surface, wall, pattern.colour, pattern.glassy, pattern.door, facade.w, pattern.seed, facade.y);
@@ -588,7 +606,7 @@ function slotFade(slot: Node<"float">): Node<"float"> {
  * its surface's colour, with the same window pattern drawn from where it is
  * on its facade (building-lod.ts, `mergeModels`).
  */
-function simpleMaterial(theme: Theme, tick: Node<"float"> | null): MeshLambertNodeMaterial {
+function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const m = litMaterial();
   m.name = tick ? "rising simple buildings" : "simple buildings";
   const fill = attribute<"vec4">("mergedColour", "vec4");
@@ -601,7 +619,10 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): MeshLambertNo
   const use = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
   const pattern = patterned(colour, glassColours(theme), packedKind.sub(look.mul(KINDS)), facade.x, facade.y.sub(use.mul(USE_STRIDE)), look, use);
   m.colorNode = pattern.colour;
-  m.emissiveNode = pattern.emissive;
+  m.emissiveNode = pattern.emissive.mul(fakedLight);
+  // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
+  const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
+  setSurface(m, finish.roughness, finish.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): glass lit by the environment, not emitted.
     m.colorNode = mix(pattern.colour, pattern.colour.mul(0.55).add(0.25), pattern.glassy);

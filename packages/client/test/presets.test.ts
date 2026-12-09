@@ -41,7 +41,8 @@ describe("the feature list", () => {
 
   it("puts nothing that costs a shader in Low", () => {
     expect(featureOn("sunShadows", "low", "webgpu")).toBe(false);
-    expect(featureOn("softAmbient", "low", "webgpu")).toBe(false);
+    expect(featureOn("skyLight", "low", "webgpu")).toBe(false);
+    expect(featureOn("physicalMaterials", "low", "webgpu")).toBe(false);
   });
 
   it("keeps a feature that needs WebGPU off on WebGL 2 at every preset, and says which reason comes first (M5.5-01)", () => {
@@ -79,12 +80,15 @@ describe("the debug panel's feature list (M5.5-01)", () => {
 });
 
 describe("lighting per preset", () => {
-  it("gives Low flat light and no shadows", () => {
-    expect(lightingFor("low", "webgpu")).toEqual({ preset: "low", softAmbient: false, shadows: null });
+  it("gives Low flat light, Lambert materials and no shadows", () => {
+    expect(lightingFor("low", "webgpu")).toEqual({ preset: "low", skyLight: false, physical: false, shadows: null });
   });
 
-  it("gives Balanced soft ambient and shadows near the camera", () => {
-    expect(lightingFor("balanced", "webgl2")).toEqual({ preset: "balanced", softAmbient: true, shadows: { ...SHADOWS.near } });
+  it("gives Balanced the sky's light, physically based materials and shadows near the camera, on both backends (M5.5-05)", () => {
+    for (const backend of ["webgpu", "webgl2"] as const) {
+      expect(lightingFor("balanced", backend)).toEqual({ preset: "balanced", skyLight: true, physical: true, shadows: { ...SHADOWS.near } });
+      expect(lightingFor("high", backend)).toMatchObject({ skyLight: true, physical: true });
+    }
   });
 
   it("gives High a longer shadow range and a larger map than Balanced", () => {

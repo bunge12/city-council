@@ -59,16 +59,16 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
-  MeshLambertNodeMaterial,
   type Node,
   type Object3D,
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
-import { ROADS, TRAFFIC_SCALE } from "./config";
+import { MATERIALS, ROADS, TRAFFIC_SCALE } from "./config";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
-import { litMaterial, lookSlice, setSurface } from "./look-slice";
+import { lookSlice } from "./look-slice";
+import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
 import { asphalt, paintLeft, sidewalk } from "./look-slice-materials";
 import { hazeLess } from "./sky";
 import {
@@ -224,10 +224,11 @@ function trafficCover(t: TrafficNodes): Node<"float"> {
   return t.texel.a.mul(step(0, id)).mul(t.on) as unknown as Node<"float">;
 }
 
-function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
+function surfaceMaterial(traffic: TrafficNodes): LitMaterial {
   // The vertex colours are mixed in `colorNode`, with the traffic colour, rather than multiplied in by three.
   const m = litMaterial({ vertexColors: false });
   m.colorNode = trafficColour(traffic);
+  setFinish(m, MATERIALS.roadSurface);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): worn asphalt round the road's own colour, under the traffic colour.
     const a = asphalt(attribute<"vec3">("color", "vec3"));
@@ -245,9 +246,10 @@ function surfaceMaterial(traffic: TrafficNodes): MeshLambertNodeMaterial {
 }
 
 /** Sidewalks: lit like the surface, and offset over it as the markings are, which never overlap them. */
-function sidewalkMaterial(): MeshLambertNodeMaterial {
+function sidewalkMaterial(): LitMaterial {
   const m = litMaterial({ vertexColors: true });
   m.name = "sidewalks";
+  setFinish(m, MATERIALS.sidewalks);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): concrete flags with their joints, round the vertex colour, which three then leaves out.
     const s = sidewalk(attribute<"vec3">("color", "vec3"));
@@ -267,7 +269,7 @@ function markingMaterial(): MeshBasicNodeMaterial {
   const m = lookSlice() ? (litMaterial({ vertexColors: true, transparent: true, depthWrite: false }) as unknown as MeshBasicNodeMaterial) : new MeshBasicNodeMaterial({ vertexColors: true });
   if (lookSlice()) {
     m.opacityNode = paintLeft();
-    setSurface(m as unknown as MeshLambertNodeMaterial, 0.6);
+    setSurface(m as unknown as LitMaterial, 0.6);
   }
   m.name = "road markings";
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
@@ -447,10 +449,12 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   // Portals are lit walls, not road: no lift off the ground, which would float them.
   const portalMaterial = litMaterial({ vertexColors: true });
   portalMaterial.name = "tunnel portals";
+  setFinish(portalMaterial, MATERIALS.tunnelPortals);
   // The earth a portal is set into is coloured as the ground is. Made when the first portal is drawn.
-  let coverMaterial: MeshLambertNodeMaterial | null = null;
+  let coverMaterial: LitMaterial | null = null;
   const propMaterial = litMaterial({ vertexColors: true });
   propMaterial.name = "road props";
+  setFinish(propMaterial, MATERIALS.roadProps);
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
 
   /** Stands the first `count` instances of `mesh` at the first `count` props in `data`. */

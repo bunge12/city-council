@@ -14,7 +14,9 @@ interface LightingReport {
   shadows: boolean;
   shadowRange: number;
   shadowMapSize: number;
-  softAmbient: boolean;
+  skyLight: boolean;
+  physical: boolean;
+  environment: boolean;
   focus: Vec3 | null;
 }
 declare const window: {

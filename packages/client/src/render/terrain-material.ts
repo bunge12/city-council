@@ -7,11 +7,12 @@
 // texture, so its edges are soft at every level of detail.
 
 import { attribute, cameraPosition, clamp, float, vec2, vec3, mix, normalWorld, positionWorld, smoothstep, texture, uniform } from "three/tsl";
-import { Color, DataTexture, LinearFilter, MeshLambertNodeMaterial, RedFormat, UnsignedByteType } from "three/webgpu";
+import { Color, DataTexture, LinearFilter, RedFormat, UnsignedByteType } from "three/webgpu";
 import type { Node } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
-import { DECOR } from "./config";
-import { litMaterial, lookSlice } from "./look-slice";
+import { DECOR, MATERIALS } from "./config";
+import { lookSlice } from "./look-slice";
+import { litMaterial, setFinish, type LitMaterial } from "./materials";
 import { natural } from "./look-slice-materials";
 
 /** Vertex attribute holding the surface height a vertex belongs to. See `ChunkGeometry`. */
@@ -93,7 +94,7 @@ export function forestTexture(terrain: Terrain): DataTexture {
  * (M5-09): the colour washed out `amount` of the way to `to`, and still
  * lit, so the ground's line reads under the tunnels drawn over it.
  */
-export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; amount: number }): MeshLambertNodeMaterial {
+export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; amount: number }): LitMaterial {
   const waterLevel = uniform(terrain.waterLevel);
   // Colour follows the surface height, not the fragment's own, so skirts
   // take the colour of the edge they hang from.
@@ -124,6 +125,7 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const underwater = float(1).sub(smoothstep(-0.5, 0, above));
 
   const material = litMaterial();
+  setFinish(material, MATERIALS.terrain);
   // The vertical slice (M5.5-02) mutes the greens and mottles them, under the water's bed.
   const colour = mix(lookSlice() ? natural(land) : land, bed, underwater);
   material.colorNode = faded ? mix(colour, rgb(faded.to), faded.amount) : colour;

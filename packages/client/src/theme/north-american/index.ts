@@ -4,8 +4,8 @@
 // else from the sim.
 
 import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
-import type { ModelArrays } from "../model";
-import { landmarkTypeId, type Palette, type Theme } from "../theme";
+import { SURFACE, type ModelArrays } from "../model";
+import { landmarkTypeId, type Finish, type Palette, type Theme } from "../theme";
 import { GENERATORS, LANDMARK_GENERATORS } from "./generators";
 import palettes from "./palettes.json" with { type: "json" };
 
@@ -23,6 +23,19 @@ function palette(name: string): Palette {
   };
   return { wall: read(family.wall, "wall"), roof: read(family.roof, "roof"), trim: read(family.trim, "trim") };
 }
+
+/** A surface's finish, checked: each figure a number from 0 to 1. */
+function finish(name: string): Finish {
+  const f = (palettes.surfaces as Record<string, { roughness?: unknown; metalness?: unknown } | undefined>)[name];
+  if (!f) throw new Error(`palettes.json: no finish for the ${name} surface`);
+  const figure = (value: unknown, what: string) => {
+    if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new Error(`palettes.json: the ${name} surface's ${what} is not a number from 0 to 1`);
+    return value;
+  };
+  return { roughness: figure(f.roughness, "roughness"), metalness: figure(f.metalness, "metalness") };
+}
+
+const SURFACES = Object.fromEntries((Object.keys(SURFACE) as (keyof typeof SURFACE)[]).map((name) => [name, finish(name)])) as Record<keyof typeof SURFACE, Finish>;
 
 const FAMILIES = new Map(Object.keys(palettes.families).map((name) => [name, palette(name)]));
 const TYPES = new Map(BUILDING_TYPES.map((t) => [t.id, t]));
@@ -76,4 +89,5 @@ export const NORTH_AMERICAN: Theme = {
     leaves: hex(palettes.fixed.leaves),
     bark: hex(palettes.fixed.bark),
   },
+  surfaces: SURFACES,
 };

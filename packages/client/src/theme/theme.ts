@@ -6,7 +6,7 @@
 // every model in code (north-american/), and an authored model could stand
 // in for any one of them without the renderer knowing.
 
-import type { ModelArrays } from "./model";
+import type { ModelArrays, SURFACE } from "./model";
 
 /**
  * The type id a theme files a landmark's models and palette under:
@@ -23,6 +23,12 @@ export interface Palette {
   wall: readonly number[];
   roof: readonly number[];
   trim: readonly number[];
+}
+
+/** How a surface is finished for the physically based materials: roughness, 0 a mirror and 1 fully diffuse, and metalness, 0 to 1. */
+export interface Finish {
+  roughness: number;
+  metalness: number;
 }
 
 export interface Theme {
@@ -49,4 +55,10 @@ export interface Theme {
    * yard tree (issue #503).
    */
   fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; leaves: number; bark: number };
+  /**
+   * Each of the model's surfaces' finish, at a preset with physically based
+   * materials (render/materials.ts, M5.5-05). One material draws every
+   * building, so a surface's finish is the same on every building.
+   */
+  surfaces: Readonly<Record<keyof typeof SURFACE, Finish>>;
 }

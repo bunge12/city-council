@@ -1,5 +1,5 @@
 {
-  "_about": "The North American theme's palettes (issue M2-12, PRD \"Art direction\"): soft colours for each family of buildings, as sRGB hex. A building picks its wall, roof and trim colours from its type's family, by its id (render/building-tint.ts), so the same building has the same colours for every player and after every reload. `types` names each building type's family, by its id in the sim's buildings.json, and each landmark's, by `landmark:` and its id in economy.json (M4-17). A landmark's family has one colour of each, since there is only one of it and it should look the same in every city. `fixed` holds the colours no building tints: the glass of skylights, the tints a window's glass takes, one per building, the sky the glass reflects, paving, and the leaves and bark of the yard trees on house and plex lots, close to the decorative trees' (issue #503). The glass is kept well lighter and bluer than the roads (issue #137), whose asphalt it was once mistaken for. Presentation, not balance: no prices and no source years.",
+  "_about": "The North American theme's palettes (issue M2-12, PRD \"Art direction\"): soft colours for each family of buildings, as sRGB hex. A building picks its wall, roof and trim colours from its type's family, by its id (render/building-tint.ts), so the same building has the same colours for every player and after every reload. `types` names each building type's family, by its id in the sim's buildings.json, and each landmark's, by `landmark:` and its id in economy.json (M4-17). A landmark's family has one colour of each, since there is only one of it and it should look the same in every city. `fixed` holds the colours no building tints: the glass of skylights, the tints a window's glass takes, one per building, the sky the glass reflects, paving, and the leaves and bark of the yard trees on house and plex lots, close to the decorative trees' (issue #503). The glass is kept well lighter and bluer than the roads (issue #137), whose asphalt it was once mistaken for. `surfaces` gives each of the model's surfaces (theme/model.ts, `SURFACE`) its roughness, from 0 a mirror to 1 fully diffuse, and its metalness, from 0 to 1, for the physically based materials at Balanced and High (issue M5.5-05), so a generator's surfaces map to materials with no code for one building. Glass is smooth and mostly metal, so a window shows the sky it faces tinted by its glass. Lambert at Low has neither figure. Presentation, not balance: no prices and no source years.",
   "fixed": {
     "glass": "#6f8ca6",
     "glassTints": ["#52789c", "#4f817e", "#80705a", "#6488ad"],
@@ -7,6 +7,15 @@
     "paving": "#8d8c86",
     "leaves": "#5d8a3e",
     "bark": "#6b4f36"
+  },
+  "surfaces": {
+    "wall": { "roughness": 0.85, "metalness": 0 },
+    "roof": { "roughness": 0.85, "metalness": 0 },
+    "trim": { "roughness": 0.6, "metalness": 0 },
+    "glass": { "roughness": 0.1, "metalness": 0.8 },
+    "paving": { "roughness": 0.9, "metalness": 0 },
+    "leaves": { "roughness": 0.8, "metalness": 0 },
+    "bark": { "roughness": 0.9, "metalness": 0 }
   },
   "families": {
     "house": {
