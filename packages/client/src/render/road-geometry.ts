@@ -1054,12 +1054,14 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const points = [p.x, p.z];
     if (b.path.curved) kerbRun(points, b, first, clear, lead);
     points.push(c1.x, c1.z, c2.x, c2.z);
-    // Along a curved through road, its kerb between the gore's tip and the cut's far corner.
+    // Along a curved through road, its kerb between the gore's tip and the cut's far corner, at the
+    // stations its own surface is drawn at, so the gore's edge is the road's edge exactly. The road
+    // has a station at each end of the opening too, which are the gore's tip and far corner.
     const kerb: number[] = [];
     if (road.curved && a1 > a0) {
-      const n = Math.ceil((a1 - a0) / KERB_RUN_STEP);
-      for (let s = 1; s < n; s++) {
-        const q = throughKerb(road, a0 + ((a1 - a0) * s) / n, side, t.half);
+      const us = throughStations(road).filter((u) => u > a0 + 1e-3 && u < a1 - 1e-3);
+      for (const u of us) {
+        const q = throughKerb(road, u, side, t.half);
         kerb.push(q.x, q.z);
       }
     }
@@ -1146,6 +1148,13 @@ function throughCentre(r: ThroughRoad, u: number): { x: number; z: number; dx: n
   const over = away - s;
   const sign = u >= 0 ? 1 : -1;
   return { x: f.x + ax * over, z: f.z + az * over, dx: ax * sign, dz: az * sign };
+}
+
+/** The stations through road `r`'s two halves are drawn at, as `throughCentre` counts them, in order. */
+function throughStations(r: ThroughRoad): number[] {
+  const ahead = r.ahead.stations(0, r.ahead.length, ROADS.sampleStep).map((s) => (r.aheadFromA ? s : r.ahead.length - s));
+  const behind = r.behind.stations(0, r.behind.length, ROADS.sampleStep).map((s) => -(r.behindFromA ? s : r.behind.length - s));
+  return [...behind, ...ahead].sort((p, q) => p - q);
 }
 
 /** The point on through road `r`'s kerb `u` metres from the node: its left with `side` 1, its right with -1, looking along `ahead`. */
@@ -2859,7 +2868,8 @@ function drawGore(
       face(mesh, pv, w(c2, y2), w(c2, y2t), pv, nn);
       return;
     }
-    // Along a curved kerb, a piece of wall between each two of its points, from the gore's edge down or up to the through road's deck.
+    // Along a curved kerb, a piece of wall between each two of its points, from the gore's edge down or up to the through road's deck,
+    // each facing square to its piece: away from the through road where the gore is lower, toward it where it is higher.
     for (let k = 0; k + 1 < side.length; k++) {
       const a = side[k] as { x: number; z: number };
       const c = side[k + 1] as { x: number; z: number };
@@ -2867,19 +2877,33 @@ function drawGore(
       const cGore = sideYs[k + 1] ?? 0;
       const aRoad = k === 0 ? aGore : onThrough(a);
       const cRoad = onThrough(c);
-      face(mesh, w(a, aGore), w(c, cGore), w(c, cRoad), w(a, aRoad), nn);
+      let px = -(c.z - a.z);
+      let pz = c.x - a.x;
+      const pl = Math.hypot(px, pz);
+      if (pl < 1e-6) continue;
+      px /= pl;
+      pz /= pl;
+      const mid = throughCentre(road, throughPlace(road, (a.x + c.x) / 2, (a.z + c.z) / 2).u);
+      // Out from the through road on the gore's side, its left normal times the side.
+      if (px * -mid.dz * g.side + pz * mid.dx * g.side < 0) {
+        px = -px;
+        pz = -pz;
+      }
+      const pn: [number, number, number] = cGore < cRoad ? [px, 0, pz] : [-px, 0, -pz];
+      const wp = (q: { x: number; z: number }, y: number) => lit(mesh, q.x, y, q.z, rail, pn);
+      face(mesh, wp(a, aGore), wp(c, cGore), wp(c, cRoad), wp(a, aRoad), pn);
     }
   }
 }
 
 /**
- * The top of a gore along a curved through road: the strip between its
- * outer edge `edge`, from the tip to the cut's near corner, and the through
+ * A gore along a curved through road: the polygon from its tip along its
+ * outer edge `edge` to the cut's near corner, then back along the through
  * road's kerb `side`, from the tip to the cut's far corner, with the
- * vertices `ev` and `sv` drawn at them. Both start at the tip. Triangles
- * zip the two lines together, stepping along whichever is further behind,
- * as a share of its length, so none crosses another however the kerb bends.
- * With `normal`, the triangles face it.
+ * vertices `ev` and `sv` drawn at them. Both lines start at the tip. The
+ * kerb bends toward the gore on one side of a curve and away on the other,
+ * so the polygon is cut into ears rather than fanned, and no triangle
+ * strays over the through road. With `normal`, the triangles face it.
  */
 function zipGore(
   mesh: Mesh,
@@ -2889,33 +2913,60 @@ function zipGore(
   sv: readonly number[],
   normal?: readonly [number, number, number],
 ): void {
-  const shares = (line: readonly { x: number; z: number }[]): number[] => {
-    const run = [0];
-    for (let k = 1; k < line.length; k++) run.push((run[k - 1] ?? 0) + Math.hypot((line[k] as { x: number }).x - (line[k - 1] as { x: number }).x, (line[k] as { z: number }).z - (line[k - 1] as { z: number }).z));
-    const total = run[run.length - 1] ?? 0;
-    return run.map((r) => (total > 0 ? r / total : 0));
-  };
-  const es = shares(edge);
-  const ss = shares(side);
+  const pts: { x: number; z: number }[] = [...edge];
+  const ids: number[] = [...ev];
+  for (let k = side.length - 1; k >= 1; k--) {
+    pts.push(side[k] as { x: number; z: number });
+    ids.push(sv[k] ?? 0);
+  }
+  const cross = (a: { x: number; z: number }, b: { x: number; z: number }, c: { x: number; z: number }) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+  let area = 0;
+  for (let k = 0; k < pts.length; k++) {
+    const a = pts[k] as { x: number; z: number };
+    const b = pts[(k + 1) % pts.length] as { x: number; z: number };
+    area += a.x * b.z - b.x * a.z;
+  }
+  const turn = area >= 0 ? 1 : -1;
   const tri = (a: number, b: number, c: number) => {
     if (a === b || b === c || a === c) return;
     if (normal) face(mesh, a, b, c, c, normal);
     else mesh.triangle(a, b, c);
   };
-  let i = 0;
-  let k = 0;
-  // The tip is one point on both lines, so the first triangle has its vertex from the edge.
-  const at = (line: "e" | "s", m: number) => (line === "s" && m === 0 ? (ev[0] ?? 0) : line === "e" ? (ev[m] ?? 0) : (sv[m] ?? 0));
-  while (i + 1 < edge.length || k + 1 < side.length) {
-    const stepEdge = k + 1 >= side.length || (i + 1 < edge.length && (es[i + 1] ?? 1) <= (ss[k + 1] ?? 1));
-    if (stepEdge) {
-      tri(at("e", i), at("e", i + 1), at("s", k));
-      i++;
-    } else {
-      tri(at("e", i), at("s", k), at("s", k + 1));
-      k++;
+  const left = [...pts.keys()];
+  let guard = left.length * left.length;
+  while (left.length > 3 && guard-- > 0) {
+    let clipped = false;
+    for (let k = 0; k < left.length; k++) {
+      const i0 = left[(k + left.length - 1) % left.length] ?? 0;
+      const i1 = left[k] ?? 0;
+      const i2 = left[(k + 1) % left.length] ?? 0;
+      const a = pts[i0] as { x: number; z: number };
+      const b = pts[i1] as { x: number; z: number };
+      const c = pts[i2] as { x: number; z: number };
+      const c0 = cross(a, b, c) * turn;
+      if (c0 < -1e-9) continue;
+      // An ear holds no other corner of the polygon.
+      let holds = false;
+      if (c0 > 1e-9) {
+        for (const m of left) {
+          if (m === i0 || m === i1 || m === i2) continue;
+          const q = pts[m] as { x: number; z: number };
+          if (cross(a, b, q) * turn > 1e-9 && cross(b, c, q) * turn > 1e-9 && cross(c, a, q) * turn > 1e-9) {
+            holds = true;
+            break;
+          }
+        }
+      }
+      if (holds) continue;
+      // A corner in a straight line with its neighbours goes without a triangle.
+      if (c0 > 1e-9) tri(ids[i0] ?? 0, ids[i1] ?? 0, ids[i2] ?? 0);
+      left.splice(k, 1);
+      clipped = true;
+      break;
     }
+    if (!clipped) break;
   }
+  if (left.length === 3) tri(ids[left[0] ?? 0] ?? 0, ids[left[1] ?? 0] ?? 0, ids[left[2] ?? 0] ?? 0);
 }
 
 /**

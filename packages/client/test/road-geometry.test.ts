@@ -1524,15 +1524,15 @@ describe("a ramp leaving a highway along its length", () => {
   });
 
   /** A highway curving north through the flat square, and a ramp leaving its apex at (x, z - 30) to the south (1) or north (-1), at `level`. */
-  function curvedDiverge(toward: number, level = "ground"): { net: RoadNetwork; node: number; ramp: number } {
+  function curvedDiverge(toward: number, level = "ground", reach = 200, bow = 60): { net: RoadNetwork; node: number; ramp: number } {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
-    // About a 330 m radius at the apex: the highway turns about 33 degrees over its 400 m.
-    build(state, [x - 200, z], [x + 200, z], "highway", [x, z - 60], level);
-    build(state, [x, z - 30], [x + 150, z - 30 + 100 * toward], "highwayRamp", undefined, level);
+    // The radius at the apex is reach squared over bow: about 330 m by default, where the highway turns about 33 degrees over its 400 m.
+    build(state, [x - reach, z], [x + reach, z], "highway", [x, z - bow], level);
+    build(state, [x, z - bow / 2], [x + 150, z - bow / 2 + 100 * toward], "highwayRamp", undefined, level);
     const net = state.roads;
-    const node = [...Array(net.nodeX.length).keys()].find((n) => Math.hypot((net.nodeX[n] ?? 0) - x, (net.nodeZ[n] ?? 0) - (z - 30)) < 0.01) ?? -1;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => Math.hypot((net.nodeX[n] ?? 0) - x, (net.nodeZ[n] ?? 0) - (z - bow / 2)) < 0.01) ?? -1;
     const ramp = roadSegmentsAt(net, node).find((s) => net.segType[s] === roadTypeIndex("highwayRamp")) ?? -1;
     return { net, node, ramp };
   }
@@ -1567,6 +1567,15 @@ describe("a ramp leaving a highway along its length", () => {
       expectTiled(net, x - 20, z - 50, x + 60, z - 10, 0.5);
       expectTiled(net, x - 20, z - 30 + (toward > 0 ? 0 : -40), x + 60, z - 30 + (toward > 0 ? 40 : 0), 0.5);
     }
+  });
+
+  it("keeps the gore off the highway's lanes on the outside of a tight curve", () => {
+    // About a 62 m radius at the apex, (x, z - 80), and the ramp leaving it to the north, the outside.
+    const { net, node } = curvedDiverge(-1, "ground", 100, 160);
+    const g = junctionAt(net, node)?.gores?.[0];
+    if (!g) throw new Error("no gore");
+    expect(g.kerb.length).toBeGreaterThan(2);
+    expectTiled(net, x - 25, z - 130, x + 45, z - 60, 0.2);
   });
 
   it("opens a curved elevated highway's railing for a ramp leaving it", () => {

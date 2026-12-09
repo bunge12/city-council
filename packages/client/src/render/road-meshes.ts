@@ -888,7 +888,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         for (const node of index.chunkNodes[c] ?? []) {
           const j = current(node);
           if (j && j.ring.length >= 6) rings.push(j.ring);
-          for (const g of j?.gores ?? []) rings.push(g.points);
+          for (const g of j?.gores ?? []) rings.push(g.kerb.length > 0 ? [...g.points, ...reversedPairs(g.kerb)] : g.points);
         }
       }
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
@@ -937,4 +937,11 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       for (const g of Object.values(propGeometries)) g.dispose();
     },
   };
+}
+
+/** x and z pairs in the opposite order. */
+function reversedPairs(xz: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let k = xz.length - 2; k >= 0; k -= 2) out.push(xz[k] ?? 0, xz[k + 1] ?? 0);
+  return out;
 }
