@@ -3,8 +3,8 @@
 // shadows. Balanced and High are lit by the sky's environment (sky-light.ts)
 // with a warmer, stronger sun and a weak sky and earth fill tuned to it
 // (`LIGHTING.skyLit`), draw every lit surface as a physically based material
-// (materials.ts), and the sun casts shadows from one shadow map that follows
-// the point the camera looks at.
+// (materials.ts), and the sun casts shadows through cascades centred ahead of
+// the camera (shadow-cascades.ts): two at Balanced, three at High.
 //
 // Shadows, the physically based materials and the environment cost new
 // shaders for every lit material. They are compiled before the switch, on a
@@ -29,7 +29,8 @@ import {
 } from "three/webgpu";
 import { LIGHTING, SHADOWS, type Backend } from "./config";
 import { isLitMaterial, physicalTwin, setPhysicalMaterials } from "./materials";
-import { lightingFor, type LightingSettings, type Preset } from "./presets";
+import { lightingFor, type Cascade, type LightingSettings, type Preset } from "./presets";
+import { useCascades, type CascadeShadowNode } from "./shadow-cascades";
 import type { SkyEnvironment } from "./sky-light";
 
 /** A world point as x, y, z in metres. */
@@ -81,20 +82,38 @@ export function snapToTexels(focus: Vec3, sun: Vec3, texel: number): Vec3 {
   return [out.x, out.y, out.z];
 }
 
+/**
+ * Where each cascade centres, smallest first: the ground point the camera
+ * looks at, but no further across the ground than the cascade's own range
+ * (`shadowFocus`), so a small cascade starts at the camera's feet. Each is
+ * snapped to its own texel grid (`snapToTexels`).
+ */
+export function cascadeCentres(eye: Vec3, forward: Vec3, groundAt: (x: number, z: number) => number, cascades: readonly Cascade[], sun: Vec3): Vec3[] {
+  return cascades.map((c) => snapToTexels(shadowFocus(eye, forward, groundAt, c.range), sun, cascadeTexel(c)));
+}
+
+/** The side of one of a cascade's texels, metres. */
+export function cascadeTexel(c: Cascade): number {
+  return (2 * c.range) / c.mapSize;
+}
+
 /** What the lighting reports, for tests and the debug panel. */
 export interface LightingReport {
   preset: Preset;
   shadows: boolean;
-  /** Half-width of the square the shadow map covers, metres, or 0. */
+  /** Half-width of the square the largest cascade covers, metres, or 0. */
   shadowRange: number;
+  /** The largest cascade's side in texels, or 0. */
   shadowMapSize: number;
+  /** The cascades drawn, smallest first, with where each centres now. */
+  cascades: { range: number; mapSize: number; centre: Vec3 | null }[];
   /** The sky's environment, sun and fill are on. */
   skyLight: boolean;
   /** The lit materials are physically based. */
   physical: boolean;
   /** Whether the sky's environment is baked and held now: at a preset with sky light, and not at Low. */
   environment: boolean;
-  /** Where the shadow map centres now. */
+  /** Where the largest cascade centres now: on the ground the camera looks at, unless that is further than its range. */
   focus: Vec3 | null;
 }
 
@@ -206,9 +225,11 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   sun.position.set(...LIGHTING.sun.direction);
   sun.castShadow = false;
   sun.shadow.bias = SHADOWS.bias;
-  sun.shadow.normalBias = SHADOWS.normalBias;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = SHADOWS.depth * 2;
+  /** As many cascades as any preset draws: the shader is the same at Balanced and High. */
+  const cascadeCount = SHADOWS.cascades.high.length;
+  const cascades = useCascades(sun, cascadeCount);
   scene.add(sun, sun.target);
 
   const ambient = new HemisphereLight(LIGHTING.ambient.flat, LIGHTING.ambient.flat, LIGHTING.ambient.intensity);
@@ -216,7 +237,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   scene.add(ambient);
 
   let settings: LightingSettings = lightingFor("low", backend);
-  let focus: Vec3 | null = null;
+  let centres: Vec3[] | null = null;
   /** Bumped by every setPreset, so a slow compile does not land after a newer choice. */
   let request = 0;
 
@@ -230,7 +251,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   }
 
   /** Sets the sun and the fill up as `next` lights them. Uniforms only: no shader changes. */
-  function apply(next: LightingSettings, light: DirectionalLight, fill: HemisphereLight): void {
+  function apply(next: LightingSettings, light: DirectionalLight, fill: HemisphereLight, node: CascadeShadowNode): void {
     if (next.skyLight) {
       const lit = LIGHTING.skyLit;
       light.color.set(lit.sun.colour);
@@ -247,22 +268,13 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     }
     const shadows = next.shadows;
     light.castShadow = shadows !== null;
-    if (shadows) {
-      const cam = light.shadow.camera;
-      cam.left = -shadows.range;
-      cam.right = shadows.range;
-      cam.top = shadows.range;
-      cam.bottom = -shadows.range;
-      cam.updateProjectionMatrix();
-      if (light.shadow.mapSize.x !== shadows.mapSize) {
-        light.shadow.mapSize.set(shadows.mapSize, shadows.mapSize);
-        // A shadow map of the old size is thrown away and made again at the next frame.
-        light.shadow.map?.dispose();
-        light.shadow.map = null;
-      }
+    for (let i = 0; i < cascadeCount; i++) {
+      const c = shadows?.[i];
+      // A map of a new size is made at its next draw (three's ShadowNode sizes it each time).
+      node.configure(i, c ? { ...c, normalBias: SHADOWS.normalBiasTexels * cascadeTexel(c) } : null);
     }
   }
-  apply(settings, sun, ambient);
+  apply(settings, sun, ambient, cascades);
   setPhysicalMaterials(settings.physical);
 
   /** The environment `next` lights the scene with, baked now if it is not already, or null. */
@@ -279,12 +291,19 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   async function compileFor(next: LightingSettings, camera: Camera): Promise<void> {
     const light = sun.clone();
     const fill = ambient.clone();
-    apply(next, light, fill);
+    // The clone's own cascades: the same shader as the sun's, as the same count.
+    const clone = useCascades(light, cascadeCount);
+    apply(next, light, fill, clone);
     const proxy = standInScene(scene, next.physical);
     proxy.environment = environmentFor(next);
     proxy.environmentIntensity = LIGHTING.skyLit.environment;
     proxy.add(light, light.target, fill);
-    await compile(proxy, camera, next.preset);
+    try {
+      await compile(proxy, camera, next.preset);
+    } finally {
+      // The compile made the clone's maps on the GPU, 32 MB each: the programs stay cached, the maps go.
+      clone.dispose();
+    }
   }
 
   let camera: Camera | null = null;
@@ -314,7 +333,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
 
   function land(preset: Preset): void {
     settings = lightingFor(preset, backend);
-    apply(settings, sun, ambient);
+    apply(settings, sun, ambient, cascades);
     setPhysicalMaterials(settings.physical);
     scene.environment = environmentFor(settings);
     scene.environmentIntensity = LIGHTING.skyLit.environment;
@@ -336,30 +355,26 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
       camera = cam;
       const shadows = settings.shadows;
       if (!shadows || !groundAt) {
-        focus = null;
+        centres = null;
         return;
       }
       cam.getWorldDirection(tmpDir);
       const eye: Vec3 = [cam.position.x, cam.position.y, cam.position.z];
-      const raw = shadowFocus(eye, [tmpDir.x, tmpDir.y, tmpDir.z], groundAt, shadows.range);
-      const at = snapToTexels(raw, LIGHTING.sun.direction, (2 * shadows.range) / shadows.mapSize);
-      focus = at;
+      centres = cascadeCentres(eye, [tmpDir.x, tmpDir.y, tmpDir.z], groundAt, shadows, LIGHTING.sun.direction);
       const d = tmpDir.set(...LIGHTING.sun.direction).normalize();
-      sun.target.position.set(...at);
-      sun.position.set(at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth);
-      sun.target.updateMatrixWorld();
-      sun.updateMatrixWorld();
+      centres.forEach((at, i) => cascades.place(i, [at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth], at));
     },
     report() {
       return {
         preset: settings.preset,
         shadows: settings.shadows !== null,
-        shadowRange: settings.shadows?.range ?? 0,
-        shadowMapSize: settings.shadows?.mapSize ?? 0,
+        shadowRange: settings.shadows?.at(-1)?.range ?? 0,
+        shadowMapSize: settings.shadows?.at(-1)?.mapSize ?? 0,
+        cascades: (settings.shadows ?? []).map((c, i) => ({ ...c, centre: centres?.[i] ?? null })),
         skyLight: settings.skyLight,
         physical: settings.physical,
         environment: environment?.built() ?? false,
-        focus,
+        focus: centres?.at(-1) ?? null,
       };
     },
   };

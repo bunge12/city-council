@@ -123,6 +123,7 @@
     "scale-checkpoints-500000.spec.ts": 554,
     "scale-cities-load.spec.ts": 136,
     "scale.spec.ts": 202,
+    "shadow-pan.spec.ts": 60,
     "sim-worker.spec.ts": 21,
     "smoke.spec.ts": 3,
     "snapping.spec.ts": 69,

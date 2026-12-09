@@ -97,6 +97,12 @@ export function presetForBenchmark(msPerDraw: number, rule: { lowAbove: number; 
   return "balanced";
 }
 
+/** One shadow cascade: the half-width of the square it covers, metres, and its side in texels. */
+export interface Cascade {
+  range: number;
+  mapSize: number;
+}
+
 /** How a preset lights the scene. */
 export interface LightingSettings {
   preset: Preset;
@@ -104,13 +110,13 @@ export interface LightingSettings {
   skyLight: boolean;
   /** Physically based materials (materials.ts); false is Lambert. */
   physical: boolean;
-  /** The sun's shadow map, or null for no shadows. */
-  shadows: { range: number; mapSize: number } | null;
+  /** The sun's shadow cascades, smallest first (`SHADOWS.cascades`), or null for no shadows. */
+  shadows: Cascade[] | null;
 }
 
 export function lightingFor(preset: Preset, backend: Backend): LightingSettings {
-  const shadows = featureOn("longShadows", preset, backend) ? SHADOWS.far : featureOn("sunShadows", preset, backend) ? SHADOWS.near : null;
-  return { preset, skyLight: featureOn("skyLight", preset, backend), physical: featureOn("physicalMaterials", preset, backend), shadows: shadows && { ...shadows } };
+  const shadows = featureOn("longShadows", preset, backend) ? SHADOWS.cascades.high : featureOn("sunShadows", preset, backend) ? SHADOWS.cascades.balanced : null;
+  return { preset, skyLight: featureOn("skyLight", preset, backend), physical: featureOn("physicalMaterials", preset, backend), shadows: shadows && shadows.map((c) => ({ ...c })) };
 }
 
 /** The preset's name for people. */

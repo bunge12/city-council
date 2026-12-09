@@ -584,9 +584,9 @@ export const VISUAL_FEATURES = {
   skyLight: "balanced",
   /** Every lit surface drawn as a physically based material with its roughness and metalness, in place of Lambert (`MATERIALS` and the theme's `surfaces`, M5.5-05). */
   physicalMaterials: "balanced",
-  /** The sun casts shadows within `SHADOWS.near` of the point the camera looks at. */
+  /** The sun casts shadows in two cascades ahead of the camera, out to 800 m (`SHADOWS.cascades.balanced`, M5.5-05). */
   sunShadows: "balanced",
-  /** The same shadows out to `SHADOWS.far`, with a larger shadow map to keep them sharp. */
+  /** A third, wider cascade, out to 2,400 m (`SHADOWS.cascades.high`). */
   longShadows: "high",
   /** The sky as a gradient from the atmospheric sky's colours: overhead, and at the horizon toward the sun and away from it (M5.5-03). */
   skyGradient: "low",
@@ -995,19 +995,34 @@ export const PIPELINE = {
 } as const;
 
 /**
- * Sun shadows. One shadow map follows the point the camera looks at. `range`
- * is the half-width of the square it covers, in metres, and `mapSize` its
- * side in texels, so a texel is 2 * range / mapSize metres. `depth` is how
- * far the shadow camera stands back along the sun's direction, metres: past
- * the highest ground over the focus. The biases keep trees from shadowing
- * themselves in stripes.
+ * Sun shadows, as cascades: square shadow maps, one inside the next, each
+ * centred ahead of the camera on its own texel grid (lighting.ts). A
+ * fragment takes its shadow from the smallest cascade that holds it. `range`
+ * is the half-width of the square a cascade covers, in metres, and `mapSize`
+ * its side in texels, so a texel is 2 * range / mapSize metres. Each preset
+ * lists its own, smallest first; `cascades.high` is also the most any preset
+ * draws, which the shader is built for (a preset with fewer leaves the rest
+ * off). `depth` is how far each shadow camera stands back along the sun's
+ * direction, metres: past the highest ground over the focus. `bias` is in
+ * the shadow map's depth. `normalBiasTexels` is how far a receiver is pushed
+ * out along its normal before the lookup, in texels of its cascade, so trees
+ * do not shadow themselves in stripes at any size of texel.
  */
 export const SHADOWS = {
-  near: { range: 320, mapSize: 2048 },
-  far: { range: 1000, mapSize: 4096 },
+  cascades: {
+    balanced: [
+      { range: 80, mapSize: 2048 },
+      { range: 400, mapSize: 2048 },
+    ],
+    high: [
+      { range: 80, mapSize: 2048 },
+      { range: 300, mapSize: 2048 },
+      { range: 1200, mapSize: 2048 },
+    ],
+  },
   depth: 1500,
   bias: -0.0004,
-  normalBias: 0.35,
+  normalBiasTexels: 1.1,
 } as const;
 
 /** The benchmark's rule: over `lowAbove` milliseconds a draw picks Low, under `highBelow` picks High. */
