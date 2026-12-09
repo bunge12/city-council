@@ -170,8 +170,8 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     // An elevated highway bent at a node, which gets no gore, on ground that is not flat.
     const [x, z] = [4750, 7235];
     build(state, { from: at(x - 500, z + 15), to: at(x - 250, z + 15), type: "highway", level: "ground", toLevel: "elevated1" });
-    build(state, { from: at(x - 250, z + 15), to: at(x, z), control: at(x - 125, z), type: "highway", level: "elevated1" });
-    build(state, { from: at(x, z), to: at(x + 250, z + 15), control: at(x + 125, z), type: "highway", level: "elevated1" });
+    build(state, { from: at(x - 250, z + 15), to: at(x, z), type: "highway", level: "elevated1" });
+    build(state, { from: at(x, z), to: at(x + 250, z + 15), type: "highway", level: "elevated1" });
     build(state, { from: at(x + 250, z + 15), to: at(x + 500, z + 15), type: "highway", level: "elevated1", toLevel: "ground" });
     build(state, { from: at(x - 300, z - 250), to: at(x + 300, z - 250), type: "avenue" });
     build(state, { from: at(x - 150, z - 250), to: at(x, z), type: "highwayRamp", level: "ground", toLevel: "elevated1" });
@@ -181,5 +181,33 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     await attach(page, testInfo, "a steep ramp joins the elevated highway, which runs on through with its lanes and railings");
     await look(page, x, z, 25, 1.6);
     await attach(page, testInfo, "a ramp onto a bent elevated highway: the junction meets each deck and has its fascia, railings and pier");
+  });
+
+  await test.step("ramps leave a curved highway across gores that follow its kerb, on the ground and off it", async () => {
+    const state = city();
+    // Two highways curving north on seed 2026's gentle ground near z 2800, one on the ground and one elevated.
+    for (const [z, level] of [[2900, "ground"], [3400, "elevated1"]] as const) {
+      build(state, { from: at(3900, z), to: at(4700, z), control: at(4300, z - 200), type: "highway", level });
+      /** The highway's centre line at `x`: x runs evenly along the curve, so its parameter is linear in x. */
+      const on = (x: number) => {
+        const t = (x - 3900) / 800;
+        return at(x, z - 400 * t * (1 - t));
+      };
+      // Off the outside of the curve, north, and off the inside, south, each about 35 to 40 degrees off the highway.
+      const out = on(4240);
+      const inn = on(4400);
+      build(state, { from: out, to: at(out.x + 120, out.z - 100), type: "highwayRamp", level, toLevel: "ground" });
+      build(state, { from: inn, to: at(inn.x + 130, inn.z + 110), type: "highwayRamp", level, toLevel: "ground" });
+    }
+    await openCity(page, serialize(state), { query: "webgl&heldclock", name: "Ramps off curved highways" });
+    await expect.poll(() => rampsBuilt(page)).toBeGreaterThanOrEqual(4);
+    await look(page, 4300, 2850, 300, 0.9);
+    await attach(page, testInfo, "ramps off a curved highway on the ground: its lanes run on through each gore");
+    await look(page, 4260, 2785, 60, 1.0);
+    await attach(page, testInfo, "the gore where a ramp leaves the outside of the curve");
+    await look(page, 4300, 3350, 300, 0.9);
+    await attach(page, testInfo, "ramps off a curved elevated highway, its railing open only at each gore");
+    await look(page, 4420, 3325, 60, 1.0);
+    await attach(page, testInfo, "the gore where a ramp leaves the inside of the elevated curve");
   });
 });
