@@ -683,6 +683,20 @@ export const VISUAL_FEATURES = {
   colourGrade: "balanced",
   /** Bloom round the brightest of the frame's light (M5.5-04, ported from Slop New York). */
   bloom: "high",
+  /**
+   * Water tinted by its depth over the terrain, clearer near the shore, with a lighter band where it meets the shore and
+   * a wake round each bridge pier, a small ripple and the sun's glint, lit by the sky's environment (`WATER`, M5.5-06,
+   * ported from Slop New York). Low keeps the flat water.
+   */
+  waterMaterial: "balanced",
+  /** Wind waves on the water, moving with the motion clock, in place of Balanced's small ripple (`WATER.waves`, M5.5-06, ported from Slop New York). */
+  waves: { preset: "high", webgpu: true },
+  /**
+   * Screen space reflections on water, glass and any smooth surface, as far as its roughness and metalness let it
+   * reflect, with the sky's environment where the screen has nothing to reflect (`PIPELINE.reflections`, M5.5-06,
+   * ported from Slop New York).
+   */
+  reflections: { preset: "high", webgpu: true },
 } as const satisfies Record<string, FeatureEntry>;
 export type VisualFeature = keyof typeof VISUAL_FEATURES;
 
@@ -943,7 +957,7 @@ export const SKY_ENVIRONMENT = { size: 256, near: 0.1, far: 1000 } as const;
  */
 export const MATERIALS = {
   terrain: { roughness: 0.95, metalness: 0 },
-  /** Still water, smooth enough to take the sky's light at a glance; waves and reflections are issue M5.5-06's. */
+  /** Low's flat water, smooth enough to take the sky's light at a glance. Above Low the water material (`WATER`) works its own out from its waves. */
   water: { roughness: 0.12, metalness: 0 },
   roadSurface: { roughness: 0.9, metalness: 0 },
   sidewalks: { roughness: 0.85, metalness: 0 },
@@ -1073,6 +1087,113 @@ export const PIPELINE = {
     resolution: 0.5,
     denoise: { lumaPhi: 5, depthPhi: 5, normalPhi: 5, radius: 5 },
   },
+  /**
+   * Screen space reflections (M5.5-06, three.js's SSRNode as Slop New York
+   * sets it up in js/main.js): each pixel's ray is marched through the scene
+   * pass's depth, up to `maxDistance` metres, in `quality` steps for each
+   * texel the ray crosses on screen (SSRNode's mirror mode does not cap
+   * them), and refined by a binary search at the hit, taking anything within
+   * `thickness` metres behind the depth as a hit. A surface reflects as far as
+   * its metalness says, so the water's Fresnel, the glass's 0.8 and car paint's
+   * 0.5, and only below `maxRoughness`, fading out from `roughFrom`, so a matte
+   * wall reflects nothing; a rough one's reflection is blurred by its
+   * roughness (`blur` is the kernel's size). Reflections fade out with depth
+   * from `fadeFrom` to `fadeTo` metres, where the haze takes over, and with
+   * the square of how far along the ray they are. Where the ray finds
+   * something, it takes the place of that share of the light, which held the
+   * sky's environment; where it finds nothing on screen the light is left as
+   * it is. `intensity` scales what it found. Drawn at `resolution` of the
+   * frame. There is no fade at the screen's edge: SSRNode fades only its
+   * stochastic mode's.
+   */
+  reflections: {
+    maxDistance: 400,
+    thickness: 2,
+    quality: 0.2,
+    maxRoughness: 0.6,
+    roughFrom: 0.4,
+    fadeFrom: 900,
+    fadeTo: 1800,
+    intensity: 1,
+    blur: 1,
+    resolution: 0.5,
+  },
+} as const;
+
+/**
+ * The water (M5.5-06), above Low; Low keeps the flat `low` water. Ported
+ * from Slop New York's estuary water (js/tsl-materials.js).
+ *
+ * Colour: `shallow` where the water is `clearTo` metres deep or less, going
+ * to `deep` at `deepAt` metres, the depth read from the terrain under the
+ * water plane. The water lets the bed show through where it is shallow:
+ * `opacity.shore` at the shore, `opacity.deep` from `clearTo` down. Where it
+ * meets the shore, a band `shore.width` metres of depth wide is lighter,
+ * `shore.colour` mixed in at `shore.strength`, breaking up with the waves.
+ *
+ * Waves: slopes from a tileable wind-sea texture of `texture.size` texels,
+ * made once from a wind-wave spectrum peaking at `texture.peak` waves a tile
+ * and cut softly at `texture.cut`, the wind at `texture.wind` radians.
+ * Each layer is `[tile metres, turn in radians, RMS slope]`, drifting with
+ * the wind at about the speed of its own waves times `speed`; the energy
+ * swells between `energy[0]` and `energy[1]` in patches `gust` metres
+ * across that drift too: two samples of the texture's heights, at
+ * `gust.size` metres a tile and `gust.second` of it, drifting at
+ * `gust.drift` tiles a second. Slopes too small for a pixel become
+ * roughness, so far water glitters rather than shimmers, as do capillary
+ * ripples of `capillary` times the energy squared; `roughness` clamps it.
+ * The depth texture holds `depthRange`, metres, past which nothing changes
+ * on screen. At High
+ * (`waves`) four layers; at Balanced (`ripple`) the two smallest, weaker and
+ * slower, a still surface with a small ripple. Both move with the motion
+ * clock.
+ *
+ * The water's metalness carries its Fresnel, so it reflects the sky's
+ * environment and the reflections more at a glance than straight down:
+ * `fresnel.gain` times Schlick's term from an F0 of 0.02, up to
+ * `fresnel.most`.
+ *
+ * A wake round each bridge pier that stands in water, sized by the pier: a
+ * foam ring `wake.ring` of the pier's radius out from the circle round its
+ * footprint, strongest upstream, and two arms and a trail reaching
+ * `wake.length` radii downstream with the current, which runs toward
+ * `wake.current` radians (the wind's way), their foam drifting at
+ * `wake.speed` radii a second, `wake.colour` at up to `wake.opacity`. Drawn
+ * `wake.lift` metres over the water, at Balanced and High.
+ */
+export const WATER = {
+  low: { colour: 0x3a6f8f, opacity: 0.82 },
+  shallow: 0x4f8a92,
+  deep: 0x173a4c,
+  clearTo: 2,
+  deepAt: 16,
+  opacity: { shore: 0.45, deep: 0.96 },
+  shore: { colour: 0xd6e4dc, width: 0.9, strength: 0.55 },
+  texture: { size: 256, peak: 5, cut: 56, wind: 0.3, seed: 0x2f6b9d1 },
+  waves: {
+    layers: [
+      [61, 0, 0.052],
+      [23.3, 1.93, 0.06],
+      [8.7, 4.07, 0.064],
+      [3.3, 2.71, 0.064],
+    ],
+    speed: 1,
+    energy: [0.45, 1.3],
+  },
+  ripple: {
+    layers: [
+      [8.7, 4.07, 0.03],
+      [3.3, 2.71, 0.03],
+    ],
+    speed: 0.35,
+    energy: [0.5, 0.9],
+  },
+  gust: { size: 1400, second: 0.37, drift: [0.004, 0.003] },
+  capillary: 0.0022,
+  depthRange: { above: -8, below: 64 },
+  roughness: [0.06, 0.6],
+  fresnel: { gain: 1.6, most: 0.9 },
+  wake: { ring: 0.6, length: 9, current: 0.3, speed: 0.25, colour: 0xeef3ef, opacity: 0.75, lift: 0.06 },
 } as const;
 
 /**

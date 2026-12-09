@@ -65,7 +65,8 @@ import {
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
-import { MATERIALS, ROADS, TRAFFIC_SCALE } from "./config";
+import { MATERIALS, ROADS, TRAFFIC_SCALE, WATER } from "./config";
+import { createWakeMaterial, wakeGeometry } from "./water";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 import { lookSlice } from "./look-slice";
 import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
@@ -74,6 +75,7 @@ import { hazeLess } from "./sky";
 import {
   PROP_STRIDE,
   RoadChunks,
+  WAKE_STRIDE,
   buildOutlineChunk,
   buildRoadChunk,
   buildStreetChunk,
@@ -139,6 +141,8 @@ export interface RoadLayer {
   setTraffic(colours: Float32Array, segments: number): void;
   /** Whether the traffic overlay is on: the colour shows on the roads, in every band, only then. */
   setTrafficOverlay(on: boolean): void;
+  /** Shows the wake round each bridge pier in the water, as the water material draws them (M5.5-06): at Balanced and High. */
+  setWakes(on: boolean): void;
   /** Whether the traffic colour shows now, for the page and tests. */
   trafficShown(): boolean;
   /** Segment `seg`'s colour in direction `dir`, A to B unless given (#568), as the shaders read it, linear RGB and cover, or null past the texture. For tests. */
@@ -423,12 +427,13 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
 }
 
 export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
-  const roots = { surface: new Group(), sidewalks: new Group(), markings: new Group(), lines: new Group(), props: new Group() };
+  const roots = { surface: new Group(), sidewalks: new Group(), markings: new Group(), lines: new Group(), props: new Group(), wakes: new Group() };
   roots.surface.name = "road surfaces";
   roots.sidewalks.name = "sidewalks";
   roots.markings.name = "road markings";
   roots.lines.name = "road lines";
   roots.props.name = "road props";
+  roots.wakes.name = "pier wakes";
   // The roads below the ground, and the kerbs of the rest, for the underground view (M5-09).
   const below = { surface: new Group(), markings: new Group(), lines: new Group() };
   below.surface.name = "road surfaces below ground";
@@ -456,6 +461,34 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   propMaterial.name = "road props";
   setFinish(propMaterial, MATERIALS.roadProps);
   const propGeometries = { signals: signalGeometry(), yields: yieldGeometry(), lamps: lampGeometry() };
+  /** The wakes' quad and material (M5.5-06), made when the first pier in the water is drawn. */
+  let wakeParts: { geometry: BufferGeometry; material: LitMaterial } | null = null;
+  let wakesOn = false;
+
+  /** One instanced quad for each pier in `data` (`WAKE_STRIDE` numbers apiece), turned to the current and scaled by the pier, or null when there are none. */
+  function wakesOf(data: Float32Array): InstancedMesh | null {
+    const count = data.length / WAKE_STRIDE;
+    if (count === 0) return null;
+    wakeParts ??= { geometry: wakeGeometry(), material: createWakeMaterial() };
+    const mesh = new InstancedMesh(wakeParts.geometry, wakeParts.material, count);
+    // The quad's x runs downstream: a turn about y by minus the current's angle.
+    const c = Math.cos(-WATER.wake.current);
+    const s = Math.sin(-WATER.wake.current);
+    const y = terrain.waterLevel + WATER.wake.lift;
+    const m = mesh.instanceMatrix.array;
+    for (let k = 0; k < count; k++) {
+      const o = k * WAKE_STRIDE;
+      const r = data[o + 2] ?? 1;
+      m.set([c * r, 0, -s * r, 0, 0, r, 0, 0, s * r, 0, c * r, 0, data[o] ?? 0, y, data[o + 1] ?? 0, 1], k * 16);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.matrixAutoUpdate = false;
+    // Over the water, which draws at 1, under the roads at 2.
+    mesh.renderOrder = 1.5;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
 
   /** Stands the first `count` instances of `mesh` at the first `count` props in `data`. */
   function place(mesh: InstancedMesh, data: Float32Array, count: number): void {
@@ -709,6 +742,13 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       roots.props.add(mesh);
       props.push(mesh);
     }
+    // Piers stand only under bridges, which are never below the ground.
+    const wakes = wakesOf(g.wakes);
+    if (wakes) {
+      wakes.name = `wakes ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
+      roots.wakes.add(wakes);
+      props.push(wakes);
+    }
     const signals = signalsData.length / PROP_STRIDE;
     const yields = yieldsData.length / PROP_STRIDE;
     if (meshes.length > 0 || props.length > 0) chunks[c] = { meshes, props, segments: g.segments + (low?.segments ?? 0), signals, yields };
@@ -756,6 +796,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     roots.markings.visible = marked && !underground;
     roots.lines.visible = band === "city" && !underground;
     roots.props.visible = band === "street" && !underground;
+    roots.wakes.visible = wakesOn && band !== "city" && !underground;
     // A tunnel's surface in every band while the view is on, so even a street shows from the city band.
     below.surface.visible = band !== "city" || underground;
     below.markings.visible = marked;
@@ -918,6 +959,10 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       trafficOverlay = on;
       showLayers();
     },
+    setWakes(on) {
+      wakesOn = on;
+      showLayers();
+    },
     trafficShown: () => traffic.on.value === 1,
     trafficTexel(seg, dir = 0) {
       const data = traffic.texture.image.data as Float32Array;
@@ -940,6 +985,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       coverMaterial?.dispose();
       propMaterial.dispose();
       for (const g of Object.values(propGeometries)) g.dispose();
+      wakeParts?.geometry.dispose();
+      wakeParts?.material.dispose();
     },
   };
 }
