@@ -187,7 +187,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
-| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. |
+| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -249,6 +249,9 @@ Roads are a graph of nodes and segments. A segment is a straight line or a singl
 | One-way | 2 | Zonable, needed for sane junction design |
 | Highway | 3 per direction | Not zonable. Lands with traffic in M5. |
 | Highway ramp | 1, one way | Not zonable. The on- and off-ramps of an interchange, the only road besides a highway that may join one along its length. Lands with M5-26. |
+| Large avenue | 3 per direction | Zonable, signals. Lands with M5.6 (#703). |
+| 3-lane one-way | 3, one way | Zonable, signals. Lands with M5.6 (#703). |
+| One-way highway | 2, one way | Not zonable. One carriageway of a divided highway, and a two-lane directional ramp. Counts as a highway for every highway rule. Lands with M5.6 (#703). |
 
 The build tool needs most of the work here.
 
@@ -1889,9 +1892,28 @@ The shape of state does not change and the snapshot version stays. A log that wi
 
 **Open.** Narrowing. A narrower road pulls its lots in, so its buildings come forward a few metres. It takes nothing from anyone, so the proposal is to leave it as it is.
 
+#### More road types
+
+Decided on 9 December 2026 (#703). A player had nothing between a 4-lane avenue and a 6-lane highway, and no way to build one carriageway of a highway on its own. Three types are appended to `roads.json`, so the existing ones keep their ids.
+
+| Type | Lanes | Way | Zonable | Junction | Price a metre |
+| --- | --- | --- | --- | --- | --- |
+| Large avenue | 3 + 3 | two way | yes | signals | $4,200, the avenue's per lane |
+| 3-lane one-way | 3 | one way | yes | signals | $2,100, the street's per lane |
+| One-way highway | 2 | one way | no | merge | $6,000, the highway's $3,000 a lane-metre |
+
+- **Large avenue.** The avenue's speed, capacity a lane, grade and curve radius. About 26 m wide: six 3.3 m lanes, a 2.5 m sidewalk each side and a painted median. In the city band it draws as an avenue line.
+- **3-lane one-way.** The one-way's speed, capacity a lane, grade and curve radius, about 13 m wide with its 1.5 m sidewalks. It is the weakest of the three, half again the 2-lane one-way's capacity and nothing more. It stays because a pair of them is the usual downtown grid.
+- **One-way highway.** The highway's speed, capacity a lane, grade and curve radius, about 12 m wide for two 3.6 m lanes and shoulders, with no sidewalk. It unlocks with `highways`. It counts as a highway for every highway rule: a junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. The interchange templates may use it for two-lane directional ramps.
+- **Traffic.** The two zonable types join `signalTypes` and `joinRoadTypes`. The one-way highway joins `mergeTypes` and stays out of `joinRoadTypes`, so no trip starts on it. Capacity stays lanes times capacity a lane.
+- **Upgrades.** Any type upgrades to any other. A two-way road made one-way runs from A to B. An avenue upgraded to a large avenue widens it, so it takes the lots beside it under "Widening takes the lots beside it".
+- **Keys.** Shift+X, Shift+C and Shift+J, beside the avenue, one-way and highway. If eight types crowd the build bar, the issue groups them as local, arterial and highway rather than adding keys.
+
+The shape of state does not change and the snapshot version stays. The roundabout type is appended too, and whichever issue lands second takes the next id.
+
 #### Issues and exit test
 
-About nine issues.
+About ten issues.
 
 - [ ] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet
 - [ ] The interchange tool: hover, the draft in plan mode, the handles
@@ -1901,9 +1923,10 @@ About nine issues.
 - [ ] The roundabout generator and tool
 - [ ] Islands, gores and markings in the M5.5 look
 - [ ] Widening a road takes the buildings beside it, shown before the click (#705)
+- [ ] The large avenue, the 3-lane one-way and the one-way highway (#703)
 - [ ] A walkthrough and replay fixtures for each template, and the close-out
 
-**Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back.
+**Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back. A highway splits into two one-way highways at a merge, and an avenue over capacity upgraded to a large avenue carries more and shortens the commutes on it.
 
 **Open.** Whether two highways may still meet at the same level once the tool exists. Today they may, at the cost of a merge, which is why the slab is the easy choice. The proposal is to refuse a new one and point to the tool, and to leave those in saved cities as they are. The other choice is to allow it with a signal-sized delay.
 
