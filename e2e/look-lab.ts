@@ -3,9 +3,8 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { PRESETS } from "../packages/client/src/render/config";
 import { LOOK_LAB_STATE } from "./browser-state";
 import { canvasShot, openCity, openSettings, settle } from "./helpers";
-import { labCityFile, pausedFile } from "./look-lab-city";
-import { labCityScenes, scaleCityScene, type LabScene, type Vec3 } from "./look-lab-scenes";
-import { scaleCityFile } from "./scale-city-files";
+import { labCityFile } from "./look-lab-city";
+import { LAB_CITY_SCENE_NAMES, labCityScenes, type LabScene, type Vec3 } from "./look-lab-scenes";
 
 // Issue M5.5-01 (#654): the look lab. Today's look, the "before" of every
 // look issue, drawn the same way each time so a change can be judged on the
@@ -18,9 +17,17 @@ import { scaleCityFile } from "./scale-city-files";
 // its own reads the motion clock, which LOOK_LAB_STATE stands still, and
 // the cars fill each view from the seed (`resetCars`) and then hold.
 //
+// The lab is four spec files, one for each preset's lab city and one for the
+// scale city, all from this module, with one test for each scene of the lab
+// city at each preset and backend (#711). On WebGPU in software a camera takes
+// up to two and a half minutes on a slow runner, and the High lab city as one
+// test took 20 minutes there. One file of them all took 50, past its runner's
+// limit. A test now holds one scene, and perf.yml deals the files out to three
+// runners.
+//
 // What CI can count for each picture, read from the renderer after a frame
 // (`view.frameFigures()`, the next frame of the loop), goes to figures.json beside them, with the
-// debug panel's feature list. `pnpm look` (scripts/look.mjs) runs this spec
+// debug panel's feature list. `pnpm look` (scripts/look.mjs) runs these specs
 // and makes the contact sheet of the pictures. In the evidence project,
 // which takes pictures and does not gate a merge. Headed, under `xvfb-run`
 // on Linux: a headless page's screenshots leave out a WebGPU canvas.
@@ -66,14 +73,15 @@ const WEBGPU_ARGS =
     ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader"]
     : ["--enable-unsafe-webgpu"];
 
-test.use({ viewport: { width: 1280, height: 800 }, headless: false, channel: "chromium", launchOptions: { args: WEBGPU_ARGS }, storageState: LOOK_LAB_STATE });
+/** The page every look lab spec gives `test.use`. */
+export const LAB_PAGE = { viewport: { width: 1280, height: 800 }, headless: false, channel: "chromium", launchOptions: { args: WEBGPU_ARGS }, storageState: LOOK_LAB_STATE };
 
-const BACKENDS = [
+export const BACKENDS = [
   { name: "webgpu", query: "" },
   { name: "webgl2", query: "webgl" },
 ] as const;
 /** Where the pictures and figures.json go. scripts/look.mjs sets it for a `--before` run. */
-const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
+export const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
 /**
  * A look to draw the lab in, added to every page's address as `look=<name>` (M5.5-02): `slice` turns the
  * vertical slice on. scripts/look.mjs sets it for `--look`. Unset, the lab draws the look players see.
@@ -81,9 +89,10 @@ const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
 const LOOK = process.env["LOOK_LAB_LOOK"] ?? "";
 /** Only these scenes, by name and comma separated, when set: for a quick look at one change. */
 const ONLY = (process.env["LOOK_LAB_SCENES"] ?? "").split(",").filter((s) => s !== "");
-const only = (scenes: LabScene[]): LabScene[] => (ONLY.length === 0 ? scenes : scenes.filter((s) => ONLY.includes(s.name)));
+/** Whether LOOK_LAB_SCENES leaves scene `name` out. */
+export const leftOut = (name: string): boolean => ONLY.length > 0 && !ONLY.includes(name);
 /** The address's query for `backend` at `preset`, with the look when one is asked for. */
-const query = (backend: (typeof BACKENDS)[number], preset: string): string => [backend.query, `preset=${preset}`, LOOK ? `look=${LOOK}` : ""].filter((p) => p !== "").join("&");
+export const query = (backend: (typeof BACKENDS)[number], preset: string): string => [backend.query, `preset=${preset}`, LOOK ? `look=${LOOK}` : ""].filter((p) => p !== "").join("&");
 /** How long the cars of a view get to fill before the spec gives up: a hang, not a speed. */
 const CARS_FILL_MS = 120_000;
 
@@ -133,7 +142,7 @@ interface FigureEntry extends Figures {
 }
 
 /** Adds `entries` to figures.json, keeping what other tests wrote, keyed by file. */
-function writeFigures(entries: FigureEntry[], scenes: LabScene[]): void {
+export function writeFigures(entries: FigureEntry[], scenes: LabScene[]): void {
   const path = `${OUT}/figures.json`;
   let kept: { scenes: Record<string, { about: string; cameras: Record<string, string> }>; pictures: FigureEntry[] } = { scenes: {}, pictures: [] };
   try {
@@ -197,7 +206,7 @@ function features(page: Page): Promise<Record<string, string>> {
  * twice each, writing the first picture and failing softly if the second
  * differs. Returns the figures of each.
  */
-async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[], presets: readonly string[] = PRESETS): Promise<FigureEntry[]> {
+export async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[], presets: readonly string[] = PRESETS): Promise<FigureEntry[]> {
   const entries: FigureEntry[] = [];
   for (const preset of presets) {
     await usePreset(page, preset);
@@ -237,37 +246,25 @@ async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scene
   return entries;
 }
 
-for (const backend of BACKENDS) {
-  test.describe(`on ${backend.name}`, () => {
-    // One test per preset: on WebGPU in software each takes minutes, so no one test comes near a third of a runner's job.
-    for (const preset of PRESETS) {
-      test(`the lab city at ${preset} on ${backend.name}`, async ({ page }, testInfo) => {
-        test.setTimeout(15 * 60_000);
-        mkdirSync(OUT, { recursive: true });
-        const { bytes, state } = labCityFile();
-        const scenes = only(labCityScenes(state));
-        const opened = await openCity(page, bytes, { query: query(backend, preset), name: "Look lab", timeout: 180_000 });
-        expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
-        expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
-        await expect(page.locator("#sim-speed")).toHaveText("paused");
-        const entries = await drawScenes(page, testInfo, backend.name, scenes, [preset]);
-        writeFigures(entries, scenes);
-      });
-    }
-
-    test(`the 50,000 resident city from the city band at every preset on ${backend.name}`, async ({ page }, testInfo) => {
-      test.skip(ONLY.length > 0 && !ONLY.includes("scale"), "LOOK_LAB_SCENES leaves the scale city out");
-      test.setTimeout(15 * 60_000);
-      mkdirSync(OUT, { recursive: true });
-      // The file is saved running: saved again paused, so nothing grows while the page opens or between the pictures.
-      const { bytes, state } = pausedFile(scaleCityFile(50_000).bytes);
-      const scenes = [scaleCityScene(state)];
-      const opened = await openCity(page, bytes, { query: query(backend, "low"), name: "Scale 50000", timeout: 300_000 });
-      expect(opened).toBe(backend.name);
-      await expect(page.locator("#sim-speed")).toHaveText("paused");
-      const entries = await drawScenes(page, testInfo, backend.name, scenes);
-      writeFigures(entries, scenes);
-    });
-  });
+/**
+ * Opens the lab city on `backend` at `preset` and draws scene `name`'s cameras: one look lab test. The lab city's
+ * spec files have one test for each scene in LAB_CITY_SCENE_NAMES, at their preset, on each backend, in `describe`
+ * blocks named `on <backend>` for `pnpm look --backend`.
+ */
+export async function drawLabScene(page: Page, testInfo: TestInfo, backend: (typeof BACKENDS)[number], preset: string, name: string): Promise<void> {
+  mkdirSync(OUT, { recursive: true });
+  const { bytes, state } = labCityFile();
+  const all = labCityScenes(state);
+  expect(
+    all.map((s) => s.name),
+    "LAB_CITY_SCENE_NAMES names the lab city's scenes, in order",
+  ).toEqual([...LAB_CITY_SCENE_NAMES]);
+  const scene = all.find((s) => s.name === name);
+  if (!scene) throw new Error(`the lab city has no scene ${name}`);
+  const opened = await openCity(page, bytes, { query: query(backend, preset), name: "Look lab", timeout: 180_000 });
+  expect(opened, "the page draws on the backend the pictures are named for").toBe(backend.name);
+  expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
+  await expect(page.locator("#sim-speed")).toHaveText("paused");
+  const entries = await drawScenes(page, testInfo, backend.name, [scene], [preset]);
+  writeFigures(entries, [scene]);
 }
-
