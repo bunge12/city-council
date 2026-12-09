@@ -41,6 +41,8 @@ for (const { name, url, backend } of [
     await setCamera(page, WHOLE_MAP.position, WHOLE_MAP.target);
     await expect(page.locator("#render-backend")).toHaveText(status.backend === "webgpu" ? "WebGPU" : "WebGL 2");
     await expect(page.locator("#render-frame")).toHaveText(/ms \(\d+ fps\)/);
+    // The GPU timer (M5.5-04): a reading where the browser has a timer, else why not. Headless Chromium has none.
+    await expect(page.locator("#render-gpu-time")).toHaveText(/^(not measured: this (browser|adapter) has no .+|waiting for the first timed frame|\d+\.\d\d ms a frame.+)$/);
     // 576 chunks plus the water, all in view.
     await expect(page.locator("#render-draws")).toHaveText(/^5[0-9]{2}, \d+k triangles$/);
     expect(await lodCounts(page)).toEqual([0, 0, 576]);

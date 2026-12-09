@@ -952,23 +952,55 @@ export const SHADOWS = {
   normalBias: 0.35,
 } as const;
 
+/** The benchmark's rule: over `lowAbove` milliseconds a draw picks Low, under `highBelow` picks High. */
+export interface BenchmarkThresholds {
+  lowAbove: number;
+  highBelow: number;
+}
+
+/** `base`'s thresholds for a draw that costs `ratio` times as much: a machine keeps the pick it had. */
+export function scaledThresholds(base: BenchmarkThresholds, ratio: number): BenchmarkThresholds {
+  return { lowAbove: base.lowAbove * ratio, highBelow: base.highBelow * ratio };
+}
+
+/**
+ * The first-run benchmark's thresholds before the render pipeline (M2-02),
+ * a first guess until they are measured on the reference classes. A software
+ * adapter, as on a CI runner, takes hundreds of milliseconds per draw. A
+ * recent laptop GPU takes a few.
+ */
+export const BENCHMARK_BASE: BenchmarkThresholds = { lowAbove: 12, highBelow: 4 };
+
+/**
+ * What the render pipeline (M5.5-04) adds to the benchmark's draw at
+ * Balanced, as a ratio of after to before. Measured on the development
+ * container's software adapters, the start view of a new city at 1920 x 1080,
+ * the median of five runs of eight draws, two runs each way (December 2026):
+ * WebGPU 1,186 and 1,191 ms before against 1,423 and 1,433 ms after, 1.20 both
+ * times; WebGL 2 244 and 258 ms against 295 and 295 ms, 1.21 and 1.14. Until
+ * the thresholds are measured on the reference classes, they are scaled by
+ * this. It is a placeholder: on a software adapter the scene's geometry
+ * dominates, while on a real GPU ambient occlusion at 1080p adds a roughly
+ * fixed time, so a fast machine near the High line can now land on Balanced.
+ */
+export const BENCHMARK_PIPELINE_RATIO = 1.2;
+
 /**
  * The first-run benchmark. After the first frame with terrain, the game
  * switches to Balanced, draws the start view `renders` times into an
- * offscreen target and waits for the GPU to finish, after `warmup` untimed
- * draws. The mean milliseconds per draw picks the preset: over `lowAbove`
- * gives Low, under `highBelow` gives High, and anything between gives
- * Balanced. It runs once per browser; the choice is kept with the setting.
+ * offscreen target through the render pipeline, as Balanced draws it, and
+ * waits for the GPU to finish, after `warmup` untimed draws. The mean
+ * milliseconds per draw picks the preset: over `lowAbove` gives Low, under
+ * `highBelow` gives High, and anything between gives Balanced. It runs once
+ * per browser; the choice is kept with the setting.
  *
- * The thresholds are a first guess until the PRD names the reference
- * machines for Low and Balanced. A software adapter, as on a CI runner, takes
- * hundreds of milliseconds per draw. A recent laptop GPU takes a few.
+ * The thresholds are `BENCHMARK_BASE` scaled by `BENCHMARK_PIPELINE_RATIO`,
+ * 14.4 and 4.8 ms, until they are measured on the reference classes.
  */
 export const PRESET_BENCHMARK = {
   warmup: 2,
   renders: 8,
-  lowAbove: 12,
-  highBelow: 4,
+  ...scaledThresholds(BENCHMARK_BASE, BENCHMARK_PIPELINE_RATIO),
 } as const;
 
 /**

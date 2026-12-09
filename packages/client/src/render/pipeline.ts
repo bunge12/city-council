@@ -32,7 +32,7 @@
 
 import { Fn, dot, float, max, min, mix, mrt, normalView, output, packNormalToRGB, pass, pow, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
 import { acesFilmicToneMapping } from "three/tsl";
-import { BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type Scene, type WebGPURenderer } from "three/webgpu";
+import { BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
@@ -115,8 +115,8 @@ export interface FramePipeline {
    * earlier one still compiling.
    */
   setPreset(preset: Preset): Promise<void>;
-  /** Draws a frame. */
-  render(): void;
+  /** Draws a frame as the preset shows it: to the canvas, or into `target` (the first-run benchmark). */
+  render(target?: RenderTarget | null): void;
   /**
    * Compiles `object`'s shaders as `preset` draws them, lit as `targetScene`
    * when given (`renderer.compileAsync`): into the scene pass at a preset
@@ -321,8 +321,13 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
       if (mine !== request) return;
       apply(next, s);
     },
-    render() {
-      clear(() => (usesPipeline(settings) ? pipelineOf(settings).render() : renderer.render(scene, camera)));
+    render(target = null) {
+      clear(() => {
+        // The pipeline's last pass draws into whatever target is set; its scene pass sets its own and puts this back.
+        renderer.setRenderTarget(target);
+        if (usesPipeline(settings)) pipelineOf(settings).render();
+        else renderer.render(scene, camera);
+      });
     },
     clear,
     compile,

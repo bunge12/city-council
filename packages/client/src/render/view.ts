@@ -36,6 +36,7 @@ import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { createSliceFrame, lookFromAddress, setLookSlice, type SliceFrame } from "./look-slice";
+import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
 import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
 import type { Preset } from "./presets";
@@ -194,9 +195,12 @@ export interface View {
   sky(): SkyReport;
   /** What the render pipeline does at the preset on screen (M5.5-04). */
   pipeline(): PipelineReport;
+  /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
+  gpuTime(): GpuTimeReport;
   /**
    * The first-run benchmark: draws the current view into an offscreen
-   * target, waits for the GPU, and returns the mean milliseconds per draw.
+   * target as the preset on screen draws it, through the render pipeline
+   * above Low, waits for the GPU, and returns the mean milliseconds per draw.
    * See PRESET_BENCHMARK.
    */
   benchmark(): Promise<number>;
@@ -255,7 +259,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   setLookSlice(options.lookSlice ?? false);
   const clock = createMotionClock({ frozenAt: options.frozenClock ?? null, cheapFrames });
   const useWebGL = forceWebGL || !("gpu" in navigator);
-  const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL });
+  // trackTimestamp times each pass on the GPU where the browser offers it (gpu-timer.ts).
+  const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL, trackTimestamp: true });
   const pixelRatio = () => (cheapFrames ? 1 : Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   renderer.setPixelRatio(pixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -264,6 +269,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
 
   const figures = watchFrameFigures(renderer);
+  const gpuTimer = createGpuTimer(renderer);
   /** Set by frameFigures: given what the next frame of the loop drew. */
   let countFrame: ((counted: FrameFigures) => void) | null = null;
   const scene = new Scene();
@@ -521,6 +527,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const drawn = !cheapFrames || changed() || always;
     if (drawn) {
       frame.render();
+      gpuTimer.afterFrame();
       drawCalls = renderer.info.render.drawCalls;
       triangles = renderer.info.render.triangles;
     }
@@ -707,17 +714,14 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     lighting: () => lighting.report(),
     sky: () => sky.report(),
     pipeline: () => frame.report(),
+    gpuTime: () => gpuTimer.report(),
     settled,
     ...(options.flush ? { flush } : {}),
     async benchmark() {
       const size = renderer.getDrawingBufferSize(new Vector2());
       const target = new RenderTarget(Math.max(1, size.x), Math.max(1, size.y));
-      // Into its own target, with no MRT a compile into the render pipeline's scene pass may hold meanwhile.
-      const draw = () =>
-        frame.clear(() => {
-          renderer.setRenderTarget(target);
-          renderer.render(scene, camera);
-        });
+      // The frame as the preset draws it, through the render pipeline above Low (M5.5-04), into its own target.
+      const draw = () => frame.render(target);
       // Waits for the GPU: reading a pixel back finishes once every draw before it has.
       const finish = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
       try {
