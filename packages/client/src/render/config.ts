@@ -942,11 +942,13 @@ export const HAZE = {
  * which the project owner approved. Under it a sunlit wall is a little
  * brighter than at Low and the shade a little darker, the filmic look.
  * `sky.exposure` is the atmospheric sky's light into the tone-mapped frame:
- * linear, with no shoulder of its own, the same as the environment baked
- * from it takes (`LIGHTING.skyLit.bake`), so the sky behind a tower is the
- * sky its glass reflects; the haze takes its colours from the same sky, so
- * the far city fades into the same colour. M5.5-04 had 0.85 and 0.21 for
- * Lambert's light, before the sky lit the scene.
+ * linear, with no shoulder of its own. The frame's `exposure` scales it too,
+ * so 0.53 keeps the sky on screen where M5.5-04 tuned it against Low's (0.21
+ * under an exposure of 0.85; 0.53 × 0.34 is the same 0.18). The haze takes
+ * its colours from the same sky, so the far city fades into the same colour.
+ * The environment baked from the sky takes its own, lower exposure
+ * (`LIGHTING.skyLit.bake`): it is the light on the city, tuned with the sun
+ * in the vertical slice, and not the sky as it is seen.
  *
  * The grade: `contrast` about middle grey (0.18), every channel together;
  * `saturation`, plus `vibrance` more on the greyest colours; and a tint by
@@ -968,7 +970,7 @@ export const HAZE = {
  */
 export const PIPELINE = {
   exposure: 0.34,
-  sky: { exposure: 0.14 },
+  sky: { exposure: 0.53 },
   grade: {
     contrast: 1.1,
     saturation: 0.96,
