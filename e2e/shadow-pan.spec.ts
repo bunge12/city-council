@@ -9,10 +9,10 @@ import { canvasShot, openPage, openSettings, settle } from "./helpers";
 // metres sideways along its own right. A sideways move shifts the ground on
 // each row of the screen by one amount, which the page's own projection
 // gives, so a shadow edge that stayed in place on the ground lands on the
-// shifted pixel. Each shadow edge of the first frame is looked for in the
-// second, shifted, within a pixel. A shadow that crawled would land a texel
-// or more away: at a few metres from the camera, a texel of the smallest
-// cascade is several pixels.
+// shifted pixel. Each pixel on a shadow's edge in the first frame must have
+// the same light in the second within a pixel of its shifted place. A shadow
+// that crawls moves by up to a texel of its cascade as the cascade moves,
+// which on the ground ten metres or so from the camera is a few pixels.
 //
 // Not every pixel is ground: a tree trunk shifts by its own depth. The same
 // two poses at Low, which has no shadows, say which pixels move with the
@@ -51,15 +51,17 @@ const PAN = 3.3;
 const EDGE = 24;
 /** How far, in pixels, a shadow edge of the first frame may be from its place in the second. */
 const WITHIN = 1;
+/** A difference in light, out of 255, that still counts as the same: a shadow's edge out of place by a pixel or more differs by far more. */
+const SAME = 10;
 
 interface Pose {
   position: Vec3;
   target: Vec3;
 }
 
-/** A pose 4 m over the lowland forest edge nearest the middle of the map, looking across the edge into the trees. */
-async function forestPose(page: Page): Promise<Pose> {
-  return page.evaluate(async () => {
+/** A pose `up` metres over the ground `back` metres south of the lowland forest edge nearest the middle of the map, looking north into the trees. */
+async function forestPose(page: Page, back: number, up: number): Promise<Pose> {
+  return page.evaluate(async ([back, up]) => {
     const { terrain } = await window.cityCouncil.camera;
     const n = terrain.samples;
     const mid = n / 2;
@@ -79,11 +81,10 @@ async function forestPose(page: Page): Promise<Pose> {
     }
     if (!best) throw new Error("no lowland forest edge on this map");
     const x = best[0] * terrain.spacing;
-    const z = best[1] * terrain.spacing + 25;
+    const z = best[1] * terrain.spacing + back;
     const y = terrain.heights[best[1] * n + best[0]] ?? 0;
-    // From 25 m south of the edge, 4 m up, looking north to the ground past the edge.
-    return { position: [x, y + 4, z] as Vec3, target: [x, y, z - 85] as Vec3 };
-  });
+    return { position: [x, y + up, z] as Vec3, target: [x, y, z - 60] as Vec3 };
+  }, [back, up] as const);
 }
 
 /** `pose` moved `by` metres along the camera's right, level. */
@@ -132,8 +133,10 @@ async function rowShifts(page: Page, from: Pose, to: Pose, rows: number, width: 
 interface PanResult {
   /** Pixels on a shadow edge in the first frame, on ground that moves with the pan. */
   edges: number;
-  /** Of those, the ones with no edge within WITHIN pixels of their place in the second frame. */
+  /** Of those, the ones whose light differs by more than SAME from the second frame's within WITHIN pixels of their place. */
   moved: number;
+  /** The median, 90th and 99th percentile of that difference, out of 255. */
+  quantiles: number[];
 }
 
 /**
@@ -143,7 +146,7 @@ interface PanResult {
  */
 async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, lowB: Buffer, shifts: number[]): Promise<PanResult> {
   return page.evaluate(
-    async ([a, b, lowA, lowB, shifts, edge, within]) => {
+    async ([a, b, lowA, lowB, shifts, edge, within, same]) => {
       const decode = async (base64: string) => {
         const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
         const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -168,6 +171,7 @@ async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, 
       const step = (f: { lum: Float32Array }, x: number, y: number) => Math.abs(sample(f, x + 1, y) - sample(f, x - 1, y));
       let edges = 0;
       let moved = 0;
+      const diffs: number[] = [];
       for (let y = 0; y < fa.h; y++) {
         const s = shifts[y];
         if (s === undefined || !Number.isFinite(s)) continue;
@@ -180,14 +184,18 @@ async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, 
           // A shadow's edge: a step here at Balanced, none at Low.
           if (step(fa, x, y) < edge || step(la, x, y) > edge / 3) continue;
           edges++;
-          let found = false;
-          for (let d = -within; d <= within && !found; d += 0.5) found = step(fb, x2 + d, y) >= edge * 0.6;
-          if (!found) moved++;
+          // In place: the second frame has the same light within a pixel of where the ground took this one.
+          let best = Infinity;
+          for (let d = -within; d <= within; d += 0.25) best = Math.min(best, Math.abs(at(fa, x, y) - sample(fb, x2 + d, y)));
+          diffs.push(best);
+          if (best > same) moved++;
         }
       }
-      return { edges, moved };
+      diffs.sort((p, q) => p - q);
+      const q = (f: number) => Math.round(diffs[Math.floor(f * (diffs.length - 1))] ?? 0);
+      return { edges, moved, quantiles: [q(0.5), q(0.9), q(0.99)] };
     },
-    [a.toString("base64"), b.toString("base64"), lowA.toString("base64"), lowB.toString("base64"), shifts, EDGE, WITHIN] as const,
+    [a.toString("base64"), b.toString("base64"), lowA.toString("base64"), lowB.toString("base64"), shifts, EDGE, WITHIN, SAME] as const,
   );
 }
 
@@ -214,7 +222,7 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
   test.setTimeout(360_000);
   await openPage(page, "/?webgl&preset=low");
   await usePreset(page, "low");
-  const from = await forestPose(page);
+  const from = await forestPose(page, 8, 10);
   const to = panned(from, PAN);
   const size = page.viewportSize() ?? { width: 1280, height: 800 };
   const shifts = await rowShifts(page, from, to, size.height, size.width);
@@ -240,11 +248,12 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     await attach(testInfo, `${preset}, after the pan`, b);
     const result = await shadowEdgesMoved(page, a, b, lowA, lowB, shifts);
     testInfo.annotations.push({ type: `${preset} shadow edges`, description: `${result.moved} of ${result.edges} edge pixels not within ${WITHIN} px of their place` });
-    console.log(`${preset}: ${result.moved} of ${result.edges} shadow edge pixels moved after a ${PAN} m pan`);
+    console.log(`${preset}: ${result.moved} of ${result.edges} shadow edge pixels moved after a ${PAN} m pan; differences ${result.quantiles.join(", ")}`);
     // Enough shadow on screen for the check to mean something.
     expect(result.edges, `${preset} shadow edge pixels on the ground`).toBeGreaterThan(300);
-    // A few may fall where a car or the edge of the pictures meets them; a crawl moves most of them.
-    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.05);
+    // Measured in the development container on WebGL 2 (December 2026): 3.5 and 4.0% with the snap, where a
+    // trunk's edge or the filter's soft edge meets the mask, and 9.9% with the snap turned off.
+    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.06);
   }
   await attach(testInfo, "low, before the pan", lowA);
   await attach(testInfo, "low, after the pan", lowB);

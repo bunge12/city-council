@@ -9,7 +9,7 @@
     }
   },
   "presets": {
-    "_about": "Per preset at 1920 x 1080 and a pixel ratio of 1, the same in every band. Passes and full-screen passes are what the frame is built from, held at what each preset draws today (December 2026: 2 and 1 at Low, the scene and the output pass; 4 and 2 at Balanced, adding the shadow map and the pipeline's pass; 16 and 14 at High, adding bloom's mip chain), so a new pass changes the budget on purpose. Render target memory is the bytes of every target the frame draws into, multisampled ones at each sample (frame-figures.ts). It was 63.3 MB at Low, 254.0 MB at Balanced and 357.1 MB at High, most of the last two the scene pass's four targets at four samples, about 28 bytes a sample; each budget leaves about a tenth over that, less than one more full-resolution multisampled target (66 MB in half float at 1080p) would add.",
+    "_about": "Per preset at 1920 x 1080 and a pixel ratio of 1, the same in every band. Passes and full-screen passes are what the frame is built from, held at what each preset draws today (December 2026: 2 and 1 at Low, the scene and the output pass; 5 and 2 at Balanced, adding a shadow map for each of its two cascades (M5.5-05) and the pipeline's pass; 18 and 14 at High, with a third cascade and bloom's mip chain), so a new pass changes the budget on purpose. Render target memory is the bytes of every target the frame draws into, multisampled ones at each sample (frame-figures.ts). It was 63.3 MB at Low, 254.0 MB at Balanced and 357.1 MB at High, most of the last two the scene pass's four targets at four samples, about 28 bytes a sample; each budget leaves about a tenth over that, less than one more full-resolution multisampled target (66 MB in half float at 1080p) would add. The shadow cascades (M5.5-05) changed it by their maps, 32 MB each at 2048 texels with their depth: Balanced's second cascade adds 32 MB, to about 286 MB, and its budget moved from 280 to 315 MB with it; High's three maps of 2048 in place of one of 4096 take 32 MB off.",
     "low": {
       "passes": 2,
       "fullScreenPasses": 1,
@@ -17,13 +17,13 @@
       "source": "Low reference class, Intel UHD 620 sharing 8 GB of system memory: 70 MB is under 1 percent of it, and Low draws no post-processing."
     },
     "balanced": {
-      "passes": 4,
+      "passes": 5,
       "fullScreenPasses": 2,
-      "renderTargetMb": 280,
-      "source": "Balanced reference class: a GTX 1660 has 6 GB, an M1 laptop 8 GB shared; 280 MB is under 5 percent of the 6 GB, leaving the rest for geometry, the merged building meshes (about 50 MB on the scale town) and textures. Turning off multisampling on the pipeline's targets would take about three quarters of it off, at the cost of jagged edges at Balanced."
+      "renderTargetMb": 315,
+      "source": "Balanced reference class: a GTX 1660 has 6 GB, an M1 laptop 8 GB shared; 315 MB is about 5 percent of the 6 GB, leaving the rest for geometry, the merged building meshes (about 50 MB on the scale town) and textures. Turning off multisampling on the pipeline's targets would take about three quarters of it off, at the cost of jagged edges at Balanced."
     },
     "high": {
-      "passes": 16,
+      "passes": 18,
       "fullScreenPasses": 14,
       "renderTargetMb": 400,
       "source": "High is aimed at a discrete GPU, 8 GB and up: 400 MB is 5 percent of 8 GB."

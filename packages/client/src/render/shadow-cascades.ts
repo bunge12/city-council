@@ -114,6 +114,11 @@ export class CascadeShadowNode extends ShadowBaseNode {
     })();
   }
 
+  /** Nothing to do before a frame: the lighting places the cascades (`place`) before it draws. ShadowBaseNode asks for the call. */
+  override updateBefore(): undefined {
+    return undefined;
+  }
+
   /** The light node calls this when the sun stops casting shadows: the maps are freed and made again at the next build. */
   override dispose(): void {
     for (const c of this.cascades) {
