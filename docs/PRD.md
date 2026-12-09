@@ -187,7 +187,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
-| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. |
+| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -1889,9 +1889,26 @@ The shape of state does not change and the snapshot version stays. A log that wi
 
 **Open.** Narrowing. A narrower road pulls its lots in, so its buildings come forward a few metres. It takes nothing from anyone, so the proposal is to leave it as it is.
 
+#### Parallel road tool
+
+Decided on 9 December 2026 (#704). The player draws one line and gets two parallel roads. With a one-way type they run in opposite directions, so a one-way pair or a divided road takes one stroke, one log entry and one undo. The parallel offset guide (M1-19, #57) already puts a second straight road 6 or 12 cells from the first. The tool adds what the guide cannot do: curves, medians narrower than a zoning strip, the second road's direction, and one command that cannot half succeed. With the one-way highway (#703), a pair is a divided highway.
+
+- **One command.** `BuildRoadPair` carries the centre line as `BuildRoad` does, a road type, the gap and which side runs forward. Like `BuildRoadGrid`, it is one validation, one log entry and one undo record, and it is refused whole if either road would be refused or the treasury cannot pay for both. Both roads go through the `BuildRoad` path, so splits, joins, bridges, levels and zoning work as they do for one road.
+- **The sim places both roads.** `parallelPair`, exported from the sim's entry file, turns the centre line and gap into two road payloads. The preview and the command both call it. A straight road moves out along its normal. A curved one is a quadratic whose ends sit on the normals at the centre line's ends and whose control point is where the two offset tangents cross, so its ends and end directions are exact and its middle drifts a little on a tight curve. It uses only the arithmetic rule 6 allows.
+- **The gap** runs between road edges, as the offset guide's does. The presets, in the client's tool config, are a 2 m median, a 6 m median, 6 cells and 12 cells. The narrowest gap a type allows is the one that leaves a road crossing the pair a piece of at least `minLength` between its two junctions. For two one-ways that is 2 m.
+- **Directions.** Traffic keeps right, as at a merge. On a one-way type, the road on the right of the drawn direction runs forward and the left one runs back, and a key swaps them.
+- **Ends.** A pair drawn to an existing road ends each side where its own line meets that road, so it makes two T junctions at any angle. A pair started at the free ends of another pair carries on from those nodes.
+- **Where it works.** Straight and curved modes, and plan mode, where the pair goes in as two items.
+
+Nothing is added to the shape of state and the snapshot version stays.
+
+Not in the first version: continuous mode, since two straight pairs meeting at a kink need mitred joints and continuous mode builds each segment before it knows the next; tapers where a two-way road splits into a pair; turning an existing road into a pair; planted medians; and anything that changes traffic, since a one-way pair already routes as two one-ways.
+
+**Open.** A street crossing a narrow pair passes two junctions, so it pays two delays where a four-lane avenue costs one. The proposal is to leave it until delay by turn lands (see "Deeper traffic"). Two junctions 10 m apart may also draw overlapping polygons, which the issue checks against M5.5-07's road surfaces.
+
 #### Issues and exit test
 
-About nine issues.
+About ten issues.
 
 - [ ] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet
 - [ ] The interchange tool: hover, the draft in plan mode, the handles
@@ -1901,9 +1918,10 @@ About nine issues.
 - [ ] The roundabout generator and tool
 - [ ] Islands, gores and markings in the M5.5 look
 - [ ] Widening a road takes the buildings beside it, shown before the click (#705)
+- [ ] The parallel road tool (#704)
 - [ ] A walkthrough and replay fixtures for each template, and the close-out
 
-**Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back.
+**Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back. One stroke of the parallel road tool draws a curved one-way pair with a 6 m median, its arrows running opposite ways, and one undo takes both roads back.
 
 **Open.** Whether two highways may still meet at the same level once the tool exists. Today they may, at the cost of a merge, which is why the slab is the easy choice. The proposal is to refuse a new one and point to the tool, and to leave those in saved cities as they are. The other choice is to allow it with a signal-sized delay.
 
