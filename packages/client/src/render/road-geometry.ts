@@ -1010,12 +1010,17 @@ function taperJunction(net: RoadNet, node: number, x: number, z: number, arms: r
  * road's, found along its own curve, and a gore fills the space between
  * its leading kerb, its cut and the through road's kerb. A steep narrow
  * road's leading kerb meets the through road's behind the node, and its
- * gore starts there. A narrow road whose gore would not fit (one that
- * leaves too shallow, that is too short to give up its cut, or whose gore
- * would run past the middle of either half of the through road, or past
- * the end of one that stops there) leaves the node to the usual junction.
+ * gore starts there. Each half of the through road runs on past plain
+ * nodes (`plainNode`) to the next junction. A narrow road whose gore would
+ * not fit leaves the node to the usual junction: one that leaves too
+ * shallow, that is too short to give up its cut, or whose gore would run
+ * past the end of a half that stops there, past the middle of one that
+ * meets a usual junction, or, where it meets another junction of gores,
+ * past that junction's cut or over one of its gores on the same side.
+ * That last is judged on both junctions' gores as `neighbours` false finds
+ * them, with no such check, so the two junctions judge it alike.
  */
-function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[]): Junction | null {
+function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[], neighbours = true): Junction | null {
   const k = arms.length;
   if (k < 2) return null;
   let pair: [number, number] | null = null;
@@ -1045,6 +1050,35 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   if (k === 2 && !bent) return null;
   /** How much of a road a junction at this end of it may take: half, or all of it up to a dead end. */
   const shareOf = (arm: Arm) => (roadSegmentsAt(net, arm.far).length > 1 ? arm.length / 2 : arm.length);
+  /** The pieces of the through road from the node along each half, on past nodes where it only runs on in line. */
+  const runs = new Map<number, ThroughRun>();
+  const runOf = (i: number): ThroughRun => {
+    let r = runs.get(i);
+    if (!r) {
+      r = throughRun(net, (arms[i] as Arm).seg, node);
+      runs.set(i, r);
+    }
+    return r;
+  };
+  /** Where each half's run ends at another junction of gores, how far along it that junction's cut and gores lie. */
+  const ahead = new Map<number, RunEnd | null>();
+  const endOf = (i: number): RunEnd | null => {
+    let e = ahead.get(i);
+    if (e === undefined) {
+      e = runEnd(net, runOf(i));
+      ahead.set(i, e);
+    }
+    return e;
+  };
+  /** Whether a gore may open `from` to `to` metres along half `i`'s run on its `side`. */
+  const fits = (i: number, side: number, from: number, to: number): boolean => {
+    if (!neighbours) return true;
+    const run = runOf(i);
+    const end = endOf(i);
+    if (!end) return to <= run.share;
+    if (to > end.cut) return false;
+    return end.gores.every((q) => q.from >= 0 && (q.side !== side || to <= q.from || q.to <= from));
+  };
   let bend: Bend | undefined;
   if (bent) {
     // Inside the bend the two halves' kerbs meet in front of the node, and each is cut back to there; outside they meet behind it.
@@ -1080,7 +1114,7 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const t = arms[through] as Arm;
     const back = through === p0 ? p1 : p0;
     // Where the through road bends at the node, the gore is measured against the half it leans toward, its kerb run on straight behind the node.
-    const road = bent ? throughRoad(t.path, t.fromA, t.path, t.fromA, x, z, true) : throughRoad(t.path, t.fromA, (arms[back] as Arm).path, (arms[back] as Arm).fromA, x, z);
+    const road = throughRoad(runOf(through).legs, runOf(back).legs, x, z, bent);
     const across = b.dx * t.nx + b.dz * t.nz;
     if (Math.abs(across) < ROADS.gores.minSine) return null;
     const side = across >= 0 ? 1 : -1;
@@ -1102,10 +1136,11 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const a0 = throughPlace(road, p.x, p.z).u;
     const a1 = throughPlace(road, c2.x, c2.z).u;
     // A steep narrow road's leading kerb meets the through road's behind the
-    // node, on its other half. A gore that runs past the middle of either
-    // half, or past its end where nothing else meets there, is left to the
-    // usual junction.
-    if (a1 > shareOf(t) || -a0 > shareOf(arms[back] as Arm)) return null;
+    // node, on its other half. Each half runs on past nodes where the road
+    // only continues in line, as where it was drawn or split in pieces. A
+    // gore that runs past the middle of either half so counted, or past its
+    // end where nothing else meets there, is left to the usual junction.
+    if (!fits(through, side, Math.max(0, a0), a1) || (a0 < 0 && !fits(back, -side, 0, -a0))) return null;
     // Where the through road bends, a gore that starts before its half's cut lies over the joint, measured
     // against that half's kerb run on straight: only while that strays from the other half's by little.
     const before = Math.max(0, (trims[through] ?? 0) - a0);
@@ -1172,57 +1207,184 @@ function crossing(past: (d: number, side: number) => number, side: number, cap: 
   }
 }
 
+/** One piece of a through road's half, walked away from the junction's node: from its node A when `fromA`. */
+interface Leg {
+  path: SegPath;
+  fromA: boolean;
+}
+
+/** One half of a through road: its pieces from the node, and how much of them a gore at the node may take. */
+interface ThroughRun {
+  legs: Leg[];
+  share: number;
+  /** The junction the run stops at and its length there, unless it stops at a dead end or short of the next junction. */
+  end: { node: number; length: number } | null;
+}
+
+/** How far a through road's half is followed past nodes where it only runs on: well past any gore's reach. */
+const RUN_LIMIT = 4 * ROADS.maxTrim;
+
+/**
+ * Whether only two pieces of one road meet at `node`, in line to within
+ * `ROADS.gores.straight`, with no sidewalks: where a highway was drawn in
+ * pieces, or split where a ramp left it before, and runs straight on. Such
+ * a node draws nothing of its own, and a gore may run on past it.
+ */
+export function plainNode(net: RoadNet, node: number): boolean {
+  const segs = roadSegmentsAt(net, node);
+  if (segs.length !== 2) return false;
+  const [p, q] = segs.map((seg) => segPath(net, seg)) as [SegPath, SegPath];
+  if (p.type.id !== q.type.id || sidewalkWidth(p.type) > 0) return false;
+  const a = p.leaving(net.segA[p.seg] === node);
+  const b = q.leaving(net.segA[q.seg] === node);
+  return a.dx * b.dx + a.dz * b.dz <= -Math.cos(ROADS.gores.straight);
+}
+
+/**
+ * The pieces of road from `node` along `seg` and on past plain nodes, until
+ * a node that is not plain or `RUN_LIMIT` metres, and how much of them a
+ * junction at `node` may take: half, or all of them up to a dead end. Where
+ * the walk stops short of the next junction, half of `RUN_LIMIT`, so the
+ * junctions at either end of a long run never take the same stretch.
+ */
+function throughRun(net: RoadNet, seg: number, node: number): ThroughRun {
+  const legs: Leg[] = [];
+  let length = 0;
+  let at = node;
+  let cur = seg;
+  for (;;) {
+    const path = segPath(net, cur);
+    const fromA = net.segA[cur] === at;
+    legs.push({ path, fromA });
+    length += path.length;
+    const far = (fromA ? net.segB[cur] : net.segA[cur]) ?? NONE;
+    if (length >= RUN_LIMIT) return { legs, share: RUN_LIMIT / 2, end: null };
+    if (far === node || !plainNode(net, far)) {
+      const meets = roadSegmentsAt(net, far).length > 1;
+      return { legs, share: meets ? length / 2 : length, end: meets && far !== node ? { node: far, length } : null };
+    }
+    const next = roadSegmentsAt(net, far).find((s) => s !== cur);
+    if (next === undefined) return { legs, share: length / 2, end: null };
+    at = far;
+    cur = next;
+  }
+}
+
+/** The junction of gores a through road's run meets at its far end, as seen along the run. */
+interface RunEnd {
+  /** How far along the run that junction cuts the road back to. */
+  cut: number;
+  /** Its gores' openings on the run, from and to metres along it, and their side looking along it. */
+  gores: { side: number; from: number; to: number }[];
+}
+
+/**
+ * The junction of gores at run `run`'s far end, as `goreJunction` finds it
+ * with no check against its own neighbours, or null where the run stops at
+ * a dead end, short of its next junction, or at a junction of another kind.
+ */
+function runEnd(net: RoadNet, run: ThroughRun): RunEnd | null {
+  if (!run.end) return null;
+  const { node, length } = run.end;
+  const arms = armsAt(net, node);
+  if (arms.length < 2) return null;
+  const k = arms.length;
+  if (taperArms(arms, arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm)))) return null;
+  const j = goreJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms, false);
+  if (!j?.gores) return null;
+  const via = (run.legs[run.legs.length - 1] as Leg).path.seg;
+  const at = j.segs.indexOf(via);
+  const gores: RunEnd["gores"] = [];
+  for (const g of j.gores) {
+    // Along the run toward that node is the other way to looking away from it, so each side is the other.
+    if (g.through === at) gores.push({ side: -g.side, from: length - g.open[1], to: length - Math.max(0, g.open[0]) });
+    else if (g.back === at && g.open[0] < 0) gores.push({ side: g.side, from: length + g.open[0], to: length });
+  }
+  return { cut: length - (j.trims[at] ?? 0), gores };
+}
+
 /**
  * A road that runs on through a node: the half `ahead` leaves the node on,
- * and the half `behind` on the other side, which is in line with it there.
+ * and the half `behind` on the other side, which is in line with it there,
+ * each one piece or more.
  */
 interface ThroughRoad {
-  ahead: SegPath;
-  aheadFromA: boolean;
-  behind: SegPath;
-  behindFromA: boolean;
+  ahead: Leg[];
+  behind: Leg[];
   /** The node. */
   x: number;
   z: number;
-  /** Whether either half curves. */
+  /** Whether any piece curves. */
   curved: boolean;
   /** Whether behind the node the road is `ahead` run on straight, as where it bends there, rather than `behind`. */
   extend: boolean;
 }
 
-function throughRoad(ahead: SegPath, aheadFromA: boolean, behind: SegPath, behindFromA: boolean, x: number, z: number, extend = false): ThroughRoad {
-  return { ahead, aheadFromA, behind, behindFromA, x, z, curved: ahead.curved || (!extend && behind.curved), extend };
+function throughRoad(ahead: Leg[], behind: Leg[], x: number, z: number, extend = false): ThroughRoad {
+  const curved = ahead.some((l) => l.path.curved) || (!extend && behind.some((l) => l.path.curved));
+  return { ahead, behind, x, z, curved, extend };
+}
+
+/** The through road of junction `j`'s gore `g`, as `goreJunction` measured it. */
+function goreRoad(net: RoadNet, j: Junction, g: Gore): ThroughRoad {
+  const ahead = throughRun(net, j.segs[g.through] ?? 0, j.node).legs;
+  const behind = throughRun(net, j.segs[g.back] ?? 0, j.node).legs;
+  return throughRoad(ahead, behind, j.x, j.z, j.bend !== undefined);
+}
+
+/**
+ * The piece of through road `r` `u` metres from the node, toward `ahead`
+ * (below zero, along `behind`, even where it bends there), and the distance
+ * from its node A there. Past the last piece, its far end.
+ */
+function throughLeg(r: ThroughRoad, u: number): { leg: Leg; t: number; over: number } {
+  const legs = u >= 0 ? r.ahead : r.behind;
+  let away = Math.abs(u);
+  let leg = legs[0] as Leg;
+  for (let k = 0; k < legs.length; k++) {
+    leg = legs[k] as Leg;
+    if (away <= leg.path.length || k === legs.length - 1) break;
+    away -= leg.path.length;
+  }
+  const s = Math.min(away, leg.path.length);
+  return { leg, t: leg.fromA ? s : leg.path.length - s, over: away - s };
 }
 
 /**
  * The centre of through road `r` `u` metres from the node, toward `ahead`
  * (below zero, along `behind`), and its direction of increasing `u`. Past
- * either half's far end the road runs on straight.
+ * either half's last piece the road runs on straight.
  */
 function throughCentre(r: ThroughRoad, u: number): { x: number; z: number; dx: number; dz: number } {
   if (u < 0 && r.extend) {
-    const d = r.ahead.leaving(r.aheadFromA);
-    const f = r.ahead.frame(r.aheadFromA ? 0 : r.ahead.length);
+    const first = r.ahead[0] as Leg;
+    const d = first.path.leaving(first.fromA);
+    const f = first.path.frame(first.fromA ? 0 : first.path.length);
     return { x: f.x + d.dx * u, z: f.z + d.dz * u, dx: d.dx, dz: d.dz };
   }
-  const path = u >= 0 ? r.ahead : r.behind;
-  const fromA = u >= 0 ? r.aheadFromA : r.behindFromA;
-  const away = Math.abs(u);
-  const s = Math.min(away, path.length);
-  const f = path.frame(fromA ? s : path.length - s);
+  const { leg, t, over } = throughLeg(r, u);
+  const fromA = leg.fromA;
+  const f = leg.path.frame(t);
   // The direction away from the node along this half, then that of increasing `u`.
   const ax = fromA ? f.dx : -f.dx;
   const az = fromA ? f.dz : -f.dz;
-  const over = away - s;
   const sign = u >= 0 ? 1 : -1;
   return { x: f.x + ax * over, z: f.z + az * over, dx: ax * sign, dz: az * sign };
 }
 
 /** The stations through road `r`'s two halves are drawn at, as `throughCentre` counts them, in order. */
 function throughStations(r: ThroughRoad): number[] {
-  const ahead = r.ahead.stations(0, r.ahead.length, ROADS.sampleStep).map((s) => (r.aheadFromA ? s : r.ahead.length - s));
-  const behind = r.extend ? [] : r.behind.stations(0, r.behind.length, ROADS.sampleStep).map((s) => -(r.behindFromA ? s : r.behind.length - s));
-  return [...behind, ...ahead].sort((p, q) => p - q);
+  const along = (legs: readonly Leg[], sign: number): number[] => {
+    const out: number[] = [];
+    let from = 0;
+    for (const { path, fromA } of legs) {
+      for (const s of path.stations(0, path.length, ROADS.sampleStep)) out.push(sign * (from + (fromA ? s : path.length - s)));
+      from += path.length;
+    }
+    return out;
+  };
+  const stations = [...(r.extend ? [] : along(r.behind, -1)), ...along(r.ahead, 1)].sort((p, q) => p - q);
+  return stations.filter((u, i) => i === 0 || u - (stations[i - 1] ?? 0) > 1e-6);
 }
 
 /** The point on through road `r`'s kerb `u` metres from the node: its left with `side` 1, its right with -1, looking along `ahead`. */
@@ -1237,7 +1399,8 @@ function throughKerb(r: ThroughRoad, u: number, side: number, half: number): { x
  * its centre line, looking along `ahead`.
  */
 function throughPlace(r: ThroughRoad, px: number, pz: number): { u: number; lat: number } {
-  const d = r.ahead.leaving(r.aheadFromA);
+  const first = r.ahead[0] as Leg;
+  const d = first.path.leaving(first.fromA);
   if (!r.curved) {
     const ex = px - r.x;
     const ez = pz - r.z;
@@ -2208,20 +2371,42 @@ interface Opening {
   to: number;
 }
 
-/** The openings in segment `seg`'s railings for gores at `node`, one of its ends, as distances from its node A. */
-function openingsAt(net: RoadNet, seg: number, node: number, j: Junction | null, length: number): Opening[] {
+/**
+ * The openings in segment `seg`'s railings for gores, as distances from its
+ * node A: those of the junction at each of its ends, or where an end is a
+ * plain node, of the first junction past it along the road, whose gores
+ * may run on over it.
+ */
+function openingsOf(net: RoadNet, seg: number, length: number, junctions: (node: number) => Junction | null): Opening[] {
   const out: Opening[] = [];
-  if (!j?.gores) return out;
-  const fromA = net.segA[seg] === node;
-  for (const g of j.gores) {
-    // Behind the node, on the through road's other half, its side seen from the node is the other one.
-    const ahead = j.segs[g.through] === seg;
-    if (!ahead && !(j.segs[g.back] === seg && g.open[0] < 0)) continue;
-    const [o0, o1] = ahead ? [Math.max(0, g.open[0]), g.open[1]] : [0, -g.open[0]];
-    const side = ahead ? g.side : -g.side;
-    const from = Math.max(0, Math.min(length, fromA ? o0 : length - o1));
-    const to = Math.max(0, Math.min(length, fromA ? o1 : length - o0));
-    if (to - from > 1e-3) out.push({ side: fromA ? side : -side, from, to });
+  for (const end of [net.segA[seg] ?? NONE, net.segB[seg] ?? NONE]) {
+    const fromA = net.segA[seg] === end;
+    // The junction's node, the piece of road it is reached by, and how far along the road from it `seg` starts.
+    let node = end;
+    let via = seg;
+    let before = 0;
+    for (;;) {
+      const j = junctions(node);
+      if (j?.gores) {
+        for (const g of j.gores) {
+          // Behind the node, on the through road's other half, its side seen from the node is the other one.
+          const ahead = j.segs[g.through] === via;
+          if (!ahead && !(j.segs[g.back] === via && g.open[0] < 0)) continue;
+          const [o0, o1] = ahead ? [Math.max(0, g.open[0]) - before, g.open[1] - before] : [-before, -g.open[0] - before];
+          const side = ahead ? g.side : -g.side;
+          const from = Math.max(0, Math.min(length, fromA ? o0 : length - o1));
+          const to = Math.max(0, Math.min(length, fromA ? o1 : length - o0));
+          if (to - from > 1e-3) out.push({ side: fromA ? side : -side, from, to });
+        }
+        break;
+      }
+      if (before >= RUN_LIMIT || !plainNode(net, node)) break;
+      const next = roadSegmentsAt(net, node).find((s) => s !== via);
+      if (next === undefined || next === seg) break;
+      before += segPath(net, next).length;
+      node = (net.segA[next] === node ? net.segB[next] : net.segA[next]) ?? NONE;
+      via = next;
+    }
   }
   return out;
 }
@@ -2272,7 +2457,7 @@ function segmentDraw(net: RoadNet, terrain: Terrain, seg: number, deck: number, 
     body = [...body, ramps.a, f.length - ramps.b].filter((t) => t > 1e-3 && t < f.length - 1e-3);
     body = [0, ...body, f.length].sort((p, q) => p - q).filter((t, i, all) => i === 0 || t - (all[i - 1] ?? 0) > 1e-3);
   }
-  const openings = [...openingsAt(net, seg, a, junctions(a), f.length), ...openingsAt(net, seg, b, junctions(b), f.length)];
+  const openings = openingsOf(net, seg, f.length, junctions);
   if (openings.length > 0) {
     // A station at each end of an opening, so the railing stops where the gore starts.
     const ends = openings.flatMap((o) => [o.from, o.to]).filter((t) => t > 1e-3 && t < f.length - 1e-3);
@@ -2851,17 +3036,17 @@ function drawGore(
     if (shoulder !== undefined) channelLine(markings, pts, pts.map((_, k) => mesh.positions[(vs[k] ?? 0) * 3 + 1] ?? 0), shoulder);
     return;
   }
-  const tFromA = net.segA[tSeg] === j.node;
-  // Behind the node, where a steep narrow road's gore starts, the through road's other half.
-  const kSeg = j.segs[g.back] ?? 0;
-  const kd = g.open[0] < 0 ? segmentDraw(net, terrain, kSeg, deck, junctions) : null;
-  const kFromA = net.segA[kSeg] === j.node;
-  const road = j.bend ? throughRoad(td.f, tFromA, td.f, tFromA, j.x, j.z, true) : throughRoad(td.f, tFromA, segPath(net, kSeg), kFromA, j.x, j.z);
+  const road = goreRoad(net, j, g);
+  // The through road's height under a point: the deck of the piece beside it, which may lie past a plain node, or behind the node.
+  const draws = new Map<number, SegmentDraw>([[tSeg, td]]);
   const onThrough = (q: { x: number; z: number }) => {
-    const t = throughPlace(road, q.x, q.z).u;
-    if (t < 0 && kd) return kd.bridge ? kd.deckAt(kFromA ? -t : kd.f.length + t) : heightAt(terrain, q.x, q.z);
-    if (!td.bridge) return heightAt(terrain, q.x, q.z);
-    return td.deckAt(tFromA ? Math.max(0, t) : td.f.length - Math.max(0, t));
+    const { leg, t } = throughLeg(road, throughPlace(road, q.x, q.z).u);
+    let d = draws.get(leg.path.seg);
+    if (!d) {
+      d = segmentDraw(net, terrain, leg.path.seg, deck, junctions);
+      draws.set(leg.path.seg, d);
+    }
+    return d.bridge ? d.deckAt(t) : heightAt(terrain, q.x, q.z);
   };
   const trim = j.trims[g.branch] ?? 0;
   const cut = (q: { x: number; z: number }) => (bd.bridge ? bd.deckAt(net.segA[bSeg] === j.node ? trim : bd.f.length - trim) : heightAt(terrain, q.x, q.z));
@@ -2973,12 +3158,7 @@ function drawGore(
  */
 function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number, from = 0): boolean {
   for (const g of j.gores ?? []) {
-    const seg = j.segs[g.through] ?? 0;
-    const f = segPath(net, seg);
-    const fromA = net.segA[seg] === j.node;
-    const back = j.segs[g.back] ?? 0;
-    const road = j.bend ? throughRoad(f, fromA, f, fromA, j.x, j.z, true) : throughRoad(f, fromA, segPath(net, back), net.segA[back] === j.node, j.x, j.z);
-    const q = throughPlace(road, x, z);
+    const q = throughPlace(goreRoad(net, j, g), x, z);
     if (q.u > g.open[0] && q.u < g.open[1] && q.lat * g.side > from) return true;
   }
   return false;
@@ -3672,23 +3852,45 @@ export class RoadChunks {
     this.segs.delete(seg);
   }
 
-  /** Chunks the junction at `node` can reach: its own, and each road's stretch it may cut back. */
+  /**
+   * Chunks the junction at `node` can reach: its own, and each road's
+   * stretch it may cut back or open a gore over, which runs on past plain
+   * nodes.
+   */
   private junctionReach(net: RoadNet, node: number, into: Set<number>): void {
     if (!liveNode(net, node)) return;
-    const x = net.nodeX[node] ?? 0;
-    const z = net.nodeZ[node] ?? 0;
-    into.add(chunkAt(x, z));
+    into.add(chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0));
     for (const seg of roadSegmentsAt(net, node)) {
-      const f = segPath(net, seg);
-      const fromA = net.segA[seg] === node;
-      const reach = Math.min(JUNCTION_REACH, f.length / 2);
-      if (f.curved) {
-        if (fromA) pathChunks(f, 0, reach, into);
-        else pathChunks(f, f.length - reach, f.length, into);
-      } else {
-        const away = fromA ? 1 : -1;
-        lineChunks(x, z, f.dx * away, f.dz * away, reach, into);
+      const run = throughRun(net, seg, node);
+      let left = Math.min(JUNCTION_REACH, Math.max(run.share, (run.legs[0]?.path.length ?? 0) / 2));
+      for (const { path: f, fromA } of run.legs) {
+        if (left <= 0) break;
+        const reach = Math.min(left, f.length);
+        if (f.curved) {
+          if (fromA) pathChunks(f, 0, reach, into);
+          else pathChunks(f, f.length - reach, f.length, into);
+        } else {
+          const away = fromA ? 1 : -1;
+          lineChunks(fromA ? f.ax : f.ax + f.dx * f.length, fromA ? f.az : f.az + f.dz * f.length, f.dx * away, f.dz * away, reach, into);
+        }
+        left -= reach;
       }
+    }
+  }
+
+  /**
+   * The junctions whose gores a change at `node` may move: along each road
+   * with no sidewalks from it, such as a highway, the next junction, past
+   * any plain nodes, whose gores may reach over plain nodes and are judged
+   * against those of the junction at the run's other end.
+   */
+  private runEnds(net: RoadNet, node: number, into: Set<number>): void {
+    if (!liveNode(net, node)) return;
+    for (const seg of roadSegmentsAt(net, node)) {
+      if (sidewalkWidth(roadTypeOf(net, seg)) > 0) continue;
+      const run = throughRun(net, seg, node);
+      const last = run.legs[run.legs.length - 1] as Leg;
+      into.add((last.fromA ? net.segB[last.path.seg] : net.segA[last.path.seg]) ?? NONE);
     }
   }
 
@@ -3717,7 +3919,10 @@ export class RoadChunks {
         ends.add(net.segB[seg] ?? NONE);
       }
     }
-    for (const node of [...nodes, ...ends]) this.junctionReach(net, node, dirty);
+    // A changed node or road can also change a gore at the next junction along a road running on past plain nodes.
+    const touched = new Set([...nodes, ...ends]);
+    for (const node of [...touched]) this.runEnds(net, node, touched);
+    for (const node of touched) this.junctionReach(net, node, dirty);
     return dirty;
   }
 }

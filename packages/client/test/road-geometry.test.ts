@@ -512,9 +512,12 @@ describe("chunks", () => {
     expectTiled(net, 4490, 4285, 4510, 4315, 0.37);
   });
 
-  it("rebuild after a delta to exactly what a fresh build draws", () => {
+  /** Builds `plan` one road at a time on a host, feeding each delta to a copy, and checks every chunk the copy rebuilds against a build from scratch. */
+  function expectDeltasRebuild(plan: [from: [number, number], to: [number, number], type: string, control?: [number, number] | undefined, level?: string, toLevel?: string][], milestone = 0): void {
     // A host and a client copy fed the same deltas, as the worker and the mirror are.
     const state = createBareState(SEED);
+    creditMilestones(state, milestone);
+    fundCity(state, 1_000_000_000);
     recordRoadChanges(state.roads);
     const copy = structuredClone(state.roads);
     const index = new RoadChunks();
@@ -528,19 +531,8 @@ describe("chunks", () => {
         Array.from(w.sidewalks.positions),
         Array.from(w.lamps),
       ]);
-    const plan: [from: [number, number], to: [number, number], type: string, control?: [number, number]][] = [
-      [[4150, 4450], [4650, 4450], "street"],
-      [[4300, 4420], [4300, 4700], "avenue"],
-      [[4520, 4400], [4520, 4600], "oneWay"],
-      [[4150, 4550], [4600, 4550], "street"],
-      [[4400, 4480], [4440, 4520], "street"],
-      [[4300, 4700], [4450, 4800], "avenue"],
-      [[4480, 4560], [4560, 4480], "street"],
-      [[4160, 4760], [4280, 4760], "street", [4220, 4860]],
-      [[4250, 4570], [4250, 4690], "street", [4390, 4630]],
-    ];
-    for (const [from, to, type, control] of plan) {
-      build(state, from, to, type, control);
+    for (const [from, to, type, control, level, toLevel] of plan) {
+      build(state, from, to, type, control, level, toLevel);
       const changes = drainRoadChanges(state.roads);
       if (!changes) continue;
       const delta = encodeRoadDelta(state.roads, changes);
@@ -561,6 +553,69 @@ describe("chunks", () => {
       }
       for (const [c, k] of drawn) if (!fresh.has(c)) expect(JSON.parse(k).flat()).toEqual([]);
     }
+  }
+
+  it("rebuild after a delta to exactly what a fresh build draws", () => {
+    expectDeltasRebuild([
+      [[4150, 4450], [4650, 4450], "street"],
+      [[4300, 4420], [4300, 4700], "avenue"],
+      [[4520, 4400], [4520, 4600], "oneWay"],
+      [[4150, 4550], [4600, 4550], "street"],
+      [[4400, 4480], [4440, 4520], "street"],
+      [[4300, 4700], [4450, 4800], "avenue"],
+      [[4480, 4560], [4560, 4480], "street"],
+      [[4160, 4760], [4280, 4760], "street", [4220, 4860]],
+      [[4250, 4570], [4250, 4690], "street", [4390, 4630]],
+    ]);
+  });
+
+  it("rebuild a ramp's gore after a delta where it runs on past a plain node or meets another junction's", () => {
+    // The first ramp's node 10 m short of a chunk line, the highway split 25 m on and again 48 m on, so
+    // a change at the last split reaches the first ramp's junction only past the plain node between.
+    const [x, z] = [4490, 4500];
+    expect(chunkAt(x, z)).not.toBe(chunkAt(x + 15, z));
+    expectDeltasRebuild(
+      [
+        [[x - 300, z], [x, z], "highway", undefined, "elevated1"],
+        [[x, z], [x + 25, z], "highway", undefined, "elevated1"],
+        [[x + 25, z], [x + 48, z], "highway", undefined, "elevated1"],
+        [[x + 48, z], [x + 300, z], "highway", undefined, "elevated1"],
+        // A ramp off to the south, whose gore runs on over the plain node 25 m on.
+        [[x, z], [x + 150, z + 100], "highwayRamp", undefined, "elevated1", "ground"],
+        // One joining from the south-west 48 m on, whose gore would overlap it: both get the usual junction.
+        [[x - 102, z + 100], [x + 48, z], "highwayRamp", undefined, "ground", "elevated1"],
+      ],
+      unlockMilestone("highways") + 1,
+    );
+  });
+
+  it("name the chunk of a junction whose gore runs on past a plain node toward a junction that changes", () => {
+    // A ramp's node 10 m short of a chunk line, and the highway split 15 m and 28 m on: the ramp's gore runs on over both.
+    const [x, z] = [4490, 4500];
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    for (const [from, to] of [
+      [x - 300, x],
+      [x, x + 15],
+      [x + 15, x + 28],
+      [x + 28, x + 300],
+    ] as const)
+      build(state, [from, z], [to, z], "highway", undefined, "elevated1");
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp", undefined, "elevated1", "ground");
+    const node = [...Array(state.roads.nodeX.length).keys()].find((n) => state.roads.nodeX[n] === x && state.roads.nodeZ[n] === z) ?? -1;
+    expect(junctionAt(state.roads, node)?.gores?.[0]?.open[1]).toBeGreaterThan(28);
+    const index = new RoadChunks();
+    index.reset(state.roads);
+    // A ramp off to the north-east at the second split, all of it past the chunk line: the first gore now runs past its node.
+    const before = state.roads.segFlags.length;
+    build(state, [x + 28, z], [x + 178, z - 100], "highwayRamp", undefined, "elevated1", "ground");
+    const net = state.roads;
+    expect(junctionAt(net, node)?.gores).toBeUndefined();
+    const ramp = [...Array(net.segFlags.length).keys()].slice(before).find((seg) => net.segType[seg] === roadTypeIndex("highwayRamp")) ?? -1;
+    // Only the new ramp and its ends, though it changes the junction 28 m back, past the plain node.
+    const dirty = index.apply(net, [net.segA[ramp] ?? -1, net.segB[ramp] ?? -1], [ramp]);
+    expect(dirty.has(chunkAt(x, z))).toBe(true);
   });
 
   it("name only the chunks a short road and its junctions reach", () => {
@@ -1434,17 +1489,77 @@ describe("a ramp leaving a highway along its length", () => {
     expect(beside).toBeGreaterThan(0);
   });
 
-  it("leaves a ramp whose gore would run past the middle of the highway to the usual junction", () => {
+  /** A highway at `level` from x - 150 to x + 250 split at each of `splits`, and ramps built as given, from `level` to the ground. */
+  function pieces(level: string, splits: number[], ramps: [from: [number, number], to: [number, number]][]): RoadNetwork {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
-    build(state, [x - 150, z], [x + 40, z], "highway");
-    build(state, [x + 40, z], [x + 250, z], "highway");
-    // About 34 degrees off a 40 m stretch of highway: its gore needs more than 20 m of it.
-    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
-    const net = state.roads;
-    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
-    expect(junctionAt(net, node)?.gores).toBeUndefined();
+    const stops = [x - 150, ...splits, x + 250];
+    for (let k = 0; k + 1 < stops.length; k++) build(state, [stops[k] ?? 0, z], [stops[k + 1] ?? 0, z], "highway", undefined, level);
+    for (const [from, to] of ramps) {
+      const off = from[1] === z && from[0] !== to[0] ? [level, "ground"] : ["ground", level];
+      build(state, from, to, "highwayRamp", undefined, off[0], off[1]);
+    }
+    return state.roads;
+  }
+  const nodeAt = (net: RoadNet, px: number, pz: number) => [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === px && net.nodeZ[n] === pz) ?? -1;
+
+  it("runs a ramp's gore on past a node where the highway only runs on, and opens the next piece's railing", () => {
+    // About 34 degrees off a 40 m piece of highway, which runs straight on past its end: the gore needs more than 20 m of it.
+    const net = pieces("elevated1", [x + 40], [[[x, z], [x + 150, z + 100]]]);
+    const node = nodeAt(net, x, z);
+    const j = junctionAt(net, node);
+    const g = j?.gores?.[0];
+    if (!j || !g) throw new Error("no gore");
+    expect(g.open[1]).toBeGreaterThan(20);
+    for (const seg of [j.segs[g.through] ?? -1, j.segs[g.back] ?? -1]) expect(trimAt(j, seg)).toBe(0);
+    // On the ground, highway, gore and ramp tile it with no gaps or overlaps (a deck's underside would count twice).
+    expectTiled(pieces("ground", [x + 40], [[[x, z], [x + 150, z + 100]]]), x - 20, z - 20, x + 60, z + 40, 0.5);
+    // No railing top along the highway's south kerb inside the opening, on either piece, and the railing beside it.
+    const railTop = heightAt(terrain, x, z) + ROAD_LEVELS.elevated1 + ROADS.bridges.railingHeight;
+    const hw = roadType("highway").width / 2;
+    let inOpening = 0;
+    let beside = 0;
+    for (const chunk of allChunks(net).values()) {
+      const surface = chunk.surface.positions;
+      for (let i = 0; i < surface.length; i += 3) {
+        const px = surface[i] ?? 0;
+        if (Math.abs((surface[i + 2] ?? 0) - (z + hw)) > 0.5 || Math.abs((surface[i + 1] ?? 0) - railTop) > 0.3) continue;
+        if (px > x + g.open[0] + 0.5 && px < x + g.open[1] - 0.5) inOpening++;
+        else if (px > x + g.open[1] + 1 && px < x + g.open[1] + 40) beside++;
+      }
+    }
+    expect(inOpening).toBe(0);
+    expect(beside).toBeGreaterThan(0);
+  });
+
+  it("gives ramps leaving and joining the highway close together on opposite sides a gore each", () => {
+    // An off-ramp to the south, and 40 m on an on-ramp from the north-west, whose gores overlap along the highway.
+    for (const level of ["elevated1", "ground"]) {
+      const net = pieces(level, [], [
+        [[x, z], [x + 150, z + 100]],
+        [[x - 110, z - 100], [x + 40, z]],
+      ]);
+      expect(junctionAt(net, nodeAt(net, x, z))?.gores).toHaveLength(1);
+      expect(junctionAt(net, nodeAt(net, x + 40, z))?.gores).toHaveLength(1);
+      if (level === "ground") expectTiled(net, x - 30, z - 30, x + 70, z + 40, 0.5);
+    }
+  });
+
+  it("leaves ramps whose gores would overlap on one side of the highway, or run past the next junction's cut, to the usual junction", () => {
+    // An off-ramp to the south, and 48 m on an on-ramp from the south-west whose gore would cover the same stretch of kerb.
+    const same = pieces("ground", [], [
+      [[x, z], [x + 150, z + 100]],
+      [[x - 102, z + 100], [x + 48, z]],
+    ]);
+    expect(junctionAt(same, nodeAt(same, x, z))?.gores).toBeUndefined();
+    expect(junctionAt(same, nodeAt(same, x + 48, z))?.gores).toBeUndefined();
+    // 10 m on, a ramp to the north: the off-ramp's gore would run past its node.
+    const past = pieces("ground", [], [
+      [[x, z], [x + 150, z + 100]],
+      [[x + 10, z], [x + 160, z - 100]],
+    ]);
+    expect(junctionAt(past, nodeAt(past, x, z))?.gores).toBeUndefined();
   });
 
   it("meets each road's deck at its cut on a raised usual junction, with railings round its kerbs", () => {
