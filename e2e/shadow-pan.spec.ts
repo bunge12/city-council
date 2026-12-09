@@ -269,8 +269,10 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     console.log(`${preset}: ${result.moved} of ${result.edges} shadow edge pixels moved after a ${PAN} m pan; differences ${result.quantiles.join(", ")}`);
     // Enough shadow on screen for the check to mean something.
     expect(result.edges, `${preset} shadow edge pixels on the ground`).toBeGreaterThan(300);
-    // Measured in the development container on WebGL 2 (December 2026): 2.2 and 2.3% with the snap, where a
-    // trunk's edge or the filter's soft edge meets the mask, and 5.6 and 5.9% with the snap turned off.
-    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.04);
+    // Measured in the development container on WebGL 2 (December 2026), Balanced and High: 5.0 and 5.1% with the
+    // snap, and 17.3 and 17.5% with the snap turned off. The canopy trees' leaf cards (M5.5-08, #661) throw ragged
+    // shadows, whose edges a sub-pixel miss of the row's shift takes past SAME more often than the low-poly trees'
+    // smooth ones did: with those the figures were 2.2 and 5.6%. The limit sits between, about twice from each.
+    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.09);
   }
 });

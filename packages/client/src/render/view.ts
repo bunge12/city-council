@@ -37,7 +37,7 @@ import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
-import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
+import { createPipeline, startNodeFrame, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
 import { createSkyEnvironment } from "./sky-light";
 import { litMaterial, setFinish, type LitMaterial } from "./materials";
@@ -590,6 +590,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       build(0, true);
       if (settled()) break;
     }
+    // A frame of its own: otherwise the pipeline shows the scene as the last animation frame drew it.
+    startNodeFrame(renderer);
     const stats = draw(true);
     for (const l of listeners) l(stats);
   }

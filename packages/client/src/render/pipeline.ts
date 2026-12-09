@@ -134,6 +134,18 @@ export interface FramePipeline {
   report(): PipelineReport;
 }
 
+/**
+ * Starts a new frame of three's node updates, as its animation loop does before each frame. A draw outside the
+ * loop (`view.flush`, test addresses only) needs it: the scene pass draws once a frame, so a second draw in the
+ * frame the loop last drew shows the scene as that frame drew it. three has no public call for this, so it reaches
+ * the renderer's node frame, and says so loudly if a new three moved it.
+ */
+export function startNodeFrame(renderer: WebGPURenderer): void {
+  const frame = (renderer as unknown as { _nodes?: { nodeFrame?: { update?: () => void } } | null })._nodes?.nodeFrame;
+  if (typeof frame?.update !== "function") throw new Error("three's renderer has no node frame to start: see startNodeFrame");
+  frame.update();
+}
+
 /** Creates the pipeline for `scene`, drawn by `camera` through `renderer`. As Low, straight to the canvas, until `setPreset` says otherwise. */
 export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, sky: Sky): FramePipeline {
   // Tone mapping is the pipeline's own: the renderer's stays off, so the canvas at Low and every pass are untouched by it.
