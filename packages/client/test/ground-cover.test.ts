@@ -1,6 +1,7 @@
-// M5.5-08: the ground's cover. The rule that picks sand, meadow, scrub or
-// rock is the code the shader is built from (ground-cover.ts runs it over
-// nodes there and over numbers here), so these check the picture's logic.
+// M5.5-08: the ground's cover. The rule that weighs sand, scrub and rock is
+// the code the shader is built from (ground-cover.ts runs it over nodes
+// there and over numbers here). The order the shader lays them over the
+// meadow is written again in `coverShares`, which these read.
 import { describe, expect, it } from "vitest";
 import { Group, InstancedMesh, Vector3 } from "three/webgpu";
 import { generateTerrain } from "@city-council/sim";
@@ -95,7 +96,7 @@ describe("the ground's cover", () => {
     expect(shares(40, 18, 500, 0)).toEqual(shares(40, 18, 500));
   });
 
-  it("is a uniform switched by the preset, so a switch builds no shader", () => {
+  it("is switched on and off through one setting", () => {
     setGroundCover(true);
     expect(groundCover()).toBe(true);
     setGroundCover(false);

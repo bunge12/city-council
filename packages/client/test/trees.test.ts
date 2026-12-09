@@ -134,5 +134,11 @@ describe("the forest's trees", () => {
     expect(canopyLevel(near - 1, 1)).toBe(1);
     expect(canopyLevel(mid + 1, 1)).toBe(1);
     expect(canopyLevel(mid - 1, 2)).toBe(2);
+    // Two levels at once: the band is round the line next to the level it has, not the far one.
+    expect(canopyLevel(near - 10, 2)).toBe(0);
+    expect(canopyLevel(mid + 10, 0)).toBe(2);
+    // A chunk just built takes the level its distance says, with no band.
+    expect(canopyLevel(near - 1, null)).toBe(0);
+    expect(canopyLevel(near + 1, null)).toBe(1);
   });
 });

@@ -173,7 +173,8 @@ export function coverColour(terrain: Terrain, low: Node<"vec3">, above: Node<"fl
     If(coverOn.greaterThan(0.5), () => {
       const xz = vec2(positionWorld.x, positionWorld.z);
       // Sample (i, j) sits at world (i * spacing, j * spacing), the centre of texel (i, j).
-      const shore = texture(map, xz.div(terrain.spacing).add(0.5).div(n)).r.mul(GROUND_COVER.shoreReach);
+      // Level 0: the map has no mips, and the branch then needs no derivatives.
+      const shore = texture(map, xz.div(terrain.spacing).add(0.5).div(n)).level(float(0)).r.mul(GROUND_COVER.shoreReach);
       const up = clamp(normalWorld.y, 0, 1);
       const broad = tableNoise(xz.div(GROUND_COVER.patchMetres));
       const fine = tableNoise(xz.div(GROUND_COVER.detailMetres).add(vec2(37, 11)));

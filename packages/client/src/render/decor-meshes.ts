@@ -183,8 +183,8 @@ interface ChunkSlot {
   grass: Group | null;
   treeCount: number;
   grassCount: number;
-  /** The level of detail the canopy trees draw at, nearest 0. */
-  level: number;
+  /** The level of detail the canopy trees draw at, nearest 0; null until the chunk is first shown after a build. */
+  level: number | null;
   /** Fingerprint of the road mask the decoration was built with. */
   maskKey: string;
   /** Whether the mask or the look changed since the decoration was built: it is drawn until it is built again. */
@@ -233,12 +233,13 @@ export function broadleafSpecies(seed: number, x: number, z: number): TreeSpecie
  * nearer level only once it is a little inside its line, and to a further
  * one a little outside it.
  */
-export function canopyLevel(distance: number, now: number, levels: readonly number[] = CANOPY_TREES.levels, hysteresis: number = CANOPY_TREES.hysteresis): number {
+export function canopyLevel(distance: number, now: number | null, levels: readonly number[] = CANOPY_TREES.levels, hysteresis: number = CANOPY_TREES.hysteresis): number {
   let level = 0;
   while (level < levels.length && distance >= (levels[level] ?? Infinity)) level++;
-  if (level === now) return now;
-  // Within the band round a line, the chunk keeps its level.
-  const line = levels[Math.min(level, now)] ?? 0;
+  if (now === null || level === now) return level;
+  // Within the band round the line next to the level it has, the chunk keeps it: the line nearer the camera when it
+  // would move nearer, the one further out when it would move out.
+  const line = levels[level < now ? now - 1 : now] ?? 0;
   return Math.abs(distance - line) < line * hysteresis ? now : level;
 }
 
@@ -288,10 +289,12 @@ export function createDecorLayer(
     if (canopy) return canopy;
     const metres = tileMetres();
     const models = new Map<TreeSpecies, TreeModel>();
-    for (const species of ["plane", "elm", "spruce"] as const) models.set(species, buildTreeModel(species, metres));
+    // Every species the forest's weights name, and the spruce for the conifers.
+    const species = new Set<TreeSpecies>([...(Object.keys(CANOPY_TREES.forestBroadleaf) as TreeSpecies[]), "spruce"]);
+    for (const s of species) models.set(s, buildTreeModel(s, metres));
     const atlas = createLeafAtlas();
     const material = createTreeMaterial(atlas);
-    const any = models.get("plane") as TreeModel;
+    const any = models.get("spruce") as TreeModel;
     const warm = new InstancedMesh(any.levels[0], material, 1);
     warm.name = "canopy trees warm";
     warm.setColorAt(0, new Color(1, 1, 1));
@@ -315,7 +318,7 @@ export function createDecorLayer(
         grass: null,
         treeCount: 0,
         grassCount: 0,
-        level: TREE_LEVELS - 1,
+        level: null,
         maskKey: "",
         stale: false,
       });
@@ -448,7 +451,7 @@ export function createDecorLayer(
     root.add(...trees, grass);
     slot.trees = trees;
     slot.grass = grass;
-    slot.level = TREE_LEVELS - 1;
+    slot.level = null;
     slot.treeCount = decor.broadleaf.count + decor.conifer.count;
     slot.grassCount = decor.grass.count;
   }
@@ -540,11 +543,14 @@ export function createDecorLayer(
     },
     setLook(next) {
       if (next.canopy === look.canopy && next.cover === look.cover) return;
+      const wasCanopy = look.canopy;
       look = { ...next };
       if (look.canopy) canopyParts();
       for (const slot of slots) {
         if (!slot.trees) continue;
-        if (treesShown(slot)) slot.stale = true;
+        // Leaving the canopy trees, they go at once: their material turns Lambert with the switch, a shader no
+        // precompile built, and the frames until each chunk is built again would wait on it.
+        if (treesShown(slot) && !(wasCanopy && !look.canopy)) slot.stale = true;
         else drop(slot);
       }
     },
