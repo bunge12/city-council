@@ -1448,13 +1448,13 @@ describe("a ramp leaving a highway along its length", () => {
   });
 
   it("meets each road's deck at its cut on a raised usual junction, with railings round its kerbs", () => {
-    // A bent elevated highway, which gets no gore, on ground that is not flat.
+    // An elevated highway bent at the node, which gets no gore, on ground that is not flat.
     const [cx, cz] = [4750, 7235];
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
-    build(state, [cx - 250, cz + 15], [cx, cz], "highway", [cx - 125, cz], "elevated1");
-    build(state, [cx, cz], [cx + 250, cz + 15], "highway", [cx + 125, cz], "elevated1");
+    build(state, [cx - 250, cz + 15], [cx, cz], "highway", undefined, "elevated1");
+    build(state, [cx, cz], [cx + 250, cz + 15], "highway", undefined, "elevated1");
     build(state, [cx - 150, cz - 250], [cx, cz], "highwayRamp", undefined, "ground", "elevated1");
     const net = state.roads;
     const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === cx && net.nodeZ[n] === cz) ?? -1;
@@ -1521,6 +1521,79 @@ describe("a ramp leaving a highway along its length", () => {
         for (const y of near) expect(Math.abs(y - deck)).toBeLessThan(1e-3);
       }
     }
+  });
+
+  /** A highway curving north through the flat square, and a ramp leaving its apex at (x, z - 30) to the south (1) or north (-1), at `level`. */
+  function curvedDiverge(toward: number, level = "ground"): { net: RoadNetwork; node: number; ramp: number } {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    // About a 330 m radius at the apex: the highway turns about 33 degrees over its 400 m.
+    build(state, [x - 200, z], [x + 200, z], "highway", [x, z - 60], level);
+    build(state, [x, z - 30], [x + 150, z - 30 + 100 * toward], "highwayRamp", undefined, level);
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => Math.hypot((net.nodeX[n] ?? 0) - x, (net.nodeZ[n] ?? 0) - (z - 30)) < 0.01) ?? -1;
+    const ramp = roadSegmentsAt(net, node).find((s) => net.segType[s] === roadTypeIndex("highwayRamp")) ?? -1;
+    return { net, node, ramp };
+  }
+
+  it("runs a curved highway on through the node and follows its kerb along the gore, on either side of the curve", () => {
+    for (const toward of [1, -1]) {
+      const { net, node, ramp } = curvedDiverge(toward);
+      const j = junctionAt(net, node);
+      const g = j?.gores?.[0];
+      if (!j || !g) throw new Error(`no gore ${toward > 0 ? "inside" : "outside"} the curve`);
+      expect(j.gores).toHaveLength(1);
+      for (const seg of j.segs) if (seg !== ramp) expect(trimAt(j, seg)).toBe(0);
+      expect(segPath(net, j.segs[g.through] ?? 0).curved).toBe(true);
+      // Every point along the kerb lies on the highway's kerb, as do the gore's tip and the cut's far corner.
+      expect(g.kerb.length).toBeGreaterThan(2);
+      const hw = roadType("highway").width / 2;
+      const offKerb = (px: number, pz: number) => {
+        let best = Infinity;
+        for (const seg of [j.segs[g.through] ?? 0, j.segs[g.back] ?? 0]) {
+          const f = segPath(net, seg);
+          for (let s = 0; s <= f.length; s += 0.01) {
+            const c = f.point(s);
+            best = Math.min(best, Math.abs(Math.hypot(c.x - px, c.z - pz) - hw));
+          }
+        }
+        return best;
+      };
+      const tip = g.points.slice(0, 2);
+      const far = g.points.slice(-2);
+      for (const [px, pz] of [tip, far, ...g.kerb.flatMap((_, k) => (k % 2 === 0 ? [g.kerb.slice(k, k + 2)] : []))]) expect(offKerb(px ?? 0, pz ?? 0)).toBeLessThan(0.02);
+      // Highway, gore and ramp tile the ground with no gaps or overlaps.
+      expectTiled(net, x - 20, z - 50, x + 60, z - 10, 0.5);
+      expectTiled(net, x - 20, z - 30 + (toward > 0 ? 0 : -40), x + 60, z - 30 + (toward > 0 ? 40 : 0), 0.5);
+    }
+  });
+
+  it("opens a curved elevated highway's railing for a ramp leaving it", () => {
+    const { net, node } = curvedDiverge(1, "elevated1");
+    const j = junctionAt(net, node);
+    const g = j?.gores?.[0];
+    if (!j || !g) throw new Error("no gore");
+    const surface = buildRoadChunk(net, terrain, chunkAt(x, z - 30), roadSegmentsAt(net, node), [node]).surface.positions;
+    const railTop = heightAt(terrain, x, z) + ROAD_LEVELS.elevated1 + ROADS.bridges.railingHeight;
+    const hw = roadType("highway").width / 2;
+    const through = segPath(net, j.segs[g.through] ?? 0);
+    const fromA = net.segA[j.segs[g.through] ?? 0] === node;
+    let inOpening = 0;
+    let beside = 0;
+    // Along the highway's kerb on the ramp's side, from the node.
+    for (let u = 0.5; u < 40; u += 0.5) {
+      const f = through.frame(fromA ? u : through.length - u);
+      const s = (fromA ? 1 : -1) * g.side;
+      const kx = f.x + f.nx * hw * s;
+      const kz = f.z + f.nz * hw * s;
+      let top = false;
+      for (let i = 0; i < surface.length; i += 3) if (Math.hypot((surface[i] ?? 0) - kx, (surface[i + 2] ?? 0) - kz) < 0.6 && Math.abs((surface[i + 1] ?? 0) - railTop) < 0.3) top = true;
+      if (u > g.open[0] + 1 && u < g.open[1] - 1) inOpening += top ? 1 : 0;
+      else if (u > g.open[1] + 1 && top) beside++;
+    }
+    expect(inOpening).toBe(0);
+    expect(beside).toBeGreaterThan(0);
   });
 
   it("leaves two ramps whose gores would share one kerb of the highway to the usual junction", () => {

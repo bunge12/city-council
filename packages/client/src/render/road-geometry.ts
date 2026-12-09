@@ -466,6 +466,12 @@ export interface Gore {
    */
   points: number[];
   /**
+   * x and z pairs along the through road's kerb, from the first of `points`
+   * toward the last, between them. Empty when the through road is straight
+   * there, where the kerb is the straight line between the two.
+   */
+  kerb: number[];
+  /**
    * Metres from the node along the through road between which its railing
    * on `side` opens. Below zero where a steep narrow road's leading kerb
    * meets the through road's behind the node: that much opens on `back`.
@@ -976,8 +982,8 @@ function taperJunction(net: RoadNet, node: number, x: number, z: number, arms: r
 /**
  * The junction where narrower roads leave a road that runs straight on
  * through the node, as ramps leave a highway along its length, or null
- * when the node is not one. The two widest roads must be one type, straight
- * and in line, with no sidewalks, and every other road narrower, with none
+ * when the node is not one. The two widest roads must be one type, in line
+ * at the node, with no sidewalks, and every other road narrower, with none
  * either. The through road is not cut back, so its lanes run on. Each
  * narrow road is cut back where its trailing kerb crosses the through
  * road's, found along its own curve, and a gore fills the space between
@@ -1006,8 +1012,7 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   const [p0, p1] = pair;
   const t0 = arms[p0] as Arm;
   const t1 = arms[p1] as Arm;
-  // The through road's kerb is taken as a straight line from the node.
-  if (sidewalkWidth(t0.type) > 0 || t0.path.curved || t1.path.curved) return null;
+  if (sidewalkWidth(t0.type) > 0) return null;
   const trims = arms.map(() => 0);
   const kerbs: number[][] = arms.map(() => []);
   const gores: Gore[] = [];
@@ -1018,6 +1023,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     // The through road's half the narrow road leans toward, and which of its kerbs it leaves.
     const through = b.dx * t0.dx + b.dz * t0.dz >= b.dx * t1.dx + b.dz * t1.dz ? p0 : p1;
     const t = arms[through] as Arm;
+    const back = through === p0 ? p1 : p0;
+    const road = throughRoad(t.path, t.fromA, (arms[back] as Arm).path, (arms[back] as Arm).fromA, x, z);
     const across = b.dx * t.nx + b.dz * t.nz;
     if (Math.abs(across) < ROADS.gores.minSine) return null;
     const side = across >= 0 ? 1 : -1;
@@ -1028,7 +1035,7 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     /** How far past the through road's kerb the narrow road's kerb on `s` is, `d` metres along it. */
     const past = (d: number, s: number) => {
       const q = kerbAt(b, d, s, x, z);
-      return (q.x - x) * t.nx * side + (q.z - z) * t.nz * side - t.half;
+      return throughPlace(road, q.x, q.z).lat * side - t.half;
     };
     const first = crossing(past, lead, cap);
     const clear = crossing(past, -lead, cap);
@@ -1036,10 +1043,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const p = kerbAt(b, first, lead, x, z);
     const c1 = kerbAt(b, clear, lead, x, z);
     const c2 = kerbAt(b, clear, -lead, x, z);
-    const along = (q: { x: number; z: number }) => (q.x - x) * t.dx + (q.z - z) * t.dz;
-    const a0 = along(p);
-    const a1 = along(c2);
-    const back = through === p0 ? p1 : p0;
+    const a0 = throughPlace(road, p.x, p.z).u;
+    const a1 = throughPlace(road, c2.x, c2.z).u;
     // A steep narrow road's leading kerb meets the through road's behind the
     // node, on its other half. A gore that runs past the middle of either
     // half is left to the usual junction.
@@ -1049,7 +1054,16 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const points = [p.x, p.z];
     if (b.path.curved) kerbRun(points, b, first, clear, lead);
     points.push(c1.x, c1.z, c2.x, c2.z);
-    gores.push({ branch: i, through, side, points, open: [a0, a1], back });
+    // Along a curved through road, its kerb between the gore's tip and the cut's far corner.
+    const kerb: number[] = [];
+    if (road.curved && a1 > a0) {
+      const n = Math.ceil((a1 - a0) / KERB_RUN_STEP);
+      for (let s = 1; s < n; s++) {
+        const q = throughKerb(road, a0 + ((a1 - a0) * s) / n, side, t.half);
+        kerb.push(q.x, q.z);
+      }
+    }
+    gores.push({ branch: i, through, side, points, kerb, open: [a0, a1], back });
     // The gore's outer edge is the narrow road's kerb run on to the through road's: from its left edge at the cut, or to its right.
     const edge = points.slice(0, -2);
     const slot = lead === 1 ? i : (i + k - 1) % k;
@@ -1094,6 +1108,86 @@ function crossing(past: (d: number, side: number) => number, side: number, cap: 
     lo = hi;
   }
 }
+
+/**
+ * A road that runs on through a node: the half `ahead` leaves the node on,
+ * and the half `behind` on the other side, which is in line with it there.
+ */
+interface ThroughRoad {
+  ahead: SegPath;
+  aheadFromA: boolean;
+  behind: SegPath;
+  behindFromA: boolean;
+  /** The node. */
+  x: number;
+  z: number;
+  /** Whether either half curves. */
+  curved: boolean;
+}
+
+function throughRoad(ahead: SegPath, aheadFromA: boolean, behind: SegPath, behindFromA: boolean, x: number, z: number): ThroughRoad {
+  return { ahead, aheadFromA, behind, behindFromA, x, z, curved: ahead.curved || behind.curved };
+}
+
+/**
+ * The centre of through road `r` `u` metres from the node, toward `ahead`
+ * (below zero, along `behind`), and its direction of increasing `u`. Past
+ * either half's far end the road runs on straight.
+ */
+function throughCentre(r: ThroughRoad, u: number): { x: number; z: number; dx: number; dz: number } {
+  const path = u >= 0 ? r.ahead : r.behind;
+  const fromA = u >= 0 ? r.aheadFromA : r.behindFromA;
+  const away = Math.abs(u);
+  const s = Math.min(away, path.length);
+  const f = path.frame(fromA ? s : path.length - s);
+  // The direction away from the node along this half, then that of increasing `u`.
+  const ax = fromA ? f.dx : -f.dx;
+  const az = fromA ? f.dz : -f.dz;
+  const over = away - s;
+  const sign = u >= 0 ? 1 : -1;
+  return { x: f.x + ax * over, z: f.z + az * over, dx: ax * sign, dz: az * sign };
+}
+
+/** The point on through road `r`'s kerb `u` metres from the node: its left with `side` 1, its right with -1, looking along `ahead`. */
+function throughKerb(r: ThroughRoad, u: number, side: number, half: number): { x: number; z: number } {
+  const c = throughCentre(r, u);
+  return { x: c.x - c.dz * half * side, z: c.z + c.dx * half * side };
+}
+
+/**
+ * Where point (px, pz) lies beside through road `r`: `u` metres along it
+ * from the node, as `throughCentre` counts them, and `lat` metres left of
+ * its centre line, looking along `ahead`.
+ */
+function throughPlace(r: ThroughRoad, px: number, pz: number): { u: number; lat: number } {
+  const d = r.ahead.leaving(r.aheadFromA);
+  if (!r.curved) {
+    const ex = px - r.x;
+    const ez = pz - r.z;
+    return { u: ex * d.dx + ez * d.dz, lat: ez * d.dx - ex * d.dz };
+  }
+  // The station whose square line through the centre passes through the point, by the secant method.
+  const g = (u: number) => {
+    const c = throughCentre(r, u);
+    return (px - c.x) * c.dx + (pz - c.z) * c.dz;
+  };
+  let u0 = (px - r.x) * d.dx + (pz - r.z) * d.dz;
+  let g0 = g(u0);
+  let u1 = u0 + g0;
+  for (let k = 0; k < THROUGH_STEPS; k++) {
+    const g1 = g(u1);
+    if (Math.abs(g1) < 1e-7 || Math.abs(g1 - g0) < 1e-12) break;
+    const u2 = u1 - (g1 * (u1 - u0)) / (g1 - g0);
+    u0 = u1;
+    g0 = g1;
+    u1 = u2;
+  }
+  const c = throughCentre(r, u1);
+  return { u: u1, lat: (pz - c.z) * c.dx - (px - c.x) * c.dz };
+}
+
+/** Most secant steps `throughPlace` takes. */
+const THROUGH_STEPS = 30;
 
 /** x and z pairs in the opposite order. */
 function reversePairs(xz: readonly number[]): number[] {
@@ -2669,20 +2763,24 @@ function drawGore(
   const c2 = pts[n - 1] as { x: number; z: number };
   const rgb = surfaceColour(bd.f.type);
   const shoulder = ROADS.markings.shoulders[bd.f.type.id];
+  // Along a curved through road, its kerb from the tip to the cut's far corner.
+  const kerb: { x: number; z: number }[] = [];
+  for (let k = 0; k + 1 < g.kerb.length; k += 2) kerb.push({ x: g.kerb[k] ?? 0, z: g.kerb[k + 1] ?? 0 });
   if (!bd.bridge && !td.bridge) {
     const vs = pts.map((q) => ground(mesh, q.x, q.z, rgb));
-    for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(vs[n - 1] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
+    if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(vs[n - 1] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
+    else zipGore(mesh, edge, vs.slice(0, -1), [p, ...kerb, c2], [vs[0] ?? 0, ...kerb.map((q) => ground(mesh, q.x, q.z, rgb)), vs[n - 1] ?? 0]);
     if (shoulder !== undefined) channelLine(markings, pts, pts.map((_, k) => mesh.positions[(vs[k] ?? 0) * 3 + 1] ?? 0), shoulder);
     return;
   }
   const tFromA = net.segA[tSeg] === j.node;
-  const { dx, dz } = td.f.leaving(tFromA);
   // Behind the node, where a steep narrow road's gore starts, the through road's other half.
   const kSeg = j.segs[g.back] ?? 0;
   const kd = g.open[0] < 0 ? segmentDraw(net, terrain, kSeg, deck, junctions) : null;
   const kFromA = net.segA[kSeg] === j.node;
+  const road = throughRoad(td.f, tFromA, segPath(net, kSeg), kFromA, j.x, j.z);
   const onThrough = (q: { x: number; z: number }) => {
-    const t = (q.x - j.x) * dx + (q.z - j.z) * dz;
+    const t = throughPlace(road, q.x, q.z).u;
     if (t < 0 && kd) return kd.bridge ? kd.deckAt(kFromA ? -t : kd.f.length + t) : heightAt(terrain, q.x, q.z);
     if (!td.bridge) return heightAt(terrain, q.x, q.z);
     return td.deckAt(tFromA ? Math.max(0, t) : td.f.length - Math.max(0, t));
@@ -2700,7 +2798,15 @@ function drawGore(
   ys.push(y2);
   const up: [number, number, number] = [0, 1, 0];
   const top = pts.map((q, k) => lit(mesh, q.x, ys[k] ?? 0, q.z, rgb, up));
-  for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
+  // Along a curved through road's kerb, the height runs evenly from the tip's to the cut's far corner's, as it does along the straight one.
+  const side = [p, ...kerb, c2];
+  const sideRun: number[] = [0];
+  for (let k = 1; k < side.length; k++) sideRun.push((sideRun[k - 1] ?? 0) + Math.hypot((side[k] as { x: number }).x - (side[k - 1] as { x: number }).x, (side[k] as { z: number }).z - (side[k - 1] as { z: number }).z));
+  const sideTotal = sideRun[sideRun.length - 1] ?? 0;
+  const sideYs = side.map((_, k) => (sideTotal > 0 ? yp + ((y2 - yp) * (sideRun[k] ?? 0)) / sideTotal : y2));
+  const kerbTop = kerb.map((q, k) => lit(mesh, q.x, sideYs[k + 1] ?? 0, q.z, rgb, up));
+  if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
+  else zipGore(mesh, edge, top.slice(0, -1), side, [top[0] ?? 0, ...kerbTop, top[n - 1] ?? 0]);
   if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder);
 
   const b = ROADS.bridges;
@@ -2708,8 +2814,12 @@ function drawGore(
   const under = linearRgb(b.underside);
   const down: [number, number, number] = [0, -1, 0];
   const low = pts.map((q, k) => lit(mesh, q.x, (ys[k] ?? 0) - b.deckDepth, q.z, under, down));
+  if (kerb.length > 0) {
+    const kerbLow = kerb.map((q, k) => lit(mesh, q.x, (sideYs[k + 1] ?? 0) - b.deckDepth, q.z, under, down));
+    zipGore(mesh, edge, low.slice(0, -1), side, [low[0] ?? 0, ...kerbLow, low[n - 1] ?? 0], down);
+  }
   for (let k = 0; k + 1 < edge.length; k++) {
-    face(mesh, low[n - 1] ?? 0, low[k] ?? 0, low[k + 1] ?? 0, low[k + 1] ?? 0, down);
+    if (kerb.length === 0) face(mesh, low[n - 1] ?? 0, low[k] ?? 0, low[k + 1] ?? 0, low[k + 1] ?? 0, down);
     const a = edge[k] as { x: number; z: number };
     const c = edge[k + 1] as { x: number; z: number };
     const ya = ys[k] ?? 0;
@@ -2744,8 +2854,67 @@ function drawGore(
     }
     const nn: [number, number, number] = y2 < y2t ? [mx, 0, mz] : [-mx, 0, -mz];
     const w = (q: { x: number; z: number }, y: number) => lit(mesh, q.x, y, q.z, rail, nn);
-    const pv = w(p, yp);
-    face(mesh, pv, w(c2, y2), w(c2, y2t), pv, nn);
+    if (kerb.length === 0) {
+      const pv = w(p, yp);
+      face(mesh, pv, w(c2, y2), w(c2, y2t), pv, nn);
+      return;
+    }
+    // Along a curved kerb, a piece of wall between each two of its points, from the gore's edge down or up to the through road's deck.
+    for (let k = 0; k + 1 < side.length; k++) {
+      const a = side[k] as { x: number; z: number };
+      const c = side[k + 1] as { x: number; z: number };
+      const aGore = sideYs[k] ?? 0;
+      const cGore = sideYs[k + 1] ?? 0;
+      const aRoad = k === 0 ? aGore : onThrough(a);
+      const cRoad = onThrough(c);
+      face(mesh, w(a, aGore), w(c, cGore), w(c, cRoad), w(a, aRoad), nn);
+    }
+  }
+}
+
+/**
+ * The top of a gore along a curved through road: the strip between its
+ * outer edge `edge`, from the tip to the cut's near corner, and the through
+ * road's kerb `side`, from the tip to the cut's far corner, with the
+ * vertices `ev` and `sv` drawn at them. Both start at the tip. Triangles
+ * zip the two lines together, stepping along whichever is further behind,
+ * as a share of its length, so none crosses another however the kerb bends.
+ * With `normal`, the triangles face it.
+ */
+function zipGore(
+  mesh: Mesh,
+  edge: readonly { x: number; z: number }[],
+  ev: readonly number[],
+  side: readonly { x: number; z: number }[],
+  sv: readonly number[],
+  normal?: readonly [number, number, number],
+): void {
+  const shares = (line: readonly { x: number; z: number }[]): number[] => {
+    const run = [0];
+    for (let k = 1; k < line.length; k++) run.push((run[k - 1] ?? 0) + Math.hypot((line[k] as { x: number }).x - (line[k - 1] as { x: number }).x, (line[k] as { z: number }).z - (line[k - 1] as { z: number }).z));
+    const total = run[run.length - 1] ?? 0;
+    return run.map((r) => (total > 0 ? r / total : 0));
+  };
+  const es = shares(edge);
+  const ss = shares(side);
+  const tri = (a: number, b: number, c: number) => {
+    if (a === b || b === c || a === c) return;
+    if (normal) face(mesh, a, b, c, c, normal);
+    else mesh.triangle(a, b, c);
+  };
+  let i = 0;
+  let k = 0;
+  // The tip is one point on both lines, so the first triangle has its vertex from the edge.
+  const at = (line: "e" | "s", m: number) => (line === "s" && m === 0 ? (ev[0] ?? 0) : line === "e" ? (ev[m] ?? 0) : (sv[m] ?? 0));
+  while (i + 1 < edge.length || k + 1 < side.length) {
+    const stepEdge = k + 1 >= side.length || (i + 1 < edge.length && (es[i + 1] ?? 1) <= (ss[k + 1] ?? 1));
+    if (stepEdge) {
+      tri(at("e", i), at("e", i + 1), at("s", k));
+      i++;
+    } else {
+      tri(at("e", i), at("s", k), at("s", k + 1));
+      k++;
+    }
   }
 }
 
