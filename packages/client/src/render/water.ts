@@ -245,14 +245,12 @@ export function waveTexture(): Texture {
   return t;
 }
 
-/** The deepest and the highest above water the depth texture holds, metres: past them nothing changes on screen. */
-const DEPTH_RANGE = { above: -8, below: 64 } as const;
-
-/** The water's depth at each height sample, metres, negative above the water, clamped to `DEPTH_RANGE`. */
+/** The water's depth at each height sample, metres, negative above the water, clamped to `WATER.depthRange`. */
 export function waterDepths(terrain: Pick<Terrain, "samples" | "heights" | "waterLevel">): Float32Array {
   const n = terrain.samples;
+  const { above, below } = WATER.depthRange;
   const out = new Float32Array(n * n);
-  for (let k = 0; k < n * n; k++) out[k] = Math.min(DEPTH_RANGE.below, Math.max(DEPTH_RANGE.above, terrain.waterLevel - (terrain.heights[k] ?? 0)));
+  for (let k = 0; k < n * n; k++) out[k] = Math.min(below, Math.max(above, terrain.waterLevel - (terrain.heights[k] ?? 0)));
   return out;
 }
 
@@ -266,6 +264,8 @@ export function depthTexture(terrain: Terrain): DataTexture {
   t.minFilter = LinearFilter;
   t.generateMipmaps = false;
   t.flipY = false;
+  // Two bytes a texel: a row of an odd number of samples is not a multiple of four bytes.
+  t.unpackAlignment = 1;
   t.needsUpdate = true;
   return t;
 }
@@ -296,13 +296,14 @@ function waveField(tex: Texture, s: WaveSettings): Node<"vec4"> {
     const p = positionWorld.xz;
     const t = waterTime;
     // Wind patches: the texture's heights at a large scale, drifting, so the energy reads from the air and hides tiling.
-    const gustA = texture(tex, p.div(WATER.gust).add(drift.mul(t.mul(0.004)))).w;
-    const gustB = texture(tex, p.div(WATER.gust * 0.37).sub(drift.mul(t.mul(0.003))).add(0.31)).w;
+    const g = WATER.gust;
+    const gustA = texture(tex, p.div(g.size).add(drift.mul(t.mul(g.drift[0])))).w;
+    const gustB = texture(tex, p.div(g.size * g.second).sub(drift.mul(t.mul(g.drift[1]))).add(0.31)).w;
     const gust = smoothstep(-1.2, 1.2, gustA.mul(0.62).add(gustB.mul(0.38)));
     const energy = mix(float(s.energy[0]), float(s.energy[1]), gust).toVar();
     const slope = vec2(0, 0).toVar();
     // Capillary ripples, always smaller than a pixel.
-    const variance = energy.mul(energy).mul(0.0022).toVar();
+    const variance = energy.mul(energy).mul(WATER.capillary).toVar();
     const crest = float(0).toVar();
     for (const [length, turn, sigma] of s.layers) {
       const c = Math.cos(turn);
@@ -389,6 +390,10 @@ export function createWakeMaterial(): LitMaterial {
   m.opacityNode = foam.mul(breakUp).mul(w.opacity);
   setSurface(m, 0.9);
   m.depthWrite = false;
+  // Pulled toward the camera, so the foam a few centimetres over the water's two vast triangles does not fight it for depth far off.
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -2;
+  m.polygonOffsetUnits = -4;
   return m;
 }
 
@@ -436,8 +441,10 @@ export function createWater(terrain: Terrain, backend: Backend): Water {
   for (const look of looks) {
     const material = look === "flat" ? createFlatWaterMaterial() : createWaterMaterial(terrain, depths, look);
     const mesh = new Mesh(geometry, material);
-    // "water" names the shown one, which the page and its tests look for.
+    // "water" is Low's, as it was before M5.5-06.
     mesh.name = look === "flat" ? "water" : `water ${look}`;
+    // The water material takes the bridges' shadows, as the wakes on it do. Low's takes none, as before.
+    mesh.receiveShadow = look !== "flat";
     mesh.position.set(size / 2, terrain.waterLevel, size / 2);
     // Drawn after the terrain so the bed shows through.
     mesh.renderOrder = 1;

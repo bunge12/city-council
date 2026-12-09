@@ -12,6 +12,7 @@ import {
   Frustum,
   LOD,
   Matrix4,
+  Group,
   Mesh,
   PerspectiveCamera,
   RenderTarget,
@@ -391,6 +392,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const water = createWater(terrain, backend);
     for (const mesh of water.meshes) scene.add(mesh);
     water.show(shownPreset);
+    // A map shown above Low missed the stand-in compile of the switch up, which built the hidden water's shaders on the
+    // last map: compile them now, so a switch to High does not build the waves on its first frame.
+    if (shownPreset !== "low") {
+      const hidden = new Group();
+      for (const mesh of water.meshes) if (!mesh.visible) hidden.add(new Mesh(mesh.geometry, mesh.material));
+      if (hidden.children.length > 0) void frame.compile(hidden, camera, shownPreset, scene).catch(() => undefined);
+    }
 
     const roads = createRoadLayer(terrain, scene);
     roads.setTrafficOverlay(trafficOverlay);

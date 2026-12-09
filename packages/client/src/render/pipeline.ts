@@ -13,15 +13,18 @@
 // and a legend's swatch matches the map at every preset.
 //
 // The reflections (M5.5-06, High on WebGPU): three.js's SSRNode marches a
-// ray from each pixel that reflects through the scene pass's depth, and adds
-// what it finds on screen to the light, before the grade. How much a pixel
+// ray from each pixel that reflects through the scene pass's depth, and
+// where it finds something on screen, that takes the place of the share of
+// the pixel's light the surface reflects, before the grade. How much a pixel
 // reflects and how rough it is go in the cover target's green and blue,
 // which a lit material writes at every preset with the pipeline: its
 // metalness, as far as its roughness lets it reflect, faded out with depth
 // (`reflectionTarget`), and its roughness. So the scene pass's targets and
 // every material's shader are the same at Balanced and High, and the switch
-// between them compiles nothing new. Where the ray finds nothing on screen,
-// nothing is added, and the sky's environment each material reflects shows.
+// between them compiles no material's shader again; the reflection pass's
+// own quads compile on its first frame, as the bloom's do. Where the ray
+// finds nothing on screen the light is left as it is, so the sky's
+// environment each material reflects shows.
 //
 // An overlay's material says it is one through `hazeLess` (sky.ts), which
 // calls `keepOverlayColour`. Every material writes the two overlay targets:
@@ -211,10 +214,15 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
     node.thickness.value = r.thickness;
     node.quality.value = r.quality;
     node.intensity.value = r.intensity;
-    // Faded to nothing at the screen's edge, where the sky's environment the material reflects is left.
-    node.screenEdgeFadeBlack = true;
+    const found = node as unknown as Node<"vec4">;
+    // A hit holds its distance in metres in alpha, a miss nothing; the blur softens the edge between them. SSRNode
+    // weakens a hit by the square of how far along the ray it is, and that share of the light is what it takes over.
+    const along = float(1).sub(found.a.div(r.maxDistance).clamp(0, 1));
+    const hit = smoothstep(0, 1, found.a).mul(along.mul(along));
     // A rough surface's reflection is blurred, and the blur must not spread it onto a pixel that reflects nothing.
-    reflected = vec4((node as unknown as Node<"vec4">).rgb.mul(smoothstep(0, 0.02, cover.g)), 1) as unknown as Node<"vec4">;
+    const reflects = smoothstep(0, 0.02, cover.g);
+    // rgb: what it reflects of the city on screen, already weighted by the surface. a: the share of the light it replaces.
+    reflected = vec4(found.rgb.mul(reflects), hit.mul(cover.g).mul(reflects).clamp(0, 1)) as unknown as Node<"vec4">;
     return reflected;
   }
 
@@ -243,8 +251,12 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
     // only an expression carries the occlusion and the exposure with it.
     let light = max(colour.rgb, vec3(0)) as unknown as Node<"vec3">;
     if (s.occlusion) light = light.mul((denoised as unknown as Node<"vec4">).r) as unknown as Node<"vec3">;
-    // What the surface reflects of the city on screen, unoccluded: the occlusion is of the light falling on it.
-    if (s.reflections) light = light.add(reflections().rgb) as unknown as Node<"vec3">;
+    // Where the ray finds the city on screen, it takes the place of the sky the surface reflected there: the
+    // reflected share of the light gives way to what it found. Unoccluded: the occlusion is of the light falling on it.
+    if (s.reflections) {
+      const r = reflections();
+      light = light.mul(float(1).sub(r.a)).add(r.rgb) as unknown as Node<"vec3">;
+    }
     if (s.toneMapping) light = light.mul(exposure) as unknown as Node<"vec3">;
     let glow: Node<"vec4"> | null = null;
     if (s.bloom) {

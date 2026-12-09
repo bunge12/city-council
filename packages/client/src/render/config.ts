@@ -1017,28 +1017,31 @@ export const PIPELINE = {
   /**
    * Screen space reflections (M5.5-06, three.js's SSRNode as Slop New York
    * sets it up in js/main.js): each pixel's ray is marched through the scene
-   * pass's depth, up to `maxDistance` metres, in `quality` of SSRNode's 64
-   * steps and refined by a binary search at the hit, taking anything within
+   * pass's depth, up to `maxDistance` metres, in `quality` steps for each
+   * texel the ray crosses on screen (SSRNode's mirror mode does not cap
+   * them), and refined by a binary search at the hit, taking anything within
    * `thickness` metres behind the depth as a hit. A surface reflects as far as
    * its metalness says, so the water's Fresnel, the glass's 0.8 and car paint's
    * 0.5, and only below `maxRoughness`, fading out from `roughFrom`, so a matte
    * wall reflects nothing; a rough one's reflection is blurred by its
    * roughness (`blur` is the kernel's size). Reflections fade out with depth
-   * from `fadeFrom` to `fadeTo` metres, where the haze takes over, and at the
-   * screen's edge. Where the ray finds nothing on screen nothing is added, and
-   * the sky's environment, which each material already reflects, shows.
-   * `intensity` scales what is added to the light, before the grade. Drawn at
-   * `resolution` of the frame.
+   * from `fadeFrom` to `fadeTo` metres, where the haze takes over, and with
+   * the square of how far along the ray they are. Where the ray finds
+   * something, it takes the place of that share of the light, which held the
+   * sky's environment; where it finds nothing on screen the light is left as
+   * it is. `intensity` scales what it found. Drawn at `resolution` of the
+   * frame. There is no fade at the screen's edge: SSRNode fades only its
+   * stochastic mode's.
    */
   reflections: {
     maxDistance: 400,
     thickness: 2,
-    quality: 0.5,
+    quality: 0.2,
     maxRoughness: 0.6,
     roughFrom: 0.4,
     fadeFrom: 900,
     fadeTo: 1800,
-    intensity: 0.6,
+    intensity: 1,
     blur: 1,
     resolution: 0.5,
   },
@@ -1061,8 +1064,13 @@ export const PIPELINE = {
  * Each layer is `[tile metres, turn in radians, RMS slope]`, drifting with
  * the wind at about the speed of its own waves times `speed`; the energy
  * swells between `energy[0]` and `energy[1]` in patches `gust` metres
- * across that drift too. Slopes too small for a pixel become roughness, so
- * far water glitters rather than shimmers; `roughness` clamps it. At High
+ * across that drift too: two samples of the texture's heights, at
+ * `gust.size` metres a tile and `gust.second` of it, drifting at
+ * `gust.drift` tiles a second. Slopes too small for a pixel become
+ * roughness, so far water glitters rather than shimmers, as do capillary
+ * ripples of `capillary` times the energy squared; `roughness` clamps it.
+ * The depth texture holds `depthRange`, metres, past which nothing changes
+ * on screen. At High
  * (`waves`) four layers; at Balanced (`ripple`) the two smallest, weaker and
  * slower, a still surface with a small ripple. Both move with the motion
  * clock.
@@ -1082,8 +1090,8 @@ export const PIPELINE = {
  */
 export const WATER = {
   low: { colour: 0x3a6f8f, opacity: 0.82 },
-  shallow: 0x5b8f86,
-  deep: 0x1a3c48,
+  shallow: 0x4f8a92,
+  deep: 0x173a4c,
   clearTo: 2,
   deepAt: 16,
   opacity: { shore: 0.45, deep: 0.96 },
@@ -1107,7 +1115,9 @@ export const WATER = {
     speed: 0.35,
     energy: [0.5, 0.9],
   },
-  gust: 1400,
+  gust: { size: 1400, second: 0.37, drift: [0.004, 0.003] },
+  capillary: 0.0022,
+  depthRange: { above: -8, below: 64 },
   roughness: [0.06, 0.6],
   fresnel: { gain: 1.6, most: 0.9 },
   wake: { ring: 0.6, length: 9, current: 0.3, speed: 0.25, colour: 0xeef3ef, opacity: 0.75, lift: 0.06 },

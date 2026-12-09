@@ -3482,13 +3482,13 @@ export function raisedPierStations(length: number): number[] {
   return out.length > 0 ? out : [length / 2];
 }
 
-/** A pier at `t` along a bridge: a box from under the deck at `top` down into the ground at `bottom`. */
 /** The radius of the circle round a pier's footprint under road `f`, metres: from its middle to a corner. */
 export function pierRadius(f: Pick<SegPath, "half">): number {
   const b = ROADS.bridges;
   return Math.hypot(b.pierThickness / 2, f.half * b.pierWidthShare);
 }
 
+/** A pier at `t` along a bridge: a box from under the deck at `top` down into the ground at `bottom`. */
 function pier(mesh: Mesh, f: SegPath, t: number, top: number, bottom: number): void {
   const b = ROADS.bridges;
   const fr = f.frame(t);
