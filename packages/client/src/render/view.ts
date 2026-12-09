@@ -13,7 +13,6 @@ import {
   LOD,
   Matrix4,
   Mesh,
-  MeshLambertNodeMaterial,
   PerspectiveCamera,
   PlaneGeometry,
   RenderTarget,
@@ -23,7 +22,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MATERIALS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -35,10 +34,12 @@ import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
-import { createSliceFrame, lookFromAddress, setLookSlice, type SliceFrame } from "./look-slice";
+import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
 import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
+import { createSkyEnvironment } from "./sky-light";
+import { litMaterial, setFinish, type LitMaterial } from "./materials";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -290,16 +291,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // The frame (M5.5-04): straight to the canvas at Low, through ambient occlusion, a grade and tone mapping above it.
   const frame = createPipeline(renderer, scene, camera, backend, sky);
   pipeline = frame;
-  const slice: SliceFrame | null = options.lookSlice ? createSliceFrame(renderer, scene, sky, frame) : null;
-  /** Counts preset switches, so a switch that ends after a later one leaves the slice alone. */
+  // The sky's light on the city at Balanced and High (M5.5-05), baked from the sky at the first switch to them.
+  lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
+  /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
 
   let terrainRoot: {
     terrain: Terrain;
     lods: LOD[];
     /** The terrain's material, and its faded copy for the underground view, made the first time the view opens. */
-    material: MeshLambertNodeMaterial;
-    faded: MeshLambertNodeMaterial | null;
+    material: LitMaterial;
+    faded: LitMaterial | null;
     decor: DecorLayer;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -382,7 +384,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const size = mapSize(terrain);
     const waterGeometry = new PlaneGeometry(size, size);
     waterGeometry.rotateX(-Math.PI / 2);
-    const waterMaterial = new MeshLambertNodeMaterial({ color: WATER, transparent: true, opacity: 0.82 });
+    const waterMaterial = litMaterial({ color: WATER, transparent: true, opacity: 0.82 });
+    waterMaterial.name = "water";
+    setFinish(waterMaterial, MATERIALS.water);
     waterMaterial.depthWrite = false;
     const water = new Mesh(waterGeometry, waterMaterial);
     water.name = "water";
@@ -702,13 +706,15 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     forEachRising: (fn) => terrainRoot?.buildings?.forEachRising(fn),
     forEachBuildingNear: (x, z, radius, fn) => terrainRoot?.buildings?.forEachNear(x, z, radius, fn),
     setPreset: async (preset) => {
-      // The slice follows only the last preset asked for: an earlier switch still waiting on its shaders must not land after it.
+      // Only the last preset asked for lands: an earlier switch still waiting on its shaders must not land after it.
       const mine = ++presetRequest;
       // One after the other: two shader compiles at once on one renderer left it drawing nothing to the canvas.
-      await lighting.setPreset(preset);
-      if (mine === presetRequest) await sky.setPreset(preset);
-      if (mine === presetRequest) await frame.setPreset(preset);
-      if (mine === presetRequest) await slice?.setPreset(preset);
+      // The light lands last, with no frame between it and the pipeline's tone mapping, which is tuned to it:
+      // the sky-lit sun drawn without its exposure would flash the frame white, and Low's under it dark.
+      const ready = await lighting.prepare(preset);
+      if (ready && mine === presetRequest) await sky.setPreset(preset);
+      if (ready && mine === presetRequest) await frame.setPreset(preset);
+      if (ready && mine === presetRequest) lighting.land(preset);
       dirty = true;
     },
     lighting: () => lighting.report(),

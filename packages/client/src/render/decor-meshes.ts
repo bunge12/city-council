@@ -21,11 +21,12 @@ import {
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Terrain } from "@city-council/sim";
-import { DECOR } from "./config";
+import { DECOR, MATERIALS } from "./config";
 import { DECOR_STRIDE, placeDecor, withoutDropped, type DecorInstances } from "./decor";
 import { MASK_GRASS, MASK_TREES, masked } from "./road-geometry";
 import { chunkCentre, chunksPerSide } from "./terrain-chunks";
-import { litMaterial, lookSlice } from "./look-slice";
+import { lookSlice } from "./look-slice";
+import { litMaterial, setFinish } from "./materials";
 import { natural } from "./look-slice-materials";
 
 /**
@@ -188,8 +189,10 @@ export function createDecorLayer(
   };
   const treeMaterial = litMaterial({ vertexColors: true });
   treeMaterial.name = "trees";
+  setFinish(treeMaterial, MATERIALS.trees);
   const grassMaterial = litMaterial({ vertexColors: true });
   grassMaterial.name = "grass";
+  setFinish(grassMaterial, MATERIALS.grass);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): the greens muted as the ground's are.
     for (const m of [treeMaterial, grassMaterial]) {

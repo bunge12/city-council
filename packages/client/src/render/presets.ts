@@ -100,15 +100,17 @@ export function presetForBenchmark(msPerDraw: number, rule: { lowAbove: number; 
 /** How a preset lights the scene. */
 export interface LightingSettings {
   preset: Preset;
-  /** Sky and ground fill; false is one flat ambient colour. */
-  softAmbient: boolean;
+  /** The sky's environment, sun and fill (`LIGHTING.skyLit`); false is Low's sun and one flat ambient colour. */
+  skyLight: boolean;
+  /** Physically based materials (materials.ts); false is Lambert. */
+  physical: boolean;
   /** The sun's shadow map, or null for no shadows. */
   shadows: { range: number; mapSize: number } | null;
 }
 
 export function lightingFor(preset: Preset, backend: Backend): LightingSettings {
   const shadows = featureOn("longShadows", preset, backend) ? SHADOWS.far : featureOn("sunShadows", preset, backend) ? SHADOWS.near : null;
-  return { preset, softAmbient: featureOn("softAmbient", preset, backend), shadows: shadows && { ...shadows } };
+  return { preset, skyLight: featureOn("skyLight", preset, backend), physical: featureOn("physicalMaterials", preset, backend), shadows: shadows && { ...shadows } };
 }
 
 /** The preset's name for people. */

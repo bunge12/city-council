@@ -12,10 +12,10 @@
 // costs no draw call and no write a frame (building-meshes.ts).
 
 import { attribute, clamp, float, floor, fract, max, min, mix, positionGeometry, select, step, uniform, varying } from "three/tsl";
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, MeshLambertNodeMaterial, Vector3, type Node, type UniformNode } from "three/webgpu";
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Vector3, type Node, type UniformNode } from "three/webgpu";
 import { TICK_MS } from "@city-council/sim";
-import { CONSTRUCTION } from "./config";
-import { litMaterial } from "./look-slice";
+import { CONSTRUCTION, MATERIALS } from "./config";
+import { litMaterial, setFinish, type LitMaterial } from "./materials";
 
 /** A `builtAt` that is always finished: for a building drawn before the animation, or with it off. */
 export const LONG_AGO = -1e9;
@@ -144,8 +144,9 @@ function lines(t: F, size: F, spacing: number, half: number) {
  * up to the share of the height the stage has standing; `kept` is the
  * buildings' dither for a chunk changing form (building-meshes.ts).
  */
-export function scaffoldMaterial(tick: F, kept: (fade: Node<"float">) => Node<"float">): MeshLambertNodeMaterial {
+export function scaffoldMaterial(tick: F, kept: (fade: Node<"float">) => Node<"float">): LitMaterial {
   const m = litMaterial();
+  setFinish(m, MATERIALS.scaffolding);
   m.name = "scaffolding";
   m.side = DoubleSide;
   const size = attribute<"vec3">("scaffoldSize", "vec3");

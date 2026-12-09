@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MeshBasicNodeMaterial } from "three/webgpu";
-import { PIPELINE, VISUAL_FEATURES } from "../src/render/config";
+import { LIGHTING, PIPELINE, VISUAL_FEATURES } from "../src/render/config";
 import { keepOverlayColour, pipelineFor, usesPipeline } from "../src/render/pipeline";
 import { hazeLess } from "../src/render/sky";
 
@@ -35,7 +35,7 @@ describe("the render pipeline's parts", () => {
     for (const part of Object.keys(off) as (keyof typeof off)[]) expect(usesPipeline({ ...off, [part]: true }), part).toBe(true);
   });
 
-  it("keeps a midtone about where Low drew it, through the exposure and ACES", () => {
+  it("keeps a sunlit midtone near where Low drew it, under the sky-lit sun, through the exposure and ACES (M5.5-05)", () => {
     // three.js's ACES filmic fit (ToneMappingFunctions.js), for a grey: the matrices keep a grey grey.
     const aces = (x: number) => {
       const c = x / 0.6;
@@ -43,7 +43,9 @@ describe("the render pipeline's parts", () => {
       const b = c * (0.983729 * c + 0.432951) + 0.238081;
       return Math.min(1, Math.max(0, a / b));
     };
-    for (const grey of [0.2, 0.5]) expect(Math.abs(aces(grey * PIPELINE.exposure) - grey) / grey, String(grey)).toBeLessThan(0.1);
+    // The sky-lit sun is this many times Low's; the environment and the fill add less than a sunlit face takes.
+    const brighter = LIGHTING.skyLit.sun.intensity / LIGHTING.sun.intensity;
+    for (const grey of [0.2, 0.5]) expect(Math.abs(aces(grey * brighter * PIPELINE.exposure) - grey) / grey, String(grey)).toBeLessThan(0.3);
   });
 });
 

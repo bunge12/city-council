@@ -452,14 +452,16 @@ export interface Sky {
   setPreset(preset: Preset): Promise<void>;
   /**
    * Sets how the sky's light meets the output, its colours and the haze's
-   * with it. The vertical slice takes it linear into its tone-mapped frame.
+   * with it. The render pipeline takes it linear into its tone-mapped frame.
    */
   setOutput(output: SkyOutput): void;
-  /** The atmospheric sky's mesh, for the vertical slice's baked light. */
+  /** How the sky's light meets the output now. */
+  output(): SkyOutput;
+  /** The atmospheric sky's mesh, for the environment baked from it (sky-light.ts). */
   readonly atmospheric: Mesh;
-  /** Whether the atmospheric sky draws the sun's disc, 1 or 0: the slice bakes it without. */
+  /** Whether the atmospheric sky draws the sun's disc, 1 or 0: the environment is baked without. */
   readonly showSunDisc: { value: number };
-  /** How saturated the atmospheric sky is drawn, 1 as it is: the slice bakes it greyer. */
+  /** How saturated the atmospheric sky is drawn, 1 as it is: the environment is baked greyer. */
   readonly saturation: { value: number };
   report(): SkyReport;
 }
@@ -539,6 +541,7 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
       colours = skyColours(LIGHTING.sun.direction, SKY, out);
       setColours(colours);
     },
+    output: () => ({ ...out }),
     atmospheric,
     showSunDisc: model.showSunDisc,
     saturation,
