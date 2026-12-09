@@ -12,26 +12,39 @@ describe("the render pipeline's parts", () => {
     expect(VISUAL_FEATURES.toneMapping).toBe("balanced");
     expect(VISUAL_FEATURES.colourGrade).toBe("balanced");
     expect(VISUAL_FEATURES.bloom).toBe("high");
+    // M5.5-06: reflections at High, on WebGPU only.
+    expect(VISUAL_FEATURES.reflections).toEqual({ preset: "high", webgpu: true });
   });
 
   it("are all off at Low, so Low draws to the canvas in one pass", () => {
     for (const backend of ["webgpu", "webgl2"] as const) {
       const low = pipelineFor("low", backend);
-      expect(low).toEqual({ occlusion: false, toneMapping: false, grade: false, bloom: false });
+      expect(low).toEqual({ occlusion: false, toneMapping: false, grade: false, bloom: false, reflections: false });
       expect(usesPipeline(low)).toBe(false);
     }
   });
 
   it("has occlusion, tone mapping and the grade at Balanced, and bloom too at High, on both backends", () => {
     for (const backend of ["webgpu", "webgl2"] as const) {
-      expect(pipelineFor("balanced", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: false });
-      expect(pipelineFor("high", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: true });
+      expect(pipelineFor("balanced", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: false, reflections: false });
+      expect(pipelineFor("high", backend)).toEqual({ occlusion: true, toneMapping: true, grade: true, bloom: true, reflections: backend === "webgpu" });
       expect(usesPipeline(pipelineFor("balanced", backend))).toBe(true);
     }
   });
 
+  it("reflects only what is smooth enough, and fades the reflections out where the haze takes over (M5.5-06)", () => {
+    const r = PIPELINE.reflections;
+    expect(r.roughFrom).toBeLessThan(r.maxRoughness);
+    expect(r.fadeFrom).toBeLessThan(r.fadeTo);
+    // A matte wall (0.85 in the theme) and the terrain (0.95) reflect nothing; the glass (0.1) does.
+    expect(r.maxRoughness).toBeLessThan(0.85);
+    expect(r.roughFrom).toBeGreaterThan(0.1);
+    expect(r.quality).toBeGreaterThan(0);
+    expect(r.quality).toBeLessThanOrEqual(1);
+  });
+
   it("goes through the scene pass when any one part is on", () => {
-    const off = { occlusion: false, toneMapping: false, grade: false, bloom: false };
+    const off = { occlusion: false, toneMapping: false, grade: false, bloom: false, reflections: false };
     for (const part of Object.keys(off) as (keyof typeof off)[]) expect(usesPipeline({ ...off, [part]: true }), part).toBe(true);
   });
 

@@ -1445,10 +1445,15 @@ export interface RoadChunkGeometry {
   /** Traffic lights and yield signs to stand in this chunk: x, y, z and turn about y for each, `PROP_STRIDE` numbers apiece. */
   signals: Float32Array;
   yields: Float32Array;
+  /** The bridge piers in this chunk that stand in water, for their wakes (M5.5-06): x, z and the radius of the pier's footprint, `WAKE_STRIDE` numbers apiece. */
+  wakes: Float32Array;
 }
 
 /** Numbers per prop in `RoadChunkGeometry.signals`, `yields` and `lamps`: x, y, z and turn about y. */
 export const PROP_STRIDE = 4;
+
+/** Numbers per pier in `RoadChunkGeometry.wakes`: x, z and the radius of its footprint, metres. */
+export const WAKE_STRIDE = 3;
 
 /** A square tile of a chunk's mesh: its column and row in the chunk, and the triangles whose middle falls in it. */
 export interface MeshTile {
@@ -1877,6 +1882,7 @@ export function buildRoadChunk(
   let junctionCount = 0;
   const signals: number[] = [];
   const yields: number[] = [];
+  const wakes: number[] = [];
 
   const ground = (mesh: Mesh, x: number, z: number, rgb: readonly number[]): number => {
     const v = mesh.vertex(x, heightAt(terrain, x, z), z, rgb);
@@ -2002,7 +2008,11 @@ export function buildRoadChunk(
     if (isBridge) {
       for (const t of pierStations(f.length, deckAt, deck)) {
         const p = f.point(t);
-        if (chunkAt(p.x, p.z) === chunk) pier(surface, f, t, deckAt(t), heightAt(terrain, p.x, p.z));
+        if (chunkAt(p.x, p.z) !== chunk) continue;
+        const ground = heightAt(terrain, p.x, p.z);
+        pier(surface, f, t, deckAt(t), ground);
+        // A pier standing in the water leaves a wake (M5.5-06).
+        if (ground < terrain.waterLevel) wakes.push(p.x, p.z, pierRadius(f));
       }
     } else if (raised) {
       for (const t of raisedPierStations(f.length)) {
@@ -2095,6 +2105,7 @@ export function buildRoadChunk(
     junctions: junctionCount,
     signals: Float32Array.from(signals),
     yields: Float32Array.from(yields),
+    wakes: Float32Array.from(wakes),
   };
 }
 
@@ -3472,6 +3483,12 @@ export function raisedPierStations(length: number): number[] {
 }
 
 /** A pier at `t` along a bridge: a box from under the deck at `top` down into the ground at `bottom`. */
+/** The radius of the circle round a pier's footprint under road `f`, metres: from its middle to a corner. */
+export function pierRadius(f: Pick<SegPath, "half">): number {
+  const b = ROADS.bridges;
+  return Math.hypot(b.pierThickness / 2, f.half * b.pierWidthShare);
+}
+
 function pier(mesh: Mesh, f: SegPath, t: number, top: number, bottom: number): void {
   const b = ROADS.bridges;
   const fr = f.frame(t);

@@ -51,6 +51,8 @@ import {
   masked,
   paintFor,
   pierStations,
+  pierRadius,
+  WAKE_STRIDE,
   propsWithin,
   ringDistance,
   roadMask,
@@ -1162,6 +1164,26 @@ describe("a bridge", () => {
     expect(piers.length).toBeGreaterThanOrEqual(3);
     expect(piers[0]).toBeGreaterThan(40);
     for (let i = 1; i < piers.length; i++) expect((piers[i] ?? 0) - (piers[i - 1] ?? 0)).toBeLessThanOrEqual(ROADS.bridges.pierSpacing + 1e-9);
+  });
+
+  it("lists each pier standing in the water for its wake, with the circle round its footprint (M5.5-06)", () => {
+    const { net, seg } = bridged();
+    const f = segPath(net, seg);
+    let wakes = 0;
+    for (const g of allChunks(net).values()) {
+      for (let k = 0; k < g.wakes.length; k += WAKE_STRIDE) {
+        const x = g.wakes[k] ?? 0;
+        const z = g.wakes[k + 1] ?? 0;
+        // On the bridge's line, over the water.
+        expect(Math.abs(z - 6600)).toBeLessThan(1e-6);
+        expect(heightAt(terrain, x, z)).toBeLessThan(terrain.waterLevel);
+        expect(g.wakes[k + 2]).toBeCloseTo(pierRadius(f), 5);
+        wakes++;
+      }
+    }
+    expect(wakes).toBeGreaterThan(0);
+    // A street across the dry square stands no piers, so leaves no wakes.
+    for (const g of allChunks(city([[[4150, 4700], [4650, 4700]]])).values()) expect(g.wakes.length).toBe(0);
   });
 });
 

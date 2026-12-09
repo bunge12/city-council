@@ -36,7 +36,8 @@
     "look-lab-low.spec.ts",
     "look-lab-balanced.spec.ts",
     "look-lab-high.spec.ts",
-    "look-lab-scale.spec.ts"
+    "look-lab-scale.spec.ts",
+    "water.spec.ts"
   ],
   "perfLimit": {
     "_about": "The one time limit of every test in the perf project, in minutes (issue #319). A perf test draws 30,000 segments in software at a frame every 1 to 4 seconds, so its time is the runner's speed: cells-scale.spec.ts took 4.2 minutes on a fast runner and 15.9 on an AMD EPYC 7763. The limits were raised by hand three times in four days (#257, #290, #295), each to just past the last slow run, and #318 proposed a fourth. The limit only has to stop a test that hangs, so there is one, well past the slowest run, and no spec sets its own: playwright.config.ts gives it to the perf project. scripts/check-e2e-timeouts.mjs fails when a perf spec sets a limit at all, when the limit is under timesSeconds times the longest perf file's `seconds` above, and when perf.yml's job cannot hold it. When that check fails after the weekly timings change, split or cheapen the spec that grew before raising testMinutes.",
@@ -139,6 +140,7 @@
     "underground.spec.ts": 36,
     "undo-built-ground.spec.ts": 39,
     "undo.spec.ts": 40,
+    "water.spec.ts": 360,
     "zone-open-scale.spec.ts": 197,
     "zone-tool.spec.ts": 121
   },

@@ -14,15 +14,14 @@ import {
   Matrix4,
   Mesh,
   PerspectiveCamera,
-  PlaneGeometry,
   RenderTarget,
   Scene,
   Vector2,
   WebGPURenderer,
   type Camera,
 } from "three/webgpu";
-import { heightAt, mapSize, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MATERIALS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, type Backend } from "./config";
+import { heightAt, type Terrain } from "@city-council/sim";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -39,7 +38,8 @@ import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
 import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
 import { createSkyEnvironment } from "./sky-light";
-import { litMaterial, setFinish, type LitMaterial } from "./materials";
+import type { LitMaterial } from "./materials";
+import { createWater, waterTime, type Water, type WaterLook } from "./water";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -196,6 +196,8 @@ export interface View {
   sky(): SkyReport;
   /** What the render pipeline does at the preset on screen (M5.5-04). */
   pipeline(): PipelineReport;
+  /** Which water is drawn (M5.5-06): Low's flat water, Balanced's ripple or High's waves, or null before a map is shown. */
+  water(): WaterLook | null;
   /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
   gpuTime(): GpuTimeReport;
   /**
@@ -236,8 +238,6 @@ function joinMasks(a: Uint8Array | null, b: Uint8Array | null): Uint8Array | nul
 export function wantsWebGL(search: string): boolean {
   return new URLSearchParams(search).has("webgl");
 }
-
-const WATER = 0x3a6f8f;
 
 /** Rounds of building `View.flush` runs at most before it draws, settled or not. */
 const FLUSH_ROUNDS = 8;
@@ -295,6 +295,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
+  /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
+  let shownPreset: Preset = "low";
+  /** The motion clock's seconds the water was last drawn at, so under cheap frames a step of the clock draws a frame. */
+  let waterDrawnAt = clock.now();
 
   let terrainRoot: {
     terrain: Terrain;
@@ -303,6 +307,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     material: LitMaterial;
     faded: LitMaterial | null;
     decor: DecorLayer;
+    water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
     buildings: BuildingLayer | null;
@@ -335,6 +340,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.roads.setUnderground(underground);
     root.buildings?.setVisible(!underground);
     root.decor.setVisible(!underground);
+    root.water.setUnderground(underground);
   }
 
   // Under cheap frames: set when something the frame signature does not see
@@ -381,24 +387,16 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       }
     }
 
-    const size = mapSize(terrain);
-    const waterGeometry = new PlaneGeometry(size, size);
-    waterGeometry.rotateX(-Math.PI / 2);
-    const waterMaterial = litMaterial({ color: WATER, transparent: true, opacity: 0.82 });
-    waterMaterial.name = "water";
-    setFinish(waterMaterial, MATERIALS.water);
-    waterMaterial.depthWrite = false;
-    const water = new Mesh(waterGeometry, waterMaterial);
-    water.name = "water";
-    water.position.set(size / 2, terrain.waterLevel, size / 2);
-    // Drawn after the terrain so the bed shows through.
-    water.renderOrder = 1;
-    scene.add(water);
+    // The water plane, with a mesh for each preset's water (M5.5-06): the one the preset on screen draws is shown.
+    const water = createWater(terrain, backend);
+    for (const mesh of water.meshes) scene.add(mesh);
+    water.show(shownPreset);
 
     const roads = createRoadLayer(terrain, scene);
     roads.setTrafficOverlay(trafficOverlay);
     if (traffic) roads.setTraffic(traffic.colours, traffic.segments);
     roads.setBand(band, height);
+    roads.setWakes(featureOn("waterMaterial", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
     const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null));
@@ -424,6 +422,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       material,
       faded: null,
       decor,
+      water,
       roads,
       cells,
       buildings,
@@ -433,12 +432,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         decor.dispose();
         roads.dispose();
         for (const lod of lods) scene.remove(lod);
-        scene.remove(water);
         for (const g of geometries) g.dispose();
-        waterGeometry.dispose();
+        water.dispose();
         material.dispose();
         terrainRoot?.faded?.dispose();
-        waterMaterial.dispose();
       },
     };
     if (underground) showUnderground();
@@ -550,6 +547,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   renderer.setAnimationLoop((time: number) => {
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
     const moved = clock.frame(seconds);
+    // The water's waves and wakes move with the clock (M5.5-06); a step by a test moves them too.
+    waterTime.value = clock.now();
+    if (waterTime.value !== waterDrawnAt) {
+      waterDrawnAt = waterTime.value;
+      if (terrainRoot && terrainRoot.water.look() !== "flat") dirty = true;
+    }
     for (const b of before) b(seconds, moved);
     build(seconds, false);
     if (last >= 0) {
@@ -714,12 +717,18 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       const ready = await lighting.prepare(preset);
       if (ready && mine === presetRequest) await sky.setPreset(preset);
       if (ready && mine === presetRequest) await frame.setPreset(preset);
-      if (ready && mine === presetRequest) lighting.land(preset);
+      if (ready && mine === presetRequest) {
+        lighting.land(preset);
+        shownPreset = preset;
+        terrainRoot?.water.show(preset);
+        terrainRoot?.roads.setWakes(featureOn("waterMaterial", preset, backend));
+      }
       dirty = true;
     },
     lighting: () => lighting.report(),
     sky: () => sky.report(),
     pipeline: () => frame.report(),
+    water: () => terrainRoot?.water.look() ?? null,
     gpuTime: () => gpuTimer.report(),
     settled,
     ...(options.flush ? { flush } : {}),

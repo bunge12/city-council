@@ -103,10 +103,10 @@ const CARS_FILL_MS = 120_000;
  * screen screenshots the same, so it is the drawing. WebGL 2 holds the exact check for anything that moves on
  * its own; on WebGPU it catches what moves more than a few pixels.
  */
-const NOISE_PIXELS: Record<string, number> = { webgl2: 0, webgpu: 250 };
+export const NOISE_PIXELS: Record<string, number> = { webgl2: 0, webgpu: 250 };
 
 /** How many pixels two screenshots of the canvas differ in, decoded in the page. */
-function differingPixels(page: Page, a: Buffer, b: Buffer): Promise<number> {
+export function differingPixels(page: Page, a: Buffer, b: Buffer): Promise<number> {
   return page.evaluate(
     async ([x, y]) => {
       const decode = async (base64: string) => {
