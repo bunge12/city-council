@@ -4,15 +4,15 @@ import { canvasShot, openPage, openSettings, settle } from "./helpers";
 
 // Issue M5.5-05 (#658): the sun's shadow cascades are snapped to their texel
 // grids, so the shadows of things standing still do not crawl when the camera
-// pans. The camera stands a few metres over the ground at a forest edge,
+// pans. The camera stands 25 m over the ground at a forest edge,
 // where the trees throw shadows on the ground in front of it, and moves a few
 // metres sideways along its own right. A sideways move shifts the ground on
-// each row of the screen by one amount, which the page's own projection
+// each row of the screen by about one amount, which the page's own projection
 // gives, so a shadow edge that stayed in place on the ground lands on the
 // shifted pixel. Each pixel on a shadow's edge in the first frame must have
 // the same light in the second within a pixel of its shifted place. A shadow
 // that crawls moves by up to a texel of its cascade as the cascade moves,
-// which on the ground ten metres or so from the camera is a few pixels.
+// which on the ground near the camera is a pixel or more.
 //
 // Not every pixel is ground: a tree trunk shifts by its own depth. The same
 // two poses at Low, which has no shadows, say which pixels move with the
@@ -106,10 +106,12 @@ async function setPose(page: Page, pose: Pose): Promise<void> {
 }
 
 /**
- * How far the ground on each screen row moves, in pixels across, from `from` to `to`: the ground under the
- * middle of the row at `from`, projected at `to`. NaN where the row is not ground.
+ * How far the ground on each screen row moves, in pixels across and down, from `from` to `to`: the ground under
+ * the middle of the row at `from`, projected at `to`. Down as well as across, since the rig keeps the camera a
+ * clearance over the ground and the target on it, so a pan over uneven ground tilts the view a little. NaN where
+ * the row is not ground.
  */
-async function rowShifts(page: Page, from: Pose, to: Pose, rows: number, width: number): Promise<number[]> {
+async function rowShifts(page: Page, from: Pose, to: Pose, rows: number, width: number): Promise<[number, number][]> {
   const hits = await page.evaluate(
     async ([p, t, rows, width]) => {
       const cam = await window.cityCouncil.camera;
@@ -124,7 +126,11 @@ async function rowShifts(page: Page, from: Pose, to: Pose, rows: number, width: 
     async ([p, t, hits, width]) => {
       const cam = await window.cityCouncil.camera;
       cam.rig.setPose(p, t);
-      return hits.map((h) => (h ? cam.project(h.x, h.y, h.z).x - width / 2 : Number.NaN));
+      return hits.map((h, y): [number, number] => {
+        if (!h) return [Number.NaN, Number.NaN];
+        const p = cam.project(h.x, h.y, h.z);
+        return [p.x - width / 2, p.y - (y + 0.5)];
+      });
     },
     [to.position, to.target, hits, width] as const,
   );
@@ -144,7 +150,7 @@ interface PanResult {
  * each row shifted by `shifts`. `lowA` and `lowB` are the same poses at Low: a pixel counts only where Low's two
  * frames agree once shifted (it moves with the ground), and an edge only where Low has none (it is a shadow's).
  */
-async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, lowB: Buffer, shifts: number[]): Promise<PanResult> {
+async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, lowB: Buffer, shifts: [number, number][]): Promise<PanResult> {
   return page.evaluate(
     async ([a, b, lowA, lowB, shifts, edge, within, same]) => {
       const decode = async (base64: string) => {
@@ -162,31 +168,36 @@ async function shadowEdgesMoved(page: Page, a: Buffer, b: Buffer, lowA: Buffer, 
       const [fa, fb, la, lb] = await Promise.all([decode(a), decode(b), decode(lowA), decode(lowB)]);
       const w = fa.w;
       const at = (f: { lum: Float32Array }, x: number, y: number) => f.lum[y * w + x] ?? 0;
-      /** Linear between pixels, for the shifted place. */
+      /** Bilinear between pixels, for the shifted place. */
       const sample = (f: { lum: Float32Array }, x: number, y: number) => {
         const x0 = Math.floor(x);
+        const y0 = Math.floor(y);
         const t = x - x0;
-        return at(f, x0, y) * (1 - t) + at(f, x0 + 1, y) * t;
+        const u = y - y0;
+        const row = (yy: number) => at(f, x0, yy) * (1 - t) + at(f, x0 + 1, yy) * t;
+        return row(y0) * (1 - u) + row(y0 + 1) * u;
       };
       const step = (f: { lum: Float32Array }, x: number, y: number) => Math.abs(sample(f, x + 1, y) - sample(f, x - 1, y));
       let edges = 0;
       let moved = 0;
       const diffs: number[] = [];
       for (let y = 0; y < fa.h; y++) {
-        const s = shifts[y];
-        if (s === undefined || !Number.isFinite(s)) continue;
+        const [sx, sy] = shifts[y] ?? [Number.NaN, Number.NaN];
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+        const y2 = y + sy;
+        if (y2 < 0 || y2 > fa.h - 2) continue;
         for (let x = 3; x < w - 3; x++) {
-          const x2 = x + s;
+          const x2 = x + sx;
           if (x2 < 3 + within || x2 > w - 4 - within) continue;
           // Ground: Low's two frames agree here once shifted, a pixel either side as well.
-          if (Math.abs(at(la, x, y) - sample(lb, x2, y)) > 6) continue;
-          if (Math.abs(at(la, x - 2, y) - sample(lb, x2 - 2, y)) > 6 || Math.abs(at(la, x + 2, y) - sample(lb, x2 + 2, y)) > 6) continue;
+          if (Math.abs(at(la, x, y) - sample(lb, x2, y2)) > 6) continue;
+          if (Math.abs(at(la, x - 2, y) - sample(lb, x2 - 2, y2)) > 6 || Math.abs(at(la, x + 2, y) - sample(lb, x2 + 2, y2)) > 6) continue;
           // A shadow's edge: a step here at Balanced, none at Low.
           if (step(fa, x, y) < edge || step(la, x, y) > edge / 3) continue;
           edges++;
           // In place: the second frame has the same light within a pixel of where the ground took this one.
           let best = Infinity;
-          for (let d = -within; d <= within; d += 0.25) best = Math.min(best, Math.abs(at(fa, x, y) - sample(fb, x2 + d, y)));
+          for (let d = -within; d <= within; d += 0.25) best = Math.min(best, Math.abs(at(fa, x, y) - sample(fb, x2 + d, y2)));
           diffs.push(best);
           if (best > same) moved++;
         }
@@ -222,14 +233,15 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
   test.setTimeout(360_000);
   await openPage(page, "/?webgl&preset=low");
   await usePreset(page, "low");
-  const from = await forestPose(page, 8, 10);
+  // 25 m up, over the rig's clearance of 20 m, so the rig keeps the pitch asked for.
+  const from = await forestPose(page, 8, 25);
   const to = panned(from, PAN);
   const size = page.viewportSize() ?? { width: 1280, height: 800 };
   const shifts = await rowShifts(page, from, to, size.height, size.width);
-  const ground = shifts.filter((s) => Number.isFinite(s));
+  const ground = shifts.filter(([sx]) => Number.isFinite(sx));
   expect(ground.length, "rows of ground on screen").toBeGreaterThan(size.height / 4);
   // The ground nearest the camera moves furthest: tens of pixels for a few metres.
-  expect(Math.max(...ground.map(Math.abs)), "the pan moves the ground across the screen").toBeGreaterThan(20);
+  expect(Math.max(...ground.map(([sx]) => Math.abs(sx))), "the pan moves the ground across the screen").toBeGreaterThan(20);
 
   await setPose(page, from);
   const lowA = await canvasShot(page);
@@ -251,9 +263,9 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     console.log(`${preset}: ${result.moved} of ${result.edges} shadow edge pixels moved after a ${PAN} m pan; differences ${result.quantiles.join(", ")}`);
     // Enough shadow on screen for the check to mean something.
     expect(result.edges, `${preset} shadow edge pixels on the ground`).toBeGreaterThan(300);
-    // Measured in the development container on WebGL 2 (December 2026): 3.5 and 4.0% with the snap, where a
-    // trunk's edge or the filter's soft edge meets the mask, and 9.9% with the snap turned off.
-    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.06);
+    // Measured in the development container on WebGL 2 (December 2026): 2.2 and 2.3% with the snap, where a
+    // trunk's edge or the filter's soft edge meets the mask, and 5.6 and 5.9% with the snap turned off.
+    expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.04);
   }
   await attach(testInfo, "low, before the pan", lowA);
   await attach(testInfo, "low, after the pan", lowB);

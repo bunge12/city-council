@@ -6,7 +6,8 @@
 //
 // The shader is built for the most cascades any preset draws
 // (`SHADOWS.cascades.high`), and a preset with fewer turns the rest off: an
-// off cascade is never picked, never drawn into and holds a 1 x 1 map. So a
+// off cascade is never picked, holds a 1 x 1 map, and covers a square a metre
+// across, for the one draw three asks of it when its lookup is built. So a
 // switch between Balanced and High changes uniforms and map sizes, never a
 // shader.
 //
@@ -65,6 +66,9 @@ export class CascadeShadowNode extends ShadowBaseNode {
       s.mapSize.set(1, 1);
       // An off cascade keeps a map, since the shader reads it, but the smallest one.
       shrink(c);
+      // Building its lookup asks for one draw (three's ShadowNode sets needsUpdate), at Low to Balanced: a
+      // square a metre across holds next to nothing to draw.
+      square(s.camera, 0.5);
       return;
     }
     c.on.value = 1;
@@ -72,12 +76,7 @@ export class CascadeShadowNode extends ShadowBaseNode {
     s.normalBias = size.normalBias;
     s.mapSize.set(size.mapSize, size.mapSize);
     c.edge.value = EDGE_TEXELS / size.mapSize;
-    const cam = s.camera;
-    cam.left = -size.range;
-    cam.right = size.range;
-    cam.top = size.range;
-    cam.bottom = -size.range;
-    cam.updateProjectionMatrix();
+    square(s.camera, size.range);
   }
 
   /** Stands cascade `i`'s shadow camera at `from`, looking at `at`, and keeps the matrix the shader picks with. */
@@ -97,17 +96,20 @@ export class CascadeShadowNode extends ShadowBaseNode {
     return Fn(() => {
       this.setupShadowPosition(builder);
       const lit = vec4(1, 1, 1, 1).toVar("cascadeShadow");
-      // Largest first, so the smallest cascade that holds the fragment is the one left.
-      for (let i = this.cascades.length - 1; i >= 0; i--) {
+      const taken = float(0).toVar("cascadeTaken");
+      // Smallest first, and only until one holds the fragment: the squares are nested, so the ground near the
+      // camera is inside them all, and each lookup is a filtered read of a map.
+      for (let i = 0; i < this.cascades.length; i++) {
         const c = this.cascades[i];
         const lookup = lookups[i];
         if (!c || !lookup) continue;
         const uv = c.matrix.mul(vec4(positionWorld, 1)).xy;
         const lo = c.edge;
         const hi = float(1).sub(c.edge);
-        const inside = c.on.greaterThan(0.5).and(uv.x.greaterThanEqual(lo)).and(uv.x.lessThanEqual(hi)).and(uv.y.greaterThanEqual(lo)).and(uv.y.lessThanEqual(hi));
+        const inside = taken.lessThan(0.5).and(c.on.greaterThan(0.5)).and(uv.x.greaterThanEqual(lo)).and(uv.x.lessThanEqual(hi)).and(uv.y.greaterThanEqual(lo)).and(uv.y.lessThanEqual(hi));
         If(inside, () => {
           lit.assign(lookup);
+          taken.assign(1);
         });
       }
       return lit;
@@ -127,6 +129,15 @@ export class CascadeShadowNode extends ShadowBaseNode {
     }
     super.dispose();
   }
+}
+
+/** Sets an orthographic shadow camera to a square `half` metres either side of its axis. */
+function square(cam: { left: number; right: number; top: number; bottom: number; updateProjectionMatrix(): void }, half: number): void {
+  cam.left = -half;
+  cam.right = half;
+  cam.top = half;
+  cam.bottom = -half;
+  cam.updateProjectionMatrix();
 }
 
 /** Shrinks an off cascade's map to 1 x 1 now, if it has one, rather than at a draw that never comes. */

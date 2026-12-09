@@ -120,7 +120,7 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     }
   });
 
-  it("sets a cascade's square, map and bias, and turns one off so it is never picked or drawn", () => {
+  it("sets a cascade's square, map and bias, and turns one off so it is never picked and covers next to nothing", () => {
     const node = new CascadeShadowNode(new DirectionalLight(), 3);
     node.configure(0, { range: 80, mapSize: 2048, normalBias: 0.1 });
     const s = nth(node.cascades, 0).light.shadow;
@@ -136,6 +136,7 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     expect(off.on.value).toBe(0);
     expect(off.light.shadow.autoUpdate).toBe(false);
     expect(off.light.shadow.mapSize.x).toBe(1);
+    expect(off.light.shadow.camera.right).toBeLessThanOrEqual(1);
   });
 
   it("keeps the matrix that maps the cascade's centre to the middle of its map and its edge to the border", () => {

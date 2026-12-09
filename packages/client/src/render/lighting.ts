@@ -292,12 +292,18 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     const light = sun.clone();
     const fill = ambient.clone();
     // The clone's own cascades: the same shader as the sun's, as the same count.
-    apply(next, light, fill, useCascades(light, cascadeCount));
+    const clone = useCascades(light, cascadeCount);
+    apply(next, light, fill, clone);
     const proxy = standInScene(scene, next.physical);
     proxy.environment = environmentFor(next);
     proxy.environmentIntensity = LIGHTING.skyLit.environment;
     proxy.add(light, light.target, fill);
-    await compile(proxy, camera, next.preset);
+    try {
+      await compile(proxy, camera, next.preset);
+    } finally {
+      // The compile made the clone's maps on the GPU, 32 MB each: the programs stay cached, the maps go.
+      clone.dispose();
+    }
   }
 
   let camera: Camera | null = null;
