@@ -153,7 +153,7 @@ export const GROUND_COVER = {
  */
 export const CANOPY_TREES = {
   /** Camera distance in metres to a chunk's centre within which its trees draw at the first, then the second level. Past both they draw as cards round the crown. */
-  levels: [300, 1200],
+  levels: [250, 700],
   /** Share of the distance used as hysteresis, so a chunk on a line does not flicker between levels. */
   hysteresis: 0.06,
   /** Which species a broadleaf tree on forest or open land is, by weight (trees.ts `TREE_SPECIES`). The honey locust is a street tree. */

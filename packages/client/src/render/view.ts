@@ -539,8 +539,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   function draw(always: boolean): FrameStats {
     const shown = terrainRoot?.terrain;
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null);
-    const drawn = !cheapFrames || changed() || always;
+    const fresh = !cheapFrames || changed();
+    const drawn = fresh || always;
     if (drawn) {
+      // A flush draws outside the animation loop. When the scene changed since the last frame drawn, it starts a
+      // node frame of its own, or the pipeline would show the scene as that frame drew it. When nothing changed, that
+      // picture is the right one, and drawing the scene again would cost a whole frame on every flush.
+      if (always && fresh) startNodeFrame(renderer);
       frame.render();
       gpuTimer.afterFrame();
       drawCalls = renderer.info.render.drawCalls;
@@ -601,8 +606,6 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       build(0, true);
       if (settled()) break;
     }
-    // A frame of its own: otherwise the pipeline shows the scene as the last animation frame drew it.
-    startNodeFrame(renderer);
     const stats = draw(true);
     for (const l of listeners) l(stats);
   }
