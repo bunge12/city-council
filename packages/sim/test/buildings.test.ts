@@ -5,6 +5,7 @@ import {
   CELL_LEFT,
   CELL_OPEN,
   NO_BUILDING,
+  ROAD_TYPES,
   ZONING_BALANCE,
   applyBuildingDelta,
   buildingInfo,
@@ -358,6 +359,44 @@ describe("the lot finder", () => {
       }
     }
     expect(buildingOnSlot(state, (cellAt(state, ...north(15, 0)) as { index: number }).index)).toBe(NO_BUILDING);
+  });
+
+  it("keeps a building across the street from a junction cut into a diagonal avenue", () => {
+    // The junction is rounded to the build grid, a few centimetres off the
+    // avenue's line, so near it the surface of the piece before it leans
+    // over the far strip. The cell there that straddles the junction is the
+    // next piece's, and it must stay open: it is still the same road's.
+    const state = credited(createState(SEED));
+    const [px, pz, qx, qz] = [4250, 4900, 4550, 4420];
+    const length = Math.hypot(qx - px, qz - pz);
+    const [ux, uz] = [(qx - px) / length, (qz - pz) / length];
+    const half = (ROAD_TYPES.find((t) => t.id === "avenue")?.width ?? 0) / 2;
+    /** The centre of the cell `p` places along the avenue and `k` deep on its side to (uz, -ux). */
+    const at = (p: number, k: number): [number, number] => {
+      const along = CELL * p + CELL / 2;
+      const out = half + CELL * k + CELL / 2;
+      return [px + ux * along + uz * out, pz + uz * along - ux * out];
+    };
+    ok(state, road([px, pz], [qx, qz], { type: "avenue" }));
+    const [ax, az] = at(17.7, (DEPTH - 1) / 2);
+    const [bx, bz] = at(23.3, (DEPTH - 1) / 2);
+    ok(state, command("ZoneCells", { zone: "residential", density: 3, rects: [{ from: { x: ax, z: az }, to: { x: bx, z: bz }, width: CELL * DEPTH - 4 }] }));
+    const lot = lotAt(state, at(18, 0));
+    expect([lot.width, lot.depth]).toEqual([6, 6]);
+    const id = build(state, lot);
+    // A street from the other side, meeting the avenue a third of the way into place 21.
+    const along = CELL * 21.3;
+    const [sx, sz] = [px + ux * along, pz + uz * along];
+    ok(state, road([sx, sz], [sx - uz * 150, sz + ux * 150]));
+    for (let i = 0; i < 50; i++) step(state);
+    expect(isBuilding(state.buildings, id)).toBe(true);
+    for (let p = 18; p < 24; p++) {
+      for (let k = 0; k < DEPTH; k++) {
+        const cell = cellAt(state, ...at(p, k));
+        expect(cell?.status, `${p}, ${k}`).toBe(CELL_OPEN);
+        expect(cell && buildingOnSlot(state, cell.index), `${p}, ${k}`).toBe(id);
+      }
+    }
   });
 
   it("runs a lot across two streets drawn end to end in a straight line", () => {

@@ -8,10 +8,13 @@
 //   - its centre or any corner is water,
 //   - the ground at its centre is steeper than `maxSlope` in zoning.json,
 //   - it folds over itself on the inside of a bend too tight for it,
-//   - the surface of another segment on the ground, a bridge or an
+//   - the surface of another road on the ground, a bridge or an
 //     elevated level covers it, whatever its network: road, rail or path.
-//     An elevated deck needs the ground under it clear of buildings (M5-06),
-//     so its cells grow nothing while it stands and a new one takes the
+//     The pieces a split cut from its own road are not another road
+//     (`sameAnchor`): a junction rounded to the build grid can lean their
+//     surface a few centimetres over its cells near the cut. An elevated
+//     deck needs the ground under it clear of buildings (M5-06), so its
+//     cells grow nothing while it stands and a new one takes the
 //     buildings there. A tunnel covers nothing,
 //   - it overlaps a cell that claimed the ground first, by more than the
 //     sliver two strips facing across a block may share (`cellsOverlap`,
@@ -196,6 +199,26 @@ interface SegShape {
 function surfacePiece(s: SegShape, k: number): Float64Array {
   const at = s.surfaceAt + k * 8;
   return (s.data as Float64Array).subarray(at, at + 8);
+}
+
+/**
+ * Whether two shapes measure cells on the same anchor and build order, as
+ * `anchorKeyOf` compares them: the pieces of one road a split cut. Each
+ * piece's surface follows its own nodes, and a junction on a straight road
+ * is rounded to the build grid, so near the cut a piece's surface can lean
+ * a few centimetres over the anchor's cell line. A cell treats its sibling
+ * pieces' surfaces as its own and only touches them.
+ */
+function sameAnchor(p: SegShape, q: SegShape): boolean {
+  return (
+    p.order === q.order &&
+    p.anchorAX === q.anchorAX &&
+    p.anchorAZ === q.anchorAZ &&
+    p.anchorBX === q.anchorBX &&
+    p.anchorBZ === q.anchorBZ &&
+    p.anchorCX === q.anchorCX &&
+    p.anchorCZ === q.anchorCZ
+  );
 }
 
 /** The anchor's road and build order as text: two shapes with the same key measure cells on the same road. */
@@ -733,8 +756,12 @@ function fileSurface(index: CellIndex, seg: number, s: SegShape, add: boolean): 
 
 // ---- Walking one cell ----
 
-/** Whether any surface but segment `seg`'s own covers quad `q`, whose box is `box`. */
-function covered(index: CellIndex, seg: number, q: Float64Array, box: Float64Array, skip?: ReadonlySet<number>): boolean {
+/**
+ * Whether any surface covers quad `q`, whose box is `box`, a cell of
+ * segment `seg`, whose shape is `own`: any but its own road's, segment
+ * `seg` and the other pieces of its anchor (`sameAnchor`).
+ */
+function covered(index: CellIndex, seg: number, own: SegShape, q: Float64Array, box: Float64Array, skip?: ReadonlySet<number>): boolean {
   const minX = box[0] ?? 0;
   const minZ = box[1] ?? 0;
   const maxX = box[2] ?? 0;
@@ -756,7 +783,7 @@ function covered(index: CellIndex, seg: number, q: Float64Array, box: Float64Arr
         const k = piece - other * KEY_STRIDE;
         const b = s.boxesAt + k * 4;
         if ((data[b] ?? 0) > maxX || (data[b + 2] ?? 0) < minX || (data[b + 1] ?? 0) > maxZ || (data[b + 3] ?? 0) < minZ) continue;
-        if (quadsOverlap(q, surfacePiece(s, k))) return true;
+        if (quadsOverlap(q, surfacePiece(s, k)) && !sameAnchor(own, s)) return true;
       }
     }
   }
@@ -787,7 +814,7 @@ function walkCell(index: CellIndex, seg: number, s: SegShape, local: number): nu
   const maxZ = box[3] ?? 0;
   const ground = groundStatus(index.terrain, q, box);
   if (ground !== CELL_OPEN) return ground;
-  if (covered(index, seg, q, box)) return CELL_ROAD;
+  if (covered(index, seg, s, q, box)) return CELL_ROAD;
   // Cut off from its road. The cell in front claims first, so it is settled.
   if (local % DEPTH > 0 && (s.status as Uint8Array)[local - 1] !== CELL_OPEN) return CELL_CUT;
   // Lost to an open cell that claims first and overlaps it.
@@ -1294,8 +1321,12 @@ function update(index: CellIndex, cells: CellState): { cells: CellState; work: n
             (other) => queue.has(other),
           );
         },
-        // Its own cells only touch a road's surface, and fresh cells are walked anyway.
-        (key, seg) => seg === id || queue.has(key),
+        // Its own road's cells, on any piece of its anchor, only touch its surface, and fresh cells are walked anyway.
+        (key, seg) => {
+          if (seg === id || queue.has(key)) return true;
+          const c = index.segs[seg];
+          return !!c && sameAnchor(c, shape);
+        },
       );
     } });
   }
@@ -2525,7 +2556,7 @@ export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegme
       if (!isConvexQuad(takenQuad)) continue;
       quadBoxInto(takenQuad, takenBox);
       // A road the same undo removes covers nothing once it applies.
-      if (covered(index, seg.id, takenQuad, takenBox, skip)) continue;
+      if (covered(index, seg.id, shape, takenQuad, takenBox, skip)) continue;
       const key = seg.id * KEY_STRIDE + local;
       forOverlappingCells(
         index,
@@ -2622,8 +2653,8 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
       });
     }
   });
-  /** Whether a new surface, other than shape `own`'s, covers `quad`. */
-  const underNew = (quad: Float64Array, quadBox: Float64Array, own: number): boolean => {
+  /** Whether a new surface covers `quad`, a cell of shape `own`, other than its own road's (`sameAnchor`). */
+  const underNew = (quad: Float64Array, quadBox: Float64Array, own: SegShape): boolean => {
     let hit = false;
     forBuckets(index, quadBox, (bucket) => {
       if (hit) return;
@@ -2631,8 +2662,8 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
       if (!list) return;
       for (let e = 0; e < list.length && !hit; e += 2) {
         const n = list[e] ?? 0;
-        if (n === own) continue;
         const o = shapes[n]?.s as SegShape;
+        if (sameAnchor(o, own)) continue;
         const k = list[e + 1] ?? 0;
         const b = o.boxesAt + k * 4;
         const data = o.data as Float64Array;
@@ -2663,7 +2694,7 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
     cellQuad(shape, local, q);
     quadBoxInto(q, box);
     const qBox = box;
-    if (underNew(q, qBox, -1)) return false;
+    if (underNew(q, qBox, shape)) return false;
     let blocked = false;
     forOverlappingCells(
       index,
@@ -2709,9 +2740,9 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
     cellQuad(s, c.local, q);
     quadBoxInto(q, box);
     if (groundStatus(index.terrain, q, box) !== CELL_OPEN) continue;
-    if (covered(index, id, q, box)) continue;
+    if (covered(index, id, s, q, box)) continue;
     const qBox = box;
-    if (underNew(q, qBox, c.n)) continue;
+    if (underNew(q, qBox, s)) continue;
     // Any old open cell claims first, unless the new roads cover it.
     let blocked = false;
     forOverlappingCells(
