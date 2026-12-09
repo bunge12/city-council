@@ -86,16 +86,17 @@ describe("lighting per preset", () => {
 
   it("gives Balanced the sky's light, physically based materials and shadows near the camera, on both backends (M5.5-05)", () => {
     for (const backend of ["webgpu", "webgl2"] as const) {
-      expect(lightingFor("balanced", backend)).toEqual({ preset: "balanced", skyLight: true, physical: true, shadows: { ...SHADOWS.near } });
+      expect(lightingFor("balanced", backend)).toEqual({ preset: "balanced", skyLight: true, physical: true, shadows: SHADOWS.cascades.balanced.map((c) => ({ ...c })) });
       expect(lightingFor("high", backend)).toMatchObject({ skyLight: true, physical: true });
     }
   });
 
-  it("gives High a longer shadow range and a larger map than Balanced", () => {
-    const balanced = lightingFor("balanced", "webgpu").shadows;
-    const high = lightingFor("high", "webgpu").shadows;
-    expect(high && balanced && high.range > balanced.range).toBe(true);
-    expect(high && balanced && high.mapSize > balanced.mapSize).toBe(true);
+  it("gives Balanced two shadow cascades and High three, reaching further (M5.5-05)", () => {
+    const balanced = lightingFor("balanced", "webgpu").shadows ?? [];
+    const high = lightingFor("high", "webgpu").shadows ?? [];
+    expect(balanced).toHaveLength(2);
+    expect(high).toHaveLength(3);
+    expect(high.at(-1)?.range ?? 0).toBeGreaterThan(balanced.at(-1)?.range ?? Infinity);
   });
 });
 
