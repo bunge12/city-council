@@ -212,6 +212,28 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     await attach(page, testInfo, "a curved off-ramp's gore runs on past where two pieces of the highway meet, its railing open across both");
   });
 
+  await test.step("ramps built in pieces, beside a ramp on the other side, and where a highway ends leave an elevated highway with no railing across its deck", async () => {
+    const state = city();
+    // A ramp built as a 14.4 m level piece and then a piece down to a street, and 10 m on a ramp off the other side.
+    build(state, { from: at(3900, 2300), to: at(4700, 2300), type: "highway", level: "elevated1" });
+    build(state, { from: at(4300, 2300), to: at(4312, 2308), type: "highwayRamp", level: "elevated1" });
+    build(state, { from: at(4312, 2308), to: at(4369, 2346), type: "highwayRamp", level: "elevated1", toLevel: "ground" });
+    build(state, { from: at(4369, 2346), to: at(4369, 2446), type: "street" });
+    build(state, { from: at(4369, 2346), to: at(4269, 2346), type: "street" });
+    build(state, { from: at(4310, 2300), to: at(4460, 2200), type: "highwayRamp", level: "elevated1", toLevel: "ground" });
+    // A highway that ends where two ramps leave it, one on in line and one off to the south, its first piece 27.3 m.
+    build(state, { from: at(5100, 2800), to: at(5500, 2800), type: "highway", level: "elevated1" });
+    build(state, { from: at(5500, 2800), to: at(5650, 2800), type: "highwayRamp", level: "elevated1" });
+    build(state, { from: at(5500, 2800), to: at(5504, 2827), type: "highwayRamp", level: "elevated1" });
+    build(state, { from: at(5504, 2827), to: at(5520, 2935), type: "highwayRamp", level: "elevated1" });
+    await openCity(page, serialize(state), { query: "webgl&heldclock", name: "Ramps in pieces" });
+    await expect.poll(() => rampsBuilt(page)).toBeGreaterThanOrEqual(7);
+    await look(page, 4320, 2310, 70, 0.9);
+    await attach(page, testInfo, "a ramp built in two pieces leaves across a gore that runs onto its second piece, beside a ramp off the other side 10 m on");
+    await look(page, 5505, 2810, 60, 0.9);
+    await attach(page, testInfo, "a highway that ends in two ramps: the south ramp is cut back where its kerb clears the highway's, with no railing across the deck");
+  });
+
   await test.step("ramps leave a curved highway across gores that follow its kerb, on the ground and off it", async () => {
     const state = city();
     // Two highways curving north on seed 2026's gentle ground near z 2800, one on the ground and one elevated.

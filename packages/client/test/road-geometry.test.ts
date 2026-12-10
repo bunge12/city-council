@@ -609,9 +609,9 @@ describe("chunks", () => {
     expect(junctionAt(state.roads, node)?.gores?.[0]?.open[1]).toBeGreaterThan(28);
     const index = new RoadChunks();
     index.reset(state.roads);
-    // A ramp off to the north-east at the second split, all of it past the chunk line: the first gore now runs past its node.
+    // An on-ramp from the south-west at the second split, whose gore would cover the same stretch of kerb as the first.
     const before = state.roads.segFlags.length;
-    build(state, [x + 28, z], [x + 178, z - 100], "highwayRamp", undefined, "elevated1", "ground");
+    build(state, [x - 122, z + 100], [x + 28, z], "highwayRamp", undefined, "ground", "elevated1");
     const net = state.roads;
     expect(junctionAt(net, node)?.gores).toBeUndefined();
     const ramp = [...Array(net.segFlags.length).keys()].slice(before).find((seg) => net.segType[seg] === roadTypeIndex("highwayRamp")) ?? -1;
@@ -1591,7 +1591,7 @@ describe("a ramp leaving a highway along its length", () => {
     for (const g of junctionAt(net, nodeAt(net, x, z))?.gores ?? []) expect(g.open[1]).toBeLessThanOrEqual(cut);
   });
 
-  it("leaves ramps whose gores would overlap on one side of the highway, or run past the next junction's cut, to the usual junction", () => {
+  it("leaves ramps whose gores would overlap on one side of the highway to the usual junction", () => {
     // An off-ramp to the south, and 48 m on an on-ramp from the south-west whose gore would cover the same stretch of kerb.
     const same = pieces("ground", [], [
       [[x, z], [x + 150, z + 100]],
@@ -1599,12 +1599,119 @@ describe("a ramp leaving a highway along its length", () => {
     ]);
     expect(junctionAt(same, nodeAt(same, x, z))?.gores).toBeUndefined();
     expect(junctionAt(same, nodeAt(same, x + 48, z))?.gores).toBeUndefined();
-    // 10 m on, a ramp to the north: the off-ramp's gore would run past its node.
+  });
+
+  it("runs a ramp's gore on past a junction of gores where the highway runs straight through, beside a ramp on the other side", () => {
+    // 10 m on, a ramp to the north: the off-ramp's gore to the south runs on past its node.
     const past = pieces("ground", [], [
       [[x, z], [x + 150, z + 100]],
       [[x + 10, z], [x + 160, z - 100]],
     ]);
-    expect(junctionAt(past, nodeAt(past, x, z))?.gores).toBeUndefined();
+    const first = junctionAt(past, nodeAt(past, x, z))?.gores ?? [];
+    const second = junctionAt(past, nodeAt(past, x + 10, z))?.gores ?? [];
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0]?.open[1]).toBeGreaterThan(10);
+    expect(first[0]?.side).not.toBe(second[0]?.side);
+  });
+
+  it("runs a ramp's gore on past a short first piece of the ramp, and leaves the piece after it room to climb down", () => {
+    // A ramp built in two pieces in line: 14.4 m level with the highway, then down to the ground, where it meets a street.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway", undefined, "elevated1");
+    build(state, [x, z], [x + 12, z + 8], "highwayRamp", undefined, "elevated1");
+    build(state, [x + 12, z + 8], [x + 69, z + 46], "highwayRamp", undefined, "elevated1", "ground");
+    build(state, [x + 69, z + 46], [x + 69, z + 146]);
+    build(state, [x + 69, z + 46], [x - 31, z + 46]);
+    const net = state.roads;
+    const j = junctionAt(net, nodeAt(net, x, z));
+    const g = j?.gores?.[0];
+    if (!j || !g || g.next === undefined || g.beyond === undefined) throw new Error("no gore carried past the first piece");
+    const first = j.segs[g.branch] ?? -1;
+    expect(trimAt(j, first)).toBeCloseTo(Math.hypot(12, 8), 6);
+    // The plain node between the pieces cuts the second back as far as the gore runs on, and draws nothing.
+    const plain = junctionAt(net, nodeAt(net, x + 12, z + 8));
+    expect(trimAt(plain, g.next)).toBeCloseTo(g.beyond, 6);
+    expect(plain?.ring).toEqual([]);
+    // The junction at the foot takes at most half of what is left, so the climb down is not squeezed to nothing.
+    const length = Math.hypot(57, 38);
+    const foot = trimAt(junctionAt(net, nodeAt(net, x + 69, z + 46)), g.next);
+    expect(foot).toBeLessThanOrEqual((length - g.beyond) / 2 + 1e-6);
+  });
+
+  it("joins the cuts straight across where a curved road meets a short one too sharply for its corner, without tracing its kerb back to the node", () => {
+    // An avenue north and south, with a street off its west side 18.4 m south, and a curved ramp down from an elevated road coming in from the south-east.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    const [sx, sz] = [x - 2.875, z + 18.125];
+    build(state, [x + 11.125, z - 71.5], [x, z], "avenue");
+    build(state, [x, z], [sx, sz], "avenue");
+    build(state, [sx, sz], [sx - 100, sz]);
+    build(state, [x + 30.5, z + 41.5], [x, z], "highwayRamp", [x + 17.75, z + 21.875], "elevated1", "ground");
+    const net = state.roads;
+    const node = nodeAt(net, x, z);
+    const j = junctionAt(net, node);
+    const south = roadSegmentsAt(net, node).find((seg) => net.segA[seg] === nodeAt(net, sx, sz) || net.segB[seg] === nodeAt(net, sx, sz)) ?? -1;
+    // The short avenue gives half its length, short of where its kerb meets the ramp's.
+    const length = Math.hypot(2.875, 18.125);
+    const cut = trimAt(j, south);
+    expect(cut).toBeCloseTo(length / 2, 6);
+    // No point of the ring lies inside the avenue's end, between its cut and the node.
+    const [dx, dz] = [-2.875 / length, 18.125 / length];
+    const half = roadType("avenue").width / 2;
+    const ring = j?.ring ?? [];
+    for (let k = 0; k + 1 < ring.length; k += 2) {
+      const [px, pz] = [(ring[k] ?? 0) - x, (ring[k + 1] ?? 0) - z];
+      const along = px * dx + pz * dz;
+      const across = Math.abs(px * dz - pz * dx);
+      expect(along > 1e-6 && along < cut - 1e-6 && across < half - 1e-6).toBe(false);
+    }
+  });
+
+  it("keeps a usual junction to half the highway's run on to a junction of gores past a node where it only runs on", () => {
+    // A highway from a sharp corner 100 m west, split 10 m short of a ramp's node: the corner wants more than half of the 110 m run.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 100, z], [x - 10, z], "highway");
+    build(state, [x - 10, z], [x, z], "highway");
+    build(state, [x, z], [x + 300, z], "highway");
+    build(state, [x - 100, z], [x + 73, z - 100], "highway");
+    build(state, [x, z], [x + 150, z + 100], "highwayRamp");
+    const net = state.roads;
+    const u = junctionAt(net, nodeAt(net, x - 100, z));
+    const a = roadSegmentsAt(net, nodeAt(net, x - 100, z)).find((seg) => net.segA[seg] === nodeAt(net, x - 10, z) || net.segB[seg] === nodeAt(net, x - 10, z)) ?? -1;
+    expect(trimAt(u, a)).toBeLessThanOrEqual(55 + 1e-6);
+    expect(junctionAt(net, nodeAt(net, x, z))?.gores).toHaveLength(1);
+  });
+
+  it("cuts a ramp back past the middle of its first piece where the piece after it runs on in line", () => {
+    // A highway that ends where two ramps leave it, one on in line and one off to the south in two pieces, the first 27.3 m.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x, z], "highway", undefined, "elevated1");
+    build(state, [x, z], [x + 150, z], "highwayRamp", undefined, "elevated1");
+    build(state, [x, z], [x + 4, z + 27], "highwayRamp", undefined, "elevated1");
+    build(state, [x + 4, z + 27], [x + 20, z + 135], "highwayRamp", undefined, "elevated1");
+    const net = state.roads;
+    const j = junctionAt(net, nodeAt(net, x, z));
+    const south = roadSegmentsAt(net, nodeAt(net, x, z)).find((seg) => net.segA[seg] === nodeAt(net, x + 4, z + 27) || net.segB[seg] === nodeAt(net, x + 4, z + 27)) ?? -1;
+    // Its kerb clears the highway's 15 m half width only past the middle of the piece.
+    expect(trimAt(j, south)).toBeGreaterThan(Math.hypot(4, 27) / 2);
+    expect(trimAt(j, south)).toBeLessThanOrEqual(Math.hypot(4, 27));
+    // No kerb runs back across the highway's end: no point of the ring lies inside it, between its cut and the node.
+    const highway = roadSegmentsAt(net, nodeAt(net, x, z)).find((seg) => net.segType[seg] === roadTypeIndex("highway")) ?? -1;
+    const cut = trimAt(j, highway);
+    const half = roadType("highway").width / 2;
+    const ring = j?.ring ?? [];
+    for (let k = 0; k + 1 < ring.length; k += 2) {
+      const [px, pz] = [ring[k] ?? 0, ring[k + 1] ?? 0];
+      expect(px > x - cut + 1e-6 && px < x - 1e-6 && Math.abs(pz - z) < half - 1e-6).toBe(false);
+    }
   });
 
   it("meets each road's deck at its cut on a raised usual junction, with railings round its kerbs", () => {
