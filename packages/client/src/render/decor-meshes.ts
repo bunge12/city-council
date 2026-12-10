@@ -1,6 +1,10 @@
-// Decoration on screen: trees and grass tufts as instanced low-poly meshes,
-// one set per terrain chunk, built the first time a chunk comes near the
-// camera and hidden again when it is far. Placement comes from decor.ts.
+// Decoration on screen: trees and grass tufts as instanced meshes, one set
+// per terrain chunk, built the first time a chunk comes near the camera and
+// hidden again when it is far. Placement comes from decor.ts. At Low the
+// trees are low-poly; at Balanced and High they are the tree model with a
+// canopy (trees.ts, M5.5-08), each chunk drawn at one of its levels of
+// detail, and the grass takes the meadow's greens. A switch builds every
+// chunk again, keeping the old decoration on screen until then.
 // Nothing stands where a road is: the road layer gives each chunk a mask,
 // and a chunk whose mask changes is built again. Its old decoration stays
 // on screen until the new one replaces it in the same update, so a
@@ -21,8 +25,10 @@ import {
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Terrain } from "@city-council/sim";
-import { DECOR, MATERIALS } from "./config";
-import { DECOR_STRIDE, placeDecor, withoutDropped, type DecorInstances } from "./decor";
+import { CANOPY_TREES, DECOR, GROUND_COVER, MATERIALS } from "./config";
+import { DECOR_STRIDE, cellHash, placeDecor, withoutDropped, type DecorInstances } from "./decor";
+import { TREE_LEVELS, buildTreeModel, createLeafAtlas, createTreeMaterial, speciesTints, tileMetres, type TreeModel, type TreeSpecies } from "./trees";
+import type { LitMaterial } from "./materials";
 import { MASK_GRASS, MASK_TREES, masked } from "./road-geometry";
 import { chunkCentre, chunksPerSide } from "./terrain-chunks";
 import { lookSlice } from "./look-slice";
@@ -122,6 +128,17 @@ function grassGeometry(): BufferGeometry {
   return g;
 }
 
+/** How the decoration is drawn: the trees with canopies or the low-poly ones, and the grass in the meadow's greens or Low's. */
+export interface DecorLook {
+  /** `canopyTrees` in VISUAL_FEATURES. */
+  canopy: boolean;
+  /** `groundCover` in VISUAL_FEATURES: the grass takes the meadow's greens. */
+  cover: boolean;
+}
+
+/** Low's look: low-poly trees, Low's greens. */
+export const LOW_LOOK: DecorLook = { canopy: false, cover: false };
+
 /** Decoration shown on the map, and its controls. */
 export interface DecorLayer {
   /**
@@ -144,6 +161,16 @@ export interface DecorLayer {
    * range is dropped now. Returns the chunks marked or dropped.
    */
   refresh(chunks: Iterable<number>): number[];
+  /**
+   * Makes what `look` draws with before a switch to it, so a precompile of
+   * the scene finds its shaders: the tree models, the leaf atlas and the
+   * material, with a hidden mesh of them in the scene. Draws nothing new.
+   */
+  prepare(look: DecorLook): void;
+  /** Switches to `look`: each chunk is built again, its old decoration drawn until then. */
+  setLook(look: DecorLook): void;
+  /** The look drawn, or being built toward. */
+  look(): DecorLook;
   /** Shows or hides every tree and tuft of grass: the underground view hides them (M5-09). */
   setVisible(on: boolean): void;
   dispose(): void;
@@ -151,13 +178,16 @@ export interface DecorLayer {
 
 interface ChunkSlot {
   centre: Vector3;
-  trees: Group | null;
+  /** The trees: one group for the low-poly ones, or one per level of detail for those with canopies. */
+  trees: Group[] | null;
   grass: Group | null;
   treeCount: number;
   grassCount: number;
+  /** The level of detail the canopy trees draw at, nearest 0; null until the chunk is first shown after a build. */
+  level: number | null;
   /** Fingerprint of the road mask the decoration was built with. */
   maskKey: string;
-  /** Whether the mask changed since the decoration was built: it is drawn until it is built again. */
+  /** Whether the mask or the look changed since the decoration was built: it is drawn until it is built again. */
   stale: boolean;
 }
 
@@ -176,11 +206,58 @@ function maskKey(mask: Uint8Array | null): string {
   return `${set}:${(h >>> 0).toString(16)}`;
 }
 
+// Salts for the dice of a canopy tree: its species and its tint, from its position, so the forest is the same for everyone.
+const SALT_SPECIES = 0x51ed;
+const SALT_TINT = 0x7a3c;
+
+/** A die in [0, 1) for the tree standing at (x, z), from the seed. */
+function treeDie(seed: number, x: number, z: number, salt: number): number {
+  return cellHash(seed, Math.floor(x * 8), Math.floor(z * 8), salt) / 4294967296;
+}
+
+/** The species a broadleaf tree at (x, z) is, by `CANOPY_TREES.forestBroadleaf`'s weights. */
+export function broadleafSpecies(seed: number, x: number, z: number): TreeSpecies {
+  const weights = Object.entries(CANOPY_TREES.forestBroadleaf) as [TreeSpecies, number][];
+  const total = weights.reduce((sum, [, w]) => sum + w, 0);
+  let roll = treeDie(seed, x, z, SALT_SPECIES) * total;
+  for (const [species, w] of weights) {
+    roll -= w;
+    if (roll < 0) return species;
+  }
+  return weights[weights.length - 1]?.[0] ?? "plane";
+}
+
+/**
+ * The level of detail a chunk `distance` metres from the camera draws its
+ * canopy trees at, given the level it draws at now: a chunk moves to a
+ * nearer level only once it is a little inside its line, and to a further
+ * one a little outside it.
+ */
+export function canopyLevel(distance: number, now: number | null, levels: readonly number[] = CANOPY_TREES.levels, hysteresis: number = CANOPY_TREES.hysteresis): number {
+  let level = 0;
+  while (level < levels.length && distance >= (levels[level] ?? Infinity)) level++;
+  if (now === null || level === now) return level;
+  // Within the band round the line next to the level it has, the chunk keeps it: the line nearer the camera when it
+  // would move nearer, the one further out when it would move out.
+  const line = levels[level < now ? now - 1 : now] ?? 0;
+  return Math.abs(distance - line) < line * hysteresis ? now : level;
+}
+
+/** What the canopy trees draw with, made once, at the first switch to them. */
+interface Canopy {
+  models: Map<TreeSpecies, TreeModel>;
+  atlas: ReturnType<typeof createLeafAtlas>;
+  material: LitMaterial;
+  /** A hidden tree, so a precompile of the scene builds the material's shaders. */
+  warm: InstancedMesh;
+}
+
 /** Builds the decoration layer for `terrain` under `parent`. Nothing is placed until `update`. */
 export function createDecorLayer(
   terrain: Terrain,
   parent: Object3D,
   roadMask: (chunk: number) => Uint8Array | null = () => null,
+  initial: DecorLook = LOW_LOOK,
 ): DecorLayer {
   const geometries = {
     broadleaf: broadleafGeometry(),
@@ -205,6 +282,31 @@ export function createDecorLayer(
   root.name = "decor";
   parent.add(root);
 
+  let look: DecorLook = { ...initial };
+  let canopy: Canopy | null = null;
+
+  function canopyParts(): Canopy {
+    if (canopy) return canopy;
+    const metres = tileMetres();
+    const models = new Map<TreeSpecies, TreeModel>();
+    // Every species the forest's weights name, and the spruce for the conifers.
+    const species = new Set<TreeSpecies>([...(Object.keys(CANOPY_TREES.forestBroadleaf) as TreeSpecies[]), "spruce"]);
+    for (const s of species) models.set(s, buildTreeModel(s, metres));
+    const atlas = createLeafAtlas();
+    const material = createTreeMaterial(atlas);
+    const any = models.get("spruce") as TreeModel;
+    const warm = new InstancedMesh(any.levels[0], material, 1);
+    warm.name = "canopy trees warm";
+    warm.setColorAt(0, new Color(1, 1, 1));
+    warm.castShadow = true;
+    warm.receiveShadow = true;
+    warm.visible = false;
+    root.add(warm);
+    canopy = { models, atlas, material, warm };
+    return canopy;
+  }
+  if (look.canopy) canopyParts();
+
   const per = chunksPerSide(terrain);
   const slots: ChunkSlot[] = [];
   for (let cj = 0; cj < per; cj++) {
@@ -216,6 +318,7 @@ export function createDecorLayer(
         grass: null,
         treeCount: 0,
         grassCount: 0,
+        level: null,
         maskKey: "",
         stale: false,
       });
@@ -235,7 +338,7 @@ export function createDecorLayer(
     // Grass only takes them: a tuft's shadow is under a pixel.
     mesh.castShadow = kind !== "grass";
     mesh.receiveShadow = true;
-    const [a, b] = LEAVES[kind];
+    const [a, b] = kind === "grass" && look.cover ? GROUND_COVER.grassTints : LEAVES[kind];
     tintA.set(a);
     tintB.set(b);
     const d = placed.data;
@@ -256,6 +359,69 @@ export function createDecorLayer(
     return mesh;
   }
 
+  /**
+   * The canopy trees of one chunk: for each species, one mesh per level of
+   * detail, sharing one set of instance matrices and tints, so a change of
+   * level only shows another mesh. Returns a group per level.
+   */
+  function canopyTrees(broadleaf: DecorInstances, conifer: DecorInstances): Group[] {
+    const parts = canopyParts();
+    const bySpecies = new Map<TreeSpecies, number[]>();
+    const add = (species: TreeSpecies, offset: number) => {
+      const list = bySpecies.get(species) ?? [];
+      list.push(offset);
+      bySpecies.set(species, list);
+    };
+    for (let k = 0; k < broadleaf.count; k++) {
+      const o = k * DECOR_STRIDE;
+      add(broadleafSpecies(terrain.seed, broadleaf.data[o] ?? 0, broadleaf.data[o + 2] ?? 0), o);
+    }
+    const levels = Array.from({ length: TREE_LEVELS }, (_, l) => {
+      const g = new Group();
+      g.name = `canopy trees ${l}`;
+      g.visible = false;
+      return g;
+    });
+    const build = (species: TreeSpecies, data: Float32Array, offsets: readonly number[]) => {
+      if (offsets.length === 0) return;
+      const model = parts.models.get(species) as TreeModel;
+      const tints = speciesTints(species);
+      const meshes = model.levels.map((geometry) => new InstancedMesh(geometry, parts.material, offsets.length));
+      const first = meshes[0] as InstancedMesh;
+      offsets.forEach((o, k) => {
+        const x = data[o] ?? 0;
+        const z = data[o + 2] ?? 0;
+        const s = (data[o + 3] ?? 1) / model.height;
+        dummy.position.set(x, data[o + 1] ?? 0, z);
+        dummy.rotation.set(0, data[o + 4] ?? 0, 0);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        first.setMatrixAt(k, dummy.matrix);
+        const shade = data[o + 5] ?? 0;
+        const pick = Math.min(tints.length - 1, Math.floor(treeDie(terrain.seed, x, z, SALT_TINT) * tints.length));
+        tint.set(tints[pick] ?? 0x4b6a29).multiplyScalar(1 + CANOPY_TREES.tintSpread * (2 * shade - 1));
+        first.setColorAt(k, tint);
+      });
+      first.instanceMatrix.needsUpdate = true;
+      if (first.instanceColor) first.instanceColor.needsUpdate = true;
+      meshes.forEach((mesh, l) => {
+        if (l > 0) {
+          mesh.instanceMatrix = first.instanceMatrix;
+          mesh.instanceColor = first.instanceColor;
+        }
+        mesh.name = `${species} ${l}`;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.computeBoundingSphere();
+        mesh.matrixAutoUpdate = false;
+        levels[l]?.add(mesh);
+      });
+    };
+    for (const [species, offsets] of bySpecies) build(species, broadleaf.data, offsets);
+    build("spruce", conifer.data, Array.from({ length: conifer.count }, (_, k) => k * DECOR_STRIDE));
+    return levels;
+  }
+
   function build(slot: ChunkSlot, index: number): void {
     const placed = placeDecor(terrain, index % per, Math.floor(index / per));
     const mask = roadMask(index);
@@ -267,18 +433,25 @@ export function createDecorLayer(
     };
     slot.maskKey = maskKey(mask);
     slot.stale = false;
-    const trees = new Group();
-    const grass = new Group();
-    for (const m of [instanced("broadleaf", decor.broadleaf, 1), instanced("conifer", decor.conifer, 1)]) {
-      if (m) trees.add(m);
+    let trees: Group[];
+    if (look.canopy) {
+      trees = canopyTrees(decor.broadleaf, decor.conifer);
+    } else {
+      const g = new Group();
+      for (const m of [instanced("broadleaf", decor.broadleaf, 1), instanced("conifer", decor.conifer, 1)]) {
+        if (m) g.add(m);
+      }
+      g.visible = false;
+      trees = [g];
     }
+    const grass = new Group();
     const g = instanced("grass", decor.grass, 1);
     if (g) grass.add(g);
-    trees.visible = false;
     grass.visible = false;
-    root.add(trees, grass);
+    root.add(...trees, grass);
     slot.trees = trees;
     slot.grass = grass;
+    slot.level = null;
     slot.treeCount = decor.broadleaf.count + decor.conifer.count;
     slot.grassCount = decor.grass.count;
   }
@@ -288,7 +461,7 @@ export function createDecorLayer(
   let looked = false;
 
   function drop(slot: ChunkSlot): void {
-    for (const group of [slot.trees, slot.grass]) {
+    for (const group of [...(slot.trees ?? []), slot.grass]) {
       if (!group) continue;
       group.removeFromParent();
       group.traverse((o) => {
@@ -300,15 +473,19 @@ export function createDecorLayer(
     slot.stale = false;
   }
 
+  /** Whether any of a slot's trees are on screen. */
+  const treesShown = (slot: ChunkSlot) => slot.trees?.some((g) => g.visible) ?? false;
+
   return {
     update(eye, budgetMs = BUILD_MS_PER_FRAME) {
       const start = performance.now();
       let built = false;
       const next = { trees: 0, grass: 0 };
       const canBuild = () => !built || performance.now() - start < budgetMs;
-      // Chunks whose mask changed first: they are on screen with decoration
-      // that may stand on a new road or lot. The old meshes go only once the
-      // new ones are built, so the chunk is never drawn bare.
+      // Chunks whose mask or look changed first: they are on screen with
+      // decoration that may stand on a new road or lot, or is drawn the old
+      // way. The old meshes go only once the new ones are built, so the
+      // chunk is never drawn bare.
       slots.forEach((slot, index) => {
         if (!slot.stale) return;
         if (eye.distanceTo(slot.centre) >= DECOR.trees.drawDistance) drop(slot);
@@ -326,7 +503,13 @@ export function createDecorLayer(
           built = true;
         }
         const wantGrass = distance < DECOR.grass.drawDistance;
-        if (slot.trees) slot.trees.visible = wantTrees;
+        if (slot.trees) {
+          // One group is the low-poly trees; several are the canopy trees' levels, of which one draws.
+          if (slot.trees.length > 1) slot.level = canopyLevel(distance, slot.level);
+          slot.trees.forEach((g, l) => {
+            g.visible = wantTrees && (slot.trees?.length === 1 || l === slot.level);
+          });
+        }
         if (slot.grass) slot.grass.visible = wantGrass;
         if (slot.trees && wantTrees) next.trees += slot.treeCount;
         if (slot.grass && wantGrass) next.grass += slot.grassCount;
@@ -349,12 +532,29 @@ export function createDecorLayer(
         if (!slot?.trees) continue;
         if (maskKey(roadMask(c)) === slot.maskKey) continue;
         // Out of sight, nothing blinks: it is built again when it comes back in range.
-        if (slot.trees.visible) slot.stale = true;
+        if (treesShown(slot)) slot.stale = true;
         else drop(slot);
         dropped.push(c);
       }
       return dropped;
     },
+    prepare(next) {
+      if (next.canopy) canopyParts();
+    },
+    setLook(next) {
+      if (next.canopy === look.canopy && next.cover === look.cover) return;
+      const wasCanopy = look.canopy;
+      look = { ...next };
+      if (look.canopy) canopyParts();
+      for (const slot of slots) {
+        if (!slot.trees) continue;
+        // Leaving the canopy trees, they go at once: their material turns Lambert with the switch, a shader no
+        // precompile built, and the frames until each chunk is built again would wait on it.
+        if (treesShown(slot) && !(wasCanopy && !look.canopy)) slot.stale = true;
+        else drop(slot);
+      }
+    },
+    look: () => ({ ...look }),
     setVisible(on) {
       root.visible = on;
     },
@@ -366,6 +566,11 @@ export function createDecorLayer(
       root.traverse((o) => {
         if (o instanceof InstancedMesh) o.dispose();
       });
+      if (canopy) {
+        for (const model of canopy.models.values()) for (const g of model.levels) g.dispose();
+        canopy.atlas.dispose();
+        canopy.material.dispose();
+      }
     },
   };
 }

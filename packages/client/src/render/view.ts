@@ -29,14 +29,15 @@ import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createBuildingLayer, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
-import { createDecorLayer, type DecorLayer } from "./decor-meshes";
+import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
+import { setGroundCover } from "./ground-cover";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
-import { createPipeline, type FramePipeline, type PipelineReport } from "./pipeline";
+import { createPipeline, startNodeFrame, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
 import { createSkyEnvironment } from "./sky-light";
 import type { LitMaterial } from "./materials";
@@ -193,6 +194,8 @@ export interface View {
   setPreset(preset: Preset): Promise<void>;
   /** The lighting on screen: its preset and its shadows. */
   lighting(): LightingReport;
+  /** For tests: the preset on screen with or without the sun's shadows, nothing else changed (Lighting.showShadows). */
+  showShadows(on: boolean): void;
   /** The sky on screen and whether the haze is on (M5.5-03). */
   sky(): SkyReport;
   /** What the render pipeline does at the preset on screen (M5.5-04). */
@@ -294,6 +297,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   pipeline = frame;
   // The sky's light on the city at Balanced and High (M5.5-05), baked from the sky at the first switch to them.
   lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
+  /** How `preset` draws the decoration (M5.5-08). */
+  const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend) });
+  setGroundCover(false);
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
   /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
@@ -407,7 +413,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     roads.setWakes(featureOn("waterMaterial", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
-    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null));
+    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null), decorLook(lighting.preset()));
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;
     cells?.setBand(band);
     cells?.setVisible(cellsVisible);
@@ -533,8 +539,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   function draw(always: boolean): FrameStats {
     const shown = terrainRoot?.terrain;
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null);
-    const drawn = !cheapFrames || changed() || always;
+    const fresh = !cheapFrames || changed();
+    const drawn = fresh || always;
     if (drawn) {
+      // A flush draws outside the animation loop. When the scene changed since the last frame drawn, it starts a
+      // node frame of its own, or the pipeline would show the scene as that frame drew it. When nothing changed, that
+      // picture is the right one, and drawing the scene again would cost a whole frame on every flush.
+      if (always && fresh) startNodeFrame(renderer);
       frame.render();
       gpuTimer.afterFrame();
       drawCalls = renderer.info.render.drawCalls;
@@ -722,6 +733,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       // One after the other: two shader compiles at once on one renderer left it drawing nothing to the canvas.
       // The light lands last, with no frame between it and the pipeline's tone mapping, which is tuned to it:
       // the sky-lit sun drawn without its exposure would flash the frame white, and Low's under it dark.
+      // The canopy trees' material joins the scene first, so the lighting's precompile builds its shaders (M5.5-08).
+      terrainRoot?.decor.prepare(decorLook(preset));
       const ready = await lighting.prepare(preset);
       if (ready && mine === presetRequest) await sky.setPreset(preset);
       if (ready && mine === presetRequest) await frame.setPreset(preset);
@@ -730,10 +743,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         shownPreset = preset;
         terrainRoot?.water.show(preset);
         terrainRoot?.roads.setWakes(featureOn("waterMaterial", preset, backend));
+        // The ground's cover is a uniform; the decoration builds each chunk again in the new look.
+        setGroundCover(featureOn("groundCover", preset, backend));
+        terrainRoot?.decor.setLook(decorLook(preset));
       }
       dirty = true;
     },
     lighting: () => lighting.report(),
+    showShadows(on) {
+      lighting.showShadows(on);
+      dirty = true;
+    },
     sky: () => sky.report(),
     pipeline: () => frame.report(),
     water: () => terrainRoot?.water.look() ?? null,

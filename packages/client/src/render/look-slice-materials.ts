@@ -33,53 +33,16 @@ import {
   select,
   smoothstep,
   step,
-  texture,
   vec2,
   vec3,
 } from "three/tsl";
 import { SLICE_CODES as SLICE_SURFACE } from "../theme/model";
-import { Color, DataTexture, LinearFilter, RGBAFormat, RepeatWrapping, type Node } from "three/webgpu";
+import { Color, type Node } from "three/webgpu";
+import { tableCell, tableNoise } from "./noise";
 
 type F = Node<"float">;
 type V2 = Node<"vec2">;
 type V3 = Node<"vec3">;
-
-const NOISE_TABLE = 256;
-let table: DataTexture | null = null;
-
-/** 256 x 256 random lattice values in four channels, from a fixed xorshift: the same on every machine. */
-function noiseTable(): DataTexture {
-  if (table) return table;
-  const data = new Uint8Array(NOISE_TABLE * NOISE_TABLE * 4);
-  let seed = 0x2545f491;
-  for (let i = 0; i < data.length; i++) {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    data[i] = seed >>> 24;
-  }
-  table = new DataTexture(data, NOISE_TABLE, NOISE_TABLE, RGBAFormat);
-  table.wrapS = RepeatWrapping;
-  table.wrapT = RepeatWrapping;
-  table.magFilter = LinearFilter;
-  table.minFilter = LinearFilter;
-  table.generateMipmaps = false;
-  table.needsUpdate = true;
-  return table;
-}
-
-/** Smooth value noise in four channels at `p`, in lattice cells. */
-function tableNoise(p: V2) {
-  const i = floor(p);
-  const f = p.sub(i);
-  const u = f.mul(f).mul(float(3).sub(f.mul(2)));
-  return texture(noiseTable(), fract(i.mul(1 / NOISE_TABLE)).add(u.add(0.5).mul(1 / NOISE_TABLE))).level(float(0));
-}
-
-/** One lattice cell's four values, unfiltered. */
-function tableCell(i: V2) {
-  return texture(noiseTable(), fract(i.mul(1 / NOISE_TABLE)).add(0.5 / NOISE_TABLE)).level(float(0));
-}
 
 /** Anti-aliased repeating line every `period` along `coord`, `halfWidth` either side of it. */
 function gridLine(coord: F, period: number, halfWidth: number): F {

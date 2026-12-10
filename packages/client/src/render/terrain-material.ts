@@ -1,6 +1,7 @@
 // Terrain colour, in TSL so the same material compiles to WGSL on WebGPU and
-// GLSL on the WebGL 2 fallback. Readable, not pretty: colour says height and
-// steepness. Fertile land and ore are not drawn: as hard 0 or 1 patches they
+// GLSL on the WebGL 2 fallback. At Low, readable, not pretty: colour says
+// height and steepness. At Balanced and High the ground's cover takes over
+// (ground-cover.ts): sand, meadow, scrub and rock. Fertile land and ore are not drawn: as hard 0 or 1 patches they
 // spotted the map, so they wait for a resources overlay. Forest shows as
 // trees (decor.ts) near the camera, and further out, where trees are not
 // drawn, as a canopy colour read from the forest mask through a filtered
@@ -14,6 +15,7 @@ import { DECOR, MATERIALS } from "./config";
 import { lookSlice } from "./look-slice";
 import { litMaterial, setFinish, type LitMaterial } from "./materials";
 import { natural } from "./look-slice-materials";
+import { coverColour } from "./ground-cover";
 
 /** Vertex attribute holding the surface height a vertex belongs to. See `ChunkGeometry`. */
 export const SURFACE_HEIGHT_ATTRIBUTE = "surfaceHeight";
@@ -101,12 +103,18 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const above = attribute<"float">(SURFACE_HEIGHT_ATTRIBUTE, "float").sub(waterLevel);
   const up = clamp(normalWorld.y, 0, 1);
 
-  let land: Node<"vec3"> = rgb(PALETTE.grass);
-  land = mix(land, rgb(PALETTE.upland), smoothstep(BANDS.uplandFrom, BANDS.uplandTo, above));
-  land = mix(rgb(PALETTE.sand), land, smoothstep(0, BANDS.beachTop, above));
+  const upland = { colour: rgb(PALETTE.upland), amount: smoothstep(BANDS.uplandFrom, BANDS.uplandTo, above) };
+  const snow = { colour: rgb(PALETTE.snow), amount: smoothstep(BANDS.snowFrom, BANDS.snowTo, above).mul(up) };
+  // Low's colours: by height and steepness alone.
+  let low: Node<"vec3"> = rgb(PALETTE.grass);
+  low = mix(low, upland.colour, upland.amount);
+  low = mix(rgb(PALETTE.sand), low, smoothstep(0, BANDS.beachTop, above));
   const steep = float(1).sub(smoothstep(ROCK_NORMAL_Y.from, ROCK_NORMAL_Y.to, up));
-  land = mix(land, rgb(PALETTE.rock), steep);
-  land = mix(land, rgb(PALETTE.snow), smoothstep(BANDS.snowFrom, BANDS.snowTo, above).mul(up));
+  low = mix(low, rgb(PALETTE.rock), steep);
+  low = mix(low, snow.colour, snow.amount);
+  // Balanced and High draw the ground's cover in its place (ground-cover.ts, M5.5-08).
+  const cover = coverColour(terrain, low, above, upland, snow);
+  let land = cover.colour;
 
   // The canopy stand-in: forest takes the canopy colour where its trees are
   // too far away to draw, fading in as they fade out.
@@ -130,6 +138,9 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const colour = mix(lookSlice() ? natural(land) : land, bed, underwater);
   material.colorNode = faded ? mix(colour, rgb(faded.to), faded.amount) : colour;
   material.name = faded ? "terrain faded" : "terrain";
-  material.addEventListener("dispose", () => forestMap.dispose());
+  material.addEventListener("dispose", () => {
+    forestMap.dispose();
+    cover.dispose();
+  });
   return material;
 }
