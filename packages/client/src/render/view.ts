@@ -299,7 +299,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // The sky's light on the city at Balanced and High (M5.5-05), baked from the sky at the first switch to them.
   lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
   /** How `preset` draws the decoration (M5.5-08). */
-  const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend) });
+  const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend), yard: featureOn("yardTrees", preset, backend) });
   setGroundCover(false);
   setRoadSurfaces(false);
   /** Counts preset switches, so a switch that ends after a later one does not land. */
@@ -415,7 +415,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     roads.setWakes(featureOn("waterMaterial", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
-    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null), decorLook(lighting.preset()));
+    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null), decorLook(lighting.preset()), (chunk) => buildingsLayer?.yardSpots(chunk) ?? null);
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;
     cells?.setBand(band);
     cells?.setVisible(cellsVisible);
@@ -430,6 +430,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       });
     // Buildings stand on the ground as the nearest terrain draws it, so it never comes up through a wall.
     const buildings = buildingSource ? createBuildingLayer(scene, buildingSource, NORTH_AMERICAN, (x, z) => surfaceHeightAt(terrain, x, z, TERRAIN_LODS[0]?.segments ?? 32)) : null;
+    buildings?.setYardDetail(featureOn("yardDetail", shownPreset, backend));
     buildingsLayer = buildings;
 
     terrainRoot = {
@@ -750,6 +751,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // So are the road surfaces (M5.5-07).
         setRoadSurfaces(featureOn("roadSurfaces", preset, backend));
         terrainRoot?.decor.setLook(decorLook(preset));
+        // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).
+        terrainRoot?.buildings?.setYardDetail(featureOn("yardDetail", preset, backend));
       }
       dirty = true;
     },

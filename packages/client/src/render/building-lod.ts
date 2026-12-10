@@ -494,12 +494,25 @@ export function splitFacadeUse(up: number): { up: number; use: number } {
   return { up: up - use * USE_STRIDE, use };
 }
 
-/** The colours no building tints, as sRGB hex. */
+/** The colours no building tints, as sRGB hex: the glass and the lot ground's (theme/theme.ts, `fixed`). */
 export interface FixedColours {
   glass: number;
   paving: number;
-  leaves: number;
-  bark: number;
+  hedge: number;
+  lawn: number;
+  asphalt: number;
+  concrete: number;
+  fence: number;
+}
+
+/**
+ * An item's colour for each `SURFACE` and slice code, by its number: its own
+ * tints, the fixed colours, then the vertical slice's surfaces, which only
+ * its models have (theme/model.ts, SLICE_SURFACE): cladding in the wall's
+ * colour, paint, tyres, canvas and windscreens.
+ */
+function surfaceColours(item: MergedItem, fixed: FixedColours): [number, number, number, number][] {
+  return [item.wall, item.roof, item.trim, fixed.glass, fixed.paving, fixed.hedge, fixed.lawn, fixed.asphalt, fixed.concrete, fixed.fence, item.wall, 0x9a9da1, 0x1a1a1b, 0x8e1b23, fixed.glass].map(rgbaOf);
 }
 
 /**
@@ -593,8 +606,7 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
     const m = item.model;
     const c = Math.cos(item.angle);
     const s = Math.sin(item.angle);
-    // Then the vertical slice's surfaces (theme/model.ts, SLICE_SURFACE), which only its models have: lawn, cladding, paint, tyres, canvas, fence, windscreen.
-    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark), rgbaOf(0x5a8431), rgbaOf(item.wall), rgbaOf(0x9a9da1), rgbaOf(0x1a1a1b), rgbaOf(0x8e1b23), rgbaOf(item.trim), rgbaOf(fixed.glass)];
+    const bySurface = surfaceColours(item, fixed);
     const n = m.surfaces.length;
     for (let k = 0; k < n; k++) {
       place(item, m.positions[k * 3] ?? 0, m.positions[k * 3 + 1] ?? 0, m.positions[k * 3 + 2] ?? 0, at, 0);
@@ -658,7 +670,7 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
   let v = 0;
   let i = 0;
   for (const item of items) {
-    const bySurface = [rgbaOf(item.wall), rgbaOf(item.roof), rgbaOf(item.trim), rgbaOf(fixed.glass), rgbaOf(fixed.paving), rgbaOf(fixed.leaves), rgbaOf(fixed.bark)];
+    const bySurface = surfaceColours(item, fixed);
     const roof = rgbaOf(item.roof);
     const used = USE_STRIDE * (item.use ?? IN_USE);
     for (const e of massesFor(item)) {

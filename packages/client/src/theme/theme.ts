@@ -51,10 +51,11 @@ export interface Theme {
    * Colours no building tints. `glass` is the glass of skylights and saw
    * roofs, and `glassTints` the glass of windows, one tint per building by
    * its look (render/building-tint.ts). `sky` is what the glass reflects,
-   * lighter towards the top of each pane. `leaves` and `bark` colour a
-   * yard tree (issue #503).
+   * lighter towards the top of each pane. `paving`, `hedge`, `lawn`,
+   * `asphalt`, `concrete` and `fence` colour the lot ground round a building
+   * (M5.5-09), and `bays` the lines between parking bays on its asphalt.
    */
-  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; leaves: number; bark: number };
+  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; hedge: number; lawn: number; asphalt: number; concrete: number; fence: number; bays: number };
   /**
    * Each of the model's surfaces' finish, at a preset with physically based
    * materials (render/materials.ts, M5.5-05). One material draws every

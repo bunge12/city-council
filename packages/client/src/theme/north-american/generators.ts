@@ -8,7 +8,12 @@
 //
 // The kits below are the shapes the generators share: a house, a plex built
 // as one large house, a row of units, a block, a tower on a podium, a shed
-// and a tank farm. A house or a plex has trees in its yard (issue #503).
+// and a tank farm. Every model covers its whole lot with ground (M5.5-09):
+// a house or a plex stands on a lawn with a drive, paths and a fenced or
+// hedged back yard, and leaves spots for the yard trees the decoration
+// plants (render/decor.ts); shops and offices on asphalt with parking bays,
+// factories on a concrete yard, towers on a paved plaza, each with a grass
+// verge along the sidewalk broken where a drive comes in.
 
 import { FACADE, ModelBuilder, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
@@ -29,7 +34,7 @@ export const BASE_DEPTH = 13;
 /** Height of the base above the ground at its highest corner. */
 const BASE_TOP = 0.3;
 
-const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING, leaves: LEAVES, bark: BARK } = SURFACE;
+const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING, hedge: HEDGE, lawn: LAWN, asphalt: ASPHALT, concrete: CONCRETE, fence: FENCE } = SURFACE;
 
 /**
  * Whether the vertical slice's parts are on (M5.5-02, render/look-slice.ts): `?look=slice` only, set before any
@@ -61,9 +66,96 @@ function base(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): 
   b.box(x0, x1, -BASE_DEPTH, BASE_TOP, z0, z1, TRIM, TRIM);
 }
 
-/** Paving at street level over x0..x1, z0..z1: a drive, a yard or a car park. */
+/** Paving at street level over x0..x1, z0..z1: a drive, a path or a forecourt. It lies over the lot's ground. */
 function paving(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): void {
   b.box(x0, x1, -BASE_DEPTH, 0.12, z0, z1, PAVING, PAVING);
+}
+
+// The lot's ground (M5.5-09). Each layer lies a few centimetres over the one
+// under it, so none of them fights another for the same pixels: the cover
+// over the whole lot, then the verges and parking bays, then the paving.
+
+/** The height of the ground that covers a whole lot. */
+const COVER_TOP = 0.04;
+/** The height of a verge or a row of parking bays, over the cover. */
+const OVER_TOP = 0.08;
+/** Metres from a verge's road edge to its lot edge. */
+const VERGE = 1.5;
+/** Metres a parking bay is wide and deep, and an aisle between rows. */
+const BAY = { wide: 2.6, deep: 5, aisle: 6.5 } as const;
+/** Metres a car park's entrance is wide, between the verges either side of it. */
+const ENTRANCE = 7;
+
+/** What covers a lot that is not a house's: a lawn, asphalt for a car park, concrete for a yard, or a paved plaza. */
+export type LotGround = "lawn" | "parking" | "yard" | "plaza";
+
+const GROUND_SURFACE: Record<LotGround, Surface> = { lawn: LAWN, parking: ASPHALT, yard: CONCRETE, plaza: PAVING };
+
+/** `surface` over the whole lot, reaching down as a base does, so on a slope it meets the ground. */
+function lotCover(b: ModelBuilder, lot: Lot, surface: Surface): void {
+  b.box(-lot.w / 2, lot.w / 2, -BASE_DEPTH, COVER_TOP, -lot.d / 2, lot.d / 2, surface, surface);
+}
+
+/**
+ * A grass verge along the front of the lot (`side` 1) or its back (-1), where it meets the sidewalk, broken by
+ * `gaps`, each an x0..x1 where a drive comes in. A piece under a metre long is left out.
+ */
+function verge(b: ModelBuilder, lot: Lot, side: 1 | -1, gaps: readonly (readonly [number, number])[]): void {
+  const edge = (side * lot.d) / 2;
+  const [z0, z1] = side > 0 ? [edge - VERGE, edge] : [edge, edge + VERGE];
+  let x = -lot.w / 2;
+  for (const [a, c] of [...gaps].sort((p, q) => p[0] - q[0])) {
+    if (a - x >= 1) b.box(x, a, -BASE_DEPTH, OVER_TOP, z0, z1, LAWN, LAWN);
+    x = Math.max(x, c);
+  }
+  if (lot.w / 2 - x >= 1) b.box(x, lot.w / 2, -BASE_DEPTH, OVER_TOP, z0, z1, LAWN, LAWN);
+}
+
+/** An entrance `ENTRANCE` wide at the side `side` of x0..x1 (-1 the low end, 1 the high), or all of it if it is narrower. */
+function entrance(x0: number, x1: number, side: -1 | 1): readonly [number, number] {
+  if (x1 - x0 <= ENTRANCE) return [x0, x1];
+  return side > 0 ? [x1 - ENTRANCE, x1] : [x0, x0 + ENTRANCE];
+}
+
+/** A row of parking bays over x0..x1, z0..z1, the bays side by side along x with painted lines between them. */
+function bayRow(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): void {
+  if (x1 - x0 < BAY.wide) return;
+  b.face(
+    [
+      [x0, OVER_TOP, z0],
+      [x1, OVER_TOP, z0],
+      [x1, OVER_TOP, z1],
+      [x0, OVER_TOP, z1],
+    ],
+    ASPHALT,
+    [(x0 + x1) / 2, 0, (z0 + z1) / 2],
+    facade(FACADE.bays, BAY.wide, 1),
+    OVER_TOP,
+  );
+}
+
+/**
+ * Parking bays over x0..x1 between a building at z = `from` and the far side of the car park at `to`, on its
+ * asphalt: a row of bays against the building, an aisle, then rows two deep back to back each with an aisle beyond
+ * it, so every bay opens on an aisle and the last aisle runs along the far side.
+ */
+function carPark(b: ModelBuilder, x0: number, x1: number, from: number, to: number): void {
+  const dir = to >= from ? 1 : -1;
+  const room = () => (to - z) * dir;
+  const row = (at: number) => bayRow(b, x0, x1, Math.min(at, at + dir * BAY.deep), Math.max(at, at + dir * BAY.deep));
+  let z = from;
+  if (room() < BAY.deep + BAY.aisle) return;
+  row(z);
+  z += dir * (BAY.deep + BAY.aisle);
+  while (room() >= BAY.deep + BAY.aisle) {
+    row(z);
+    z += dir * BAY.deep;
+    if (room() >= BAY.deep + BAY.aisle) {
+      row(z);
+      z += dir * BAY.deep;
+    }
+    z += dir * BAY.aisle;
+  }
 }
 
 /**
@@ -136,9 +228,6 @@ function plantRoom(b: ModelBuilder, x0: number, x1: number, z0: number, z1: numb
 
 // The kits.
 
-/** Which yard trees a house or plex has (issue #503). */
-export type YardTrees = "none" | "back" | "both";
-
 export interface HouseVariant {
   floors: 1 | 2;
   /** `gable` has its ridge along the road, `side-gable` a gable end to the road. */
@@ -158,70 +247,95 @@ export interface HouseVariant {
   /** A gabled wing a step forward of the front wall, at the end away from the garage. Ridge along the road only. */
   wing: boolean;
   chimney: boolean;
-  /** A tree behind the house, or one behind and one in front. */
-  trees: YardTrees;
-  /** Its trees are conifers. */
-  conifer: boolean;
+  /** Spots in its yard where the decoration plants trees (M5.5-09). */
+  trees: boolean;
 }
 
 /** A rectangle in a model's frame: x0, x1, z0, z1. */
 type Rect = readonly [number, number, number, number];
 
 /**
- * A yard tree (issue #503): a trunk under a broadleaf crown of radius `r`,
- * round as the decorative trees are, or under a cone. Each crown is closed
- * all round. The trunk reaches from the crown down as far as the base does,
- * so on a lot that slopes away from its highest corner it still meets the
- * ground.
+ * Leaves a spot for a yard tree of crown radius `r` at (x, z) if the crown
+ * clears `body`, the building with its eaves, porch and garage, by 0.3 m and
+ * the trunk stands off every drive and path (M5.5-09). Returns whether it did.
  */
-function tree(b: ModelBuilder, x: number, z: number, r: number, conifer: boolean): void {
-  if (conifer) {
-    const low = 1.3;
-    b.prism(x, z, 0.16, -BASE_DEPTH, low + 0.5, 5, BARK, null);
-    b.dome(x, z, r, low, -0.35, 7, 1, LEAVES);
-    b.dome(x, z, r, low, r * 2.3, 7, 1, LEAVES);
-  } else {
-    const waist = 2 + r * 0.6;
-    b.prism(x, z, 0.2, -BASE_DEPTH, waist, 5, BARK, null);
-    b.dome(x, z, r, waist, -r * 0.6, 7, 2, LEAVES);
-    b.dome(x, z, r, waist, r * 1.1, 7, 2, LEAVES);
-  }
-}
-
-/**
- * Plants a tree of radius `r` at (x, z) if its crown clears `body`, the
- * building with its eaves, porch and garage, by 0.3 m and its trunk stands
- * off every drive. Returns whether it did.
- */
-function plant(b: ModelBuilder, body: Rect, drives: readonly Rect[], x: number, z: number, r: number, conifer: boolean): boolean {
+function treeSpot(b: ModelBuilder, body: Rect, paved: readonly Rect[], x: number, z: number, r: number): boolean {
   const [x0, x1, z0, z1] = body;
   const clear = x + r <= x0 - 0.3 || x - r >= x1 + 0.3 || z + r <= z0 - 0.3 || z - r >= z1 + 0.3;
-  const onDrive = drives.some(([a, c, e, f]) => x >= a - 0.5 && x <= c + 0.5 && z >= e - 0.5 && z <= f + 0.5);
-  if (!clear || onDrive) return false;
-  tree(b, x, z, r, conifer);
+  const onPaving = paved.some(([a, c, e, f]) => x >= a - 0.8 && x <= c + 0.8 && z >= e - 0.8 && z <= f + 0.8);
+  if (!clear || onPaving) return false;
+  b.treeSpot(x, z, r);
   return true;
 }
 
 /**
- * The yard trees of a lot: behind the building, at the side `side` (-1 or
- * 1) and, on a lot wide enough, at the other side too; and with `both`, in
- * front at the side away from the drive where the front yard has room. Each
- * stays inside the lot.
+ * The spots for a lot's yard trees: in the back yard at the side `side` (-1
+ * or 1) and, on a lot wide enough, at the other side too; and in the front
+ * yard at each side where it has room. Each stays inside the lot. The
+ * decoration plants one to three of them (render/decor.ts, `yardTrees`).
  */
-function yardTrees(b: ModelBuilder, lot: Lot, body: Rect, drives: readonly Rect[], trees: YardTrees, conifer: boolean, side: -1 | 1): void {
-  if (trees === "none") return;
+function treeSpots(b: ModelBuilder, lot: Lot, body: Rect, paved: readonly Rect[], side: -1 | 1): void {
   const back = body[2] + lot.d / 2;
   const r = Math.min(2.6, (back - 1.2) / 2, lot.w / 2 - 0.6);
   if (r >= 1.4) {
     const z = -lot.d / 2 + 0.4 + r;
     const x = lot.w / 2 - 0.4 - r;
-    plant(b, body, drives, side * x, z, r, conifer);
-    if (lot.w >= 20) plant(b, body, drives, -side * x, z, r * 0.85, !conifer);
+    treeSpot(b, body, paved, side * x, z, r);
+    if (lot.w >= 14) treeSpot(b, body, paved, -side * x, z, r * 0.85);
   }
-  if (trees !== "both") return;
-  const f = Math.min(1.8, lot.w / 2 - 0.6);
+  const f = Math.min(1.8, lot.w / 2 - 0.6, (lot.d / 2 - body[3] - 0.4) / 2);
+  if (f < 1.2) return;
   const z = lot.d / 2 - 0.4 - f;
-  plant(b, body, drives, side * (lot.w / 2 - 0.4 - f), z, f, conifer);
+  for (const s of [side, -side]) treeSpot(b, body, paved, s * (lot.w / 2 - 0.4 - f), z, f);
+}
+
+/** Where a house or plex stands on its lot, for the ground round it. */
+interface Yard {
+  /** The building's walls, with its garages: x0..x1 along the road, z0 at the back to z1 at the front. */
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  /** Where the back yard's fence or hedge comes in to meet the building's sides. */
+  zc: number;
+  /** Each front door's x, and the z its step comes out to. */
+  doors: readonly number[];
+  step: number;
+  /** A hedge round the back yard, not a fence. */
+  hedge: boolean;
+}
+
+/**
+ * A house's or plex's lot (M5.5-09): a lawn over all of it, a path from each
+ * door to the sidewalk unless a drive runs there, and a fence or a hedge
+ * round the back yard, along the back and up both sides, and in to the
+ * building's walls behind the drives. Returns the paths. Slop New York has
+ * no suburbs: written here, from the vertical slice's (M5.5-02).
+ */
+function houseLot(b: ModelBuilder, lot: Lot, yard: Yard, drives: readonly Rect[]): Rect[] {
+  const hw = lot.w / 2;
+  const hd = lot.d / 2;
+  lotCover(b, lot, LAWN);
+  const paths: Rect[] = [];
+  for (const door of yard.doors) {
+    const p: Rect = [door - 0.55, door + 0.55, yard.step, hd];
+    if (drives.some(([a, c]) => p[1] > a - 0.2 && p[0] < c + 0.2)) continue;
+    b.box(p[0], p[1], -BASE_DEPTH, 0.1, p[2], p[3], PAVING, PAVING);
+    paths.push(p);
+  }
+  const run = (x0: number, x1: number, z0: number, z1: number) => {
+    if (yard.hedge) b.box(x0 - 0.3, x1 + 0.3, 0, 1.25, z0 - 0.3, z1 + 0.3, HEDGE, HEDGE);
+    else b.box(x0, x1, 0, 1.6, z0, z1, FENCE, FENCE);
+  };
+  const t = 0.04;
+  const e = yard.hedge ? 0.55 : 0.12;
+  const zc = yard.zc;
+  run(-hw + e, hw - e, -hd + e - t, -hd + e + t);
+  run(-hw + e - t, -hw + e + t, -hd + e, zc);
+  run(hw - e - t, hw - e + t, -hd + e, zc);
+  if (yard.x0 > -hw + e + 0.3) run(-hw + e, yard.x0, zc - t, zc + t);
+  if (yard.x1 < hw - e - 0.3) run(yard.x1, hw - e, zc - t, zc + t);
+  return paths;
 }
 
 /** A porch across x0..x1 in front of a wall at z1: a deck, a roof on two posts. */
@@ -296,7 +410,9 @@ function mirrored(m: ModelArrays): ModelArrays {
     indices[k + 1] = indices[k + 2] ?? 0;
     indices[k + 2] = t;
   }
-  return { ...m, positions, normals, indices };
+  const treeSpots = m.treeSpots?.slice();
+  for (let k = 0; treeSpots && k < treeSpots.length; k += 3) treeSpots[k] = -(treeSpots[k] ?? 0);
+  return { ...m, positions, normals, indices, ...(treeSpots ? { treeSpots } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */
@@ -337,59 +453,21 @@ export function house(lot: Lot, v: HouseVariant): ModelArrays {
     drives.push(garage(b, g0, g0 + 3.6, z1, lot.d / 2));
     right = g0 + 3.85;
   } else if (room - x1 >= 2.6) {
+    // A parking pad beside the house.
     drives.push(drive(b, x1 + 0.6, x1 + 2.6, z1 - 3, lot.d / 2));
   } else {
-    drives.push(drive(b, x0 + 0.6, x0 + 1.8, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
+    // No room beside the house: the drive is a parking pad in the front yard.
+    drives.push(drive(b, x0 + 0.4, x0 + 3, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
   }
-  yardTrees(b, lot, [x0 - 0.4, right, z0 - 0.4, front], drives, v.trees, v.conifer, -1);
-  if (slice) {
-    const door = porched ? (p0 + p1) / 2 : (x0 + x1) / 2;
-    const garageBack = hasGarage ? z1 - 6.5 : Infinity;
-    houseLot(b, lot, { x0, x1, z0, z1, front: porched ? z1 + 1.8 : z1, right: garageBack <= Math.max(z0 + 0.5, z1 - 3.5) ? right : x1, door }, drives, [x0 - 0.4, right, z0 - 0.4, front], v);
-  }
+  const garageBack = hasGarage ? z1 - 6.5 : Infinity;
+  const zc = Math.max(z0 + 0.5, z1 - 3.5);
+  const paths = houseLot(b, lot, { x0, x1: garageBack <= zc ? right : x1, z0, z1, zc, doors: [porched ? (p0 + p1) / 2 : (x0 + x1) / 2], step: porched ? z1 + 1.8 : z1, hedge: v.chimney }, drives);
+  if (v.trees) treeSpots(b, lot, [x0 - 0.4, right, z0 - 0.4, front], [...drives, ...paths], -1);
+  // The vertical slice's car on the drive (M5.5-02), nose to the road, where the drive is long and wide enough. Parked cars are issue #663.
+  const pad = drives[0];
+  if (slice && pad && pad[3] - pad[2] >= 5.6 && pad[1] - pad[0] >= 2.3) car(b, (pad[0] + pad[1]) / 2, pad[3] - 0.6 - 2.25);
   const m = b.build();
   return v.mirror ? mirrored(m) : m;
-}
-
-/**
- * The vertical slice's lot round a house (M5.5-02): a lawn over the whole lot, a path from the door to the
- * sidewalk, a fence or a hedge round the back yard, a street tree at the front corner away from the drive, and a
- * car parked on the drive. Slop New York has no suburbs: written here.
- */
-function houseLot(
-  b: ModelBuilder,
-  lot: Lot,
-  house: { x0: number; x1: number; z0: number; z1: number; front: number; right: number; door: number },
-  drives: readonly Rect[],
-  body: Rect,
-  v: HouseVariant,
-): void {
-  const hw = lot.w / 2;
-  const hd = lot.d / 2;
-  b.box(-hw, hw, -BASE_DEPTH, 0.06, -hd, hd, SLICE_SURFACE.lawn, SLICE_SURFACE.lawn);
-  // The path, unless the drive is where it would run.
-  const p0 = house.door - 0.55;
-  const p1 = house.door + 0.55;
-  if (!drives.some(([a, c]) => p1 > a && p0 < c)) b.box(p0, p1, -BASE_DEPTH, 0.1, house.front, hd, PAVING, PAVING);
-  // The back yard's fence or hedge: along the back, up both sides to behind the drive, and in to the house's walls.
-  const zc = Math.max(house.z0 + 0.5, house.z1 - 3.5);
-  const hedge = v.chimney;
-  const run = (x0: number, x1: number, z0: number, z1: number) => {
-    if (hedge) b.box(x0 - 0.3, x1 + 0.3, 0, 1.25, z0 - 0.3, z1 + 0.3, LEAVES, LEAVES);
-    else b.box(x0, x1, 0, 1.6, z0, z1, SLICE_SURFACE.fence, SLICE_SURFACE.fence);
-  };
-  const t = 0.04;
-  const e = hedge ? 0.55 : 0.12;
-  run(-hw + e, hw - e, -hd + e - t, -hd + e + t);
-  run(-hw + e - t, -hw + e + t, -hd + e, zc);
-  run(hw - e - t, hw - e + t, -hd + e, zc);
-  if (house.x0 > -hw + e + 0.3) run(-hw + e, house.x0, zc - t, zc + t);
-  if (house.right < hw - e - 0.3) run(house.right, hw - e, zc - t, zc + t);
-  // A street tree at the front corner away from the drive.
-  if (v.trees !== "both") plant(b, body, drives, -hw + 2, hd - 1.6, 1.9, false);
-  // A car on the drive, nose to the road, where the drive is long and wide enough.
-  const drive = drives[0];
-  if (drive && drive[3] - drive[2] >= 5.6 && drive[1] - drive[0] >= 2.3) car(b, (drive[0] + drive[1]) / 2, drive[3] - 0.6 - 2.25);
 }
 
 /** A parked car centred on (x, z), along z: a body in paint, a glass cabin with a painted roof, four tyres. */
@@ -425,8 +503,8 @@ export interface PlexVariant {
   front: number;
   spacing: number;
   chimney: boolean;
-  trees: YardTrees;
-  conifer: boolean;
+  /** Spots in its yard where the decoration plants trees (M5.5-09). */
+  trees: boolean;
 }
 
 /**
@@ -459,12 +537,18 @@ export function plex(lot: Lot, v: PlexVariant): ModelArrays {
     p1 -= ww + 0.3;
     front = z1 + 2.5;
   }
-  if (v.entries === "full") porch(b, p0, p1, z1);
-  else if (v.entries === "middle") porch(b, -2 + (x0 + x1) / 2, 2 + (x0 + x1) / 2, z1);
-  else {
+  let doors: number[];
+  if (v.entries === "full") {
+    porch(b, p0, p1, z1);
+    doors = [p0 + 1.5, p1 - 1.5];
+  } else if (v.entries === "middle") {
+    porch(b, -2 + (x0 + x1) / 2, 2 + (x0 + x1) / 2, z1);
+    doors = [(x0 + x1) / 2];
+  } else {
     const each = Math.min(3.2, (p1 - p0) / 2 - 0.5);
     porch(b, p0, p0 + each, z1);
     porch(b, p1 - each, p1, z1);
+    doors = [p0 + each / 2, p1 - each / 2];
   }
   front = Math.max(front, z1 + 1.9);
   if (v.chimney) {
@@ -480,7 +564,9 @@ export function plex(lot: Lot, v: PlexVariant): ModelArrays {
     drives.push(drive(b, x0 - 2.6, x0 - 0.6, z1 - 4, lot.d / 2));
     if (!one) drives.push(drive(b, x1 + 0.6, x1 + 2.6, z1 - 4, lot.d / 2));
   }
-  yardTrees(b, lot, [left, right, z0 - 0.4, front], drives, v.trees, v.conifer, 1);
+  const zc = Math.max(z0 + 0.5, z1 - (v.garages ? 6.8 : 4.5));
+  const paths = houseLot(b, lot, { x0: left + 0.4, x1: right - 0.4, z0, z1, zc, doors, step: z1 + 1.8, hedge: v.chimney }, drives);
+  if (v.trees) treeSpots(b, lot, [left, right, z0 - 0.4, front], [...drives, ...paths], 1);
   return b.build();
 }
 
@@ -497,9 +583,13 @@ export interface RowVariant {
   spacing: number;
 }
 
-/** A row of units side by side: townhomes, shops with flats over them. */
-export function row(lot: Lot, v: RowVariant): ModelArrays {
+/**
+ * A row of units side by side: townhomes, shops with flats over them. Townhomes stand on a lawn with a path from
+ * each stoop and a fence round each back yard; shops on `ground` behind a paved front.
+ */
+export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): ModelArrays {
   const b = new ModelBuilder();
+  lotCover(b, lot, v.shops ? GROUND_SURFACE[lotGround] : LAWN);
   const side = lot.w >= 16 ? 0.8 : 0.4;
   const x0 = -lot.w / 2 + side;
   const x1 = lot.w / 2 - side;
@@ -529,7 +619,18 @@ export function row(lot: Lot, v: RowVariant): ModelArrays {
     // No eave along the row: a unit's eave would hang over its neighbour's slope and leave a slit to see into the roof through.
     if (v.roof === "gable") b.gable(a, c, z0, uz1, top, Math.min(each, uz1 - z0) * 0.42, false, ROOF, WALL, 0);
     else flatRoof(b, a, c, z0, uz1, top, 0.2);
-    if (!v.shops) b.box(a + each * 0.2, a + each * 0.2 + 1.4, -BASE_DEPTH, BASE_TOP + 0.2, uz1, uz1 + 1.2, TRIM, TRIM);
+    if (!v.shops) {
+      b.box(a + each * 0.2, a + each * 0.2 + 1.4, -BASE_DEPTH, BASE_TOP + 0.2, uz1, uz1 + 1.2, TRIM, TRIM);
+      b.box(a + each * 0.2 + 0.15, a + each * 0.2 + 1.25, -BASE_DEPTH, 0.1, uz1 + 1.2, lot.d / 2, PAVING, PAVING);
+    }
+  }
+  if (v.shops) paving(b, -lot.w / 2, lot.w / 2, z1 - 0.8, lot.d / 2);
+  else if (z0 + lot.d / 2 >= 2) {
+    // Each unit's back yard, fenced along the back and from its neighbours'.
+    const fence = (fx0: number, fx1: number, fz0: number, fz1: number) => b.box(fx0, fx1, 0, 1.6, fz0, fz1, FENCE, FENCE);
+    const zb = -lot.d / 2 + 0.12;
+    fence(x0, x1, zb - 0.04, zb + 0.04);
+    for (let i = 0; i <= units; i++) fence(x0 + i * each - 0.04, x0 + i * each + 0.04, zb, z0);
   }
   return b.build();
 }
@@ -558,9 +659,14 @@ export interface BlockVariant {
   setback?: number;
 }
 
-/** One block of several floors: apartments, shops, offices, a main street block. */
-export function block(lot: Lot, v: BlockVariant): ModelArrays {
+/**
+ * One block of several floors: apartments, shops, offices, a main street block. Apartments stand on a lawn with a
+ * path to the door; the rest on `ground` with a paved front and, where the lot runs back far enough, parking bays
+ * behind.
+ */
+export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"): ModelArrays {
   const b = new ModelBuilder();
+  lotCover(b, lot, GROUND_SURFACE[ground]);
   const side = Math.min(v.side, lot.w * 0.15);
   const x0 = -lot.w / 2 + side;
   const x1 = lot.w / 2 - side;
@@ -599,7 +705,10 @@ export function block(lot: Lot, v: BlockVariant): ModelArrays {
     const zm = (q0 + q1) / 2;
     plantRoom(b, xm - w / 2, xm + w / 2, zm - d / 2, zm + d / 2, roofY + 0.4, 2.6);
   }
-  if (v.forecourt) paving(b, x0, x1, z1, lot.d / 2);
+  if (ground !== "lawn") paving(b, -lot.w / 2, lot.w / 2, z1, lot.d / 2);
+  else if (v.forecourt) paving(b, x0, x1, z1, lot.d / 2);
+  else paving(b, -1, 1, z1, lot.d / 2);
+  if (ground === "parking") carPark(b, x0, x1, z0 - 0.5, -lot.d / 2 + 0.5);
   return b.build();
 }
 
@@ -624,9 +733,10 @@ export interface TowerVariant {
   split?: boolean;
 }
 
-/** A tower, alone on its lot or on a podium. */
+/** A tower, alone on its lot or on a podium, on a paved plaza. */
 export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const b = new ModelBuilder();
+  lotCover(b, lot, PAVING);
   const x0 = -lot.w / 2 + 2;
   const x1 = lot.w / 2 - 2;
   const z1 = lot.d / 2 - 3;
@@ -644,8 +754,6 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
     }
     flatRoof(b, x0, x1, z0, z1, y + 0.1, 0.3, false);
     y += 0.5;
-  } else {
-    paving(b, -lot.w / 2 + 0.5, lot.w / 2 - 0.5, z1, lot.d / 2);
   }
   const tw = (x1 - x0) * (v.podium > 0 ? v.share : 1);
   const td = (z1 - z0) * (v.podium > 0 ? v.share : 1);
@@ -718,15 +826,25 @@ export interface ShedVariant {
   /** A small office block at the front corner. */
   office: boolean;
   chimneys: number;
+  /** It stands on a through-lot (M2-14), with a road at its back as well as its front: a lane beside it joins the two. */
+  through?: boolean;
 }
 
-/** A low, wide building: a workshop, a warehouse, a factory, a store, a mall. */
-export function shed(lot: Lot, v: ShedVariant): ModelArrays {
+/**
+ * A low, wide building: a workshop, a warehouse, a factory, a store, a mall. It stands on `ground`, asphalt or a
+ * concrete yard, with parking bays in a car park in front, and a grass verge along the sidewalk broken where a drive
+ * comes in. On a through-lot a lane runs beside it, or its yard does, to a second drive from the road at its back.
+ */
+export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): ModelArrays {
   const b = new ModelBuilder();
-  const yard = v.lot === "yard";
+  lotCover(b, lot, GROUND_SURFACE[ground]);
+  // A lot one cell wide has no room for a yard beside the shed and a drive into it.
+  const yard = v.lot === "yard" && lot.w >= 16;
+  const lane = v.through && !yard ? 9 : 0;
   const x0 = -lot.w / 2 + 1;
-  const x1 = lot.w / 2 - 1 - (yard ? lot.w * 0.3 : 0);
-  const front = v.lot === "front" ? Math.min(lot.d * 0.4, 22) : 2.5;
+  const x1 = lot.w / 2 - 1 - (yard ? lot.w * 0.3 : 0) - lane;
+  // A car park in front is at least deep enough for a walk, a row of bays and its aisle, where the lot leaves 8 m for the building.
+  const front = v.lot === "front" ? Math.max(2.5, Math.min(Math.max(lot.d * 0.4, 16), 22, lot.d - 8)) : 2.5;
   const z1 = lot.d / 2 - front;
   const z0 = Math.max(-lot.d / 2 + 1, z1 - (lot.d - front - 1) * v.cover);
   const top = BASE_TOP + v.height;
@@ -784,8 +902,16 @@ export function shed(lot: Lot, v: ShedVariant): ModelArrays {
     const cx = x1 - 3 - k * 4;
     b.prism(cx, z0 + 3, 0.9, top, top + v.height * 1.4 + 4, 8, TRIM, TRIM);
   }
-  if (v.lot === "front") paving(b, -lot.w / 2 + 0.5, lot.w / 2 - 0.5, z1, lot.d / 2 - 0.5);
-  if (yard) paving(b, x1 + 0.5, lot.w / 2 - 0.5, -lot.d / 2 + 0.5, lot.d / 2 - 0.5);
+  if (v.lot === "front") {
+    // A walk along the front, then the car park out to the verge.
+    paving(b, x0, x1, z1, z1 + 2.5);
+    carPark(b, -lot.w / 2 + 1, lot.w / 2 - 1, z1 + 2.5, lot.d / 2 - VERGE);
+  }
+  // The drive comes in at the yard or the lane, or at the end away from the office.
+  // A narrow yard or lane gets an entrance as wide as any, its near side across the paved apron in front of the shed.
+  const way = entrance(yard || lane > 0 ? Math.min(x1 + 0.5, lot.w / 2 - 1 - ENTRANCE) : -lot.w / 2 + 1, lot.w / 2 - 1, 1);
+  verge(b, lot, 1, [way]);
+  if (v.through) verge(b, lot, -1, [way]);
   return b.build();
 }
 
@@ -799,10 +925,11 @@ export interface TanksVariant {
   chimneys: number;
 }
 
-/** Tanks in a yard, with a process hall at the front. */
+/** Tanks in a concrete yard, with a process hall at the front, behind a verge. */
 export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
   const b = new ModelBuilder();
-  paving(b, -lot.w / 2 + 0.5, lot.w / 2 - 0.5, -lot.d / 2 + 0.5, lot.d / 2 - 0.5);
+  lotCover(b, lot, CONCRETE);
+  verge(b, lot, 1, [entrance(-lot.w / 2 + 1, lot.w / 2 - 1, 1)]);
   const hallD = (lot.d - 2) * v.hall;
   const z1 = lot.d / 2 - 1 - hallD;
   const z0 = -lot.d / 2 + 1;
@@ -833,8 +960,8 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
 export type Generator = (lot: Lot, variant: number) => ModelArrays;
 
 /** A generator for one type, from its kit and its variants. */
-function of<V>(kit: (lot: Lot, v: V) => ModelArrays, variants: readonly V[]): { generate: Generator; models: number } {
-  return { generate: (lot, k) => kit(lot, variants[k % variants.length] as V), models: variants.length };
+function of<V>(kit: (lot: Lot, v: V, ground: LotGround) => ModelArrays, variants: readonly V[], ground: LotGround = "lawn"): { generate: Generator; models: number } {
+  return { generate: (lot, k) => kit(lot, variants[k % variants.length] as V, ground), models: variants.length };
 }
 
 const H = (floors: 1 | 2, roof: HouseVariant["roof"], porch: boolean, garage: boolean, more: Partial<HouseVariant> = {}): HouseVariant => ({
@@ -849,8 +976,7 @@ const H = (floors: 1 | 2, roof: HouseVariant["roof"], porch: boolean, garage: bo
   mirror: false,
   wing: false,
   chimney: false,
-  trees: "back",
-  conifer: false,
+  trees: true,
   ...more,
 });
 const P = (width: number, roof: PlexVariant["roof"], entries: PlexVariant["entries"], more: Partial<PlexVariant> = {}): PlexVariant => ({
@@ -865,8 +991,7 @@ const P = (width: number, roof: PlexVariant["roof"], entries: PlexVariant["entri
   front: 6.5,
   spacing: 3,
   chimney: false,
-  trees: "back",
-  conifer: false,
+  trees: true,
   ...more,
 });
 const R = (floors: number, unit: number, roof: RowVariant["roof"], stagger: boolean, shops = false, front = 4, spacing = 2.8): RowVariant => ({
@@ -913,20 +1038,20 @@ const S = (height: number, roof: ShedVariant["roof"], front: ShedVariant["front"
 export const GENERATORS: Readonly<Record<string, { generate: Generator; models: number }>> = {
   // Residential.
   // Twelve houses (issue #503): set back from 5 to 7 m, filling more or less
-  // of the lot's width, the garage on either side, some with a front wing,
-  // a chimney, a tree in front as well as behind, or conifers.
+  // of the lot's width, the garage on either side, some with a front wing or
+  // a chimney, and a hedge round the back yard where there is a chimney.
   "single-family-home": of(house, [
     H(2, "gable", true, true, { wing: true, chimney: true }),
-    H(1, "hip", false, true, { front: 7, cover: 0.9, mirror: true, trees: "both" }),
-    H(2, "side-gable", true, false, { front: 5, cover: 0.8, deep: 10, conifer: true }),
+    H(1, "hip", false, true, { front: 7, cover: 0.9, mirror: true }),
+    H(2, "side-gable", true, false, { front: 5, cover: 0.8, deep: 10 }),
     H(1, "gable", true, false, { spacing: 2.6, wing: true, mirror: true }),
     H(2, "hip", true, true, { spacing: 3.6, chimney: true, deep: 10 }),
-    H(1, "side-gable", false, true, { front: 7, spacing: 2.8, mirror: true, trees: "both" }),
-    H(2, "gable", false, true, { front: 5, cover: 0.85, mirror: true, chimney: true, conifer: true }),
-    H(1, "hip", true, false, { front: 6.5, cover: 0.75, deep: 9.5, trees: "both" }),
+    H(1, "side-gable", false, true, { front: 7, spacing: 2.8, mirror: true }),
+    H(2, "gable", false, true, { front: 5, cover: 0.85, mirror: true, chimney: true }),
+    H(1, "hip", true, false, { front: 6.5, cover: 0.75, deep: 9.5 }),
     H(2, "side-gable", false, true, { front: 6.5, deep: 9, chimney: true }),
     H(1, "gable", false, true, { front: 7, cover: 0.95, deep: 12, wing: true, mirror: true }),
-    H(2, "hip", false, false, { front: 5.5, cover: 0.8, mirror: true, trees: "both", conifer: true }),
+    H(2, "hip", false, false, { front: 5.5, cover: 0.8, mirror: true }),
     H(1, "side-gable", true, true, { spacing: 3, chimney: true }),
   ]),
   // Plexes built as one large house (issue #503): a side by side duplex
@@ -935,8 +1060,8 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   plex: of(plex, [
     P(17, "gable", "ends", { wings: true, chimney: true }),
     P(12, "hip", "ends", { garages: true }),
-    P(10, "side-gable", "full", { deep: 14, pitch: 0.5, trees: "both" }),
-    P(14, "hip", "middle", { deep: 13, chimney: true, trees: "both", conifer: true }),
+    P(10, "side-gable", "full", { deep: 14, pitch: 0.5 }),
+    P(14, "hip", "middle", { deep: 13, chimney: true }),
     P(16, "gable", "ends", { floors: 1, deep: 10, spacing: 2.8, chimney: true }),
   ]),
   townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 4, 2.6), R(3, 5.5, "flat", false, false, 3, 2.4)]),
@@ -968,66 +1093,66 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
     B(2, "storefront", "flat", { front: 1.5, plant: false }),
     B(1, "storefront", "gable", { front: 3 }),
     B(2, "storefront", "hip", { front: 2 }),
-  ]),
-  restaurant: of(block, [B(1, "storefront", "gable", { front: 4, cover: 0.6 }), B(2, "storefront", "flat", { front: 2, cover: 0.7, plant: false }), B(1, "storefront", "hip", { front: 5, cover: 0.55, forecourt: true })]),
-  "shop-row": of(row, [R(1, 6, "flat", false, true, 2), R(2, 7, "flat", true, true, 2), R(1, 8, "gable", false, true, 3), R(2, 6, "gable", true, true, 2)]),
+  ], "parking"),
+  restaurant: of(block, [B(1, "storefront", "gable", { front: 4, cover: 0.6 }), B(2, "storefront", "flat", { front: 2, cover: 0.7, plant: false }), B(1, "storefront", "hip", { front: 5, cover: 0.55, forecourt: true })], "parking"),
+  "shop-row": of(row, [R(1, 6, "flat", false, true, 2), R(2, 7, "flat", true, true, 2), R(1, 8, "gable", false, true, 3), R(2, 6, "gable", true, true, 2)], "parking"),
   "retail-block": of(block, [
     B(2, "storefront", "flat", { front: 2 }),
     B(3, "storefront", "flat", { front: 2, spacing: 4 }),
     B(2, "storefront", "flat", { front: 6, forecourt: true }),
     B(3, "storefront", "flat", { front: 2, upper: "bands" }),
-  ]),
+  ], "parking"),
   "small-office-park": of(shed, [
     S(7.6, "flat", "curtain", "front", { cover: 0.7 }),
     S(8, "flat", "windows", "front", { cover: 0.75 }),
     S(4, "flat", "curtain", "front", { cover: 0.7 }),
     S(8, "flat", "bands", "front", { cover: 0.75 }),
-  ]),
-  "strip-mall": of(shed, [S(5, "flat", "storefront", "front"), S(6, "flat", "storefront", "front", { cover: 0.95 }), S(5, "gable", "storefront", "front")]),
-  "small-mall": of(shed, [S(9, "flat", "storefront", "front", { cover: 0.85 }), S(10, "flat", "curtain", "front", { cover: 0.9 }), S(8, "gable", "storefront", "front")]),
+  ], "parking"),
+  "strip-mall": of(shed, [S(5, "flat", "storefront", "front"), S(6, "flat", "storefront", "front", { cover: 0.95 }), S(5, "gable", "storefront", "front")], "parking"),
+  "small-mall": of(shed, [S(9, "flat", "storefront", "front", { cover: 0.85 }), S(10, "flat", "curtain", "front", { cover: 0.9 }), S(8, "gable", "storefront", "front")], "parking"),
   "retail-podium": of(tower, [T(6, 2, 0.7, { shops: true }), T(8, 2, 0.6, { shops: true, curtain: true }), T(5, 3, 0.75, { shops: true, crown: "step" }), T(6, 2, 0.7, { shops: true, bands: true })]),
   "department-store": of(block, [
     B(5, "storefront", "flat", { front: 2, storey: 4.2, spacing: 5, cover: 0.95 }),
     B(4, "storefront", "flat", { front: 2, storey: 4.5, upper: "curtain", cover: 0.95 }),
     B(6, "storefront", "flat", { front: 3, storey: 4, spacing: 4, cover: 0.9 }),
     B(5, "storefront", "flat", { front: 2, storey: 4.2, upper: "bands", cover: 0.95 }),
-  ]),
-  "big-box-store": of(shed, [S(9, "flat", "storefront", "front", { cover: 0.9 }), S(8, "flat", "doors", "front"), S(10, "gable", "storefront", "front")]),
-  "shopping-centre": of(shed, [S(14, "flat", "storefront", "front"), S(12, "flat", "curtain", "front"), S(16, "saw", "storefront", "front")]),
+  ], "parking"),
+  "big-box-store": of(shed, [S(9, "flat", "storefront", "front", { cover: 0.9 }), S(8, "flat", "doors", "front"), S(10, "gable", "storefront", "front")], "parking"),
+  "shopping-centre": of(shed, [S(14, "flat", "storefront", "front"), S(12, "flat", "curtain", "front"), S(16, "saw", "storefront", "front")], "parking"),
 
   // Office.
   "converted-house-office": of(house, [
-    H(2, "gable", true, false, { front: 7, trees: "none" }),
-    H(2, "hip", true, true, { trees: "none" }),
-    H(2, "side-gable", false, false, { front: 5, trees: "none" }),
-    H(2, "gable", false, true, { spacing: 2.8, trees: "none" }),
+    H(2, "gable", true, false, { front: 7, trees: false }),
+    H(2, "hip", true, true, { trees: false }),
+    H(2, "side-gable", false, false, { front: 5, trees: false }),
+    H(2, "gable", false, true, { spacing: 2.8, trees: false }),
   ]),
   "low-office-block": of(block, [
     B(2, "lobby", "flat", { front: 6, forecourt: true, storey: 3.8 }),
     B(3, "windows", "flat", { front: 5, storey: 3.8, spacing: 3.5 }),
     B(2, "windows", "hip", { front: 6, storey: 3.8 }),
     B(3, "lobby", "flat", { front: 5, storey: 3.8, upper: "bands", forecourt: true }),
-  ]),
+  ], "parking"),
   "office-pavilion": of(shed, [
     S(8, "flat", "curtain", "front", { cover: 0.8 }),
     S(4.5, "flat", "curtain", "front"),
     S(8, "flat", "windows", "front", { cover: 0.85 }),
     S(7.6, "flat", "bands", "front", { cover: 0.8 }),
-  ]),
+  ], "parking"),
   "mid-rise-office": of(block, [
     B(6, "lobby", "flat", { storey: 3.8, upper: "curtain" }),
     B(5, "lobby", "flat", { storey: 3.8, spacing: 3.6 }),
     B(7, "lobby", "flat", { storey: 3.8, spacing: 2.4 }),
     B(6, "lobby", "flat", { storey: 3.8, upper: "bands" }),
     B(8, "lobby", "flat", { storey: 3.8, spacing: 3, setback: 2 }),
-  ]),
+  ], "parking"),
   "office-slab": of(block, [
     B(8, "lobby", "flat", { storey: 3.8, upper: "curtain", front: 5, forecourt: true }),
     B(7, "lobby", "flat", { storey: 3.8, spacing: 3, front: 4 }),
     B(9, "lobby", "flat", { storey: 3.8, spacing: 2.2, front: 6, forecourt: true }),
     B(10, "lobby", "flat", { storey: 3.8, upper: "bands", front: 5, forecourt: true }),
     B(9, "lobby", "flat", { storey: 3.8, upper: "curtain", front: 4, setback: 2 }),
-  ]),
+  ], "parking"),
   "mid-rise-office-tower": of(tower, [
     T(10, 0, 1, { curtain: true, storey: 3.8 }),
     T(9, 1, 0.8, { storey: 3.8, spacing: 2.6 }),
@@ -1058,22 +1183,22 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   ]),
 
   // Industrial.
-  workshop: of(shed, [S(5, "gable", "doors", "none", { cover: 0.8 }), S(4.5, "flat", "doors", "none"), S(6, "saw", "doors", "none", { cover: 0.85 }), S(5.5, "gable", "doors", "yard", { cover: 0.6 })]),
-  "yard-depot": of(shed, [S(5, "flat", "doors", "yard", { cover: 0.4 }), S(6, "gable", "doors", "yard", { cover: 0.5 }), S(4, "flat", "windows", "yard", { cover: 0.35 })]),
+  workshop: of(shed, [S(5, "gable", "doors", "none", { cover: 0.8 }), S(4.5, "flat", "doors", "none"), S(6, "saw", "doors", "none", { cover: 0.85 }), S(5.5, "gable", "doors", "yard", { cover: 0.6 })], "yard"),
+  "yard-depot": of(shed, [S(5, "flat", "doors", "yard", { cover: 0.4 }), S(6, "gable", "doors", "yard", { cover: 0.5 }), S(4, "flat", "windows", "yard", { cover: 0.35 })], "yard"),
   "small-factory": of(shed, [
     S(7, "saw", "doors", "none", { office: true }),
     S(8, "flat", "doors", "none", { chimneys: 1 }),
     S(7, "gable", "doors", "yard", { cover: 0.85, chimneys: 1 }),
     S(8, "flat", "doors", "yard", { chimneys: 2, office: true }),
-  ]),
+  ], "yard"),
   "light-industrial-unit": of(shed, [
     S(6, "flat", "doors", "none", { office: true, cover: 0.8 }),
     S(7, "gable", "doors", "none"),
     S(6, "flat", "windows", "front", { cover: 0.8 }),
     S(7, "flat", "bands", "front", { cover: 0.75 }),
-  ]),
-  warehouse: of(shed, [S(10, "flat", "doors", "none"), S(11, "gable", "doors", "none", { cover: 0.85 }), S(9, "flat", "doors", "yard", { office: true }), S(12, "saw", "doors", "none", { office: true })]),
-  "medium-factory": of(shed, [S(11, "saw", "doors", "yard", { chimneys: 2, office: true }), S(12, "flat", "doors", "none", { chimneys: 1 }), S(10, "gable", "doors", "yard", { chimneys: 2 })]),
+  ], "yard"),
+  warehouse: of(shed, [S(10, "flat", "doors", "none"), S(11, "gable", "doors", "none", { cover: 0.85 }), S(9, "flat", "doors", "yard", { office: true }), S(12, "saw", "doors", "none", { office: true })], "yard"),
+  "medium-factory": of(shed, [S(11, "saw", "doors", "yard", { chimneys: 2, office: true }), S(12, "flat", "doors", "none", { chimneys: 1 }), S(10, "gable", "doors", "yard", { chimneys: 2 })], "yard"),
   "tank-farm": of(tanks, [
     { across: 2, back: 3, height: 12, hall: 0, chimneys: 0 },
     { across: 1, back: 2, height: 16, hall: 0.3, chimneys: 1 },
@@ -1084,35 +1209,35 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
     { across: 3, back: 2, height: 10, hall: 0.4, chimneys: 1 },
     { across: 2, back: 1, height: 18, hall: 0.5, chimneys: 3 },
   ]),
-  "large-factory": of(shed, [S(14, "saw", "doors", "yard", { chimneys: 3, office: true }), S(15, "flat", "doors", "none", { chimneys: 2, office: true }), S(13, "gable", "doors", "yard", { chimneys: 3 })]),
+  "large-factory": of(shed, [S(14, "saw", "doors", "yard", { chimneys: 3, office: true }), S(15, "flat", "doors", "none", { chimneys: 2, office: true }), S(13, "gable", "doors", "yard", { chimneys: 3 })], "yard"),
 
   // Mixed.
-  "corner-walk-up": of(block, [B(3, "storefront", "flat", { front: 1, side: 0.5 }), B(4, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }), B(3, "storefront", "gable", { front: 1.5, side: 0.5 })]),
-  "shop-top-row": of(row, [R(3, 6, "flat", false, true, 1), R(2, 7, "flat", true, true, 1), R(3, 8, "gable", false, true, 1.5)]),
+  "corner-walk-up": of(block, [B(3, "storefront", "flat", { front: 1, side: 0.5 }), B(4, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }), B(3, "storefront", "gable", { front: 1.5, side: 0.5 })], "parking"),
+  "shop-top-row": of(row, [R(3, 6, "flat", false, true, 1), R(2, 7, "flat", true, true, 1), R(3, 8, "gable", false, true, 1.5)], "parking"),
   "main-street-block": of(block, [
     B(3, "storefront", "flat", { front: 1, side: 0.3, cover: 0.75 }),
     B(4, "storefront", "flat", { front: 1, side: 0.3, cover: 0.7, spacing: 2.6 }),
     B(3, "storefront", "flat", { front: 1.5, side: 0.5, cover: 0.8, spacing: 3.6 }),
-  ]),
+  ], "parking"),
   "walk-up-over-shops": of(block, [
     B(4, "storefront", "flat", { front: 1 }),
     B(5, "storefront", "flat", { front: 1, spacing: 2.6 }),
     B(4, "storefront", "hip", { front: 1.5 }),
     B(5, "storefront", "gable", { front: 1, spacing: 3.2 }),
-  ]),
+  ], "parking"),
   "mixed-mid-rise": of(block, [
     B(7, "storefront", "flat", { front: 1 }),
     B(6, "storefront", "flat", { front: 1.5, upper: "curtain" }),
     B(8, "storefront", "flat", { front: 1, spacing: 2.8 }),
     B(7, "storefront", "flat", { front: 1, setback: 2 }),
     B(6, "storefront", "flat", { front: 1, upper: "bands" }),
-  ]),
+  ], "parking"),
   "perimeter-block": of(block, [
     B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9 }),
     B(5, "storefront", "hip", { front: 1, side: 0.5 }),
     B(7, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }),
     B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9, setback: 1 }),
-  ]),
+  ], "parking"),
   "mixed-slab": of(tower, [T(12, 2, 0.7, { shops: true }), T(14, 2, 0.65, { shops: true, curtain: true }), T(10, 3, 0.75, { shops: true, crown: "step" }), T(12, 2, 0.7, { shops: true, bands: true, setbacks: 1 })]),
   "podium-tower": of(tower, [
     T(16, 3, 0.6, { shops: true }),
@@ -1129,11 +1254,12 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   ]),
 
   // Through-lots (M2-14): a lot across a whole block, from one road to the
-  // next, up to 96 m square. The car park or yard faces the front road.
-  "big-box-centre": of(shed, [S(10, "flat", "storefront", "front", { cover: 0.85 }), S(9, "flat", "storefront", "front", { cover: 0.8, office: true }), S(11, "gable", "storefront", "front", { cover: 0.85 })]),
-  "regional-mall": of(shed, [S(16, "flat", "storefront", "front", { cover: 0.9 }), S(14, "flat", "curtain", "front", { cover: 0.85 }), S(18, "saw", "storefront", "front", { cover: 0.9 })]),
-  "distribution-centre": of(shed, [S(13, "flat", "doors", "yard", { cover: 0.85, office: true }), S(12, "flat", "doors", "front", { cover: 0.8, office: true }), S(14, "gable", "doors", "yard", { cover: 0.8 })]),
-  "heavy-plant": of(shed, [S(18, "saw", "doors", "yard", { chimneys: 4, office: true }), S(16, "flat", "doors", "yard", { chimneys: 3, office: true }), S(20, "gable", "doors", "none", { chimneys: 5 })]),
+  // next, up to 96 m square. The car park or yard faces the front road, and
+  // a lane or the yard runs beside the building to a drive from the back road.
+  "big-box-centre": of(shed, [S(10, "flat", "storefront", "front", { cover: 0.85, through: true }), S(9, "flat", "storefront", "front", { cover: 0.8, office: true, through: true }), S(11, "gable", "storefront", "front", { cover: 0.85, through: true })], "parking"),
+  "regional-mall": of(shed, [S(16, "flat", "storefront", "front", { cover: 0.9, through: true }), S(14, "flat", "curtain", "front", { cover: 0.85, through: true }), S(18, "saw", "storefront", "front", { cover: 0.9, through: true })], "parking"),
+  "distribution-centre": of(shed, [S(13, "flat", "doors", "yard", { cover: 0.85, office: true, through: true }), S(12, "flat", "doors", "front", { cover: 0.8, office: true, through: true }), S(14, "gable", "doors", "yard", { cover: 0.8, through: true })], "yard"),
+  "heavy-plant": of(shed, [S(18, "saw", "doors", "yard", { chimneys: 4, office: true, through: true }), S(16, "flat", "doors", "yard", { chimneys: 3, office: true, through: true }), S(20, "gable", "doors", "none", { chimneys: 5, through: true })], "yard"),
 };
 
 // Landmarks (M4-17, PRD "Landmarks"). Each kind has a generator of its own,
@@ -1150,6 +1276,8 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
  */
 export function cityHall(lot: Lot, stage: number): ModelArrays {
   const b = new ModelBuilder();
+  // A lawn round it, under the forecourt.
+  lotCover(b, lot, LAWN);
   const s = Math.max(1, Math.min(4, Math.floor(stage)));
   const storey = 4.2;
   const front = lot.d / 2 - Math.max(8, lot.d * 0.3);

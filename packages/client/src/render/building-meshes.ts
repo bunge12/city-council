@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, positionWorld, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { SLICE_CODES, SURFACE, simplify, type ModelArrays } from "../theme/model";
+import { DETAIL_SURFACES, FACADE, GROUND_SURFACES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -106,6 +106,7 @@ import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMater
 import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
+import { gridLine, tableNoise } from "./noise";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
 export interface BuildingSource {
@@ -231,6 +232,16 @@ export interface BuildingLayer {
    * stands in a yard or through a roof. Null when no lot reaches the chunk.
    */
   lotMask(chunk: number): Uint8Array | null;
+  /**
+   * The spots where yard trees may stand on the lots of the buildings drawn
+   * in chunk `chunk` (theme/model.ts, `treeSpots`), in the world:
+   * `YARD_STRIDE` floats each, the building's id, x, the ground under its
+   * lot, z and the most metres a crown may reach. Null when none has any.
+   * The decoration picks which take a tree (decor.ts, `yardTrees`).
+   */
+  yardSpots(chunk: number): Float32Array | null;
+  /** Draws the fences and hedges of the models near the camera, or leaves them out (`yardDetail` in VISUAL_FEATURES, M5.5-09). */
+  setYardDetail(on: boolean): void;
   /** The colours building `id` is drawn in, as sRGB hex, or null if it is not drawn. For tests. */
   tintOf(id: number): { wall: number; roof: number; trim: number } | null;
   /** Building `id`'s use as drawn (building-lod.ts, `IN_USE`, `VACANT`, `ABANDONED`), or null if it is not drawn. For tests. */
@@ -279,11 +290,11 @@ const FLAT_PICK_Y = { minY: -1, maxY: 1 };
 /** Instances a model's mesh has room for at first. It doubles when full. */
 const FIRST_CAPACITY = 16;
 /**
- * Surfaces a model's extent leaves out: its paving, and its yard trees
- * (issue #503). The box form, the scaffolding and picking take the building,
- * not the ground and trees round it.
+ * Surfaces a model's extent leaves out: its lot ground (M5.5-09), and the
+ * vertical slice's car. The box form, the scaffolding and picking take the
+ * building, not the ground and what stands on it.
  */
-const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark, SLICE_CODES.lawn, SLICE_CODES.paint, SLICE_CODES.rubber, SLICE_CODES.fence, SLICE_CODES.windscreen];
+const OUTSIDE: readonly number[] = [...GROUND_SURFACES, SLICE_CODES.paint, SLICE_CODES.rubber, SLICE_CODES.windscreen];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -478,7 +489,8 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   const cover = rect.y.sub(rect.x).mul(rect.w.sub(rect.z));
   // No panes below a wall's first floor: a box of the box form runs its walls' pattern down over its foundations (issue #507),
   // which a slope can bare. No model's own wall has a floor below zero.
-  const pane = select(kind.lessThan(0.5).or(up.lessThan(0)), 0, mix(insideRect(u, v, rect), cover, blur));
+  // Nor on the ground: a car park's bays are painted lines, drawn by the full form's material.
+  const pane = select(kind.lessThan(0.5).or(kind.greaterThan(FACADE.bays - 0.5)).or(up.lessThan(0)), 0, mix(insideRect(u, v, rect), cover, blur));
   // Each pane's shade, from where it is and the building's seed.
   const cell = vec2(floor(bay), floor(up)).add(vec2(seed.mul(17.3), seed.mul(5.9)));
   const shade = hash2(cell);
@@ -510,13 +522,48 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
  * pane (`glassy`). Lambert at Low leaves both out.
  */
 function finishOf(theme: Theme, surface: Node<"float">, glassy: Node<"float">): { roughness: Node<"float">; metalness: Node<"float"> } {
-  const order = ["wall", "roof", "trim", "glass", "paving", "leaves", "bark"] as const satisfies readonly (keyof typeof SURFACE)[];
   const pick = (figure: "roughness" | "metalness"): Node<"float"> => {
-    let out: Node<"float"> = float(theme.surfaces.bark[figure]);
-    for (let k = order.length - 2; k >= 0; k--) out = select(surface.lessThan(k + 0.5), float(theme.surfaces[order[k] ?? "wall"][figure]), out);
+    let out: Node<"float"> = float(theme.surfaces.wall[figure]);
+    for (const name of Object.keys(SURFACE) as (keyof typeof SURFACE)[]) {
+      if (name !== "wall") out = select(isSurface(surface, SURFACE[name]), float(theme.surfaces[name][figure]), out);
+    }
     return mix(out, float(theme.surfaces.glass[figure]), glassy);
   };
   return { roughness: pick("roughness"), metalness: pick("metalness") };
+}
+
+/** 1 where a vertex's surface, a whole number carried as a float, is `code`. */
+function isSurface(surface: Node<"float">, code: number): Node<"bool"> {
+  return surface.greaterThan(code - 0.5).and(surface.lessThan(code + 0.5));
+}
+
+/**
+ * `other` where `surface` is not the lot's ground, and the ground's colour
+ * where it is (M5.5-09): flat at Low, and at Balanced and High, where the
+ * materials are physically based, a lawn mown in stripes with thinner
+ * patches, and asphalt and concrete a little patchy, from the vertical
+ * slice's lawn (M5.5-02). Only the full form draws the ground.
+ */
+function groundColour(theme: Theme, surface: Node<"float">, other: Node<"vec3">): Node<"vec3"> {
+  const { fixed } = theme;
+  const g = BUILDINGS.ground;
+  const wp = positionWorld.xz;
+  // 0 at Low, 1 where the materials are physically based: a uniform, so a switch changes no shader.
+  const rich = float(1).sub(fakedLight);
+  const patches = tableNoise(wp.mul(1 / g.patchMetres));
+  const fine = tableNoise(wp.mul(1 / g.grainMetres));
+  const stripe = step(0.5, fract(wp.x.div(g.stripeMetres)));
+  const lawnShade = stripe.sub(0.5).mul(g.stripe).add(patches.x.sub(0.5).mul(g.patch)).add(fine.y.sub(0.5).mul(g.grain));
+  const lawn = linear(fixed.lawn).mul(float(1).add(lawnShade.mul(rich)));
+  const hardShade = patches.z.sub(0.5).mul(g.patch).add(fine.w.sub(0.5).mul(g.grain));
+  const hard = float(1).add(hardShade.mul(rich));
+  let out: Node<"vec3"> = other;
+  out = select(isSurface(surface, SURFACE.paving), linear(fixed.paving).mul(hard), out);
+  out = select(isSurface(surface, SURFACE.hedge), linear(fixed.hedge).mul(float(1).add(fine.x.sub(0.5).mul(g.grain * 2).mul(rich))), out);
+  out = select(isSurface(surface, SURFACE.lawn), lawn, out);
+  out = select(isSurface(surface, SURFACE.asphalt), linear(fixed.asphalt).mul(hard), out);
+  out = select(isSurface(surface, SURFACE.concrete), linear(fixed.concrete).mul(hard), out);
+  return select(isSurface(surface, SURFACE.fence), linear(fixed.fence), out);
 }
 
 /**
@@ -529,8 +576,8 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const m = litMaterial();
   m.name = "buildings";
   const stored = attribute<"float">("buildingSurface", "float");
-  // The slice's fence draws as trim and a car's windows as glass (theme/model.ts, SLICE_SURFACE).
-  const surface = lookSlice() ? select(stored.greaterThan(SLICE_CODES.fence - 0.5).and(stored.lessThan(SLICE_CODES.fence + 0.5)), float(SURFACE.trim), select(stored.greaterThan(SLICE_CODES.windscreen - 0.5), float(SURFACE.glass), stored)) : stored;
+  // The slice's car windows draw as glass (theme/model.ts, SLICE_SURFACE).
+  const surface = lookSlice() ? select(isSurface(stored, SLICE_CODES.windscreen), float(SURFACE.glass), stored) : stored;
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
   const tint = attribute<"vec4">("buildingTint", "vec4");
@@ -540,15 +587,12 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const built = attribute<"vec3">("buildingBuilt", "vec3");
   const rise = rising(tick, built.x, built.y, positionGeometry.y.sub(built.z));
   const glass = linear(theme.fixed.glass);
-  const pave = linear(theme.fixed.paving);
-  const leaves = linear(theme.fixed.leaves);
-  const bark = linear(theme.fixed.bark);
   // Unpacked per vertex: the packed number is exact there, and the same at
   // every vertex of an instance, so the colours reach the fragments whole.
   const wall = varying(unpack(tint.x));
   const roof = varying(unpack(tint.y));
   const trim = varying(unpack(tint.z));
-  const colour = select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, select(surface.lessThan(3.5), glass, select(surface.lessThan(4.5), pave, select(surface.lessThan(5.5), leaves, bark))))));
+  const colour = groundColour(theme, surface, select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))));
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).
   const span = facade.z.abs().mul(select(facade.z.lessThan(0), stretch.y, stretch.x));
@@ -556,17 +600,20 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   // The look and the use share the tint's fourth number (`LOOK_STRIDE`).
   const lookUse = floor(tint.w.add(0.5));
   const use = floor(lookUse.add(0.5).div(LOOK_STRIDE));
-  // The slice's house cladding (surface 8) takes the wall's colour and pattern (look-slice-materials.ts).
-  const base = lookSlice() ? select(surface.greaterThan(7.5).and(surface.lessThan(8.5)), wall, colour) : colour;
+  // The slice's house cladding takes the wall's colour and pattern (look-slice-materials.ts).
+  const base = lookSlice() ? select(isSurface(surface, SLICE_CODES.cladding), wall, colour) : colour;
   const pattern = patterned(base, glassColours(theme), facade.w, bay, facade.y, lookUse.sub(use.mul(LOOK_STRIDE)), use);
-  m.colorNode = pattern.colour;
+  // A car park's bays: a painted line between each bay and the next, the whole number of them its row comes to.
+  const bays = linear(theme.fixed.bays);
+  const painted = select(facade.w.greaterThan(FACADE.bays - 0.5), gridLine(bay, 1, BUILDINGS.ground.bayLine / 2), float(0));
+  m.colorNode = mix(pattern.colour, bays, painted);
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   const finish = finishOf(theme, surface, pattern.glassy);
   setSurface(m, finish.roughness, finish.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted.
-    const s = buildingSurface(surface, wall, pattern.colour, pattern.glassy, pattern.door, facade.w, pattern.seed, facade.y);
+    const s = buildingSurface(surface, wall, mix(pattern.colour, bays, painted), pattern.glassy, pattern.door, facade.w, pattern.seed, facade.y);
     m.colorNode = s.colour;
     m.emissiveNode = vec3(0, 0, 0);
     setSurface(m, s.roughness, s.metalness);
@@ -672,12 +719,17 @@ interface Model {
   simple: ModelArrays;
   extent: Extent;
   /**
-   * The model's highest point, its yard trees included (issue #503). A
-   * building rising out of the ground sinks by this, so no tree top shows
-   * over a bare lot before the house comes up.
+   * How many of `arrays.indices` come before its fences and hedges, which
+   * `detailLast` put at the end: Low draws only these (M5.5-09).
+   */
+  solid: number;
+  /**
+   * The model's highest point, its fences and hedges included. A building
+   * rising out of the ground sinks by this, so nothing of its lot shows
+   * before the building comes up.
    */
   top: number;
-  /** The boxes the box form draws for it, from its simplified model without its paving and yard trees (building-lod.ts, `massesOf`). */
+  /** The boxes the box form draws for it, from its simplified model without its lot ground (building-lod.ts, `massesOf`). */
   masses: readonly Mass[];
   /** Null while no building near the camera uses the model. */
   mesh: InstancedMesh | null;
@@ -881,6 +933,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   const risingFlats = flatMaterial(tick);
   const scaffolding = scaffoldMaterial(tick, kept);
   const models = new Map<string, Model>();
+  /** Whether the models near the camera draw their fences and hedges (`yardDetail`). */
+  let yardDetail = false;
   const placed = new Map<number, Placed>();
   /** Drawn buildings by the chunks their lots' corners are in. */
   const byLotChunk = new Map<number, Set<number>>();
@@ -1074,9 +1128,10 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const key = `${typeId}/${model}/${info.width}`;
     let m = models.get(key);
     if (m) return m;
-    const arrays = theme.model(typeId, model, info.width, theme.modelDepth(typeId));
+    const { model: arrays, solid } = detailLast(theme.model(typeId, model, info.width, theme.modelDepth(typeId)));
     const simple = simplify(arrays, BUILDINGS.simplify);
-    m = { key, arrays, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top: modelExtent(arrays.positions, arrays.surfaces, [SURFACE.paving]).maxY, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    const top = modelExtent(arrays.positions, arrays.surfaces, GROUND_SURFACES.filter((g) => !DETAIL_SURFACES.includes(g))).maxY;
+    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1098,6 +1153,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       m.mesh.dispose();
     }
     next.mesh.count = m.count;
+    next.mesh.geometry.setDrawRange(0, yardDetail ? Infinity : m.solid);
     root.add(next.mesh);
     m.mesh = next.mesh;
     m.tints = next.tints;
@@ -1953,6 +2009,30 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       }
       lotMasks.set(chunk, mask);
       return mask;
+    },
+    yardSpots(chunk) {
+      const ids = chunks.get(chunk)?.ids;
+      if (!ids) return null;
+      const out: number[] = [];
+      for (const id of ids) {
+        const p = placed.get(id);
+        const spots = p?.model.arrays.treeSpots;
+        if (!p || !spots) continue;
+        const c = Math.cos(p.place.angle);
+        const s = Math.sin(p.place.angle);
+        for (let k = 0; k + 2 < spots.length; k += 3) {
+          const x = (spots[k] ?? 0) * p.sx;
+          const z = (spots[k + 1] ?? 0) * p.sz;
+          // three.js's turn about +y, as the instance's matrix turns the model.
+          out.push(id, p.place.x + x * c + z * s, p.place.y, p.place.z - x * s + z * c, (spots[k + 2] ?? 0) * Math.min(p.sx, p.sz));
+        }
+      }
+      return out.length > 0 ? Float32Array.from(out) : null;
+    },
+    setYardDetail(on) {
+      if (on === yardDetail) return;
+      yardDetail = on;
+      for (const m of models.values()) m.mesh?.geometry.setDrawRange(0, on ? Infinity : m.solid);
     },
     tintOf: (id) => placed.get(id)?.tint ?? null,
     useOf: (id) => placed.get(id)?.use ?? null,

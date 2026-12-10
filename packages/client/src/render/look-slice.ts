@@ -6,10 +6,11 @@
 // its preset plumbing, and remove that part from here. The close-out checks
 // this file is gone.
 //
-// What it still draws of its own: the lot ground and the houses' parts
+// What it still draws of its own: the houses' parts and the car on a drive
 // (house generators, theme/), and its surfaces (look-slice-materials.ts):
-// cladding, shingles, lawns and car paint, each with its roughness and
-// metalness.
+// cladding, shingles and car paint, each with its roughness and metalness.
+// Its lot round a house, the lawn, path and fence or hedge, now serves every
+// house, with the rest of the lot ground (M5.5-09).
 //
 // The rest of it serves every scene now. Its asphalt, sidewalk flags and
 // worn paint moved to road-materials.ts (M5.5-07). The sky and the haze moved to
