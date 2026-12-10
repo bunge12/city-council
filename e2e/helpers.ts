@@ -22,10 +22,18 @@ declare const window: {
     loading?: () => unknown;
     readSteps?: () => unknown;
   };
+  scrollX: number;
+  scrollY: number;
 };
 declare const document: {
   body: { dataset: Record<string, string | undefined> };
-  querySelector(selector: string): { getAttribute(name: string): string | null } | null;
+  head: { append(node: unknown): void };
+  createElement(tag: "style"): { id: string; textContent: string | null };
+  querySelector(selector: string): {
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+    remove(): void;
+  } | null;
 };
 declare function requestAnimationFrame(callback: () => void): number;
 declare function setTimeout(callback: () => void, ms: number): number;
@@ -384,15 +392,41 @@ export async function settleThroughFrames(page: Page, timeout = 120_000): Promis
  * canvas, not of the canvas element: an element screenshot first waits for
  * the element to hold still over animation frames, which in software
  * rendering took 13 to 18 s against about 7 s for the page (#145, #217).
+ *
+ * Every call into the page waits for the frame being drawn, about a second
+ * in software WebGL at Balanced, so the shot makes as few as it can (issue
+ * #726). `page.screenshot` hides the caret in every frame, reads the layout
+ * and puts the page back around its capture, and a locator's `boundingBox`
+ * took 11 to 13 s at Balanced on its own: a forest edge at Balanced took
+ * 32 s to shoot, and #717's canopy trees, which doubled a frame's cost, pushed
+ * building-looks.spec.ts and presets-forest.spec.ts past their limits. Now
+ * one evaluate hides the UI and measures the canvas, the DevTools protocol's
+ * `Page.captureScreenshot` (what `page.screenshot` calls) takes the picture,
+ * and one evaluate shows the UI again: about 10 s for the same shot. The
+ * pixels are the same, at the device's scale as `page.screenshot` gives them,
+ * and the canvas shows no caret to hide.
  */
 export async function canvasShot(page: Page): Promise<Buffer> {
-  const hide = await page.addStyleTag({ content: "#ui { display: none !important; }" });
+  // One round trip hides the UI and measures the canvas, where addStyleTag and a locator's boundingBox took several.
+  const box = await page.evaluate(() => {
+    const hide = document.createElement("style");
+    hide.id = "canvas-shot-hide-ui";
+    hide.textContent = "#ui { display: none !important; }";
+    document.head.append(hide);
+    const rect = document.querySelector("#view")?.getBoundingClientRect();
+    return rect ? { x: rect.x + window.scrollX, y: rect.y + window.scrollY, width: rect.width, height: rect.height } : null;
+  });
   try {
-    const box = await page.locator("#view").boundingBox();
     if (!box) throw new Error("the canvas is not on the page");
-    return await page.screenshot({ clip: box });
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } });
+      return Buffer.from(data, "base64");
+    } finally {
+      await cdp.detach();
+    }
   } finally {
-    await hide.evaluate((tag) => tag.remove());
+    await page.evaluate(() => document.querySelector("#canvas-shot-hide-ui")?.remove());
   }
 }
 
