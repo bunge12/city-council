@@ -160,6 +160,15 @@ export const CANOPY_TREES = {
   forestBroadleaf: { plane: 0.5, elm: 0.5 },
   /** How far the tint of one tree strays from its species' tints, either way, as a share. */
   tintSpread: 0.18,
+  /**
+   * The trees in a house's yard (`yardTrees` in VISUAL_FEATURES, M5.5-09): one
+   * to `most` of the spots its model leaves (theme/model.ts, `treeSpots`),
+   * each a conifer by the chance `conifer`, its height `heightPerRadius` times
+   * the spot's radius, so a broadleaf crown, about 0.4 of the tree's height
+   * across, overhangs the spot a little and a spruce's, about 0.25, fills it,
+   * give or take `spread` as a share.
+   */
+  yard: { most: 3, conifer: 0.25, heightPerRadius: { broadleaf: 3.2, conifer: 4 }, spread: 0.15 },
 } as const;
 
 /**
@@ -721,6 +730,16 @@ export const VISUAL_FEATURES = {
   canopyTrees: "balanced",
   /** Buildings as instanced meshes from the theme's generators near the camera, boxes further out and flat blocks in the city band (issue M2-13). */
   buildings: "low",
+  /**
+   * The ground of every lot in the street band, part of its building's model (`BUILDINGS.ground`, M5.5-09): a lawn,
+   * drive and path round a house, asphalt with painted bays for shops and offices, a concrete yard for a factory, a
+   * paved plaza round a tower, and grass verges along the sidewalk. Flat colours at Low.
+   */
+  lotGround: "low",
+  /** Fences and hedges round house and townhome yards, part of the full model, which Low draws without them (M5.5-09). */
+  yardDetail: "balanced",
+  /** One to three trees in each house's yard, from the canopy trees' model, by a hash of the seed and the building's id (M5.5-09). */
+  yardTrees: "balanced",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
   /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
@@ -1547,6 +1566,17 @@ export const BUILDINGS = {
   flatGroup: 4,
   /** What the simple form leaves out of a model, in metres (theme/model.ts, `simplify`). */
   simplify: { minSpan: 1.5, minSize: 3, keepHeight: 6 },
+  /**
+   * The lot ground round a building (M5.5-09, `lotGround` in VISUAL_FEATURES),
+   * which only the full form draws. `bayLine` is the width of the painted line
+   * between two parking bays, as a share of a bay's width: 0.046 of a 2.6 m bay
+   * is 12 cm. At Balanced and High a lawn is mown
+   * in stripes `stripeMetres` wide, `stripe` lighter and darker either way, and
+   * lawns, asphalt and concrete vary by `patch` over patches `patchMetres`
+   * across and by `grain` over `grainMetres`; the stripes and the grain fade
+   * out as a pixel grows towards half their size. Low draws them flat.
+   */
+  ground: { bayLine: 0.046, stripeMetres: 1.2, stripe: 0.12, patchMetres: 9, patch: 0.16, grainMetres: 0.35, grain: 0.1 },
   /**
    * How the box form cuts a simplified model into boxes, one a storey of its
    * shape (issue #507, building-lod.ts, `massesOf`): at most `most` a

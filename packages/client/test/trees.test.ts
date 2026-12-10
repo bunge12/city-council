@@ -30,7 +30,7 @@ describe("the tree model", () => {
       for (let l = 1; l < tris.length; l++) expect(tris[l]).toBeLessThan(tris[l - 1] ?? 0);
       // The far level is about what a low-poly tree costs, since a forest draws thousands of them.
       expect(tris[TREE_LEVELS - 1]).toBeLessThanOrEqual(50);
-      // Only the chunks nearest the camera draw the first level; the spruce's sixteen whorls of limbs make it the dearest.
+      // Only the chunks nearest the camera draw the first level; the spruce's twenty-two whorls of limbs make it the dearest.
       expect(tris[0]).toBeLessThanOrEqual(1300);
       // A mature tree, which the decoration scales to the height it places.
       expect(a.height).toBeGreaterThan(8);

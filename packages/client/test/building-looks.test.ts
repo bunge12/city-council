@@ -8,9 +8,9 @@ import { LOOKS, STYLES, lookFor } from "../src/render/building-tint";
 import { placeLot } from "../src/render/building-place";
 import { buildChunk, surfaceHeightAt } from "../src/render/terrain-chunks";
 import { modelExtent } from "../src/render/building-lod";
-import { FACADE, SURFACE, type ModelArrays } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, SURFACE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
-import { BASE_DEPTH, tower } from "../src/theme/north-american/generators";
+import { tower } from "../src/theme/north-american/generators";
 
 const theme = NORTH_AMERICAN;
 /** The looks of ids 0, 1, 2, 3 and 123456. */
@@ -195,7 +195,7 @@ describe("the North American theme's models", () => {
 });
 
 // Issue #503: R1 reads as R1. A plex is built as one large house, houses come
-// in more shapes, and both have trees in their yards.
+// in more shapes, and both have spots for trees in their yards (M5.5-09).
 describe("the R1 types' models", () => {
   interface Part {
     surface: number;
@@ -225,7 +225,7 @@ describe("the R1 types' models", () => {
     return out;
   }
 
-  const OUTSIDE: readonly number[] = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+  const OUTSIDE: readonly number[] = GROUND_SURFACES;
 
   it("builds a plex as one house: two floors at most under a pitched roof, no taller than a house", () => {
     const t = BUILDING_TYPES.find((b) => b.id === "plex");
@@ -276,7 +276,7 @@ describe("the R1 types' models", () => {
     }
   });
 
-  it("puts trees in most yards, each clear of the building and off the drive, at every width", () => {
+  it("leaves spots for trees in most yards, each clear of the building and off the drives and paths, at every width", () => {
     for (const id of ["single-family-home", "plex"]) {
       const t = BUILDING_TYPES.find((b) => b.id === id);
       let treed = 0;
@@ -284,26 +284,23 @@ describe("the R1 types' models", () => {
       for (let k = 0; k < theme.modelCount(id); k++) {
         for (let w = t?.width[0] ?? 1; w <= (t?.width[1] ?? 1); w++) {
           const label = `${id} model ${k} width ${w}`;
-          const parts = partsOf(theme.model(id, k, w, theme.modelDepth(id)));
+          const m = theme.model(id, k, w, theme.modelDepth(id));
+          const [lw, ld] = [w * 8, theme.modelDepth(id) * 8];
+          const parts = partsOf(m);
           const body = parts.filter((p) => !OUTSIDE.includes(p.surface) && p.maxY > 0.31);
-          const drives = parts.filter((p) => p.surface === SURFACE.paving);
-          const crowns = parts.filter((p) => p.surface === SURFACE.leaves);
-          const trunks = parts.filter((p) => p.surface === SURFACE.bark);
+          const paved = parts.filter((p) => p.surface === SURFACE.paving);
+          const spots = m.treeSpots ?? new Float32Array(0);
           models++;
-          if (crowns.length > 0) treed++;
-          // A crown is two parts, its top and its underside.
-          expect(trunks.length * 2, label).toBe(crowns.length);
-          for (const c of crowns) {
+          if (spots.length > 0) treed++;
+          for (let s = 0; s + 2 < spots.length; s += 3) {
+            const [x, z, r] = [spots[s] ?? 0, spots[s + 1] ?? 0, spots[s + 2] ?? 0];
             for (const b of body) {
-              const apart = c.maxX <= b.minX || c.minX >= b.maxX || c.maxZ <= b.minZ || c.minZ >= b.maxZ;
-              expect(apart, `${label}: a crown at ${c.minX.toFixed(1)}..${c.maxX.toFixed(1)}, ${c.minZ.toFixed(1)}..${c.maxZ.toFixed(1)} reaches the building`).toBe(true);
+              const apart = x + r <= b.minX || x - r >= b.maxX || z + r <= b.minZ || z - r >= b.maxZ;
+              expect(apart, `${label}: a crown at ${x.toFixed(1)}, ${z.toFixed(1)} of ${r.toFixed(1)} reaches the building`).toBe(true);
             }
-          }
-          for (const s of trunks) {
-            const [x, z] = [(s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2];
-            expect(drives.some((d) => x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ), `${label}: a trunk on the drive`).toBe(false);
-            // Down as far as the base, so a tree on a lot that slopes away from its highest corner meets the ground.
-            expect(s.minY, `${label}: a trunk short of the ground`).toBeLessThanOrEqual(-BASE_DEPTH + 1e-6);
+            expect(paved.some((d) => x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ), `${label}: a trunk on a drive or path`).toBe(false);
+            expect(Math.abs(x) + r, `${label}: a crown past the lot's side`).toBeLessThanOrEqual(lw / 2);
+            expect(Math.abs(z) + r, `${label}: a crown past the lot's end`).toBeLessThanOrEqual(ld / 2);
           }
         }
       }
@@ -311,9 +308,9 @@ describe("the R1 types' models", () => {
     }
   });
 
-  it("leaves the trees out of the extent the box form, the scaffolding and picking take", () => {
+  it("leaves the lot's ground out of the extent the box form, the scaffolding and picking take", () => {
     const m = theme.model("single-family-home", 1, 2, theme.modelDepth("single-family-home"));
-    const all = modelExtent(m.positions, m.surfaces, [SURFACE.paving]);
+    const all = modelExtent(m.positions, m.surfaces, []);
     const building = modelExtent(m.positions, m.surfaces, OUTSIDE);
     expect(building.maxZ - building.minZ).toBeLessThan(all.maxZ - all.minZ);
   });

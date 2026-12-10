@@ -347,6 +347,45 @@ describe("the building layer", () => {
     b.dispose();
   });
 
+  it("says where yard trees stand, inside each lot and clear of its house, and shows fences and hedges only when asked (M5.5-09)", () => {
+    const { source, put } = fakeSource();
+    let chunk = -1;
+    for (let id = 0; id < 8; id++) chunk = put(id, 4000 + id * 16, 4000, id % 4);
+    const scene = new Scene();
+    const layer = createBuildingLayer(scene, source, theme, () => 0);
+    layer.reset();
+    settle(layer);
+    const spots = layer.yardSpots(chunk);
+    expect(spots).not.toBeNull();
+    const ids = new Set<number>();
+    for (let k = 0; k + 4 < (spots?.length ?? 0); k += 5) {
+      const id = spots?.[k] ?? -1;
+      const x = spots?.[k + 1] ?? 0;
+      const z = spots?.[k + 3] ?? 0;
+      const r = spots?.[k + 4] ?? 0;
+      ids.add(id);
+      // Lot id runs over x 4000 + 16 id .. + 16 and z 4000 .. 4024.
+      expect(x - r).toBeGreaterThanOrEqual(4000 + id * 16 - 0.01);
+      expect(x + r).toBeLessThanOrEqual(4016 + id * 16 + 0.01);
+      expect(z - r).toBeGreaterThanOrEqual(4000 - 0.01);
+      expect(z + r).toBeLessThanOrEqual(4024 + 0.01);
+      expect(r).toBeGreaterThan(0.5);
+    }
+    expect(ids.size).toBeGreaterThan(4);
+    const meshes: { geometry: { drawRange: { count: number }; index: { count: number } | null } }[] = [];
+    scene.traverse((o) => {
+      if ((o as { isInstancedMesh?: boolean }).isInstancedMesh) meshes.push(o as unknown as (typeof meshes)[number]);
+    });
+    expect(meshes.length).toBeGreaterThan(0);
+    // Left out by default, so at Low: each mesh draws less than its whole index.
+    expect(meshes.some((m) => m.geometry.drawRange.count < (m.geometry.index?.count ?? 0))).toBe(true);
+    layer.setYardDetail(true);
+    expect(meshes.every((m) => m.geometry.drawRange.count === Infinity)).toBe(true);
+    layer.setYardDetail(false);
+    expect(meshes.some((m) => m.geometry.drawRange.count < (m.geometry.index?.count ?? 0))).toBe(true);
+    layer.dispose();
+  });
+
   it("keeps decoration off the lots it draws and trees off the ground round them, and says which chunks they touch", () => {
     const { source, put } = fakeSource();
     const chunk = put(1, 4004, 4004);
@@ -763,18 +802,16 @@ describe("buildings under construction (issue 136)", () => {
     return out;
   };
 
-  it("sinks a rising house by its highest point, a yard tree taller than its roof included (issue #503)", () => {
+  it("sinks a rising house by its highest point, its lot's fences and hedges included (issue #503, M5.5-09)", () => {
     const { source, rows, put } = fakeSource();
     const models = theme.modelCount("single-family-home");
     for (let k = 0; k < models; k++) put(k + 1, 4000 + k * 16, 4000, k);
-    // One cell wide, where a small house's tree stands over its roof.
     for (let k = 0; k < models; k++) Object.assign(rows.get(k + 1) ?? {}, { builtAt: 1000, width: 1 });
     const scene = new Scene();
     const layer = createBuildingLayer(scene, source, theme, () => 0);
     layer.reset();
     run(layer, "street", 1010);
     let checked = 0;
-    let treeOverRoof = false;
     scene.traverse((o) => {
       const g = (o as { geometry?: { getAttribute(n: string): { count: number; getY(i: number): number; getX(i: number): number } | undefined } }).geometry;
       const built = g?.getAttribute("buildingBuilt");
@@ -783,19 +820,12 @@ describe("buildings under construction (issue 136)", () => {
       // A model's own instanced mesh, not a warm-up mesh.
       if (!o.name.startsWith("buildings ") || o.name.includes("warm-up") || !built || !position || !surface) return;
       let top = 0;
-      let building = 0;
-      for (let v = 0; v < position.count; v++) {
-        top = Math.max(top, position.getY(v));
-        if (surface.getX(v) < SURFACE.paving) building = Math.max(building, position.getY(v));
-      }
-      if (top > building + 0.1) treeOverRoof = true;
+      for (let v = 0; v < position.count; v++) top = Math.max(top, position.getY(v));
       const count = (o as { count?: number }).count ?? 0;
       for (let i = 0; i < count; i++) expect(built.getY(i), o.name).toBeGreaterThanOrEqual(top - 1e-6);
       checked++;
     });
     expect(checked).toBeGreaterThan(0);
-    // Some house's tree stands over its roof, so the test means something.
-    expect(treeOverRoof).toBe(true);
     layer.dispose();
   });
 

@@ -1,15 +1,16 @@
 // The vertical slice's surfaces (M5.5-02, #655; look-slice.ts says what the
-// slice is and how it goes away): the walls, glass, roofs, lawns and paint of
+// slice is and how it goes away): the walls, glass, roofs and paint of
 // buildings, and the slice's muted greens. Only used with `?look=slice`. Its
 // asphalt, sidewalk flags and worn paint moved to road-materials.ts, which
-// draws every road at Balanced and High (M5.5-07).
+// draws every road at Balanced and High (M5.5-07), and its lawns to the
+// buildings' material, which draws every lot's ground (M5.5-09).
 //
 // The curtain wall's colours are ported from Slop New York
 // (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT
 // License, Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts).
 // Changed: typed for three.js 0.187's TSL; its faked reflections and rooms
 // behind the glass left to the environment map and to issue 11. The house
-// cladding, shingles, lawns and car paint are written here: Slop New York
+// cladding, shingles and car paint are written here: Slop New York
 // has no suburbs.
 
 import {
@@ -24,7 +25,6 @@ import {
   positionWorld,
   select,
   smoothstep,
-  step,
   vec2,
   vec3,
 } from "three/tsl";
@@ -79,7 +79,7 @@ function pick(colours: readonly number[], k: F): V3 {
  * A building's surface with the slice on. `surface` is the vertex's `SURFACE`, `colour` what the pattern made of it
  * (linear), `pane` how much of it is glass, `door` how much a loading or garage door, `kind` its `FACADE`, `seed`
  * the building's. Walls get a little weathering, curtain walls dark frames and spandrels, pitched roofs shingles,
- * flat roofs gravel, house cladding siding or brick, lawns stripes.
+ * flat roofs gravel, house cladding siding or brick. The lot's ground is the buildings' material's (M5.5-09).
  */
 export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door: F, kind: F, seed: F, up: F): SliceSurface {
   const wp = positionWorld;
@@ -126,10 +126,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   const cladding = mix(select(brick, brickWall, siding), glass, pane);
   const cladded = select(door.greaterThan(0.5), colour.mul(0.9), cladding);
 
-  // Lawns: mown stripes 1.2 m wide and patches of thinner grass.
-  const stripe = step(0.5, fract(wp.x.div(1.2)));
-  const lawn = mix(lin(0x4f7a2c), lin(0x5f8a35), stripe.mul(0.5).add(tableNoise(wp.xz.mul(0.7)).x.mul(0.5))).mul(float(0.9).add(tableNoise(wp.xz.mul(4)).y.mul(0.2)));
-
   const paint = pick(CAR_PAINTS, floor(fract(seed.mul(0.173).add(along.mul(0.0))).mul(CAR_PAINTS.length)));
   const rubber = lin(0x1a1a1b);
   // Each shop's awning its own colour, by where it is along the street.
@@ -138,7 +134,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
   let out: V3 = wallColour;
   out = select(is(1), roof, out) as unknown as V3;
-  out = select(is(SLICE_SURFACE.lawn), lawn, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.cladding), cladded, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.paint), paint, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.rubber), rubber, out) as unknown as V3;
@@ -149,7 +144,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   roughness = select(is(1), select(flat, float(0.8), float(0.88)), roughness) as unknown as F;
   roughness = select(is(2), float(0.6), roughness) as unknown as F;
   roughness = select(is(3), float(0.1), roughness) as unknown as F;
-  roughness = select(is(SLICE_SURFACE.lawn), float(1), roughness) as unknown as F;
   roughness = select(is(SLICE_SURFACE.paint), float(0.3), roughness) as unknown as F;
   roughness = select(is(SLICE_SURFACE.rubber), float(0.9), roughness) as unknown as F;
   roughness = select(is(SLICE_SURFACE.canvas), float(0.82), roughness) as unknown as F;

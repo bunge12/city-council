@@ -595,10 +595,10 @@ const SPECIES: readonly Species[] = [
     farTile: TILE_FAR_CONIFER,
     bark: 1,
     trunk: { r: 0.24, top: 15, lean: 0.01, segs: 10 },
-    limbs: { n: 16, y: [1.6, 13.6], tilt: [1.72, 1.15], len: [3.3, 0.7], r: 0.4, up: 0.02, out: 0, droop: 0.05, jitter: 0.05, segs: 4 },
+    limbs: { n: 22, y: [1.4, 14.2], tilt: [1.72, 1.15], len: [3.1, 0.9], r: 0.4, up: 0.02, out: 0, droop: 0.05, jitter: 0.05, segs: 4 },
     branches: { n: 3, t: [0.25, 0.95], angle: [0.7, 1.05], len: [0.5, 0.35], up: 0, out: 0.02, droop: 0.08, jitter: 0.08, segs: 3 },
     twigs: { n: 2, t: [0.3, 1.0], angle: [0.6, 1.0], len: [0.7, 0.45], up: 0, out: 0, droop: 0.12, jitter: 0.1, segs: 2 },
-    cards: { perTwig: 3, scale: [1.25, 1.55], droop: 0.25 },
+    cards: { perTwig: 3, scale: [1.5, 1.9], droop: 0.25 },
     tints: [0x2c4a2c, 0x34553a, 0x26402a],
   },
 ];
@@ -952,7 +952,19 @@ function placeCards(sp: Species, branches: Branch[], lod: number, metres: number
         cards.push({ at: a.p.clone().addScaledVector(outward(a.p), 0.35), up, face, size: size * R(1.35, 1.6), tile: sp.tile });
       }
     }
-  } else if (sp.farTile === TILE_FAR_CONIFER) {
+  }
+  if (lod <= 1 && sp.farTile === TILE_FAR_CONIFER) {
+    // A conifer's needles grow along its limbs too, so the crown is full to the trunk and not a shell round it (written here).
+    for (const b of branches) {
+      if (b.level !== 1) continue;
+      for (const t of lod === 0 ? [0.25, 0.5, 0.75] : [0.3, 0.65, 0.95]) {
+        const a = along(b, Math.min(1, t + R(-0.08, 0.08)));
+        const { up, face } = orient(a.p, a.d, sp.cards.droop);
+        cards.push({ at: a.p, up, face, size: size * R(sp.cards.scale[0], sp.cards.scale[1]) * (lod === 0 ? 1 : 1.3), tile: sp.tile });
+      }
+    }
+  }
+  if (lod === 2 && sp.farTile === TILE_FAR_CONIFER) {
     // A conifer's shell is a cone (written here): rings of cards from the crown's foot, wide, to its tip, narrow, facing out and a little up.
     const n = 20;
     const bottom = crown.C.y - crown.R.y;
@@ -974,7 +986,7 @@ function placeCards(sp: Species, branches: Branch[], lod: number, metres: number
       const up = new Vector3(0, 1, 0).addScaledVector(face, -face.y).normalize();
       cards.push({ at: at.addScaledVector(up, -s * 0.5), up, face, size: s, tile: sp.farTile });
     }
-  } else {
+  } else if (lod === 2) {
     // Fibonacci directions over the crown, fewer underneath; cards centred just inside the shell, facing out.
     const n = 18;
     const meanR = (crown.R.x + crown.R.y + crown.R.z) / 3;
@@ -1039,7 +1051,8 @@ export function buildTreeModel(species: TreeSpecies, metres: number[] = tileMetr
     const aoAt = (p: Vector3) => crown.barkAO(p);
     // Small twigs are drawn in the leaf cards; the bark that is left is simpler with distance.
     for (const b of branches) {
-      if (lod === 0 && b.level <= 2) addTube(gb, b, [5, 3, 3][b.level] ?? 3, [2, 3, 4][b.level] ?? 4, aoAt, sp.bark);
+      // A conifer's branches are hidden in its needles: its trunk and limbs are bark enough.
+      if (lod === 0 && b.level <= (sp.farTile === TILE_FAR_CONIFER ? 1 : 2)) addTube(gb, b, [5, 3, 3][b.level] ?? 3, [2, 3, 4][b.level] ?? 4, aoAt, sp.bark);
       else if (lod === 1 && b.level <= 1) addTube(gb, b, 3, b.level === 0 ? 4 : 8, aoAt, sp.bark);
       // Far off, only the trunk shows under the crown: the limbs are inside it (Slop New York kept them).
       else if (lod === 2 && b.level === 0) addTube(gb, b, 3, b.pts.length - 1, aoAt, sp.bark);

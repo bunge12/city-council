@@ -17,19 +17,35 @@
 
 /**
  * The surfaces of a model. Wall, roof and trim take the building's tints;
- * glass, paving and the leaves and bark of a yard tree (issue #503) are the
- * theme's.
+ * the rest are the theme's: glass, and the lot's ground round the building
+ * (M5.5-09): paving for drives, paths and plazas, a hedge, a lawn, asphalt
+ * for a car park, concrete for a yard, and a fence.
  */
-export const SURFACE = { wall: 0, roof: 1, trim: 2, glass: 3, paving: 4, leaves: 5, bark: 6 } as const;
+export const SURFACE = { wall: 0, roof: 1, trim: 2, glass: 3, paving: 4, hedge: 5, lawn: 6, asphalt: 7, concrete: 8, fence: 9 } as const;
 export type Surface = (typeof SURFACE)[keyof typeof SURFACE];
 
 /**
- * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: a lawn, house
- * cladding (siding or brick, in the wall's colour), car paint, tyres, awning canvas, a fence (drawn as trim) and a
- * car's windows (drawn as glass). The slice's material draws them (render/look-slice-materials.ts); nothing else
- * meets them. The fence and the windows have codes of their own so a house's extent leaves the lot out.
+ * The surfaces of the lot and not of the building (M5.5-09). A model's
+ * extent leaves them out, so the box form, the scaffolding and picking take
+ * the building, and `simplify` drops a part made only of them: the far
+ * forms draw no lot ground.
  */
-export const SLICE_CODES = { lawn: 7, cladding: 8, paint: 9, rubber: 10, canvas: 11, fence: 12, windscreen: 13 } as const;
+export const GROUND_SURFACES: readonly number[] = [SURFACE.paving, SURFACE.hedge, SURFACE.lawn, SURFACE.asphalt, SURFACE.concrete, SURFACE.fence];
+
+/**
+ * The surfaces of the lot that only Balanced and High draw (`yardDetail` in
+ * VISUAL_FEATURES): fences and hedges. `detailLast` puts their triangles at
+ * the end of a model's, so Low draws the model without them.
+ */
+export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence];
+
+/**
+ * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: house
+ * cladding (siding or brick, in the wall's colour), car paint, tyres, awning canvas and a car's windows (drawn as
+ * glass). The slice's material draws them (render/look-slice-materials.ts); nothing else meets them. The windows
+ * have a code of their own so a house's extent leaves the car out.
+ */
+export const SLICE_CODES = { cladding: 10, paint: 11, rubber: 12, canvas: 13, windscreen: 14 } as const;
 export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE_CODES, Surface>;
 
 /**
@@ -38,9 +54,11 @@ export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE
  * `curtain` a glass wall with thin frames; `doors` wide loading or garage
  * doors; `bands` a ribbon of glass along each floor, broken only by thin
  * mullions every `spacing` metres. The shapes of the panes vary from one
- * building to the next by its look (render/building-meshes.ts).
+ * building to the next by its look (render/building-meshes.ts). `bays` is
+ * not a wall's: it paints the lines between parking bays `spacing` metres
+ * wide across a car park's asphalt (M5.5-09).
  */
-export const FACADE = { none: 0, windows: 1, storefront: 2, curtain: 3, doors: 4, bands: 5 } as const;
+export const FACADE = { none: 0, windows: 1, storefront: 2, curtain: 3, doors: 4, bands: 5, bays: 6 } as const;
 export type FacadeKind = (typeof FACADE)[keyof typeof FACADE];
 
 /** How a box's walls are drawn: the pattern and its rhythm in metres. */
@@ -75,6 +93,13 @@ export interface ModelArrays {
    * `simplify` drops whole parts. A model without it is one part.
    */
   parts?: Uint32Array;
+  /**
+   * Where a yard tree may stand on the lot (M5.5-09): x, z and the most
+   * metres its crown may reach, for each spot, in the model's frame, clear
+   * of the building, its drives and its paths. The decoration picks which
+   * spots take a tree, by the building's id (render/decor.ts, `yardTrees`).
+   */
+  treeSpots?: Float32Array;
 }
 
 type Vec3 = readonly [number, number, number];
@@ -101,6 +126,7 @@ export class ModelBuilder {
   private readonly facades: number[] = [];
   private readonly indices: number[] = [];
   private readonly parts: number[] = [];
+  private readonly spots: number[] = [];
   /** Above zero while a shape adds its faces, so they make one part. */
   private depth = 0;
 
@@ -320,6 +346,11 @@ export class ModelBuilder {
     }
   }
 
+  /** A spot where a yard tree may stand, its crown reaching at most `r` metres from (x, z). */
+  treeSpot(x: number, z: number, r: number): void {
+    this.spots.push(x, z, r);
+  }
+
   /** Vertices so far. */
   get vertexCount(): number {
     return this.positions.length / 3;
@@ -334,8 +365,29 @@ export class ModelBuilder {
       facades: new Float32Array(this.facades),
       indices: n > 0xffff ? new Uint32Array(this.indices) : new Uint16Array(this.indices),
       parts: Uint32Array.from(this.parts),
+      ...(this.spots.length > 0 ? { treeSpots: new Float32Array(this.spots) } : {}),
     };
   }
+}
+
+/**
+ * `m` with the triangles of its `DETAIL_SURFACES`, its fences and hedges,
+ * moved to the end of its indices, and how many indices come before them:
+ * drawing only those leaves the detail out (`yardDetail` in VISUAL_FEATURES,
+ * M5.5-09). The vertices are unchanged and the other triangles keep their order.
+ */
+export function detailLast(m: ModelArrays): { model: ModelArrays; solid: number } {
+  const solid: number[] = [];
+  const detail: number[] = [];
+  for (let k = 0; k + 2 < m.indices.length; k += 3) {
+    const a = m.indices[k] ?? 0;
+    (DETAIL_SURFACES.includes(m.surfaces[a] ?? 0) ? detail : solid).push(a, m.indices[k + 1] ?? 0, m.indices[k + 2] ?? 0);
+  }
+  if (detail.length === 0) return { model: m, solid: m.indices.length };
+  const indices = m.indices instanceof Uint32Array ? new Uint32Array(m.indices.length) : new Uint16Array(m.indices.length);
+  indices.set(solid);
+  indices.set(detail, solid.length);
+  return { model: { ...m, indices }, solid: solid.length };
 }
 
 /**
@@ -352,10 +404,10 @@ export interface SimplifyLimits {
 }
 
 /**
- * A model with its small parts and its paving left out, for drawing far
+ * A model with its small parts and its lot ground left out, for drawing far
  * from the camera (render/building-lod.ts). What stays is the model's own
  * geometry, so its shape, colours and window pattern are the full model's.
- * A part goes when it is all paving, or small by `limits` and not tall. A model with
+ * A part goes when it is all lot ground (`GROUND_SURFACES`), or small by `limits` and not tall. A model with
  * no parts, or with nothing left, is returned as it is.
  */
 export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
@@ -403,7 +455,7 @@ export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
 /** Whether vertices `from` to `to` of a model make a part worth drawing far away. */
 function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimits): boolean {
   if (to <= from) return false;
-  let paving = true;
+  let ground = true;
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -411,7 +463,7 @@ function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimi
   let minZ = Infinity;
   let maxZ = -Infinity;
   for (let v = from; v < to; v++) {
-    if (m.surfaces[v] !== SURFACE.paving) paving = false;
+    if (!GROUND_SURFACES.includes(m.surfaces[v] ?? 0)) ground = false;
     const x = m.positions[v * 3] ?? 0;
     const y = m.positions[v * 3 + 1] ?? 0;
     const z = m.positions[v * 3 + 2] ?? 0;
@@ -422,7 +474,7 @@ function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimi
     minZ = Math.min(minZ, z);
     maxZ = Math.max(maxZ, z);
   }
-  if (paving || maxY <= 0) return false;
+  if (ground || maxY <= 0) return false;
   const height = maxY - Math.max(minY, 0);
   if (height >= limits.keepHeight) return true;
   const sizes = [maxX - minX, height, maxZ - minZ].sort((a, b) => a - b);

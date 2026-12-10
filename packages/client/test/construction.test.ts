@@ -7,7 +7,7 @@ import { TICK_MS } from "@city-council/sim";
 import { massesOf, mergeBoxes, mergeFlats, mergeModels, mergedRise, modelExtent, type MergedItem } from "../src/render/building-lod";
 import { BUILDINGS, CONSTRUCTION } from "../src/render/config";
 import { createGameClock, finishedAt, scaffoldGeometry, stagesAt, underConstruction } from "../src/render/construction";
-import { SURFACE, simplify } from "../src/theme/model";
+import { GROUND_SURFACES, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 
 const T = CONSTRUCTION.ticks;
@@ -51,7 +51,7 @@ describe("the stages of construction", () => {
 describe("a merged chunk under construction", () => {
   const model = NORTH_AMERICAN.model("single-family-home", 0, 2, NORTH_AMERICAN.modelDepth("single-family-home"));
   const simple = simplify(model, { minSpan: 1.5, minSize: 3, keepHeight: 6 });
-  const outside = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+  const outside = GROUND_SURFACES;
   const extent = modelExtent(model.positions, model.surfaces, outside);
   // More than one box, so the rise follows a building past its first box.
   const masses = massesOf(simple, outside, BUILDINGS.boxes);
@@ -60,8 +60,8 @@ describe("a merged chunk under construction", () => {
 
   it("gives every vertex its building's built tick and height, and its own height above the bottom of its building's foundations", () => {
     for (const [form, arrays] of [
-      ["simple", mergeModels(items, { glass: 0, paving: 0, leaves: 0, bark: 0 })],
-      ["box", mergeBoxes(items, { glass: 0, paving: 0, leaves: 0, bark: 0 })],
+      ["simple", mergeModels(items, { glass: 0, paving: 0, hedge: 0, lawn: 0, asphalt: 0, concrete: 0, fence: 0 })],
+      ["box", mergeBoxes(items, { glass: 0, paving: 0, hedge: 0, lawn: 0, asphalt: 0, concrete: 0, fence: 0 })],
       ["flat", mergeFlats(items)],
     ] as const) {
       const rise = mergedRise(items, arrays.positions, form);

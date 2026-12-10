@@ -9,6 +9,9 @@
 // and a chunk whose mask changes is built again. Its old decoration stays
 // on screen until the new one replaces it in the same update, so a
 // building arriving on a lot does not blink the chunk's trees (issue 141).
+// At Balanced and High the buildings' layer also names spots in each
+// house's yard, and the chunk plants one to three of them with the canopy
+// trees (M5.5-09), chosen by the seed and the building's id.
 
 import { attribute, vec4 } from "three/tsl";
 import {
@@ -26,7 +29,7 @@ import {
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Terrain } from "@city-council/sim";
 import { CANOPY_TREES, DECOR, GROUND_COVER, MATERIALS } from "./config";
-import { DECOR_STRIDE, cellHash, placeDecor, withoutDropped, type DecorInstances } from "./decor";
+import { DECOR_STRIDE, cellHash, joinInstances, placeDecor, withoutDropped, yardTrees, type DecorInstances } from "./decor";
 import { TREE_LEVELS, buildTreeModel, createLeafAtlas, createTreeMaterial, speciesTints, tileMetres, type TreeModel, type TreeSpecies } from "./trees";
 import type { LitMaterial } from "./materials";
 import { MASK_GRASS, MASK_TREES, masked } from "./road-geometry";
@@ -134,10 +137,12 @@ export interface DecorLook {
   canopy: boolean;
   /** `groundCover` in VISUAL_FEATURES: the grass takes the meadow's greens. */
   cover: boolean;
+  /** `yardTrees` in VISUAL_FEATURES: trees in house yards, drawn with the canopy trees. */
+  yard: boolean;
 }
 
-/** Low's look: low-poly trees, Low's greens. */
-export const LOW_LOOK: DecorLook = { canopy: false, cover: false };
+/** Low's look: low-poly trees, Low's greens, no yard trees. */
+export const LOW_LOOK: DecorLook = { canopy: false, cover: false, yard: false };
 
 /** Decoration shown on the map, and its controls. */
 export interface DecorLayer {
@@ -155,8 +160,8 @@ export interface DecorLayer {
   /** Instances drawn last update: trees and grass tufts. */
   counts(): { trees: number; grass: number };
   /**
-   * Checks the road mask of each of `chunks` again and marks any built
-   * decoration whose mask changed, so the next update builds it anew. A
+   * Checks the road mask of each of `chunks` again, with its yard tree
+   * spots, and marks any built decoration whose mask changed, so the next update builds it anew. A
    * chunk in range keeps drawing its old decoration until then; one out of
    * range is dropped now. Returns the chunks marked or dropped.
    */
@@ -185,7 +190,7 @@ interface ChunkSlot {
   grassCount: number;
   /** The level of detail the canopy trees draw at, nearest 0; null until the chunk is first shown after a build. */
   level: number | null;
-  /** Fingerprint of the road mask the decoration was built with. */
+  /** Fingerprint of the road mask the decoration was built with, and of the yard tree spots where the look plants them. */
   maskKey: string;
   /** Whether the mask or the look changed since the decoration was built: it is drawn until it is built again. */
   stale: boolean;
@@ -204,6 +209,14 @@ function maskKey(mask: Uint8Array | null): string {
     h = Math.imul(h ^ v, 0x01000193);
   }
   return `${set}:${(h >>> 0).toString(16)}`;
+}
+
+/** A short fingerprint of a chunk's yard tree spots, to tell whether they changed. */
+function spotsKey(spots: Float32Array | null): string {
+  if (!spots) return "";
+  let h = 0x811c9dc5;
+  for (let k = 0; k < spots.length; k++) h = Math.imul(h ^ Math.round((spots[k] ?? 0) * 16), 0x01000193);
+  return `${spots.length}:${(h >>> 0).toString(16)}`;
 }
 
 // Salts for the dice of a canopy tree: its species and its tint, from its position, so the forest is the same for everyone.
@@ -258,6 +271,7 @@ export function createDecorLayer(
   parent: Object3D,
   roadMask: (chunk: number) => Uint8Array | null = () => null,
   initial: DecorLook = LOW_LOOK,
+  yardSpots: (chunk: number) => Float32Array | null = () => null,
 ): DecorLayer {
   const geometries = {
     broadleaf: broadleafGeometry(),
@@ -422,6 +436,12 @@ export function createDecorLayer(
     return levels;
   }
 
+  /** The fingerprint a chunk's decoration is built for: its mask's, and its yard tree spots' where the look plants them. */
+  function keyOf(index: number, mask: Uint8Array | null): string {
+    const key = maskKey(mask);
+    return look.canopy && look.yard ? `${key}|${spotsKey(yardSpots(index))}` : key;
+  }
+
   function build(slot: ChunkSlot, index: number): void {
     const placed = placeDecor(terrain, index % per, Math.floor(index / per));
     const mask = roadMask(index);
@@ -431,10 +451,16 @@ export function createDecorLayer(
       conifer: withoutDropped(placed.conifer, off(MASK_TREES)),
       grass: withoutDropped(placed.grass, off(MASK_GRASS)),
     };
-    slot.maskKey = maskKey(mask);
+    slot.maskKey = keyOf(index, mask);
     slot.stale = false;
     let trees: Group[];
     if (look.canopy) {
+      // The yard trees stand on the lots the mask keeps the rest off.
+      if (look.yard) {
+        const yard = yardTrees(terrain.seed, yardSpots(index));
+        decor.broadleaf = joinInstances(decor.broadleaf, yard.broadleaf);
+        decor.conifer = joinInstances(decor.conifer, yard.conifer);
+      }
       trees = canopyTrees(decor.broadleaf, decor.conifer);
     } else {
       const g = new Group();
@@ -530,7 +556,7 @@ export function createDecorLayer(
       for (const c of chunks) {
         const slot = slots[c];
         if (!slot?.trees) continue;
-        if (maskKey(roadMask(c)) === slot.maskKey) continue;
+        if (keyOf(c, roadMask(c)) === slot.maskKey) continue;
         // Out of sight, nothing blinks: it is built again when it comes back in range.
         if (treesShown(slot)) slot.stale = true;
         else drop(slot);
@@ -542,7 +568,7 @@ export function createDecorLayer(
       if (next.canopy) canopyParts();
     },
     setLook(next) {
-      if (next.canopy === look.canopy && next.cover === look.cover) return;
+      if (next.canopy === look.canopy && next.cover === look.cover && next.yard === look.yard) return;
       const wasCanopy = look.canopy;
       look = { ...next };
       if (look.canopy) canopyParts();

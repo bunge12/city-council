@@ -6,7 +6,7 @@ import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-co
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
 import { LOOKS } from "../src/render/building-tint";
-import { FACADE, ModelBuilder, SURFACE, baysOn, simplify } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, baysOn, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
@@ -153,7 +153,7 @@ describe("merged geometry", () => {
   b.box(-4, 4, 0, 9, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.windows, spacing: 2, floor: 3 });
   b.box(-4.2, 4.2, -1, 0.3, -6.2, 6.2, SURFACE.trim, null);
   const model = b.build();
-  const fixed = { glass: 0x0a0b0c, paving: 0x999999, leaves: 0x336633, bark: 0x553311 };
+  const fixed = { glass: 0x0a0b0c, paving: 0x999999, hedge: 0x336633, lawn: 0x557733, asphalt: 0x555555, concrete: 0xaaaaaa, fence: 0xeeeeee };
   const item = (angle: number): MergedItem => ({ model, extent, x: 100, y: 20, z: 200, angle, sx: 1.5, sz: 0.8, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0x778899 });
 
   it("takes a model's box without its paving", () => {
@@ -161,8 +161,8 @@ describe("merged geometry", () => {
     const surfaces = Float32Array.of(0, 1, 4, 4);
     expect(modelExtent(positions, surfaces, [4])).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 5, minZ: -1, maxZ: 1 });
     expect(modelExtent(positions, Float32Array.of(4, 4, 4, 4), [4]).maxX).toBe(10);
-    // A yard tree's leaves and bark stay out of the box too (issue #503).
-    expect(modelExtent(positions, Float32Array.of(0, 1, 5, 6), [4, 5, 6]).maxX).toBe(1);
+    // The rest of the lot's ground stays out of the box too (M5.5-09).
+    expect(modelExtent(positions, Float32Array.of(0, 1, SURFACE.lawn, SURFACE.fence), GROUND_SURFACES).maxX).toBe(1);
   });
 
   for (const angle of [0, 0.7, Math.PI / 2, 2.5]) {
@@ -294,8 +294,8 @@ describe("merged geometry", () => {
 
 describe("the box form's boxes (issue #507)", () => {
   const LIMITS = BUILDINGS.boxes;
-  /** What a box leaves out of a model: its paving and its yard trees (issue #503). */
-  const OUTSIDE = [SURFACE.paving, SURFACE.leaves, SURFACE.bark];
+  /** What a box leaves out of a model: its lot's ground (M5.5-09). */
+  const OUTSIDE = GROUND_SURFACES;
   /** A box's extent rounded to centimetres: the model's positions are 32-bit. */
   const near = (e: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | undefined) =>
     e && Object.fromEntries((["minX", "maxX", "minY", "maxY", "minZ", "maxZ"] as const).map((k) => [k, Math.round(e[k] * 100) / 100]));
@@ -400,7 +400,7 @@ describe("the box form's boxes (issue #507)", () => {
     const model = podiumTower();
     const masses = massesOf(model, [SURFACE.paving], LIMITS);
     const extent = modelExtent(model.positions, model.surfaces, OUTSIDE);
-    const fixed = { glass: 0x0a0b0c, paving: 0x999999, leaves: 0x336633, bark: 0x553311 };
+    const fixed = { glass: 0x0a0b0c, paving: 0x999999, hedge: 0x336633, lawn: 0x557733, asphalt: 0x555555, concrete: 0xaaaaaa, fence: 0xeeeeee };
     const item: MergedItem = { model, extent, masses, x: 0, y: 0, z: 0, angle: 0, sx: 1.3, sz: 0.9, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0, look: 3, use: VACANT };
     const a = mergeBoxes([item], fixed);
     expect(a.positions.length / 3).toBe(masses.length * 20);

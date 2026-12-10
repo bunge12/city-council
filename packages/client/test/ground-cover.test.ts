@@ -167,7 +167,7 @@ describe("the grass tufts", () => {
     const terrain = generateTerrain(2026);
     const tints = (cover: boolean) => {
       const parent = new Group();
-      const layer = createDecorLayer(terrain, parent, () => null, { canopy: false, cover });
+      const layer = createDecorLayer(terrain, parent, () => null, { canopy: false, cover, yard: false });
       // The middle of the map, which has open ground.
       const mid = (terrain.samples * terrain.spacing) / 2;
       const eye = new Vector3(Math.floor(mid / CHUNK_SIZE) * CHUNK_SIZE + CHUNK_SIZE / 2, terrain.waterLevel + 100, Math.floor(mid / CHUNK_SIZE) * CHUNK_SIZE + CHUNK_SIZE / 2);

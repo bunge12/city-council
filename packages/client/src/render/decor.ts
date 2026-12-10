@@ -9,7 +9,7 @@
 // renderer's frame clock and Math.random play no part.
 
 import { heightAt, slopeAt, type Terrain } from "@city-council/sim";
-import { CHUNK_SIZE, DECOR } from "./config";
+import { CANOPY_TREES, CHUNK_SIZE, DECOR } from "./config";
 
 /** Floats per placed instance: x, y, z, height, yaw, shade. */
 export const DECOR_STRIDE = 6;
@@ -35,6 +35,7 @@ export interface ChunkDecor {
 // Salts that give each die its own stream from one cell hash.
 const SALT_TREE = 0x9e37;
 const SALT_GRASS = 0x85eb;
+const SALT_YARD = 0x3c6e;
 
 /** A 32-bit integer hash of the seed, a cell and a salt. Same answer on every engine. */
 export function cellHash(seed: number, gx: number, gz: number, salt: number): number {
@@ -158,4 +159,53 @@ export function withoutDropped(placed: DecorInstances, drop: (x: number, z: numb
     count++;
   }
   return count === placed.count ? placed : { count, data: out.slice(0, count * DECOR_STRIDE) };
+}
+
+/** Floats per yard tree spot (render/building-meshes.ts, `yardSpots`): the building's id, x, the ground under its lot, z, and the most metres a crown may reach. */
+export const YARD_STRIDE = 5;
+
+/**
+ * The trees in the yards of the buildings whose spots `spots` holds, in
+ * `YARD_STRIDE` floats each, every building's spots together (M5.5-09). Each
+ * building takes one to `CANOPY_TREES.yard.most` of its spots, picked with
+ * each tree's kind, height, turn and shade by dice from a hash of the seed
+ * and its id: every player sees the same yard, the same each time it is
+ * drawn, whatever else is on the map.
+ */
+export function yardTrees(seed: number, spots: Float32Array | null): { broadleaf: DecorInstances; conifer: DecorInstances } {
+  const n = spots ? Math.floor(spots.length / YARD_STRIDE) : 0;
+  const broadleaf = new Builder(n);
+  const conifer = new Builder(n);
+  const y = CANOPY_TREES.yard;
+  for (let first = 0; spots && first < n; ) {
+    const id = spots[first * YARD_STRIDE] ?? 0;
+    let end = first + 1;
+    while (end < n && spots[end * YARD_STRIDE] === id) end++;
+    const roll = dice(cellHash(seed, id, 0, SALT_YARD));
+    const count = Math.min(end - first, 1 + Math.floor(roll() * y.most));
+    // The first `count` of the building's spots in an order shuffled by its dice.
+    const order = Array.from({ length: end - first }, (_, k) => first + k);
+    for (let k = order.length - 1; k > 0; k--) {
+      const j = Math.floor(roll() * (k + 1));
+      [order[k], order[j]] = [order[j] ?? 0, order[k] ?? 0];
+    }
+    for (const s of order.slice(0, count)) {
+      const o = s * YARD_STRIDE;
+      const isConifer = roll() < y.conifer;
+      const height = (spots[o + 4] ?? 0) * (isConifer ? y.heightPerRadius.conifer : y.heightPerRadius.broadleaf) * (1 + y.spread * (2 * roll() - 1));
+      (isConifer ? conifer : broadleaf).push(spots[o + 1] ?? 0, (spots[o + 2] ?? 0) - 0.3, spots[o + 3] ?? 0, height, roll() * 2 * Math.PI, roll());
+    }
+    first = end;
+  }
+  return { broadleaf: broadleaf.done(), conifer: conifer.done() };
+}
+
+/** `a` and `b` together, `a`'s instances first. */
+export function joinInstances(a: DecorInstances, b: DecorInstances): DecorInstances {
+  if (b.count === 0) return a;
+  if (a.count === 0) return b;
+  const data = new Float32Array((a.count + b.count) * DECOR_STRIDE);
+  data.set(a.data.subarray(0, a.count * DECOR_STRIDE));
+  data.set(b.data.subarray(0, b.count * DECOR_STRIDE), a.count * DECOR_STRIDE);
+  return { count: a.count + b.count, data };
 }
