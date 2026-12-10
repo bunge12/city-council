@@ -234,7 +234,9 @@ function surfaceMaterial(traffic: TrafficNodes): LitMaterial {
   // traffic side is how far across the road the vertex is, so the wheel tracks fall in each lane.
   const look = roadSurfaceLook(attribute<"vec3">("color", "vec3"), attribute<"float">("trafficSide", "float"));
   m.colorNode = trafficColour(traffic, look.colour);
-  setSurface(m, look.roughness, look.metalness);
+  // Under the traffic colour the road is the overlay's flat finish, not the asphalt's sheen.
+  const cover = trafficCover(traffic);
+  setSurface(m, mix(look.roughness, float(MATERIALS.roadSurface.roughness), cover), look.metalness.mul(float(1).sub(cover)));
   m.name = "road surface";
   // The traffic colour is an overlay's, hazed less where it shows (M5.5-03).
   hazeLess(m, trafficCover(traffic));

@@ -255,7 +255,9 @@ export function sidewalkLook(own: V3): RoadLook {
   const kerb = lin(ROADS.sidewalks.kerb);
   const span = kerb.sub(top);
   const t = clamp(dot(own.sub(top), span).div(dot(span, span)), 0, 1);
-  const face = step(abs(normalWorld.y), 0.5);
+  // The kerb's face: wholly the kerb's colour, where the top only reaches it at its very edge. Its top corner
+  // shares the top's upward normal, so the normal alone would mark only the lower part of the face.
+  const face = step(0.995, t).mul(step(normalWorld.y, 0.985));
   const isKerb = max(face, smoothstep(1 - S.kerbTop - 0.01, 1 - S.kerbTop + 0.01, t));
   const wx = positionWorld.x;
   const wz = positionWorld.z;
