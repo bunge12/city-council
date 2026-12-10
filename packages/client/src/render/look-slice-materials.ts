@@ -1,32 +1,24 @@
 // The vertical slice's surfaces (M5.5-02, #655; look-slice.ts says what the
-// slice is and how it goes away): worn asphalt with patches, cracks and tar
-// snakes, concrete sidewalk flags with tooled joints, worn road paint, and
-// the walls, glass, roofs, lawns and paint of buildings. Only used with
-// `?look=slice`.
+// slice is and how it goes away): the walls, glass, roofs, lawns and paint of
+// buildings, and the slice's muted greens. Only used with `?look=slice`. Its
+// asphalt, sidewalk flags and worn paint moved to road-materials.ts, which
+// draws every road at Balanced and High (M5.5-07).
 //
-// The noise table, gridLine, the asphalt's patches and
-// cracks, the sidewalk's flags and the paint's wear are ported from Slop New
-// York (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT
-// License, Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts). Changed: typed for three.js 0.187's
-// TSL; noise2D and hash2D (a hash through sin) replaced by the noise table,
-// which needs no sin; no wetness, puddles, potholes, manholes, chewing gum,
-// stone chips, relief or bump normals; the asphalt and concrete take the
-// road's own vertex colour as their mean, so each road type keeps its
-// shade; the curtain wall's colours kept, its faked reflections and rooms
+// The curtain wall's colours are ported from Slop New York
+// (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT
+// License, Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts).
+// Changed: typed for three.js 0.187's TSL; its faked reflections and rooms
 // behind the glass left to the environment map and to issue 11. The house
 // cladding, shingles, lawns and car paint are written here: Slop New York
 // has no suburbs.
 
 import {
-  abs,
   clamp,
   float,
   floor,
   fract,
   fwidth,
-  length,
   max,
-  min,
   mix,
   normalWorld,
   positionWorld,
@@ -38,21 +30,10 @@ import {
 } from "three/tsl";
 import { SLICE_CODES as SLICE_SURFACE } from "../theme/model";
 import { Color, type Node } from "three/webgpu";
-import { tableCell, tableNoise } from "./noise";
+import { gridLine, tableCell, tableNoise } from "./noise";
 
 type F = Node<"float">;
-type V2 = Node<"vec2">;
 type V3 = Node<"vec3">;
-
-/** Anti-aliased repeating line every `period` along `coord`, `halfWidth` either side of it. */
-function gridLine(coord: F, period: number, halfWidth: number): F {
-  const g = coord.div(period);
-  const d = float(0.5).sub(abs(fract(g).sub(0.5)));
-  const aa = max(fwidth(g), 0.0001);
-  const hw = float(halfWidth / period);
-  const eff = max(hw, aa.mul(0.5));
-  return smoothstep(eff.add(aa), eff.sub(aa), d).mul(min(float(1), hw.div(eff)));
-}
 
 const lin = (hex: number): V3 => {
   const c = new Color(hex);
@@ -64,80 +45,6 @@ export interface SliceSurface {
   colour: V3;
   roughness: F;
   metalness: F;
-}
-
-/**
- * One family of cracks along v, one in each band `spacing` metres wide across u, meandering, broken into runs;
- * `sealedShare` of them carry tar sealant. Returns (open crack, sealant) coverage.
- */
-function crackFamily(u: F, v: F, fu: F, fv: F, spacing: number, seed: number, sealedShare: number, runShare: number): V2 {
-  const band = floor(u.div(spacing));
-  const line = tableCell(vec2(band, seed));
-  const course = tableNoise(vec2(v.mul(0.22), band.mul(7.13).add(seed)))
-    .x.sub(0.5)
-    .mul(spacing * 0.1)
-    .add(tableNoise(vec2(v.mul(3.1), band.mul(3.71).add(seed + 0.5))).y.sub(0.5).mul(0.04));
-  const dist = abs(u.sub(band.add(line.x.mul(0.6).add(0.2)).mul(spacing)).sub(course));
-  const run = smoothstep(0.5 - runShare * 0.5, 0.56 - runShare * 0.5, tableNoise(vec2(v.mul(0.14), band.mul(5.31).add(seed + 0.75))).w);
-  const sealed = step(1 - sealedShare, line.y);
-  const halfWidth = mix(line.z.mul(0.002).add(0.001), line.z.mul(0.015).add(0.015), sealed);
-  const across = fu.add(fv.mul(0.3));
-  const eff = max(halfWidth, across.mul(0.6));
-  const cover = float(1).sub(smoothstep(eff, eff.add(across), dist)).mul(halfWidth.div(eff)).mul(run);
-  return vec2(cover.mul(float(1).sub(sealed)), cover.mul(sealed));
-}
-
-/**
- * Asphalt round the road's own colour `base`: grit and mottling, worn stretches, utility-cut patches with
- * tar-sealed edges, transverse and longitudinal cracks and tar snakes.
- */
-export function asphalt(own: V3): SliceSurface {
-  let base = own;
-  const wxz = positionWorld.xz;
-  const pixel = length(fwidth(wxz));
-  const foot = fwidth(wxz);
-  // Grit and mottling round the mean.
-  const grit = tableNoise(vec2(wxz.x.mul(0.8).sub(wxz.y.mul(0.6)), wxz.x.mul(0.6).add(wxz.y.mul(0.8))).mul(14)).x;
-  const patchNoise = tableNoise(wxz.mul(0.18)).z;
-  const mottle = tableNoise(wxz.mul(0.9).add(41)).x.mul(0.65).add(tableNoise(wxz.mul(2.3).add(7)).y.mul(0.35));
-  const worn = smoothstep(0.5, 0.78, tableNoise(wxz.mul(0.045).add(71)).x);
-  // The road's own colour, mostly grey: asphalt is a neutral, whatever tint the flat look gave it.
-  const g = base.r.mul(0.2126).add(base.g.mul(0.7152)).add(base.b.mul(0.0722));
-  base = mix(vec3(g, g, g), base, 0.3);
-  const tone = float(1)
-    .add(grit.sub(0.5).mul(0.18).mul(smoothstep(0.08, 0.02, pixel)))
-    .add(patchNoise.sub(0.5).mul(0.16))
-    .add(smoothstep(0.3, 0.7, mottle).sub(0.5).mul(0.14))
-    .add(worn.mul(0.12));
-  const road = base.mul(tone);
-  // Rectangular utility cuts, one 11 m cell in two, some long trenches.
-  const cell = floor(wxz.div(11));
-  const pa = tableCell(cell);
-  const pb = tableCell(cell.add(vec2(101, 37)));
-  const hasPatch = step(0.5, pa.x);
-  const trench = step(0.6, pa.y);
-  const alongX = step(0.5, pa.z);
-  const centre = cell.add(0.5).add(vec2(pa.w, pb.x).sub(0.5).mul(mix(float(0.4), float(0.08), trench))).mul(11);
-  const cutHalf = vec2(pb.y.mul(1.8).add(0.6), pb.z.mul(1.4).add(0.5));
-  const long = pb.w.mul(2).add(2.4);
-  const narrow = fract(pa.x.mul(7.31).add(pb.w.mul(3.17))).mul(0.25).add(0.3);
-  const trenchHalf = mix(vec2(narrow, long), vec2(long, narrow), alongX);
-  const q = abs(wxz.sub(centre)).sub(mix(cutHalf, trenchHalf, trench));
-  const patchDist = max(q.x, q.y);
-  const patchCover = smoothstep(pixel, pixel.negate(), patchDist).mul(hasPatch);
-  const sealWidth = max(float(0.022), pixel.mul(0.75));
-  const patchSeal = float(1).sub(smoothstep(sealWidth, sealWidth.add(pixel), abs(patchDist))).mul(float(0.022).div(sealWidth)).mul(hasPatch);
-  const fresh = step(0.55, pb.x);
-  const patchColour = mix(mix(road, lin(0x77787a), 0.45).mul(1.08), base.mul(0.82), fresh);
-  // Cracks and tar snakes, none in the patches, traced only near the camera.
-  const near = step(min(foot.x, foot.y), 0.3);
-  const cracks = max(crackFamily(wxz.y, wxz.x, foot.y, foot.x, 6.5, 11, 0.55, 0.45), crackFamily(wxz.x, wxz.y, foot.x, foot.y, 7.5, 151, 0.55, 0.45))
-    .mul(near)
-    .mul(float(1).sub(patchCover));
-  const repaired = mix(road, patchColour, patchCover).mul(float(1).sub(patchSeal.mul(0.5)));
-  const colour = mix(repaired, lin(0x343537), cracks.y).mul(float(1).sub(cracks.x.mul(0.75)));
-  const roughness = mix(float(0.62).add(worn.mul(0.06)), float(0.45), max(patchSeal, cracks.y));
-  return { colour, roughness, metalness: float(0) };
 }
 
 /**
@@ -153,50 +60,6 @@ export function natural(c: V3, mottle = true): V3 {
   const fine = tableNoise(positionWorld.xz.mul(1.7)).z;
   return muted.mul(float(0.84).add(patches.mul(0.28)).add(fine.sub(0.5).mul(0.08))).mul(mix(vec3(1, 1, 1), vec3(1.06, 1, 0.88), patches));
 }
-
-/** True where `c` is a grey: the concrete of a sidewalk or kerb, not a verge's grass. */
-function greyOf(c: V3): F {
-  const spread = max(max(c.r, c.g), c.b).sub(min(min(c.r, c.g), c.b));
-  return smoothstep(0.06, 0.02, spread);
-}
-
-/** Concrete sidewalk flags 1.524 m square, with tooled joints and their grime, each flag its own shade, round `base`. */
-export function sidewalk(base: V3): SliceSurface {
-  const FLAG = 1.524;
-  const wx = positionWorld.x;
-  const wz = positionWorld.z;
-  const flagId = floor(positionWorld.xz.div(FLAG));
-  const flag = tableCell(flagId.add(vec2(13, 29))).x;
-  const replaced = step(0.86, flag);
-  const band = (hw: number) => max(gridLine(wx, FLAG, hw), gridLine(wz, FLAG, hw));
-  const joints = band(0.003);
-  const grime = band(0.018);
-  const tooled = max(band(0.045).sub(grime), 0);
-  const tone = tableNoise(positionWorld.xz.mul(0.48)).x;
-  const stain = smoothstep(0.52, 0.86, tableNoise(positionWorld.xz.mul(0.8).add(17)).y).mul(mix(float(0.24), float(0.08), replaced));
-  const flagTone = flag.sub(0.5).mul(0.2).add(1).mul(mix(float(1), float(1.1), replaced));
-  const concrete = base
-    .mul(mix(float(0.92), float(1.06), tone))
-    .mul(flagTone)
-    .mul(float(1).sub(stain))
-    .mul(tooled.mul(0.06).add(1))
-    .mul(float(1).sub(grime.mul(0.18)))
-    .mul(float(1).sub(joints.mul(0.55)));
-  const grey = greyOf(base);
-  return {
-    colour: mix(base, concrete, grey),
-    roughness: mix(float(0.95), float(0.9).sub(flag.mul(0.06)).sub(tooled.mul(0.1)), grey),
-    metalness: float(0),
-  };
-}
-
-/** How much road paint is left: worn in patches near the camera, its mean further out. */
-export function paintLeft(): F {
-  const xz = positionWorld.xz;
-  const wear = tableNoise(xz.mul(0.8)).x.mul(0.6).add(tableNoise(xz.mul(2.3)).y.mul(0.4));
-  return smoothstep(0.1, 0.6, wear).mul(0.4).add(0.5);
-}
-
 
 /** Car paint colours: whites, silvers, greys, blacks, a few colours. */
 const CAR_PAINTS = [0xe8e8e6, 0xb9bcbf, 0x6d7177, 0x1d1f22, 0x7d1d1d, 0x1f3a63, 0x2f4f3a, 0xc7c2b4];

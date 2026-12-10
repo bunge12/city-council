@@ -69,7 +69,7 @@ import {
   type Terrain,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { ROADS } from "./config";
+import { ROADS, ROAD_LOOK } from "./config";
 import { normalAt } from "./terrain-chunks";
 
 /** The road graph as the client holds it. */
@@ -1673,12 +1673,19 @@ class Mesh {
   readonly segs: number[] = [];
   /** With `withSegs`: which side of its segment each vertex is on, 1 where cars drive from A to B, -1 the other side, 0 for neither (#568). */
   readonly trafficSides: number[] = [];
-  /** The segment the next vertices draw, and the side of it they are on. */
+  /** With `withWear`: the share of its paint each vertex's segment has lost (M5.5-07). */
+  readonly wears: number[] = [];
+  /** The segment the next vertices draw, and the side of it they are on: the sign, and how far across the road as its size, metres from the centre line. */
   seg = -1;
   side = 0;
+  /** The share of its paint the next vertices have lost, with `withWear`. */
+  wear = 0;
   vertices = 0;
 
-  constructor(readonly withSegs = false) {}
+  constructor(
+    readonly withSegs = false,
+    readonly withWear = false,
+  ) {}
 
   vertex(x: number, y: number, z: number, rgb: readonly number[]): number {
     this.positions.push(x, y, z);
@@ -1687,6 +1694,7 @@ class Mesh {
       this.segs.push(this.seg);
       this.trafficSides.push(this.side);
     }
+    if (this.withWear) this.wears.push(this.wear);
     return this.vertices++;
   }
 
@@ -1716,6 +1724,7 @@ class Mesh {
       halves: Float32Array.from(this.halves),
       segs: Float32Array.from(this.segs),
       trafficSides: Float32Array.from(this.trafficSides),
+      wears: Float32Array.from(this.wears),
       indices: this.vertices > 0xffff ? Uint32Array.from(this.indices) : Uint16Array.from(this.indices),
     };
   }
@@ -1731,12 +1740,17 @@ export interface MeshArrays {
   /** By vertex, the road segment it draws, or -1 for none, which the traffic colour reads (issue #482). Empty when the mesh keeps none. */
   segs: Float32Array;
   /**
-   * By vertex, beside `segs`: 1 on the side of its segment where cars drive
-   * from A to B, -1 on the other, 0 for neither. Interpolated across the
-   * road, it changes sign on the centre line, and the traffic colour reads
-   * each half's own direction (#568). Empty when the mesh keeps no segments.
+   * By vertex, beside `segs`: above 0 on the side of its segment where cars
+   * drive from A to B, below 0 on the other, 0 for neither. Interpolated
+   * across the road, it changes sign on the centre line, and the traffic
+   * colour reads each half's own direction (#568). On the road surface its
+   * size is the metres from the centre line, which the asphalt's wheel
+   * tracks read (M5.5-07); on the city lines it is 1. Empty when the mesh
+   * keeps no segments.
    */
   trafficSides: Float32Array;
+  /** By vertex, the share of its paint the segment it is painted on has lost (`paintWear`, M5.5-07). Markings only; empty elsewhere. */
+  wears: Float32Array;
   indices: Uint16Array | Uint32Array;
 }
 
@@ -1760,6 +1774,25 @@ export interface RoadChunkGeometry {
   yields: Float32Array;
   /** The bridge piers in this chunk that stand in water, for their wakes (M5.5-06): x, z and the radius of the pier's footprint, `WAKE_STRIDE` numbers apiece. */
   wakes: Float32Array;
+}
+
+/**
+ * The share of its paint a road's markings have lost (M5.5-07): between the
+ * type's `least` and `most` in `ROAD_LOOK.paintWear`, by a hash of `id`, so
+ * each street wears its own amount on every load and for every player, with
+ * no state. `id` is twice a segment's id, or twice a node's plus one for
+ * the paint at a junction.
+ */
+export function paintWear(id: number, typeId: string): number {
+  let h = Math.imul(id ^ 0x2c1b3c6d, 0x297a2d39);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  const u = (h >>> 0) / 4294967296;
+  const w = ROAD_LOOK.paintWear[typeId] ?? ROAD_LOOK.paintWearDefault;
+  return w.least + (w.most - w.least) * u;
 }
 
 /** Numbers per prop in `RoadChunkGeometry.signals`, `yields` and `lamps`: x, y, z and turn about y. */
@@ -1844,6 +1877,7 @@ export function tileMesh(a: MeshArrays, x0: number, z0: number, size: number, pe
         halves: pick(a.halves, 1),
         segs: pick(a.segs, 1),
         trafficSides: pick(a.trafficSides, 1),
+        wears: pick(a.wears, 1),
         indices: used.length > 0xffff ? Uint32Array.from(indices) : Uint16Array.from(indices),
       },
     });
@@ -2185,7 +2219,7 @@ export function buildRoadChunk(
   junctions: (node: number) => Junction | null = (node) => junctionAt(net, node),
 ): RoadChunkGeometry {
   const surface = new Mesh(true);
-  const markings = new Mesh();
+  const markings = new Mesh(false, true);
   const lines = new Mesh(true);
   const portals = new Mesh();
   const cover = new Mesh();
@@ -2230,6 +2264,7 @@ export function buildRoadChunk(
     const lineRgb = lineColour === undefined ? null : linearRgb(lineColour);
     const rgb = surfaceColour(f.type);
     const paints = paintFor(f.type);
+    markings.wear = paintWear(seg * 2, f.type.id);
     // Lane lines and arrows stop short of a crossing.
     const paintFrom = cross.a ? cross.a[1] + m.width + ROADS.crossings.gap : t0;
     const paintTo = cross.b ? cross.b[0] - m.width - ROADS.crossings.gap : t1;
@@ -2289,9 +2324,10 @@ export function buildRoadChunk(
         const edge = (t: number) => {
           const { x: cx, z: cz, nx, nz } = f.frame(t);
           // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
-          surface.side = -1;
+          // As far across as the edge is, so the asphalt finds its wheel tracks (M5.5-07); the traffic colour reads only the sign.
+          surface.side = -f.half;
           const r = onRoad(cx - nx * f.half, cz - nz * f.half, t);
-          surface.side = 1;
+          surface.side = f.half;
           const l = onRoad(cx + nx * f.half, cz + nz * f.half, t);
           surface.side = 0;
           const p = surface.positions;
@@ -2352,6 +2388,7 @@ export function buildRoadChunk(
   for (const node of [...nodes].sort((p, q) => p - q)) {
     if (!liveNode(net, node) || chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0) !== chunk) continue;
     const j = junctions(node);
+    if (j) markings.wear = paintWear(node * 2 + 1, j.type.id);
     // City line caps: fill the corner where two lines meet.
     const lineArms = roadSegmentsAt(net, node).filter((s) => ROADS.cityLines.colours[roadTypeOf(net, s).id] !== undefined);
     if (lineArms.length > 0) {
