@@ -91,12 +91,36 @@ describe("the lot ground (M5.5-09)", () => {
     }
   });
 
+  it("gives townhomes a parking pad in front of each wide unit, and townhomes and apartments spots for yard trees", () => {
+    for (const { label, id, m } of everyModel()) {
+      if (id !== "townhomes" && id !== "apartments") continue;
+      expect(m.treeSpots?.length ?? 0, `${label}: no spot for a yard tree`).toBeGreaterThan(0);
+    }
+    // Two units 7.2 m wide on a lot two cells wide, each with a pad wide enough for a car at the sidewalk.
+    const m = theme.model("townhomes", 2, 2, theme.modelDepth("townhomes"));
+    const d = theme.modelDepth("townhomes") * CELL;
+    const pads = upward(m, (s) => s === SURFACE.paving);
+    expect(longestRun(pads, 2 * CELL, d / 2 - 0.05, true)).toBeGreaterThanOrEqual(2.4);
+  });
+
+  it("paints bays behind a block only where a lane down its side reaches them", () => {
+    for (const { label, m, w } of everyModel()) {
+      let bays = 0;
+      for (let v = 0; v < m.surfaces.length; v++) if (m.surfaces[v] === SURFACE.asphalt && m.facades[v * 4 + 3] === FACADE.bays) bays++;
+      if (bays > 0 && /^(corner-store|restaurant|retail-block|department-store|low-office-block|mid-rise-office|office-slab|apartments)\b/.test(label)) {
+        expect(w, `${label}: bays with no lane`).toBeGreaterThanOrEqual(24);
+      }
+    }
+  });
+
   it("breaks the verge along the road for a drive into every car park and yard, and from both roads on a through-lot", () => {
     const through = new Set(BUILDING_TYPES.filter((t) => t.throughLot).map((t) => t.id));
     let verged = 0;
     for (const { label, id, m, w, d } of everyModel()) {
       const lawn = upward(m, (s) => s === SURFACE.lawn);
       if (upward(m, (s) => s === SURFACE.asphalt || s === SURFACE.concrete).length === 0) continue;
+      // A lot paved out to the sidewalk, as a main street's is, has no verge to break.
+      if (lawn.length === 0) continue;
       verged++;
       const room = Math.min(6.5, w - 2) - 0.2;
       expect(longestGap(lawn, w, d / 2 - 0.75), `${label}: no way in from the front road`).toBeGreaterThanOrEqual(room);

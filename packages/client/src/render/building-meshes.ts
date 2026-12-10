@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, positionWorld, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, positionWorld, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -237,6 +237,8 @@ export interface BuildingLayer {
    * in chunk `chunk` (theme/model.ts, `treeSpots`), in the world:
    * `YARD_STRIDE` floats each, the building's id, x, the ground under its
    * lot, z and the most metres a crown may reach. Null when none has any.
+   * A building still under construction has none until it stands. Ids are
+   * exact as floats up to 2^24, far past the most buildings a city holds.
    * The decoration picks which take a tree (decor.ts, `yardTrees`).
    */
   yardSpots(chunk: number): Float32Array | null;
@@ -544,26 +546,46 @@ function isSurface(surface: Node<"float">, code: number): Node<"bool"> {
  * patches, and asphalt and concrete a little patchy, from the vertical
  * slice's lawn (M5.5-02). Only the full form draws the ground.
  */
-function groundColour(theme: Theme, surface: Node<"float">, other: Node<"vec3">): Node<"vec3"> {
+function groundColour(theme: Theme, surface: Node<"float">, other: Node<"vec3">, lot: Node<"vec2">): Node<"vec3"> {
   const { fixed } = theme;
   const g = BUILDINGS.ground;
-  const wp = positionWorld.xz;
-  // 0 at Low, 1 where the materials are physically based: a uniform, so a switch changes no shader.
-  const rich = float(1).sub(fakedLight);
-  const patches = tableNoise(wp.mul(1 / g.patchMetres));
-  const fine = tableNoise(wp.mul(1 / g.grainMetres));
-  const stripe = step(0.5, fract(wp.x.div(g.stripeMetres)));
-  const lawnShade = stripe.sub(0.5).mul(g.stripe).add(patches.x.sub(0.5).mul(g.patch)).add(fine.y.sub(0.5).mul(g.grain));
-  const lawn = linear(fixed.lawn).mul(float(1).add(lawnShade.mul(rich)));
-  const hardShade = patches.z.sub(0.5).mul(g.patch).add(fine.w.sub(0.5).mul(g.grain));
-  const hard = float(1).add(hardShade.mul(rich));
-  let out: Node<"vec3"> = other;
-  out = select(isSurface(surface, SURFACE.paving), linear(fixed.paving).mul(hard), out);
-  out = select(isSurface(surface, SURFACE.hedge), linear(fixed.hedge).mul(float(1).add(fine.x.sub(0.5).mul(g.grain * 2).mul(rich))), out);
-  out = select(isSurface(surface, SURFACE.lawn), lawn, out);
-  out = select(isSurface(surface, SURFACE.asphalt), linear(fixed.asphalt).mul(hard), out);
-  out = select(isSurface(surface, SURFACE.concrete), linear(fixed.concrete).mul(hard), out);
-  return select(isSurface(surface, SURFACE.fence), linear(fixed.fence), out);
+  const flat: Node<"vec3"> = select(
+    isSurface(surface, SURFACE.paving),
+    linear(fixed.paving),
+    select(
+      isSurface(surface, SURFACE.hedge),
+      linear(fixed.hedge),
+      select(isSurface(surface, SURFACE.lawn), linear(fixed.lawn), select(isSurface(surface, SURFACE.asphalt), linear(fixed.asphalt), linear(fixed.concrete))),
+    ),
+  );
+  const ground = surface.greaterThan(SURFACE.paving - 0.5).and(surface.lessThan(SURFACE.fence - 0.5));
+  return Fn(() => {
+    const out = vec3(other).toVar();
+    If(surface.greaterThan(SURFACE.fence - 0.5).and(surface.lessThan(SURFACE.fence + 0.5)), () => {
+      out.assign(linear(fixed.fence));
+    });
+    If(ground, () => {
+      out.assign(flat);
+      // Low draws the ground flat; above it, a uniform's branch, so the noise is not fetched at Low and a switch changes no shader.
+      If(fakedLight.lessThan(0.5), () => {
+        const wp = positionWorld.xz;
+        // Metres a pixel covers: the stripes and the grain fade out before they are under two pixels, so far off they do not shimmer.
+        const px = fwidth(wp.x).add(fwidth(wp.y));
+        const grainOn = clamp(float(1).sub(px.mul(2 / g.grainMetres)), 0, 1);
+        const stripeOn = clamp(float(1).sub(px.mul(2 / g.stripeMetres)), 0, 1);
+        const patches = tableNoise(wp.mul(1 / g.patchMetres));
+        const fine = tableNoise(wp.mul(1 / g.grainMetres));
+        // Mown across the lot, in its own metres, so the stripes run square to the road whichever way the lot turns.
+        const stripe = step(0.5, fract(lot.x.div(g.stripeMetres))).sub(0.5).mul(g.stripe).mul(stripeOn);
+        const shade = patches.z.sub(0.5).mul(g.patch).add(fine.w.sub(0.5).mul(g.grain).mul(grainOn));
+        const lawnShade = stripe.add(patches.x.sub(0.5).mul(g.patch)).add(fine.y.sub(0.5).mul(g.grain).mul(grainOn));
+        const hedgeShade = fine.x.sub(0.5).mul(g.grain * 2).mul(grainOn);
+        const k = select(isSurface(surface, SURFACE.lawn), lawnShade, select(isSurface(surface, SURFACE.hedge), hedgeShade, shade));
+        out.assign(flat.mul(float(1).add(k)));
+      });
+    });
+    return out;
+  })();
 }
 
 /**
@@ -581,7 +603,6 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
   const tint = attribute<"vec4">("buildingTint", "vec4");
-  const stretch = attribute<"vec2">("buildingScale", "vec2");
   const fade = varying(attribute<"float">("buildingFade", "float"));
   // When the building was built, how tall its model is above the ground, and where the bottom of its foundations is, for its construction (construction.ts).
   const built = attribute<"vec3">("buildingBuilt", "vec3");
@@ -592,7 +613,10 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const wall = varying(unpack(tint.x));
   const roof = varying(unpack(tint.y));
   const trim = varying(unpack(tint.z));
-  const colour = groundColour(theme, surface, select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))));
+  const stretch = attribute<"vec2">("buildingScale", "vec2");
+  // Where the fragment is on its lot, in metres across and back.
+  const lot = positionGeometry.xz.mul(stretch);
+  const colour = groundColour(theme, surface, select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))), lot);
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).
   const span = facade.z.abs().mul(select(facade.z.lessThan(0), stretch.y, stretch.x));
@@ -1345,6 +1369,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       if (underConstruction(p.builtAt, now)) continue;
       removeScaffold(p);
       young.delete(p);
+      // Its yard trees come once it stands (`yardSpots`): the decoration of its chunk is made again.
+      lotChunks.add(p.chunk);
     }
   }
 
@@ -1431,6 +1457,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     chunkAt(p.chunk).ids.delete(id);
     staleChunk(p.chunk);
     unfileLot(id, p.lotChunks);
+    // The chunk `yardSpots` files its yard trees under, which its corners may not reach.
+    lotChunks.add(p.chunk);
     placed.delete(id);
   }
 
@@ -1446,6 +1474,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const corners = info.corners ? [...info.corners] : [];
     const lots = cornerChunks(corners);
     fileLot(info.id, lots);
+    lotChunks.add(chunk);
     const p: Placed = { id: info.id, model, slot: -1, chunk, sig, lotChunks: lots, corners, tint, look: lookFor(info.id), place, ...placeInfo(info, place), flat: flatColour(info), builtAt: look.builtAt, scaffold: -1, use: useOf(info) };
     placed.set(info.id, p);
     if (underConstruction(p.builtAt, now)) young.add(p);
@@ -1478,6 +1507,9 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         p.use = use;
         Object.assign(p, placeInfo(info, place));
         staleChunk(p.chunk);
+        // Its yard trees stand at its ground, which may have moved.
+        lotChunks.add(p.chunk);
+        lotChunks.add(c);
         if (p.chunk !== c) {
           chunkAt(p.chunk).ids.delete(info.id);
           p.chunk = c;
@@ -2017,7 +2049,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       for (const id of ids) {
         const p = placed.get(id);
         const spots = p?.model.arrays.treeSpots;
-        if (!p || !spots) continue;
+        // None for a building still rising: full-grown trees would stand on a lot before its house.
+        if (!p || !spots || young.has(p)) continue;
         const c = Math.cos(p.place.angle);
         const s = Math.sin(p.place.angle);
         for (let k = 0; k + 2 < spots.length; k += 3) {

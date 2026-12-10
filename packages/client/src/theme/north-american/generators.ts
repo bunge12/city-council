@@ -91,9 +91,18 @@ export type LotGround = "lawn" | "parking" | "yard" | "plaza";
 
 const GROUND_SURFACE: Record<LotGround, Surface> = { lawn: LAWN, parking: ASPHALT, yard: CONCRETE, plaza: PAVING };
 
-/** `surface` over the whole lot, reaching down as a base does, so on a slope it meets the ground. */
+/**
+ * `surface` over the whole lot, reaching down as a base does, so on a slope it meets the ground. Its sides are
+ * concrete: where the lot stands over the ground downhill they read as a retaining wall, not a cliff of lawn.
+ */
 function lotCover(b: ModelBuilder, lot: Lot, surface: Surface): void {
-  b.box(-lot.w / 2, lot.w / 2, -BASE_DEPTH, COVER_TOP, -lot.d / 2, lot.d / 2, surface, surface);
+  b.box(-lot.w / 2, lot.w / 2, -BASE_DEPTH, COVER_TOP, -lot.d / 2, lot.d / 2, CONCRETE, surface);
+}
+
+/** Asphalt over x0..x1, z0..z1 on a lot of another ground: a drive or a car park behind a building. */
+function asphalt(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): Rect {
+  b.box(x0, x1, -BASE_DEPTH, OVER_TOP, z0, z1, ASPHALT, ASPHALT);
+  return [x0, x1, z0, z1];
 }
 
 /**
@@ -599,6 +608,7 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
   const units = Math.max(1, Math.round((x1 - x0) / v.unit));
   const each = (x1 - x0) / units;
   const ground = v.shops ? 4.2 : 3;
+  const paved: Rect[] = [];
   for (let i = 0; i < units; i++) {
     const a = x0 + i * each;
     const c = a + each;
@@ -622,6 +632,9 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
     if (!v.shops) {
       b.box(a + each * 0.2, a + each * 0.2 + 1.4, -BASE_DEPTH, BASE_TOP + 0.2, uz1, uz1 + 1.2, TRIM, TRIM);
       b.box(a + each * 0.2 + 0.15, a + each * 0.2 + 1.25, -BASE_DEPTH, 0.1, uz1 + 1.2, lot.d / 2, PAVING, PAVING);
+      paved.push([a + each * 0.2 + 0.15, a + each * 0.2 + 1.25, uz1 + 1.2, lot.d / 2]);
+      // A parking pad in front of the unit, at the end away from its stoop, where the unit is wide and its front yard deep enough for a car.
+      if (each >= 5.5 && lot.d / 2 - uz1 >= 5) paved.push(drive(b, c - 2.9, c - 0.3, uz1, lot.d / 2));
     }
   }
   if (v.shops) paving(b, -lot.w / 2, lot.w / 2, z1 - 0.8, lot.d / 2);
@@ -631,7 +644,11 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
     const zb = -lot.d / 2 + 0.12;
     fence(x0, x1, zb - 0.04, zb + 0.04);
     for (let i = 0; i <= units; i++) fence(x0 + i * each - 0.04, x0 + i * each + 0.04, zb, z0);
+    // A spot for a tree in each unit's back yard, where it is deep enough for a small crown.
+    const r = Math.min(2, (z0 - zb - 0.6) / 2, each / 2 - 0.4);
+    if (r >= 1.2) for (let i = 0; i < units; i++) treeSpot(b, [x0, x1, z0, z1], paved, x0 + (i + 0.5) * each, zb + 0.2 + r, r);
   }
+  if (!v.shops) verge(b, lot, 1, paved.map(([a, c]) => [a, c] as const));
   return b.build();
 }
 
@@ -668,10 +685,14 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   const b = new ModelBuilder();
   lotCover(b, lot, GROUND_SURFACE[ground]);
   const side = Math.min(v.side, lot.w * 0.15);
-  const x0 = -lot.w / 2 + side;
-  const x1 = lot.w / 2 - side;
   const z1 = lot.d / 2 - Math.min(v.front, lot.d * 0.35);
   const z0 = Math.max(-lot.d / 2 + 1, z1 - (lot.d - 1) * v.cover);
+  // Where the lot runs back far enough behind the building for a row of bays and its aisle, and is wide enough to
+  // spare a lane down one side to reach them, cars park behind; a narrower or shallower lot parks none.
+  const parks = ground !== "plaza" && lot.w >= 24 && z0 + lot.d / 2 - 1 >= BAY.deep + BAY.aisle + 0.5;
+  const LANE = 4.5;
+  const x0 = -lot.w / 2 + side;
+  const x1 = lot.w / 2 - (parks ? Math.max(side, LANE) : side);
   const groundH = v.ground === "storefront" ? 4.5 : v.ground === "lobby" ? 4.2 : v.storey;
   const top = BASE_TOP + groundH + (v.floors - 1) * v.storey;
   base(b, x0, x1, z0, z1);
@@ -705,10 +726,20 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
     const zm = (q0 + q1) / 2;
     plantRoom(b, xm - w / 2, xm + w / 2, zm - d / 2, zm + d / 2, roofY + 0.4, 2.6);
   }
+  const paved: Rect[] = [];
   if (ground !== "lawn") paving(b, -lot.w / 2, lot.w / 2, z1, lot.d / 2);
-  else if (v.forecourt) paving(b, x0, x1, z1, lot.d / 2);
-  else paving(b, -1, 1, z1, lot.d / 2);
-  if (ground === "parking") carPark(b, x0, x1, z0 - 0.5, -lot.d / 2 + 0.5);
+  else paved.push(v.forecourt ? drive(b, x0, x1, z1, lot.d / 2) : drive(b, -1, 1, z1, lot.d / 2));
+  if (parks) {
+    // The lane from the road down the building's side, and the car park behind it.
+    const lane: Rect = [lot.w / 2 - LANE + 0.3, lot.w / 2 - 0.5, z0 - 0.5, lot.d / 2];
+    if (ground === "lawn") paved.push(asphalt(b, ...lane), asphalt(b, -lot.w / 2 + 0.5, lot.w / 2 - 0.5, -lot.d / 2 + 0.5, z0 - 0.5));
+    else paved.push(lane);
+    carPark(b, x0, x1, z0 - 0.5, -lot.d / 2 + 0.5);
+  }
+  if (ground === "lawn") {
+    verge(b, lot, 1, paved.map(([a, c]) => [a, c] as const));
+    treeSpots(b, lot, [x0, x1, z0, z1], paved, -1);
+  }
   return b.build();
 }
 
@@ -1064,7 +1095,7 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
     P(14, "hip", "middle", { deep: 13, chimney: true }),
     P(16, "gable", "ends", { floors: 1, deep: 10, spacing: 2.8, chimney: true }),
   ]),
-  townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 4, 2.6), R(3, 5.5, "flat", false, false, 3, 2.4)]),
+  townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 5.5, 2.6), R(3, 5.5, "flat", false, false, 5.5, 2.4)]),
   apartments: of(block, [
     B(4, "windows", "flat", { front: 5, cover: 0.7 }),
     B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 3.4 }),

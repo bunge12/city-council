@@ -1568,13 +1568,15 @@ export const BUILDINGS = {
   simplify: { minSpan: 1.5, minSize: 3, keepHeight: 6 },
   /**
    * The lot ground round a building (M5.5-09, `lotGround` in VISUAL_FEATURES),
-   * which only the full form draws. `bayLine` is the width in metres of the
-   * painted line between two parking bays. At Balanced and High a lawn is mown
+   * which only the full form draws. `bayLine` is the width of the painted line
+   * between two parking bays, as a share of a bay's width: 0.046 of a 2.6 m bay
+   * is 12 cm. At Balanced and High a lawn is mown
    * in stripes `stripeMetres` wide, `stripe` lighter and darker either way, and
    * lawns, asphalt and concrete vary by `patch` over patches `patchMetres`
-   * across and by `grain` over `grainMetres`; Low draws them flat.
+   * across and by `grain` over `grainMetres`; the stripes and the grain fade
+   * out as a pixel grows towards half their size. Low draws them flat.
    */
-  ground: { bayLine: 0.12, stripeMetres: 1.2, stripe: 0.12, patchMetres: 9, patch: 0.16, grainMetres: 0.35, grain: 0.1 },
+  ground: { bayLine: 0.046, stripeMetres: 1.2, stripe: 0.12, patchMetres: 9, patch: 0.16, grainMetres: 0.35, grain: 0.1 },
   /**
    * How the box form cuts a simplified model into boxes, one a storey of its
    * shape (issue #507, building-lod.ts, `massesOf`): at most `most` a
