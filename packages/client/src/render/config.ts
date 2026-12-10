@@ -740,6 +740,14 @@ export const VISUAL_FEATURES = {
   yardDetail: "balanced",
   /** One to three trees in each house's yard, from the canopy trees' model, by a hash of the seed and the building's id (M5.5-09). */
   yardTrees: "balanced",
+  /**
+   * Facade shaders over the window pattern (`FACADES`, M5.5-11, ported from Slop New York): masonry walls with windows
+   * set in under a head and over a sill, curtain walls and ribbons of glass with mullions and a spandrel at each floor,
+   * shopfront glass in metal frames over a stall riser, and framed doors. Low keeps the flat window pattern.
+   */
+  facades: "balanced",
+  /** Rooms behind the glass, from the shader, varied by a hash of the building and the window, and never lit (`FACADES.rooms`, M5.5-11, ported from Slop New York). */
+  rooms: "high",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
   /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
@@ -1623,6 +1631,139 @@ export const BUILDINGS = {
    * civic when every building is a block of its zone's colour.
    */
   landmarkFlat: 0xc0583f,
+} as const;
+
+/**
+ * The facade shaders at Balanced and High (`facades` in VISUAL_FEATURES,
+ * M5.5-11, facades.ts, ported from Slop New York's curtain wall and masonry
+ * materials), and the rooms behind the glass at High (`rooms`). Each draws
+ * over the window pattern Low draws (building-meshes.ts, `patterned`), so a
+ * window stays where Low has it. Sizes are shares of a window bay across and
+ * of a floor up, so they keep each building's spacing and floor height.
+ * Colours are sRGB hex.
+ *
+ * Where a bay or a floor comes to less than `detailFade` pixels' worth (from
+ * the first number to the second, in bays or floors a pixel), the detail
+ * fades to Low's pattern, so a far facade has no moiré.
+ */
+export const FACADES = {
+  detailFade: [0.08, 0.3] as readonly [number, number],
+  /**
+   * Masonry, the `windows` kind: each window set into the wall with a frame
+   * `frame` thick, a recess whose head and one jamb are in shadow (`lintel`
+   * and `jamb` of the opening, darkened by up to `recessDark`), a sill
+   * `sill` high reaching `sillReach` past the opening each side, in `sillColour`,
+   * with its shadow `sillShadow` high below it, darkened by `sillShadowDark`, and a head `head` high over
+   * the opening in the wall's colour times `headTone`. Sashes meet at the
+   * middle in a rail `sash` thick. The wall has stone courses `courses` a
+   * floor, and its blocks vary by `blockTone`; it is darker towards the
+   * foot of each floor's band under the windows by `streaks`.
+   */
+  masonry: {
+    frame: 0.03,
+    frameColours: [0xeeebe2, 0x3a3631, 0x5b5f55, 0xd9d2c3],
+    frameRoughness: 0.55,
+    lintel: 0.16,
+    jamb: 0.09,
+    recessDark: 0.55,
+    sill: 0.035,
+    sillReach: 0.04,
+    sillColour: 0xd8d1c1,
+    sillShadow: 0.035,
+    sillShadowDark: 0.35,
+    head: 0.05,
+    headTone: 0.9,
+    sash: 0.012,
+    courses: 10,
+    courseDark: 0.12,
+    blockTone: 0.08,
+    streaks: 0.14,
+  },
+  /**
+   * Curtain walls (`curtain`) and ribbons of glass (`bands`): the frame
+   * round each pane is aluminium in `frameColour`, mixed `frameMix` of the
+   * way from the wall's colour, and the band of wall at each floor
+   * (the spandrel) is the frame's colour times `spandrelTone`. Each mullion
+   * shows a bright cap `cap` wide on its edge. One floor in `plantEvery`,
+   * above the first `plantFrom`, picked by the building's seed, is a plant
+   * floor of louvres `louvres` to the floor on curtain walls. Each pane is
+   * a little rougher or smoother than the next, by `warble`.
+   */
+  curtain: {
+    frameColour: 0x8f969d,
+    frameMix: 0.6,
+    spandrelTone: 0.62,
+    cap: 0.015,
+    plantEvery: 16,
+    plantFrom: 4,
+    louvres: 9,
+    frameRoughness: 0.35,
+    frameMetalness: 0.6,
+    warble: 0.08,
+  },
+  /**
+   * Shopfronts (`storefront`): the glass in a dark metal frame `frame`
+   * thick, with a mullion down the middle of each bay and a transom bar
+   * `transom` of the way up the glass, over a stall riser in the wall's
+   * colour times `riserTone`, at least `riser` of the floor high.
+   */
+  storefront: {
+    frame: 0.025,
+    frameColour: 0x2a2c2e,
+    transom: 0.78,
+    riser: 0.08,
+    riserTone: 0.7,
+    frameRoughness: 0.4,
+    frameMetalness: 0.5,
+  },
+  /**
+   * Loading and garage doors (`doors`): a frame `frame` thick in the wall's
+   * colour times `frameTone`, and panel joints `panels` to the door's
+   * height, each darkened by `jointDark`. The doors' metal and their roller
+   * shutters are M5.5-12's.
+   */
+  doors: { frame: 0.04, frameTone: 0.75, panels: 6, jointDark: 0.3 },
+  /**
+   * The glass at Balanced takes the theme's glass finish; with the rooms on,
+   * at High, it takes `rooms.glass`, less metal, so the room behind it
+   * shows. `grime` of a pane is its own tint over the room, and
+   * `sillGrime` more towards its sill.
+   */
+  glass: { grime: 0.3, sillGrime: 0.2 },
+  /**
+   * The rooms behind the glass at High (`rooms` in VISUAL_FEATURES, ported
+   * from Slop New York's apartment interiors): each room two or three
+   * window bays wide and a floor high, `depth` floors deep, `setback`
+   * metres behind the glass. Never lit: there is no night. Its walls, floor,
+   * rug, ceiling, door and picture take colours from the lists below by a
+   * hash of the building and the room, and its curtains one of
+   * `curtainColours` by a hash of the window. The whole room is darker than
+   * the street by `brightness`, darker into its corners by `corner` and
+   * towards the back by `backDark`, and fades to `mean` where a cell or a floor comes to more
+   * than `meanFade` of it a pixel, from the first number to the second.
+   * Metres per bay and per floor come from the screen, and are held within
+   * `bayMetres` and `floorMetres`.
+   */
+  rooms: {
+    glass: { roughness: 0.06, metalness: 0.25 },
+    depth: 1.55,
+    setback: 0.12,
+    brightness: 0.78,
+    backDark: 0.55,
+    corner: 0.34,
+    bayMetres: [0.8, 8] as readonly [number, number],
+    floorMetres: [2.4, 6] as readonly [number, number],
+    walls: [0x9a8b73, 0x6f7a82, 0xb9ad97],
+    floors: [0x4a3320, 0x6a4c30],
+    rugs: [0x7a3b32, 0x3a5760],
+    ceiling: 0xe8e2d5,
+    doors: [0x5a4631, 0x39383c],
+    pictures: [0x2c3a4a, 0x7a5a3a],
+    pictureFrame: 0x141210,
+    curtainColours: [0xcabfa6, 0x8a7a64, 0x5f7079, 0x6c7558, 0x8c5a44],
+    mean: 0x5c564d,
+    meanFade: [0.05, 0.2] as readonly [number, number],
+  },
 } as const;
 
 /**

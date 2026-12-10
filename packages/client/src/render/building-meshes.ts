@@ -106,6 +106,7 @@ import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMater
 import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
+import { facadeLook } from "./facades";
 import { gridLine, tableNoise } from "./noise";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
@@ -477,7 +478,9 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   const seed = floor(whole.add(0.5).div(STYLES));
   const style = whole.sub(seed.mul(STYLES));
   // Paired windows are the window bay folded in two.
-  const u = fract(select(kind.lessThan(1.5).and(style.greaterThan(2.5)), bay.mul(2), bay));
+  // Paired windows are the window bay folded in two: a cell is half a bay.
+  const cellU = select(kind.lessThan(1.5).and(style.greaterThan(2.5)), bay.mul(2), bay);
+  const u = fract(cellU);
   const v = fract(up);
   const rect = select(
     kind.lessThan(1.5),
@@ -487,7 +490,7 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   // Where a window bay or a floor comes to less than a couple of pixels, the
   // panes fade to the share of the wall they cover, so a far facade has no
   // moiré.
-  const blur = smoothstep(0.25, 0.6, max(fwidth(select(kind.lessThan(1.5).and(style.greaterThan(2.5)), bay.mul(2), bay)), fwidth(up)));
+  const blur = smoothstep(0.25, 0.6, max(fwidth(cellU), fwidth(up)));
   const cover = rect.y.sub(rect.x).mul(rect.w.sub(rect.z));
   // No panes below a wall's first floor: a box of the box form runs its walls' pattern down over its foundations (issue #507),
   // which a slope can bare. No model's own wall has a floor below zero.
@@ -515,7 +518,37 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
     glassy,
     door: select(door, pane, 0),
     seed,
+    // For the facade shaders (facades.ts): where the fragment is in its window cells and floors, the pane's shape,
+    // the wall and what Low draws in an opening, and whether its panes are boarded.
+    cellU,
+    rect,
+    wall: colour,
+    opening,
+    boarded: disuse.boarded,
+    roomDark: disuse.glass.mul(0.5).add(0.5),
   };
+}
+
+/**
+ * A wall's pattern with the facade shaders at Balanced and High (facades.ts): `pattern` from `patterned`,
+ * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, and `kind` and `up` the
+ * vertex's facade. Low's look while the facades are off.
+ */
+function withFacade(theme: Theme, pattern: ReturnType<typeof patterned>, colour: Node<"vec3">, finish: { roughness: Node<"float">; metalness: Node<"float"> }, kind: Node<"float">, up: Node<"float">) {
+  return facadeLook({
+    kind,
+    cellU: pattern.cellU,
+    up,
+    rect: pattern.rect,
+    wall: pattern.wall,
+    opening: pattern.opening,
+    seed: pattern.seed,
+    boarded: pattern.boarded,
+    roomDark: pattern.roomDark,
+    low: { colour, roughness: finish.roughness, metalness: finish.metalness },
+    glass: theme.surfaces.glass,
+    wallFinish: theme.surfaces.wall,
+  });
 }
 
 /**
@@ -630,17 +663,21 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   // A car park's bays: a painted line between each bay and the next, the whole number of them its row comes to.
   const bays = linear(theme.fixed.bays);
   const painted = select(facade.w.greaterThan(FACADE.bays - 0.5), gridLine(bay, 1, BUILDINGS.ground.bayLine / 2), float(0));
-  m.colorNode = mix(pattern.colour, bays, painted);
+  const finish = finishOf(theme, surface, pattern.glassy);
+  // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
+  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, facade.w, facade.y);
+  m.colorNode = look.colour;
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
-  const finish = finishOf(theme, surface, pattern.glassy);
-  setSurface(m, finish.roughness, finish.metalness);
+  setSurface(m, look.roughness, look.metalness);
   if (lookSlice()) {
-    // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted.
-    const s = buildingSurface(surface, wall, mix(pattern.colour, bays, painted), pattern.glassy, pattern.door, facade.w, pattern.seed, facade.y);
-    m.colorNode = s.colour;
+    // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted. Its
+    // walls are the facade shaders' now (M5.5-11).
+    const s = buildingSurface(surface, wall, mix(pattern.colour, bays, painted), pattern.glassy, pattern.door, pattern.seed);
+    const isWall = surface.lessThan(0.5);
+    m.colorNode = select(isWall, look.colour, s.colour);
     m.emissiveNode = vec3(0, 0, 0);
-    setSurface(m, s.roughness, s.metalness);
+    setSurface(m, select(isWall, look.roughness, s.roughness), select(isWall, look.metalness, s.metalness));
   }
   // After the instance's matrix, which turns about y only, so down is down.
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
@@ -688,17 +725,19 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const look = floor(packedKind.add(0.5).div(KINDS));
   // The building's use rides on the floors (building-lod.ts, `USE_STRIDE`).
   const use = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
-  const pattern = patterned(colour, glassColours(theme), packedKind.sub(look.mul(KINDS)), facade.x, facade.y.sub(use.mul(USE_STRIDE)), look, use);
-  m.colorNode = pattern.colour;
-  m.emissiveNode = pattern.emissive.mul(fakedLight);
+  const kind = packedKind.sub(look.mul(KINDS));
+  const up = facade.y.sub(use.mul(USE_STRIDE));
+  const pattern = patterned(colour, glassColours(theme), kind, facade.x, up, look, use);
   // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
   const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
-  setSurface(m, finish.roughness, finish.metalness);
+  // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
+  const faced = withFacade(theme, pattern, pattern.colour, finish, kind, up);
+  m.colorNode = faced.colour;
+  m.emissiveNode = pattern.emissive.mul(fakedLight);
+  setSurface(m, faced.roughness, faced.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): glass lit by the environment, not emitted.
-    m.colorNode = mix(pattern.colour, pattern.colour.mul(0.55).add(0.25), pattern.glassy);
     m.emissiveNode = vec3(0, 0, 0);
-    setSurface(m, mix(0.85, 0.1, pattern.glassy), pattern.glassy.mul(0.8));
   }
   const shown = kept(objectFade()).greaterThan(0.5);
   if (!tick) {

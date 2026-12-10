@@ -12,7 +12,8 @@
 // Its lot round a house, the lawn, path and fence or hedge, now serves every
 // house, with the rest of the lot ground (M5.5-09).
 //
-// The rest of it serves every scene now. Its asphalt, sidewalk flags and
+// The rest of it serves every scene now. Its curtain walls moved to
+// facades.ts (M5.5-11). Its asphalt, sidewalk flags and
 // worn paint moved to road-materials.ts (M5.5-07). The sky and the haze moved to
 // sky.ts (M5.5-03); the post-processing to pipeline.ts (M5.5-04); and the
 // sky's light baked into an environment, the sun and the fill retuned for
@@ -27,7 +28,7 @@
 // passes in, and no vignette. Those parts now live in the files named above.
 //
 // Slop New York's license, which covers every part of the slice ported from
-// it (look-slice-materials.ts, road-materials.ts, the awnings in
+// it (look-slice-materials.ts, road-materials.ts, facades.ts, the awnings in
 // theme/north-american/generators.ts, and the light now in sky-light.ts):
 //
 //   MIT License

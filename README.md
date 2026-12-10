@@ -138,7 +138,7 @@ The whole plan rests on one rule. `sim` takes commands and produces state, and i
 
 ## Credits
 
-The look is heading toward [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT licensed, and some of its code is ported here: the sky and the haze (`packages/client/src/render/sky.ts`), the post-processing and its screen space reflections (`pipeline.ts`), the water and its wave texture (`water.ts`), the trees with canopies (`trees.ts`), the asphalt, sidewalks and road paint (`road-materials.ts`), the value noise its shaders share (`noise.ts`), and the vertical slice's materials (`look-slice.ts` and `look-slice-materials.ts`), all beside it. Each ported file keeps its MIT notice and says what changed. The sky's model is three.js's SkyMesh (the Preetham model), which Slop New York draws, ported to our own shader without its clouds.
+The look is heading toward [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT licensed, and some of its code is ported here: the sky and the haze (`packages/client/src/render/sky.ts`), the post-processing and its screen space reflections (`pipeline.ts`), the water and its wave texture (`water.ts`), the trees with canopies (`trees.ts`), the asphalt, sidewalks and road paint (`road-materials.ts`), the facades and the rooms behind the glass (`facades.ts`), the value noise its shaders share (`noise.ts`), and the vertical slice's materials (`look-slice.ts` and `look-slice-materials.ts`), all beside it. Each ported file keeps its MIT notice and says what changed. The sky's model is three.js's SkyMesh (the Preetham model), which Slop New York draws, ported to our own shader without its clouds.
 
 ## Read more
 

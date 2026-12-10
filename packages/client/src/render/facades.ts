@@ -1,0 +1,549 @@
+// The facade shaders at Balanced and High (M5.5-11, `facades` in
+// VISUAL_FEATURES, `FACADES` in the render config), and the rooms behind
+// the glass at High (`rooms`). Each wall kind of the theme's `FACADE` maps to
+// one shader (`FACADE_SHADERS`): masonry for `windows`, a curtain wall for
+// `curtain`, ribbons of glass for `bands`, a shopfront for `storefront` and a
+// framed door for `doors`. Each draws over the window pattern Low draws
+// (building-meshes.ts, `patterned`), in the same window bays and floors, so a
+// window stays where Low has it and keeps its building's spacing and floor
+// height, and its look picks the panes' shapes as before.
+//
+// Two uniforms switch them, as the road surfaces' does (M5.5-07): each
+// building shader holds every look and skips the facades' branch at Low, so a
+// preset switch compiles no building shader. Every screen derivative is
+// taken before the branches.
+//
+// The vertical slice (M5.5-02) drew the curtain wall's frames and spandrels
+// with `?look=slice` only, in look-slice-materials.ts; they serve every
+// building now.
+//
+// Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
+// js/tsl-materials.js: `createCurtainWallMaterial`, `createPreWarBuildingMaterial`,
+// `evaluateApartmentInterior` and `filteredPulse`. MIT License, Copyright (c)
+// 2026 Mr.doob (the license in full in look-slice.ts). Changed: typed for
+// three.js 0.187's TSL; one material for every building, in our window bays
+// and floors, with the pane shapes of each building's look, in place of one
+// material per style; its hash through sin replaced by a multiply-and-fraction
+// hash; no lit windows, lamps, light colours or glow, since the sun is fixed
+// and there is no night; no faked reflections of neighbouring towers or the
+// sky, which the environment and the screen space reflections give (M5.5-05,
+// M5.5-06); no bump normals, air conditioners, painted signs on party walls,
+// canyon bounce light or entrances; its drapes' pleats a triangle wave; the
+// room's size in metres read from the screen, since a building's bay and
+// floor are not attributes; and a shopfront and a framed door written here.
+
+import {
+  Fn,
+  If,
+  abs,
+  clamp,
+  dFdx,
+  dFdy,
+  dot,
+  float,
+  floor,
+  fract,
+  fwidth,
+  max,
+  min,
+  mix,
+  mod,
+  normalWorld,
+  normalize,
+  positionWorld,
+  cameraPosition,
+  select,
+  smoothstep,
+  sqrt,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
+import { Color, type Node } from "three/webgpu";
+import { FACADES } from "./config";
+import { FACADE } from "../theme/model";
+import { gridLineD, tableCell, tableNoise } from "./noise";
+
+type F = Node<"float">;
+type V2 = Node<"vec2">;
+type V3 = Node<"vec3">;
+type V4 = Node<"vec4">;
+
+/** Which shader draws each `FACADE` kind. `none` is no wall's, and `bays` the lines on a car park's asphalt. */
+export const FACADE_SHADERS = {
+  none: null,
+  windows: "masonry",
+  storefront: "shopfront",
+  curtain: "curtain",
+  doors: "door",
+  bands: "ribbon",
+  bays: null,
+} as const satisfies Record<keyof typeof FACADE, FacadeShader | null>;
+
+/** The facade shaders. */
+export const SHADERS = ["masonry", "curtain", "ribbon", "shopfront", "door"] as const;
+export type FacadeShader = (typeof SHADERS)[number];
+
+/** The `FACADE` kinds `shader` draws. */
+export function kindsOf(shader: FacadeShader): number[] {
+  return (Object.keys(FACADE_SHADERS) as (keyof typeof FACADE)[]).filter((k) => FACADE_SHADERS[k] === shader).map((k) => FACADE[k]);
+}
+
+/** The shaders that show a room behind their glass at High: every one with glass. */
+export const ROOM_SHADERS: readonly FacadeShader[] = ["masonry", "curtain", "ribbon", "shopfront"];
+const ROOM_KINDS = ROOM_SHADERS.flatMap(kindsOf);
+
+/** True where `kind`, a whole number carried as a float, is one of `kinds`. */
+function isKind(kind: F, kinds: readonly number[]): Node<"bool"> {
+  let out: Node<"bool"> | null = null;
+  for (const k of kinds) {
+    const is = kind.greaterThan(k - 0.5).and(kind.lessThan(k + 0.5));
+    out = out ? out.or(is) : is;
+  }
+  return out ?? kind.lessThan(-1);
+}
+
+/** 1 while the facade shaders draw, 0 while the walls keep Low's window pattern. A uniform: a switch changes no shader. */
+const facadesOn = uniform(0);
+/** 1 while the rooms behind the glass draw. Only with the facades on. */
+const roomsOn = uniform(0);
+
+/** Draws the facade shaders, or Low's window pattern. */
+export function setFacades(on: boolean): void {
+  facadesOn.value = on ? 1 : 0;
+}
+
+/** Draws the rooms behind the glass, or the glass alone. */
+export function setRooms(on: boolean): void {
+  roomsOn.value = on ? 1 : 0;
+}
+
+/** Whether the facade shaders and the rooms draw now. */
+export function facadeLookNow(): { facades: boolean; rooms: boolean } {
+  return { facades: facadesOn.value === 1, rooms: roomsOn.value === 1 };
+}
+
+/** A colour as a vec3 node, in the linear working space. */
+function lin(hex: number): V3 {
+  const c = new Color(hex);
+  return vec3(c.r, c.g, c.b);
+}
+
+/** One of `colours` by `k` in [0, 1). */
+function pick(colours: readonly number[], k: F): V3 {
+  const at = floor(k.mul(colours.length));
+  let out = lin(colours[0] ?? 0);
+  for (let i = 1; i < colours.length; i++) out = select(at.greaterThan(i - 0.5), lin(colours[i] ?? 0), out) as unknown as V3;
+  return out;
+}
+
+/** A number in [0, 1) from `p`, by multiplies and fractions alone (building-meshes.ts, `hash2`). */
+function hash(p: V2): F {
+  const a = fract(vec3(p.x, p.y, p.x).mul(0.1031));
+  const b = a.add(dot(a, a.yzx.add(33.33)));
+  return fract(b.x.add(b.y).mul(b.z));
+}
+
+/**
+ * The share of a footprint `w` wide round `x` where `x`'s fraction lies in [a, b]: a pulse box-filtered, so it
+ * settles to its mean, b - a, once its period is under a pixel. Slop New York's `filteredPulse`.
+ */
+function pulse(x: F, a: F | number, b: F | number, w: F): F {
+  const lo = typeof a === "number" ? float(a) : a;
+  const hi = typeof b === "number" ? float(b) : b;
+  const hw = max(w, 0.0001).mul(0.5);
+  const integral = (t: F) =>
+    floor(t)
+      .mul(hi.sub(lo))
+      .add(clamp(fract(t), lo, hi).sub(lo));
+  return clamp(
+    integral(x.add(hw))
+      .sub(integral(x.sub(hw)))
+      .div(hw.mul(2)),
+    0,
+    1,
+  );
+}
+
+/** What the facade shaders need of a wall's fragment. */
+export interface FacadeInput {
+  /** The vertex's `FACADE`. */
+  kind: F;
+  /** Where the fragment is along its face in window cells: bays, or half bays for paired windows. */
+  cellU: F;
+  /** How high, in floors from the foot of its box. */
+  up: F;
+  /** The pane's place in its cell: u0, u1, v0, v1 (building-meshes.ts, `PANES`). */
+  rect: V4;
+  /** The wall's colour, linear, dulled for a building nobody uses. */
+  wall: V3;
+  /** What Low draws in an opening: tinted glass, boards or a door, dulled the same way. */
+  opening: V3;
+  /** The building's seed, from its look. */
+  seed: F;
+  /** An abandoned building's panes are boarded: no room behind them. */
+  boarded: Node<"bool">;
+  /** How dark its rooms are for its use: 1 in use. */
+  roomDark: F;
+  /** What Low draws: the pattern's colour, and the surface's finish with the glass's on its panes. */
+  low: { colour: V3; roughness: F; metalness: F };
+  /** The glass's finish, the theme's. */
+  glass: { roughness: number; metalness: number };
+  /** The wall's finish, the theme's. */
+  wallFinish: { roughness: number; metalness: number };
+}
+
+/** A facade's look: its colour and finish. */
+export interface FacadeLook {
+  colour: V3;
+  roughness: F;
+  metalness: F;
+}
+
+/** Roughness and metalness, each 0 to 1, in one float: exact in a float32. */
+function packFinish(roughness: F, metalness: F): F {
+  return floor(clamp(roughness, 0, 1).mul(1023).add(0.5))
+    .mul(1024)
+    .add(floor(clamp(metalness, 0, 1).mul(1023).add(0.5)));
+}
+
+/**
+ * A wall's look with the facade shaders: Low's `low` where they are off, on a surface that is no wall, and where a
+ * bay or a floor is too small on screen to show detail; else the kind's shader, faded to Low's as it shrinks.
+ */
+export function facadeLook(i: FacadeInput): FacadeLook {
+  const F_ = FACADES;
+  const look = Fn(() => {
+    // Every screen derivative first, outside the branches.
+    const fw = vec2(fwidth(i.cellU), fwidth(i.up)).toVar();
+    // The wall's horizontal direction in the world, and how many metres a cell and a floor are: both coordinates
+    // are affine over a face, so the ratio of their derivatives is exact.
+    const n = normalWorld;
+    const across = normalize(vec3(n.z.negate(), 0, n.x.add(1e-5)));
+    const along = dot(positionWorld, across);
+    const dax = dFdx(along);
+    const day = dFdy(along);
+    const dux = dFdx(i.cellU);
+    const duy = dFdy(i.cellU);
+    const dyx = dFdx(positionWorld.y);
+    const dyy = dFdy(positionWorld.y);
+    const dvx = dFdx(i.up);
+    const dvy = dFdy(i.up);
+    const cellMetres = clamp(
+      sqrt(
+        dax
+          .mul(dax)
+          .add(day.mul(day))
+          .div(max(dux.mul(dux).add(duy.mul(duy)), 1e-14)),
+      ),
+      F_.rooms.bayMetres[0],
+      F_.rooms.bayMetres[1],
+    ).toVar();
+    const floorMetres = clamp(
+      sqrt(
+        dyx
+          .mul(dyx)
+          .add(dyy.mul(dyy))
+          .div(max(dvx.mul(dvx).add(dvy.mul(dvy)), 1e-14)),
+      ),
+      F_.rooms.floorMetres[0],
+      F_.rooms.floorMetres[1],
+    ).toVar();
+    // Which way along the wall the cells count, so a room's perspective runs the right way.
+    const sense = select(dax.mul(dux).add(day.mul(duy)).lessThan(0), float(-1), float(1)).toVar();
+
+    const detail = float(1)
+      .sub(smoothstep(F_.detailFade[0], F_.detailFade[1], max(fw.x, fw.y)))
+      .toVar();
+    const out = vec4(i.low.colour, packFinish(i.low.roughness, i.low.metalness)).toVar();
+    const wallKind = i.kind.greaterThan(FACADE.none + 0.5).and(i.kind.lessThan(FACADE.bays - 0.5));
+    If(facadesOn.greaterThan(0.5).and(wallKind).and(i.up.greaterThan(0)).and(detail.greaterThan(0)), () => {
+      const u = fract(i.cellU);
+      const v = fract(i.up);
+      const r = i.rect;
+      const colour = vec3(i.wall).toVar();
+      const rough = float(i.wallFinish.roughness).toVar();
+      const metal = float(i.wallFinish.metalness).toVar();
+      // The glass: how much of the fragment, and what it shows, Low's tint or, at High, the room behind it.
+      const glassShare = float(0).toVar();
+      const glassColour = vec3(i.opening).toVar();
+      const glassRough = float(i.glass.roughness).toVar();
+      const glassMetal = float(i.glass.metalness).toVar();
+      // Where the fragment is on the pane, 0 to 1 from its sill and from its left.
+      const winU = clamp(u.sub(r.x).div(max(r.y.sub(r.x), 0.01)), 0, 1);
+      const winV = clamp(v.sub(r.z).div(max(r.w.sub(r.z), 0.01)), 0, 1);
+      const cell = vec2(floor(i.cellU), floor(i.up));
+
+      const draw: Record<FacadeShader, () => void> = {
+        masonry: () => {
+          // Masonry: a window set into the wall, its frame, a sill and a head, in stone courses.
+          const M = F_.masonry;
+          const fx = float(M.frame);
+          const open = pulse(u, r.x, r.y, fw.x).mul(pulse(v, r.z, r.w, fw.y));
+          const pane = pulse(u, r.x.add(fx), r.y.sub(fx), fw.x).mul(pulse(v, r.z.add(fx), r.w.sub(fx), fw.y));
+          // The meeting rail of the sashes, and a mullion down a wide window.
+          const midV = r.z.add(r.w).mul(0.5);
+          const rail = pulse(v, midV.sub(M.sash), midV.add(M.sash), fw.y);
+          const midU = r.x.add(r.y).mul(0.5);
+          const mullion = pulse(u, midU.sub(M.sash), midU.add(M.sash), fw.x).mul(step01(r.y.sub(r.x).sub(0.55)));
+          const sash = max(rail, mullion).mul(pane);
+          const glass = pane.sub(sash);
+          // The recess: the head and one jamb in shadow.
+          const shadow = max(smoothstep(float(1 - M.lintel), float(1), winV), float(1).sub(smoothstep(float(0), float(M.jamb), winU))).mul(M.recessDark);
+          const span = pulse(u, r.x.sub(M.sillReach), r.y.add(M.sillReach), fw.x);
+          const sillTop = pulse(v, r.z.sub(M.sill), r.z, fw.y).mul(span);
+          const sillShadow = pulse(v, r.z.sub(M.sill + M.sillShadow), r.z.sub(M.sill), fw.y).mul(span);
+          const head = pulse(v, r.w, r.w.add(M.head), fw.y).mul(span);
+          // Stone courses, each block its own shade, faded before a course is under a couple of pixels.
+          const courseUp = i.up.mul(M.courses);
+          const course = floor(courseUp);
+          const courseFade = float(1).sub(smoothstep(0.25, 0.6, max(fw.y.mul(M.courses), fw.x.mul(3))));
+          const joint = gridLineD(courseUp, fw.y.mul(M.courses), 1, 0.04).mul(courseFade);
+          const block = tableCell(vec2(floor(i.cellU.mul(3).add(mod(course, 2).mul(0.5))), course).add(i.seed.mul(7)))
+            .x.sub(0.5)
+            .mul(courseFade);
+          // Streaks of dirt washed down from each sill.
+          const streak = tableNoise(vec2(i.cellU.mul(5), i.up.mul(0.6)).add(i.seed.mul(3))).x.mul(float(1).sub(smoothstep(float(0), r.z, v))).mul(float(1).sub(smoothstep(0.25, 0.6, fw.x.mul(5))));
+          const stone = i.wall
+            .mul(float(1).add(block.mul(M.blockTone)))
+            .mul(float(1).sub(joint.mul(M.courseDark)))
+            .mul(float(1).sub(streak.mul(M.streaks)));
+          const wall = mix(mix(stone, i.wall.mul(M.headTone), head), lin(M.sillColour), sillTop).mul(float(1).sub(sillShadow.mul(M.sillShadowDark)));
+          const frameColour = pick(M.frameColours, fract(i.seed.mul(0.61803)));
+          const frame = open.sub(glass);
+          colour.assign(mix(wall, frameColour.mul(float(1).sub(shadow.mul(0.5))), frame));
+          rough.assign(mix(rough, float(M.frameRoughness), frame));
+          glassShare.assign(glass);
+          glassColour.assign(glassColour.mul(float(1).sub(shadow)));
+        },
+        shopfront: () => {
+          // A shopfront: glass in a metal frame, a mullion and a transom bar, over a stall riser.
+          const S = F_.storefront;
+          const f = float(S.frame);
+          const riserTop = max(r.z, float(S.riser));
+          const inX = pulse(u, r.x, r.y, fw.x);
+          const open = inX.mul(pulse(v, riserTop, r.w, fw.y));
+          const riser = inX.mul(pulse(v, float(0), riserTop, fw.y));
+          const transomAt = riserTop.add(r.w.sub(riserTop).mul(S.transom));
+          const bars = max(pulse(u, float(0.5).sub(f.mul(0.5)), float(0.5).add(f.mul(0.5)), fw.x), pulse(v, transomAt.sub(f.mul(0.5)), transomAt.add(f.mul(0.5)), fw.y));
+          const glass = pulse(u, r.x.add(f), r.y.sub(f), fw.x)
+            .mul(pulse(v, riserTop.add(f), r.w.sub(f), fw.y))
+            .mul(float(1).sub(bars));
+          const frame = open.sub(glass);
+          colour.assign(mix(mix(i.wall, i.wall.mul(S.riserTone), riser), lin(S.frameColour), frame));
+          rough.assign(mix(rough, float(S.frameRoughness), frame));
+          metal.assign(mix(metal, float(S.frameMetalness), frame));
+          glassShare.assign(glass);
+        },
+        curtain: () => curtainWall(true),
+        ribbon: () => curtainWall(false),
+        door: () => {
+          // A loading or garage door: framed, with joints between its panels.
+          const D = F_.doors;
+          const f = float(D.frame);
+          const open = pulse(u, r.x, r.y, fw.x).mul(pulse(v, r.z, r.w, fw.y));
+          const leaf = pulse(u, r.x.add(f), r.y.sub(f), fw.x).mul(pulse(v, r.z, r.w.sub(f), fw.y));
+          const panelUp = winV.mul(D.panels);
+          const joints = gridLineD(panelUp, fw.y.div(max(r.w.sub(r.z), 0.01)).mul(D.panels), 1, 0.04);
+          const frame = open.sub(leaf);
+          colour.assign(mix(mix(i.wall, i.opening.mul(float(1).sub(joints.mul(D.jointDark))), leaf), i.wall.mul(D.frameTone), frame));
+        },
+      };
+      /** A curtain wall, with a floor of louvres now and then, or ribbons of glass: panes between aluminium mullions, a spandrel at each floor. */
+      function curtainWall(plantFloors: boolean): void {
+        const C = F_.curtain;
+        const frame = mix(i.wall, lin(C.frameColour), C.frameMix);
+        const floorNo = floor(i.up);
+        const plantShare = plantFloors
+          ? select(floorNo.greaterThan(C.plantFrom - 0.5).and(mod(floorNo.add(floor(i.seed)), C.plantEvery).greaterThan(C.plantEvery - 1.5)), float(1), float(0))
+          : float(0);
+        const inV = pulse(v, r.z, r.w, fw.y);
+        const glass = pulse(u, r.x, r.y, fw.x).mul(inV).mul(float(1).sub(plantShare));
+        const spandrel = float(1).sub(inV);
+        const caps = pulse(u, r.x.sub(C.cap), r.x, fw.x)
+          .add(pulse(u, r.y, r.y.add(C.cap), fw.x))
+          .mul(inV);
+        // Louvres: a triangle wave up the floor, so its slats have no seam.
+        const slat = abs(fract(v.mul(C.louvres)).sub(0.5)).mul(2);
+        const louvres = frame.mul(mix(float(0.36), float(0.76), slat));
+        const metalWall = mix(mix(frame, frame.mul(C.spandrelTone), spandrel), frame.mul(1.25), clamp(caps, 0, 1));
+        colour.assign(mix(metalWall, louvres, plantShare));
+        rough.assign(float(C.frameRoughness));
+        metal.assign(float(C.frameMetalness));
+        glassShare.assign(glass);
+        // Each pane a little rougher or smoother than the next: no two reflect quite alike.
+        glassRough.assign(
+          glassRough.add(
+            hash(cell.add(vec2(i.seed.mul(3.7), 11.3)))
+              .sub(0.5)
+              .mul(C.warble),
+          ),
+        );
+      }
+      // One branch for each shader, on the kinds `FACADE_SHADERS` gives it.
+      let chain: ReturnType<typeof If> | null = null;
+      for (const shader of SHADERS) {
+        const these = isKind(i.kind, kindsOf(shader));
+        chain = chain ? chain.ElseIf(these, draw[shader]) : If(these, draw[shader]);
+      }
+
+      // The rooms behind the glass, at High, where there is glass and no boards.
+      If(roomsOn.greaterThan(0.5).and(glassShare.greaterThan(0.001)).and(i.boarded.not()).and(isKind(i.kind, ROOM_KINDS)), () => {
+        const room = roomBehind(i.cellU, i.up, winU, winV, cell, cellMetres, floorMetres, sense, i.seed, fw).mul(i.roomDark);
+        const grime = float(F_.glass.grime).add(
+          float(1)
+            .sub(smoothstep(0, 0.32, winV))
+            .mul(F_.glass.sillGrime),
+        );
+        glassColour.assign(mix(room, glassColour, clamp(grime, 0, 0.9)));
+        glassRough.assign(float(F_.rooms.glass.roughness));
+        glassMetal.assign(float(F_.rooms.glass.metalness));
+      });
+
+      const c = mix(colour, glassColour, glassShare);
+      const rr = mix(rough, glassRough, glassShare);
+      const mm = mix(metal, glassMetal, glassShare);
+      out.assign(vec4(mix(i.low.colour, c, detail), packFinish(mix(i.low.roughness, rr, detail), mix(i.low.metalness, mm, detail))));
+    });
+    return out;
+  })();
+  const p = look.w;
+  const r = floor(p.div(1024));
+  return {
+    colour: look.xyz,
+    roughness: r.div(1023),
+    metalness: p.sub(r.mul(1024)).div(1023),
+  };
+}
+
+/** 1 where `x` is above 0, else 0. */
+function step01(x: F): F {
+  return select(x.greaterThan(0), float(1), float(0));
+}
+
+/**
+ * The room behind a window, never lit, as Slop New York's `evaluateApartmentInterior`: a box two or three cells wide
+ * and a floor high, its far walls found along the ray from the camera, with a plaster wall, a skirting, a wooden floor
+ * and a rug, a ceiling, a door and a picture on the back wall, darker into its corners and towards the back, and the
+ * window's curtains. `cellU` and `up` place the fragment in cells and floors, `winU` and `winV` on its pane, `cell`
+ * its window; `cellMetres` and `floorMetres` say how big they are, `sense` which way the cells count along the wall,
+ * `fw` how many cells and floors a pixel covers. Where that is more than a few pixels' worth the room fades to its
+ * mean colour.
+ */
+function roomBehind(cellU: F, up: F, winU: F, winV: F, cell: V2, cellMetres: F, floorMetres: F, sense: F, seed: F, fw: V2): V3 {
+  const R = FACADES.rooms;
+  const floorNo = floor(up);
+  const h1 = hash(vec2(floorNo.mul(41.3), seed.mul(1.7).add(4.1)));
+  const h2 = hash(vec2(floorNo.mul(73.7), seed.add(9.2)));
+  // Each room two or three cells wide, its partitions behind the piers, shifted a whole cell from floor to floor.
+  const roomCells = select(h1.greaterThan(0.5), float(3), float(2));
+  const phase = floor(h2.mul(roomCells));
+  const roomU = cellU.add(phase).div(roomCells);
+  const roomId = vec2(floor(roomU), floorNo);
+  const roomW = cellMetres.mul(roomCells);
+  const roomH = floorMetres.mul(0.92);
+  const depth = roomH.mul(R.depth);
+  // Where the ray enters: across the room from its middle, and up from its middle, the sill a little over the floor.
+  const ox = fract(roomU).sub(0.5).mul(roomW);
+  const oy = winV.sub(0.46).mul(roomH.mul(0.62));
+  // The ray in the room's frame: across the wall, up, and into the building.
+  const n = normalWorld;
+  const across = normalize(vec3(n.z.negate(), 0, n.x.add(1e-5)));
+  const ray = normalize(positionWorld.sub(cameraPosition));
+  const dx = dot(ray, across).mul(sense);
+  const dy = ray.y;
+  const dz = max(abs(dot(ray, n)), 0.05);
+  const sx = select(dx.lessThan(0), float(-1), float(1));
+  const sy = select(dy.lessThan(0), float(-1), float(1));
+  const tx = roomW
+    .mul(0.5)
+    .sub(ox.mul(sx))
+    .div(max(abs(dx), 0.0001));
+  const ty = roomH
+    .mul(0.5)
+    .sub(oy.mul(sy))
+    .div(max(abs(dy), 0.0001));
+  const tz = float(R.setback).add(depth).div(dz);
+  const t = min(min(tx, ty), tz);
+  const hx = ox.add(dx.mul(t));
+  const hy = oy.add(dy.mul(t));
+  const hz = dz.mul(t);
+  const q = clamp(vec3(hx.div(roomW).add(0.5), hy.div(roomH).add(0.5), hz.sub(R.setback).div(depth)), vec3(0, 0, 0), vec3(1, 1, 1));
+  const onBack = select(tz.lessThanEqual(tx).and(tz.lessThanEqual(ty)), float(1), float(0));
+  const onY = select(ty.lessThanEqual(tx).and(ty.lessThanEqual(tz)), float(1), float(0));
+  const onCeiling = onY.mul(select(dy.greaterThan(0), float(1), float(0)));
+  const onFloor = onY.sub(onCeiling);
+
+  const s1 = hash(roomId.add(vec2(seed, 19.4)));
+  const s2 = hash(roomId.add(vec2(seed.mul(1.9), 83.1)));
+  const plaster = mix(mix(lin(R.walls[0]), lin(R.walls[1]), s1), lin(R.walls[2]), s2.mul(0.6));
+  const wall = mix(plaster, plaster.mul(0.5), select(q.y.lessThan(0.06), float(1), float(0)));
+  const seam = select(fract(q.x.mul(7)).greaterThan(0.92), float(1), float(0));
+  const boards = mix(lin(R.floors[0]), lin(R.floors[1]), s1).mul(float(1).sub(seam.mul(0.3)));
+  const rug = mix(lin(R.rugs[0]), lin(R.rugs[1]), s2);
+  const inRug = select(
+    abs(q.x.sub(0.5))
+      .lessThan(0.28)
+      .and(abs(q.z.sub(0.58)).lessThan(0.25)),
+    float(0.88),
+    float(0),
+  );
+  const floorColour = mix(boards, rug, inRug);
+  const ceiling = mix(plaster, lin(R.ceiling), 0.28);
+  const doorX = mix(float(0.24), float(0.76), s1);
+  const door = mix(lin(R.doors[0]), lin(R.doors[1]), select(s2.greaterThan(0.5), float(1), float(0)));
+  const inDoor = select(
+    abs(q.x.sub(doorX))
+      .lessThan(0.09)
+      .and(abs(q.y.sub(0.34)).lessThan(0.34)),
+    float(1),
+    float(0),
+  );
+  const picX = select(s1.greaterThan(0.5), float(0.28), float(0.72));
+  const inFrame = select(
+    abs(q.x.sub(picX))
+      .lessThan(0.085)
+      .and(abs(q.y.sub(0.56)).lessThan(0.095)),
+    float(1),
+    float(0),
+  );
+  const inCanvas = select(
+    abs(q.x.sub(picX))
+      .lessThan(0.065)
+      .and(abs(q.y.sub(0.56)).lessThan(0.075)),
+    float(1),
+    float(0),
+  );
+  const picture = mix(lin(R.pictures[0]), lin(R.pictures[1]), fract(s1.add(s2)));
+  const back = mix(mix(mix(wall, door, inDoor), lin(R.pictureFrame), inFrame), picture, inCanvas);
+  const shell = mix(mix(mix(wall, floorColour, onFloor), ceiling, onCeiling), back, onBack);
+  // Darker into the corners and towards the back.
+  const edge = (x: F) => smoothstep(0, 0.16, x).mul(smoothstep(0, 0.16, float(1).sub(x)));
+  const corners = mix(mix(edge(q.y).mul(edge(q.z)), edge(q.x).mul(edge(q.z)), onY), edge(q.x).mul(edge(q.y)), onBack);
+  const shaded = shell.mul(mix(float(1 - R.corner), float(1), corners)).mul(mix(float(1), float(R.backDark), q.z));
+
+  // The curtains, hung just inside the glass, each side its own width, by a hash of the window.
+  const cu = clamp(winU.add(dx.div(dz).mul(0.06)), 0, 1);
+  const w1 = hash(cell.add(vec2(seed.mul(0.8), 41.2)));
+  const w2 = hash(cell.add(vec2(17.9, seed.mul(1.3))));
+  const left = smoothstep(0.18, 1, w1);
+  const right = smoothstep(0.18, 1, w2);
+  const lw = left.mul(left).mul(0.48);
+  const rw = right.mul(right).mul(0.48);
+  const edgeAA = fw.x.mul(4).add(0.015);
+  const inLeft = smoothstep(lw.add(edgeAA), lw.sub(edgeAA), cu).mul(select(lw.greaterThan(0.03), float(1), float(0)));
+  const inRight = smoothstep(float(1).sub(rw).sub(edgeAA), float(1).sub(rw).add(edgeAA), cu).mul(select(rw.greaterThan(0.03), float(1), float(0)));
+  const drape = clamp(max(inLeft, inRight), 0, 1);
+  const fabric = pick(R.curtainColours, fract(s1.mul(5.7)));
+  const pleatFade = float(1).sub(smoothstep(0.6, 1.6, fw.x.mul(48)));
+  const pleat = abs(fract(cu.mul(24).add(w1)).sub(0.5))
+    .mul(2)
+    .sub(0.5)
+    .mul(0.2)
+    .mul(pleatFade)
+    .add(0.95);
+  const inside = mix(shaded, fabric.mul(pleat).mul(0.92), drape).mul(R.brightness);
+  // Where a window is under a few pixels, its mean colour.
+  return mix(inside, lin(R.mean), smoothstep(R.meanFade[0], R.meanFade[1], max(fw.x, fw.y)));
+}
