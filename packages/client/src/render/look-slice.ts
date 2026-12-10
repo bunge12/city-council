@@ -8,10 +8,11 @@
 //
 // What it still draws of its own: the lot ground and the houses' parts
 // (house generators, theme/), and its surfaces (look-slice-materials.ts):
-// worn asphalt, sidewalk flags, worn paint, cladding, shingles, lawns and
-// car paint, each with its roughness and metalness.
+// cladding, shingles, lawns and car paint, each with its roughness and
+// metalness.
 //
-// The rest of it serves every scene now. The sky and the haze moved to
+// The rest of it serves every scene now. Its asphalt, sidewalk flags and
+// worn paint moved to road-materials.ts (M5.5-07). The sky and the haze moved to
 // sky.ts (M5.5-03); the post-processing to pipeline.ts (M5.5-04); and the
 // sky's light baked into an environment, the sun and the fill retuned for
 // it, the physically based materials and its exposure to sky-light.ts,
@@ -25,7 +26,7 @@
 // passes in, and no vignette. Those parts now live in the files named above.
 //
 // Slop New York's license, which covers every part of the slice ported from
-// it (look-slice-materials.ts, the awnings in
+// it (look-slice-materials.ts, road-materials.ts, the awnings in
 // theme/north-american/generators.ts, and the light now in sky-light.ts):
 //
 //   MIT License

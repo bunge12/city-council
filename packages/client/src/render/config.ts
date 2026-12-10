@@ -469,6 +469,62 @@ export const ROADS = {
 } as const;
 
 /**
+ * The road surfaces at Balanced and High (`roadSurfaces` in VISUAL_FEATURES,
+ * M5.5-07, ported from Slop New York's asphalt, sidewalk and paint):
+ * road-materials.ts. The asphalt takes each road type's `ROADS.surface`
+ * colour as its mean, the sidewalk flags `ROADS.sidewalks.top` and the kerbs
+ * `ROADS.sidewalks.kerb`, and the bridges and portals their own colours in
+ * `ROADS.bridges` and `ROADS.portals`. Low keeps those colours flat.
+ * Lengths are metres. Colours are sRGB hex.
+ */
+export const ROAD_LOOK = {
+  /**
+   * Wear along the wheel tracks: lanes `lane` metres wide laid out from the
+   * centre line, each with two tracks `track` metres either side of its
+   * middle, `trackWidth` wide, darkened by `trackDarken` and smoothed to
+   * `trackRoughness`, and an oil stain `oilWidth` wide down its middle,
+   * darkened by `oilDarken`.
+   */
+  wheels: { lane: 3.5, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
+  /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
+  tint: 0.3,
+  /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */
+  roughness: { asphalt: 0.62, tar: 0.45 },
+  /**
+   * Paint: each segment's markings lose a share of their paint between
+   * `least` and `most`, picked by a hash of the segment's id, so streets
+   * vary with no state. Highways and their ramps have their own, newer
+   * paint (thermoplastic, renewed more often), so they wear less. Where
+   * paint is lost the asphalt `fadeTo` shows through. Lit at Balanced and
+   * High, with `roughness`.
+   */
+  paintWear: {
+    street: { least: 0.15, most: 0.65 },
+    avenue: { least: 0.2, most: 0.6 },
+    oneWay: { least: 0.15, most: 0.65 },
+    highway: { least: 0.05, most: 0.3 },
+    highwayRamp: { least: 0.05, most: 0.35 },
+  } as Readonly<Record<string, { least: number; most: number }>>,
+  paintWearDefault: { least: 0.15, most: 0.6 },
+  paint: { fadeTo: 0x5b5d60, roughness: 0.6 },
+  /**
+   * Sidewalks: concrete flags `flag` metres square with tooled joints. The
+   * kerb's top is the strip of the sidewalk's top within `kerbTop` of its
+   * width from the kerb's edge, from 1.5 m to 2.5 m wide a sidewalk that is
+   * 0.15 m to 0.25 m, and kerb stones are `kerbStone` metres long.
+   */
+  sidewalk: { flag: 1.524, kerbTop: 0.1, kerbStone: 0.91, roughness: { flags: 0.9, kerb: 0.8 } },
+  /**
+   * Concrete of bridges, elevated decks, their piers and the tunnel
+   * portals: formwork lifts `lift` metres high and panels `panel` metres
+   * long, with rain stains running down, `roughness`. The railing's top is
+   * a galvanised steel rail, `rail`, with its own finish.
+   */
+  concrete: { lift: 1.2, panel: 3, roughness: 0.88 },
+  rail: { colour: 0x8f969d, roughness: 0.45, metalness: 0.6 },
+} as const;
+
+/**
  * How the road tool draws its previews. Colours are sRGB hex. The preview
  * is drawn over the terrain, not into it, so a hill cannot hide it.
  */
@@ -649,6 +705,12 @@ export const VISUAL_FEATURES = {
   roadKerbs: "low",
   /** Traffic lights and yield signs at junctions, in the street band. */
   roadProps: "low",
+  /**
+   * Worn asphalt with wheel tracks, patches and cracks, paint that fades by a hash of its segment, concrete sidewalk
+   * flags with kerbs, and bridges, piers and tunnel portals in weathered concrete (`ROAD_LOOK`, M5.5-07, ported from
+   * Slop New York). Low keeps the roads' flat colours.
+   */
+  roadSurfaces: "balanced",
   /** Decorative trees near the camera, and the canopy colour further out. */
   trees: "low",
   /** Grass tufts near the camera. */

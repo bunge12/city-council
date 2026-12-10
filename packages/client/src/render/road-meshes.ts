@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, cameraPosition, floor, int, ivec2, max, mix, positionLocal, step, textureLoad, uniform, vec3, vec4 } from "three/tsl";
+import { attribute, cameraPosition, float, floor, int, ivec2, max, mix, positionLocal, step, textureLoad, uniform, vec3, vec4 } from "three/tsl";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -65,12 +65,11 @@ import {
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
-import { MATERIALS, ROADS, TRAFFIC_SCALE, WATER } from "./config";
+import { MATERIALS, ROADS, ROAD_LOOK, TRAFFIC_SCALE, WATER } from "./config";
 import { createWakeMaterial, wakeGeometry } from "./water";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
-import { lookSlice } from "./look-slice";
 import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
-import { asphalt, paintLeft, sidewalk } from "./look-slice-materials";
+import { paintLook, portalLook, roadSurfaceLook, roadSurfacesNode, sidewalkLook } from "./road-materials";
 import { hazeLess } from "./sky";
 import {
   PROP_STRIDE,
@@ -231,14 +230,13 @@ function trafficCover(t: TrafficNodes): Node<"float"> {
 function surfaceMaterial(traffic: TrafficNodes): LitMaterial {
   // The vertex colours are mixed in `colorNode`, with the traffic colour, rather than multiplied in by three.
   const m = litMaterial({ vertexColors: false });
-  m.colorNode = trafficColour(traffic);
-  setFinish(m, MATERIALS.roadSurface);
-  if (lookSlice()) {
-    // The vertical slice (M5.5-02): worn asphalt round the road's own colour, under the traffic colour.
-    const a = asphalt(attribute<"vec3">("color", "vec3"));
-    m.colorNode = trafficColour(traffic, a.colour);
-    setSurface(m, a.roughness);
-  }
+  // Worn asphalt round the road's own colour at Balanced and High, under the traffic colour (M5.5-07). The
+  // traffic side is how far across the road the vertex is, so the wheel tracks fall in each lane.
+  const look = roadSurfaceLook(attribute<"vec3">("color", "vec3"), attribute<"float">("trafficSide", "float"));
+  m.colorNode = trafficColour(traffic, look.colour);
+  // Under the traffic colour the road is the overlay's flat finish, not the asphalt's sheen.
+  const cover = trafficCover(traffic);
+  setSurface(m, mix(look.roughness, float(MATERIALS.roadSurface.roughness), cover), look.metalness.mul(float(1).sub(cover)));
   m.name = "road surface";
   // The traffic colour is an overlay's, hazed less where it shows (M5.5-03).
   hazeLess(m, trafficCover(traffic));
@@ -251,16 +249,12 @@ function surfaceMaterial(traffic: TrafficNodes): LitMaterial {
 
 /** Sidewalks: lit like the surface, and offset over it as the markings are, which never overlap them. */
 function sidewalkMaterial(): LitMaterial {
-  const m = litMaterial({ vertexColors: true });
+  // The vertex colours go through the look (M5.5-07), so three leaves them out.
+  const m = litMaterial({ vertexColors: false });
   m.name = "sidewalks";
-  setFinish(m, MATERIALS.sidewalks);
-  if (lookSlice()) {
-    // The vertical slice (M5.5-02): concrete flags with their joints, round the vertex colour, which three then leaves out.
-    const s = sidewalk(attribute<"vec3">("color", "vec3"));
-    m.vertexColors = false;
-    m.colorNode = vec4(s.colour, 1);
-    setSurface(m, s.roughness);
-  }
+  const look = sidewalkLook(attribute<"vec3">("color", "vec3"));
+  m.colorNode = vec4(look.colour, 1);
+  setSurface(m, look.roughness);
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
@@ -268,13 +262,19 @@ function sidewalkMaterial(): LitMaterial {
   return m;
 }
 
-function markingMaterial(): MeshBasicNodeMaterial {
-  // The vertical slice (M5.5-02): lit paint, worn through in patches.
-  const m = lookSlice() ? (litMaterial({ vertexColors: true, transparent: true, depthWrite: false }) as unknown as MeshBasicNodeMaterial) : new MeshBasicNodeMaterial({ vertexColors: true });
-  if (lookSlice()) {
-    m.opacityNode = paintLeft();
-    setSurface(m as unknown as LitMaterial, 0.6);
-  }
+/**
+ * Lane paint. At Low it is unlit, its own colour whatever the light: a lit
+ * material with no colour of its own, its vertex colour emitted. With the
+ * road surfaces on (M5.5-07) it is lit like the asphalt it lies on, so it
+ * darkens in a building's shadow, and worn by its segment's `paintWear`.
+ */
+function markingMaterial(): LitMaterial {
+  const m = litMaterial({ vertexColors: false });
+  const own = attribute<"vec3">("color", "vec3");
+  const on = roadSurfacesNode();
+  m.colorNode = vec4(paintLook(own, attribute<"float">("paintWear", "float")).mul(on), 1);
+  m.emissiveNode = own.mul(float(1).sub(on));
+  setSurface(m, ROAD_LOOK.paint.roughness);
   m.name = "road markings";
   m.positionNode = positionLocal.add(vec3(0, lift(), 0));
   m.polygonOffset = true;
@@ -416,6 +416,7 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
     g.setAttribute("lineSide", new BufferAttribute(a.sides, 2));
     g.setAttribute("lineHalfWidth", new BufferAttribute(a.halves, 1));
   }
+  if (a.wears.length > 0) g.setAttribute("paintWear", new BufferAttribute(a.wears, 1));
   if (a.segs.length > 0) {
     g.setAttribute("trafficSeg", new BufferAttribute(a.segs, 1));
     g.setAttribute("trafficSide", new BufferAttribute(a.trafficSides, 1));
@@ -452,9 +453,11 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   const belowMaterials = { surface: surfaceMaterial(traffic), markings: markingMaterial(), lines: lineMaterial(traffic) };
   const kerbMaterial = outlineMaterial();
   // Portals are lit walls, not road: no lift off the ground, which would float them.
-  const portalMaterial = litMaterial({ vertexColors: true });
+  const portalMaterial = litMaterial({ vertexColors: false });
   portalMaterial.name = "tunnel portals";
-  setFinish(portalMaterial, MATERIALS.tunnelPortals);
+  const portal = portalLook(attribute<"vec3">("color", "vec3"));
+  portalMaterial.colorNode = vec4(portal.colour, 1);
+  setSurface(portalMaterial, portal.roughness);
   // The earth a portal is set into is coloured as the ground is. Made when the first portal is drawn.
   let coverMaterial: LitMaterial | null = null;
   const propMaterial = litMaterial({ vertexColors: true });
@@ -680,8 +683,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         mesh.matrixAutoUpdate = false;
         // Over the terrain and the water, which draws after the terrain. Below the ground, markings after the surface they lie on.
         mesh.renderOrder = suffix !== "" && layer === "markings" ? 3 : 2;
-        // Road surfaces take the sun's shadows. They cast none: they lie flat on the ground.
-        mesh.receiveShadow = layer === "surface";
+        // Road surfaces and their paint take the sun's shadows. They cast none: they lie flat on the ground.
+        mesh.receiveShadow = layer !== "lines";
         parents[layer].add(mesh);
         meshes.push(mesh);
       }

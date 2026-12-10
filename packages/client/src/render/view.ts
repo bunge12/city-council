@@ -31,6 +31,7 @@ import { createCellLayer, type CellLayer, type CellSource, type CellStats } from
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
 import { setGroundCover } from "./ground-cover";
+import { setRoadSurfaces } from "./road-materials";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport } from "./lighting";
@@ -300,6 +301,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   /** How `preset` draws the decoration (M5.5-08). */
   const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend) });
   setGroundCover(false);
+  setRoadSurfaces(false);
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
   /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
@@ -745,6 +747,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         terrainRoot?.roads.setWakes(featureOn("waterMaterial", preset, backend));
         // The ground's cover is a uniform; the decoration builds each chunk again in the new look.
         setGroundCover(featureOn("groundCover", preset, backend));
+        // So are the road surfaces (M5.5-07).
+        setRoadSurfaces(featureOn("roadSurfaces", preset, backend));
         terrainRoot?.decor.setLook(decorLook(preset));
       }
       dirty = true;

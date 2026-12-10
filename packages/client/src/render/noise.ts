@@ -5,7 +5,7 @@
 // which has the license), and moved here when the ground cover (M5.5-08) came
 // to use it as well.
 
-import { float, floor, fract, texture } from "three/tsl";
+import { abs, float, floor, fract, fwidth, max, min, smoothstep, texture } from "three/tsl";
 import { DataTexture, LinearFilter, RGBAFormat, RepeatWrapping, type Node } from "three/webgpu";
 
 const NOISE_TABLE = 256;
@@ -43,4 +43,19 @@ export function tableNoise(p: Node<"vec2">) {
 /** One lattice cell's four values, unfiltered. */
 export function tableCell(i: Node<"vec2">) {
   return texture(noiseTable(), fract(i.mul(1 / NOISE_TABLE)).add(0.5 / NOISE_TABLE)).level(float(0));
+}
+
+/** Anti-aliased repeating line every `period` along `coord`, `halfWidth` either side of it. From Slop New York's js/tsl-materials.js (look-slice-materials.ts has the license). */
+export function gridLine(coord: Node<"float">, period: number, halfWidth: number): Node<"float"> {
+  return gridLineD(coord, fwidth(coord), period, halfWidth);
+}
+
+/** `gridLine` with `coord`'s screen derivative `dCoord` given, taken where a branch does not hide it. */
+export function gridLineD(coord: Node<"float">, dCoord: Node<"float">, period: number, halfWidth: number): Node<"float"> {
+  const g = coord.div(period);
+  const d = float(0.5).sub(abs(fract(g).sub(0.5)));
+  const aa = max(dCoord.div(period), 0.0001);
+  const hw = float(halfWidth / period);
+  const eff = max(hw, aa.mul(0.5));
+  return smoothstep(eff.add(aa), eff.sub(aa), d).mul(min(float(1), hw.div(eff)));
 }
