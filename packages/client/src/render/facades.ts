@@ -90,8 +90,8 @@ export function kindsOf(shader: FacadeShader): number[] {
   return (Object.keys(FACADE_SHADERS) as (keyof typeof FACADE)[]).filter((k) => FACADE_SHADERS[k] === shader).map((k) => FACADE[k]);
 }
 
-/** The shaders that show a room behind their glass at High: every one with glass. */
-export const ROOM_SHADERS: readonly FacadeShader[] = ["masonry", "curtain", "ribbon", "shopfront"];
+/** The shaders that show a room behind their glass at High: every one with glass but the shopfront, whose shop comes with its awnings and signs. */
+export const ROOM_SHADERS: readonly FacadeShader[] = ["masonry", "curtain", "ribbon"];
 const ROOM_KINDS = ROOM_SHADERS.flatMap(kindsOf);
 
 /** True where `kind`, a whole number carried as a float, is one of `kinds`. */
@@ -190,8 +190,8 @@ export interface FacadeInput {
   low: { colour: V3; roughness: F; metalness: F };
   /** The glass's finish, the theme's. */
   glass: { roughness: number; metalness: number };
-  /** The wall's finish, the theme's. */
-  wallFinish: { roughness: number; metalness: number };
+  /** The surface's own finish, with no glass: a wall's, or a trim box's that carries windows. */
+  wallFinish: { roughness: F; metalness: F };
 }
 
 /** A facade's look: its colour and finish. */

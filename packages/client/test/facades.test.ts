@@ -61,8 +61,8 @@ describe("which shader draws each facade kind", () => {
     expect(kindsOf("door")).toEqual([FACADE.doors]);
   });
 
-  it("puts a room behind every kind with glass, and none behind a door", () => {
-    expect([...ROOM_SHADERS].sort()).toEqual(SHADERS.filter((s) => s !== "door").sort());
+  it("puts a room behind every kind with glass, and none behind a door or a shopfront", () => {
+    expect([...ROOM_SHADERS].sort()).toEqual(SHADERS.filter((s) => s !== "door" && s !== "shopfront").sort());
   });
 });
 

@@ -531,10 +531,18 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
 
 /**
  * A wall's pattern with the facade shaders at Balanced and High (facades.ts): `pattern` from `patterned`,
- * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, and `kind` and `up` the
+ * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, `own` its finish without, and `kind` and `up` the
  * vertex's facade. Low's look while the facades are off.
  */
-function withFacade(theme: Theme, pattern: ReturnType<typeof patterned>, colour: Node<"vec3">, finish: { roughness: Node<"float">; metalness: Node<"float"> }, kind: Node<"float">, up: Node<"float">) {
+function withFacade(
+  theme: Theme,
+  pattern: ReturnType<typeof patterned>,
+  colour: Node<"vec3">,
+  finish: { roughness: Node<"float">; metalness: Node<"float"> },
+  own: { roughness: Node<"float">; metalness: Node<"float"> },
+  kind: Node<"float">,
+  up: Node<"float">,
+) {
   return facadeLook({
     kind,
     cellU: pattern.cellU,
@@ -547,7 +555,7 @@ function withFacade(theme: Theme, pattern: ReturnType<typeof patterned>, colour:
     roomDark: pattern.roomDark,
     low: { colour, roughness: finish.roughness, metalness: finish.metalness },
     glass: theme.surfaces.glass,
-    wallFinish: theme.surfaces.wall,
+    wallFinish: own,
   });
 }
 
@@ -665,7 +673,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const painted = select(facade.w.greaterThan(FACADE.bays - 0.5), gridLine(bay, 1, BUILDINGS.ground.bayLine / 2), float(0));
   const finish = finishOf(theme, surface, pattern.glassy);
   // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
-  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, facade.w, facade.y);
+  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, finishOf(theme, surface, float(0)), facade.w, facade.y);
   m.colorNode = look.colour;
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
@@ -731,7 +739,7 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
   const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
   // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
-  const faced = withFacade(theme, pattern, pattern.colour, finish, kind, up);
+  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up);
   m.colorNode = faced.colour;
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   setSurface(m, faced.roughness, faced.metalness);
