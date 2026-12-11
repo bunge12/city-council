@@ -455,6 +455,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       (chunk) => buildingsLayer?.yardSpots(chunk) ?? null,
       (chunk) => props.trees(chunk),
     );
+    decor.setBand(band);
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;
     cells?.setBand(band);
     cells?.setVisible(cellsVisible);
@@ -741,6 +742,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.roads.setBand(next, nextHeight);
       terrainRoot?.cells?.setBand(next);
       terrainRoot?.props.setBand(next);
+      terrainRoot?.decor.setBand(next);
     },
     setUnderground(on) {
       if (on === underground) return;
