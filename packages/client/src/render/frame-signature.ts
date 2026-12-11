@@ -150,9 +150,11 @@ export class FoundCasters {
    * car driving or an overlay changing leaves it as it is, and not a fade of
    * a caster drawn whole in the shadow pass (`SHADOW_UNFADED`). It leaves
    * out what the map leaves out: a caster thinner than a texel, which the
-   * cascade does not draw (shadow-cascades.ts), and one three culls, off the
-   * camera's layers or, when it is frustum culled, outside its box, as the
-   * renderer tests it (`StandardDrawingPipeline.isCulled`). So a chunk of
+   * cascade does not draw (shadow-cascades.ts), and one three culls as
+   * outside the camera's box, when it is frustum culled, as the renderer
+   * tests it (`StandardDrawingPipeline.isCulled`). It keeps a caster off the
+   * camera's layers: three draws a shadow with the main camera's layers
+   * (`ShadowNode.updateShadow`). So a chunk of
    * traffic lights hidden far off, or trees streamed in past a cascade's
    * edge, do not draw that cascade's map again (#741). With no camera it
    * culls nothing. It cannot see a uniform: whatever moves casters through
@@ -167,7 +169,6 @@ export class FoundCasters {
     const h = new Hash();
     for (const c of this.casters) {
       if (c.thick < texel) continue;
-      if (camera && !c.object.layers.test(camera.layers)) continue;
       if (camera && c.object.frustumCulled && !c.object.intersectsFrustum(frustum)) continue;
       h.int(c.value);
     }

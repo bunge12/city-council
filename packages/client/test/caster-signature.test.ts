@@ -102,7 +102,7 @@ describe("the shadow casters' signature", () => {
     expect(sign(1.2)).not.toBe(before[2]);
   });
 
-  it("leaves out a caster outside the map's box, or off its layers, as three culls it (#741)", () => {
+  it("leaves out a caster outside the map's box, as three culls it (#741)", () => {
     const s = scene();
     // A sun overhead whose map covers 20 m around the origin.
     const sun = new OrthographicCamera(-10, 10, 10, -10, 0.5, 100);
@@ -122,8 +122,10 @@ describe("the shadow casters' signature", () => {
     far.visible = true;
     far.position.set(5, 0, 0);
     expect(findCasters(s.root).signature(sun, 0)).not.toBe(before);
+    // Three draws a shadow with the main camera's layers, so a caster on another layer still counts.
+    const moved = findCasters(s.root).signature(sun, 0);
     far.layers.set(3);
-    expect(findCasters(s.root).signature(sun, 0)).toBe(before);
+    expect(findCasters(s.root).signature(sun, 0)).not.toBe(moved);
     // One three does not cull counts wherever it stands.
     far.layers.set(0);
     far.frustumCulled = false;
