@@ -60,8 +60,6 @@ export function natural(c: V3, mottle = true): V3 {
 
 /** Car paint colours: whites, silvers, greys, blacks, a few colours. */
 const CAR_PAINTS = [0xe8e8e6, 0xb9bcbf, 0x6d7177, 0x1d1f22, 0x7d1d1d, 0x1f3a63, 0x2f4f3a, 0xc7c2b4];
-/** Awning canvas, from Slop New York's js/storefront-details.js. */
-const CANVAS = [0x8e1b23, 0x1d5236, 0x1f3561, 0x5a1626, 0x1d1d20, 0xc8641e, 0xd9a52a, 0x2456a6];
 /** Brick reds for the brick houses. */
 const BRICKS = [0x8a3b2a, 0x9c5038, 0x7a3a2e, 0xa4664a];
 
@@ -115,8 +113,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
 
   const paint = pick(CAR_PAINTS, floor(fract(seed.mul(0.173).add(along.mul(0.0))).mul(CAR_PAINTS.length)));
   const rubber = lin(0x1a1a1b);
-  // Each shop's awning its own colour, by where it is along the street.
-  const canvas = pick(CANVAS, floor(tableCell(vec2(floor(along.div(4.6)), seed)).x.mul(CANVAS.length - 0.01)));
 
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
   let out: V3 = colour;
@@ -124,7 +120,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   out = select(is(SLICE_SURFACE.cladding), cladded, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.paint), paint, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.rubber), rubber, out) as unknown as V3;
-  out = select(is(SLICE_SURFACE.canvas), canvas, out) as unknown as V3;
 
   const glassy = pane.mul(select(is(SLICE_SURFACE.cladding), float(1), float(0)));
   let roughness: F = mix(float(0.85), float(0.1), glassy);
@@ -133,7 +128,6 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   roughness = select(is(3), float(0.1), roughness) as unknown as F;
   roughness = select(is(SLICE_SURFACE.paint), float(0.3), roughness) as unknown as F;
   roughness = select(is(SLICE_SURFACE.rubber), float(0.9), roughness) as unknown as F;
-  roughness = select(is(SLICE_SURFACE.canvas), float(0.82), roughness) as unknown as F;
   let metalness: F = glassy.mul(0.8);
   metalness = select(is(3), float(0.8), metalness) as unknown as F;
   metalness = select(is(SLICE_SURFACE.paint), float(0.5), metalness) as unknown as F;

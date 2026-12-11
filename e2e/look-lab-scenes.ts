@@ -88,7 +88,11 @@ export function labCityScenes(state: SimState): LabScene[] {
     {
       name: "mixed",
       about: "A mid-rise mixed street at density 2: homes over shops",
-      cameras: [camera("street", "Street level, north along the mixed street", MIXED_STREET.x + 6, MIXED_STREET.z1 - 6, 12, MIXED_STREET.x, MIXED_STREET.z0 + 30, 8)],
+      cameras: [
+        camera("street", "Street level, north along the mixed street", MIXED_STREET.x + 6, MIXED_STREET.z1 - 6, 12, MIXED_STREET.x, MIXED_STREET.z0 + 30, 8),
+        // As low as the player's camera goes (CAMERA_LIMITS: 60 m from a target on the ground, 8 degrees down), from the park east of the street, west at its shopfronts (M5.5-11).
+        camera("shops", "As low as the camera goes, from across the mixed street at its west shopfronts", MIXED_STREET.x + 48, MIXED_STREET.z1 - 52, 8.6, MIXED_STREET.x - 11, MIXED_STREET.z1 - 70),
+      ],
     },
     {
       name: "factories",

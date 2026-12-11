@@ -57,6 +57,11 @@ export interface Theme {
    */
   fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; hedge: number; lawn: number; asphalt: number; concrete: number; fence: number; bays: number };
   /**
+   * The colours a row of shops picks from at Balanced and High (M5.5-11, render/facades.ts): its awnings' canvas,
+   * its signs and the marks on them, each shop its own by a hash of its building and its place in the row.
+   */
+  shopfronts: { awnings: readonly number[]; signs: readonly number[]; marks: readonly number[] };
+  /**
    * Each of the model's surfaces' finish, at a preset with physically based
    * materials (render/materials.ts, M5.5-05). One material draws every
    * building, so a surface's finish is the same on every building.
