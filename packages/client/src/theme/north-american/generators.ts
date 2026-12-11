@@ -214,9 +214,9 @@ function roofKit(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number
  * (MIT, Copyright (c) 2026 Mr.doob; the license in full in render/look-slice.ts): its shed awning's slope and valance,
  * without its lettering, its blade signs and its lights.
  */
-function shopfront(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number, awning: boolean): void {
+function shopfront(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number, awning: boolean, first = 0): void {
   const shops = Math.max(1, Math.round((x1 - x0) / bay));
-  const shop = (floor: number): Facade => ({ kind: FACADE.shop, spacing: (x1 - x0) / shops, floor });
+  const shop = (floor: number): Facade => ({ kind: FACADE.shop, spacing: (x1 - x0) / shops, floor, first });
   const { awning: canvas, sign } = SHOP_SURFACE;
   if (awning) {
     const top = y - 0.15;
@@ -227,7 +227,10 @@ function shopfront(b: ModelBuilder, x0: number, x1: number, front: number, y: nu
     // The underside 3 cm under the slope, so from above the slope is always nearer.
     b.face([[x0, top - 0.03, front], [x0, low - 0.03, out], [x1, low - 0.03, out], [x1, top - 0.03, front]], canvas, [(x0 + x1) / 2, top + 1, out], shop(top - low), low - 0.03);
     // Its ends closed, so nothing is seen between the slope and the underside.
-    for (const x of [x0, x1]) b.face([[x, top, front], [x, low, out], [x, low - 0.03, out], [x, top - 0.03, front]], canvas, [(x0 + x1) / 2, (top + low) / 2, (front + out) / 2], shop(top - low), low - 0.03);
+    // Each end one cell across, the colour of the shop at that end.
+    for (const [x, end] of [[x0, first], [x1, first + shops - 1]] as const) {
+      b.face([[x, top, front], [x, low, out], [x, low - 0.03, out], [x, top - 0.03, front]], canvas, [(x0 + x1) / 2, (top + low) / 2, (front + out) / 2], { kind: FACADE.shop, spacing: out - front, floor: top - low, first: end }, low - 0.03);
+    }
     b.box(x0, x1, low - 0.28, low, out - 0.03, out, canvas, canvas, shop(0.28));
   }
   // The sign board on the fascia, a little proud of it.
@@ -625,7 +628,8 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
       b.box(a, c, BASE_TOP, BASE_TOP + ground, z0, uz1, WALL, null, facade(FACADE.storefront, Math.min(each, 6), ground));
       // The fascia wraps the unit, so none of its faces lies on a wall of storefronts.
       b.box(a - 0.1, c + 0.1, BASE_TOP + ground - 0.35, BASE_TOP + ground, z0 - 0.1, uz1 + 0.5, TRIM, TRIM);
-      shopfront(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4), true);
+      // One shop a unit, each counted from its place in the row so the units' shops differ.
+      shopfront(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4), true, i);
       if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
     } else {
       b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));

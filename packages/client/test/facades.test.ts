@@ -172,4 +172,22 @@ describe("the shopfronts (M5.5-11)", () => {
     for (const id of ["shop-row", "strip-mall", "corner-store"]) if (BUILDING_TYPES.some((t) => t.id === id)) expect(withShops.has(id), id).toBe(true);
     expect(withShops.has("single-family-home")).toBe(false);
   });
+
+  it("count each shop of a row of units as its own, so the units' signs differ", () => {
+    // The shader's shop is the facade cell, `along` times the span rounded (render/building-meshes.ts).
+    const width = BUILDING_TYPES.find((t) => t.id === "shop-row")?.width[1] ?? 30;
+    for (let model = 0; model < theme.modelCount("shop-row"); model++) {
+      const m = theme.model("shop-row", model, width, theme.modelDepth("shop-row"));
+      const signs = new Set<number>();
+      for (let v = 0; v < m.surfaces.length; v++) {
+        if (m.surfaces[v] !== SHOP_CODES.sign || (m.normals[v * 3 + 2] ?? 0) < 0.99) continue;
+        const span = Math.abs(m.facades[v * 4 + 2] ?? 0);
+        const along = m.facades[v * 4] ?? 0;
+        // A vertex at a face's start: inside its first cell, not on the line it shares with the cell before.
+        signs.add(Math.floor(along * Math.max(1, Math.round(span)) + 1e-6));
+      }
+      // A board's ends count its shop and the next: one board alone gives two.
+      expect(signs.size, `model ${model}`).toBeGreaterThan(2);
+    }
+  });
 });

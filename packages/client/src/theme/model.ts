@@ -78,6 +78,11 @@ export interface Facade {
   spacing: number;
   /** Metres from one floor to the next. */
   floor: number;
+  /**
+   * The cells before this face's first, where it carries on a count begun on another face: each unit of a row of
+   * shops counting its shop from its place in the row (M5.5-11). None if left out.
+   */
+  first?: number;
 }
 
 /** One model's geometry, ready for a BufferGeometry. */
@@ -206,7 +211,8 @@ export class ModelBuilder {
       this.positions.push(p[0], p[1], p[2]);
       this.normals.push(nx, ny, nz);
       this.surfaces.push(surface);
-      const along = length > 1e-9 ? ((axis === 0 ? p[0] : p[2]) - from) / length : 0;
+      // `first` rides on `along`: the shader counts cells as `along` times the span rounded (render/building-meshes.ts).
+      const along = (length > 1e-9 ? ((axis === 0 ? p[0] : p[2]) - from) / length : 0) + (facade.first ?? 0) / Math.max(1, Math.round(span));
       this.facades.push(along, (p[1] - base) / facade.floor, axis === 0 ? span : -span, facade.kind);
     }
     for (let k = 1; k + 1 < pts.length; k++) this.indices.push(start, start + k, start + k + 1);

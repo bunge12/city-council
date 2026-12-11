@@ -742,7 +742,8 @@ export const VISUAL_FEATURES = {
    * Shopfronts on commercial and mixed ground floors (M5.5-11, ported from Slop New York): canvas awnings and sign
    * boards, each shop's colours and its sign's shape from a hash of the building and the shop and the theme's
    * `shopfronts` palette, and no words (`FACADES.shop`). Part of the full model with the fences and hedges, so
-   * Low draws the model without them: at the same preset as `yardDetail`, whose draw range they share.
+   * Low draws the model without them: at the same preset as `yardDetail`, whose draw range they share. Nothing
+   * reads this entry: `yardDetail` switches both, and a test holds the two equal.
    */
   shopfronts: "balanced",
   /** One to three trees in each house's yard, from the canopy trees' model, by a hash of the seed and the building's id (M5.5-09). */
@@ -1734,9 +1735,9 @@ export const FACADES = {
    * A row of shops, the `shop` kind (M5.5-11): each shop's awning in one of the theme's canvas colours, on about half
    * the shops in `stripes` stripes of `cream` across each shop, with a seam `seam` of a shop wide between shops,
    * `seamDark` darker, and the canvas darker towards its foot, to `foot`, in a canvas `canvasRoughness` rough. Each
-   * shop's sign on the board over it, the board `aspect` times as wide as it is high, in metres: a sign `high` of
-   * the board's height from its middle, `wide`, `short` or a `pill` across from its middle in boards' heights over
-   * `aspect`, its corners `corner` round, a `border` and a disc `logo` in radius, or a band `band` from the middle, in
+   * shop's sign on the board over it, measured in the board's height whatever the shop's width: a sign `high` of
+   * the board's height from its middle, and `wide`, `short` or a `pill` of the board's width from its middle, its
+   * corners `corner` round, a `border` and a disc `logo` in radius, or a band `band` from the middle, in
    * the shop's mark colour, `signRoughness` rough. Far off, where the sign is under a couple of pixels, the board
    * takes the sign's colour over `cover` of it.
    */
@@ -1747,7 +1748,6 @@ export const FACADES = {
     seamDark: 0.35,
     foot: 0.82,
     canvasRoughness: 0.82,
-    aspect: 9,
     high: 0.34,
     wide: 0.42,
     short: 0.26,

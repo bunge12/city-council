@@ -254,6 +254,8 @@ export interface FacadeInput {
   sign: F;
   /** The theme's shopfront colours (`shopfronts` in its palettes): awnings' canvas, signs and the marks on them. */
   shops: ShopColours;
+  /** A colour, linear, dulled as the wall is for a building nobody uses: a closed shop's awning and sign fade with it. */
+  dull: (colour: V3) => V3;
 }
 
 /** The colours the shopfronts pick from, by a hash of the building and the shop (`signOf`). */
@@ -299,26 +301,22 @@ export function facadeLook(i: FacadeInput): FacadeLook {
     const dyy = dFdy(positionWorld.y);
     const dvx = dFdx(i.up);
     const dvy = dFdy(i.up);
-    const cellMetres = clamp(
-      sqrt(
-        dax
-          .mul(dax)
-          .add(day.mul(day))
-          .div(max(dux.mul(dux).add(duy.mul(duy)), 1e-14)),
-      ),
-      F_.rooms.bayMetres[0],
-      F_.rooms.bayMetres[1],
-    ).toVar();
-    const floorMetres = clamp(
-      sqrt(
-        dyx
-          .mul(dyx)
-          .add(dyy.mul(dyy))
-          .div(max(dvx.mul(dvx).add(dvy.mul(dvy)), 1e-14)),
-      ),
-      F_.rooms.floorMetres[0],
-      F_.rooms.floorMetres[1],
-    ).toVar();
+    const cellRaw = sqrt(
+      dax
+        .mul(dax)
+        .add(day.mul(day))
+        .div(max(dux.mul(dux).add(duy.mul(duy)), 1e-14)),
+    );
+    const floorRaw = sqrt(
+      dyx
+        .mul(dyx)
+        .add(dyy.mul(dyy))
+        .div(max(dvx.mul(dvx).add(dvy.mul(dvy)), 1e-14)),
+    );
+    const cellMetres = clamp(cellRaw, F_.rooms.bayMetres[0], F_.rooms.bayMetres[1]).toVar();
+    const floorMetres = clamp(floorRaw, F_.rooms.floorMetres[0], F_.rooms.floorMetres[1]).toVar();
+    // A shop's sign board is its cell wide and its floor high: how many board heights wide it is, so its shapes keep theirs.
+    const boardAspect = clamp(cellRaw.div(max(floorRaw, 1e-4)), 1, 40).toVar();
     // Which way along the wall the cells count, so a room's perspective runs the right way.
     const sense = select(dax.mul(dux).add(day.mul(duy)).lessThan(0), float(-1), float(1)).toVar();
 
@@ -398,32 +396,32 @@ export function facadeLook(i: FacadeInput): FacadeLook {
             const stripeU = i.cellU.mul(S.stripes);
             // Box-filtered, the stripes settle to half cream before they are under a pixel.
             const stripe = pulse(stripeU, float(0), float(0.5), fw.x.mul(S.stripes)).mul(pick3.striped);
-            const base = pick(i.shops.awnings, pick3.awning);
-            const canvas = mix(base, lin(S.cream), stripe);
+            const base = i.dull(pick(i.shops.awnings, pick3.awning));
+            const canvas = mix(base, i.dull(lin(S.cream)), stripe);
             const seam = gridLineD(i.cellU, fw.x, 1, S.seam);
             colour.assign(canvas.mul(float(1).sub(seam.mul(S.seamDark))).mul(mix(float(S.foot), float(1), clamp(v, 0, 1))));
             rough.assign(float(S.canvasRoughness));
             metal.assign(float(0));
           }).Else(() => {
             // A sign board: the fascia's colour round a sign of the shop's shape and colours, with a mark and no words.
-            const p = vec2(u.sub(0.5).mul(S.aspect), v.sub(0.5));
+            const p = vec2(u.sub(0.5).mul(boardAspect), v.sub(0.5));
             // The shapes: 0 a wide board with a border and a disc, 1 a short board with a disc, 2 a pill with a disc, 3 a wide board with a band.
             const isPill = pick3.shape.greaterThan(1.5).and(pick3.shape.lessThan(2.5));
-            const half = vec2(select(pick3.shape.lessThan(0.5).or(pick3.shape.greaterThan(2.5)), float(S.wide), select(pick3.shape.lessThan(1.5), float(S.short), float(S.pill))).mul(S.aspect), float(S.high));
+            const half = vec2(select(pick3.shape.lessThan(0.5).or(pick3.shape.greaterThan(2.5)), float(S.wide), select(pick3.shape.lessThan(1.5), float(S.short), float(S.pill))).mul(boardAspect), float(S.high));
             const radius = select(isPill, float(S.high), float(S.corner));
             const q = abs(p).sub(half).add(radius);
             const sdf = length(max(q, vec2(0, 0))).add(min(max(q.x, q.y), float(0))).sub(radius);
             // A pixel's size in board heights, the larger of up the board and along it: seen at an angle the board narrows along before it shrinks up.
-            const aa = max(max(fw.x.mul(S.aspect), fw.y), 0.0001);
+            const aa = max(max(fw.x.mul(boardAspect), fw.y), 0.0001);
             const panel = smoothstep(aa, aa.negate(), sdf);
             const border = panel.sub(smoothstep(aa, aa.negate(), sdf.add(S.border)));
             const disc = smoothstep(aa, aa.negate(), length(p.sub(vec2(half.x.negate().add(S.logo * 1.6), 0))).sub(S.logo)).mul(panel);
-            const band = pulse(v, float(0.5 - S.band), float(0.5 + S.band), aa).mul(pulse(u, float(0.5).sub(half.x.div(S.aspect).mul(0.6)), float(0.5).add(half.x.div(S.aspect).mul(0.6)), aa.div(S.aspect)));
+            const band = pulse(v, float(0.5 - S.band), float(0.5 + S.band), aa).mul(pulse(u, float(0.5).sub(half.x.div(boardAspect).mul(0.6)), float(0.5).add(half.x.div(boardAspect).mul(0.6)), aa.div(boardAspect)));
             // The shapes fade to their share of the board before they are under a couple of pixels, either way.
             const fade = float(1).sub(smoothstep(0.25, 0.6, aa));
             const mark = select(pick3.shape.lessThan(0.5), border.add(disc), select(pick3.shape.greaterThan(2.5), band, disc));
-            const sign = pick(i.shops.signs, pick3.sign);
-            const markColour = pick(i.shops.marks, pick3.mark);
+            const sign = i.dull(pick(i.shops.signs, pick3.sign));
+            const markColour = i.dull(pick(i.shops.marks, pick3.mark));
             const drawn = mix(mix(i.wall, sign, panel), markColour, clamp(mark, 0, 1).mul(panel));
             const far = mix(i.wall, sign, float(S.cover));
             colour.assign(mix(far, drawn, fade));

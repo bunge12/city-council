@@ -96,16 +96,19 @@ describe("the North American theme", () => {
     for (const t of BUILDING_TYPES) {
       for (let model = 0; model < theme.modelCount(t.id); model++) {
         const m = theme.model(t.id, model, t.width[0], theme.modelDepth(t.id));
-        // Every face runs from 0 at one end to 1 at the other, and keeps one length in windows.
+        // Every face runs from 0 at one end to 1 at the other, and keeps one length in windows. A unit's shopfront
+        // in a row of shops carries on its count from the units before it (`first`, theme/model.ts): 1 from end to end, after them.
         for (let k = 0; k + 2 < m.indices.length; k += 3) {
           const first = m.indices[k] ?? 0;
           const vs = [first, m.indices[k + 1] ?? 0, m.indices[k + 2] ?? 0];
           const kind = m.facades[first * 4 + 3] ?? 0;
           if (kind === FACADE.none) continue;
+          const alongs = vs.map((v) => m.facades[v * 4] ?? -1);
+          const from = kind === FACADE.shop ? Math.min(...alongs) - (Math.min(...alongs) % 1) : 0;
           for (const v of vs) {
             expect(m.facades[v * 4 + 2], `${t.id} model ${model}`).toBe(m.facades[first * 4 + 2]);
-            const along = m.facades[v * 4] ?? -1;
-            expect(along >= 0 && along <= 1, `${t.id} model ${model}`).toBe(true);
+            const along = (m.facades[v * 4] ?? -1) - from;
+            expect(along >= -1e-6 && along <= 1 + 1e-6, `${t.id} model ${model}`).toBe(true);
           }
         }
       }

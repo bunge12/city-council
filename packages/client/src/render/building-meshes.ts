@@ -536,6 +536,8 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
     opening,
     boarded: disuse.boarded,
     roomDark: disuse.glass.mul(0.5).add(0.5),
+    // A colour dulled as the walls are, for the shopfronts.
+    dull: (c: Node<"vec3">) => dulled(c, use),
   };
 }
 
@@ -571,6 +573,7 @@ function withFacade(
     building,
     sign,
     shops: theme.shopfronts,
+    dull: pattern.dull,
   });
 }
 
@@ -657,7 +660,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   // A shop's awning and sign are trim where the facade shader does not draw them (theme/model.ts, SHOP_CODES), and
   // the slice's car windows draw as glass (SLICE_SURFACE).
   const sign = select(isSurface(stored, SHOP_CODES.sign), float(1), float(0));
-  const shopless = select(stored.greaterThan(SHOP_CODES.awning - 0.5), float(SURFACE.trim), stored);
+  const shopless = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
   const surface = lookSlice() ? select(isSurface(stored, SLICE_CODES.windscreen), float(SURFACE.glass), shopless) : shopless;
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
@@ -703,7 +706,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
     // walls are the facade shaders' now (M5.5-11).
     const s = buildingSurface(surface, wall, mix(pattern.colour, bays, painted), pattern.glassy, pattern.door, pattern.seed);
     // Walls and shopfronts are the facade shaders' (facades.ts).
-    const isWall = surface.lessThan(0.5).or(stored.greaterThan(SHOP_CODES.awning - 0.5));
+    const isWall = surface.lessThan(0.5).or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)));
     m.colorNode = select(isWall, look.colour, s.colour);
     m.emissiveNode = vec3(0, 0, 0);
     setSurface(m, select(isWall, look.roughness, s.roughness), select(isWall, look.metalness, s.metalness));
