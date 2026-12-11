@@ -37,6 +37,16 @@ function finish(name: string): Finish {
 
 const SURFACES = Object.fromEntries((Object.keys(SURFACE) as (keyof typeof SURFACE)[]).map((name) => [name, finish(name)])) as Record<keyof typeof SURFACE, Finish>;
 
+/** The shopfronts' colours (M5.5-11), each list checked to hold at least one. */
+const SHOPFRONTS = (() => {
+  const read = (part: "awnings" | "signs" | "marks") => {
+    const list = palettes.shopfronts[part];
+    if (list.length === 0) throw new Error(`palettes.json: the shopfronts have no ${part} colours`);
+    return list.map(hex);
+  };
+  return { awnings: read("awnings"), signs: read("signs"), marks: read("marks") };
+})();
+
 const FAMILIES = new Map(Object.keys(palettes.families).map((name) => [name, palette(name)]));
 const TYPES = new Map(BUILDING_TYPES.map((t) => [t.id, t]));
 /** The landmarks' lots, by `landmarkTypeId` of their ids (M4-17). */
@@ -93,5 +103,6 @@ export const NORTH_AMERICAN: Theme = {
     fence: hex(palettes.fixed.fence),
     bays: hex(palettes.fixed.bays),
   },
+  shopfronts: SHOPFRONTS,
   surfaces: SURFACES,
 };

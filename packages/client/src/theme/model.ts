@@ -33,19 +33,28 @@ export type Surface = (typeof SURFACE)[keyof typeof SURFACE];
 export const GROUND_SURFACES: readonly number[] = [SURFACE.paving, SURFACE.hedge, SURFACE.lawn, SURFACE.asphalt, SURFACE.concrete, SURFACE.fence];
 
 /**
- * The surfaces of the lot that only Balanced and High draw (`yardDetail` in
- * VISUAL_FEATURES): fences and hedges. `detailLast` puts their triangles at
- * the end of a model's, so Low draws the model without them.
+ * The shopfronts' surfaces (M5.5-11): the canvas of an awning and a sign board. Both draw with the shop's facade
+ * (`FACADE.shop`, render/facades.ts), which picks each shop's colours and its sign's shape, and both are trim where
+ * no facade shader draws. Only Balanced and High draw them (`shopfronts` in VISUAL_FEATURES): they are among the
+ * `DETAIL_SURFACES`, a model's extent leaves them out, and `simplify` drops them, so the far forms are unchanged.
  */
-export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence];
+export const SHOP_CODES = { awning: 15, sign: 16 } as const;
+export const SHOP_SURFACE = SHOP_CODES as unknown as Record<keyof typeof SHOP_CODES, Surface>;
+
+/**
+ * The surfaces only Balanced and High draw (`yardDetail` and `shopfronts` in
+ * VISUAL_FEATURES): fences and hedges, awnings and signs. `detailLast` puts
+ * their triangles at the end of a model's, so Low draws the model without them.
+ */
+export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence, SHOP_CODES.awning, SHOP_CODES.sign];
 
 /**
  * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: house
- * cladding (siding or brick, in the wall's colour), car paint, tyres, awning canvas and a car's windows (drawn as
- * glass). The slice's material draws them (render/look-slice-materials.ts); nothing else meets them. The windows
+ * cladding (siding or brick, in the wall's colour), car paint, tyres and a car's windows (drawn as glass). Its
+ * awnings are every shop's now (`SHOP_CODES`). The slice's material draws them (render/look-slice-materials.ts); nothing else meets them. The windows
  * have a code of their own so a house's extent leaves the car out.
  */
-export const SLICE_CODES = { cladding: 10, paint: 11, rubber: 12, canvas: 13, windscreen: 14 } as const;
+export const SLICE_CODES = { cladding: 10, paint: 11, rubber: 12, windscreen: 14 } as const;
 export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE_CODES, Surface>;
 
 /**
@@ -56,9 +65,10 @@ export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE
  * mullions every `spacing` metres. The shapes of the panes vary from one
  * building to the next by its look (render/building-meshes.ts). `bays` is
  * not a wall's: it paints the lines between parking bays `spacing` metres
- * wide across a car park's asphalt (M5.5-09).
+ * wide across a car park's asphalt (M5.5-09). `shop` is an awning's canvas or a
+ * sign board along a row of shops, one shop every `spacing` metres (M5.5-11).
  */
-export const FACADE = { none: 0, windows: 1, storefront: 2, curtain: 3, doors: 4, bands: 5, bays: 6 } as const;
+export const FACADE = { none: 0, windows: 1, storefront: 2, curtain: 3, doors: 4, bands: 5, bays: 6, shop: 7 } as const;
 export type FacadeKind = (typeof FACADE)[keyof typeof FACADE];
 
 /** How a box's walls are drawn: the pattern and its rhythm in metres. */
@@ -68,6 +78,11 @@ export interface Facade {
   spacing: number;
   /** Metres from one floor to the next. */
   floor: number;
+  /**
+   * The cells before this face's first, where it carries on a count begun on another face: each unit of a row of
+   * shops counting its shop from its place in the row (M5.5-11). None if left out.
+   */
+  first?: number;
 }
 
 /** One model's geometry, ready for a BufferGeometry. */
@@ -196,7 +211,8 @@ export class ModelBuilder {
       this.positions.push(p[0], p[1], p[2]);
       this.normals.push(nx, ny, nz);
       this.surfaces.push(surface);
-      const along = length > 1e-9 ? ((axis === 0 ? p[0] : p[2]) - from) / length : 0;
+      // `first` rides on `along`: the shader counts cells as `along` times the span rounded (render/building-meshes.ts).
+      const along = (length > 1e-9 ? ((axis === 0 ? p[0] : p[2]) - from) / length : 0) + (facade.first ?? 0) / Math.max(1, Math.round(span));
       this.facades.push(along, (p[1] - base) / facade.floor, axis === 0 ? span : -span, facade.kind);
     }
     for (let k = 1; k + 1 < pts.length; k++) this.indices.push(start, start + k, start + k + 1);
@@ -407,7 +423,8 @@ export interface SimplifyLimits {
  * A model with its small parts and its lot ground left out, for drawing far
  * from the camera (render/building-lod.ts). What stays is the model's own
  * geometry, so its shape, colours and window pattern are the full model's.
- * A part goes when it is all lot ground (`GROUND_SURFACES`), or small by `limits` and not tall. A model with
+ * A part goes when it is all lot ground (`GROUND_SURFACES`) or all shopfront (`SHOP_CODES`, drawn near the camera at
+ * Balanced and High only), or small by `limits` and not tall. A model with
  * no parts, or with nothing left, is returned as it is.
  */
 export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
@@ -452,6 +469,9 @@ export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
   };
 }
 
+/** The surfaces a far form leaves out: the lot's ground and the shopfronts. */
+const AWAY: readonly number[] = [...GROUND_SURFACES, SHOP_CODES.awning, SHOP_CODES.sign];
+
 /** Whether vertices `from` to `to` of a model make a part worth drawing far away. */
 function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimits): boolean {
   if (to <= from) return false;
@@ -463,7 +483,7 @@ function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimi
   let minZ = Infinity;
   let maxZ = -Infinity;
   for (let v = from; v < to; v++) {
-    if (!GROUND_SURFACES.includes(m.surfaces[v] ?? 0)) ground = false;
+    if (!AWAY.includes(m.surfaces[v] ?? 0)) ground = false;
     const x = m.positions[v * 3] ?? 0;
     const y = m.positions[v * 3 + 1] ?? 0;
     const z = m.positions[v * 3 + 2] ?? 0;

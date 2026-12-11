@@ -28,7 +28,7 @@
 // passes in, and no vignette. Those parts now live in the files named above.
 //
 // Slop New York's license, which covers every part of the slice ported from
-// it (look-slice-materials.ts, road-materials.ts, facades.ts, the awnings in
+// it (look-slice-materials.ts, road-materials.ts, facades.ts, the shopfronts in
 // theme/north-american/generators.ts, and the light now in sky-light.ts):
 //
 //   MIT License

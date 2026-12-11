@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { FACADE, ModelBuilder, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { FACADE, ModelBuilder, SHOP_SURFACE, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -206,28 +206,35 @@ function roofKit(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number
 }
 
 /**
- * The vertical slice's awnings (M5.5-02) along a shopfront at z = front over x0..x1, its fascia's foot at y: one
- * awning per shop `bay` metres wide, in canvas, sloping out 1.3 m over the sidewalk with a valance, and a sign on
- * the fascia above it. Ported in spirit from Slop New York's js/storefront-details.js (MIT, Copyright (c) 2026
- * Mr.doob; the license in full in render/look-slice.ts): its shed awning's slope and valance, without its lettering, its blade signs and its lights.
+ * A row of shops' awnings and signs (M5.5-11) along a shopfront at z = front over x0..x1, its fascia's foot at y:
+ * one shop every `bay` metres or so, a whole number of them, and the facade's cells one per shop, so the facade
+ * shader gives each shop its colours and its sign's shape (render/facades.ts). With `awning`, a canvas awning
+ * sloping out 1.3 m over the sidewalk with a valance; always a sign board on the fascia above it. Drawn only at
+ * Balanced and High (`SHOP_CODES`, theme/model.ts). Ported in spirit from Slop New York's js/storefront-details.js
+ * (MIT, Copyright (c) 2026 Mr.doob; the license in full in render/look-slice.ts): its shed awning's slope and valance,
+ * without its lettering, its blade signs and its lights.
  */
-function awnings(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number): void {
+function shopfront(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number, awning: boolean, first = 0): void {
   const shops = Math.max(1, Math.round((x1 - x0) / bay));
-  const each = (x1 - x0) / shops;
-  const { canvas } = SLICE_SURFACE;
-  for (let k = 0; k < shops; k++) {
-    const a = x0 + k * each + 0.35;
-    const c = a + each - 0.7;
+  const shop = (floor: number): Facade => ({ kind: FACADE.shop, spacing: (x1 - x0) / shops, floor, first });
+  const { awning: canvas, sign } = SHOP_SURFACE;
+  if (awning) {
     const top = y - 0.15;
     const low = top - 0.7;
     const out = front + 1.3;
-    // The slope, seen from above and from below, and the valance.
-    b.face([[a, top, front], [c, top, front], [c, low, out], [a, low, out]], canvas, [(a + c) / 2, low - 1, front]);
-    b.face([[a, top, front + 0.01], [a, low, out], [c, low, out], [c, top, front + 0.01]], canvas, [(a + c) / 2, top + 1, out]);
-    b.box(a, c, low - 0.28, low, out - 0.03, out, canvas, null);
-    // The sign on the fascia, a little proud of it.
-    b.box((a + c) / 2 - each * 0.3, (a + c) / 2 + each * 0.3, y + 0.05, y + 0.6, front, front + 0.08, canvas, canvas);
+    // The slope, seen from above and from below, and the valance: across every shop, each its own colour by the facade.
+    b.face([[x0, top, front], [x1, top, front], [x1, low, out], [x0, low, out]], canvas, [(x0 + x1) / 2, low - 1, front], shop(top - low), low);
+    // The underside 3 cm under the slope, so from above the slope is always nearer.
+    b.face([[x0, top - 0.03, front], [x0, low - 0.03, out], [x1, low - 0.03, out], [x1, top - 0.03, front]], canvas, [(x0 + x1) / 2, top + 1, out], shop(top - low), low - 0.03);
+    // Its ends closed, so nothing is seen between the slope and the underside.
+    // Each end one cell across, the colour of the shop at that end.
+    for (const [x, end] of [[x0, first], [x1, first + shops - 1]] as const) {
+      b.face([[x, top, front], [x, low, out], [x, low - 0.03, out], [x, top - 0.03, front]], canvas, [(x0 + x1) / 2, (top + low) / 2, (front + out) / 2], { kind: FACADE.shop, spacing: out - front, floor: top - low, first: end }, low - 0.03);
+    }
+    b.box(x0, x1, low - 0.28, low, out - 0.03, out, canvas, canvas, shop(0.28));
   }
+  // The sign board on the fascia, a little proud of it.
+  b.box(x0, x1, y + 0.05, y + 0.6, front, front + 0.08, sign, sign, shop(0.55));
 }
 
 /** A small box on a roof: a plant room or a stair head. */
@@ -621,7 +628,8 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
       b.box(a, c, BASE_TOP, BASE_TOP + ground, z0, uz1, WALL, null, facade(FACADE.storefront, Math.min(each, 6), ground));
       // The fascia wraps the unit, so none of its faces lies on a wall of storefronts.
       b.box(a - 0.1, c + 0.1, BASE_TOP + ground - 0.35, BASE_TOP + ground, z0 - 0.1, uz1 + 0.5, TRIM, TRIM);
-      if (slice) awnings(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4));
+      // One shop a unit, each counted from its place in the row so the units' shops differ.
+      shopfront(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4), true, i);
       if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
     } else {
       b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
@@ -699,8 +707,9 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   const groundFacade = v.ground === "windows" ? facade(FACADE.windows, v.spacing, v.storey) : facade(v.ground === "lobby" ? FACADE.curtain : FACADE.storefront, 5, groundH);
   b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade);
   if (v.ground === "storefront") {
-    if (slice) awnings(b, x0, x1, z1, BASE_TOP + groundH - 0.9, 5);
-    else b.box(x0 - 0.1, x1 + 0.1, BASE_TOP + groundH - 0.45, BASE_TOP + groundH, z1, z1 + 1.2, TRIM, TRIM);
+    // A canopy over the shops, at every preset, and at Balanced and High each shop's sign along its front.
+    b.box(x0 - 0.1, x1 + 0.1, BASE_TOP + groundH - 0.45, BASE_TOP + groundH, z1, z1 + 1.2, TRIM, TRIM);
+    shopfront(b, x0, x1, z1 + 1.2, BASE_TOP + groundH - 0.5, 5, false);
   }
   const upper = facadeOf(v.upper, v.spacing, v.storey);
   // The top floors set back keep at least one floor in front of them.
@@ -777,7 +786,7 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   if (v.podium > 0) {
     const ground = 4.5;
     b.box(x0, x1, y, y + ground, z0, z1, WALL, null, facade(v.shops ? FACADE.storefront : FACADE.curtain, v.shops ? 5 : 1.8, ground));
-    if (slice && v.shops) awnings(b, x0, x1, z1, y + ground - 0.9, 5);
+    if (v.shops) shopfront(b, x0, x1, z1, y + ground - 0.9, 5, true);
     y += ground;
     if (v.podium > 1) {
       b.box(x0, x1, y, y + (v.podium - 1) * 4, z0, z1, WALL, null, facade(FACADE.windows, 4, 4));
@@ -891,6 +900,7 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
             ? facade(FACADE.bands, 1.8, 3.8)
             : facade(FACADE.windows, 4, 4);
   b.box(x0, x1, BASE_TOP, top, z0, z1, WALL, null, frontFacade);
+  if (v.front === "storefront") shopfront(b, x0, x1, z1, BASE_TOP + Math.min(v.height, 5) - 0.9, 6, true);
   if (v.roof === "gable") b.gable(x0, x1, z0, z1, top, Math.min(x1 - x0, z1 - z0) * 0.12, false, ROOF, WALL, 0.3);
   else if (v.roof === "saw") {
     const teeth = Math.max(2, Math.round((z1 - z0) / 8));
