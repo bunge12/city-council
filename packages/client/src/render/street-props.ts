@@ -1,0 +1,279 @@
+// Where the street props stand (M5.5-10): street trees and fire hydrants
+// along the sidewalks, and cars parked on drives, in parking bays and along
+// the kerb. Plain typed arrays and no three.js, so placement can be tested
+// in Node.
+//
+// The props are decoration, as the trees are (decor.ts): not sim state,
+// never saved, and nothing in the game reads them. Parked cars are not
+// traffic. They come from the lots and the roads, not from the traffic's
+// assignment, and change nothing a player can read. Every one is placed by
+// a hash of the seed and its segment or lot, never by Math.random, so the
+// same street has the same props on every load and for every player.
+//
+// Along a road the places are fixed from its node A, as the street lights'
+// are (road-geometry.ts, `lampStations`), and each is kept or left out by
+// the clear ends at A and B, so a change at a junction only takes away or
+// brings back the props near it: none moves.
+
+import { heightAt, type RoadType, type Terrain } from "@city-council/sim";
+import { CARS, ROADS, STREET_PROPS } from "./config";
+import { laneOffset } from "./car-path";
+import { DECOR_STRIDE, cellHash, type DecorInstances } from "./decor";
+import { PROP_STRIDE, carriageHalf, chunkAt, sidewalkWidth, type DeckLine, type KerbRun } from "./road-geometry";
+
+/** Floats per lot car spot (render/building-meshes.ts, `parking`): the building's id, x, the ground under its lot, z, the way a car's nose points, and the spot's kind (theme/model.ts, `CAR_SPOT`). */
+export const LOT_CAR_STRIDE = 6;
+/** Floats per drive mouth: the x and z of its two ends along the lot's edge. */
+export const MOUTH_STRIDE = 4;
+/** Floats per parked car: x, y, z, the way its nose points (radians from +x toward +z), its model in `CARS.models` and its paint in the theme's car paints. */
+export const PARKED_STRIDE = 6;
+
+/** The props along the sidewalks of one chunk. */
+export interface StreetProps {
+  /** Street trees, `DECOR_STRIDE` floats each, as the decoration's trees (decor.ts). */
+  trees: DecorInstances;
+  /** Fire hydrants, `PROP_STRIDE` floats each, as the road props (road-geometry.ts). */
+  hydrants: Float32Array;
+  /** Cars parked along the kerb, `PARKED_STRIDE` floats each. */
+  kerbCars: Float32Array;
+}
+
+/** How dense the props are: Balanced's figures, or High's (`denseProps` in VISUAL_FEATURES). */
+export type Density = "balanced" | "high";
+
+// Salts that give each kind of prop its own dice from one hash.
+const SALT_TREE = 0x2b71;
+const SALT_KERB = 0x6c19;
+const SALT_LOT = 0x4fd3;
+
+/** A small stream of dice from one starting hash. Each call returns a number in [0, 1). */
+function dice(start: number): () => number {
+  let h = start;
+  return () => {
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) + 0x6b43a9b5;
+    h = Math.imul(h ^ (h >>> 13), 0x45d9f3b);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  };
+}
+
+/** The first index of `weights` whose running total passes `roll` times their sum. */
+function pickWeighted(weights: readonly number[], roll: number): number {
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let left = roll * total;
+  for (let k = 0; k < weights.length; k++) {
+    left -= weights[k] ?? 0;
+    if (left < 0) return k;
+  }
+  return weights.length - 1;
+}
+
+/** The widest car's width, metres. */
+const WIDEST = Math.max(...CARS.models.map((m) => m.width));
+
+/**
+ * Metres a road of `type` leaves between its kerb and the far side of the
+ * widest car in its outer lane (car-path.ts, `laneOffset`): what a car parked
+ * along the kerb would have to fit in without standing in the traffic.
+ */
+export function kerbRoom(type: RoadType): number {
+  const lanes = Math.max(1, type.lanes);
+  const outer = type.oneWay ? Math.abs(laneOffset(lanes, true, lanes - 1)) : laneOffset(lanes, false, Math.max(1, Math.floor(lanes / 2)) - 1);
+  return carriageHalf(type) - outer - WIDEST / 2;
+}
+
+/** Whether a road of `type` has a sidewalk, and room for a car parked along its kerb beside its traffic. */
+export function parksAlongKerb(type: RoadType): boolean {
+  return sidewalkWidth(type) > 0 && kerbRoom(type) >= WIDEST + STREET_PROPS.parked.kerbGap;
+}
+
+/**
+ * Places every `spacing` metres along a run's road, the first at `phase` of
+ * the spacing from node A, between its clear ends, `clear` past `from` and
+ * short of `to`. Each comes with its count from node A, which its dice are
+ * keyed by.
+ */
+function stations(run: KerbRun, spacing: number, phase: number, clear: number): { t: number; k: number }[] {
+  const out: { t: number; k: number }[] = [];
+  if (!(spacing > 0)) return out;
+  const length = run.f.length;
+  for (let k = 0, t = phase * spacing; t < length; k++, t += spacing) {
+    if (t < run.from + clear || t > run.to - clear) continue;
+    if (run.gores.some(([a, b]) => t > a - clear && t < b + clear)) continue;
+    out.push({ t, k });
+  }
+  return out;
+}
+
+/**
+ * Whether something `half` metres long along the road, centred on (x, z),
+ * stands in front of a drive's mouth in `mouths` (`MOUTH_STRIDE` floats
+ * each): within the mouth's ends and `STREET_PROPS.drive.margin` along the
+ * lot's edge, and within `STREET_PROPS.drive.reach` of it across.
+ */
+export function inFrontOfDrive(mouths: Float32Array | null, x: number, z: number, half = 0): boolean {
+  if (!mouths) return false;
+  const { margin, reach } = STREET_PROPS.drive;
+  for (let k = 0; k + MOUTH_STRIDE <= mouths.length; k += MOUTH_STRIDE) {
+    const x0 = mouths[k] ?? 0;
+    const z0 = mouths[k + 1] ?? 0;
+    const x1 = mouths[k + 2] ?? 0;
+    const z1 = mouths[k + 3] ?? 0;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 1e-6) continue;
+    const ux = (x1 - x0) / len;
+    const uz = (z1 - z0) / len;
+    const px = x - (x0 + x1) / 2;
+    const pz = z - (z0 + z1) / 2;
+    const along = Math.abs(px * ux + pz * uz);
+    const across = Math.abs(px * uz - pz * ux);
+    if (along < len / 2 + margin + half && across < reach) return true;
+  }
+  return false;
+}
+
+/** How far past a deck's edge a street tree's crown may reach, metres: no tree stands nearer a bridge or a raised road over its street. */
+const CROWN_REACH = 3.5;
+
+/** Whether (x, z) is within `reach` of the deck of any of `decks`, across. */
+export function underDeck(decks: readonly DeckLine[], x: number, z: number, reach: number): boolean {
+  for (const d of decks) {
+    const p = d.points;
+    const r = d.half + reach;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const ax = p[k] ?? 0;
+      const az = p[k + 1] ?? 0;
+      const ex = (p[k + 2] ?? 0) - ax;
+      const ez = (p[k + 3] ?? 0) - az;
+      const len2 = ex * ex + ez * ez;
+      const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len2)) : 0;
+      const dx = x - (ax + ex * u);
+      const dz = z - (az + ez * u);
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `t` is within `gap` of any of `others`. */
+const near = (t: number, others: readonly number[], gap: number) => others.some((o) => Math.abs(o - t) < gap);
+
+/**
+ * The street props of chunk `chunk`, from the sidewalks in `runs` (road-geometry.ts, `kerbRuns`) and the drive mouths
+ * near it (`MOUTH_STRIDE` floats each). Only props standing in `chunk` are kept, so each chunk places its own and a
+ * prop on a road through two chunks stands in one. `parks` says whether a road type parks cars along its kerb. No
+ * tree stands under the bridges and raised roads in `decks` (road-geometry.ts, `deckLines`).
+ */
+export function placeStreetProps(
+  seed: number,
+  terrain: Terrain,
+  chunk: number,
+  runs: readonly KerbRun[],
+  mouths: Float32Array | null,
+  density: Density,
+  paints: number,
+  parks: (type: RoadType) => boolean = parksAlongKerb,
+  decks: readonly DeckLine[] = [],
+): StreetProps {
+  const P = STREET_PROPS;
+  const kerbHeight = ROADS.sidewalks.kerbHeight;
+  const trees: number[] = [];
+  const hydrants: number[] = [];
+  const kerbCars: number[] = [];
+  const share = P.parked.share[density];
+  for (const run of runs) {
+    const f = run.f;
+    const type = f.type.id;
+    const half = carriageHalf(f.type);
+    /** The point `inset` metres onto the sidewalk from the kerb at `t`, its frame, and whether it stands in this chunk clear of every drive. */
+    const at = (t: number, inset: number, along = 0) => {
+      const c = f.frame(t);
+      const x = c.x + c.nx * (half + inset) * run.side;
+      const z = c.z + c.nz * (half + inset) * run.side;
+      const ok = chunkAt(x, z) === chunk && !inFrontOfDrive(mouths, x, z, along);
+      return { c, x, z, ok };
+    };
+    const hydrantSpacing = P.hydrants.spacing[type] ?? 0;
+    const placed: number[] = [];
+    for (const { t } of stations(run, hydrantSpacing, P.hydrants.phase, P.clear)) {
+      if (near(t, run.lamps, P.hydrants.fromLamp)) continue;
+      const { c, x, z, ok } = at(t, P.hydrants.inset);
+      placed.push(t);
+      if (!ok) continue;
+      // Its pumper outlet, on the model's +z, faces the road: three.js turns +z to (sin, cos) of the angle.
+      hydrants.push(x, heightAt(terrain, x, z) + kerbHeight, z, Math.atan2(-c.nx * run.side, -c.nz * run.side));
+    }
+    const treeSpacing = P.trees.spacing[density][type] ?? 0;
+    for (const { t, k } of stations(run, treeSpacing, 0.5, P.clear)) {
+      if (near(t, run.lamps, P.trees.fromLamp) || near(t, placed, P.trees.fromLamp)) continue;
+      const { x, z, ok } = at(t, P.trees.inset);
+      if (!ok || underDeck(decks, x, z, CROWN_REACH)) continue;
+      const roll = dice(cellHash(seed, run.seg, 2 * k + (run.side > 0 ? 1 : 0), SALT_TREE));
+      const height = P.trees.height.least + (P.trees.height.most - P.trees.height.least) * roll();
+      // Sunk a little, so its base meets the sidewalk.
+      trees.push(x, heightAt(terrain, x, z) + kerbHeight - 0.1, z, height, roll() * 2 * Math.PI, roll());
+    }
+    if (!parks(f.type)) continue;
+    const slot = P.parked.kerbSlot;
+    for (const { t, k } of stations(run, slot, 0.5, P.clear + slot / 2)) {
+      const roll = dice(cellHash(seed, run.seg, 2 * k + (run.side > 0 ? 1 : 0), SALT_KERB));
+      if (roll() >= share.kerb) continue;
+      const model = pickWeighted(
+        CARS.models.map((m) => m.share),
+        roll(),
+      );
+      const width = CARS.models[model]?.width ?? WIDEST;
+      const { c, x, z, ok } = at(t, -(P.parked.kerbGap + width / 2), slot / 2);
+      if (!ok) continue;
+      // With the traffic on its side: the way from A to B on the normal's side (car-path.ts).
+      const heading = run.side > 0 ? Math.atan2(c.dz, c.dx) : Math.atan2(-c.dz, -c.dx);
+      kerbCars.push(x, heightAt(terrain, x, z), z, heading, model, Math.floor(roll() * paints));
+    }
+  }
+  return {
+    trees: { count: trees.length / DECOR_STRIDE, data: Float32Array.from(trees) },
+    hydrants: Float32Array.from(hydrants),
+    kerbCars: Float32Array.from(kerbCars),
+  };
+}
+
+/** Metres a parked car stands over the ground under its lot: on a drive's paving, or the asphalt of a bay. */
+const ON_LOT = 0.12;
+
+/**
+ * The cars parked on the lots whose spots `spots` holds (`LOT_CAR_STRIDE`
+ * floats each, every building's together), `PARKED_STRIDE` floats each. A
+ * spot takes a car by the share of its kind at `density`, and the car's
+ * model, its paint and whether it backed into a bay by dice from a hash of
+ * the seed, the building's id and the spot's place among the building's:
+ * the same lot parks the same cars every time it is drawn.
+ */
+export function lotCars(seed: number, spots: Float32Array | null, density: Density, paints: number): Float32Array {
+  const out: number[] = [];
+  if (!spots) return new Float32Array(0);
+  const share = STREET_PROPS.parked.share[density];
+  let id = -1;
+  let k = 0;
+  for (let o = 0; o + LOT_CAR_STRIDE <= spots.length; o += LOT_CAR_STRIDE) {
+    const building = spots[o] ?? 0;
+    k = building === id ? k + 1 : 0;
+    id = building;
+    const roll = dice(cellHash(seed, building, k, SALT_LOT));
+    const bay = (spots[o + 5] ?? 0) > 0.5;
+    if (roll() >= (bay ? share.bay : share.drive)) continue;
+    const model = pickWeighted(
+      CARS.models.map((m) => m.share),
+      roll(),
+    );
+    const paint = Math.floor(roll() * paints);
+    // One car in four backs into its bay.
+    const turn = bay && roll() < 0.25 ? Math.PI : 0;
+    out.push(spots[o + 1] ?? 0, (spots[o + 2] ?? 0) + ON_LOT, spots[o + 3] ?? 0, (spots[o + 4] ?? 0) + turn, model, paint);
+  }
+  return Float32Array.from(out);
+}
+
+/** Every tree, hydrant and parked car in `props` and `lot` drawn as a count, for the debug panel and tests. */
+export function propCounts(props: StreetProps, lot: Float32Array): { trees: number; hydrants: number; parkedCars: number } {
+  return { trees: props.trees.count, hydrants: props.hydrants.length / PROP_STRIDE, parkedCars: (props.kerbCars.length + lot.length) / PARKED_STRIDE };
+}

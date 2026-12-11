@@ -31,6 +31,12 @@ export interface Finish {
   metalness: number;
 }
 
+/** A car's paint: its colour, as sRGB hex, and whether it is metallic. */
+export interface CarPaint {
+  colour: number;
+  metallic: boolean;
+}
+
 export interface Theme {
   /** A name for the debug panel. */
   name: string;
@@ -61,6 +67,11 @@ export interface Theme {
    * its signs and the marks on them, each shop its own by a hash of its building and its place in the row.
    */
   shopfronts: { awnings: readonly number[]; signs: readonly number[]; marks: readonly number[] };
+  /**
+   * The paints a car picks from, parked or driving (M5.5-10): its colour, as sRGB hex, and whether it is metallic,
+   * which the car paint at Balanced and High draws with a flop and a little more metal (render/car-meshes.ts).
+   */
+  carPaints: readonly CarPaint[];
   /**
    * Each of the model's surfaces' finish, at a preset with physically based
    * materials (render/materials.ts, M5.5-05). One material draws every

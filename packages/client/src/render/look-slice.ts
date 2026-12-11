@@ -6,9 +6,11 @@
 // its preset plumbing, and remove that part from here. The close-out checks
 // this file is gone.
 //
-// What it still draws of its own: the houses' parts and the car on a drive
-// (house generators, theme/), and its surfaces (look-slice-materials.ts):
-// cladding, shingles and car paint, each with its roughness and metalness.
+// What it still draws of its own: the houses' cladding (house generators,
+// theme/), and its surfaces (look-slice-materials.ts): cladding and
+// shingles, each with its roughness and metalness. Its car on a drive and
+// its car paint serve every parked car and every car in traffic now
+// (street-props.ts, car-meshes.ts, M5.5-10).
 // Its lot round a house, the lawn, path and fence or hedge, now serves every
 // house, with the rest of the lot ground (M5.5-09).
 //
@@ -28,7 +30,7 @@
 // passes in, and no vignette. Those parts now live in the files named above.
 //
 // Slop New York's license, which covers every part of the slice ported from
-// it (look-slice-materials.ts, road-materials.ts, facades.ts, the shopfronts in
+// it (look-slice-materials.ts, road-materials.ts, facades.ts, car-meshes.ts, the shopfronts in
 // theme/north-american/generators.ts, and the light now in sky-light.ts):
 //
 //   MIT License

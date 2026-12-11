@@ -11,7 +11,12 @@
 // building arriving on a lot does not blink the chunk's trees (issue 141).
 // At Balanced and High the buildings' layer also names spots in each
 // house's yard, and the chunk plants one to three of them with the canopy
-// trees (M5.5-09), chosen by the seed and the building's id.
+// trees (M5.5-09), chosen by the seed and the building's id. The street
+// trees along the sidewalks join them the same way (M5.5-10): the street
+// props' layer places them (street-props.ts) and this one draws them, in
+// meshes of their own shown in the street band only, as the other street
+// props are. From higher up their crowns would hide the roads and the
+// overlays drawn on them.
 
 import { attribute, vec4 } from "three/tsl";
 import {
@@ -27,8 +32,9 @@ import {
   Vector3,
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Terrain } from "@city-council/sim";
-import { CANOPY_TREES, DECOR, GROUND_COVER, MATERIALS } from "./config";
+import { CHUNK_SIZE, type Terrain } from "@city-council/sim";
+import type { ZoomBand } from "../camera/zoom-band";
+import { CANOPY_TREES, DECOR, GROUND_COVER, MATERIALS, STREET_PROPS } from "./config";
 import { DECOR_STRIDE, cellHash, joinInstances, placeDecor, withoutDropped, yardTrees, type DecorInstances } from "./decor";
 import { TREE_LEVELS, buildTreeModel, createLeafAtlas, createTreeMaterial, speciesTints, tileMetres, type TreeModel, type TreeSpecies } from "./trees";
 import type { LitMaterial } from "./materials";
@@ -139,10 +145,14 @@ export interface DecorLook {
   cover: boolean;
   /** `yardTrees` in VISUAL_FEATURES: trees in house yards, drawn with the canopy trees. */
   yard: boolean;
+  /** `streetTrees` in VISUAL_FEATURES: trees along the sidewalks, drawn with the canopy trees. */
+  street: boolean;
+  /** `denseProps`: the street trees stand closer. */
+  dense: boolean;
 }
 
-/** Low's look: low-poly trees, Low's greens, no yard trees. */
-export const LOW_LOOK: DecorLook = { canopy: false, cover: false, yard: false };
+/** Low's look: low-poly trees, Low's greens, no yard or street trees. */
+export const LOW_LOOK: DecorLook = { canopy: false, cover: false, yard: false, street: false, dense: false };
 
 /** Decoration shown on the map, and its controls. */
 export interface DecorLayer {
@@ -176,6 +186,8 @@ export interface DecorLayer {
   setLook(look: DecorLook): void;
   /** The look drawn, or being built toward. */
   look(): DecorLook;
+  /** The street trees show in the street band only. */
+  setBand(band: ZoomBand): void;
   /** Shows or hides every tree and tuft of grass: the underground view hides them (M5-09). */
   setVisible(on: boolean): void;
   dispose(): void;
@@ -187,10 +199,13 @@ interface ChunkSlot {
   trees: Group[] | null;
   grass: Group | null;
   treeCount: number;
+  /** The street trees among them, and their meshes, one per species and level of detail. */
+  streetCount: number;
+  street: InstancedMesh[];
   grassCount: number;
   /** The level of detail the canopy trees draw at, nearest 0; null until the chunk is first shown after a build. */
   level: number | null;
-  /** Fingerprint of the road mask the decoration was built with, and of the yard tree spots where the look plants them. */
+  /** Fingerprint of the road mask the decoration was built with, and of the yard and street trees where the look plants them. */
   maskKey: string;
   /** Whether the mask or the look changed since the decoration was built: it is drawn until it is built again. */
   stale: boolean;
@@ -211,7 +226,7 @@ function maskKey(mask: Uint8Array | null): string {
   return `${set}:${(h >>> 0).toString(16)}`;
 }
 
-/** A short fingerprint of a chunk's yard tree spots, to tell whether they changed. */
+/** A short fingerprint of a chunk's yard tree spots, or of its street trees, to tell whether they changed. */
 function spotsKey(spots: Float32Array | null): string {
   if (!spots) return "";
   let h = 0x811c9dc5;
@@ -222,6 +237,7 @@ function spotsKey(spots: Float32Array | null): string {
 // Salts for the dice of a canopy tree: its species and its tint, from its position, so the forest is the same for everyone.
 const SALT_SPECIES = 0x51ed;
 const SALT_TINT = 0x7a3c;
+const SALT_STREET = 0x5e7b;
 
 /** A die in [0, 1) for the tree standing at (x, z), from the seed. */
 function treeDie(seed: number, x: number, z: number, salt: number): number {
@@ -238,6 +254,25 @@ export function broadleafSpecies(seed: number, x: number, z: number): TreeSpecie
     if (roll < 0) return species;
   }
   return weights[weights.length - 1]?.[0] ?? "plane";
+}
+
+/** Ground distance from `eye` to the nearest point of the chunk centred on `centre`. */
+function groundReach(eye: Vector3, centre: Vector3): number {
+  const dx = Math.max(0, Math.abs(eye.x - centre.x) - CHUNK_SIZE / 2);
+  const dz = Math.max(0, Math.abs(eye.z - centre.z) - CHUNK_SIZE / 2);
+  return Math.hypot(dx, dz);
+}
+
+/** The species a street tree at (x, z) is, by `STREET_PROPS.trees.species`' weights. */
+export function streetSpecies(seed: number, x: number, z: number): TreeSpecies {
+  const weights = Object.entries(STREET_PROPS.trees.species) as [TreeSpecies, number][];
+  const total = weights.reduce((sum, [, w]) => sum + w, 0);
+  let roll = treeDie(seed, x, z, SALT_STREET) * total;
+  for (const [species, w] of weights) {
+    roll -= w;
+    if (roll < 0) return species;
+  }
+  return weights[weights.length - 1]?.[0] ?? "locust";
 }
 
 /**
@@ -272,6 +307,7 @@ export function createDecorLayer(
   roadMask: (chunk: number) => Uint8Array | null = () => null,
   initial: DecorLook = LOW_LOOK,
   yardSpots: (chunk: number) => Float32Array | null = () => null,
+  streetTrees: (chunk: number) => DecorInstances | null = () => null,
 ): DecorLayer {
   const geometries = {
     broadleaf: broadleafGeometry(),
@@ -298,13 +334,18 @@ export function createDecorLayer(
 
   let look: DecorLook = { ...initial };
   let canopy: Canopy | null = null;
+  let band: ZoomBand = "city";
 
   function canopyParts(): Canopy {
     if (canopy) return canopy;
     const metres = tileMetres();
     const models = new Map<TreeSpecies, TreeModel>();
-    // Every species the forest's weights name, and the spruce for the conifers.
-    const species = new Set<TreeSpecies>([...(Object.keys(CANOPY_TREES.forestBroadleaf) as TreeSpecies[]), "spruce"]);
+    // Every species the forest's and the streets' weights name, and the spruce for the conifers.
+    const species = new Set<TreeSpecies>([
+      ...(Object.keys(CANOPY_TREES.forestBroadleaf) as TreeSpecies[]),
+      ...(Object.keys(STREET_PROPS.trees.species) as TreeSpecies[]),
+      "spruce",
+    ]);
     for (const s of species) models.set(s, buildTreeModel(s, metres));
     const atlas = createLeafAtlas();
     const material = createTreeMaterial(atlas);
@@ -331,6 +372,8 @@ export function createDecorLayer(
         trees: null,
         grass: null,
         treeCount: 0,
+        streetCount: 0,
+        street: [],
         grassCount: 0,
         level: null,
         maskKey: "",
@@ -376,27 +419,33 @@ export function createDecorLayer(
   /**
    * The canopy trees of one chunk: for each species, one mesh per level of
    * detail, sharing one set of instance matrices and tints, so a change of
-   * level only shows another mesh. Returns a group per level.
+   * level only shows another mesh. Returns a group per level. The broadleaf
+   * trees from `streetFrom` on are street trees, of the streets' species.
    */
-  function canopyTrees(broadleaf: DecorInstances, conifer: DecorInstances): Group[] {
+  function canopyTrees(broadleaf: DecorInstances, conifer: DecorInstances, streetFrom = broadleaf.count): { levels: Group[]; street: InstancedMesh[] } {
     const parts = canopyParts();
     const bySpecies = new Map<TreeSpecies, number[]>();
-    const add = (species: TreeSpecies, offset: number) => {
-      const list = bySpecies.get(species) ?? [];
+    const streetBySpecies = new Map<TreeSpecies, number[]>();
+    const add = (into: Map<TreeSpecies, number[]>, species: TreeSpecies, offset: number) => {
+      const list = into.get(species) ?? [];
       list.push(offset);
-      bySpecies.set(species, list);
+      into.set(species, list);
     };
     for (let k = 0; k < broadleaf.count; k++) {
       const o = k * DECOR_STRIDE;
-      add(broadleafSpecies(terrain.seed, broadleaf.data[o] ?? 0, broadleaf.data[o + 2] ?? 0), o);
+      const x = broadleaf.data[o] ?? 0;
+      const z = broadleaf.data[o + 2] ?? 0;
+      if (k < streetFrom) add(bySpecies, broadleafSpecies(terrain.seed, x, z), o);
+      else add(streetBySpecies, streetSpecies(terrain.seed, x, z), o);
     }
+    const street: InstancedMesh[] = [];
     const levels = Array.from({ length: TREE_LEVELS }, (_, l) => {
       const g = new Group();
       g.name = `canopy trees ${l}`;
       g.visible = false;
       return g;
     });
-    const build = (species: TreeSpecies, data: Float32Array, offsets: readonly number[]) => {
+    const build = (species: TreeSpecies, data: Float32Array, offsets: readonly number[], along = false) => {
       if (offsets.length === 0) return;
       const model = parts.models.get(species) as TreeModel;
       const tints = speciesTints(species);
@@ -423,7 +472,12 @@ export function createDecorLayer(
           mesh.instanceMatrix = first.instanceMatrix;
           mesh.instanceColor = first.instanceColor;
         }
-        mesh.name = `${species} ${l}`;
+        mesh.name = `${along ? "street " : ""}${species} ${l}`;
+        if (along) {
+          // The update shows them where the camera is near enough.
+          mesh.visible = false;
+          street.push(mesh);
+        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.computeBoundingSphere();
@@ -432,14 +486,17 @@ export function createDecorLayer(
       });
     };
     for (const [species, offsets] of bySpecies) build(species, broadleaf.data, offsets);
+    for (const [species, offsets] of streetBySpecies) build(species, broadleaf.data, offsets, true);
     build("spruce", conifer.data, Array.from({ length: conifer.count }, (_, k) => k * DECOR_STRIDE));
-    return levels;
+    return { levels, street };
   }
 
-  /** The fingerprint a chunk's decoration is built for: its mask's, and its yard tree spots' where the look plants them. */
+  /** The fingerprint a chunk's decoration is built for: its mask's, and its yard and street trees' where the look plants them. */
   function keyOf(index: number, mask: Uint8Array | null): string {
-    const key = maskKey(mask);
-    return look.canopy && look.yard ? `${key}|${spotsKey(yardSpots(index))}` : key;
+    let key = maskKey(mask);
+    if (look.canopy && look.yard) key += `|${spotsKey(yardSpots(index))}`;
+    if (look.canopy && look.street) key += `|${spotsKey(streetTrees(index)?.data ?? null)}`;
+    return key;
   }
 
   function build(slot: ChunkSlot, index: number): void {
@@ -454,6 +511,8 @@ export function createDecorLayer(
     slot.maskKey = keyOf(index, mask);
     slot.stale = false;
     let trees: Group[];
+    slot.street = [];
+    slot.streetCount = 0;
     if (look.canopy) {
       // The yard trees stand on the lots the mask keeps the rest off.
       if (look.yard) {
@@ -461,7 +520,14 @@ export function createDecorLayer(
         decor.broadleaf = joinInstances(decor.broadleaf, yard.broadleaf);
         decor.conifer = joinInstances(decor.conifer, yard.conifer);
       }
-      trees = canopyTrees(decor.broadleaf, decor.conifer);
+      // The street trees stand on the sidewalks, which the mask keeps the rest off.
+      const forest = decor.broadleaf.count;
+      const street = look.street ? streetTrees(index) : null;
+      if (street) decor.broadleaf = joinInstances(decor.broadleaf, street);
+      const canopyBuilt = canopyTrees(decor.broadleaf, decor.conifer, forest);
+      trees = canopyBuilt.levels;
+      slot.street = canopyBuilt.street;
+      slot.streetCount = street?.count ?? 0;
     } else {
       const g = new Group();
       for (const m of [instanced("broadleaf", decor.broadleaf, 1), instanced("conifer", decor.conifer, 1)]) {
@@ -496,6 +562,8 @@ export function createDecorLayer(
     }
     slot.trees = null;
     slot.grass = null;
+    slot.street = [];
+    slot.streetCount = 0;
     slot.stale = false;
   }
 
@@ -537,7 +605,9 @@ export function createDecorLayer(
           });
         }
         if (slot.grass) slot.grass.visible = wantGrass;
-        if (slot.trees && wantTrees) next.trees += slot.treeCount;
+        const wantStreet = wantTrees && band === "street" && groundReach(eye, slot.centre) <= STREET_PROPS.trees.drawWithin;
+        for (const mesh of slot.street) mesh.visible = wantStreet;
+        if (slot.trees && wantTrees) next.trees += slot.treeCount - (wantStreet ? 0 : slot.streetCount);
         if (slot.grass && wantGrass) next.grass += slot.grassCount;
       });
       shown = next;
@@ -568,7 +638,7 @@ export function createDecorLayer(
       if (next.canopy) canopyParts();
     },
     setLook(next) {
-      if (next.canopy === look.canopy && next.cover === look.cover && next.yard === look.yard) return;
+      if (next.canopy === look.canopy && next.cover === look.cover && next.yard === look.yard && next.street === look.street && next.dense === look.dense) return;
       const wasCanopy = look.canopy;
       look = { ...next };
       if (look.canopy) canopyParts();
@@ -581,6 +651,12 @@ export function createDecorLayer(
       }
     },
     look: () => ({ ...look }),
+    setBand(next) {
+      if (next === band) return;
+      band = next;
+      // Out of the street band at once; into it, the next update shows those near enough.
+      if (band !== "street") for (const slot of slots) for (const mesh of slot.street) mesh.visible = false;
+    },
     setVisible(on) {
       root.visible = on;
     },
