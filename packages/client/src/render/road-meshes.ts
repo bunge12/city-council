@@ -125,9 +125,12 @@ export interface RoadLayer {
   /**
    * Builds the sidewalks and street lights of chunks near the camera at
    * (x, z), nearest first, for up to `budgetMs` milliseconds but at least
-   * one chunk, and frees those it has left behind. Call each frame.
+   * one chunk, and frees those it has left behind. Call each frame. With
+   * `pixel`, the metres one pixel spans a metre from the camera, hides a
+   * chunk's traffic lights and yield signs where all of them are too far for
+   * their thickest part to span a pixel (#741).
    */
-  update(x: number, z: number, budgetMs: number): void;
+  update(x: number, z: number, budgetMs: number, pixel?: number): void;
   /** Chunks near the camera still waiting for their sidewalks and street lights, while they are shown. */
   pending(): number;
   stats(): RoadStats;
@@ -653,6 +656,31 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     s.lampsAt = { x: eye.x, z: eye.z };
   }
 
+  /**
+   * Hides each chunk's traffic lights and yield signs where the nearest point
+   * of the chunk, across the ground, is further than their thickest part
+   * (`PROP_THICKNESS`) spans one pixel, `pixel` metres a pixel at a metre's
+   * distance: there each is a sliver under a pixel wide, as street lights
+   * are past `ROADS.sidewalks.drawWithin`. In the 500,000 resident city they
+   * were most of a downtown frame's triangles, nearly all of them over a
+   * kilometre off (#741). Whole chunks, so a pan shows or hides a few meshes
+   * now and then and changes no instance, and the cascades whose texels are
+   * wider than a prop leave it out of their maps and their signatures alike.
+   */
+  function showSpanning(pixel: number): void {
+    for (let c = 0; c < chunks.length; c++) {
+      const ch = chunks[c];
+      if (!ch) continue;
+      const d = reach(c);
+      for (const mesh of ch.props) {
+        const thick: unknown = mesh.userData[SHADOW_THICKNESS];
+        if (typeof thick !== "number") continue;
+        const far = thick / pixel;
+        mesh.visible = d <= far * far;
+      }
+    }
+  }
+
   function clear(c: number): void {
     const old = chunks[c];
     if (!old) return;
@@ -920,8 +948,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       if (!on) for (let c = 0; c < kerbs.length; c++) clearKerbs(c);
       showLayers();
     },
-    update(x, z, budgetMs) {
+    update(x, z, budgetMs, pixel) {
       eye = { x, z };
+      if (pixel !== undefined && pixel > 0) showSpanning(pixel);
       const keep = ROADS.sidewalks.keepWithin * ROADS.sidewalks.keepWithin;
       for (let c = 0; c < street.length; c++) if (street[c] && reach(c) > keep) clearStreet(c);
       for (const s of street) if (s) showNear(s);
