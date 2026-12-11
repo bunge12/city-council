@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { DETAIL_SURFACES, FACADE, GROUND_SURFACES, SHOP_CODES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { CAR_SPOT_STRIDE, DETAIL_SURFACES, FACADE, GROUND_SURFACES, SHOP_CODES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -244,6 +244,15 @@ export interface BuildingLayer {
    */
   yardSpots(chunk: number): Float32Array | null;
   /**
+   * The parking of the buildings drawn in chunk `chunk`, in the world (M5.5-10): `cars`, the spots on their drives
+   * and in their bays (theme/model.ts, `carSpots`), `LOT_CAR_STRIDE` floats each (street-props.ts): the building's id,
+   * x, the ground under its lot, z, the way a car's nose points and the spot's `CAR_SPOT` kind; and `mouths`, where
+   * their drives, lanes and paths meet a road (`driveMouths`), `MOUTH_STRIDE` floats each, the x and z of the mouth's
+   * two ends along the lot's edge. A building still under
+   * construction has no cars until it stands. Null when no building there has either.
+   */
+  parking(chunk: number): { cars: Float32Array; mouths: Float32Array } | null;
+  /**
    * Draws the fences and hedges and the shopfronts of the models near the camera, or leaves them out (`yardDetail` and
    * `shopfronts` in VISUAL_FEATURES, M5.5-09 and M5.5-11, which share one preset): the model's `DETAIL_SURFACES`.
    */
@@ -297,11 +306,11 @@ const FLAT_PICK_Y = { minY: -1, maxY: 1 };
 const FIRST_CAPACITY = 16;
 /**
  * Surfaces a model's extent leaves out: its lot ground (M5.5-09), its
- * shopfronts' awnings and signs (M5.5-11), and the vertical slice's car.
+ * shopfronts' awnings and signs (M5.5-11).
  * The box form, the scaffolding and picking take the building, not the
  * ground, what stands on it and what hangs over the sidewalk.
  */
-const OUTSIDE: readonly number[] = [...GROUND_SURFACES, SHOP_CODES.awning, SHOP_CODES.sign, SLICE_CODES.paint, SLICE_CODES.rubber, SLICE_CODES.windscreen];
+const OUTSIDE: readonly number[] = [...GROUND_SURFACES, SHOP_CODES.awning, SHOP_CODES.sign];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -657,11 +666,9 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const m = litMaterial();
   m.name = "buildings";
   const stored = attribute<"float">("buildingSurface", "float");
-  // A shop's awning and sign are trim where the facade shader does not draw them (theme/model.ts, SHOP_CODES), and
-  // the slice's car windows draw as glass (SLICE_SURFACE).
+  // A shop's awning and sign are trim where the facade shader does not draw them (theme/model.ts, SHOP_CODES).
   const sign = select(isSurface(stored, SHOP_CODES.sign), float(1), float(0));
-  const shopless = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
-  const surface = lookSlice() ? select(isSurface(stored, SLICE_CODES.windscreen), float(SURFACE.glass), shopless) : shopless;
+  const surface = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
   const facade = attribute<"vec4">("buildingFacade", "vec4");
   // The wall, roof and trim colours, packed, and the building's look.
   const tint = attribute<"vec4">("buildingTint", "vec4");
@@ -2133,6 +2140,38 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         }
       }
       return out.length > 0 ? Float32Array.from(out) : null;
+    },
+    parking(chunk) {
+      const ids = chunks.get(chunk)?.ids;
+      if (!ids) return null;
+      const cars: number[] = [];
+      const mouths: number[] = [];
+      for (const id of ids) {
+        const p = placed.get(id);
+        if (!p) continue;
+        const c = Math.cos(p.place.angle);
+        const s = Math.sin(p.place.angle);
+        // three.js's turn about +y, as the instance's matrix turns the model.
+        const wx = (x: number, z: number) => p.place.x + x * p.sx * c + z * p.sz * s;
+        const wz = (x: number, z: number) => p.place.z - x * p.sx * s + z * p.sz * c;
+        const m = p.model.arrays.driveMouths;
+        for (let k = 0; m && k + 2 < m.length; k += 3) {
+          const x0 = m[k] ?? 0;
+          const x1 = m[k + 1] ?? 0;
+          const z = m[k + 2] ?? 0;
+          mouths.push(wx(x0, z), wz(x0, z), wx(x1, z), wz(x1, z));
+        }
+        const spots = p.model.arrays.carSpots;
+        // None for a building still rising: no one has moved in to park.
+        if (!spots || young.has(p)) continue;
+        for (let k = 0; k + CAR_SPOT_STRIDE <= spots.length; k += CAR_SPOT_STRIDE) {
+          const x = spots[k] ?? 0;
+          const z = spots[k + 1] ?? 0;
+          // A heading from +x toward +z turns by minus the building's angle.
+          cars.push(id, wx(x, z), p.place.y, wz(x, z), (spots[k + 2] ?? 0) - p.place.angle, spots[k + 3] ?? 0);
+        }
+      }
+      return cars.length + mouths.length > 0 ? { cars: Float32Array.from(cars), mouths: Float32Array.from(mouths) } : null;
     },
     setYardDetail(on) {
       if (on === yardDetail) return;

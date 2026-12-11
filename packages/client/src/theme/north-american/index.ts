@@ -5,7 +5,7 @@
 
 import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
 import { SURFACE, type ModelArrays } from "../model";
-import { landmarkTypeId, type Finish, type Palette, type Theme } from "../theme";
+import { landmarkTypeId, type CarPaint, type Finish, type Palette, type Theme } from "../theme";
 import { GENERATORS, LANDMARK_GENERATORS } from "./generators";
 import palettes from "./palettes.json" with { type: "json" };
 
@@ -45,6 +45,16 @@ const SHOPFRONTS = (() => {
     return list.map(hex);
   };
   return { awnings: read("awnings"), signs: read("signs"), marks: read("marks") };
+})();
+
+/** The cars' paints (M5.5-10), checked to hold at least one. */
+const CAR_PAINTS: readonly CarPaint[] = (() => {
+  const list = palettes.cars.paints;
+  if (list.length === 0) throw new Error("palettes.json: the cars have no paints");
+  return list.map((p) => {
+    if (typeof p.metallic !== "boolean") throw new Error(`palettes.json: the car paint ${p.colour} does not say whether it is metallic`);
+    return { colour: hex(p.colour), metallic: p.metallic };
+  });
 })();
 
 const FAMILIES = new Map(Object.keys(palettes.families).map((name) => [name, palette(name)]));
@@ -104,5 +114,6 @@ export const NORTH_AMERICAN: Theme = {
     bays: hex(palettes.fixed.bays),
   },
   shopfronts: SHOPFRONTS,
+  carPaints: CAR_PAINTS,
   surfaces: SURFACES,
 };

@@ -22,7 +22,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -30,6 +30,7 @@ import { createBuildingLayer, type BuildingLayer, type BuildingSource, type Buil
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
+import { createStreetPropLayer, type StreetPropLayer, type StreetPropLook } from "./street-prop-meshes";
 import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { setFacades, setRooms } from "./facades";
@@ -98,6 +99,8 @@ export interface View {
   lodCounts(): number[];
   /** Trees and grass tufts drawn in the last frame. */
   decorCounts(): { trees: number; grass: number };
+  /** Hydrants and parked cars drawn now (M5.5-10): the street band only, at Balanced and High. */
+  streetPropCounts(): { hydrants: number; parkedCars: number };
   /** Draws a road network from scratch, as after a snapshot. Call after `showTerrain`. */
   showRoads(net: RoadNet): void;
   /** Redraws what a delta's changed road rows touch. Returns the chunks rebuilt. */
@@ -302,7 +305,19 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // The sky's light on the city at Balanced and High (M5.5-05), baked from the sky at the first switch to them.
   lighting.useSkyEnvironment(createSkyEnvironment(renderer, sky, frame.clear));
   /** How `preset` draws the decoration (M5.5-08). */
-  const decorLook = (preset: Preset): DecorLook => ({ canopy: featureOn("canopyTrees", preset, backend), cover: featureOn("groundCover", preset, backend), yard: featureOn("yardTrees", preset, backend) });
+  const decorLook = (preset: Preset): DecorLook => ({
+    canopy: featureOn("canopyTrees", preset, backend),
+    cover: featureOn("groundCover", preset, backend),
+    yard: featureOn("yardTrees", preset, backend),
+    street: featureOn("streetTrees", preset, backend),
+  });
+  /** What `preset` puts along the streets (M5.5-10). */
+  const propLook = (preset: Preset): StreetPropLook => ({
+    trees: featureOn("streetTrees", preset, backend),
+    hydrants: featureOn("hydrants", preset, backend),
+    parked: featureOn("parkedCars", preset, backend),
+    density: featureOn("denseProps", preset, backend) ? "high" : "balanced",
+  });
   setGroundCover(false);
   setRoadSurfaces(false);
   setFacades(false);
@@ -321,6 +336,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     material: LitMaterial;
     faded: LitMaterial | null;
     decor: DecorLayer;
+    props: StreetPropLayer;
     water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -337,7 +353,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   /** The traffic colours last given, for a road layer made after them. */
   let traffic: { colours: Float32Array; segments: number } | null = null;
   let trafficOverlay = false;
-  const cars = createCarLayer(scene);
+  const cars = createCarLayer(scene, NORTH_AMERICAN.carPaints);
   let carsShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
   const carsVisible = (): boolean => height < CARS.highest && !underground;
@@ -354,6 +370,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.roads.setUnderground(underground);
     root.buildings?.setVisible(!underground);
     root.decor.setVisible(!underground);
+    root.props.setVisible(!underground);
     root.water.setUnderground(underground);
   }
 
@@ -420,7 +437,23 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     roads.setWakes(featureOn("waterMaterial", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
-    const decor = createDecorLayer(terrain, scene, (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null), decorLook(lighting.preset()), (chunk) => buildingsLayer?.yardSpots(chunk) ?? null);
+    // Hydrants and parked cars along the sidewalks and on the lots; the street trees it places go to the decoration.
+    const props = createStreetPropLayer(
+      terrain,
+      scene,
+      { runs: (chunk) => roads.kerbRuns(chunk), parking: (chunk) => buildingsLayer?.parking(chunk) ?? null },
+      NORTH_AMERICAN.carPaints,
+      propLook(shownPreset),
+    );
+    props.setBand(band);
+    const decor = createDecorLayer(
+      terrain,
+      scene,
+      (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null),
+      decorLook(lighting.preset()),
+      (chunk) => buildingsLayer?.yardSpots(chunk) ?? null,
+      (chunk) => props.trees(chunk),
+    );
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;
     cells?.setBand(band);
     cells?.setVisible(cellsVisible);
@@ -444,6 +477,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       material,
       faded: null,
       decor,
+      props,
       water,
       roads,
       cells,
@@ -452,6 +486,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         buildings?.dispose();
         cells?.dispose();
         decor.dispose();
+        props.dispose();
         roads.dispose();
         for (const lod of lods) scene.remove(lod);
         for (const g of geometries) g.dispose();
@@ -503,12 +538,16 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const lots = terrainRoot?.buildings?.takeLotChunks() ?? [];
     if (lots.length > 0) {
       terrainRoot?.cells?.apply(lots);
-      terrainRoot?.decor.refresh(lots);
+      // A lot's drives and car spots move the props of the chunks round it, and with them the street trees.
+      const near = terrainRoot?.props.look().trees || terrainRoot?.props.look().parked ? [...new Set(lots.flatMap(neighbourhood))] : lots;
+      terrainRoot?.props.refresh(near);
+      terrainRoot?.decor.refresh(terrainRoot.props.look().trees ? near : lots);
     }
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
     terrainRoot?.decor.update(camera.position, flush ? Infinity : undefined);
     terrainRoot?.cells?.update(camera.position, flush ? Infinity : CELLS.buildBudgetMs);
     terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs);
+    terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
   }
 
   /** Whether every build queue is empty: buildings, their forms and fades, the decoration in range, and the overlay's cells while it is shown. */
@@ -518,6 +557,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (root.buildings && !root.buildings.idle()) return false;
     if (root.decor.pending() > 0) return false;
     if (root.roads.pending() > 0) return false;
+    if (root.props.pending() > 0) return false;
     const cells = root.cells?.stats();
     return !cells?.visible || cells.pending === 0;
   }
@@ -656,16 +696,22 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       return counts;
     },
     decorCounts: () => terrainRoot?.decor.counts() ?? { trees: 0, grass: 0 },
+    streetPropCounts: () => terrainRoot?.props.counts() ?? { hydrants: 0, parkedCars: 0 },
     showRoads(net) {
       if (!terrainRoot) return;
       terrainRoot.roads.show(net);
       // Every chunk: one that had roads before this snapshot may have none now.
-      terrainRoot.decor.refresh(terrainRoot.lods.map((_, chunk) => chunk));
+      const all = terrainRoot.lods.map((_, chunk) => chunk);
+      terrainRoot.props.refresh(all);
+      terrainRoot.decor.refresh(all);
     },
     updateRoads(nodeIds, segIds) {
       if (!terrainRoot) return [];
       const rebuilt = terrainRoot.roads.apply(nodeIds, segIds);
-      terrainRoot.decor.refresh(new Set(rebuilt.flatMap(neighbourhood)));
+      // Before the decoration, which asks the props for the street trees.
+      const near = new Set(rebuilt.flatMap(neighbourhood));
+      terrainRoot.props.refresh(near);
+      terrainRoot.decor.refresh(near);
       return rebuilt;
     },
     setCars(list) {
@@ -694,6 +740,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       height = nextHeight;
       terrainRoot?.roads.setBand(next, nextHeight);
       terrainRoot?.cells?.setBand(next);
+      terrainRoot?.props.setBand(next);
     },
     setUnderground(on) {
       if (on === underground) return;
@@ -777,7 +824,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // And the facade shaders and the rooms behind the glass (M5.5-11).
         setFacades(featureOn("facades", preset, backend));
         setRooms(featureOn("rooms", preset, backend));
-        terrainRoot?.decor.setLook(decorLook(preset));
+        // The props first: the decoration asks them for the street trees, and a change of density alone moves those.
+        const root = terrainRoot;
+        if (root) {
+          const before = root.props.look();
+          const next = propLook(preset);
+          root.props.setLook(next);
+          root.decor.setLook(decorLook(preset));
+          if (before.trees && next.trees && before.density !== next.density) root.decor.refresh(root.lods.map((_, chunk) => chunk));
+        }
+        // Every car, parked or in traffic, in paint and glass above Low.
+        cars.setPaint(featureOn("carPaint", preset, backend));
         // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).
         terrainRoot?.buildings?.setYardDetail(featureOn("yardDetail", preset, backend));
       }

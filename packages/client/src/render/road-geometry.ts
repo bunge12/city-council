@@ -2817,6 +2817,57 @@ export function lampStations(f: SegPath, from: number, to: number): { t: number;
   return out;
 }
 
+/**
+ * One sidewalk of one segment where street props may stand (M5.5-10,
+ * street-props.ts): between distances `from` and `to` from node A, clear of
+ * the junction's cut and its crossing at each end as the street lights keep
+ * clear (`lampStations`), and out of `gores`, the stretches where a ramp
+ * leaves on this side. `lamps` holds the distances of the street lights on
+ * this side. `side` is 1 for the frame's normal side and -1 for the other.
+ */
+export interface KerbRun {
+  seg: number;
+  f: SegPath;
+  side: 1 | -1;
+  from: number;
+  to: number;
+  gores: readonly (readonly [number, number])[];
+  lamps: readonly number[];
+}
+
+/**
+ * The sidewalks of the segments in `segs` that reach chunk `chunk`, each
+ * side its own run: only roads on the ground with sidewalks, none on a
+ * bridge or a raised road and none in a tunnel. Props past `chunk` are left
+ * to its neighbours (street-props.ts).
+ */
+export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>, junctions: (node: number) => Junction | null = (node) => junctionAt(net, node)): KerbRun[] {
+  const deck = bridgeDeckLevel(terrain.waterLevel);
+  const out: KerbRun[] = [];
+  for (const seg of [...segs].sort((a, b) => a - b)) {
+    if (!liveRoadSegment(net, seg)) continue;
+    if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
+    const { f, t0, t1, bridge, cross, openings } = segmentDraw(net, terrain, seg, deck, junctions);
+    if (bridge || sidewalkWidth(f.type) <= 0 || t1 - t0 <= 1e-3) continue;
+    const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
+    const from = (cross.a ? cross.a[1] : t0) + mouthClear(net.segA[seg] ?? NONE);
+    const to = (cross.b ? cross.b[0] : t1) - mouthClear(net.segB[seg] ?? NONE);
+    const lamps = lampStations(f, from + ROADS.lamps.clear, to - ROADS.lamps.clear);
+    for (const side of [1, -1] as const) {
+      out.push({
+        seg,
+        f,
+        side,
+        from,
+        to,
+        gores: openings.filter((o) => o.side === side).map((o) => [o.from, o.to] as const),
+        lamps: lamps.filter((l) => l.side === side).map((l) => l.t),
+      });
+    }
+  }
+  return out;
+}
+
 /** A sidewalk's vertices across a road at one station, left side then right: the top's outer edge, its inner edge at the kerb, and the kerb's foot. */
 type WalkEnd = { outer: number; inner: number; foot: number }[];
 

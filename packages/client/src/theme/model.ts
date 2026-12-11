@@ -50,11 +50,11 @@ export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence,
 
 /**
  * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: house
- * cladding (siding or brick, in the wall's colour), car paint, tyres and a car's windows (drawn as glass). Its
- * awnings are every shop's now (`SHOP_CODES`). The slice's material draws them (render/look-slice-materials.ts); nothing else meets them. The windows
- * have a code of their own so a house's extent leaves the car out.
+ * cladding (siding or brick, in the wall's colour). Its awnings are every shop's now (`SHOP_CODES`), and its
+ * parked car every drive's (render/street-props.ts, M5.5-10). The slice's material draws them
+ * (render/look-slice-materials.ts); nothing else meets them.
  */
-export const SLICE_CODES = { cladding: 10, paint: 11, rubber: 12, windscreen: 14 } as const;
+export const SLICE_CODES = { cladding: 10 } as const;
 export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE_CODES, Surface>;
 
 /**
@@ -115,7 +115,28 @@ export interface ModelArrays {
    * spots take a tree, by the building's id (render/decor.ts, `yardTrees`).
    */
   treeSpots?: Float32Array;
+  /**
+   * Where a car may park on the lot (M5.5-10): x, z, the way its nose
+   * points, radians from +x toward +z, and its `CAR_SPOT` kind, for each
+   * spot, in the model's frame: on a drive or a parking pad, and in each
+   * parking bay. The street props
+   * park cars in a share of them, by a hash of the seed and the building's id
+   * (render/street-props.ts, `lotCars`).
+   */
+  carSpots?: Float32Array;
+  /**
+   * Where a drive, a lane or a path meets the lot's edge at a road (M5.5-10):
+   * x0, x1 and the z of that edge, for each, in the model's frame. No street
+   * tree, hydrant or parked car stands in front of one.
+   */
+  driveMouths?: Float32Array;
 }
+
+/** What a car spot is (`carSpots`): on a drive or a parking pad, or in a car park's bay. */
+export const CAR_SPOT = { drive: 0, bay: 1 } as const;
+export type CarSpotKind = (typeof CAR_SPOT)[keyof typeof CAR_SPOT];
+/** Floats per car spot in `carSpots`. */
+export const CAR_SPOT_STRIDE = 4;
 
 type Vec3 = readonly [number, number, number];
 
@@ -142,6 +163,8 @@ export class ModelBuilder {
   private readonly indices: number[] = [];
   private readonly parts: number[] = [];
   private readonly spots: number[] = [];
+  private readonly cars: number[] = [];
+  private readonly mouths: number[] = [];
   /** Above zero while a shape adds its faces, so they make one part. */
   private depth = 0;
 
@@ -367,6 +390,16 @@ export class ModelBuilder {
     this.spots.push(x, z, r);
   }
 
+  /** A spot of kind `kind` where a car may park, centred on (x, z), its nose pointing `heading` radians from +x toward +z. */
+  carSpot(x: number, z: number, heading: number, kind: CarSpotKind): void {
+    this.cars.push(x, z, heading, kind);
+  }
+
+  /** A drive, lane or path over x0..x1 meeting the lot's edge at z, where it reaches a road. */
+  driveMouth(x0: number, x1: number, z: number): void {
+    this.mouths.push(Math.min(x0, x1), Math.max(x0, x1), z);
+  }
+
   /** Vertices so far. */
   get vertexCount(): number {
     return this.positions.length / 3;
@@ -382,6 +415,8 @@ export class ModelBuilder {
       indices: n > 0xffff ? new Uint32Array(this.indices) : new Uint16Array(this.indices),
       parts: Uint32Array.from(this.parts),
       ...(this.spots.length > 0 ? { treeSpots: new Float32Array(this.spots) } : {}),
+      ...(this.cars.length > 0 ? { carSpots: new Float32Array(this.cars) } : {}),
+      ...(this.mouths.length > 0 ? { driveMouths: new Float32Array(this.mouths) } : {}),
     };
   }
 }
