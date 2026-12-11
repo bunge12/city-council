@@ -738,6 +738,13 @@ export const VISUAL_FEATURES = {
   lotGround: "low",
   /** Fences and hedges round house and townhome yards, part of the full model, which Low draws without them (M5.5-09). */
   yardDetail: "balanced",
+  /**
+   * Shopfronts on commercial and mixed ground floors (M5.5-11, ported from Slop New York): canvas awnings and sign
+   * boards, each shop's colours and its sign's shape from a hash of the building and the shop and the theme's
+   * `shopfronts` palette, and no words (`FACADES.shop`). Part of the full model with the fences and hedges, so
+   * Low draws the model without them: at the same preset as `yardDetail`, whose draw range they share.
+   */
+  shopfronts: "balanced",
   /** One to three trees in each house's yard, from the canopy trees' model, by a hash of the seed and the building's id (M5.5-09). */
   yardTrees: "balanced",
   /**
@@ -1723,6 +1730,35 @@ export const FACADES = {
    * shutters are M5.5-12's.
    */
   doors: { frame: 0.04, frameTone: 0.75, panels: 6, jointDark: 0.3 },
+  /**
+   * A row of shops, the `shop` kind (M5.5-11): each shop's awning in one of the theme's canvas colours, on about half
+   * the shops in `stripes` stripes of `cream` across each shop, with a seam `seam` of a shop wide between shops,
+   * `seamDark` darker, and the canvas darker towards its foot, to `foot`, in a canvas `canvasRoughness` rough. Each
+   * shop's sign on the board over it, the board `aspect` times as wide as it is high, in metres: a sign `high` of
+   * the board's height from its middle, `wide`, `short` or a `pill` across from its middle in boards' heights over
+   * `aspect`, its corners `corner` round, a `border` and a disc `logo` in radius, or a band `band` from the middle, in
+   * the shop's mark colour, `signRoughness` rough. Far off, where the sign is under a couple of pixels, the board
+   * takes the sign's colour over `cover` of it.
+   */
+  shop: {
+    stripes: 8,
+    cream: 0xf1e9d6,
+    seam: 0.008,
+    seamDark: 0.35,
+    foot: 0.82,
+    canvasRoughness: 0.82,
+    aspect: 9,
+    high: 0.34,
+    wide: 0.42,
+    short: 0.26,
+    pill: 0.36,
+    corner: 0.04,
+    border: 0.07,
+    logo: 0.2,
+    band: 0.07,
+    cover: 0.6,
+    signRoughness: 0.45,
+  },
   /**
    * The glass at Balanced takes the theme's glass finish; with the rooms on,
    * at High, it takes `rooms.glass`, less metal, so the room behind it

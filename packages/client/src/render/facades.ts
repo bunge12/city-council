@@ -44,6 +44,7 @@ import {
   floor,
   fract,
   fwidth,
+  length,
   max,
   min,
   mix,
@@ -80,10 +81,11 @@ export const FACADE_SHADERS = {
   doors: "door",
   bands: "ribbon",
   bays: null,
+  shop: "shop",
 } as const satisfies Record<keyof typeof FACADE, FacadeShader | null>;
 
 /** The facade shaders. */
-export const SHADERS = ["masonry", "curtain", "ribbon", "shopfront", "door"] as const;
+export const SHADERS = ["masonry", "curtain", "ribbon", "shopfront", "door", "shop"] as const;
 export type FacadeShader = (typeof SHADERS)[number];
 
 /** The `FACADE` kinds `shader` draws. */
@@ -94,6 +96,9 @@ export function kindsOf(shader: FacadeShader): number[] {
 /** The shaders that show a room behind their glass at High: every one with glass but the shopfront, whose shop comes with its awnings and signs. */
 export const ROOM_SHADERS: readonly FacadeShader[] = ["masonry", "curtain", "ribbon"];
 const ROOM_KINDS = ROOM_SHADERS.flatMap(kindsOf);
+
+/** Every `FACADE` kind a facade shader draws: the walls' and the shops', and not a car park's bays. */
+const FACADE_KINDS = (Object.keys(FACADE_SHADERS) as (keyof typeof FACADE)[]).filter((k) => FACADE_SHADERS[k] !== null).map((k) => FACADE[k]);
 
 /** True where `kind`, a whole number carried as a float, is one of `kinds`. */
 function isKind(kind: F, kinds: readonly number[]): Node<"bool"> {
@@ -146,6 +151,56 @@ function hash(p: V2): F {
   return fract(b.x.add(b.y).mul(b.z));
 }
 
+/** The shapes a shop's sign comes in: a wide board with a border and a disc, a short board and a pill each with a disc, and a wide board with a band. */
+export const SIGN_SHAPES = 4;
+
+/** The wall colours a shop seed reads, packed as building-meshes.ts packs them: a remainder, exact in a float32. */
+const WALL_SPREAD = 997;
+/** More than the looks a building can have (building-tint.ts, `LOOKS`), so each wall colour's looks stay apart. */
+const LOOK_SPREAD = 32;
+
+/**
+ * The number a building's shops are picked by: its look (building-tint.ts, `lookFor`) and its packed wall colour,
+ * so two neighbours with one look still differ. Both come from the building's id, so the same building gets the
+ * same shops every time, whatever its use.
+ */
+export function shopSeed(look: F, wallPacked: F): F {
+  return look.add(mod(wallPacked, WALL_SPREAD).mul(LOOK_SPREAD));
+}
+
+/** `shopSeed` in numbers, for the tests. */
+export function shopSeedOf(look: number, wallPacked: number): number {
+  return look + (wallPacked % WALL_SPREAD) * LOOK_SPREAD;
+}
+
+/**
+ * A shop's sign and colours, from its building's shop seed (`shopSeed`) and its place in the row, the shop's facade cell: its sign's
+ * shape, 0 to `SIGN_SHAPES` - 1, whether its awning is striped, 0 or 1, and where in the theme's lists its awning,
+ * sign and mark colours are, each in [0, 1). The same shop gets the same every time, and so does `signOfShop`,
+ * its twin in numbers, which the tests read.
+ */
+function signOf(seed: F, shop: F): { shape: F; striped: F; awning: F; sign: F; mark: F } {
+  // Rounded: the seed reaches the fragment through a varying, a few thousandths off its whole number in places, and the hash
+  // would make each of those a different sign, a speckle of signs across the board.
+  const building = floor(seed.add(0.5));
+  const a = hash(vec2(shop.add(0.5), building.mul(0.37).add(11.3)));
+  const b = hash(vec2(building.add(3.1), shop.mul(1.7).add(5.9)));
+  return { shape: floor(a.mul(SIGN_SHAPES)), striped: floor(fract(a.mul(3.7)).add(0.5)), awning: fract(a.mul(7.31)), sign: b, mark: fract(b.mul(5.17)) };
+}
+
+/** `signOf` in numbers: the same arithmetic, for the tests. */
+export function signOfShop(building: number, shop: number): { shape: number; striped: number; awning: number; sign: number; mark: number } {
+  const fr = (x: number) => x - Math.floor(x);
+  const h = (x: number, y: number) => {
+    const a = [fr(x * 0.1031), fr(y * 0.1031), fr(x * 0.1031)] as const;
+    const d = a[0] * (a[1] + 33.33) + a[1] * (a[2] + 33.33) + a[2] * (a[0] + 33.33);
+    return fr((a[0] + d + (a[1] + d)) * (a[2] + d));
+  };
+  const a = h(shop + 0.5, building * 0.37 + 11.3);
+  const b = h(building + 3.1, shop * 1.7 + 5.9);
+  return { shape: Math.floor(a * SIGN_SHAPES), striped: Math.floor(fr(a * 3.7) + 0.5), awning: fr(a * 7.31), sign: b, mark: fr(b * 5.17) };
+}
+
 /**
  * The share of a footprint `w` wide round `x` where `x`'s fraction lies in [a, b]: a pulse box-filtered, so it
  * settles to its mean, b - a, once its period is under a pixel. Slop New York's `filteredPulse`.
@@ -193,6 +248,19 @@ export interface FacadeInput {
   glass: { roughness: number; metalness: number };
   /** The surface's own finish, with no glass: a wall's, or a trim box's that carries windows. */
   wallFinish: { roughness: F; metalness: F };
+  /** A whole number for the building that its shops' colours and signs are picked by (`shopSeed`). */
+  building: F;
+  /** On a `FACADE.shop`: 1 on a sign board, 0 on an awning's canvas (`SHOP_CODES`, theme/model.ts). */
+  sign: F;
+  /** The theme's shopfront colours (`shopfronts` in its palettes): awnings' canvas, signs and the marks on them. */
+  shops: ShopColours;
+}
+
+/** The colours the shopfronts pick from, by a hash of the building and the shop (`signOf`). */
+export interface ShopColours {
+  awnings: readonly number[];
+  signs: readonly number[];
+  marks: readonly number[];
 }
 
 /** A facade's look: its colour and finish. */
@@ -258,8 +326,11 @@ export function facadeLook(i: FacadeInput): FacadeLook {
       .sub(smoothstep(F_.detailFade[0], F_.detailFade[1], max(fw.x, fw.y)))
       .toVar();
     const out = vec4(i.low.colour, packFinish(i.low.roughness, i.low.metalness)).toVar();
-    const wallKind = i.kind.greaterThan(FACADE.none + 0.5).and(i.kind.lessThan(FACADE.bays - 0.5));
-    If(facadesOn.greaterThan(0.5).and(wallKind).and(i.up.greaterThan(0)).and(detail.greaterThan(0)), () => {
+    const wallKind = isKind(i.kind, FACADE_KINDS);
+    // A shopfront fades its own sign when it is small, and keeps its colours however far: a canvas going grey with distance would show.
+    const shop = isKind(i.kind, [FACADE.shop]);
+    const shown = select(shop, float(1), detail).toVar();
+    If(facadesOn.greaterThan(0.5).and(wallKind).and(i.up.greaterThan(0)).and(shown.greaterThan(0)), () => {
       const u = fract(i.cellU);
       const v = fract(i.up);
       const r = i.rect;
@@ -317,6 +388,47 @@ export function facadeLook(i: FacadeInput): FacadeLook {
           rough.assign(mix(rough, float(M.frameRoughness), frame));
           glassShare.assign(glass);
           glassColour.assign(glassColour.mul(float(1).sub(shadow)));
+        },
+        shop: () => {
+          // A row of shops (M5.5-11): each shop's cell its own colours and its own sign, by a hash of the building and the shop.
+          const S = F_.shop;
+          const pick3 = signOf(i.building, floor(i.cellU));
+          If(i.sign.lessThan(0.5), () => {
+            // Canvas: the shop's colour, striped with the cream on some, a darker seam between shops and a lighter crown.
+            const stripeU = i.cellU.mul(S.stripes);
+            // Box-filtered, the stripes settle to half cream before they are under a pixel.
+            const stripe = pulse(stripeU, float(0), float(0.5), fw.x.mul(S.stripes)).mul(pick3.striped);
+            const base = pick(i.shops.awnings, pick3.awning);
+            const canvas = mix(base, lin(S.cream), stripe);
+            const seam = gridLineD(i.cellU, fw.x, 1, S.seam);
+            colour.assign(canvas.mul(float(1).sub(seam.mul(S.seamDark))).mul(mix(float(S.foot), float(1), clamp(v, 0, 1))));
+            rough.assign(float(S.canvasRoughness));
+            metal.assign(float(0));
+          }).Else(() => {
+            // A sign board: the fascia's colour round a sign of the shop's shape and colours, with a mark and no words.
+            const p = vec2(u.sub(0.5).mul(S.aspect), v.sub(0.5));
+            // The shapes: 0 a wide board with a border and a disc, 1 a short board with a disc, 2 a pill with a disc, 3 a wide board with a band.
+            const isPill = pick3.shape.greaterThan(1.5).and(pick3.shape.lessThan(2.5));
+            const half = vec2(select(pick3.shape.lessThan(0.5).or(pick3.shape.greaterThan(2.5)), float(S.wide), select(pick3.shape.lessThan(1.5), float(S.short), float(S.pill))).mul(S.aspect), float(S.high));
+            const radius = select(isPill, float(S.high), float(S.corner));
+            const q = abs(p).sub(half).add(radius);
+            const sdf = length(max(q, vec2(0, 0))).add(min(max(q.x, q.y), float(0))).sub(radius);
+            // A pixel's size in board heights, the larger of up the board and along it: seen at an angle the board narrows along before it shrinks up.
+            const aa = max(max(fw.x.mul(S.aspect), fw.y), 0.0001);
+            const panel = smoothstep(aa, aa.negate(), sdf);
+            const border = panel.sub(smoothstep(aa, aa.negate(), sdf.add(S.border)));
+            const disc = smoothstep(aa, aa.negate(), length(p.sub(vec2(half.x.negate().add(S.logo * 1.6), 0))).sub(S.logo)).mul(panel);
+            const band = pulse(v, float(0.5 - S.band), float(0.5 + S.band), aa).mul(pulse(u, float(0.5).sub(half.x.div(S.aspect).mul(0.6)), float(0.5).add(half.x.div(S.aspect).mul(0.6)), aa.div(S.aspect)));
+            // The shapes fade to their share of the board before they are under a couple of pixels, either way.
+            const fade = float(1).sub(smoothstep(0.25, 0.6, aa));
+            const mark = select(pick3.shape.lessThan(0.5), border.add(disc), select(pick3.shape.greaterThan(2.5), band, disc));
+            const sign = pick(i.shops.signs, pick3.sign);
+            const markColour = pick(i.shops.marks, pick3.mark);
+            const drawn = mix(mix(i.wall, sign, panel), markColour, clamp(mark, 0, 1).mul(panel));
+            const far = mix(i.wall, sign, float(S.cover));
+            colour.assign(mix(far, drawn, fade));
+            rough.assign(mix(rough, float(S.signRoughness), panel.mul(fade)));
+          });
         },
         shopfront: () => {
           // A shopfront: glass in a metal frame, a mullion and a transom bar, over a stall riser.
@@ -405,7 +517,7 @@ export function facadeLook(i: FacadeInput): FacadeLook {
       const c = mix(colour, glassColour, glassShare);
       const rr = mix(rough, glassRough, glassShare);
       const mm = mix(metal, glassMetal, glassShare);
-      out.assign(vec4(mix(i.low.colour, c, detail), packFinish(mix(i.low.roughness, rr, detail), mix(i.low.metalness, mm, detail))));
+      out.assign(vec4(mix(i.low.colour, c, shown), packFinish(mix(i.low.roughness, rr, shown), mix(i.low.metalness, mm, shown))));
     });
     return out;
   })();

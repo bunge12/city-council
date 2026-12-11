@@ -9,12 +9,16 @@ import { placeLot } from "../src/render/building-place";
 import { hashId, tintFor } from "../src/render/building-tint";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "../src/render/road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "../src/render/config";
-import { FACADE, ModelBuilder, SURFACE, baysOn } from "../src/theme/model";
+import { FACADE, ModelBuilder, SHOP_CODES, SURFACE, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { BASE_DEPTH } from "../src/theme/north-american/generators";
 
 const CELL = ZONING_BALANCE.cellSize;
 const theme = NORTH_AMERICAN;
+/** A shop's awning and sign (M5.5-11), which reach out over the sidewalk. */
+const SHOPS: readonly number[] = [SHOP_CODES.awning, SHOP_CODES.sign];
+/** How far past its lot's front a shopfront may reach: never past the narrowest sidewalk, over the road. */
+const SIDEWALK_REACH = Math.min(...Object.values(ROADS.sidewalks.width));
 
 describe("the North American theme", () => {
   it("has three or more models for every type, and so for every zone and density", () => {
@@ -44,7 +48,9 @@ describe("the North American theme", () => {
             const x = m.positions[v * 3] ?? NaN;
             const y = m.positions[v * 3 + 1] ?? NaN;
             const z = m.positions[v * 3 + 2] ?? NaN;
-            expect(Math.abs(x) <= half.x && Math.abs(z) <= half.z && y >= -BASE_DEPTH - 1e-6, `${label}: vertex at ${x}, ${y}, ${z}`).toBe(true);
+            // A shop's awning reaches out over the sidewalk in front of its lot (M5.5-11).
+            const over = SHOPS.includes(m.surfaces[v] ?? 0) ? SIDEWALK_REACH : 0;
+            expect(Math.abs(x) <= half.x && z >= -half.z && z <= half.z + over && y >= -BASE_DEPTH - 1e-6, `${label}: vertex at ${x}, ${y}, ${z}`).toBe(true);
             top = Math.max(top, y);
             const len = Math.hypot(m.normals[v * 3] ?? 0, m.normals[v * 3 + 1] ?? 0, m.normals[v * 3 + 2] ?? 0);
             expect(Math.abs(len - 1), label).toBeLessThan(1e-5);
