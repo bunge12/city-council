@@ -6,9 +6,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, generateTerrain, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
 import { CARS, ROADS, STREET_PROPS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { DECOR_STRIDE } from "../src/render/decor";
-import { PROP_STRIDE, RoadChunks, crossingsOf, junctionAt, kerbRuns, segPath, type RoadNet } from "../src/render/road-geometry";
-import { LOT_CAR_STRIDE, MOUTH_STRIDE, PARKED_STRIDE, inFrontOfDrive, kerbRoom, lotCars, parksAlongKerb, placeStreetProps, type Density, type StreetProps } from "../src/render/street-props";
-import { CAR_SPOT_STRIDE } from "../src/theme/model";
+import { PROP_STRIDE, RoadChunks, crossingsOf, junctionAt, kerbRuns, segPath, type DeckLine, type RoadNet } from "../src/render/road-geometry";
+import { LOT_CAR_STRIDE, MOUTH_STRIDE, PARKED_STRIDE, inFrontOfDrive, kerbRoom, lotCars, parksAlongKerb, placeStreetProps, underDeck, type Density, type StreetProps } from "../src/render/street-props";
+import { BAY_ROW_STRIDE, CAR_SPOT_STRIDE, FACADE, baysAlong, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000) (road-geometry.test.ts).
@@ -32,14 +32,14 @@ function city(roads: [from: [number, number], to: [number, number], type?: strin
 const PAINTS = theme.carPaints.length;
 
 /** Every chunk's props, placed from scratch, each chunk from the runs of the segments reaching it. */
-function allProps(net: RoadNet, density: Density = "balanced", mouths: Float32Array | null = null, parks?: () => boolean): StreetProps[] {
+function allProps(net: RoadNet, density: Density = "balanced", mouths: Float32Array | null = null, parks?: () => boolean, decks: DeckLine[] = []): StreetProps[] {
   const index = new RoadChunks();
   index.reset(net);
   const out: StreetProps[] = [];
   for (let c = 0; c < CHUNKS_PER_SIDE * CHUNKS_PER_SIDE; c++) {
     const segs = index.chunkSegs[c];
     if (!segs || segs.size === 0) continue;
-    out.push(placeStreetProps(SEED, terrain, c, kerbRuns(net, terrain, segs), mouths, density, PAINTS, parks));
+    out.push(placeStreetProps(SEED, terrain, c, kerbRuns(net, terrain, segs), mouths, density, PAINTS, parks, decks));
   }
   return out;
 }
@@ -89,12 +89,15 @@ describe("street props along a road", () => {
     });
   });
 
-  it("keep clear of a junction's cut and its crossings", () => {
+  it.each([
+    ["a long street", 150, "street"],
+    ["a short street off an avenue, past its middle", 40, "avenue"],
+  ] as const)("keep clear of a junction's cut and its crossings on %s", (_, stem, through) => {
     const x = 4400;
     const z = 4500;
     const net = city([
-      [[x - 200, z], [x + 200, z]],
-      [[x, z], [x, z + 150]],
+      [[x - 200, z], [x + 200, z], through],
+      [[x, z], [x, z + stem]],
     ]);
     const node = [0, 1, 2, 3, 4].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     const j = junctionAt(net, node);
@@ -111,11 +114,44 @@ describe("street props along a road", () => {
     const all = allProps(net, "high");
     const props = [...points(all, "trees"), ...points(all, "hydrants")];
     expect(props.length).toBeGreaterThan(10);
+    // The short stem's other end is a dead end: its props stand past the junction's half of it all the same.
+    if (stem < 100) expect(props.some((p) => Math.abs(p.x - x) < 8 && p.z > z + stem / 2)).toBe(true);
     for (const p of props) {
       // Along the arm a prop stands on: the through road east and west, the stem north.
       const along = Math.abs(p.x - x) < 8 ? p.z - z : Math.abs(p.x - x);
       expect(along, `prop at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`).toBeGreaterThanOrEqual(reach + STREET_PROPS.clear - 0.5);
     }
+  });
+
+  it("turn each hydrant's pumper outlet, on the model's +z, toward the road", () => {
+    const net = city([
+      [[4150, 4450], [4650, 4450]],
+      [[4400, 4450], [4400, 4900], "avenue"],
+    ]);
+    let n = 0;
+    for (const p of allProps(net, "high")) {
+      for (let o = 0; o + PROP_STRIDE <= p.hydrants.length; o += PROP_STRIDE) {
+        const x = p.hydrants[o] ?? 0;
+        const z = p.hydrants[o + 2] ?? 0;
+        const a = p.hydrants[o + 3] ?? 0;
+        // three.js turns +z to (sin a, cos a); the road's middle is across, at z 4450 or x 4400.
+        const toRoad = Math.abs(z - 4450) < 10 ? { x: 0, z: Math.sign(4450 - z) } : { x: Math.sign(4400 - x), z: 0 };
+        expect(Math.sin(a) * toRoad.x + Math.cos(a) * toRoad.z, `hydrant at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeCloseTo(1, 5);
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(4);
+  });
+
+  it("plant no street tree under a bridge or a raised road, nor where its crown would reach the deck", () => {
+    const net = city([[[4150, 4450], [4650, 4450]]]);
+    const deck: DeckLine = { points: Float32Array.of(4400, 4350, 4400, 4550), half: 5 };
+    const before = points(allProps(net, "high"), "trees");
+    const after = points(allProps(net, "high", null, undefined, [deck]), "trees");
+    expect(before.some((t) => underDeck([deck], t.x, t.z, 3.5))).toBe(true);
+    for (const t of after) expect(Math.abs(t.x - 4400), `tree at ${t.x.toFixed(1)}`).toBeGreaterThanOrEqual(8.5);
+    // The rest stand where they did.
+    expect(after.length).toBe(before.filter((t) => !underDeck([deck], t.x, t.z, 3.5)).length);
   });
 
   it("stand only along the types with sidewalks: none on a highway or its ramps", () => {
@@ -229,15 +265,29 @@ describe("cars parked on lots", () => {
     expect(spots).toBeGreaterThan(0);
   });
 
-  it("a car park has a spot in each of its bays", () => {
+  it("a car park's rows hold as many bays as their painted lines, however the lot stretches", () => {
     const ids = BUILDING_TYPES.map((t) => t.id).filter((id) => ["big-box-centre", "regional-mall"].includes(id));
     expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) {
       const t = BUILDING_TYPES.find((b) => b.id === id);
       const m = theme.model(id, 0, t?.width[1] ?? 8, theme.modelDepth(id));
-      const cars = m.carSpots ?? new Float32Array(0);
-      expect(cars.length / CAR_SPOT_STRIDE, id).toBeGreaterThan(20);
-      for (let o = 0; o + CAR_SPOT_STRIDE <= cars.length; o += CAR_SPOT_STRIDE) expect(cars[o + 3]).toBe(1);
+      const rows = m.bayRows ?? new Float32Array(0);
+      expect(rows.length / BAY_ROW_STRIDE, id).toBeGreaterThanOrEqual(1);
+      for (const sx of [0.9, 1, 1.13]) {
+        let bays = 0;
+        for (let o = 0; o + BAY_ROW_STRIDE <= rows.length; o += BAY_ROW_STRIDE) bays += baysAlong(rows[o] ?? 0, rows[o + 1] ?? 0, rows[o + 4] ?? 1, sx);
+        // Each row's asphalt is a face of four corners whose window bays are its painted bays (theme/model.ts, `baysOn`).
+        let corners = 0;
+        let painted = 0;
+        for (let v = 0; v * 4 < m.facades.length; v++) {
+          if (m.facades[v * 4 + 3] !== FACADE.bays) continue;
+          corners++;
+          painted += baysOn(m, v, sx, 1);
+        }
+        expect(corners, id).toBe((4 * rows.length) / BAY_ROW_STRIDE);
+        expect(bays, `${id} at ${sx}`).toBeGreaterThan(20);
+        expect(bays, `${id} at ${sx}`).toBe(painted / 4);
+      }
     }
   });
 

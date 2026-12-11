@@ -310,6 +310,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     cover: featureOn("groundCover", preset, backend),
     yard: featureOn("yardTrees", preset, backend),
     street: featureOn("streetTrees", preset, backend),
+    dense: featureOn("denseProps", preset, backend),
   });
   /** What `preset` puts along the streets (M5.5-10). */
   const propLook = (preset: Preset): StreetPropLook => ({
@@ -441,7 +442,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const props = createStreetPropLayer(
       terrain,
       scene,
-      { runs: (chunk) => roads.kerbRuns(chunk), parking: (chunk) => buildingsLayer?.parking(chunk) ?? null },
+      { sides: (chunk) => roads.kerbSides(chunk), parking: (chunk) => buildingsLayer?.parking(chunk) ?? null },
       NORTH_AMERICAN.carPaints,
       propLook(shownPreset),
     );
@@ -538,10 +539,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const lots = terrainRoot?.buildings?.takeLotChunks() ?? [];
     if (lots.length > 0) {
       terrainRoot?.cells?.apply(lots);
-      // A lot's drives and car spots move the props of the chunks round it, and with them the street trees.
-      const near = terrainRoot?.props.look().trees || terrainRoot?.props.look().parked ? [...new Set(lots.flatMap(neighbourhood))] : lots;
-      terrainRoot?.props.refresh(near);
-      terrainRoot?.decor.refresh(terrainRoot.props.look().trees ? near : lots);
+      // A lot's drives and car spots move the props of the chunks round it, and the street trees of some of them.
+      const moved = terrainRoot?.props.refresh(new Set(lots.flatMap(neighbourhood))) ?? [];
+      terrainRoot?.decor.refresh(new Set([...lots, ...moved]));
     }
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
     terrainRoot?.decor.update(camera.position, flush ? Infinity : undefined);
@@ -824,15 +824,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // And the facade shaders and the rooms behind the glass (M5.5-11).
         setFacades(featureOn("facades", preset, backend));
         setRooms(featureOn("rooms", preset, backend));
-        // The props first: the decoration asks them for the street trees, and a change of density alone moves those.
-        const root = terrainRoot;
-        if (root) {
-          const before = root.props.look();
-          const next = propLook(preset);
-          root.props.setLook(next);
-          root.decor.setLook(decorLook(preset));
-          if (before.trees && next.trees && before.density !== next.density) root.decor.refresh(root.lods.map((_, chunk) => chunk));
-        }
+        // The props first: the decoration asks them for the street trees.
+        terrainRoot?.props.setLook(propLook(preset));
+        terrainRoot?.decor.setLook(decorLook(preset));
         // Every car, parked or in traffic, in paint and glass above Low.
         cars.setPaint(featureOn("carPaint", preset, backend));
         // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).

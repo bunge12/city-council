@@ -2868,6 +2868,37 @@ export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>,
   return out;
 }
 
+/** A bridge's or a raised road's deck as a line along its middle, x and z in turn, and its half width (M5.5-10). */
+export interface DeckLine {
+  points: Float32Array;
+  half: number;
+}
+
+/**
+ * The decks of the segments in `segs` that are bridges or raised roads, so
+ * a street tree under one is left out (street-props.ts): along each from
+ * the cut at A to the cut at B.
+ */
+export function deckLines(net: RoadNet, terrain: Terrain, segs: Iterable<number>, junctions: (node: number) => Junction | null = (node) => junctionAt(net, node)): DeckLine[] {
+  const deck = bridgeDeckLevel(terrain.waterLevel);
+  const out: DeckLine[] = [];
+  for (const seg of [...segs].sort((a, b) => a - b)) {
+    if (!liveRoadSegment(net, seg)) continue;
+    if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
+    const { f, t0, t1, bridge } = segmentDraw(net, terrain, seg, deck, junctions);
+    if (!bridge || t1 - t0 <= 1e-3) continue;
+    const st = f.stations(t0, t1, ROADS.sampleStep);
+    const points = new Float32Array(st.length * 2);
+    st.forEach((t, k) => {
+      const p = f.point(t);
+      points[2 * k] = p.x;
+      points[2 * k + 1] = p.z;
+    });
+    out.push({ points, half: f.half });
+  }
+  return out;
+}
+
 /** A sidewalk's vertices across a road at one station, left side then right: the top's outer edge, its inner edge at the kerb, and the kerb's foot. */
 type WalkEnd = { outer: number; inner: number; foot: number }[];
 

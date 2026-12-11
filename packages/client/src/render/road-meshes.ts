@@ -80,6 +80,7 @@ import {
   buildRoadChunk,
   buildStreetChunk,
   isBelow,
+  deckLines,
   kerbRuns,
   nodeBelow,
   propsWithin,
@@ -88,6 +89,7 @@ import {
   neighbourhood,
   roadMask,
   type Junction,
+  type DeckLine,
   type KerbRun,
   type MeshArrays,
   type RoadNet,
@@ -133,8 +135,11 @@ export interface RoadLayer {
   /** Chunks near the camera still waiting for their sidewalks and street lights, while they are shown. */
   pending(): number;
   stats(): RoadStats;
-  /** The sidewalks of the roads in and around `chunk`, where its street props may stand (road-geometry.ts, `kerbRuns`, M5.5-10). */
-  kerbRuns(chunk: number): KerbRun[];
+  /**
+   * The sidewalks of the roads in and around `chunk`, where its street props may stand, and the decks of its bridges
+   * and raised roads, which no street tree stands under (road-geometry.ts, `kerbRuns` and `deckLines`, M5.5-10).
+   */
+  kerbSides(chunk: number): { runs: KerbRun[]; decks: DeckLine[] };
   /** Where decoration must not stand in `chunk`, or null if no road is near. See `roadMask`. */
   decorMask(chunk: number): Uint8Array | null;
   /**
@@ -601,6 +606,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   let band: ZoomBand = "city";
   let height = Infinity;
   let net: RoadNet | null = null;
+  /** Each segment's sidewalks and deck for the street props, worked out when first asked for and dropped when it changes. */
+  const sides = new Map<number, { runs: KerbRun[]; decks: DeckLine[] }>();
   /** Junctions of the network as it is now, for the decoration mask. */
   let current: (node: number) => Junction | null = () => null;
   let stats: RoadStats = { chunks: 0, segmentPieces: 0, lastRebuilt: 0, totalRebuilt: 0, lastBuildMs: 0, signals: 0, yields: 0, streetChunks: 0, lamps: 0 };
@@ -916,6 +923,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       const start = performance.now();
       net = next;
       index.reset(next);
+      sides.clear();
       const junctions = junctionCache(next);
       current = junctions;
       const built: number[] = [];
@@ -933,6 +941,9 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       if (!net) return [];
       const start = performance.now();
       const dirty = [...index.apply(net, nodeIds, segIds)].sort((a, b) => a - b);
+      // A segment's sidewalks change with it, or with a junction at its ends, whose chunks are among those rebuilt.
+      for (const seg of segIds) sides.delete(seg);
+      for (const c of dirty) for (const seg of index.chunkSegs[c] ?? []) sides.delete(seg);
       const junctions = junctionCache(net);
       current = junctions;
       for (const c of dirty) {
@@ -990,12 +1001,23 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     },
     pending: () => wanted().length + kerbsWanted().length,
     stats: () => ({ ...stats, ...streetCounts() }),
-    kerbRuns(chunk) {
-      if (!net) return [];
+    kerbSides(chunk) {
+      const runs: KerbRun[] = [];
+      const decks: DeckLine[] = [];
+      if (!net) return { runs, decks };
       // A road indexed only under the next chunk can still have a sidewalk in this one.
       const segs = new Set<number>();
       for (const c of neighbourhood(chunk)) for (const seg of index.chunkSegs[c] ?? []) segs.add(seg);
-      return kerbRuns(net, terrain, segs, current);
+      for (const seg of [...segs].sort((a, b) => a - b)) {
+        let side = sides.get(seg);
+        if (!side) {
+          side = { runs: kerbRuns(net, terrain, [seg], current), decks: deckLines(net, terrain, [seg], current) };
+          sides.set(seg, side);
+        }
+        runs.push(...side.runs);
+        decks.push(...side.decks);
+      }
+      return { runs, decks };
     },
     decorMask(chunk) {
       if (!net) return null;

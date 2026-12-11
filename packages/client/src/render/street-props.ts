@@ -11,15 +11,15 @@
 // same street has the same props on every load and for every player.
 //
 // Along a road the places are fixed from its node A, as the street lights'
-// are (road-geometry.ts, `lampStations`): a place on the first half of a
-// segment checks only the clear end at A, and one on the second half only
-// the end at B, so a change at one junction moves nothing at the other end.
+// are (road-geometry.ts, `lampStations`), and each is kept or left out by
+// the clear ends at A and B, so a change at a junction only takes away or
+// brings back the props near it: none moves.
 
 import { heightAt, type RoadType, type Terrain } from "@city-council/sim";
 import { CARS, ROADS, STREET_PROPS } from "./config";
 import { laneOffset } from "./car-path";
 import { DECOR_STRIDE, cellHash, type DecorInstances } from "./decor";
-import { PROP_STRIDE, carriageHalf, chunkAt, sidewalkWidth, type KerbRun } from "./road-geometry";
+import { PROP_STRIDE, carriageHalf, chunkAt, sidewalkWidth, type DeckLine, type KerbRun } from "./road-geometry";
 
 /** Floats per lot car spot (render/building-meshes.ts, `parking`): the building's id, x, the ground under its lot, z, the way a car's nose points, and the spot's kind (theme/model.ts, `CAR_SPOT`). */
 export const LOT_CAR_STRIDE = 6;
@@ -89,16 +89,16 @@ export function parksAlongKerb(type: RoadType): boolean {
 
 /**
  * Places every `spacing` metres along a run's road, the first at `phase` of
- * the spacing from node A, between its clear ends: on the road's first half
- * checked only against `from`, and on its second half only against `to`.
- * Each comes with its count from node A, which its dice are keyed by.
+ * the spacing from node A, between its clear ends, `clear` past `from` and
+ * short of `to`. Each comes with its count from node A, which its dice are
+ * keyed by.
  */
 function stations(run: KerbRun, spacing: number, phase: number, clear: number): { t: number; k: number }[] {
   const out: { t: number; k: number }[] = [];
   if (!(spacing > 0)) return out;
   const length = run.f.length;
   for (let k = 0, t = phase * spacing; t < length; k++, t += spacing) {
-    if (t <= length / 2 ? t < run.from + clear : t > run.to - clear) continue;
+    if (t < run.from + clear || t > run.to - clear) continue;
     if (run.gores.some(([a, b]) => t > a - clear && t < b + clear)) continue;
     out.push({ t, k });
   }
@@ -132,13 +132,37 @@ export function inFrontOfDrive(mouths: Float32Array | null, x: number, z: number
   return false;
 }
 
+/** How far past a deck's edge a street tree's crown may reach, metres: no tree stands nearer a bridge or a raised road over its street. */
+const CROWN_REACH = 3.5;
+
+/** Whether (x, z) is within `reach` of the deck of any of `decks`, across. */
+export function underDeck(decks: readonly DeckLine[], x: number, z: number, reach: number): boolean {
+  for (const d of decks) {
+    const p = d.points;
+    const r = d.half + reach;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const ax = p[k] ?? 0;
+      const az = p[k + 1] ?? 0;
+      const ex = (p[k + 2] ?? 0) - ax;
+      const ez = (p[k + 3] ?? 0) - az;
+      const len2 = ex * ex + ez * ez;
+      const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len2)) : 0;
+      const dx = x - (ax + ex * u);
+      const dz = z - (az + ez * u);
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+  }
+  return false;
+}
+
 /** Whether `t` is within `gap` of any of `others`. */
 const near = (t: number, others: readonly number[], gap: number) => others.some((o) => Math.abs(o - t) < gap);
 
 /**
  * The street props of chunk `chunk`, from the sidewalks in `runs` (road-geometry.ts, `kerbRuns`) and the drive mouths
  * near it (`MOUTH_STRIDE` floats each). Only props standing in `chunk` are kept, so each chunk places its own and a
- * prop on a road through two chunks stands in one. `parks` says whether a road type parks cars along its kerb.
+ * prop on a road through two chunks stands in one. `parks` says whether a road type parks cars along its kerb. No
+ * tree stands under the bridges and raised roads in `decks` (road-geometry.ts, `deckLines`).
  */
 export function placeStreetProps(
   seed: number,
@@ -149,6 +173,7 @@ export function placeStreetProps(
   density: Density,
   paints: number,
   parks: (type: RoadType) => boolean = parksAlongKerb,
+  decks: readonly DeckLine[] = [],
 ): StreetProps {
   const P = STREET_PROPS;
   const kerbHeight = ROADS.sidewalks.kerbHeight;
@@ -175,14 +200,14 @@ export function placeStreetProps(
       const { c, x, z, ok } = at(t, P.hydrants.inset);
       placed.push(t);
       if (!ok) continue;
-      // Its outlets face the road.
-      hydrants.push(x, heightAt(terrain, x, z) + kerbHeight, z, Math.atan2(c.nz * run.side, -c.nx * run.side));
+      // Its pumper outlet, on the model's +z, faces the road: three.js turns +z to (sin, cos) of the angle.
+      hydrants.push(x, heightAt(terrain, x, z) + kerbHeight, z, Math.atan2(-c.nx * run.side, -c.nz * run.side));
     }
     const treeSpacing = P.trees.spacing[density][type] ?? 0;
     for (const { t, k } of stations(run, treeSpacing, 0.5, P.clear)) {
       if (near(t, run.lamps, P.trees.fromLamp) || near(t, placed, P.trees.fromLamp)) continue;
       const { x, z, ok } = at(t, P.trees.inset);
-      if (!ok) continue;
+      if (!ok || underDeck(decks, x, z, CROWN_REACH)) continue;
       const roll = dice(cellHash(seed, run.seg, 2 * k + (run.side > 0 ? 1 : 0), SALT_TREE));
       const height = P.trees.height.least + (P.trees.height.most - P.trees.height.least) * roll();
       // Sunk a little, so its base meets the sidewalk.

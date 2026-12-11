@@ -143,10 +143,12 @@ export interface DecorLook {
   yard: boolean;
   /** `streetTrees` in VISUAL_FEATURES: trees along the sidewalks, drawn with the canopy trees. */
   street: boolean;
+  /** `denseProps`: the street trees stand closer. */
+  dense: boolean;
 }
 
 /** Low's look: low-poly trees, Low's greens, no yard or street trees. */
-export const LOW_LOOK: DecorLook = { canopy: false, cover: false, yard: false, street: false };
+export const LOW_LOOK: DecorLook = { canopy: false, cover: false, yard: false, street: false, dense: false };
 
 /** Decoration shown on the map, and its controls. */
 export interface DecorLayer {
@@ -598,7 +600,7 @@ export function createDecorLayer(
       if (next.canopy) canopyParts();
     },
     setLook(next) {
-      if (next.canopy === look.canopy && next.cover === look.cover && next.yard === look.yard && next.street === look.street) return;
+      if (next.canopy === look.canopy && next.cover === look.cover && next.yard === look.yard && next.street === look.street && next.dense === look.dense) return;
       const wasCanopy = look.canopy;
       look = { ...next };
       if (look.canopy) canopyParts();

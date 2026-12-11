@@ -118,12 +118,19 @@ export interface ModelArrays {
   /**
    * Where a car may park on the lot (M5.5-10): x, z, the way its nose
    * points, radians from +x toward +z, and its `CAR_SPOT` kind, for each
-   * spot, in the model's frame: on a drive or a parking pad, and in each
-   * parking bay. The street props
+   * spot, in the model's frame, on a drive or a parking pad. The street props
    * park cars in a share of them, by a hash of the seed and the building's id
    * (render/street-props.ts, `lotCars`).
    */
   carSpots?: Float32Array;
+  /**
+   * The rows of parking bays (M5.5-10): x0, x1 and z of the row's middle, the
+   * way a parked car's nose points, and the width the bays were asked for,
+   * for each, in the model's frame. The row has as many bays as its painted
+   * lines on the stretched lot (`baysAlong`), each a car spot of kind
+   * `CAR_SPOT.bay`.
+   */
+  bayRows?: Float32Array;
   /**
    * Where a drive, a lane or a path meets the lot's edge at a road (M5.5-10):
    * x0, x1 and the z of that edge, for each, in the model's frame. No street
@@ -137,6 +144,13 @@ export const CAR_SPOT = { drive: 0, bay: 1 } as const;
 export type CarSpotKind = (typeof CAR_SPOT)[keyof typeof CAR_SPOT];
 /** Floats per car spot in `carSpots`. */
 export const CAR_SPOT_STRIDE = 4;
+/** Floats per row in `bayRows`. */
+export const BAY_ROW_STRIDE = 5;
+
+/** How many bays a row of `bayRows` over x0..x1, of bays `wide` metres, holds on a lot stretched by `sx` along x: as many as its painted lines (`baysOn`). */
+export function baysAlong(x0: number, x1: number, wide: number, sx: number): number {
+  return Math.floor(((x1 - x0) / wide) * sx + 0.5);
+}
 
 type Vec3 = readonly [number, number, number];
 
@@ -165,6 +179,7 @@ export class ModelBuilder {
   private readonly spots: number[] = [];
   private readonly cars: number[] = [];
   private readonly mouths: number[] = [];
+  private readonly bays: number[] = [];
   /** Above zero while a shape adds its faces, so they make one part. */
   private depth = 0;
 
@@ -395,6 +410,11 @@ export class ModelBuilder {
     this.cars.push(x, z, heading, kind);
   }
 
+  /** A row of parking bays `wide` metres each over x0..x1, its middle at z, a car parked there pointing `heading`. */
+  bayRow(x0: number, x1: number, z: number, heading: number, wide: number): void {
+    this.bays.push(Math.min(x0, x1), Math.max(x0, x1), z, heading, wide);
+  }
+
   /** A drive, lane or path over x0..x1 meeting the lot's edge at z, where it reaches a road. */
   driveMouth(x0: number, x1: number, z: number): void {
     this.mouths.push(Math.min(x0, x1), Math.max(x0, x1), z);
@@ -417,6 +437,7 @@ export class ModelBuilder {
       ...(this.spots.length > 0 ? { treeSpots: new Float32Array(this.spots) } : {}),
       ...(this.cars.length > 0 ? { carSpots: new Float32Array(this.cars) } : {}),
       ...(this.mouths.length > 0 ? { driveMouths: new Float32Array(this.mouths) } : {}),
+      ...(this.bays.length > 0 ? { bayRows: new Float32Array(this.bays) } : {}),
     };
   }
 }

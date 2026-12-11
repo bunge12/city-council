@@ -19,7 +19,7 @@ import { CARS, STREET_PROPS } from "./config";
 import { createCarPaintMaterial, paintedCarMesh, writePaint } from "./car-meshes";
 import type { DecorInstances } from "./decor";
 import { createPropMaterial, hydrantGeometry } from "./road-meshes";
-import { PROP_STRIDE, neighbourhood, type KerbRun } from "./road-geometry";
+import { PROP_STRIDE, neighbourhood, type DeckLine, type KerbRun } from "./road-geometry";
 import { PARKED_STRIDE, lotCars, placeStreetProps, type Density, type StreetProps } from "./street-props";
 import type { CarPaint } from "../theme/theme";
 
@@ -38,9 +38,9 @@ export interface StreetPropLook {
 /** Low's look: no street props. */
 export const NO_PROPS: StreetPropLook = { trees: false, hydrants: false, parked: false, density: "balanced" };
 
-/** Where the props come from: the sidewalks of a chunk's roads, and the parking of the lots filed under a chunk. */
+/** Where the props come from: the sidewalks and decks of the roads round a chunk, and the parking of the lots filed under a chunk. */
 export interface StreetPropSources {
-  runs(chunk: number): readonly KerbRun[];
+  sides(chunk: number): { runs: readonly KerbRun[]; decks: readonly DeckLine[] };
   parking(chunk: number): { cars: Float32Array; mouths: Float32Array } | null;
 }
 
@@ -53,8 +53,11 @@ export interface StreetPropLayer {
    * left behind, and draws those within `STREET_PROPS.drawWithin`. Call each frame.
    */
   update(x: number, z: number, budgetMs: number): void;
-  /** Places the props of `chunks` again, for their roads or the lots near them changed. */
-  refresh(chunks: Iterable<number>): void;
+  /**
+   * Places the props of `chunks` again, for their roads or the lots near them changed. Returns those of them whose
+   * street trees moved, for the decoration to build again.
+   */
+  refresh(chunks: Iterable<number>): number[];
   setLook(look: StreetPropLook): void;
   look(): StreetPropLook;
   /** The props show in the street band only. */
@@ -73,6 +76,13 @@ interface Built {
   hydrants: Float32Array;
   cars: Float32Array;
   stale: boolean;
+}
+
+/** Whether two arrays hold the same numbers. */
+function sameData(a: Float32Array, b: Float32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
+  return true;
 }
 
 /** How far the camera moves before the props drawn are chosen again, metres. */
@@ -98,6 +108,8 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
   /** Where the camera was when the props drawn were chosen, or null to choose again. */
   let drawnAt: { x: number; z: number } | null = null;
   let shown = { hydrants: 0, parkedCars: 0 };
+  /** The instances each mesh draws, which may be none: a hidden mesh keeps one for the precompile, so its count does not say. */
+  const drawn = new Map<InstancedMesh, number>();
 
   // One mesh for the hydrants and one per car model, grown as needed. Each stands in the scene from the start with one
   // instance, hidden, so a switch's precompile builds its shaders (lighting.ts, `standInScene`).
@@ -122,7 +134,7 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
   function propsOf(chunk: number): StreetProps {
     let p = placed.get(chunk);
     if (!p) {
-      const runs = sources.runs(chunk);
+      const { runs, decks } = sources.sides(chunk);
       let mouths: Float32Array | null = null;
       if (runs.length > 0) {
         // A drive filed under the next chunk can still meet a road in this one.
@@ -138,7 +150,7 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
           }
         }
       }
-      p = placeStreetProps(seed, terrain, chunk, runs, mouths, look.density, paints.length);
+      p = placeStreetProps(seed, terrain, chunk, runs, mouths, look.density, paints.length, undefined, decks);
       placed.set(chunk, p);
     }
     return p;
@@ -196,6 +208,7 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
     next.receiveShadow = true;
     next.matrixAutoUpdate = false;
     root.remove(mesh);
+    drawn.delete(mesh);
     // The hydrants share one geometry, which stays; a car mesh's geometry carries its own paints and goes with it.
     if (mesh !== hydrants) mesh.geometry.dispose();
     mesh.dispose();
@@ -250,9 +263,11 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
       }
     }
     hydrants.count = h;
+    drawn.set(hydrants, h);
     hydrants.instanceMatrix.needsUpdate = true;
     cars.forEach((mesh, i) => {
       mesh.count = k[i] ?? 0;
+      drawn.set(mesh, mesh.count);
       mesh.instanceMatrix.needsUpdate = true;
       mesh.geometry.getAttribute("carPaint").needsUpdate = true;
     });
@@ -265,19 +280,17 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
   function show(): void {
     const yes = on();
     for (const mesh of [hydrants, ...cars]) {
-      if (!yes || mesh.count === 0) {
-        mesh.visible = false;
-        mesh.count = Math.max(1, mesh.count);
-      } else mesh.visible = true;
+      const n = drawn.get(mesh) ?? 0;
+      mesh.visible = yes && n > 0;
+      mesh.count = Math.max(1, n);
     }
     if (!yes) shown = { hydrants: 0, parkedCars: 0 };
   }
 
   function clearAll(): void {
-    placed.clear();
     built.clear();
     drawnAt = null;
-    for (const mesh of [hydrants, ...cars]) mesh.count = 0;
+    for (const mesh of [hydrants, ...cars]) drawn.set(mesh, 0);
     shown = { hydrants: 0, parkedCars: 0 };
     show();
   }
@@ -308,14 +321,22 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
       if (!drawnAt || Math.hypot(drawnAt.x - x, drawnAt.z - z) >= REDRAW_EVERY) redraw();
     },
     refresh(chunks) {
+      const moved: number[] = [];
       for (const c of chunks) {
+        const before = placed.get(c);
         placed.delete(c);
         const b = built.get(c);
         if (b) b.stale = true;
+        // A chunk never asked for has no trees drawn to move.
+        if (!before || !look.trees) continue;
+        if (!sameData(before.trees.data, propsOf(c).trees.data)) moved.push(c);
       }
+      return moved;
     },
     setLook(next) {
       if (next.trees === look.trees && next.hydrants === look.hydrants && next.parked === look.parked && next.density === look.density) return;
+      // Where the props stand hangs on the density alone.
+      if (next.density !== look.density) placed.clear();
       look = { ...next };
       clearAll();
     },

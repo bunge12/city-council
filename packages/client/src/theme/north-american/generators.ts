@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { CAR_SPOT, CAR_SPOT_STRIDE, FACADE, ModelBuilder, SHOP_SURFACE, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, ModelBuilder, SHOP_SURFACE, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -133,10 +133,8 @@ function entrance(x0: number, x1: number, side: -1 | 1): readonly [number, numbe
  */
 function bayRow(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, nose: 1 | -1): void {
   if (x1 - x0 < BAY.wide) return;
-  // As many bays as the painted lines make of the row (theme/model.ts, `baysOn`).
-  const bays = Math.floor((x1 - x0) / BAY.wide + 0.5);
-  const wide = (x1 - x0) / bays;
-  for (let k = 0; k < bays; k++) b.carSpot(x0 + (k + 0.5) * wide, (z0 + z1) / 2, (nose * Math.PI) / 2, CAR_SPOT.bay);
+  // Its bays are counted on the stretched lot, as its painted lines are (theme/model.ts, `baysAlong`).
+  b.bayRow(x0, x1, (z0 + z1) / 2, (nose * Math.PI) / 2, BAY.wide);
   b.face(
     [
       [x0, OVER_TOP, z0],
@@ -381,7 +379,7 @@ function garage(b: ModelBuilder, x0: number, x1: number, z1: number, road: numbe
 }
 
 /** A drive's least width and length for a car to park on it, and its most width, past which it is a forecourt, in metres (M5.5-10). */
-const PARKS_ON = { wide: 1.9, long: 5, most: 4.6 } as const;
+const PARKS_ON = { wide: 1.9, long: 6, most: 4.6 } as const;
 
 /**
  * A drive or a path over x0..x1 from z0 to the road at z1, where it meets the road (M5.5-10). One a car fits on,
@@ -394,7 +392,7 @@ function drive(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number):
   const long = Math.abs(z1 - z0);
   if (wide >= PARKS_ON.wide && wide <= PARKS_ON.most && long >= PARKS_ON.long) {
     const into = z1 > z0 ? -1 : 1;
-    // Half a metre from the drive's far end, or in its middle where it is only a little longer than a car.
+    // Half a metre from the drive's far end, or in its middle where it is only a little longer than a van.
     b.carSpot((x0 + x1) / 2, z0 - into * Math.min(2.85, long / 2), (into * Math.PI) / 2, CAR_SPOT.drive);
   }
   return [x0, x1, z0, z1];
@@ -457,13 +455,20 @@ function mirrored(m: ModelArrays): ModelArrays {
     carSpots[k] = -(carSpots[k] ?? 0);
     carSpots[k + 2] = Math.PI - (carSpots[k + 2] ?? 0);
   }
+  const bayRows = m.bayRows?.slice();
+  for (let k = 0; bayRows && k + BAY_ROW_STRIDE <= bayRows.length; k += BAY_ROW_STRIDE) {
+    const x0 = bayRows[k] ?? 0;
+    bayRows[k] = -(bayRows[k + 1] ?? 0);
+    bayRows[k + 1] = -x0;
+    bayRows[k + 3] = Math.PI - (bayRows[k + 3] ?? 0);
+  }
   const driveMouths = m.driveMouths?.slice();
   for (let k = 0; driveMouths && k + 2 < driveMouths.length; k += 3) {
     const x0 = driveMouths[k] ?? 0;
     driveMouths[k] = -(driveMouths[k + 1] ?? 0);
     driveMouths[k + 1] = -x0;
   }
-  return { ...m, positions, normals, indices, ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(driveMouths ? { driveMouths } : {}) };
+  return { ...m, positions, normals, indices, ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */

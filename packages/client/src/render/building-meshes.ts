@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { CAR_SPOT_STRIDE, DETAIL_SURFACES, FACADE, GROUND_SURFACES, SHOP_CODES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, SHOP_CODES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -245,7 +245,7 @@ export interface BuildingLayer {
   yardSpots(chunk: number): Float32Array | null;
   /**
    * The parking of the buildings drawn in chunk `chunk`, in the world (M5.5-10): `cars`, the spots on their drives
-   * and in their bays (theme/model.ts, `carSpots`), `LOT_CAR_STRIDE` floats each (street-props.ts): the building's id,
+   * and in their bays (theme/model.ts, `carSpots` and `bayRows`), `LOT_CAR_STRIDE` floats each (street-props.ts): the building's id,
    * x, the ground under its lot, z, the way a car's nose points and the spot's `CAR_SPOT` kind; and `mouths`, where
    * their drives, lanes and paths meet a road (`driveMouths`), `MOUTH_STRIDE` floats each, the x and z of the mouth's
    * two ends along the lot's edge. A building still under
@@ -2161,14 +2161,26 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
           const z = m[k + 2] ?? 0;
           mouths.push(wx(x0, z), wz(x0, z), wx(x1, z), wz(x1, z));
         }
-        const spots = p.model.arrays.carSpots;
         // None for a building still rising: no one has moved in to park.
-        if (!spots || young.has(p)) continue;
-        for (let k = 0; k + CAR_SPOT_STRIDE <= spots.length; k += CAR_SPOT_STRIDE) {
+        if (young.has(p)) continue;
+        const spots = p.model.arrays.carSpots;
+        for (let k = 0; spots && k + CAR_SPOT_STRIDE <= spots.length; k += CAR_SPOT_STRIDE) {
           const x = spots[k] ?? 0;
           const z = spots[k + 1] ?? 0;
           // A heading from +x toward +z turns by minus the building's angle.
           cars.push(id, wx(x, z), p.place.y, wz(x, z), (spots[k + 2] ?? 0) - p.place.angle, spots[k + 3] ?? 0);
+        }
+        // A row's bays as its painted lines count them on this lot, so each car stands in one.
+        const rows = p.model.arrays.bayRows;
+        for (let k = 0; rows && k + BAY_ROW_STRIDE <= rows.length; k += BAY_ROW_STRIDE) {
+          const x0 = rows[k] ?? 0;
+          const x1 = rows[k + 1] ?? 0;
+          const z = rows[k + 2] ?? 0;
+          const bays = baysAlong(x0, x1, rows[k + 4] ?? 1, p.sx);
+          for (let n = 0; n < bays; n++) {
+            const x = x0 + ((n + 0.5) * (x1 - x0)) / bays;
+            cars.push(id, wx(x, z), p.place.y, wz(x, z), (rows[k + 3] ?? 0) - p.place.angle, CAR_SPOT.bay);
+          }
         }
       }
       return cars.length + mouths.length > 0 ? { cars: Float32Array.from(cars), mouths: Float32Array.from(mouths) } : null;
