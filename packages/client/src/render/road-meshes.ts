@@ -71,6 +71,7 @@ import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-mater
 import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
 import { paintLook, portalLook, roadSurfaceLook, roadSurfacesNode, sidewalkLook } from "./road-materials";
 import { hazeLess } from "./sky";
+import { SHADOW_THICKNESS } from "./shadow-cascades";
 import {
   PROP_STRIDE,
   RoadChunks,
@@ -356,11 +357,14 @@ function plate(points: readonly number[], z: number, front: number, back: number
  * the road, and a signal head at its end and one on the pole, both facing
  * +z, toward the traffic they control.
  */
+/** A signal head's housing, metres across: the widest part of a traffic light. */
+const HOUSING_WIDTH = 0.4;
+
 function signalGeometry(): BufferGeometry {
   const s = ROADS.props.signal;
   const top = s.poleHeight;
   const head = (x: number, y: number) => [
-    paint(new BoxGeometry(0.4, 1.1, 0.3).translate(x, y, 0), s.housing),
+    paint(new BoxGeometry(HOUSING_WIDTH, 1.1, 0.3).translate(x, y, 0), s.housing),
     paint(new BoxGeometry(0.32, 1.0, 0.04).translate(x, y, 0.16), s.head),
     paint(new BoxGeometry(0.2, 0.2, 0.04).translate(x, y + 0.32, 0.19), s.red),
     paint(new BoxGeometry(0.2, 0.2, 0.04).translate(x, y, 0.19), s.amber),
@@ -373,6 +377,13 @@ function signalGeometry(): BufferGeometry {
     ...head(-0.32, 3.0),
   ]);
 }
+
+/**
+ * Each kind of prop's widest part, metres, for the shadow cascades
+ * (`SHADOW_THICKNESS`): a signal's head and a yield sign's plate. Their poles
+ * and arms are thinner still.
+ */
+const PROP_THICKNESS = { signals: HOUSING_WIDTH, yields: ROADS.props.yield.size } as const;
 
 /** A yield sign: a post at the origin and a red and white triangle, point down, facing +z. */
 function yieldGeometry(): BufferGeometry {
@@ -519,6 +530,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     // Lights and signs stand up off the road, so they cast shadows as trees do.
     // Street lights cast none: a big city has a hundred thousand of them.
     mesh.castShadow = kind !== "lamps";
+    // Its widest part, so a shadow cascade whose texels are wider leaves it out: there its shadow would only speckle.
+    if (kind !== "lamps") mesh.userData[SHADOW_THICKNESS] = PROP_THICKNESS[kind];
     mesh.receiveShadow = true;
     // A turn about y and a move, written straight into the matrix: a street
     // light per 17 m of road makes this the most instances a chunk sets.

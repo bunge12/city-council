@@ -30,6 +30,7 @@ import {
 import { LIGHTING, SHADOWS, type Backend } from "./config";
 import { isLitMaterial, physicalTwin, setPhysicalMaterials } from "./materials";
 import { lightingFor, type Cascade, type LightingSettings, type Preset } from "./presets";
+import { mixSignature } from "./frame-signature";
 import { useCascades, type CascadeShadowNode } from "./shadow-cascades";
 import type { SkyEnvironment } from "./sky-light";
 
@@ -82,6 +83,16 @@ export function snapToTexels(focus: Vec3, sun: Vec3, texel: number): Vec3 {
   return [out.x, out.y, out.z];
 }
 
+const sunDir = new Vector3(...LIGHTING.sun.direction).normalize();
+const sunRight = new Vector3(0, 1, 0).cross(sunDir).normalize();
+const sunUp = new Vector3().crossVectors(sunDir, sunRight);
+
+/** How far `offset` reaches across the sun's view, along either axis of a shadow map: the larger of the two, metres. */
+function acrossSun(offset: Vec3): number {
+  const [x, y, z] = offset;
+  return Math.max(Math.abs(x * sunRight.x + y * sunRight.y + z * sunRight.z), Math.abs(x * sunUp.x + y * sunUp.y + z * sunUp.z));
+}
+
 /**
  * Where each cascade centres, smallest first: the ground point the camera
  * looks at, but no further across the ground than the cascade's own range
@@ -95,6 +106,16 @@ export function cascadeCentres(eye: Vec3, forward: Vec3, groundAt: (x: number, z
 /** The side of one of a cascade's texels, metres. */
 export function cascadeTexel(c: Cascade): number {
   return (2 * c.range) / c.mapSize;
+}
+
+/** What casts a shadow now, as the view tells the lighting each frame. */
+export interface ShadowCasters {
+  /** The signature of every shown caster (`casterSignature`). */
+  signature(): number;
+  /** Calls `visit` with the ground point of each building going up, which the construction tick raises in the shader. */
+  rising(visit: (x: number, y: number, z: number) => void): void;
+  /** The construction tick on screen, or null. */
+  tick: number | null;
 }
 
 /** What the lighting reports, for tests and the debug panel. */
@@ -136,8 +157,15 @@ export interface Lighting {
   land(preset: Preset): void;
   /** Gives the lighting the sky's environment, which it bakes at the first switch to a preset with sky light. */
   useSkyEnvironment(environment: SkyEnvironment): void;
-  /** Moves the shadow map to follow the camera. Call before each frame. */
-  update(camera: Camera, groundAt: ((x: number, z: number) => number) | null): void;
+  /**
+   * Moves the shadow maps to follow the camera. Call before each frame. A
+   * map is drawn again only when its cascade moved or what casts in it
+   * changed (`ShadowCasters`), which is asked only when the preset draws
+   * shadows.
+   */
+  update(camera: Camera, groundAt: ((x: number, z: number) => number) | null, casters: ShadowCasters): void;
+  /** Has the next frame draw every shadow map, as a frame did before they were kept (frame-figures.ts counts such a frame). */
+  redrawShadows(): void;
   /**
    * For tests: draws the preset on screen with or without the sun's shadows, and
    * nothing else changed, so a test can tell a shadow's edge from a thing's
@@ -360,7 +388,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     useSkyEnvironment(env) {
       environment = env;
     },
-    update(cam, groundAt) {
+    update(cam, groundAt, casters) {
       camera = cam;
       const shadows = settings.shadows;
       if (!shadows || !groundAt) {
@@ -370,8 +398,27 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
       cam.getWorldDirection(tmpDir);
       const eye: Vec3 = [cam.position.x, cam.position.y, cam.position.z];
       centres = cascadeCentres(eye, [tmpDir.x, tmpDir.y, tmpDir.z], groundAt, shadows, LIGHTING.sun.direction);
+      const signature = casters.signature();
+      // A cascade with a building going up in it takes the tick, which raises the building, into its signature.
+      const tick = casters.tick;
+      const ticking = shadows.map(() => false);
+      if (tick !== null) {
+        casters.rising((x, y, z) => {
+          for (let i = 0; i < ticking.length; i++) {
+            const at = centres?.[i];
+            const c = shadows[i];
+            if (at && c && !ticking[i]) ticking[i] = acrossSun([x - at[0], y - at[1], z - at[2]]) <= c.range + SHADOWS.risingReach;
+          }
+        });
+      }
       const d = tmpDir.set(...LIGHTING.sun.direction).normalize();
-      centres.forEach((at, i) => cascades.place(i, [at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth], at));
+      centres.forEach((at, i) => {
+        const casting = ticking[i] && tick !== null ? mixSignature(signature, tick) : signature;
+        cascades.place(i, [at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth], at, casting);
+      });
+    },
+    redrawShadows() {
+      cascades.redraw();
     },
     showShadows(on) {
       shadowsShown = on;

@@ -1298,6 +1298,14 @@ export const WATER = {
  * the shadow map's depth. `normalBiasTexels` is how far a receiver is pushed
  * out along its normal before the lookup, in texels of its cascade, so trees
  * do not shadow themselves in stripes at any size of texel.
+ *
+ * A cascade's map is kept until it would come out different
+ * (shadow-cascades.ts). `risingReach` is how far outside a cascade's square,
+ * across the sun's view, a building going up still counts as in it, metres:
+ * past its lot and its shadow, so the cascade is drawn again each frame the
+ * building rises. `keepAlong` is how far, metres, a cascade's centre may move
+ * along the sun's direction before its map is drawn again: such a move
+ * changes no shadow, and the shadow camera's `depth` either side holds it.
  */
 export const SHADOWS = {
   cascades: {
@@ -1312,6 +1320,8 @@ export const SHADOWS = {
     ],
   },
   depth: 1500,
+  risingReach: 300,
+  keepAlong: 100,
   bias: -0.0004,
   normalBiasTexels: 1.1,
 } as const;

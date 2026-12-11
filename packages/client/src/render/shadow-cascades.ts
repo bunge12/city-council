@@ -15,9 +15,21 @@
 // place of its own single shadow map, the way three's CSMShadowNode does. The
 // cascades place themselves here rather than from the view frustum, as
 // CSMShadowNode does, so each one can be snapped to its texel grid.
+//
+// A cascade's map is drawn again only when it would come out different
+// (`place`): when the cascade moved, or when something that casts a shadow
+// changed, which the lighting learns from `casterSignature`
+// (frame-signature.ts). Until then the map and the matrix it was drawn with
+// stay as they were, so the shadows are the ones the last draw gave, and
+// world-locked: a camera standing still over a city that is not changing
+// draws no shadow map at all. A cascade whose texels are wider than a
+// caster's thickest part (`userData.shadowThickness`, metres) leaves that
+// caster out: in it the caster's shadow is under a texel and would only
+// speckle.
 
 import { DirectionalLight, Matrix4, ShadowBaseNode, type DirectionalLightShadow, type Node, type NodeBuilder, type UniformNode } from "three/webgpu";
 import { Fn, If, float, positionWorld, shadow, uniform, vec4 } from "three/tsl";
+import { SHADOWS } from "./config";
 
 /** A cascade's own light: never added to the scene, only placed for its shadow camera. */
 interface CascadeLight {
@@ -30,7 +42,18 @@ interface CascadeLight {
   on: UniformNode<"float", number>;
   /** How far inside its square a fragment must be to take this cascade, in the square's [0, 1] units. */
   edge: UniformNode<"float", number>;
+  /** The side of one of its texels, metres, or 0 when off. */
+  texel: number;
+  /** Where its map was last drawn from, and the casters' signature then; null until it is drawn after a `configure`. */
+  drawn: { at: readonly [number, number, number]; casters: number } | null;
+  /** The render-object function three gave its last draw, and the one that leaves the thin casters out of it. */
+  filter: { base: ShadowRenderObject; thin: ShadowRenderObject } | null;
 }
+
+type ShadowRenderObject = ReturnType<ShadowBaseNode["getShadowRenderObjectFunction"]>;
+
+/** The `userData` key a caster gives its thickest part by, in metres: a cascade with wider texels leaves it out. */
+export const SHADOW_THICKNESS = "shadowThickness";
 
 /** A cascade's square edge left out, in texels: the filter reads a texel either side. */
 const EDGE_TEXELS = 2;
@@ -47,7 +70,7 @@ export class CascadeShadowNode extends ShadowBaseNode {
       light.name = `${sun.name} cascade ${i}`;
       light.castShadow = true;
       light.shadow = sun.shadow.clone() as DirectionalLightShadow;
-      this.cascades.push({ light, node: null, matrix: uniform(new Matrix4()), on: uniform(0), edge: uniform(0) });
+      this.cascades.push({ light, node: null, matrix: uniform(new Matrix4()), on: uniform(0), edge: uniform(0), texel: 0, drawn: null, filter: null });
     }
   }
 
@@ -59,8 +82,11 @@ export class CascadeShadowNode extends ShadowBaseNode {
     const c = this.cascades[i];
     if (!c) return;
     const s = c.light.shadow;
+    // Drawn again at the next `place`, whatever it says: the square or the map changed.
+    c.drawn = null;
     if (!size) {
       c.on.value = 0;
+      c.texel = 0;
       s.autoUpdate = false;
       s.needsUpdate = false;
       s.mapSize.set(1, 1);
@@ -72,17 +98,39 @@ export class CascadeShadowNode extends ShadowBaseNode {
       return;
     }
     c.on.value = 1;
-    s.autoUpdate = true;
+    // Drawn when `place` asks, not every frame.
+    s.autoUpdate = false;
+    s.needsUpdate = true;
     s.normalBias = size.normalBias;
     s.mapSize.set(size.mapSize, size.mapSize);
     c.edge.value = EDGE_TEXELS / size.mapSize;
+    c.texel = (2 * size.range) / size.mapSize;
+    // The matrix the shader picks with is set again at the next `place`, which comes before the next draw.
     square(s.camera, size.range);
   }
 
-  /** Stands cascade `i`'s shadow camera at `from`, looking at `at`, and keeps the matrix the shader picks with. */
-  place(i: number, from: readonly [number, number, number], at: readonly [number, number, number]): void {
+  /**
+   * Stands cascade `i`'s shadow camera at `from`, looking at `at`, keeps the
+   * matrix the shader picks with, and has its map drawn in the next frame,
+   * unless the map already holds the shadows from there: drawn with the same
+   * `casters` signature from an `at` on the same texel across the sun's view,
+   * no more than `SHADOWS.keepAlong` away along it. A move along the sun's
+   * direction changes no shadow, only how deep the shadow camera stands, and
+   * its `depth` either side holds it. Then the camera stays where it drew
+   * them, so the map and the matrix still agree.
+   *
+   * A placed map is drawn by three in the next frame that renders the scene
+   * (ShadowNode.updateBefore), once per node frame: a cascade moves only when
+   * the camera did, which starts a new frame, so it is never moved after its
+   * frame's draw and then read with the new matrix.
+   */
+  place(i: number, from: readonly [number, number, number], at: readonly [number, number, number], casters: number): void {
     const c = this.cascades[i];
     if (!c) return;
+    const d = c.drawn;
+    if (d && d.casters === casters && sameTexel(d.at, at, from, c.texel)) return;
+    c.drawn = { at: [at[0], at[1], at[2]], casters };
+    c.light.shadow.needsUpdate = true;
     c.light.position.set(...from);
     c.light.target.position.set(...at);
     c.light.updateMatrixWorld();
@@ -91,8 +139,13 @@ export class CascadeShadowNode extends ShadowBaseNode {
     c.matrix.value.copy(c.light.shadow.matrix);
   }
 
+  /** Has every cascade's map drawn again at its next `place`, wherever it stands: for a frame that must draw them (`View.frameFigures`). */
+  redraw(): void {
+    for (const c of this.cascades) c.drawn = null;
+  }
+
   override setup(builder: NodeBuilder): Node {
-    const lookups = this.cascades.map((c) => (c.node ??= shadow(c.light, c.light.shadow)));
+    const lookups = this.cascades.map((c) => (c.node ??= leaveOutThin(c, shadow(c.light, c.light.shadow))));
     return Fn(() => {
       this.setupShadowPosition(builder);
       const lit = vec4(1, 1, 1, 1).toVar("cascadeShadow");
@@ -126,9 +179,58 @@ export class CascadeShadowNode extends ShadowBaseNode {
     for (const c of this.cascades) {
       c.node?.dispose();
       c.node = null;
+      c.drawn = null;
+      c.filter = null;
     }
     super.dispose();
   }
+}
+
+/**
+ * Whether `at` is on the texel `was` was on, across the view of a light
+ * shining from `from` to `at`, and within `SHADOWS.keepAlong` of it along the
+ * light. Centres are snapped to their texel grid (lighting.ts), so a move
+ * across the light is a whole number of texels or none.
+ */
+function sameTexel(was: readonly [number, number, number], at: readonly [number, number, number], from: readonly [number, number, number], texel: number): boolean {
+  const lx = from[0] - at[0];
+  const ly = from[1] - at[1];
+  const lz = from[2] - at[2];
+  const length = Math.hypot(lx, ly, lz);
+  if (length === 0) return false;
+  const ox = at[0] - was[0];
+  const oy = at[1] - was[1];
+  const oz = at[2] - was[2];
+  const along = (ox * lx + oy * ly + oz * lz) / length;
+  if (Math.abs(along) > SHADOWS.keepAlong) return false;
+  const across = Math.hypot(ox - (along * lx) / length, oy - (along * ly) / length, oz - (along * lz) / length);
+  return across < texel / 4;
+}
+
+/**
+ * Has `node`, cascade `c`'s shadow map, leave out each caster whose
+ * `userData.shadowThickness` is under `c`'s texel. three asks the node for
+ * the function that draws each object into the map at every draw
+ * (ShadowNode.updateShadow); it is wrapped once for each function three
+ * gives, and only casters that say how thick they are are looked at.
+ */
+function leaveOutThin(c: CascadeLight, node: ReturnType<typeof shadow>): ReturnType<typeof shadow> {
+  const n = node as unknown as ShadowBaseNode;
+  if (typeof n.getShadowRenderObjectFunction !== "function") throw new Error("three's shadow node has no getShadowRenderObjectFunction: see leaveOutThin");
+  const own = n.getShadowRenderObjectFunction.bind(n);
+  n.getShadowRenderObjectFunction = (renderer, s) => {
+    const base = own(renderer, s);
+    if (c.filter?.base !== base) {
+      const thin: ShadowRenderObject = (object, ...rest) => {
+        const thick: unknown = object.userData[SHADOW_THICKNESS];
+        if (typeof thick === "number" && thick < c.texel) return;
+        base(object, ...rest);
+      };
+      c.filter = { base, thin };
+    }
+    return c.filter.thin;
+  };
+  return node;
 }
 
 /** Sets an orthographic shadow camera to a square `half` metres either side of its axis. */
