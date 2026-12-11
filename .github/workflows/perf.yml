@@ -69,10 +69,12 @@ jobs:
           fi
           echo "perf: $perf, evidence: $evidence"
           # The runners: three for perf and three for evidence, perf's planned at
-          # about ten minutes and evidence's at about fifteen, most of it the
-          # look lab (node scripts/e2e-shard.mjs --list 3 --project perf, and
-          # --project evidence). Two evidence runners took 50 minutes on a slow
-          # one, past the limit of its Playwright run (#711).
+          # about ten minutes and evidence's at about forty, most of it the
+          # look lab on WebGPU (node scripts/e2e-shard.mjs --list 3 --project perf,
+          # and --project evidence). Two evidence runners took 50 minutes on a slow
+          # one, past the limit of its Playwright run (#711). The look lab's
+          # seconds, guessed in #712, were under a third of what it took after
+          # #717, #725 and #729, and a slow runner passed its limit again (#730).
           runners=""
           if [ "$perf" = true ]; then
             for i in 1 2 3; do runners="$runners{\"id\":\"perf-$i\",\"project\":\"perf\",\"files\":\"$i/3\"},"; done
