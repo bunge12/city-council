@@ -105,32 +105,38 @@ async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<vo
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
-/** The overlays, each with how it is turned on and off and what says it is drawn. */
 /**
  * The overlays, each with how it is turned on and off, what says it is drawn,
- * and the fewest pixels it must put in its legend's colours. The cells fill
- * the district band's view. Traffic is in the legend's colours only on the
- * city band's lines, a pixel or two wide: the street and district bands
- * light it on the road surface, at Low as at Balanced. On the development
- * container Balanced put 82,581, 203,657 and 975 there, and Low the same to
- * a pixel (#657).
+ * the heights it is counted from, and the fewest pixels it must put in its
+ * legend's colours. The cells fill the district band's view. Traffic is in
+ * the legend's colours only on the city band's lines, a pixel or two wide:
+ * the street and district bands light it on the road surface, at Low as at
+ * Balanced. On the development container Balanced put 82,581, 203,657 and
+ * 975 there, and Low the same to a pixel (#657). Zoning from the city band
+ * and traffic from the district band put none there at either preset, so
+ * they are not counted: Balanced matching Low's none checks nothing, and
+ * each view costs seconds of rendering on a slow runner (#737).
  */
 const OVERLAYS = [
-  { name: "zoning", toggle: (page: Page) => page.keyboard.press("k"), on: "zoning", least: 20_000 },
-  { name: "land value", toggle: (page: Page) => page.locator("#overlay-landValue").click(), on: "landValue", least: 20_000 },
-  { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", least: 300 },
+  { name: "zoning", toggle: (page: Page) => page.keyboard.press("k"), on: "zoning", heights: [900], least: 20_000 },
+  { name: "land value", toggle: (page: Page) => page.locator("#overlay-landValue").click(), on: "landValue", heights: [900, 3200], least: 20_000 },
+  { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", heights: [3200], least: 300 },
 ] as const;
 
-/** Each overlay at each height: the pixels in its legend's colours with it on, less those with it off. */
+/**
+ * Each overlay at each of its heights: the pixels in its legend's colours with it on, less those with it off. The
+ * view with no overlay is taken once a height, for all the overlays counted there: the sim is held, so it is the same.
+ */
 async function countAll(page: Page, testInfo: TestInfo, preset: string, results: string[]): Promise<Map<string, number>> {
   const x = 5592;
   const z = (OFFICES_Z + TOWERS_Z) / 2;
   const counts = new Map<string, number>();
-  for (const overlay of OVERLAYS) {
-    for (const height of HEIGHTS) {
-      await look(page, x, z, height);
-      const band = await page.evaluate(() => document.body.dataset["zoomBand"]);
-      const off = decodePng(await canvasShot(page));
+  for (const height of HEIGHTS) {
+    await look(page, x, z, height);
+    const band = await page.evaluate(() => document.body.dataset["zoomBand"]);
+    const off = decodePng(await canvasShot(page));
+    for (const overlay of OVERLAYS) {
+      if (!(overlay.heights as readonly number[]).includes(height)) continue;
       await page.locator("#view").focus();
       await overlay.toggle(page);
       await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"])).toBe(overlay.on);
@@ -152,7 +158,7 @@ async function countAll(page: Page, testInfo: TestInfo, preset: string, results:
   return counts;
 }
 
-/** Heights the overlays are counted from: the district band, and the city band, where traffic shows unlit. */
+/** Heights the overlays are counted from: the district band, and the city band, where traffic shows unlit. Each overlay names its own. */
 const HEIGHTS = [900, 3200] as const;
 
 test("at Balanced, the zoning, land value and traffic overlays each show their legend's colours on the map as at Low", async ({ page }, testInfo) => {
@@ -177,11 +183,11 @@ test("at Balanced, the zoning, land value and traffic overlays each show their l
   const report = results.join("\n");
   for (const overlay of OVERLAYS) {
     // Many pixels in the legend's colours at Balanced, from one view or the other.
-    const best = Math.max(...HEIGHTS.map((h) => balanced.get(`${overlay.name} ${h}`) ?? 0));
+    const best = Math.max(...overlay.heights.map((h) => balanced.get(`${overlay.name} ${h}`) ?? 0));
     expect(best, `${overlay.name}\n${report}`).toBeGreaterThan(overlay.least);
     // And as many as Low puts there from each view, to a few pixels of antialiasing: an overlay graded and tone
     // mapped falls off its legend's colours, and the count with it.
-    for (const h of HEIGHTS) {
+    for (const h of overlay.heights) {
       const want = low.get(`${overlay.name} ${h}`) ?? 0;
       expect(balanced.get(`${overlay.name} ${h}`) ?? 0, `${overlay.name}, ${h} m\n${report}`).toBeGreaterThanOrEqual(Math.floor(want * 0.95));
     }
