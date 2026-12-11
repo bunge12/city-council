@@ -62,6 +62,7 @@ import {
 } from "three/tsl";
 import { Color, type Node } from "three/webgpu";
 import { FACADES } from "./config";
+import { physicalOnly } from "./materials";
 import { FACADE } from "../theme/model";
 import { gridLineD, tableCell, tableNoise } from "./noise";
 
@@ -410,10 +411,12 @@ export function facadeLook(i: FacadeInput): FacadeLook {
   })();
   const p = look.w;
   const r = floor(p.div(1024));
+  // The facades are on only where the materials are physically based (Balanced and High), so Low's Lambert shader
+  // leaves them out and keeps Low's pattern: no facade code to compile or skip there.
   return {
-    colour: look.xyz,
-    roughness: r.div(1023),
-    metalness: p.sub(r.mul(1024)).div(1023),
+    colour: physicalOnly(i.low.colour, look.xyz),
+    roughness: physicalOnly(i.low.roughness, r.div(1023)),
+    metalness: physicalOnly(i.low.metalness, p.sub(r.mul(1024)).div(1023)),
   };
 }
 

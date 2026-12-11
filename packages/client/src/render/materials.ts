@@ -17,7 +17,7 @@
 // (look-slice.ts, M5.5-02), which made the physically based material only
 // with `?look=slice`.
 
-import { float, uniform } from "three/tsl";
+import { float, Fn, uniform } from "three/tsl";
 import { BasicEnvironmentNode, MeshStandardNodeMaterial, NodeMaterial, PhongLightingModel, PhysicalLightingModel, type Node, type NodeBuilder } from "three/webgpu";
 
 /** The parameters a lit material takes: those of a standard material. */
@@ -146,4 +146,13 @@ export function physicalTwin(m: LitMaterial, physical: boolean): LitMaterial {
 /** True for a material `litMaterial` made. */
 export function isLitMaterial(m: unknown): m is LitMaterial {
   return m instanceof LitMaterial;
+}
+
+/**
+ * `physical` in the physically based shader of a lit material and `lambert` in every other shader, Lambert's
+ * included: chosen while the shader is built, so a look drawn only above Low (the facades, facades.ts) is no
+ * part of Low's shader, which then compiles and draws as it did without it.
+ */
+export function physicalOnly<T extends Node>(lambert: T, physical: T): T {
+  return Fn((builder: NodeBuilder) => (isLitMaterial(builder.material) && builder.material.physical ? physical : lambert))() as unknown as T;
 }

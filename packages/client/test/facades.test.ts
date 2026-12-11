@@ -24,6 +24,14 @@ describe("the facade shaders' presets", () => {
     expect(featureOn("rooms", "high", "webgpu")).toBe(true);
   });
 
+  it("draw only where the materials are physically based, whose shader alone carries them", () => {
+    for (const preset of ["low", "balanced", "high"] as const) {
+      for (const backend of ["webgl2", "webgpu"] as const) {
+        if (featureOn("facades", preset, backend)) expect(featureOn("physicalMaterials", preset, backend)).toBe(true);
+      }
+    }
+  });
+
   it("switch with one uniform each", () => {
     setFacades(true);
     setRooms(true);
