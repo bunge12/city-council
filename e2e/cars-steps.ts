@@ -58,6 +58,7 @@ declare const window: {
       tripPops(origin: number, destination: number, period: number, count: number): Promise<{ tick: number; result: { ok: boolean; pop: ArrayLike<number>; home: ArrayLike<number>; place: ArrayLike<number> } }>;
     };
     camera: Promise<{
+      lastPick: unknown;
       rig: { setPose(position: Vec3, target: Vec3): void; pose: { target: { x: number; z: number } } };
       project(x: number, y: number, z: number): { x: number; y: number };
     }>;
@@ -90,6 +91,10 @@ async function lookAt(page: Page, x: number, z: number, height: number, back = 0
  * opened, as it is now, or null. On a slow runner the car can move on
  * between being found and the click, and since cars queue (#547) the panel
  * may open for the car behind it, so the caller checks the car it gets.
+ * Whether the click opened a panel is read once the page has handled it,
+ * counted in frames, not waited for in wall time: a frame takes most of a
+ * second on a slow runner, and a wait of a second there counted clicks that
+ * opened the panel as misses until every try was spent.
  */
 async function clickCar(page: Page, id: number): Promise<CarRow | null> {
   // A panel still open from an earlier click names its car until the new one opens. Read first: the
@@ -106,21 +111,25 @@ async function clickCar(page: Page, id: number): Promise<CarRow | null> {
     camera.rig.setPose([car.x, car.y + 90, car.z + 4], [car.x, car.y, car.z]);
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))));
     const now = find();
+    // Unset, so the page says when it has handled the click.
+    camera.lastPick = undefined;
     return now ? camera.project(now.x, now.y + 0.8, now.z) : null;
   }, id);
   if (!at) return null;
   await page.mouse.click(at.x, at.y);
-  const opened = await page
-    .waitForFunction(
-      ({ id, before }) => {
-        const now = document.querySelector("#car-panel")?.getAttribute("data-car") ?? null;
-        return now !== null && (now !== before || now === String(id)) ? now : null;
-      },
-      { id, before },
-      { timeout: 1_000 },
-    )
-    .then((h) => h.jsonValue())
-    .catch(() => null);
+  // The page picks the car and opens its panel in the same call that sets `lastPick`, and the panel is drawn
+  // before the next frame. A click the map did not get, under a window, sets no pick: a few frames, then a miss.
+  const opened = await page.evaluate(
+    async ({ id, before }) => {
+      const camera = await window.cityCouncil.camera;
+      const frame = () => new Promise((done) => requestAnimationFrame(() => done(null)));
+      for (let k = 0; k < 10 && camera.lastPick === undefined; k++) await frame();
+      await frame();
+      const now = document.querySelector("#car-panel")?.getAttribute("data-car") ?? null;
+      return now !== null && (now !== before || now === String(id)) ? now : null;
+    },
+    { id, before },
+  );
   if (opened === null) return null;
   return page.evaluate((id) => window.cityCouncil.cars().cars.find((c) => String(c.id) === id) ?? null, opened);
 }
