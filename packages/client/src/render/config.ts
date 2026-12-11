@@ -205,6 +205,11 @@ export const STREET_PROPS = {
     fromLamp: 3,
     species: { locust: 0.6, plane: 0.4 },
     height: { least: 7, most: 10.5 },
+    /**
+     * Drawn in the chunks with any of their square within this many metres of the camera across the ground, as the
+     * sidewalks they stand on are (`ROADS.sidewalks.drawWithin`): further out they would double the trees drawn.
+     */
+    drawWithin: 600,
   },
   /** Fire hydrants, `inset` metres onto the sidewalk from the kerb, at least `fromLamp` along the road from a street light. */
   hydrants: {

@@ -32,7 +32,7 @@ import {
   Vector3,
 } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Terrain } from "@city-council/sim";
+import { CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { CANOPY_TREES, DECOR, GROUND_COVER, MATERIALS, STREET_PROPS } from "./config";
 import { DECOR_STRIDE, cellHash, joinInstances, placeDecor, withoutDropped, yardTrees, type DecorInstances } from "./decor";
@@ -256,6 +256,13 @@ export function broadleafSpecies(seed: number, x: number, z: number): TreeSpecie
   return weights[weights.length - 1]?.[0] ?? "plane";
 }
 
+/** Ground distance from `eye` to the nearest point of the chunk centred on `centre`. */
+function groundReach(eye: Vector3, centre: Vector3): number {
+  const dx = Math.max(0, Math.abs(eye.x - centre.x) - CHUNK_SIZE / 2);
+  const dz = Math.max(0, Math.abs(eye.z - centre.z) - CHUNK_SIZE / 2);
+  return Math.hypot(dx, dz);
+}
+
 /** The species a street tree at (x, z) is, by `STREET_PROPS.trees.species`' weights. */
 export function streetSpecies(seed: number, x: number, z: number): TreeSpecies {
   const weights = Object.entries(STREET_PROPS.trees.species) as [TreeSpecies, number][];
@@ -467,7 +474,8 @@ export function createDecorLayer(
         }
         mesh.name = `${along ? "street " : ""}${species} ${l}`;
         if (along) {
-          mesh.visible = band === "street";
+          // The update shows them where the camera is near enough.
+          mesh.visible = false;
           street.push(mesh);
         }
         mesh.castShadow = true;
@@ -597,7 +605,9 @@ export function createDecorLayer(
           });
         }
         if (slot.grass) slot.grass.visible = wantGrass;
-        if (slot.trees && wantTrees) next.trees += slot.treeCount - (band === "street" ? 0 : slot.streetCount);
+        const wantStreet = wantTrees && band === "street" && groundReach(eye, slot.centre) <= STREET_PROPS.trees.drawWithin;
+        for (const mesh of slot.street) mesh.visible = wantStreet;
+        if (slot.trees && wantTrees) next.trees += slot.treeCount - (wantStreet ? 0 : slot.streetCount);
         if (slot.grass && wantGrass) next.grass += slot.grassCount;
       });
       shown = next;
@@ -644,7 +654,8 @@ export function createDecorLayer(
     setBand(next) {
       if (next === band) return;
       band = next;
-      for (const slot of slots) for (const mesh of slot.street) mesh.visible = band === "street";
+      // Out of the street band at once; into it, the next update shows those near enough.
+      if (band !== "street") for (const slot of slots) for (const mesh of slot.street) mesh.visible = false;
     },
     setVisible(on) {
       root.visible = on;
