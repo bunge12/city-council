@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DirectionalLight, Vector3, Vector4 } from "three/webgpu";
+import { DirectionalLight, Mesh, PCFShadowMap, Scene, Vector3, Vector4 } from "three/webgpu";
 import { LIGHTING, SHADOWS } from "../src/render/config";
 import { cascadeCentres, cascadeTexel, snapToTexels, type Vec3 } from "../src/render/lighting";
-import { CascadeShadowNode, useCascades } from "../src/render/shadow-cascades";
+import { CascadeShadowNode, SHADOW_THICKNESS, useCascades } from "../src/render/shadow-cascades";
 import type { Cascade } from "../src/render/presets";
 
 const PRESETS: readonly (readonly Cascade[])[] = [SHADOWS.cascades.balanced, SHADOWS.cascades.high];
@@ -127,7 +127,9 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     expect([s.camera.left, s.camera.right, s.camera.top, s.camera.bottom]).toEqual([-80, 80, 80, -80]);
     expect(s.mapSize.x).toBe(2048);
     expect(s.normalBias).toBe(0.1);
-    expect(s.autoUpdate).toBe(true);
+    // Drawn when `place` asks, starting with the next frame.
+    expect(s.autoUpdate).toBe(false);
+    expect(s.needsUpdate).toBe(true);
     expect(nth(node.cascades, 0).on.value).toBe(1);
     expect(nth(node.cascades, 0).edge.value).toBeCloseTo(2 / 2048);
 
@@ -144,7 +146,7 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1 });
     const at: Vec3 = [50, 10, -20];
     const d = new Vector3(...sun).normalize().multiplyScalar(SHADOWS.depth);
-    node.place(0, [at[0] + d.x, at[1] + d.y, at[2] + d.z], at);
+    node.place(0, [at[0] + d.x, at[1] + d.y, at[2] + d.z], at, 0);
     const m = nth(node.cascades, 0).matrix.value;
     const centre = new Vector4(...at, 1).applyMatrix4(m);
     expect(centre.x).toBeCloseTo(0.5);
@@ -153,5 +155,96 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     const edge = new Vector3(...at).addScaledVector(right, 100);
     const e = new Vector4(edge.x, edge.y, edge.z, 1).applyMatrix4(m);
     expect(Math.min(Math.abs(e.x), Math.abs(e.x - 1))).toBeLessThan(1e-6);
+  });
+
+  /** A cascade configured and placed at `at` with `casters`, its map then drawn (three clears `needsUpdate` once it draws). */
+  function drawnAt(node: CascadeShadowNode, at: Vec3, casters: number): void {
+    const d = new Vector3(...sun).normalize().multiplyScalar(SHADOWS.depth);
+    node.place(0, [at[0] + d.x, at[1] + d.y, at[2] + d.z], at, casters);
+    nth(node.cascades, 0).light.shadow.needsUpdate = false;
+  }
+
+  it("keeps a map drawn from where the cascade stands while the casters do not change, and draws it again when either does", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1 });
+    const c = nth(node.cascades, 0);
+    drawnAt(node, [50, 10, -20], 7);
+    const matrix = c.matrix.value.clone();
+    const position = c.light.position.clone();
+
+    node.place(0, [0, 0, 0], [50, 10, -20], 7);
+    expect(c.light.shadow.needsUpdate).toBe(false);
+    // The camera stays where it drew the map, so the map and the matrix the shader reads still agree.
+    expect(c.light.position.equals(position)).toBe(true);
+    expect(c.matrix.value.equals(matrix)).toBe(true);
+
+    node.place(0, [0, 0, 0], [50, 10, -20], 8);
+    expect(c.light.shadow.needsUpdate, "the casters changed").toBe(true);
+
+    drawnAt(node, [50, 10, -20], 8);
+    drawnAt(node, [50, 10, -20], 8);
+    expect(c.light.shadow.needsUpdate).toBe(false);
+    node.place(0, [0, 0, 0], [51, 10, -20], 8);
+    expect(c.light.shadow.needsUpdate, "the cascade moved").toBe(true);
+    expect(c.matrix.value.equals(matrix)).toBe(false);
+  });
+
+  it("draws every map again after a redraw or a new square, wherever it stands", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1 });
+    const c = nth(node.cascades, 0);
+    drawnAt(node, [50, 10, -20], 7);
+    node.redraw();
+    node.place(0, [0, 0, 0], [50, 10, -20], 7);
+    expect(c.light.shadow.needsUpdate).toBe(true);
+
+    drawnAt(node, [50, 10, -20], 7);
+    node.configure(0, { range: 300, mapSize: 1024, normalBias: 0.1 });
+    c.light.shadow.needsUpdate = false;
+    node.place(0, [0, 0, 0], [50, 10, -20], 7);
+    expect(c.light.shadow.needsUpdate).toBe(true);
+  });
+
+  it("leaves a caster thinner than a cascade's texels out of that cascade's map, and keeps it in a finer one", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 2);
+    node.configure(0, { range: 300, mapSize: 2048, normalBias: 0.1 });
+    node.configure(1, { range: 1200, mapSize: 2048, normalBias: 0.1 });
+    // Builds each cascade's map and lookup, as a material's build does.
+    node.setup({ material: null } as never);
+    const drawn: string[] = [];
+    const renderer = { shadowMap: { type: PCFShadowMap }, renderObject: (o: { name: string }) => drawn.push(o.name) } as never;
+    const thin = Object.assign(new Mesh(), { name: "signal", castShadow: true });
+    thin.userData[SHADOW_THICKNESS] = 0.4;
+    const plain = Object.assign(new Mesh(), { name: "tree", castShadow: true });
+    for (const c of node.cascades) {
+      const lookup = c.node as unknown as { getShadowRenderObjectFunction(r: never, s: unknown): (...args: unknown[]) => void };
+      const draw = lookup.getShadowRenderObjectFunction(renderer, c.light.shadow);
+      expect(lookup.getShadowRenderObjectFunction(renderer, c.light.shadow), "made once").toBe(draw);
+      drawn.length = 0;
+      for (const o of [thin, plain]) draw(o, new Scene(), null, null, null, null, null);
+      // 300 m at 2048 texels is 0.29 m a texel, which a 0.4 m head covers; 1200 m is 1.17 m, which it does not.
+      expect(drawn, `${(2 * (c === nth(node.cascades, 0) ? 300 : 1200)) / 2048} m texels`).toEqual(c === nth(node.cascades, 0) ? ["signal", "tree"] : ["tree"]);
+    }
+  });
+
+  it("keeps a map when the centre moves only along the sun's direction, within its reach, and draws it again for a texel across", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1 });
+    const c = nth(node.cascades, 0);
+    const d = new Vector3(...sun).normalize();
+    const at: Vec3 = [50, 10, -20];
+    drawnAt(node, at, 7);
+    const place = (shift: Vector3) => {
+      const to = new Vector3(...at).add(shift);
+      const from = to.clone().addScaledVector(d, SHADOWS.depth);
+      node.place(0, [from.x, from.y, from.z], [to.x, to.y, to.z], 7);
+      return c.light.shadow.needsUpdate;
+    };
+    expect(place(d.clone().multiplyScalar(3.7)), "3.7 m along the sun").toBe(false);
+    expect(place(d.clone().multiplyScalar(-SHADOWS.keepAlong + 1)), "just within keepAlong").toBe(false);
+    expect(place(d.clone().multiplyScalar(SHADOWS.keepAlong + 1)), "past keepAlong").toBe(true);
+    drawnAt(node, at, 7);
+    const { right } = lightAxes();
+    expect(place(right.clone().multiplyScalar((2 * 100) / 1024)), "a texel across").toBe(true);
   });
 });

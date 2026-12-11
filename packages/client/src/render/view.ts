@@ -33,8 +33,8 @@ import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshe
 import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
-import { frameSignature } from "./frame-signature";
-import { createLighting, skyColour, type LightingReport } from "./lighting";
+import { casterSignature, frameSignature } from "./frame-signature";
+import { createLighting, skyColour, type LightingReport, type ShadowCasters } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
@@ -188,7 +188,9 @@ export interface View {
   /**
    * Counts what the next frame of the animation loop draws (M5.5-01):
    * passes, full-screen passes, render target bytes, draw calls and
-   * triangles. That frame is drawn even under cheap frames. For the look lab.
+   * triangles. That frame is drawn even under cheap frames, and draws every
+   * shadow map, which other frames draw only when they changed, so the
+   * figures are a frame's at its dearest. For the look lab and the budgets.
    */
   frameFigures(): Promise<FrameFigures>;
   /** Switches the lighting to a graphics preset once its shaders are compiled. */
@@ -538,10 +540,28 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     return yes;
   }
 
-  /** Draws the frame, or under cheap frames only when something changed. A flush always draws. */
-  function draw(always: boolean): FrameStats {
+  /**
+   * What casts a shadow now, for the lighting, which draws a shadow map again
+   * only when its cascade moved or what casts in it changed. The buildings
+   * going up and the construction tick, which raises them in the shader, let
+   * it draw again each frame only the cascades a building rises in.
+   */
+  const casters: ShadowCasters = {
+    signature: () => casterSignature(scene),
+    rising: (visit) => terrainRoot?.buildings?.forEachRising(visit),
+    tick: null,
+  };
+
+  /**
+   * Draws the frame, or under cheap frames only when something changed. A
+   * flush always draws. With `shadows` every shadow map is drawn again,
+   * whether or not anything moved, as a counted frame does.
+   */
+  function draw(always: boolean, shadows = false): FrameStats {
     const shown = terrainRoot?.terrain;
-    lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null);
+    if (shadows) lighting.redrawShadows();
+    casters.tick = gameTick;
+    lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null, casters);
     const fresh = !cheapFrames || changed();
     const drawn = fresh || always;
     if (drawn) {
@@ -590,7 +610,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (counting) figures.begin();
     let stats: FrameStats;
     try {
-      stats = draw(counting !== null);
+      // A counted frame draws its shadow maps, so its figures are those of a frame that does (frame-budgets.json).
+      stats = draw(counting !== null, counting !== null);
     } finally {
       if (counting) counting(figures.end());
     }
