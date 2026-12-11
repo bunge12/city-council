@@ -107,6 +107,7 @@ import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
 import { facadeLook, shopSeed } from "./facades";
+import { SHADOW_UNFADED } from "./shadow-cascades";
 import { gridLine, tableNoise } from "./noise";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
@@ -713,8 +714,12 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   }
   // After the instance's matrix, which turns about y only, so down is down.
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
-  // A mask and not an opacity: three.js reads it in the shadow pass too, so a fading form's shadow fades with it.
+  // A mask and not an opacity, so a fading form leaves the pixels the other form takes.
   m.maskNode = kept(fade).greaterThan(0.5).and(rise.keep);
+  // Its shadow is the whole form's while it fades: the forms a chunk changes between are the same buildings, so
+  // the two shadows over each other during the fade are either one's, and a shadow map need not be drawn again for
+  // each step of a fade (#741). The casters' signature leaves the fade out to match (`SHADOW_UNFADED`).
+  m.maskShadowNode = rise.keep;
   return m;
 }
 
@@ -775,6 +780,8 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const shown = kept(objectFade()).greaterThan(0.5);
   if (!tick) {
     m.maskNode = shown;
+    // Its shadow whole while it fades, as the full form's (`buildingMaterial`).
+    m.maskShadowNode = float(1).greaterThan(0);
     return m;
   }
   // A chunk with a building under construction (issue 136): each vertex's builtAt, its building's height and its own height in its model.
@@ -782,6 +789,7 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const rise = rising(tick, r.x, r.y, r.z);
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
   m.maskNode = shown.and(rise.keep);
+  m.maskShadowNode = rise.keep;
   return m;
 }
 
@@ -1152,6 +1160,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     mesh.name = `buildings ${key}`;
     mesh.count = 0;
     mesh.castShadow = true;
+    mesh.userData[SHADOW_UNFADED] = ["buildingFade"];
     mesh.receiveShadow = true;
     // The instances spread over the chunks near the camera: one bounding sphere would cull little.
     mesh.frustumCulled = false;
@@ -1173,6 +1182,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     mesh.name = "scaffolding";
     mesh.count = 0;
     mesh.castShadow = true;
+    mesh.userData[SHADOW_UNFADED] = ["scaffoldFade"];
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
@@ -1199,6 +1209,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     if (form !== "flat") {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.userData[SHADOW_UNFADED] = [];
     } else {
       // Nothing in the city band casts a shadow. Over the cells, which draw at 1.5, and under the roads at 2.
       mesh.castShadow = false;

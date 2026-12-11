@@ -164,7 +164,10 @@ export function scaffoldMaterial(tick: F, kept: (fade: Node<"float">) => Node<"f
   m.colorNode = mix(linear(CONSTRUCTION.boardColour), linear(CONSTRUCTION.poleColour), pole);
   const lattice = max(pole, board).greaterThan(0.5);
   // The scaffolding stands from the ground up to its share: rising, it grows from the bottom, and coming down, it goes from the top.
-  m.maskNode = lattice.and(float(up).lessThanEqual(float(standing).mul(height))).and(standing.greaterThan(0)).and(kept(fade).greaterThan(0.5));
+  const stands = lattice.and(float(up).lessThanEqual(float(standing).mul(height))).and(standing.greaterThan(0));
+  m.maskNode = stands.and(kept(fade).greaterThan(0.5));
+  // Its shadow is whole while its chunk changes form, as the buildings' are (building-meshes.ts, `buildingMaterial`).
+  m.maskShadowNode = stands;
   return m;
 }
 

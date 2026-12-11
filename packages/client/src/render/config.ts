@@ -1314,6 +1314,13 @@ export const WATER = {
  * building rises. `keepAlong` is how far, metres, a cascade's centre may move
  * along the sun's direction before its map is drawn again: such a move
  * changes no shadow, and the shadow camera's `depth` either side holds it.
+ * `slackTexels` is the margin each map is drawn with on every side, in its
+ * own texels, so its side is `mapSize` plus twice that at the same texel
+ * size: the map is kept while its square moves less than the margin across
+ * the sun's view, and a fragment still takes the cascade only inside the
+ * square (#741). 128 texels is 10 m at High's nearest cascade and 150 m at
+ * its furthest, so a pan across a downtown at street level draws the far
+ * map about once a second rather than every frame.
  */
 export const SHADOWS = {
   cascades: {
@@ -1330,6 +1337,7 @@ export const SHADOWS = {
   depth: 1500,
   risingReach: 300,
   keepAlong: 100,
+  slackTexels: 128,
   bias: -0.0004,
   normalBiasTexels: 1.1,
 } as const;

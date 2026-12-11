@@ -34,7 +34,7 @@ import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { setFacades, setRooms } from "./facades";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
-import { casterSignature, frameSignature } from "./frame-signature";
+import { findCasters, frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport, type ShadowCasters } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
@@ -508,7 +508,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
     terrainRoot?.decor.update(camera.position, flush ? Infinity : undefined);
     terrainRoot?.cells?.update(camera.position, flush ? Infinity : CELLS.buildBudgetMs);
-    terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs);
+    // Metres a pixel spans a metre from the camera, on the canvas as drawn: where a traffic light's head is under one, it is not drawn.
+    const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, canvas.height);
+    terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
   }
 
   /** Whether every build queue is empty: buildings, their forms and fades, the decoration in range, and the overlay's cells while it is shown. */
@@ -550,7 +552,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    * it draw again each frame only the cascades a building rises in.
    */
   const casters: ShadowCasters = {
-    signature: () => casterSignature(scene),
+    find: () => findCasters(scene),
     rising: (visit) => terrainRoot?.buildings?.forEachRising(visit),
     tick: null,
   };
