@@ -1,17 +1,14 @@
 // The vertical slice's surfaces (M5.5-02, #655; look-slice.ts says what the
-// slice is and how it goes away): the walls, glass, roofs and paint of
+// slice is and how it goes away): the glass, roofs, cladding and paint of
 // buildings, and the slice's muted greens. Only used with `?look=slice`. Its
 // asphalt, sidewalk flags and worn paint moved to road-materials.ts, which
 // draws every road at Balanced and High (M5.5-07), and its lawns to the
 // buildings' material, which draws every lot's ground (M5.5-09).
 //
-// The curtain wall's colours are ported from Slop New York
-// (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT
-// License, Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts).
-// Changed: typed for three.js 0.187's TSL; its faked reflections and rooms
-// behind the glass left to the environment map and to issue 11. The house
-// cladding, shingles and car paint are written here: Slop New York
-// has no suburbs.
+// Its curtain walls, ported from Slop New York, moved to facades.ts, which
+// draws every building's walls at Balanced and High (M5.5-11). The house
+// cladding, shingles and car paint are written here: Slop New York has no
+// suburbs.
 
 import {
   clamp,
@@ -77,28 +74,18 @@ function pick(colours: readonly number[], k: F): V3 {
 
 /**
  * A building's surface with the slice on. `surface` is the vertex's `SURFACE`, `colour` what the pattern made of it
- * (linear), `pane` how much of it is glass, `door` how much a loading or garage door, `kind` its `FACADE`, `seed`
- * the building's. Walls get a little weathering, curtain walls dark frames and spandrels, pitched roofs shingles,
- * flat roofs gravel, house cladding siding or brick. The lot's ground is the buildings' material's (M5.5-09).
+ * (linear), `pane` how much of it is glass, `door` how much a loading or garage door, `seed` the building's. Pitched
+ * roofs get shingles, flat roofs gravel, house cladding siding or brick. Walls are the facade shaders' (facades.ts,
+ * M5.5-11) and the lot's ground the buildings' material's (M5.5-09): the caller keeps them.
  */
-export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door: F, kind: F, seed: F, up: F): SliceSurface {
+export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door: F, seed: F): SliceSurface {
   const wp = positionWorld;
   const along = wp.x.add(wp.z);
   const n = normalWorld;
-  const noise = tableNoise(vec2(along.mul(0.35), wp.y.mul(0.35)).add(seed.mul(3.1)));
-  // Walls: a little weathering, darker at the foot.
-  const weathered = colour.mul(float(0.94).add(noise.x.mul(0.12)));
-  // Curtain walls: the glass between dark frames and spandrels, which take the wall's colour darkened.
-  const curtain = kind.greaterThan(2.5).and(kind.lessThan(3.5));
-  const frame = mix(colour.mul(0.8), lin(0x8f969d), 0.6);
-  const spandrel = smoothstep(0.02, 0, fract(up)).add(smoothstep(0.92, 1, fract(up)));
-  const wall = select(curtain, mix(frame, frame.mul(0.6), clamp(spandrel, 0, 1)), weathered);
   // The glass a dark neutral, a little of its tint left: what it shows is what it reflects, from the environment.
   const tintGrey = colour.r.mul(0.2126).add(colour.g.mul(0.7152)).add(colour.b.mul(0.0722));
   // Metal enough that it mirrors the sky and the ground: its colour is what it tints the reflection by.
   const glass = mix(vec3(tintGrey, tintGrey, tintGrey), colour, 0.5).mul(0.55).add(0.25);
-  const isWall = surface.lessThan(0.5);
-  const wallColour = select(isWall, mix(wall, glass, pane), colour);
 
   // Roofs: shingles on a pitch, in courses 0.22 m high, each tab its own shade; gravel on a flat roof.
   const flat = n.y.greaterThan(0.9);
@@ -132,14 +119,14 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   const canvas = pick(CANVAS, floor(tableCell(vec2(floor(along.div(4.6)), seed)).x.mul(CANVAS.length - 0.01)));
 
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
-  let out: V3 = wallColour;
+  let out: V3 = colour;
   out = select(is(1), roof, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.cladding), cladded, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.paint), paint, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.rubber), rubber, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.canvas), canvas, out) as unknown as V3;
 
-  const glassy = pane.mul(select(isWall.or(is(SLICE_SURFACE.cladding)), float(1), float(0)));
+  const glassy = pane.mul(select(is(SLICE_SURFACE.cladding), float(1), float(0)));
   let roughness: F = mix(float(0.85), float(0.1), glassy);
   roughness = select(is(1), select(flat, float(0.8), float(0.88)), roughness) as unknown as F;
   roughness = select(is(2), float(0.6), roughness) as unknown as F;
