@@ -174,6 +174,12 @@ export const WALL_STRIDE = 10;
  */
 export const WALL_PARTS = { cornice: 1, balconies: 2, entrance: 4 } as const;
 
+/**
+ * Metres a box's balconies can reach out from its front and back (render/building-parts.ts): its solid is grown by
+ * this along z, so no roof kit stands under a balcony on a roof below it.
+ */
+export const BALCONY_REACH = 1.5;
+
 /** Solids no higher than this over the ground are left out of `solids`: a kit stands on a roof, never this low. */
 const SOLID_FLOOR = 1;
 
@@ -304,7 +310,8 @@ export class ModelBuilder {
    */
   box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, wall: Surface, top: Surface | null, facade: Facade = NO_FACADE, parts = 0): void {
     if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
-    this.solid(x0, x1, y0, y1, z0, z1);
+    const reach = parts & WALL_PARTS.balconies ? BALCONY_REACH : 0;
+    this.solid(x0, x1, y0, y1, z0 - reach, z1 + reach);
     if (parts !== 0) this.wallList.push(x0, x1, y0, y1, z0, z1, facade.floor, facade.spacing, facade.kind, parts);
     this.open();
     const mid: Vec3 = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];

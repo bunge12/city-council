@@ -75,9 +75,10 @@ export interface RoofSurface {
 
 /**
  * `base`, or where `flat` is true and the roofs are on, the finish of roof code `code` (`roofCode`, a whole number
- * read per vertex) at `lot`, the fragment's place on its lot in metres. In the physically based shader only.
+ * read per vertex) at `lot`, the fragment's place on its lot in metres, dulled by `dull` for a building out of use.
+ * In the physically based shader only.
  */
-export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2, base: RoofSurface): RoofSurface {
+export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2, base: RoofSurface, dull: (colour: V3) => V3 = (c) => c): RoofSurface {
   const finishes = theme.roofs.finishes;
   if (finishes.length === 0) return base;
   const R = BUILDING_PARTS.roofs;
@@ -113,7 +114,8 @@ export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2,
       const T = R.tar;
       const patch = smoothstep(0.55, 0.62, tableNoise(lot.mul(1 / T.patchMetres)).w);
       const tar = tint.mul(float(1).sub(patch.mul(T.patch)));
-      out.assign(select(kind.lessThan(0.5), gravel, select(kind.lessThan(1.5), membrane, tar)));
+      // Dulled as the rest of a vacant or abandoned building is.
+      out.assign(dull(select(kind.lessThan(0.5), gravel, select(kind.lessThan(1.5), membrane, tar))));
     });
     return out;
   })() as unknown as V3;

@@ -67,12 +67,24 @@ export interface BuildingPartLayer {
   dispose(): void;
 }
 
-/** A chunk's parts as placed: each set's, `WORLD_STRIDE` floats each. */
+/** A chunk's parts as placed: each set's, `WORLD_STRIDE` floats each, and each building's placement, kept for the next build. */
 interface Built {
   kits: Float32Array;
   facade: Float32Array;
   stale: boolean;
+  buildings: Map<number, Placement>;
 }
+
+/** One building's parts in the world, and what they were placed from: a building that has not changed keeps them. */
+interface Placement {
+  from: PartSource;
+  kits: number[];
+  facade: number[];
+}
+
+/** Whether `a` and `b` place the same parts: the same model's data, where and how it stands, and its trim. */
+const sameSource = (a: PartSource, b: PartSource) =>
+  a.roofs === b.roofs && a.solids === b.solids && a.walls === b.walls && a.x === b.x && a.y === b.y && a.z === b.z && a.angle === b.angle && a.sx === b.sx && a.sz === b.sz && a.trim === b.trim;
 
 /**
  * 1 where a pixel of a part is drawn, 0 where it is not: every pixel within `within - fade` metres of the camera
@@ -163,35 +175,54 @@ export function createBuildingPartLayer(parent: Object3D, partsOf: (chunk: numbe
   /** How far out chunks are placed: the furthest set's. */
   const buildWithin = () => Math.max(look.kits ? BUILDING_PARTS.kits.buildWithin : 0, look.facade ? BUILDING_PARTS.facade.buildWithin : 0);
 
-  /** The parts of chunk `chunk`'s buildings, in the world. */
+  /**
+   * The parts of chunk `chunk`'s buildings, in the world. A building whose model, place and trim are as at the chunk's
+   * last build keeps its parts, so a chunk built again for one building that came or went places only that one.
+   */
   function build(chunk: number): void {
-    const kits: number[] = [];
-    const facade: number[] = [];
+    const before = built.get(chunk)?.buildings;
+    const buildings = new Map<number, Placement>();
     const local: number[] = [];
     for (const b of partsOf(chunk) ?? []) {
+      const kept = before?.get(b.id);
+      if (kept && sameSource(kept.from, b)) {
+        buildings.set(b.id, kept);
+        continue;
+      }
       const colours: PartColours = { metals: theme.kits.colours, trim: b.trim, glass: theme.fixed.glass };
       const c = Math.cos(b.angle);
       const s = Math.sin(b.angle);
       // three.js's turn about +y, as the building's instance matrix turns its model.
-      const toWorld = (into: number[]) => {
+      const toWorld = (): number[] => {
+        const into: number[] = [];
         for (let o = 0; o + PART_STRIDE <= local.length; o += PART_STRIDE) {
           const x = local[o + 1] ?? 0;
           const z = local[o + 3] ?? 0;
           into.push(local[o] ?? 0, b.x + x * c + z * s, b.y + (local[o + 2] ?? 0), b.z - x * s + z * c, b.angle, local[o + 4] ?? 0, local[o + 5] ?? 0, local[o + 6] ?? 0, local[o + 7] ?? 0);
         }
         local.length = 0;
+        return into;
       };
-      if (look.kits) {
-        roofKits(b.id, b.roofs, b.solids, b.sx, b.sz, colours, local);
-        toWorld(kits);
-      }
-      if (look.facade) {
-        facadeParts(b.id, b.walls, b.sx, b.sz, colours, local);
-        toWorld(facade);
-      }
+      if (look.kits) roofKits(b.id, b.roofs, b.solids, b.sx, b.sz, colours, local);
+      const kits = toWorld();
+      if (look.facade) facadeParts(b.id, b.walls, b.sx, b.sz, colours, local);
+      const facade = toWorld();
+      buildings.set(b.id, { from: b, kits, facade });
     }
-    built.set(chunk, { kits: Float32Array.from(kits), facade: Float32Array.from(facade), stale: false });
-    drawnAt = null;
+    const join = (set: Set_) => {
+      let n = 0;
+      for (const p of buildings.values()) n += p[set].length;
+      const out = new Float32Array(n);
+      let o = 0;
+      for (const p of buildings.values()) {
+        out.set(p[set], o);
+        o += p[set].length;
+      }
+      return out;
+    };
+    built.set(chunk, { kits: join("kits"), facade: join("facade"), stale: false, buildings });
+    // Drawn again only when the chunk holds parts the camera is near enough to see.
+    if (reach(chunk) <= Math.max(BUILDING_PARTS.kits.drawWithin, BUILDING_PARTS.facade.drawWithin) + BUILDING_PARTS.redrawEvery) drawnAt = null;
   }
 
   /** Ground distance from the camera to the nearest point of chunk `c`. */
@@ -275,10 +306,30 @@ export function createBuildingPartLayer(parent: Object3D, partsOf: (chunk: numbe
         const d = data[o + 7] ?? 1;
         // A turn about +y, then the part's size, then where it stands: column by column.
         const m = mesh.instanceMatrix.array as Float32Array;
-        m.set([c * w, 0, -s * w, 0, 0, h, 0, 0, s * d, 0, c * d, 0, data[o + 1] ?? 0, data[o + 2] ?? 0, data[o + 3] ?? 0, 1], k * 16);
+        const at = k * 16;
+        m[at] = c * w;
+        m[at + 1] = 0;
+        m[at + 2] = -s * w;
+        m[at + 3] = 0;
+        m[at + 4] = 0;
+        m[at + 5] = h;
+        m[at + 6] = 0;
+        m[at + 7] = 0;
+        m[at + 8] = s * d;
+        m[at + 9] = 0;
+        m[at + 10] = c * d;
+        m[at + 11] = 0;
+        m[at + 12] = data[o + 1] ?? 0;
+        m[at + 13] = data[o + 2] ?? 0;
+        m[at + 14] = data[o + 3] ?? 0;
+        m[at + 15] = 1;
         colour.setHex(data[o + 8] ?? 0);
         const rgb = mesh.instanceColor?.array as Float32Array | undefined;
-        rgb?.set([colour.r, colour.g, colour.b], k * 3);
+        if (rgb) {
+          rgb[k * 3] = colour.r;
+          rgb[k * 3 + 1] = colour.g;
+          rgb[k * 3 + 2] = colour.b;
+        }
       });
     }
     shown = { kits: 0, facade: 0 };

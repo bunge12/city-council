@@ -9,7 +9,7 @@ import { BUILDING_TYPES } from "@city-council/sim";
 import { BUILDING_PARTS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { PART, PART_STRIDE, facadeParts, roofKits, type PartColours } from "../src/render/building-parts";
 import { roofCode } from "../src/render/roofs";
-import { ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE, type ModelArrays } from "../src/theme/model";
+import { BALCONY_REACH, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
 
 const COLOURS: PartColours = { metals: theme.kits.colours, trim: 0xeeeeee, glass: theme.fixed.glass };
@@ -100,6 +100,10 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
       }
     }
     expect(kitted).toBeGreaterThan(100);
+  });
+
+  it("keep roof kits from under balconies: a box with balconies stands as far out as they reach", () => {
+    expect(BUILDING_PARTS.balconies.depth).toBeLessThanOrEqual(BALCONY_REACH);
   });
 
   it("give a tower's podium a kit that keeps clear of the tower", () => {

@@ -480,7 +480,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     buildings?.setYardDetail(featureOn("yardDetail", shownPreset, backend));
     buildingsLayer = buildings;
     // The roof kits, cornices, balconies and entrances near the camera (M5.5-13).
-    const parts = createBuildingPartLayer(scene, (chunk) => buildingsLayer?.partsOf(chunk) ?? null, NORTH_AMERICAN, partLook(shownPreset));
+    const parts = createBuildingPartLayer(scene, (chunk) => buildings?.partsOf(chunk) ?? null, NORTH_AMERICAN, partLook(shownPreset));
     parts.setBand(band);
 
     terrainRoot = {
