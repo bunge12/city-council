@@ -1802,6 +1802,8 @@ The interface, about 4 items:
 - [ ] The loading screen and the city menu
 - [ ] Tool cursors, previews and marks tuned against the new ground and light
 
+**The interface's style** (M5.5-16, #669). Five font sizes (11, 12, 13, 15 and 17 px) and three weights (400, 600, 700), as `--text-*` and `--weight-*` on `:root` in `ui.css`, and no other size or weight in the client's CSS, which `scripts/check-type-scale.mjs` holds in `pnpm lint`. One panel style, as `--panel-*` custom properties, for every panel, bar, menu, legend and readout: a light, nearly opaque panel with a soft shadow, so text reads the same over the bright sky and over the city. `test/ui-style.test.ts` holds its text at 4.5:1 and its icons at 3:1 over the sky's colours and each preset's ground and water. Icons are Lucide's, with the game's own (the road tool, the bulldozer, the road types, the drawing modes, the underground view) drawn in its stroke. A button whose tooltip names it shows its icon and its key, and keeps its words for screen readers and tests.
+
 #### Rules for the look
 
 - All of it is client work. Nothing touches `packages/sim`, the snapshot version or a replay, so saves and shared cities are unaffected.

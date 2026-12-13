@@ -3,6 +3,7 @@ import { cellColour } from "../render/cell-geometry";
 import { PRESETS } from "../render/config";
 import { isPreset, presetLabel } from "../render/presets";
 import { formatGameDate } from "./format";
+import { ICONS, IconLabel } from "./icons";
 import { formatTreasury, formatTreasuryTitle } from "./money-figures";
 import { useRoom, useSaveStatus, useServices, useSim } from "./hooks";
 import { tipParts, useTip, useTipState } from "./Tip";
@@ -87,9 +88,9 @@ export function SettingsMenu() {
       <GraphicsSetting />
       <SoundSetting />
       <nav className="panels" aria-label="Panels">
-        <button type="button" aria-expanded={menuOpen} aria-controls="city-menu" title="Start, open, save and download cities" onClick={toggleMenu}>City</button>
-        <button type="button" aria-expanded={logOpen} aria-controls="activity-log" title="The commands the sim applied (L)" onClick={toggleLog}>Log</button>
-        <button type="button" aria-expanded={debugOpen} aria-controls="debug-panel" title="Timings, the camera and every key (`)" onClick={toggleDebug}>Debug</button>
+        <button type="button" aria-expanded={menuOpen} aria-controls="city-menu" title="Start, open, save and download cities" onClick={toggleMenu}><IconLabel icon={ICONS.city} label="City" /></button>
+        <button type="button" aria-expanded={logOpen} aria-controls="activity-log" title="The commands the sim applied (L)" onClick={toggleLog}><IconLabel icon={ICONS.log} label="Log" /></button>
+        <button type="button" aria-expanded={debugOpen} aria-controls="debug-panel" title="Timings, the camera and every key (`)" onClick={toggleDebug}><IconLabel icon={ICONS.debug} label="Debug" /></button>
       </nav>
     </section>
   );
@@ -268,8 +269,8 @@ export function TopBar() {
       <h1>City Council</h1>
       <span className="city-name" id="city-name">{city}</span>
       <nav className="panels" aria-label="Panels">
-        <button type="button" id="stats-toggle" aria-expanded={statsOpen} aria-controls="stats-panel" title="Statistics: population and the city's numbers over time (P)" onClick={toggleStats}>Stats</button>
-        <button type="button" id="settings-toggle" aria-expanded={settingsOpen} aria-controls="settings-menu" title="Settings: graphics, sound, cities, the log and the debug panel" onClick={toggleSettings}>Settings</button>
+        <button type="button" id="stats-toggle" aria-expanded={statsOpen} aria-controls="stats-panel" title="Statistics: population and the city's numbers over time (P)" onClick={toggleStats}><IconLabel icon={ICONS.stats} label="Stats" /></button>
+        <button type="button" id="settings-toggle" aria-expanded={settingsOpen} aria-controls="settings-menu" title="Settings: graphics, sound, cities, the log and the debug panel" onClick={toggleSettings}><IconLabel icon={ICONS.settings} label="Settings" /></button>
       </nav>
     </header>
   );
