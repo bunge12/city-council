@@ -61,6 +61,7 @@ import { CARS, CAR_COUNTS, type Preset } from "../render/config";
 import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
+import { NORTH_AMERICAN } from "../theme/north-american";
 import { drivenCars, generator, pickPairs, pickWeighted } from "./pick";
 
 /** The sim's state as its read-only questions take it. The cars only read the mirror's copy. */
@@ -113,7 +114,8 @@ export interface Car extends CarTrip {
   /** Real seconds since it set out along `path`. */
   seconds: number;
   model: number;
-  colour: number;
+  /** Its paint: an index into the theme's car paints (theme/theme.ts, `carPaints`). */
+  paint: number;
   at: CarPlace;
   /** Share of its path's pace the car drives at, 1 with the road clear ahead and less behind a slower car. */
   rate: number;
@@ -877,8 +879,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     }
     if (seconds < 0) return false;
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
-    const colour = CARS.colours[Math.floor(random() * CARS.colours.length)] ?? 0xffffff;
-    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), colour, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
+    const paint = Math.floor(random() * NORTH_AMERICAN.carPaints.length);
+    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), paint, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
     list.push(car);
     shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
     return true;
@@ -991,7 +993,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     draws() {
       drawList.length = list.length;
       list.forEach((c, i) => {
-        drawList[i] = { x: c.at.x, y: c.at.y, z: c.at.z, heading: c.at.heading, model: c.model, colour: c.colour };
+        drawList[i] = { x: c.at.x, y: c.at.y, z: c.at.z, heading: c.at.heading, model: c.model, paint: c.paint };
       });
       return drawList;
     },
