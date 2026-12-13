@@ -30,7 +30,7 @@ import {
 import { LIGHTING, SHADOWS, type Backend } from "./config";
 import { isLitMaterial, physicalTwin, setPhysicalMaterials } from "./materials";
 import { lightingFor, type Cascade, type LightingSettings, type Preset } from "./presets";
-import { mixSignature } from "./frame-signature";
+import { mixSignature, type FoundCasters } from "./frame-signature";
 import { useCascades, type CascadeShadowNode } from "./shadow-cascades";
 import type { SkyEnvironment } from "./sky-light";
 
@@ -110,8 +110,8 @@ export function cascadeTexel(c: Cascade): number {
 
 /** What casts a shadow now, as the view tells the lighting each frame. */
 export interface ShadowCasters {
-  /** The signature of every shown caster (`casterSignature`). */
-  signature(): number;
+  /** Every shown caster now, from which each cascade takes the signature of those its map draws (`findCasters`). */
+  find(): FoundCasters;
   /** Calls `visit` with the ground point of each building going up, which the construction tick raises in the shader. */
   rising(visit: (x: number, y: number, z: number) => void): void;
   /** The construction tick on screen, or null. */
@@ -307,7 +307,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
     for (let i = 0; i < cascadeCount; i++) {
       const c = shadows?.[i];
       // A map of a new size is made at its next draw (three's ShadowNode sizes it each time).
-      node.configure(i, c ? { ...c, normalBias: SHADOWS.normalBiasTexels * cascadeTexel(c) } : null);
+      node.configure(i, c ? { ...c, normalBias: SHADOWS.normalBiasTexels * cascadeTexel(c), slack: SHADOWS.slackTexels } : null);
     }
   }
   apply(settings, sun, ambient, cascades);
@@ -398,7 +398,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
       cam.getWorldDirection(tmpDir);
       const eye: Vec3 = [cam.position.x, cam.position.y, cam.position.z];
       centres = cascadeCentres(eye, [tmpDir.x, tmpDir.y, tmpDir.z], groundAt, shadows, LIGHTING.sun.direction);
-      const signature = casters.signature();
+      const found = casters.find();
       // A cascade with a building going up in it takes the tick, which raises the building, into its signature.
       const tick = casters.tick;
       const ticking = shadows.map(() => false);
@@ -407,13 +407,19 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
           for (let i = 0; i < ticking.length; i++) {
             const at = centres?.[i];
             const c = shadows[i];
-            if (at && c && !ticking[i]) ticking[i] = acrossSun([x - at[0], y - at[1], z - at[2]]) <= c.range + SHADOWS.risingReach;
+            // Its map reaches `slackTexels` past the square, and may be kept while the square moves over that.
+            if (at && c && !ticking[i]) ticking[i] = acrossSun([x - at[0], y - at[1], z - at[2]]) <= c.range + 2 * SHADOWS.slackTexels * cascadeTexel(c) + SHADOWS.risingReach;
           }
         });
       }
       const d = tmpDir.set(...LIGHTING.sun.direction).normalize();
       centres.forEach((at, i) => {
-        const casting = ticking[i] && tick !== null ? mixSignature(signature, tick) : signature;
+        const c = shadows[i];
+        const texel = c ? cascadeTexel(c) : 0;
+        const casting = (shadowCamera: Camera): number => {
+          const signature = found.signature(shadowCamera, texel);
+          return ticking[i] && tick !== null ? mixSignature(signature, tick) : signature;
+        };
         cascades.place(i, [at[0] + d.x * SHADOWS.depth, at[1] + d.y * SHADOWS.depth, at[2] + d.z * SHADOWS.depth], at, casting);
       });
     },
