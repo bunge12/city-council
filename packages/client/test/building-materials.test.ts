@@ -78,7 +78,8 @@ describe("the surfaces of the models (M5.5-12)", () => {
         if (id !== "townhomes") expect(s.has(MATERIAL_CODES.shingles), `${id} ${k}`).toBe(true);
       }
     }
-    expect(surfacesOf("single-family-home", 0).has(STEP_CODE)).toBe(true);
+    const houses = Array.from({ length: theme.modelCount("single-family-home") }, (_, k) => new Set(theme.model("single-family-home", k, 2, theme.modelDepth("single-family-home")).surfaces));
+    expect(houses.some((s) => s.has(STEP_CODE))).toBe(true);
     expect(surfacesOf("townhomes", 0).has(STEP_CODE)).toBe(true);
   });
 

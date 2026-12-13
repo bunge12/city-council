@@ -720,7 +720,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const tinted = select(isSurface(stored, MATERIAL_CODES.tank), linear(theme.fixed.tank), select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))));
   const lowColour = groundColour(theme, surface, tinted, lot);
   // The house and industrial materials over it at Balanced and High (building-materials.ts, M5.5-12).
-  const material = materialLook(theme, { stored, colour: lowColour, materials, seed: buildingSeed, finish: finishOf(theme, surface, float(0)) });
+  const material = materialLook(theme, { stored, colour: lowColour, materials, seed: buildingSeed, finish: finishOf(theme, surface, float(0)), sink: rise.sink });
   const colour = material.colour;
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).

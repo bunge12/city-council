@@ -83,6 +83,8 @@ export interface MaterialInput {
   seed: F;
   /** Its surface's finish where no material draws. */
   finish: { roughness: F; metalness: F };
+  /** How far the building is sunk while it goes up (construction.ts): its courses keep to the building, not the world. */
+  sink: F;
 }
 
 /** A fragment's material: its colour, its finish, and how its facade draws its doors (`DOOR_STYLE`). */
@@ -100,7 +102,8 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
   const fin = (name: MaterialFinish): Finish => finishes[name];
   const C = MATERIAL_CODES;
   const look = Fn(() => {
-    const wp = positionWorld;
+    // Where the fragment is on the building as it stands when built, so its courses do not slide up as it rises.
+    const wp = positionWorld.add(vec3(0, i.sink, 0));
     // The surface's horizontal direction in the world, and where the fragment is along it: up a wall or a roof
     // its courses follow the height, along it its boards, bricks and ribs. Every derivative before the branch.
     const n = normalWorld;
@@ -184,7 +187,7 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
           // Painted steel: welded courses and plates, and rust streaks washed down it.
           const T = M.tank;
           const seams = max(gridLineD(wp.y, fUp, T.course, 0.02), gridLineD(along, fAlong, T.plate, 0.02));
-          const streak = tableNoise(vec2(along.mul(1.6), wp.y.mul(0.12)).add(seed.mul(3))).x.mul(float(1).sub(blurOf(fAlong, 0.6)));
+          const streak = mix(tableNoise(vec2(along.mul(1.6), wp.y.mul(0.12)).add(seed.mul(3))).x, float(0.5), blurOf(fAlong, 0.6));
           set(base.mul(float(1).sub(seams.mul(T.seamDark))).mul(float(1).sub(streak.mul(T.streaks))), fin("tank"));
         })
         .Else(() => {

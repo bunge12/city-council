@@ -528,7 +528,9 @@ export function house(lot: Lot, v: HouseVariant): ModelArrays {
     // No room beside the house: the drive is a parking pad in the front yard.
     drives.push(drive(b, x0 + 0.4, x0 + 3, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
   }
-  if (porched) steps(b, (p0 + p1) / 2, z1 + 1.8, BASE_TOP + 0.15);
+  // Steps down to the path, unless a parking pad in the front yard comes up to the porch there.
+  const door = (p0 + p1) / 2;
+  if (porched && !drives.some(([a, c, e, f]) => door + 0.7 > a && door - 0.7 < c && Math.max(e, f) > z1 + 1.8)) steps(b, door, z1 + 1.8, BASE_TOP + 0.15);
   const garageBack = hasGarage ? z1 - 6.5 : Infinity;
   const zc = Math.max(z0 + 0.5, z1 - 3.5);
   const paths = houseLot(b, lot, { x0, x1: garageBack <= zc ? right : x1, z0, z1, zc, doors: [porched ? (p0 + p1) / 2 : (x0 + x1) / 2], step: porched ? z1 + 1.8 : z1, hedge: v.chimney }, drives);
