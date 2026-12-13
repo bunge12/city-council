@@ -1,43 +1,24 @@
 // The vertical slice's surfaces (M5.5-02, #655; look-slice.ts says what the
 // slice is and how it goes away): the glass, roofs, cladding and paint of
-// buildings, and the slice's muted greens. Its gravel on flat roofs moved to
-// roofs.ts, which finishes every flat roof at Balanced and High (M5.5-13). Only used with `?look=slice`. Its
+// buildings, and the slice's muted greens. Only used with `?look=slice`. Its
 // asphalt, sidewalk flags and worn paint moved to road-materials.ts, which
 // draws every road at Balanced and High (M5.5-07), and its lawns to the
 // buildings' material, which draws every lot's ground (M5.5-09).
 //
 // Its curtain walls, ported from Slop New York, moved to facades.ts, which
-// draws every building's walls at Balanced and High (M5.5-11). The house
-// cladding and shingles are written here: Slop New York has no suburbs. Its
-// car paint moved to car-meshes.ts, which paints every car, parked or
-// driving, at Balanced and High (M5.5-10).
+// draws every building's walls at Balanced and High (M5.5-11). Its house
+// cladding and shingles moved to building-materials.ts, which draws every
+// house's walls and pitched roof at Balanced and High (M5.5-12). Its car
+// paint moved to car-meshes.ts, which paints every car, parked or driving,
+// at Balanced and High (M5.5-10), and its flat roofs' gravel to roofs.ts,
+// which finishes every flat roof at Balanced and High (M5.5-13).
 
-import {
-  clamp,
-  float,
-  floor,
-  fract,
-  fwidth,
-  max,
-  mix,
-  normalWorld,
-  positionWorld,
-  select,
-  smoothstep,
-  vec2,
-  vec3,
-} from "three/tsl";
-import { SLICE_CODES as SLICE_SURFACE } from "../theme/model";
-import { Color, type Node } from "three/webgpu";
-import { gridLine, tableCell, tableNoise } from "./noise";
+import { float, mix, normalWorld, positionWorld, select, vec3 } from "three/tsl";
+import { type Node } from "three/webgpu";
+import { tableNoise } from "./noise";
 
 type F = Node<"float">;
 type V3 = Node<"vec3">;
-
-const lin = (hex: number): V3 => {
-  const c = new Color(hex);
-  return vec3(c.r, c.g, c.b);
-};
 
 /** What a slice surface comes to: its colour, and how rough and how metal it is. */
 export interface SliceSurface {
@@ -60,68 +41,24 @@ export function natural(c: V3, mottle = true): V3 {
   return muted.mul(float(0.84).add(patches.mul(0.28)).add(fine.sub(0.5).mul(0.08))).mul(mix(vec3(1, 1, 1), vec3(1.06, 1, 0.88), patches));
 }
 
-/** Brick reds for the brick houses. */
-const BRICKS = [0x8a3b2a, 0x9c5038, 0x7a3a2e, 0xa4664a];
-
-/** One of `colours` by `k`, 0 to length - 1. */
-function pick(colours: readonly number[], k: F): V3 {
-  let out = lin(colours[0] ?? 0);
-  for (let i = 1; i < colours.length; i++) out = select(k.greaterThan(i - 0.5), lin(colours[i] ?? 0), out) as unknown as V3;
-  return out;
-}
-
 /**
- * A building's surface with the slice on. `surface` is the vertex's `SURFACE`, `colour` what the pattern made of it
- * (linear), `pane` how much of it is glass, `door` how much a loading or garage door, `seed` the building's. Pitched
- * roofs get shingles, flat roofs gravel, house cladding siding or brick. Walls are the facade shaders' (facades.ts,
- * M5.5-11) and the lot's ground the buildings' material's (M5.5-09): the caller keeps them.
+ * A building's surface with the slice on. `surface` is the vertex's `SURFACE` and `colour` what the pattern made of
+ * it (linear), which it keeps. Walls are the facade shaders' (facades.ts, M5.5-11), the lot's ground the buildings' material's (M5.5-09), and a house's
+ * cladding and pitched roof and a factory's metal the materials' (building-materials.ts, M5.5-12): the caller keeps
+ * them.
  */
-export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door: F, seed: F): SliceSurface {
-  const wp = positionWorld;
-  const along = wp.x.add(wp.z);
-  const n = normalWorld;
-  // The glass a dark neutral, a little of its tint left: what it shows is what it reflects, from the environment.
-  const tintGrey = colour.r.mul(0.2126).add(colour.g.mul(0.7152)).add(colour.b.mul(0.0722));
-  // Metal enough that it mirrors the sky and the ground: its colour is what it tints the reflection by.
-  const glass = mix(vec3(tintGrey, tintGrey, tintGrey), colour, 0.5).mul(0.55).add(0.25);
-
-  // Roofs: shingles on a pitch, in courses 0.22 m high, each tab its own shade. Its gravel on a flat roof is every
-  // flat roof's now, with the membrane and the tar (roofs.ts, M5.5-13): the caller keeps flat roofs.
-  const flat = n.y.greaterThan(0.9);
-  const course = floor(wp.y.div(0.22));
-  const tab = tableCell(vec2(floor(along.div(0.34).add(course.mul(0.5))), course).add(seed.mul(7))).x;
-  const shingleLine = smoothstep(0.12, 0, fract(wp.y.div(0.22)));
-  const shingles = colour.mul(float(0.82).add(tab.mul(0.3))).mul(float(1).sub(shingleLine.mul(0.35)));
-  const roof = select(flat, colour, shingles);
-
-  // House cladding: lap siding in the wall's colour, or brick for one house in three.
-  const brick = fract(seed.mul(0.37)).lessThan(0.34);
-  // Each pattern settles to its mean where it shrinks below a couple of pixels, so a far wall has no moiré.
-  const boardsY = wp.y.div(0.2);
-  const boards = mix(fract(boardsY), float(0.5), smoothstep(0.25, 0.6, fwidth(boardsY)));
-  const siding = base.mul(float(0.8).add(boards.mul(0.22)));
-  const rowY = wp.y.div(0.075);
-  const row = floor(rowY);
-  const bx = along.div(0.22).add(row.mul(0.5));
-  const tiny = smoothstep(0.25, 0.6, max(fwidth(rowY), fwidth(bx)));
-  const brickTone = mix(tableCell(vec2(floor(bx), row).add(seed.mul(5))).x, float(0.5), tiny);
-  const brickColour = pick(BRICKS, floor(fract(seed.mul(0.61)).mul(BRICKS.length))).mul(float(0.82).add(brickTone.mul(0.3)));
-  const mortar = mix(max(gridLine(wp.y, 0.075, 0.006), gridLine(bx, 1, 0.03)), float(0.18), tiny);
-  const brickWall = mix(brickColour, lin(0xb8b2a6), clamp(mortar, 0, 1));
-  const cladding = mix(select(brick, brickWall, siding), glass, pane);
-  const cladded = select(door.greaterThan(0.5), colour.mul(0.9), cladding);
-
+export function buildingSurface(surface: F, colour: V3): SliceSurface {
+  // A flat roof's gravel is every flat roof's now, with the membrane and the tar (roofs.ts, M5.5-13): the caller
+  // keeps flat roofs, and the colour stands.
+  const flat = normalWorld.y.greaterThan(0.9);
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
-  let out: V3 = colour;
-  out = select(is(1), roof, out) as unknown as V3;
-  out = select(is(SLICE_SURFACE.cladding), cladded, out) as unknown as V3;
+  const out: V3 = colour;
 
-  const glassy = pane.mul(select(is(SLICE_SURFACE.cladding), float(1), float(0)));
-  let roughness: F = mix(float(0.85), float(0.1), glassy);
+  let roughness: F = float(0.85);
   roughness = select(is(1), select(flat, float(0.8), float(0.88)), roughness) as unknown as F;
   roughness = select(is(2), float(0.6), roughness) as unknown as F;
   roughness = select(is(3), float(0.1), roughness) as unknown as F;
-  let metalness: F = glassy.mul(0.8);
+  let metalness: F = float(0);
   metalness = select(is(3), float(0.8), metalness) as unknown as F;
   return { colour: out, roughness, metalness };
 }

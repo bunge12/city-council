@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DirectionalLight, Mesh, PCFShadowMap, Scene, Vector3, Vector4 } from "three/webgpu";
+import { DirectionalLight, Mesh, PCFShadowMap, Scene, Vector3, Vector4, type Camera } from "three/webgpu";
 import { LIGHTING, SHADOWS } from "../src/render/config";
 import { cascadeCentres, cascadeTexel, snapToTexels, type Vec3 } from "../src/render/lighting";
 import { CascadeShadowNode, SHADOW_THICKNESS, useCascades } from "../src/render/shadow-cascades";
@@ -131,7 +131,18 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     expect(s.autoUpdate).toBe(false);
     expect(s.needsUpdate).toBe(true);
     expect(nth(node.cascades, 0).on.value).toBe(1);
-    expect(nth(node.cascades, 0).edge.value).toBeCloseTo(2 / 2048);
+    // With no margin, a fragment takes the cascade anywhere in its map but the two texels at the edge.
+    const at: Vec3 = [5, 10, 5];
+    const d = new Vector3(...sun).normalize().multiplyScalar(SHADOWS.depth);
+    node.place(0, [at[0] + d.x, at[1] + d.y, at[2] + d.z], at, 0);
+    const b = nth(node.cascades, 0).bounds.value;
+    for (const [got, want] of [
+      [b.x, 2 / 2048],
+      [b.y, 2 / 2048],
+      [b.z, 1 - 2 / 2048],
+      [b.w, 1 - 2 / 2048],
+    ] as const)
+      expect(got).toBeCloseTo(want, 6);
 
     node.configure(2, null);
     const off = nth(node.cascades, 2);
@@ -248,3 +259,99 @@ describe("the cascades' shadow node (M5.5-05)", () => {
     expect(place(right.clone().multiplyScalar((2 * 100) / 1024)), "a texel across").toBe(true);
   });
 });
+
+describe("the cascades' margins (#741)", () => {
+  /** Places cascade 0 at `at`, as the lighting does, and marks its map drawn when it asked for a draw. Returns whether it did. */
+  function placeAt(node: CascadeShadowNode, at: Vec3, casters: number | ((camera: Camera) => number) = 1): boolean {
+    const d = new Vector3(...sun).normalize().multiplyScalar(SHADOWS.depth);
+    node.place(0, [at[0] + d.x, at[1] + d.y, at[2] + d.z], at, casters);
+    const s = nth(node.cascades, 0).light.shadow;
+    const drew = s.needsUpdate;
+    s.needsUpdate = false;
+    return drew;
+  }
+
+  /** `at` moved `metres` across the sun's view. */
+  function across(at: Vec3, metres: number): Vec3 {
+    const { right } = lightAxes();
+    return [at[0] + right.x * metres, at[1] + right.y * metres, at[2] + right.z * metres];
+  }
+
+  it("draws a map wider by its margin at the same texel size", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1, slack: 128 });
+    const c = nth(node.cascades, 0);
+    expect(c.light.shadow.mapSize.x).toBe(1024 + 256);
+    expect(c.texel).toBeCloseTo(200 / 1024);
+    expect(c.slack).toBeCloseTo(128 * (200 / 1024));
+    expect(c.light.shadow.camera.right).toBeCloseTo(100 + 128 * (200 / 1024));
+  });
+
+  it("keeps the map while its square moves less than the margin across the sun, and draws it again past it", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1, slack: 128 });
+    const slack = nth(node.cascades, 0).slack;
+    const start: Vec3 = [50, 10, -20];
+    expect(placeAt(node, start)).toBe(true);
+    expect(placeAt(node, across(start, slack * 0.5))).toBe(false);
+    expect(placeAt(node, across(start, slack * 0.99))).toBe(false);
+    expect(placeAt(node, across(start, slack * 1.1)), "past the margin").toBe(true);
+    // The casters changing draws it again however near.
+    expect(placeAt(node, across(start, slack * 1.1), 2)).toBe(true);
+  });
+
+  it("takes the casters' signature for its shadow camera where it stands after a move, so the next frame keeps the map", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1, slack: 128 });
+    const c = nth(node.cascades, 0);
+    // A signature that is where the shadow camera stands, as one taken from the casters inside its box would differ.
+    const where = (camera: Camera) => Math.round(camera.position.x * 1000);
+    const start: Vec3 = [50, 10, -20];
+    expect(placeAt(node, start, where)).toBe(true);
+    const far = across(start, c.slack * 3);
+    expect(placeAt(node, far, where)).toBe(true);
+    expect(placeAt(node, far, where), "the next frame, from the same place").toBe(false);
+  });
+
+  it("takes a fragment from the cascade only inside the square it serves now, wherever that is in the kept map", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1, slack: 128 });
+    const c = nth(node.cascades, 0);
+    const start: Vec3 = [50, 10, -20];
+    placeAt(node, start);
+    const side = 1024 + 256;
+    const half = 512 / side;
+    const check = (at: Vec3) => {
+      const m = c.matrix.value;
+      const p = new Vector4(...at, 1).applyMatrix4(m);
+      const b = c.bounds.value;
+      expect(b.x).toBeCloseTo(p.x - half, 6);
+      expect(b.z).toBeCloseTo(p.x + half, 6);
+      expect(b.y).toBeCloseTo(p.y - half, 6);
+      expect(b.w).toBeCloseTo(p.y + half, 6);
+      // The square's edge, seen from the sun, is at the bounds: its fragments are in, the next ones out.
+      const { right } = lightAxes();
+      const edge = new Vector3(...at).addScaledVector(right, 100);
+      const e = new Vector4(edge.x, edge.y, edge.z, 1).applyMatrix4(m);
+      expect(Math.min(Math.abs(e.x - b.x), Math.abs(e.x - b.z))).toBeLessThan(1e-6);
+    };
+    check(start);
+    const moved = across(start, c.slack * 0.6);
+    expect(placeAt(node, moved)).toBe(false);
+    check(moved);
+  });
+
+  it("keeps the square's bounds two texels inside the map's edge", () => {
+    const node = new CascadeShadowNode(new DirectionalLight(), 1);
+    node.configure(0, { range: 100, mapSize: 1024, normalBias: 0.1, slack: 128 });
+    const c = nth(node.cascades, 0);
+    const start: Vec3 = [50, 10, -20];
+    placeAt(node, start);
+    expect(placeAt(node, across(start, c.slack))).toBe(false);
+    const b = c.bounds.value;
+    const side = 1024 + 256;
+    expect(Math.min(b.x, b.y)).toBeGreaterThanOrEqual(2 / side - 1e-9);
+    expect(Math.max(b.z, b.w)).toBeLessThanOrEqual(1 - 2 / side + 1e-9);
+  });
+});
+

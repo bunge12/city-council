@@ -36,8 +36,9 @@ import { setRoofs } from "./roofs";
 import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { setFacades, setRooms } from "./facades";
+import { setBuildingMaterials } from "./building-materials";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
-import { casterSignature, frameSignature } from "./frame-signature";
+import { findCasters, frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport, type ShadowCasters } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
@@ -325,6 +326,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   setRoadSurfaces(false);
   setFacades(false);
   setRooms(false);
+  setBuildingMaterials(false, false);
   setRoofs(false);
   /** What `preset` stands on the roofs and walls near the camera (M5.5-13). */
   const partLook = (preset: Preset): PartLook => ({ kits: featureOn("roofKits", preset, backend), facade: featureOn("facadeParts", preset, backend) });
@@ -561,7 +563,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
     terrainRoot?.decor.update(camera.position, flush ? Infinity : undefined);
     terrainRoot?.cells?.update(camera.position, flush ? Infinity : CELLS.buildBudgetMs);
-    terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs);
+    // Metres a pixel spans a metre from the camera, on the canvas as drawn: where a traffic light's head is under one, it is not drawn.
+    const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, canvas.height);
+    terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
     terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
     terrainRoot?.parts.update(camera.position.x, camera.position.z, flush ? Infinity : BUILDING_PARTS.buildBudgetMs);
   }
@@ -607,7 +611,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    * it draw again each frame only the cascades a building rises in.
    */
   const casters: ShadowCasters = {
-    signature: () => casterSignature(scene),
+    find: () => findCasters(scene),
     rising: (visit) => terrainRoot?.buildings?.forEachRising(visit),
     tick: null,
   };
@@ -843,6 +847,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // And the facade shaders and the rooms behind the glass (M5.5-11).
         setFacades(featureOn("facades", preset, backend));
         setRooms(featureOn("rooms", preset, backend));
+        // And the house and industrial materials (M5.5-12).
+        setBuildingMaterials(featureOn("houseMaterials", preset, backend), featureOn("industrialMaterials", preset, backend));
         // And the flat roofs' finishes, and the parts near the camera (M5.5-13).
         setRoofs(featureOn("flatRoofs", preset, backend));
         terrainRoot?.parts.setLook(partLook(preset));

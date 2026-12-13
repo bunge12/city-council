@@ -58,8 +58,6 @@
 //   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { setSliceParts } from "../theme/north-american/generators";
-
 /** The look `?look=` asks for: only `slice` is one. */
 export function lookFromAddress(search: string): "slice" | null {
   return new URLSearchParams(search).get("look") === "slice" ? "slice" : null;
@@ -70,7 +68,6 @@ let on = false;
 /** Turns the slice on for this page. Called once, before any layer makes its materials or any model is built. */
 export function setLookSlice(value: boolean): void {
   on = value;
-  setSliceParts(value);
 }
 
 /** Whether `?look=slice` turned the slice on. */
