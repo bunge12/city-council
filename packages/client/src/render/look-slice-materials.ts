@@ -7,8 +7,9 @@
 //
 // Its curtain walls, ported from Slop New York, moved to facades.ts, which
 // draws every building's walls at Balanced and High (M5.5-11). The house
-// cladding, shingles and car paint are written here: Slop New York has no
-// suburbs.
+// cladding and shingles are written here: Slop New York has no suburbs. Its
+// car paint moved to car-meshes.ts, which paints every car, parked or
+// driving, at Balanced and High (M5.5-10).
 
 import {
   clamp,
@@ -58,8 +59,6 @@ export function natural(c: V3, mottle = true): V3 {
   return muted.mul(float(0.84).add(patches.mul(0.28)).add(fine.sub(0.5).mul(0.08))).mul(mix(vec3(1, 1, 1), vec3(1.06, 1, 0.88), patches));
 }
 
-/** Car paint colours: whites, silvers, greys, blacks, a few colours. */
-const CAR_PAINTS = [0xe8e8e6, 0xb9bcbf, 0x6d7177, 0x1d1f22, 0x7d1d1d, 0x1f3a63, 0x2f4f3a, 0xc7c2b4];
 /** Brick reds for the brick houses. */
 const BRICKS = [0x8a3b2a, 0x9c5038, 0x7a3a2e, 0xa4664a];
 
@@ -111,25 +110,17 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   const cladding = mix(select(brick, brickWall, siding), glass, pane);
   const cladded = select(door.greaterThan(0.5), colour.mul(0.9), cladding);
 
-  const paint = pick(CAR_PAINTS, floor(fract(seed.mul(0.173).add(along.mul(0.0))).mul(CAR_PAINTS.length)));
-  const rubber = lin(0x1a1a1b);
-
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
   let out: V3 = colour;
   out = select(is(1), roof, out) as unknown as V3;
   out = select(is(SLICE_SURFACE.cladding), cladded, out) as unknown as V3;
-  out = select(is(SLICE_SURFACE.paint), paint, out) as unknown as V3;
-  out = select(is(SLICE_SURFACE.rubber), rubber, out) as unknown as V3;
 
   const glassy = pane.mul(select(is(SLICE_SURFACE.cladding), float(1), float(0)));
   let roughness: F = mix(float(0.85), float(0.1), glassy);
   roughness = select(is(1), select(flat, float(0.8), float(0.88)), roughness) as unknown as F;
   roughness = select(is(2), float(0.6), roughness) as unknown as F;
   roughness = select(is(3), float(0.1), roughness) as unknown as F;
-  roughness = select(is(SLICE_SURFACE.paint), float(0.3), roughness) as unknown as F;
-  roughness = select(is(SLICE_SURFACE.rubber), float(0.9), roughness) as unknown as F;
   let metalness: F = glassy.mul(0.8);
   metalness = select(is(3), float(0.8), metalness) as unknown as F;
-  metalness = select(is(SLICE_SURFACE.paint), float(0.5), metalness) as unknown as F;
   return { colour: out, roughness, metalness };
 }

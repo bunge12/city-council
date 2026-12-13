@@ -172,6 +172,130 @@ export const CANOPY_TREES = {
 } as const;
 
 /**
+ * The street props (M5.5-10, street-props.ts): street trees, fire hydrants
+ * and parked cars, placed by a hash of the seed and the segment or the lot,
+ * never by Math.random, so every player sees the same street and the look
+ * lab draws the same picture twice. Lengths are metres.
+ *
+ * Along a road they stand at places fixed from its node A, every `spacing`
+ * metres for its type, as the street lights do (`ROADS.lamps`), on both
+ * sidewalks, and none within `clear` metres past a junction's cut or its
+ * crossing, before a tunnel's mouth, in a ramp's gore, on a bridge, nor
+ * within `drive` metres of where a drive, lane or path meets the road
+ * (theme/model.ts, `driveMouths`). A type not listed has none: highways and
+ * their ramps have no sidewalks. `balanced` and `high` are the figures at
+ * each preset (`denseProps` in VISUAL_FEATURES).
+ */
+export const STREET_PROPS = {
+  /** Past a junction's cut, or its crossing where it has one. */
+  clear: 5,
+  /** Either side of a drive's mouth, and how far from the lot's edge a mouth keeps props clear, across the sidewalk and the kerb lane. */
+  drive: { margin: 1, reach: 6 },
+  /**
+   * Street trees, from the canopy trees' model (trees.ts), `inset` metres onto the sidewalk from the kerb and at
+   * least `fromLamp` along the road from a street light or a hydrant on the same side. Each is a species by
+   * `species`' weights, `height` metres tall, by its dice.
+   */
+  trees: {
+    spacing: {
+      balanced: { street: 15, avenue: 12, oneWay: 15 } as Readonly<Record<string, number>>,
+      high: { street: 10, avenue: 8, oneWay: 10 } as Readonly<Record<string, number>>,
+    },
+    inset: 0.8,
+    fromLamp: 3,
+    species: { locust: 0.6, plane: 0.4 },
+    height: { least: 7, most: 10.5 },
+    /**
+     * Drawn in the chunks with any of their square within this many metres of the camera across the ground, as the
+     * sidewalks they stand on are (`ROADS.sidewalks.drawWithin`): further out they would double the trees drawn.
+     */
+    drawWithin: 600,
+  },
+  /** Fire hydrants, `inset` metres onto the sidewalk from the kerb, at least `fromLamp` along the road from a street light. */
+  hydrants: {
+    spacing: { street: 76, avenue: 76, oneWay: 76 } as Readonly<Record<string, number>>,
+    /** Where the first stands from node A, a share of the spacing, so they do not line up with the lights. */
+    phase: 0.6,
+    inset: 0.35,
+    fromLamp: 1.5,
+    /** The barrel, its bonnet and the caps of its outlets, sRGB hex. */
+    body: 0xb3261e,
+    cap: 0xd9d4c4,
+    height: 0.85,
+  },
+  /**
+   * Parked cars, a share of the spaces at each preset: on a drive or a pad (`drive`), in a car park's bay (`bay`),
+   * and along the kerb (`kerb`), every `kerbSlot` metres, `kerbGap` off the kerb. A road parks along its kerb only
+   * where its carriageway leaves room for a car beside the widest car in its outer lane (`kerbRoom`); today's road
+   * types leave none, so none does. Each is a model of `CARS.models` by its share and a paint of the theme's
+   * `cars.paints`.
+   */
+  parked: {
+    share: {
+      balanced: { drive: 0.55, bay: 0.35, kerb: 0.3 },
+      high: { drive: 0.7, bay: 0.55, kerb: 0.45 },
+    },
+    kerbSlot: 6.5,
+    kerbGap: 0.25,
+  },
+  /** Built in chunks within `buildWithin` of the camera, and drawn within `drawWithin`, in the street band only. */
+  buildWithin: 650,
+  drawWithin: 500,
+  /** Milliseconds a frame may spend building chunks, past its first. */
+  buildBudgetMs: 3,
+  /**
+   * Each part's finish where the materials are physically based: the poles and arms painted metal, the street
+   * lights' heads and the signal housings powder-coated, lenses glass, and a hydrant's enamel.
+   */
+  finishes: {
+    pole: { roughness: 0.5, metalness: 0.55 },
+    housing: { roughness: 0.4, metalness: 0.2 },
+    lens: { roughness: 0.08, metalness: 0.3 },
+    sign: { roughness: 0.35, metalness: 0.1 },
+    enamel: { roughness: 0.35, metalness: 0.05 },
+  },
+} as const;
+
+/**
+ * The cars' paint and glass at Balanced and High (`carPaint` in
+ * VISUAL_FEATURES, M5.5-10, ported from Slop New York's js/cars.js): a body
+ * of `CARS.models`' size with a raked glasshouse and four wheels, drawn by one
+ * material. The paint is a clear coat: smooth, and metal enough to mirror the
+ * sky, more so toward a glancing view; a metallic paint (`metallic` in the
+ * theme's car paints) is a little rougher and flops darker at a glancing
+ * view, and a light paint is held back from white. The glass shows a dark
+ * cabin tinted green-grey, giving way to the reflection at a glancing view.
+ */
+export const CAR_LOOK = {
+  paint: {
+    roughness: 0.11,
+    metallicRoughness: 0.16,
+    metalness: 0.32,
+    metallicMetalness: 0.42,
+    /** Metalness added toward a glancing view, by the Fresnel term. */
+    glancingMetalness: 0.14,
+    /** A paint's colour is scaled by `white.most` up to luma `white.from` and by `white.least` from `white.to`. */
+    white: { most: 0.98, least: 0.84, from: 0.6, to: 0.92 },
+    /** A metallic paint's colour at a glancing view: `flop` of it, rising by `flopRise` as the view comes square on. */
+    flop: 0.82,
+    flopRise: 0.22,
+  },
+  glass: {
+    /** The cabin seen through it, linear, and the glass's tint over it. */
+    cabin: 0.02,
+    tint: [0.6, 0.66, 0.64],
+    /** How much of the cabin gives way to the reflection toward a glancing view. */
+    glancing: 0.85,
+    roughness: 0.08,
+    metalness: { square: 0.16, glancing: 0.36 },
+  },
+  /** The Fresnel term's power, of one less the cosine of the view to the surface. */
+  fresnelPower: 3.2,
+  /** Tyres, bumpers and the seals round the glass. */
+  trim: { colour: 0x16181b, roughness: 0.78, metalness: 0.04 },
+} as const;
+
+/**
  * Roads on screen. Presentation only: widths and lane counts come from the
  * sim's road types in `packages/sim/balance/roads.json`; this sets how they
  * look. Colours are sRGB hex.
@@ -712,8 +836,32 @@ export const VISUAL_FEATURES = {
   roadMarkings: "low",
   /** Rounded kerbs and tapers where roads meet. */
   roadKerbs: "low",
-  /** Traffic lights and yield signs at junctions, in the street band. */
+  /**
+   * Traffic lights and yield signs at junctions, and street lights along the roads (issue 151), in the street band.
+   * Where the materials are physically based (`physicalMaterials`) each part takes its own finish from
+   * `STREET_PROPS.finishes`, painted or galvanised metal and glass (M5.5-10); Low draws them as before.
+   */
   roadProps: "low",
+  /**
+   * Street trees along the sidewalks of streets and avenues (`STREET_PROPS.trees`, M5.5-10), from the canopy trees'
+   * model, clear of junctions, crossings, drives and the street lights, by a hash of the seed and the segment.
+   */
+  streetTrees: "balanced",
+  /** Fire hydrants on the sidewalks (`STREET_PROPS.hydrants`, M5.5-10), in the street band. */
+  hydrants: "balanced",
+  /**
+   * Cars parked on drives and in parking bays, and along the kerb where a road has room beside its traffic, a share
+   * of the spaces by a hash of the seed and the lot or segment (`STREET_PROPS.parked`, M5.5-10), in the street band.
+   * Decoration: they come from the lots and the roads, not from the traffic.
+   */
+  parkedCars: "balanced",
+  /** Street trees closer together and a larger share of the spaces parked (`STREET_PROPS`'s `high` figures, M5.5-10). */
+  denseProps: "high",
+  /**
+   * Every car, parked or driving, drawn as a body, a glasshouse and wheels, with paint and glass that take the sky's
+   * light (`CAR_LOOK`, M5.5-10, ported from Slop New York). Low keeps the traffic's flat two-box cars.
+   */
+  carPaint: "balanced",
   /**
    * Worn asphalt with wheel tracks, patches and cracks, paint that fades by a hash of its segment, concrete sidewalk
    * flags with kerbs, and bridges, piers and tunnel portals in weathered concrete (`ROAD_LOOK`, M5.5-07, ported from
@@ -946,8 +1094,6 @@ export const CARS = {
     { name: "suv", length: 4.8, width: 1.9, height: 1.8, share: 0.3 },
     { name: "van", length: 5.4, width: 2.0, height: 2.3, share: 0.15 },
   ],
-  /** Body colours, sRGB hex, picked at spawn. */
-  colours: [0xd9d9d9, 0x2b2b2b, 0x8a1c1c, 0x1f3f7a, 0x6b6f73, 0xf2f2f0, 0x3d5c3a, 0xb8860b],
   /** Screen pixels around a car a click still picks it within. */
   pickPixels: 10,
 } as const;
@@ -1059,8 +1205,6 @@ export const MATERIALS = {
   roadSurface: { roughness: 0.9, metalness: 0 },
   sidewalks: { roughness: 0.85, metalness: 0 },
   tunnelPortals: { roughness: 0.85, metalness: 0 },
-  /** Signal heads, signs and lamp posts: painted metal. */
-  roadProps: { roughness: 0.55, metalness: 0.3 },
   trees: { roughness: 0.8, metalness: 0 },
   grass: { roughness: 0.9, metalness: 0 },
   /** Car paint: a clear coat over colour, as the slice's paint (M5.5-02). */

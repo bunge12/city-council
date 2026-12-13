@@ -1,5 +1,5 @@
 {
-  "_about": "The North American theme's palettes (issue M2-12, PRD \"Art direction\"): soft colours for each family of buildings, as sRGB hex. A building picks its wall, roof and trim colours from its type's family, by its id (render/building-tint.ts), so the same building has the same colours for every player and after every reload. `types` names each building type's family, by its id in the sim's buildings.json, and each landmark's, by `landmark:` and its id in economy.json (M4-17). A landmark's family has one colour of each, since there is only one of it and it should look the same in every city. `fixed` holds the colours no building tints: the glass of skylights, the tints a window's glass takes, one per building, the sky the glass reflects, and the lot ground round a building (M5.5-09): paving for drives, paths and plazas, a hedge close to the decorative trees' green, a lawn, asphalt for a car park, concrete for a yard, a fence in white paint, and the white paint of the lines between parking bays. The glass is kept well lighter and bluer than the roads (issue #137), whose asphalt it was once mistaken for. `surfaces` gives each of the model's surfaces (theme/model.ts, `SURFACE`) its roughness, from 0 a mirror to 1 fully diffuse, and its metalness, from 0 to 1, for the physically based materials at Balanced and High (issue M5.5-05), so a generator's surfaces map to materials with no code for one building. Glass is smooth and mostly metal, so a window shows the sky it faces tinted by its glass. Lambert at Low has neither figure. `shopfronts` holds the colours a row of shops picks from at Balanced and High (M5.5-11, render/facades.ts): its awnings' canvas, its signs and the marks on them, each shop its own by a hash of its building and its place in the row, so a shop keeps its colours for every player and after every reload. The signs carry no words. Presentation, not balance: no prices and no source years.",
+  "_about": "The North American theme's palettes (issue M2-12, PRD \"Art direction\"): soft colours for each family of buildings, as sRGB hex. A building picks its wall, roof and trim colours from its type's family, by its id (render/building-tint.ts), so the same building has the same colours for every player and after every reload. `types` names each building type's family, by its id in the sim's buildings.json, and each landmark's, by `landmark:` and its id in economy.json (M4-17). A landmark's family has one colour of each, since there is only one of it and it should look the same in every city. `fixed` holds the colours no building tints: the glass of skylights, the tints a window's glass takes, one per building, the sky the glass reflects, and the lot ground round a building (M5.5-09): paving for drives, paths and plazas, a hedge close to the decorative trees' green, a lawn, asphalt for a car park, concrete for a yard, a fence in white paint, and the white paint of the lines between parking bays. The glass is kept well lighter and bluer than the roads (issue #137), whose asphalt it was once mistaken for. `surfaces` gives each of the model's surfaces (theme/model.ts, `SURFACE`) its roughness, from 0 a mirror to 1 fully diffuse, and its metalness, from 0 to 1, for the physically based materials at Balanced and High (issue M5.5-05), so a generator's surfaces map to materials with no code for one building. Glass is smooth and mostly metal, so a window shows the sky it faces tinted by its glass. Lambert at Low has neither figure. `shopfronts` holds the colours a row of shops picks from at Balanced and High (M5.5-11, render/facades.ts): its awnings' canvas, its signs and the marks on them, each shop its own by a hash of its building and its place in the row, so a shop keeps its colours for every player and after every reload. The signs carry no words. `cars` holds the paints a car picks from, parked or driving (M5.5-10): each a colour and whether it is metallic, which at Balanced and High (render/car-meshes.ts) flops darker at a glancing view and takes a little more metal and roughness, as Slop New York's paint does. Presentation, not balance: no prices and no source years.",
   "fixed": {
     "glass": "#6f8ca6",
     "glassTints": ["#52789c", "#4f817e", "#80705a", "#6488ad"],
@@ -16,6 +16,18 @@
     "awnings": ["#2f5d46", "#7a2b33", "#27415e", "#b5553a", "#c89a3a", "#2f6f73", "#3a3d42"],
     "signs": ["#1f2a36", "#7d1f2b", "#f0e6cf", "#24493a", "#c5462f", "#e2b33c", "#f5f3ee"],
     "marks": ["#f4efe2", "#c9a14a", "#1d1f22", "#b8312a"]
+  },
+  "cars": {
+    "paints": [
+      { "colour": "#d9d9d9", "metallic": true },
+      { "colour": "#2b2b2b", "metallic": false },
+      { "colour": "#8a1c1c", "metallic": true },
+      { "colour": "#1f3f7a", "metallic": true },
+      { "colour": "#6b6f73", "metallic": true },
+      { "colour": "#f2f2f0", "metallic": false },
+      { "colour": "#3d5c3a", "metallic": false },
+      { "colour": "#b8860b", "metallic": true }
+    ]
   },
   "surfaces": {
     "wall": { "roughness": 0.85, "metalness": 0 },
