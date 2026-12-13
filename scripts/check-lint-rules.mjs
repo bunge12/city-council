@@ -79,8 +79,14 @@ const scaleCases = [
   [".a { font: inherit; font-size: inherit; }", 0],
   [".a { font-size: var(--heading-size); font-weight: var(--heading-weight); }", 0],
   [".a { font-size: var(--panel-gap); }", 1],
+  [".a { font: var(--text-sm) var(--font-ui); }", 0],
+  [".a { font: var(--weight-strong) var(--text-sm) Inter, sans-serif; }", 0],
+  [".a { font: small-caps var(--text-sm) var(--font-ui); }", 0],
+  [".a { font: 14px var(--font-ui); }", 1],
+  [".a { --text-sm: 20px; }", 1],
+  [".a { --title-size: var(--text-sm); }", 1],
   [".a { font: var(--weight-strong) var(--text-md)/1.4 ui-monospace, monospace; }", 0],
-  ["/* font-size: 99px */ .a { --text-xl: 99px; }", 0],
+  ["/* font-size: 99px */ :root { --text-xl: 99px; }", 0],
   ["html { font: 13px/1.4 system-ui, sans-serif; }", 0, true],
 ];
 for (const [css, want, literals = false] of scaleCases) {

@@ -9,8 +9,11 @@ import { TERRAIN_COLOURS } from "../src/render/terrain-material";
 // panel, bar and readout is drawn in `--panel-bg`, which lets the city show
 // through a little, so its colour is worked out over each colour behind it:
 // the sky's, from sky.ts, and the ground's and the water's, from the render
-// config. Text needs 4.5:1 against it (WCAG AA), and an icon on a button
-// 3:1 (WCAG's non-text contrast). Issue M5.5-17 runs this again once the new ground exists.
+// config, with black and white as the bounds of anything else behind it
+// (roads, roofs, canopy). Text needs 4.5:1 against it (WCAG AA), and an
+// icon 3:1 (WCAG's non-text contrast). Today the panel is opaque enough that
+// the bounds decide it; the named colours say which backdrop failed if a
+// lighter, clearer panel is tried. Issue M5.5-17 runs this again once the new ground exists.
 
 const css = readFileSync(new URL("../src/ui/ui.css", import.meta.url), "utf8");
 const root = /:root\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
@@ -70,8 +73,9 @@ const sky = (() => {
 
 /** The ground and the water each preset draws. */
 function ground(preset: Preset): Record<string, number> {
-  const cover = featureOn("groundCover", preset, "webgl2") ? GROUND_COVER.colours : TERRAIN_COLOURS;
-  return { ...cover, waterLow: WATER.low.colour, waterShallow: WATER.shallow, waterDeep: WATER.deep };
+  // Ground cover replaces the meadow and the scrub; the terrain's own bands still show past it, such as upland and snow.
+  const cover = featureOn("groundCover", preset, "webgl2") ? { ...TERRAIN_COLOURS, ...GROUND_COVER.colours } : TERRAIN_COLOURS;
+  return { ...cover, black: 0x000000, white: 0xffffff, waterLow: WATER.low.colour, waterShallow: WATER.shallow, waterDeep: WATER.deep };
 }
 
 /** Everything a panel can sit over at `preset`, by name, in sRGB. */
@@ -98,6 +102,8 @@ describe("the interface's colours over the sky and the ground (M5.5-16)", () => 
       const names = backdrops(preset).map(([n]) => n);
       expect(names.filter((n) => n.startsWith("sky")).length).toBe(5);
       expect(names.filter((n) => n.startsWith("ground")).length).toBeGreaterThan(5);
+      expect(names).toContain("ground black");
+      expect(names).toContain("ground white");
     }
   });
 
@@ -112,16 +118,22 @@ describe("the interface's colours over the sky and the ground (M5.5-16)", () => 
       }
     });
 
-    it(`keeps an icon on a button at 3:1 at ${preset}, whatever is behind the panel`, () => {
+    it(`keeps icons at 3:1 and a button's words and keys at 4.5:1 at ${preset}, whatever is behind the panel`, () => {
       for (const [where, behind] of backdrops(preset)) {
-        const button = over(colour("control-bg"), over(panel, behind));
-        const ratio = contrast(opaque(colour("icon")), button);
-        expect(ratio, `--icon on a button over the ${where}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+        const bg = over(panel, behind);
+        const button = over(colour("control-bg"), bg);
+        // An icon outside a button is drawn in --icon; one in a button, like its words, in the button's --ink.
+        const icon = contrast(opaque(colour("icon")), bg);
+        expect(icon, `--icon on a panel over the ${where}: ${icon.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+        const words = contrast(opaque(colour("ink")), button);
+        expect(words, `--ink on a button over the ${where}: ${words.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+        const key = contrast(opaque(colour("ink-soft")), over(colour("kbd-bg"), button));
+        expect(key, `--ink-soft on a key over the ${where}: ${key.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
       }
     });
   }
 
-  it("keeps text and icons on a pressed button and on a tooltip at 4.5:1", () => {
+  it("keeps the words, icon and key of a pressed button, and a tooltip's text, at 4.5:1", () => {
     expect(contrast(opaque(colour("accent-ink")), opaque(colour("accent")))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(opaque(colour("tip-ink")), opaque(colour("tip-bg")))).toBeGreaterThanOrEqual(4.5);
   });

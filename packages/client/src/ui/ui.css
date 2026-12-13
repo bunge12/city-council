@@ -57,6 +57,7 @@
   --control-radius: 6px;
   --control-height: 28px;
   --icon: var(--ink);
+  --kbd-bg: rgb(29 39 51 / 0.05);
   --icon-size: 16px;
   --bar-height: 44px;
   /* What the corner cards along the bottom take, so the columns above stop short of them. */
@@ -124,8 +125,6 @@
 
 #ui button,
 #ui label.button {
-  box-sizing: border-box;
-  min-height: var(--control-height);
   padding: 3px 10px;
   border: 1px solid var(--control-border);
   border-radius: var(--control-radius);
@@ -136,7 +135,10 @@
 
 /* A button with an icon lines it up with its words or its key. */
 #ui button:has(> .icon) {
+  box-sizing: border-box;
+  min-height: var(--control-height);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -226,11 +228,9 @@
   white-space: nowrap;
 }
 
-.top-bar .city-name {
-  color: var(--ink-soft);
-}
 
 .top-bar .city-name {
+  color: var(--ink-soft);
   font-weight: var(--weight-strong);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -706,7 +706,7 @@ kbd {
   padding: 0 4px;
   border: 1px solid var(--control-border);
   border-radius: 4px;
-  background: rgb(29 39 51 / 0.05);
+  background: var(--kbd-bg);
   color: var(--ink-soft);
 }
 
@@ -1187,8 +1187,7 @@ kbd {
   text-align: center;
 }
 
-/* Next to the cursor while a road is drawn. Clicks pass through to the map. */
-/* Readouts take the panel style, a step smaller. */
+/* Next to the cursor while a road is drawn. Clicks pass through to the map. Readouts take the panel style, a step smaller. */
 .road-readout {
   position: absolute;
   padding: var(--readout-pad);
