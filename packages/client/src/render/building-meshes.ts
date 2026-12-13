@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, SHOP_CODES, SLICE_CODES, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -101,7 +101,8 @@ import {
 } from "./building-lod";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "./road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
-import { STYLES, lookFor, tintFor } from "./building-tint";
+import { STYLES, lookFor, tintFor, type Tint } from "./building-tint";
+import { materialLook } from "./building-materials";
 import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMaterial, tickUniform, underConstruction } from "./construction";
 import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
@@ -306,11 +307,11 @@ const FLAT_PICK_Y = { minY: -1, maxY: 1 };
 const FIRST_CAPACITY = 16;
 /**
  * Surfaces a model's extent leaves out: its lot ground (M5.5-09), its
- * shopfronts' awnings and signs (M5.5-11).
+ * shopfronts' awnings and signs (M5.5-11), and its steps and docks (M5.5-12).
  * The box form, the scaffolding and picking take the building, not the
  * ground, what stands on it and what hangs over the sidewalk.
  */
-const OUTSIDE: readonly number[] = [...GROUND_SURFACES, SHOP_CODES.awning, SHOP_CODES.sign];
+const OUTSIDE: readonly number[] = [...GROUND_SURFACES, ...DETAIL_SURFACES];
 const CELL = ZONING_BALANCE.cellSize;
 const CHUNK_COUNT = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
 /** Update ranges an attribute may carry in a frame before it is sent whole instead. */
@@ -434,17 +435,30 @@ function glassColours(theme: Theme): GlassColours {
 }
 
 /**
- * In the full form's tint, the look and the building's use share the
- * fourth number: the look plus `LOOK_STRIDE` times the use (issue M3-17).
- * Whole numbers, exact in a float32.
+ * In the full form's tint, the look, the building's use and its materials
+ * share the fourth number: the look plus `LOOK_STRIDE` times the use (issue
+ * M3-17) plus `MATERIAL_STRIDE` times its packed materials (building-tint.ts,
+ * `packMaterials`, M5.5-12). Whole numbers, exact in a float32.
  */
 const LOOK_STRIDE = 32;
+/** Past the look and the use, of which there are three (building-lod.ts, `ABANDONED`). */
+const MATERIAL_STRIDE = 128;
 
-/** The look in a tint's fourth number, which carries the use too (`LOOK_STRIDE`): a whole number, read per vertex. */
-function lookOf(packed: Node<"float">): Node<"float"> {
-  const lookUse = floor(packed.add(0.5));
-  return lookUse.sub(floor(lookUse.add(0.5).div(LOOK_STRIDE)).mul(LOOK_STRIDE));
+/** A tint's fourth number taken apart (`LOOK_STRIDE`, `MATERIAL_STRIDE`): whole numbers, read per vertex. */
+function lookParts(packed: Node<"float">): { look: Node<"float">; use: Node<"float">; materials: Node<"float"> } {
+  const all = floor(packed.add(0.5));
+  const materials = floor(all.add(0.5).div(MATERIAL_STRIDE));
+  const lookUse = all.sub(materials.mul(MATERIAL_STRIDE));
+  const use = floor(lookUse.add(0.5).div(LOOK_STRIDE));
+  return { look: lookUse.sub(use.mul(LOOK_STRIDE)), use, materials };
 }
+
+/**
+ * The shop seed and the materials share the second number of the full form's
+ * per-instance varying: the seed plus `SEED_STRIDE` times the materials. More
+ * than any shop seed (facades.ts, `shopSeed`, under 32 times 997).
+ */
+const SEED_STRIDE = 32768;
 
 /** The boards over an abandoned building's windows, linear. */
 const boards = linear(BUILDINGS.disuse.boards);
@@ -565,6 +579,7 @@ function withFacade(
   up: Node<"float">,
   sign: Node<"float">,
   building: Node<"float">,
+  material: Node<"float">,
 ) {
   return facadeLook({
     kind,
@@ -583,6 +598,13 @@ function withFacade(
     sign,
     shops: theme.shopfronts,
     dull: pattern.dull,
+    material,
+    doorPaint: {
+      garage: linear(theme.materials.garageDoor),
+      roller: linear(theme.materials.rollerDoor),
+      garageFinish: theme.materials.finishes.garageDoor,
+      rollerFinish: theme.materials.finishes.rollerDoor,
+    },
   });
 }
 
@@ -668,13 +690,20 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const stored = attribute<"float">("buildingSurface", "float");
   // A shop's awning and sign are trim where the facade shader does not draw them (theme/model.ts, SHOP_CODES).
   const sign = select(isSurface(stored, SHOP_CODES.sign), float(1), float(0));
-  const surface = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
+  // A material's surface is the wall or roof it stands for (theme/model.ts, `MATERIAL_BASE`), and steps and docks are concrete.
+  let surface: Node<"float"> = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
+  for (const [code, as] of Object.entries(MATERIAL_BASE)) surface = select(isSurface(stored, Number(code)), float(as), surface);
+  surface = select(isSurface(stored, STEP_CODE), float(SURFACE.concrete), surface);
   const facade = attribute<"vec4">("buildingFacade", "vec4");
-  // The wall, roof and trim colours, packed, and the building's look.
+  // The wall, roof and trim colours, packed, and the building's look, use and materials.
   const tint = attribute<"vec4">("buildingTint", "vec4");
-  // The fade and the building's shop seed (facades.ts, `shopSeed`) share one varying: the shader is at its limit of them.
-  const perInstance = varying(vec2(attribute<"float">("buildingFade", "float"), shopSeed(lookOf(tint.w), tint.x)));
+  const parts = lookParts(tint.w);
+  // The fade, and the building's shop seed (facades.ts, `shopSeed`) with its materials, share one varying: the shader is at its limit of them.
+  const perInstance = varying(vec2(attribute<"float">("buildingFade", "float"), shopSeed(parts.look, tint.x).add(parts.materials.mul(SEED_STRIDE))));
   const fade = perInstance.x;
+  const seedMaterials = floor(perInstance.y.add(0.5));
+  const materials = floor(seedMaterials.add(0.5).div(SEED_STRIDE));
+  const buildingSeed = seedMaterials.sub(materials.mul(SEED_STRIDE));
   // When the building was built, how tall its model is above the ground, and where the bottom of its foundations is, for its construction (construction.ts).
   const built = attribute<"vec3">("buildingBuilt", "vec3");
   const rise = rising(tick, built.x, built.y, positionGeometry.y.sub(built.z));
@@ -687,23 +716,25 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const stretch = attribute<"vec2">("buildingScale", "vec2");
   // Where the fragment is on its lot, in metres across and back.
   const lot = positionGeometry.xz.mul(stretch);
-  const colour = groundColour(theme, surface, select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))), lot);
+  // A tank is the theme's painted steel at every preset (M5.5-12).
+  const tinted = select(isSurface(stored, MATERIAL_CODES.tank), linear(theme.fixed.tank), select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))));
+  const lowColour = groundColour(theme, surface, tinted, lot);
+  // The house and industrial materials over it at Balanced and High (building-materials.ts, M5.5-12).
+  const material = materialLook(theme, { stored, colour: lowColour, materials, seed: buildingSeed, finish: finishOf(theme, surface, float(0)) });
+  const colour = material.colour;
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).
   const span = facade.z.abs().mul(select(facade.z.lessThan(0), stretch.y, stretch.x));
   const bay = facade.x.mul(floor(span.add(0.5)));
-  // The look and the use share the tint's fourth number (`LOOK_STRIDE`).
-  const lookUse = floor(tint.w.add(0.5));
-  const use = floor(lookUse.add(0.5).div(LOOK_STRIDE));
-  // The slice's house cladding takes the wall's colour and pattern (look-slice-materials.ts).
-  const base = lookSlice() ? select(isSurface(surface, SLICE_CODES.cladding), wall, colour) : colour;
-  const pattern = patterned(base, glassColours(theme), facade.w, bay, facade.y, lookUse.sub(use.mul(LOOK_STRIDE)), use);
+  const pattern = patterned(colour, glassColours(theme), facade.w, bay, facade.y, parts.look, parts.use);
   // A car park's bays: a painted line between each bay and the next, the whole number of them its row comes to.
   const bays = linear(theme.fixed.bays);
   const painted = select(isSurface(facade.w, FACADE.bays), gridLine(bay, 1, BUILDINGS.ground.bayLine / 2), float(0));
-  const finish = finishOf(theme, surface, pattern.glassy);
+  // The surface's own finish, its material's where one draws, and the glass's on its panes.
+  const own = { roughness: material.roughness, metalness: material.metalness };
+  const finish = { roughness: mix(own.roughness, float(theme.surfaces.glass.roughness), pattern.glassy), metalness: mix(own.metalness, float(theme.surfaces.glass.metalness), pattern.glassy) };
   // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
-  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, finishOf(theme, surface, float(0)), facade.w, facade.y, sign, perInstance.y);
+  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors);
   m.colorNode = look.colour;
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
@@ -711,9 +742,12 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   if (lookSlice()) {
     // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted. Its
     // walls are the facade shaders' now (M5.5-11).
-    const s = buildingSurface(surface, wall, mix(pattern.colour, bays, painted), pattern.glassy, pattern.door, pattern.seed);
-    // Walls and shopfronts are the facade shaders' (facades.ts).
-    const isWall = surface.lessThan(0.5).or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)));
+    const s = buildingSurface(surface, mix(pattern.colour, bays, painted));
+    // Walls and shopfronts are the facade shaders' (facades.ts), and the house and industrial materials are building-materials.ts's.
+    const isWall = surface
+      .lessThan(0.5)
+      .or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)))
+      .or(stored.greaterThan(MATERIAL_CODES.cladding - 0.5).and(stored.lessThan(MATERIAL_CODES.tank + 0.5)));
     m.colorNode = select(isWall, look.colour, s.colour);
     m.emissiveNode = vec3(0, 0, 0);
     setSurface(m, select(isWall, look.roughness, s.roughness), select(isWall, look.metalness, s.metalness));
@@ -771,7 +805,8 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
   // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
   // The far forms have no shopfronts (theme/model.ts, `simplify`).
-  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed);
+  // The far forms keep no surface, so no material: issue M5.5-14 draws them in the same materials.
+  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0));
   m.colorNode = faced.colour;
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   setSurface(m, faced.roughness, faced.metalness);
@@ -868,7 +903,7 @@ interface Placed {
   lotChunks: number[];
   /** Its lot's corners, as the mirror gave them. */
   corners: number[];
-  tint: { wall: number; roof: number; trim: number };
+  tint: Tint;
   /** Its look: the shape of its windows and the shade of its glass. */
   look: number;
   place: Placement;
@@ -1315,7 +1350,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     size.set(p.sx, 1, p.sz);
     matrix.compose(position, turn, size);
     m.mesh.setMatrixAt(p.slot, matrix);
-    m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use);
+    m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use + MATERIAL_STRIDE * p.tint.material);
     m.scales.setXY(p.slot, p.sx, p.sz);
     m.fades.setX(p.slot, chunkAt(p.chunk).fullFade);
     m.builts.setXYZ(p.slot, p.builtAt, m.top, m.extent.minY);
@@ -1549,12 +1584,13 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   function add(info: BuildingInfo, place: Placement, sig: string, chunk: number): void {
     const look = lookOf(info);
     const model = modelFor(info, look.model);
-    const tint = tintFor(info.id, theme.palette(typeIdOf(info)));
+    const palette = theme.palette(typeIdOf(info));
+    const tint = tintFor(info.id, palette);
     const corners = info.corners ? [...info.corners] : [];
     const lots = cornerChunks(corners);
     fileLot(info.id, lots);
     lotChunks.add(chunk);
-    const p: Placed = { id: info.id, model, slot: -1, chunk, sig, lotChunks: lots, corners, tint, look: lookFor(info.id), place, ...placeInfo(info, place), flat: flatColour(info), builtAt: look.builtAt, scaffold: -1, use: useOf(info) };
+    const p: Placed = { id: info.id, model, slot: -1, chunk, sig, lotChunks: lots, corners, tint, look: lookFor(info.id, palette), place, ...placeInfo(info, place), flat: flatColour(info), builtAt: look.builtAt, scaffold: -1, use: useOf(info) };
     placed.set(info.id, p);
     if (underConstruction(p.builtAt, now)) young.add(p);
     chunkAt(chunk).ids.add(info.id);
@@ -2190,7 +2226,10 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       yardDetail = on;
       for (const m of models.values()) m.mesh?.geometry.setDrawRange(0, on ? Infinity : m.solid);
     },
-    tintOf: (id) => placed.get(id)?.tint ?? null,
+    tintOf: (id) => {
+      const t = placed.get(id)?.tint;
+      return t ? { wall: t.wall, roof: t.roof, trim: t.trim } : null;
+    },
     useOf: (id) => placed.get(id)?.use ?? null,
     formOf: (chunk) => chunks.get(chunk)?.fade.shown ?? null,
     pick(ray, limit = Infinity) {

@@ -62,7 +62,7 @@ import {
   vec4,
 } from "three/tsl";
 import { Color, type Node } from "three/webgpu";
-import { FACADES } from "./config";
+import { BUILDING_MATERIALS, FACADES } from "./config";
 import { physicalOnly } from "./materials";
 import { FACADE } from "../theme/model";
 import { gridLineD, tableCell, tableNoise } from "./noise";
@@ -256,6 +256,14 @@ export interface FacadeInput {
   shops: ShopColours;
   /** A colour, linear, dulled as the wall is for a building nobody uses: a closed shop's awning and sign fade with it. */
   dull: (colour: V3) => V3;
+  /**
+   * What the wall is built of, by the house and industrial materials (building-materials.ts, `DOOR_STYLE`): 0 the
+   * facade's own masonry, 1 a house's cladding, with painted garage doors, 2 a factory's metal, with roller doors.
+   * A material wall has no stone courses: the material draws its own.
+   */
+  material: F;
+  /** A garage door's paint and a roller door's steel, linear, and their finishes (the theme's `materials`, M5.5-12). */
+  doorPaint: { garage: V3; roller: V3; garageFinish: { roughness: number; metalness: number }; rollerFinish: { roughness: number; metalness: number } };
 }
 
 /** The colours the shopfronts pick from, by a hash of the building and the shop (`signOf`). */
@@ -368,7 +376,10 @@ export function facadeLook(i: FacadeInput): FacadeLook {
           // Stone courses, each block its own shade, faded before a course is under a couple of pixels.
           const courseUp = i.up.mul(M.courses);
           const course = floor(courseUp);
-          const courseFade = float(1).sub(smoothstep(0.25, 0.6, max(fw.y.mul(M.courses), fw.x.mul(3))));
+          // None on a material wall (M5.5-12): its siding, brick, stucco or metal draws its own.
+          const courseFade = float(1)
+            .sub(smoothstep(0.25, 0.6, max(fw.y.mul(M.courses), fw.x.mul(3))))
+            .mul(select(i.material.lessThan(0.5), float(1), float(0)));
           const joint = gridLineD(courseUp, fw.y.mul(M.courses), 1, 0.04).mul(courseFade);
           const block = tableCell(vec2(floor(i.cellU.mul(3).add(mod(course, 2).mul(0.5))), course).add(i.seed.mul(7)))
             .x.sub(0.5)
@@ -450,15 +461,26 @@ export function facadeLook(i: FacadeInput): FacadeLook {
         curtain: () => curtainWall(true),
         ribbon: () => curtainWall(false),
         door: () => {
-          // A loading or garage door: framed, with joints between its panels.
+          // A loading or garage door: framed, with joints between its panels. A house's garage door is painted, in
+          // sections; a factory's a roller door of steel slats (M5.5-12, `BUILDING_MATERIALS.doors`).
           const D = F_.doors;
+          const MD = BUILDING_MATERIALS.doors;
+          const house = i.material.greaterThan(0.5).and(i.material.lessThan(1.5));
+          const factory = i.material.greaterThan(1.5);
           const f = float(D.frame);
           const open = pulse(u, r.x, r.y, fw.x).mul(pulse(v, r.z, r.w, fw.y));
           const leaf = pulse(u, r.x.add(f), r.y.sub(f), fw.x).mul(pulse(v, r.z, r.w.sub(f), fw.y));
-          const panelUp = winV.mul(D.panels);
-          const joints = gridLineD(panelUp, fw.y.div(max(r.w.sub(r.z), 0.01)).mul(D.panels), 1, 0.04);
+          const panels = select(house, float(MD.garageSections), select(factory, float(MD.rollerSlats), float(D.panels)));
+          const panelUp = winV.mul(panels);
+          const joints = gridLineD(panelUp, fw.y.div(max(r.w.sub(r.z), 0.01)).mul(panels), 1, 0.04);
+          const jointDark = select(house.or(factory), float(MD.jointDark), float(D.jointDark));
+          const paint = select(house, i.dull(i.doorPaint.garage), select(factory, i.dull(i.doorPaint.roller), i.opening));
           const frame = open.sub(leaf);
-          colour.assign(mix(mix(i.wall, i.opening.mul(float(1).sub(joints.mul(D.jointDark))), leaf), i.wall.mul(D.frameTone), frame));
+          colour.assign(mix(mix(i.wall, paint.mul(float(1).sub(joints.mul(jointDark))), leaf), i.wall.mul(D.frameTone), frame));
+          const g = i.doorPaint.garageFinish;
+          const k = i.doorPaint.rollerFinish;
+          rough.assign(mix(rough, select(house, float(g.roughness), select(factory, float(k.roughness), rough)), leaf));
+          metal.assign(mix(metal, select(house, float(g.metalness), select(factory, float(k.metalness), metal)), leaf));
         },
       };
       /** A curtain wall, with a floor of louvres now and then, or ribbons of glass: panes between aluminium mullions, a spandrel at each floor. */

@@ -34,6 +34,7 @@ import { createStreetPropLayer, type StreetPropLayer, type StreetPropLook } from
 import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { setFacades, setRooms } from "./facades";
+import { setBuildingMaterials } from "./building-materials";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { casterSignature, frameSignature } from "./frame-signature";
 import { createLighting, skyColour, type LightingReport, type ShadowCasters } from "./lighting";
@@ -323,6 +324,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   setRoadSurfaces(false);
   setFacades(false);
   setRooms(false);
+  setBuildingMaterials(false, false);
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
   /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
@@ -826,6 +828,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // And the facade shaders and the rooms behind the glass (M5.5-11).
         setFacades(featureOn("facades", preset, backend));
         setRooms(featureOn("rooms", preset, backend));
+        // And the house and industrial materials (M5.5-12).
+        setBuildingMaterials(featureOn("houseMaterials", preset, backend), featureOn("industrialMaterials", preset, backend));
         // The props first: the decoration asks them for the street trees.
         terrainRoot?.props.setLook(propLook(preset));
         terrainRoot?.decor.setLook(decorLook(preset));

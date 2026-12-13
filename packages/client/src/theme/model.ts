@@ -42,20 +42,42 @@ export const SHOP_CODES = { awning: 15, sign: 16 } as const;
 export const SHOP_SURFACE = SHOP_CODES as unknown as Record<keyof typeof SHOP_CODES, Surface>;
 
 /**
- * The surfaces only Balanced and High draw (`yardDetail` and `shopfronts` in
- * VISUAL_FEATURES): fences and hedges, awnings and signs. `detailLast` puts
- * their triangles at the end of a model's, so Low draws the model without them.
+ * The building materials' surfaces (M5.5-12): a house's cladding and pitched roof, a factory's metal walls and
+ * roof, and a tank's painted steel. Each draws as the surface in `MATERIAL_BASE` everywhere but the materials'
+ * shader at Balanced and High (render/building-materials.ts): in its tint, its finish and its window pattern, so
+ * Low, the far forms and picking see the wall or roof they always did. A tank takes the theme's `fixed.tank`.
+ * `cladding` is siding, brick or stucco and `shingles` shingles or standing-seam metal, by the building's materials
+ * (render/building-tint.ts, `materialsFor`).
  */
-export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence, SHOP_CODES.awning, SHOP_CODES.sign];
+export const MATERIAL_CODES = { cladding: 10, shingles: 11, metalWall: 12, metalRoof: 13, tank: 14 } as const;
+export const MATERIAL_SURFACE = MATERIAL_CODES as unknown as Record<keyof typeof MATERIAL_CODES, Surface>;
+
+/** The surface each material code draws as where the materials do not draw: its colour, its finish and its facade. */
+export const MATERIAL_BASE: Readonly<Record<number, Surface>> = {
+  [MATERIAL_CODES.cladding]: SURFACE.wall,
+  [MATERIAL_CODES.shingles]: SURFACE.roof,
+  [MATERIAL_CODES.metalWall]: SURFACE.wall,
+  [MATERIAL_CODES.metalRoof]: SURFACE.roof,
+  [MATERIAL_CODES.tank]: SURFACE.wall,
+};
+
+/** The surface `code` draws as where no material draws: a material code's wall or roof, and any other code itself. */
+export function baseSurface(code: number): number {
+  return MATERIAL_BASE[code] ?? code;
+}
 
 /**
- * Surfaces only the vertical slice's parts use (M5.5-02, render/look-slice.ts), with `?look=slice`: house
- * cladding (siding or brick, in the wall's colour). Its awnings are every shop's now (`SHOP_CODES`), and its
- * parked car every drive's (render/street-props.ts, M5.5-10). The slice's material draws them
- * (render/look-slice-materials.ts); nothing else meets them.
+ * A house's porch steps and a factory's loading dock (M5.5-12), in the lot's concrete. Only Balanced and High
+ * draw them, with the fences and the shopfronts (`DETAIL_SURFACES`), and the far forms leave them out.
  */
-export const SLICE_CODES = { cladding: 10 } as const;
-export const SLICE_SURFACE = SLICE_CODES as unknown as Record<keyof typeof SLICE_CODES, Surface>;
+export const STEP_CODE = 17 as Surface;
+
+/**
+ * The surfaces only Balanced and High draw (`yardDetail` and `shopfronts` in
+ * VISUAL_FEATURES): fences and hedges, awnings and signs, steps and docks. `detailLast` puts
+ * their triangles at the end of a model's, so Low draws the model without them.
+ */
+export const DETAIL_SURFACES: readonly number[] = [SURFACE.hedge, SURFACE.fence, SHOP_CODES.awning, SHOP_CODES.sign, STEP_CODE];
 
 /**
  * What a wall face shows. `windows` is a grid of windows, one per floor and
@@ -480,7 +502,7 @@ export interface SimplifyLimits {
  * from the camera (render/building-lod.ts). What stays is the model's own
  * geometry, so its shape, colours and window pattern are the full model's.
  * A part goes when it is all lot ground (`GROUND_SURFACES`) or all shopfront (`SHOP_CODES`, drawn near the camera at
- * Balanced and High only), or small by `limits` and not tall. A model with
+ * Balanced and High only) or steps and docks (`STEP_CODE`), or small by `limits` and not tall. A model with
  * no parts, or with nothing left, is returned as it is.
  */
 export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
@@ -525,8 +547,8 @@ export function simplify(m: ModelArrays, limits: SimplifyLimits): ModelArrays {
   };
 }
 
-/** The surfaces a far form leaves out: the lot's ground and the shopfronts. */
-const AWAY: readonly number[] = [...GROUND_SURFACES, SHOP_CODES.awning, SHOP_CODES.sign];
+/** The surfaces a far form leaves out: the lot's ground, the shopfronts, and steps and docks. */
+const AWAY: readonly number[] = [...GROUND_SURFACES, ...DETAIL_SURFACES];
 
 /** Whether vertices `from` to `to` of a model make a part worth drawing far away. */
 function keepPart(m: ModelArrays, from: number, to: number, limits: SimplifyLimits): boolean {

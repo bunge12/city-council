@@ -8,7 +8,7 @@ import { LOOKS, STYLES, lookFor } from "../src/render/building-tint";
 import { placeLot } from "../src/render/building-place";
 import { buildChunk, surfaceHeightAt } from "../src/render/terrain-chunks";
 import { modelExtent } from "../src/render/building-lod";
-import { FACADE, GROUND_SURFACES, SURFACE, type ModelArrays } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, SURFACE, baseSurface, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { tower } from "../src/theme/north-american/generators";
 
@@ -238,7 +238,7 @@ describe("the R1 types' models", () => {
         if (OUTSIDE.includes(m.surfaces[v] ?? 0)) continue;
         top = Math.max(top, m.positions[v * 3 + 1] ?? 0);
         const ny = m.normals[v * 3 + 1] ?? 0;
-        if (m.surfaces[v] === SURFACE.roof && ny > 0.3 && ny < 0.95) pitched = true;
+        if (baseSurface(m.surfaces[v] ?? 0) === SURFACE.roof && ny > 0.3 && ny < 0.95) pitched = true;
         // No window above the second floor.
         if ((m.facades[v * 4 + 3] ?? 0) > 0) expect(m.facades[v * 4 + 1] ?? 0, label).toBeLessThanOrEqual(2 + 1e-6);
       }
@@ -320,7 +320,7 @@ describe("a building's look", () => {
   it("is a function of the id alone, with fixed numbers", () => {
     expect(lookFor(7)).toBe(lookFor(7));
     // Fixed: a look may not move between versions of the game without every street's windows changing.
-    expect([0, 1, 2, 3, 123456].map(lookFor)).toEqual(FIXED_LOOKS);
+    expect([0, 1, 2, 3, 123456].map((id) => lookFor(id))).toEqual(FIXED_LOOKS);
   });
 
   it("takes every style and every look, about evenly", () => {

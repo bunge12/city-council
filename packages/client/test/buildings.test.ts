@@ -9,7 +9,7 @@ import { placeLot } from "../src/render/building-place";
 import { hashId, tintFor } from "../src/render/building-tint";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "../src/render/road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "../src/render/config";
-import { FACADE, ModelBuilder, SHOP_CODES, SURFACE, baysOn } from "../src/theme/model";
+import { FACADE, ModelBuilder, SHOP_CODES, SURFACE, baseSurface, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { BASE_DEPTH } from "../src/theme/north-american/generators";
 
@@ -57,7 +57,7 @@ describe("the North American theme", () => {
           }
           expect(top, label).toBeGreaterThan(2.5);
           // Every model marks the surfaces a building tints.
-          const surfaces = new Set(m.surfaces);
+          const surfaces = new Set([...m.surfaces].map(baseSurface));
           expect(surfaces.has(SURFACE.wall), label).toBe(true);
           expect(surfaces.has(SURFACE.roof), label).toBe(true);
         }
@@ -350,7 +350,8 @@ describe("the building layer", () => {
       l.reset();
       settle(l);
     }
-    expect(a.tintOf(9)).toEqual(tintFor(9, theme.palette("single-family-home")));
+    const { wall, roof, trim } = tintFor(9, theme.palette("single-family-home"));
+    expect(a.tintOf(9)).toEqual({ wall, roof, trim });
     expect(b.tintOf(9)).toEqual(a.tintOf(9));
     a.dispose();
     b.dispose();

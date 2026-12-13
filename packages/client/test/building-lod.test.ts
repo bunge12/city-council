@@ -6,7 +6,7 @@ import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-co
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
 import { LOOKS } from "../src/render/building-tint";
-import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, baysOn, simplify } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, baseSurface, baysOn, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
@@ -123,8 +123,9 @@ describe("simplified models", () => {
     const full = NORTH_AMERICAN.model("single-family-home", 0, 2, NORTH_AMERICAN.modelDepth("single-family-home"));
     const simple = simplify(full, BUILDINGS.simplify);
     expect(simple.surfaces.length).toBeLessThan(full.surfaces.length);
-    expect([...simple.surfaces]).toContain(SURFACE.roof);
-    expect([...simple.surfaces]).toContain(SURFACE.wall);
+    // A house's cladding and shingles are a wall and a roof (theme/model.ts, `MATERIAL_BASE`).
+    expect([...simple.surfaces].map(baseSurface)).toContain(SURFACE.roof);
+    expect([...simple.surfaces].map(baseSurface)).toContain(SURFACE.wall);
   });
 
   it("leave a model with no parts as it is", () => {
@@ -141,7 +142,7 @@ describe("simplified models", () => {
       for (let model = 0; model < theme.modelCount(id); model++) {
         const s = simplify(theme.model(id, model, 4, theme.modelDepth(id)), BUILDINGS.simplify);
         expect(s.indices.length, `${id} ${model}`).toBeGreaterThan(0);
-        expect([...s.surfaces], `${id} ${model}`).toContain(SURFACE.roof);
+        expect([...s.surfaces].map(baseSurface), `${id} ${model}`).toContain(SURFACE.roof);
       }
     }
   });
