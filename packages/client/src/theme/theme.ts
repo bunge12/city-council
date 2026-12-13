@@ -23,7 +23,33 @@ export interface Palette {
   wall: readonly number[];
   roof: readonly number[];
   trim: readonly number[];
+  /** The glass tints its windows may take, as indices into the theme's `fixed.glassTints` (M5.5-12). */
+  glass: readonly number[];
+  /** What its walls and pitched roofs are built of, by weight, and its brick reds (M5.5-12). None for a family without. */
+  materials?: PaletteMaterials;
 }
+
+/** A wall's materials, in the order render/building-tint.ts numbers them. */
+export const WALL_MATERIALS = ["siding", "brick", "stucco"] as const;
+/** A pitched roof's materials, in the same way. */
+export const ROOF_MATERIALS = ["shingles", "metal"] as const;
+export type WallMaterial = (typeof WALL_MATERIALS)[number];
+export type RoofMaterial = (typeof ROOF_MATERIALS)[number];
+
+/**
+ * The materials a family's walls and pitched roofs are built of, each by its weight, picked per building by a hash
+ * of its id (render/building-tint.ts, `materialsFor`), and the brick reds a brick wall takes in place
+ * of a wall colour, so a brick house is red at every preset.
+ */
+export interface PaletteMaterials {
+  walls: Readonly<Record<WallMaterial, number>>;
+  roofs: Readonly<Record<RoofMaterial, number>>;
+  brick: readonly number[];
+}
+
+/** The finishes the house and industrial materials draw with at Balanced and High (M5.5-12, render/building-materials.ts). */
+export const MATERIAL_FINISHES = ["siding", "brick", "stucco", "shingles", "standingSeam", "metalWall", "metalRoof", "tank", "garageDoor", "rollerDoor"] as const;
+export type MaterialFinish = (typeof MATERIAL_FINISHES)[number];
 
 /** How a surface is finished for the physically based materials: roughness, 0 a mirror and 1 fully diffuse, and metalness, 0 to 1. */
 export interface Finish {
@@ -59,9 +85,14 @@ export interface Theme {
    * its look (render/building-tint.ts). `sky` is what the glass reflects,
    * lighter towards the top of each pane. `paving`, `hedge`, `lawn`,
    * `asphalt`, `concrete` and `fence` colour the lot ground round a building
-   * (M5.5-09), and `bays` the lines between parking bays on its asphalt.
+   * (M5.5-09), and `bays` the lines between parking bays on its asphalt. `tank` is a tank's painted steel (M5.5-12).
    */
-  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; hedge: number; lawn: number; asphalt: number; concrete: number; fence: number; bays: number };
+  fixed: { glass: number; glassTints: readonly number[]; sky: number; paving: number; hedge: number; lawn: number; asphalt: number; concrete: number; tank: number; fence: number; bays: number };
+  /**
+   * What the house and industrial materials draw with at Balanced and High (M5.5-12, render/building-materials.ts):
+   * the mortar between bricks, a garage door's paint, a roller door's steel, and each material's finish.
+   */
+  materials: { mortar: number; garageDoor: number; rollerDoor: number; finishes: Readonly<Record<MaterialFinish, Finish>> };
   /**
    * The colours a row of shops picks from at Balanced and High (M5.5-11, render/facades.ts): its awnings' canvas,
    * its signs and the marks on them, each shop its own by a hash of its building and its place in the row.

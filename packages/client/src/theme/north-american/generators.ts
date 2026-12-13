@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, ModelBuilder, SHOP_SURFACE, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, SHOP_SURFACE, STEP_CODE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -47,8 +47,12 @@ export function setSliceParts(on: boolean): void {
   slice = on;
 }
 
-/** A house's walls: cladding with the slice on. */
-const houseWall = (): Surface => (slice ? SLICE_SURFACE.cladding : WALL);
+/**
+ * A house's walls and pitched roofs, a plex's and a townhome's (M5.5-12): siding, brick or stucco, and shingles or
+ * standing-seam metal, by the building (render/building-tint.ts, `materialsFor`). Walls and a roof everywhere the
+ * materials do not draw (theme/model.ts, `MATERIAL_BASE`).
+ */
+const { cladding: CLADDING, shingles: SHINGLES, metalWall: METAL_WALL, metalRoof: METAL_ROOF, tank: TANK } = MATERIAL_SURFACE;
 
 function facade(kind: FacadeKind, spacing: number, floor: number): Facade {
   return { kind, spacing, floor };
@@ -369,12 +373,21 @@ function porch(b: ModelBuilder, x0: number, x1: number, z1: number): void {
   b.box(x1 - 0.2, x1, BASE_TOP, 2.6, z1 + 1.6, z1 + 1.8, TRIM, null);
 }
 
+/**
+ * Two steps down from a porch or a stoop whose deck is `high` metres up, its front at z, to a door at x (M5.5-12),
+ * `wide` across. Steps, so only Balanced and High draw them (theme/model.ts, `STEP_CODE`).
+ */
+function steps(b: ModelBuilder, x: number, z: number, high: number, wide = 1.4): void {
+  const tread = 0.3;
+  for (let k = 1; k <= 2; k++) b.box(x - wide / 2, x + wide / 2, -BASE_DEPTH, (high * (3 - k)) / 3, z, z + tread * k, STEP_CODE, STEP_CODE);
+}
+
 /** A garage over x0..x1 with its front at z1, and its drive to the road at `road`. Returns the drive. */
 function garage(b: ModelBuilder, x0: number, x1: number, z1: number, road: number): Rect {
   const z0 = z1 - 6.5;
   base(b, x0, x1, z0, z1);
-  b.box(x0, x1, BASE_TOP, 3, z0, z1, houseWall(), null, facade(FACADE.doors, 3.6, 3));
-  b.gable(x0, x1, z0, z1, 3, 1.2, false, ROOF, houseWall(), 0.25);
+  b.box(x0, x1, BASE_TOP, 3, z0, z1, CLADDING, null, facade(FACADE.doors, 3.6, 3));
+  b.gable(x0, x1, z0, z1, 3, 1.2, false, SHINGLES, CLADDING, 0.25);
   return drive(b, x0 + 0.3, x1 - 0.3, z1, road);
 }
 
@@ -415,10 +428,10 @@ function houseBlock(b: ModelBuilder, x0: number, x1: number, z0: number, z1: num
   const storey = 2.9;
   const top = BASE_TOP + floors * storey;
   base(b, x0, x1, z0, z1);
-  b.box(x0, x1, BASE_TOP, top, z0, z1, houseWall(), null, facade(FACADE.windows, spacing, storey));
+  b.box(x0, x1, BASE_TOP, top, z0, z1, CLADDING, null, facade(FACADE.windows, spacing, storey));
   const rise = Math.min(x1 - x0, z1 - z0) * pitch;
-  if (roof === "hip") b.hip(x0, x1, z0, z1, top, rise, ROOF);
-  else b.gable(x0, x1, z0, z1, top, rise, roof === "gable", ROOF, houseWall());
+  if (roof === "hip") b.hip(x0, x1, z0, z1, top, rise, SHINGLES);
+  else b.gable(x0, x1, z0, z1, top, rise, roof === "gable", SHINGLES, CLADDING);
   return { top, ridge: top + rise };
 }
 
@@ -429,8 +442,8 @@ function houseBlock(b: ModelBuilder, x0: number, x1: number, z0: number, z1: num
  */
 function wing(b: ModelBuilder, x0: number, x1: number, zm: number, front: number, top: number, ridge: number, spacing: number): void {
   base(b, x0, x1, zm, front);
-  b.box(x0, x1, BASE_TOP, top, zm, front, houseWall(), null, facade(FACADE.windows, spacing, 2.9));
-  b.gable(x0, x1, zm, front, top, Math.min((x1 - x0) * 0.5, (ridge - top) * 0.85), false, ROOF, houseWall(), 0.3);
+  b.box(x0, x1, BASE_TOP, top, zm, front, CLADDING, null, facade(FACADE.windows, spacing, 2.9));
+  b.gable(x0, x1, zm, front, top, Math.min((x1 - x0) * 0.5, (ridge - top) * 0.85), false, SHINGLES, CLADDING, 0.3);
 }
 
 /** A model turned over left to right: x negated, and each triangle wound the other way so it still faces out. */
@@ -515,6 +528,9 @@ export function house(lot: Lot, v: HouseVariant): ModelArrays {
     // No room beside the house: the drive is a parking pad in the front yard.
     drives.push(drive(b, x0 + 0.4, x0 + 3, porched || front > z1 + 0.4 ? front - 0.4 : z1, lot.d / 2));
   }
+  // Steps down to the path, unless a parking pad in the front yard comes up to the porch there.
+  const door = (p0 + p1) / 2;
+  if (porched && !drives.some(([a, c, e, f]) => door + 0.7 > a && door - 0.7 < c && Math.max(e, f) > z1 + 1.8)) steps(b, door, z1 + 1.8, BASE_TOP + 0.15);
   const garageBack = hasGarage ? z1 - 6.5 : Infinity;
   const zc = Math.max(z0 + 0.5, z1 - 3.5);
   const paths = houseLot(b, lot, { x0, x1: garageBack <= zc ? right : x1, z0, z1, zc, doors: [porched ? (p0 + p1) / 2 : (x0 + x1) / 2], step: porched ? z1 + 1.8 : z1, hedge: v.chimney }, drives);
@@ -589,6 +605,7 @@ export function plex(lot: Lot, v: PlexVariant): ModelArrays {
     doors = [p0 + each / 2, p1 - each / 2];
   }
   front = Math.max(front, z1 + 1.9);
+  for (const door of doors) steps(b, door, z1 + 1.8, BASE_TOP + 0.15, 1.2);
   if (v.chimney) {
     const [cx, cz] = chimneyAt(v.roof, x0, x1, z0, z1);
     chimney(b, v.roof === "gable" ? (x0 + x1) / 2 : cx, cz, top, ridge);
@@ -654,13 +671,15 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
       shopfront(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4), true, i);
       if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
     } else {
-      b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
+      b.box(a, c, BASE_TOP, top, z0, uz1, CLADDING, null, facade(FACADE.windows, v.spacing, 3));
     }
     // No eave along the row: a unit's eave would hang over its neighbour's slope and leave a slit to see into the roof through.
-    if (v.roof === "gable") b.gable(a, c, z0, uz1, top, Math.min(each, uz1 - z0) * 0.42, false, ROOF, WALL, 0);
+    // A townhome's walls and roof are a house's (M5.5-12); a row of shops keeps its masonry.
+    if (v.roof === "gable") b.gable(a, c, z0, uz1, top, Math.min(each, uz1 - z0) * 0.42, false, v.shops ? ROOF : SHINGLES, v.shops ? WALL : CLADDING, 0);
     else flatRoof(b, a, c, z0, uz1, top, 0.2);
     if (!v.shops) {
       b.box(a + each * 0.2, a + each * 0.2 + 1.4, -BASE_DEPTH, BASE_TOP + 0.2, uz1, uz1 + 1.2, TRIM, TRIM);
+      steps(b, a + each * 0.2 + 0.7, uz1 + 1.2, BASE_TOP + 0.2, 1.1);
       b.box(a + each * 0.2 + 0.15, a + each * 0.2 + 1.25, -BASE_DEPTH, 0.1, uz1 + 1.2, lot.d / 2, PAVING, PAVING);
       paved.push([a + each * 0.2 + 0.15, a + each * 0.2 + 1.25, uz1 + 1.2, lot.d / 2]);
       // A parking pad in front of the unit, at the end away from its stoop, where the unit is wide and its front yard deep enough for a car.
@@ -900,7 +919,7 @@ export interface ShedVariant {
  * concrete yard, with parking bays in a car park in front, and a grass verge along the sidewalk broken where a drive
  * comes in. On a through-lot a lane runs beside it, or its yard does, to a second drive from the road at its back.
  */
-export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): ModelArrays {
+export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking", metal = false): ModelArrays {
   const b = new ModelBuilder();
   lotCover(b, lot, GROUND_SURFACE[ground]);
   // A lot one cell wide has no room for a yard beside the shed and a drive into it.
@@ -924,9 +943,12 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
           : v.front === "bands"
             ? facade(FACADE.bands, 1.8, 3.8)
             : facade(FACADE.windows, 4, 4);
-  b.box(x0, x1, BASE_TOP, top, z0, z1, WALL, null, frontFacade);
+  // A factory's walls and pitched roofs are ribbed metal, its doors roller doors (M5.5-12); a store's are masonry.
+  const wall = metal ? METAL_WALL : WALL;
+  const roof = metal ? METAL_ROOF : ROOF;
+  b.box(x0, x1, BASE_TOP, top, z0, z1, wall, null, frontFacade);
   if (v.front === "storefront") shopfront(b, x0, x1, z1, BASE_TOP + Math.min(v.height, 5) - 0.9, 6, true);
-  if (v.roof === "gable") b.gable(x0, x1, z0, z1, top, Math.min(x1 - x0, z1 - z0) * 0.12, false, ROOF, WALL, 0.3);
+  if (v.roof === "gable") b.gable(x0, x1, z0, z1, top, Math.min(x1 - x0, z1 - z0) * 0.12, false, roof, wall, 0.3);
   else if (v.roof === "saw") {
     const teeth = Math.max(2, Math.round((z1 - z0) / 8));
     const each = (z1 - z0) / teeth;
@@ -939,7 +961,7 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
           [x1, top + 2.4, a + each],
           [x0, top + 2.4, a + each],
         ],
-        ROOF,
+        roof,
         [(x0 + x1) / 2, top - 1, a + each * 0.6],
       );
       b.face(
@@ -952,8 +974,8 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
         GLASS,
         [(x0 + x1) / 2, top + 1, a],
       );
-      b.face([[x0, top, a], [x0, top + 2.4, a + each], [x0, top, a + each]], WALL, [x0 + 1, top, a + each / 2]);
-      b.face([[x1, top, a], [x1, top, a + each], [x1, top + 2.4, a + each]], WALL, [x1 - 1, top, a + each / 2]);
+      b.face([[x0, top, a], [x0, top + 2.4, a + each], [x0, top, a + each]], wall, [x0 + 1, top, a + each / 2]);
+      b.face([[x1, top, a], [x1, top, a + each], [x1, top + 2.4, a + each]], wall, [x1 - 1, top, a + each / 2]);
     }
   } else flatRoof(b, x0, x1, z0, z1, top, 0.3);
   if (v.office) {
@@ -964,6 +986,7 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
     b.box(o0, x0 + ow, BASE_TOP, BASE_TOP + 7.6, z1 - 6, z1 + 1, WALL, null, facade(FACADE.windows, 2.6, 3.8));
     flatRoof(b, o0, x0 + ow, z1 - 6, z1 + 1, BASE_TOP + 7.8, 0.2);
   }
+  if (metal && yard && v.front === "doors") loadingDock(b, x1, Math.min(2.4, (lot.w / 2 - 1 - x1) * 0.4), z0 + 2, z1 - 2);
   for (let k = 0; k < v.chimneys; k++) {
     const cx = x1 - 3 - k * 4;
     b.prism(cx, z0 + 3, 0.9, top, top + v.height * 1.4 + 4, 8, TRIM, TRIM);
@@ -979,6 +1002,20 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking"): M
   verge(b, lot, 1, [way]);
   if (v.through) verge(b, lot, -1, [way]);
   return b.build();
+}
+
+/** A factory: a shed of ribbed metal with roller doors, and a loading dock on its yard (M5.5-12). */
+function factory(lot: Lot, v: ShedVariant, ground: LotGround): ModelArrays {
+  return shed(lot, v, ground, true);
+}
+
+/**
+ * A loading dock along a factory's wall at x, out over its yard `deep` metres from z0 to z1 (M5.5-12): a concrete
+ * platform at a lorry's bed height. Steps and docks are drawn only at Balanced and High (theme/model.ts, `STEP_CODE`).
+ */
+function loadingDock(b: ModelBuilder, x: number, deep: number, z0: number, z1: number): void {
+  if (deep < 1.2 || z1 - z0 < 6) return;
+  b.box(x, x + deep, -BASE_DEPTH, 1.2, z0, z1, STEP_CODE, STEP_CODE);
 }
 
 export interface TanksVariant {
@@ -1006,7 +1043,7 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
     for (let j = 0; j < v.back; j++) {
       const x = -lot.w / 2 + 1 + cw * (i + 0.5);
       const z = z0 + cd * (j + 0.5);
-      b.prism(x, z, r, -BASE_DEPTH, v.height, 12, WALL, ROOF);
+      b.prism(x, z, r, -BASE_DEPTH, v.height, 12, TANK, ROOF);
     }
   }
   if (hallD > 0) {
@@ -1015,7 +1052,7 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
     const hz0 = z1 + 0.5;
     const hz1 = lot.d / 2 - 1.5;
     base(b, h0, h1, hz0, hz1);
-    b.box(h0, h1, BASE_TOP, BASE_TOP + 9, hz0, hz1, WALL, null, facade(FACADE.doors, 7, 9));
+    b.box(h0, h1, BASE_TOP, BASE_TOP + 9, hz0, hz1, METAL_WALL, null, facade(FACADE.doors, 7, 9));
     flatRoof(b, h0, h1, hz0, hz1, BASE_TOP + 9, 0.2);
     for (let k = 0; k < v.chimneys; k++) b.prism(h1 - 2.5 - k * 3.5, (hz0 + hz1) / 2, 0.8, BASE_TOP + 9, BASE_TOP + 26, 8, TRIM, TRIM);
   }
@@ -1249,22 +1286,22 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   ]),
 
   // Industrial.
-  workshop: of(shed, [S(5, "gable", "doors", "none", { cover: 0.8 }), S(4.5, "flat", "doors", "none"), S(6, "saw", "doors", "none", { cover: 0.85 }), S(5.5, "gable", "doors", "yard", { cover: 0.6 })], "yard"),
-  "yard-depot": of(shed, [S(5, "flat", "doors", "yard", { cover: 0.4 }), S(6, "gable", "doors", "yard", { cover: 0.5 }), S(4, "flat", "windows", "yard", { cover: 0.35 })], "yard"),
-  "small-factory": of(shed, [
+  workshop: of(factory, [S(5, "gable", "doors", "none", { cover: 0.8 }), S(4.5, "flat", "doors", "none"), S(6, "saw", "doors", "none", { cover: 0.85 }), S(5.5, "gable", "doors", "yard", { cover: 0.6 })], "yard"),
+  "yard-depot": of(factory, [S(5, "flat", "doors", "yard", { cover: 0.4 }), S(6, "gable", "doors", "yard", { cover: 0.5 }), S(4, "flat", "windows", "yard", { cover: 0.35 })], "yard"),
+  "small-factory": of(factory, [
     S(7, "saw", "doors", "none", { office: true }),
     S(8, "flat", "doors", "none", { chimneys: 1 }),
     S(7, "gable", "doors", "yard", { cover: 0.85, chimneys: 1 }),
     S(8, "flat", "doors", "yard", { chimneys: 2, office: true }),
   ], "yard"),
-  "light-industrial-unit": of(shed, [
+  "light-industrial-unit": of(factory, [
     S(6, "flat", "doors", "none", { office: true, cover: 0.8 }),
     S(7, "gable", "doors", "none"),
     S(6, "flat", "windows", "front", { cover: 0.8 }),
     S(7, "flat", "bands", "front", { cover: 0.75 }),
   ], "yard"),
-  warehouse: of(shed, [S(10, "flat", "doors", "none"), S(11, "gable", "doors", "none", { cover: 0.85 }), S(9, "flat", "doors", "yard", { office: true }), S(12, "saw", "doors", "none", { office: true })], "yard"),
-  "medium-factory": of(shed, [S(11, "saw", "doors", "yard", { chimneys: 2, office: true }), S(12, "flat", "doors", "none", { chimneys: 1 }), S(10, "gable", "doors", "yard", { chimneys: 2 })], "yard"),
+  warehouse: of(factory, [S(10, "flat", "doors", "none"), S(11, "gable", "doors", "none", { cover: 0.85 }), S(9, "flat", "doors", "yard", { office: true }), S(12, "saw", "doors", "none", { office: true })], "yard"),
+  "medium-factory": of(factory, [S(11, "saw", "doors", "yard", { chimneys: 2, office: true }), S(12, "flat", "doors", "none", { chimneys: 1 }), S(10, "gable", "doors", "yard", { chimneys: 2 })], "yard"),
   "tank-farm": of(tanks, [
     { across: 2, back: 3, height: 12, hall: 0, chimneys: 0 },
     { across: 1, back: 2, height: 16, hall: 0.3, chimneys: 1 },
@@ -1275,7 +1312,7 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
     { across: 3, back: 2, height: 10, hall: 0.4, chimneys: 1 },
     { across: 2, back: 1, height: 18, hall: 0.5, chimneys: 3 },
   ]),
-  "large-factory": of(shed, [S(14, "saw", "doors", "yard", { chimneys: 3, office: true }), S(15, "flat", "doors", "none", { chimneys: 2, office: true }), S(13, "gable", "doors", "yard", { chimneys: 3 })], "yard"),
+  "large-factory": of(factory, [S(14, "saw", "doors", "yard", { chimneys: 3, office: true }), S(15, "flat", "doors", "none", { chimneys: 2, office: true }), S(13, "gable", "doors", "yard", { chimneys: 3 })], "yard"),
 
   // Mixed.
   "corner-walk-up": of(block, [B(3, "storefront", "flat", { front: 1, side: 0.5 }), B(4, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }), B(3, "storefront", "gable", { front: 1.5, side: 0.5 })], "parking"),
@@ -1324,8 +1361,8 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   // a lane or the yard runs beside the building to a drive from the back road.
   "big-box-centre": of(shed, [S(10, "flat", "storefront", "front", { cover: 0.85, through: true }), S(9, "flat", "storefront", "front", { cover: 0.8, office: true, through: true }), S(11, "gable", "storefront", "front", { cover: 0.85, through: true })], "parking"),
   "regional-mall": of(shed, [S(16, "flat", "storefront", "front", { cover: 0.9, through: true }), S(14, "flat", "curtain", "front", { cover: 0.85, through: true }), S(18, "saw", "storefront", "front", { cover: 0.9, through: true })], "parking"),
-  "distribution-centre": of(shed, [S(13, "flat", "doors", "yard", { cover: 0.85, office: true, through: true }), S(12, "flat", "doors", "front", { cover: 0.8, office: true, through: true }), S(14, "gable", "doors", "yard", { cover: 0.8, through: true })], "yard"),
-  "heavy-plant": of(shed, [S(18, "saw", "doors", "yard", { chimneys: 4, office: true, through: true }), S(16, "flat", "doors", "yard", { chimneys: 3, office: true, through: true }), S(20, "gable", "doors", "none", { chimneys: 5, through: true })], "yard"),
+  "distribution-centre": of(factory, [S(13, "flat", "doors", "yard", { cover: 0.85, office: true, through: true }), S(12, "flat", "doors", "front", { cover: 0.8, office: true, through: true }), S(14, "gable", "doors", "yard", { cover: 0.8, through: true })], "yard"),
+  "heavy-plant": of(factory, [S(18, "saw", "doors", "yard", { chimneys: 4, office: true, through: true }), S(16, "flat", "doors", "yard", { chimneys: 3, office: true, through: true }), S(20, "gable", "doors", "none", { chimneys: 5, through: true })], "yard"),
 };
 
 // Landmarks (M4-17, PRD "Landmarks"). Each kind has a generator of its own,

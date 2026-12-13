@@ -902,6 +902,23 @@ export const VISUAL_FEATURES = {
    * shopfront glass in metal frames over a stall riser, and framed doors. Low keeps the flat window pattern.
    */
   facades: "balanced",
+  /**
+   * Wider tint palettes for shops, stores, offices, towers and factories: brick reds, sandstone and cream walls, and
+   * dark green and blue glass (the theme's `palettes.json`, M5.5-12). Colours picked per building on the CPU, so they
+   * cost no frame time. Nothing reads this entry: the palettes are the theme's data at every preset.
+   */
+  widerPalettes: "low",
+  /**
+   * Houses, plexes and townhomes in lap siding, brick or stucco under shingles or standing-seam metal, with painted
+   * garage doors, and steps down from their porches and stoops (`BUILDING_MATERIALS`, M5.5-12). The steps are part of
+   * the full model with the fences and the shopfronts, so they ride `yardDetail`'s draw range.
+   */
+  houseMaterials: "balanced",
+  /**
+   * Factories in ribbed metal cladding and roofing with roller doors and a loading dock on the yard, and tanks in
+   * painted steel with welded seams (`BUILDING_MATERIALS`, M5.5-12). The docks ride `yardDetail`'s draw range.
+   */
+  industrialMaterials: "balanced",
   /** Rooms behind the glass, from the shader, varied by a hash of the building and the window, and never lit (`FACADES.rooms`, M5.5-11, ported from Slop New York). */
   rooms: "high",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
@@ -1889,8 +1906,8 @@ export const FACADES = {
   /**
    * Loading and garage doors (`doors`): a frame `frame` thick in the wall's
    * colour times `frameTone`, and panel joints `panels` to the door's
-   * height, each darkened by `jointDark`. The doors' metal and their roller
-   * shutters are M5.5-12's.
+   * height, each darkened by `jointDark`. A house's garage doors and a
+   * factory's roller doors are drawn as `BUILDING_MATERIALS.doors` says (M5.5-12).
    */
   doors: { frame: 0.04, frameTone: 0.75, panels: 6, jointDark: 0.3 },
   /**
@@ -1962,6 +1979,36 @@ export const FACADES = {
     mean: 0x5c564d,
     meanFade: [0.05, 0.2] as readonly [number, number],
   },
+} as const;
+
+/**
+ * The house and industrial materials at Balanced and High (`houseMaterials` and `industrialMaterials` in
+ * VISUAL_FEATURES, M5.5-12, render/building-materials.ts), in metres and shares of the surface's colour. Their
+ * colours and finishes are the theme's (`materials` in palettes.json). Each pattern settles to its mean where it
+ * comes to less than a couple of pixels, between the shares of a pixel in `fade`, so a far wall has no moire.
+ */
+export const BUILDING_MATERIALS = {
+  fade: [0.25, 0.6] as readonly [number, number],
+  /** Lap siding: boards `board` high, each lighter towards its foot by `tone`, with a shadow `lip` of a board under each lap, `lipDark` darker. */
+  siding: { board: 0.2, tone: 0.16, lip: 0.12, lipDark: 0.35 },
+  /** Brick: courses `course` high of bricks `length` long, each its own shade by `tone`, in mortar `mortar` thick. */
+  brick: { course: 0.075, length: 0.22, tone: 0.3, mortar: 0.006 },
+  /** Stucco: a patchy trowelled finish, patches `patch` across varying by `tone`, and a grain `grain` across by `grainTone`. */
+  stucco: { patch: 0.9, tone: 0.07, grain: 0.11, grainTone: 0.06 },
+  /** Shingles: courses `course` up the roof, tabs `tab` wide, each its own shade by `tone`, with a shadow line under each course `lineDark` darker. */
+  shingles: { course: 0.22, tab: 0.34, tone: 0.3, line: 0.12, lineDark: 0.35 },
+  /** Standing-seam metal: a seam every `seam` down the slope, `width` either side, lighter by `bright`, and each pan its own shade by `tone`. */
+  standingSeam: { seam: 0.45, width: 0.02, bright: 0.3, tone: 0.06 },
+  /**
+   * Ribbed metal cladding on a factory's walls and roof: a rib every `rib`, its crest lighter and its web darker by
+   * `ribTone` either way, sheets `sheet` high on a wall with a lap between them `lapDark` darker, and patches of
+   * weathering `weather` across varying by `weatherTone`.
+   */
+  metal: { rib: 0.25, ribTone: 0.14, sheet: 3, lapDark: 0.25, weather: 6, weatherTone: 0.08 },
+  /** A tank's painted steel: welded courses `course` high and plates `plate` long, the seams `seamDark` darker, and rust streaks down it by `streaks`. */
+  tank: { course: 2.4, plate: 3.2, seamDark: 0.2, streaks: 0.1 },
+  /** A house's garage door: sections up the door, in the theme's garage door paint. A factory's roller door: slats up the door, in its steel. */
+  doors: { garageSections: 4, rollerSlats: 24, jointDark: 0.35 },
 } as const;
 
 /**

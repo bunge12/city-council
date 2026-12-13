@@ -5,7 +5,7 @@
 
 import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
 import { SURFACE, type ModelArrays } from "../model";
-import { landmarkTypeId, type CarPaint, type Finish, type Palette, type Theme } from "../theme";
+import { MATERIAL_FINISHES, ROOF_MATERIALS, WALL_MATERIALS, landmarkTypeId, type CarPaint, type Finish, type MaterialFinish, type Palette, type PaletteMaterials, type Theme } from "../theme";
 import { GENERATORS, LANDMARK_GENERATORS } from "./generators";
 import palettes from "./palettes.json" with { type: "json" };
 
@@ -14,14 +14,38 @@ function hex(value: string): number {
   return parseInt(value.slice(1), 16);
 }
 
+interface FamilyJson {
+  wall: string[];
+  roof: string[];
+  trim: string[];
+  glass: number[];
+  materials?: { walls: Record<string, number>; roofs: Record<string, number>; brick: string[] };
+}
+
 function palette(name: string): Palette {
-  const family = (palettes.families as Record<string, { wall: string[]; roof: string[]; trim: string[] } | undefined>)[name];
+  const family = (palettes.families as Record<string, FamilyJson | undefined>)[name];
   if (!family) throw new Error(`palettes.json: no family ${name}`);
   const read = (list: string[], part: string) => {
     if (list.length === 0) throw new Error(`palettes.json: family ${name} has no ${part} colours`);
     return list.map(hex);
   };
-  return { wall: read(family.wall, "wall"), roof: read(family.roof, "roof"), trim: read(family.trim, "trim") };
+  const tints = palettes.fixed.glassTints.length;
+  if (family.glass.length === 0 || family.glass.some((k) => !Number.isInteger(k) || k < 0 || k >= tints)) throw new Error(`palettes.json: family ${name}'s glass is not a list of indices into fixed.glassTints`);
+  const out: Palette = { wall: read(family.wall, "wall"), roof: read(family.roof, "roof"), trim: read(family.trim, "trim"), glass: family.glass };
+  return family.materials ? { ...out, materials: materialsOf(name, family.materials) } : out;
+}
+
+/** A family's materials, checked: a weight of at least 0 for each, some above 0, and a brick red if brick has weight. */
+function materialsOf(name: string, m: NonNullable<FamilyJson["materials"]>): PaletteMaterials {
+  const weights = <K extends string>(list: readonly K[], given: Record<string, number>, part: string): Record<K, number> => {
+    const out = Object.fromEntries(list.map((k) => [k, given[k] ?? 0])) as Record<K, number>;
+    const all = Object.values<number>(out);
+    if (all.some((w) => !(w >= 0)) || !all.some((w) => w > 0)) throw new Error(`palettes.json: family ${name}'s ${part} materials need weights of 0 or more, one above 0`);
+    return out;
+  };
+  const walls = weights(WALL_MATERIALS, m.walls, "wall");
+  if (walls.brick > 0 && m.brick.length === 0) throw new Error(`palettes.json: family ${name} builds in brick and has no brick colours`);
+  return { walls, roofs: weights(ROOF_MATERIALS, m.roofs, "roof"), brick: m.brick.map(hex) };
 }
 
 /** A surface's finish, checked: each figure a number from 0 to 1. */
@@ -36,6 +60,20 @@ function finish(name: string): Finish {
 }
 
 const SURFACES = Object.fromEntries((Object.keys(SURFACE) as (keyof typeof SURFACE)[]).map((name) => [name, finish(name)])) as Record<keyof typeof SURFACE, Finish>;
+
+/** The house and industrial materials' colours and finishes (M5.5-12). */
+const MATERIALS: Theme["materials"] = (() => {
+  const m = palettes.materials;
+  const finishes = Object.fromEntries(
+    MATERIAL_FINISHES.map((name) => {
+      const f = (m.finishes as Record<string, { roughness?: unknown; metalness?: unknown } | undefined>)[name];
+      const ok = (x: unknown): x is number => typeof x === "number" && x >= 0 && x <= 1;
+      if (!f || !ok(f.roughness) || !ok(f.metalness)) throw new Error(`palettes.json: the ${name} material has no roughness and metalness from 0 to 1`);
+      return [name, { roughness: f.roughness, metalness: f.metalness }];
+    }),
+  ) as Record<MaterialFinish, Finish>;
+  return { mortar: hex(m.mortar), garageDoor: hex(m.garageDoor), rollerDoor: hex(m.rollerDoor), finishes };
+})();
 
 /** The shopfronts' colours (M5.5-11), each list checked to hold at least one. */
 const SHOPFRONTS = (() => {
@@ -80,7 +118,7 @@ for (const l of LANDMARKS) {
   if (!family || !FAMILIES.has(family)) throw new Error(`the North American theme has no palette for the ${l.name}`);
 }
 
-const FALLBACK: Palette = { wall: [0xcccccc], roof: [0x777777], trim: [0xeeeeee] };
+const FALLBACK: Palette = { wall: [0xcccccc], roof: [0x777777], trim: [0xeeeeee], glass: [0] };
 
 export const NORTH_AMERICAN: Theme = {
   name: "North American",
@@ -110,10 +148,12 @@ export const NORTH_AMERICAN: Theme = {
     lawn: hex(palettes.fixed.lawn),
     asphalt: hex(palettes.fixed.asphalt),
     concrete: hex(palettes.fixed.concrete),
+    tank: hex(palettes.fixed.tank),
     fence: hex(palettes.fixed.fence),
     bays: hex(palettes.fixed.bays),
   },
   shopfronts: SHOPFRONTS,
   carPaints: CAR_PAINTS,
+  materials: MATERIALS,
   surfaces: SURFACES,
 };

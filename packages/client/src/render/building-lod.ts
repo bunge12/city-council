@@ -503,16 +503,20 @@ export interface FixedColours {
   asphalt: number;
   concrete: number;
   fence: number;
+  /** A tank's painted steel (M5.5-12); its wall colour where left out. */
+  tank?: number;
 }
 
 /**
- * An item's colour for each `SURFACE` and slice code, by its number: its own
- * tints, the fixed colours, then the vertical slice's surfaces, which only
- * its models have (theme/model.ts, SLICE_SURFACE): cladding in the wall's
- * colour, paint, tyres, canvas and windscreens.
+ * An item's colour for each `SURFACE` and material code, by its number: its own
+ * tints, the fixed colours, then the materials' surfaces (theme/model.ts,
+ * `MATERIAL_CODES`, M5.5-12) in their wall's and roof's colours and a tank's
+ * steel, then the shopfronts' in the wall's, and steps and docks in concrete.
  */
 function surfaceColours(item: MergedItem, fixed: FixedColours): [number, number, number, number][] {
-  return [item.wall, item.roof, item.trim, fixed.glass, fixed.paving, fixed.hedge, fixed.lawn, fixed.asphalt, fixed.concrete, fixed.fence, item.wall, 0x9a9da1, 0x1a1a1b, 0x8e1b23, fixed.glass].map(rgbaOf);
+  const w = item.wall;
+  const r = item.roof;
+  return [w, r, item.trim, fixed.glass, fixed.paving, fixed.hedge, fixed.lawn, fixed.asphalt, fixed.concrete, fixed.fence, w, r, w, r, fixed.tank ?? w, w, w, fixed.concrete].map(rgbaOf);
 }
 
 /**
