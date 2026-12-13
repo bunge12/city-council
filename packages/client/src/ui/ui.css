@@ -55,7 +55,7 @@
   --control-hover: #eef2f6;
   --control-border: rgb(29 39 51 / 0.2);
   --control-radius: 6px;
-  --control-height: 28px;
+  --control-height: 26px;
   --icon: var(--ink);
   --kbd-bg: rgb(29 39 51 / 0.05);
   --icon-size: 16px;
@@ -169,6 +169,11 @@
 }
 
 /* Under a locked button's name, the population that opens it (M4-16). */
+/* In an icon button the note takes a row of its own, with no gap above it, so the button is no taller than a worded one was. */
+#ui button[data-locked="true"]:has(> .icon) {
+  row-gap: 0;
+}
+
 #ui button[data-locked="true"] .unlocks-at {
   display: block;
   flex-basis: 100%;
