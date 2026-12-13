@@ -5,6 +5,7 @@ import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
 import { DRAW_MODES, LEVEL_LABELS, ROAD_LEVELS_ORDER, TOOL_ROAD_TYPES, type DrawMode } from "../tools/road-tool";
 import { ZONE_DEPTHS, ZONE_MODES, type ZoneMode } from "../tools/zone-tool";
 import { GridPanel } from "./GridPanel";
+import { DRAW_MODE_ICONS, ICONS, IconLabel, ROAD_TYPE_ICONS, ZONE_ICONS } from "./icons";
 import { useLockNote, useServices, useSim } from "./hooks";
 import { UnlockButton } from "./UnlockButton";
 import { useUi } from "./store";
@@ -182,7 +183,7 @@ export function BuildBar() {
           title={`${typeName(id)} (${TYPE_KEYS[id] ?? ""})`}
           onClick={() => roadTool.pickType(id)}
         >
-          {typeName(id)} <kbd>{TYPE_KEYS[id]}</kbd>
+          <IconLabel icon={ROAD_TYPE_ICONS[id]} label={typeName(id)} hideLabel /> <kbd>{TYPE_KEYS[id]}</kbd>
         </UnlockButton>
       ))}
     </MenuGroup>
@@ -208,7 +209,7 @@ export function BuildBar() {
                   title="Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way. An upgrade keeps a road at its level: to raise or lower one, bulldoze it and build it again."
                   onClick={upgrade}
                 >
-                  Upgrade <kbd>V</kbd>
+                  <IconLabel icon={ICONS.upgrade} label="Upgrade" hideLabel /> <kbd>V</kbd>
                 </button>
                 {/* The level the road is drawn at (M5-08), in this row so the menu keeps its height over the map. */}
                 {active && (
@@ -220,7 +221,7 @@ export function BuildBar() {
                       title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel, which opens the underground view. Part way through a road it makes a ramp from the start."
                       onClick={() => roadTool.stepLevel(-1)}
                     >
-                      Lower <kbd>4</kbd>
+                      <IconLabel icon={ICONS.lower} label="Lower" hideLabel /> <kbd>4</kbd>
                     </button>
                     <span className="road-level" id="road-level" data-level={roadLevel}>
                       {LEVEL_LABELS[roadLevel] ?? roadLevel}
@@ -232,7 +233,7 @@ export function BuildBar() {
                       title="Raise (5): the road being drawn goes up a level, out of a tunnel, which closes the underground view, then to elevated level 1 and 2. Part way through a road it makes a ramp from the start."
                       onClick={() => roadTool.stepLevel(1)}
                     >
-                      Raise <kbd>5</kbd>
+                      <IconLabel icon={ICONS.raise} label="Raise" hideLabel /> <kbd>5</kbd>
                     </button>
                   </span>
                 )}
@@ -250,7 +251,7 @@ export function BuildBar() {
                       title={`${MODES[mode].title} (${MODES[mode].key})`}
                       onClick={() => roadTool.pickMode(mode)}
                     >
-                      {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
+                      <IconLabel icon={DRAW_MODE_ICONS[mode]} label={MODES[mode].label} hideLabel /> <kbd>{MODES[mode].key}</kbd>
                     </button>
                   ))}
                   <button
@@ -261,7 +262,7 @@ export function BuildBar() {
                     title="Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand."
                     onClick={grid}
                   >
-                    Grid <kbd>G</kbd>
+                    <IconLabel icon={DRAW_MODE_ICONS["grid"]} label="Grid" hideLabel /> <kbd>G</kbd>
                   </button>
                 </MenuGroup>
               )}
@@ -294,7 +295,7 @@ export function BuildBar() {
             title="Road tool (R): click to start a road and again to end it. 5 raises it a level and 4 lowers it, down to a tunnel and up to elevated level 2; a step while drawing makes a ramp from the start. Alt draws free-hand. Esc or a right-click drops it."
             onClick={() => roadTool.toggle()}
           >
-            Road <kbd>R</kbd>
+            <IconLabel icon={ICONS.road} label="Road" hideLabel /> <kbd>R</kbd>
           </button>
         </div>
         <div className="dock-slot">
@@ -330,7 +331,7 @@ export function BuildBar() {
             title="Bulldozer (B): click to remove what is under the pointer. Shift takes the whole road, and a drag takes every thing of the kind it starts on."
             onClick={() => bulldozeTool.toggle()}
           >
-            Bulldoze <kbd>B</kbd>
+            <IconLabel icon={ICONS.bulldoze} label="Bulldoze" hideLabel /> <kbd>B</kbd>
           </button>
         </div>
         <div className="dock-slot">
@@ -350,7 +351,7 @@ export function BuildBar() {
                     title={z.name}
                     onClick={() => zoneTool.pickZone(z.id)}
                   >
-                    {z.name}
+                    <IconLabel icon={ZONE_ICONS[z.id]} label={z.name} hideLabel />
                   </button>
                 ))}
                 <button
@@ -360,7 +361,7 @@ export function BuildBar() {
                   title="Erase: clear the zoning from cells"
                   onClick={() => zoneTool.toggleErase()}
                 >
-                  Erase
+                  <IconLabel icon={ICONS.erase} label="Erase" hideLabel />
                 </button>
               </MenuGroup>
               {!zoneErase && (
@@ -389,7 +390,7 @@ export function BuildBar() {
                     title={ZONE_MODE_LABELS[mode].title}
                     onClick={() => zoneTool.pickMode(mode)}
                   >
-                    {ZONE_MODE_LABELS[mode].label}
+                    <IconLabel icon={mode === "fill" ? ICONS.fill : ICONS.brush} label={ZONE_MODE_LABELS[mode].label} hideLabel />
                   </button>
                 ))}
               </MenuGroup>
@@ -421,7 +422,7 @@ export function BuildBar() {
             title="Zone (K): show the cells along every street and what each is zoned for, and paint zones on them"
             onClick={() => zoneTool.toggle()}
           >
-            Zone <kbd>K</kbd>
+            <IconLabel icon={ICONS.zone} label="Zone" hideLabel /> <kbd>K</kbd>
           </button>
         </div>
         <div className="dock-slot">
@@ -435,7 +436,7 @@ export function BuildBar() {
             title="Plan (F): the road, grid, upgrade and bulldoze tools draw into a plan instead of building. Nothing is built or charged."
             onClick={() => planMode.toggle()}
           >
-            Plan <kbd>F</kbd>
+            <IconLabel icon={ICONS.plan} label="Plan" hideLabel /> <kbd>F</kbd>
           </button>
         </div>
         <div className="dock-slot">
@@ -448,7 +449,7 @@ export function BuildBar() {
             title={`${landmark?.name ?? "Landmark"} (H): point at a road to see the lot, its price and its upkeep, and click to build it on the side the pointer is`}
             onClick={() => landmarkTool.toggle()}
           >
-            {landmark?.name ?? "Landmark"} <kbd>H</kbd>
+            <IconLabel icon={ICONS.landmark} label={landmark?.name ?? "Landmark"} hideLabel /> <kbd>H</kbd>
           </UnlockButton>
         </div>
       </div>

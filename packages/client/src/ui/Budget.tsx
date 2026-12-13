@@ -2,6 +2,7 @@ import { budgetColour } from "../render/cell-geometry";
 import { BUDGET_SCALE } from "../render/config";
 import { formatMoneyShort } from "./format";
 import { useBudgetHover, useUi } from "./store";
+import { IconLabel, OVERLAY_ICONS } from "./icons";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -28,7 +29,7 @@ export function BudgetLegend() {
   const gradient = `linear-gradient(to right, ${stops.map((s) => `${hex(s.colour)} ${((s.at + 1) / 2) * 100}%`).join(", ")})`;
   return (
     <section className="panel zone-legend land-value-legend budget-legend" id="budget-legend" aria-label="Budget legend">
-      <h2>Net income a year</h2>
+      <h2><IconLabel icon={OVERLAY_ICONS["budget"]} label="Net income a year" /></h2>
       <div
         className="scale"
         role="img"

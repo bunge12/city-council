@@ -1,4 +1,5 @@
 import { useSim } from "./hooks";
+import { ICONS, IconLabel, OVERLAY_ICONS } from "./icons";
 import { OVERLAYS } from "./overlays";
 import { toggleOverlay, toggleUnderground, useUi } from "./store";
 
@@ -25,7 +26,7 @@ export function OverlayBar() {
           title={o.title}
           onClick={() => toggleOverlay(o.id)}
         >
-          {o.label} <kbd>{o.key}</kbd>
+          <IconLabel icon={OVERLAY_ICONS[o.id]} label={o.label} hideLabel /> <kbd>{o.key}</kbd>
         </button>
       ))}
       <button
@@ -36,7 +37,7 @@ export function OverlayBar() {
         title="Underground (6): see what is under the ground. Tunnels are drawn, buildings and trees hidden, and the other roads shown as outlines. The bulldozer picks a tunnel only in this view"
         onClick={toggleUnderground}
       >
-        Underground <kbd>6</kbd>
+        <IconLabel icon={ICONS.underground} label="Underground" hideLabel /> <kbd>6</kbd>
       </button>
     </div>
   );
