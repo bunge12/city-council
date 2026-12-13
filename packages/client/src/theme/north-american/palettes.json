@@ -143,5 +143,24 @@
     "mixed-slab": "mixed",
     "podium-tower": "tower",
     "tall-podium-tower": "tower"
+  },
+  "roofs": {
+    "_about": "Flat roofs and what stands on them at Balanced and High (M5.5-13, render/roofs.ts and render/building-parts.ts). `finishes` are what a flat roof is covered in: tan gravel ballast, a white membrane laid in sheets, and dark tar with patches, each with its colours as sRGB hex, one picked per building, and its roughness and metalness. `families` weighs the finishes for each family of `types`: a building picks one, and a colour of it, by a hash of its id, so it keeps its roof for every player and after every reload. A family left out keeps its roof tint on its flat roofs, as a house does on its porch roof. `kits` holds the colours a roof kit's mechanical units, vents and fans pick from, by a hash of the building, in muted metal greys and off-whites, and their finish. Presentation, not balance: no prices and no source years.",
+    "finishes": {
+      "gravel": { "colours": ["#b2a389", "#a69679", "#bcae95", "#9f927e"], "roughness": 0.95, "metalness": 0 },
+      "membrane": { "colours": ["#e2e0da", "#d6d5cf", "#cdd0cf"], "roughness": 0.65, "metalness": 0 },
+      "tar": { "colours": ["#3d3b38", "#47443f", "#34322f"], "roughness": 0.8, "metalness": 0 }
+    },
+    "families": {
+      "row": { "gravel": 2, "membrane": 1, "tar": 3 },
+      "apartment": { "gravel": 3, "membrane": 2, "tar": 2 },
+      "tower": { "gravel": 2, "membrane": 3, "tar": 1 },
+      "shop": { "gravel": 2, "membrane": 1, "tar": 3 },
+      "store": { "gravel": 2, "membrane": 4, "tar": 1 },
+      "office": { "gravel": 3, "membrane": 3, "tar": 1 },
+      "industrial": { "gravel": 1, "membrane": 2, "tar": 3 },
+      "mixed": { "gravel": 3, "membrane": 1, "tar": 3 }
+    },
+    "kits": { "colours": ["#8e9397", "#a4a8aa", "#7a7f84", "#c8c7c1", "#dbd9d2", "#b3b5b3"], "roughness": 0.5, "metalness": 0.6 }
   }
 }

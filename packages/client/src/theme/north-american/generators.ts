@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, ModelBuilder, SHOP_SURFACE, SLICE_SURFACE, SURFACE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SLICE_SURFACE, SOLID_STRIDE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -175,41 +175,13 @@ function carPark(b: ModelBuilder, x0: number, x1: number, from: number, to: numb
 }
 
 /**
- * A flat roof with a cornice: the roof's top at `y` over x0..x1, z0..z1, edged in trim. With the slice, the roof
- * kit too, unless `kit` is false: a roof with more building on it.
+ * A flat roof with a cornice: the roof's top at `y` over x0..x1, z0..z1, edged in trim. Every flat roof takes a roof
+ * kit near the camera at Balanced (M5.5-13, render/building-parts.ts), placed clear of its edges and of whatever
+ * stands on it, from the vertical slice's (M5.5-02).
  */
-function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number, lip = 0.35, kit = true): void {
+function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number, lip = 0.35): void {
   b.box(x0 - lip, x1 + lip, y - 0.5, y + 0.4, z0 - lip, z1 + lip, TRIM, ROOF);
-  if (slice && kit) roofKit(b, x0, x1, z0, z1, y + 0.4);
-}
-
-/**
- * The vertical slice's roof kit (M5.5-02) on a flat roof over x0..x1, z0..z1 with its top at y: a parapet round
- * the edge, mechanical units in a row, vents and a skylight, placed from the roof's size so every roof of a size
- * has the same kit.
- */
-function roofKit(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number): void {
-  const w = x1 - x0;
-  const d = z1 - z0;
-  if (w < 8 || d < 8) return;
-  const p = 0.25;
-  b.box(x0, x1, y, y + 0.9, z1 - p, z1, TRIM, TRIM);
-  b.box(x0, x1, y, y + 0.9, z0, z0 + p, TRIM, TRIM);
-  b.box(x0, x0 + p, y, y + 0.9, z0 + p, z1 - p, TRIM, TRIM);
-  b.box(x1 - p, x1, y, y + 0.9, z0 + p, z1 - p, TRIM, TRIM);
-  // Mechanical units along the back third, one every 4.5 m.
-  const units = Math.max(1, Math.min(5, Math.floor((w - 3) / 4.5)));
-  const zu = z0 + d * 0.22;
-  for (let k = 0; k < units; k++) {
-    const xu = x0 + 1.8 + (k + 0.5) * ((w - 3.6) / units);
-    const tall = k % 2 === 0 ? 1.5 : 1.1;
-    b.box(xu - 1.2, xu + 1.2, y, y + tall, zu - 0.9, zu + 0.9, PAVING, PAVING);
-    // A fan on top.
-    b.prism(xu, zu, 0.5, y + tall, y + tall + 0.2, 8, TRIM, TRIM);
-  }
-  // Vents near the front, and a skylight.
-  for (let k = 0; k < Math.min(4, Math.floor(w / 6)); k++) b.prism(x0 + 2 + k * 5.3, z1 - 2.2 - (k % 2) * 1.4, 0.18, y, y + 0.9, 6, PAVING, TRIM);
-  if (w >= 14 && d >= 14) b.box(x0 + w * 0.55, x0 + w * 0.55 + 3, y, y + 0.35, z0 + d * 0.5, z0 + d * 0.5 + 2, GLASS, GLASS);
+  b.flatRoof(x0, x1, z0, z1, y + 0.4);
 }
 
 /**
@@ -468,7 +440,20 @@ function mirrored(m: ModelArrays): ModelArrays {
     driveMouths[k] = -(driveMouths[k + 1] ?? 0);
     driveMouths[k + 1] = -x0;
   }
-  return { ...m, positions, normals, indices, ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
+  // Each roof, solid and wall: its x0..x1 turned over.
+  const turned = (list: Float32Array | undefined, stride: number) => {
+    const out = list?.slice();
+    for (let k = 0; out && k + stride <= out.length; k += stride) {
+      const x0 = out[k] ?? 0;
+      out[k] = -(out[k + 1] ?? 0);
+      out[k + 1] = -x0;
+    }
+    return out;
+  };
+  const roofs = turned(m.roofs, ROOF_STRIDE);
+  const solids = turned(m.solids, SOLID_STRIDE);
+  const walls = turned(m.walls, WALL_STRIDE);
+  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */
@@ -637,6 +622,8 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
   const units = Math.max(1, Math.round((x1 - x0) / v.unit));
   const each = (x1 - x0) / units;
   const ground = v.shops ? 4.2 : 3;
+  // A cornice under each unit's flat roof near the camera at High (M5.5-13).
+  const cornice = v.roof === "flat" ? WALL_PARTS.cornice : 0;
   const paved: Rect[] = [];
   for (let i = 0; i < units; i++) {
     const a = x0 + i * each;
@@ -652,9 +639,9 @@ export function row(lot: Lot, v: RowVariant, lotGround: LotGround = "lawn"): Mod
       b.box(a - 0.1, c + 0.1, BASE_TOP + ground - 0.35, BASE_TOP + ground, z0 - 0.1, uz1 + 0.5, TRIM, TRIM);
       // One shop a unit, each counted from its place in the row so the units' shops differ.
       shopfront(b, a, c, uz1 + 0.5, BASE_TOP + ground - 0.35, Math.max(each, 4), true, i);
-      if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
+      if (v.floors > 1) b.box(a, c, BASE_TOP + ground, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3), cornice);
     } else {
-      b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3));
+      b.box(a, c, BASE_TOP, top, z0, uz1, WALL, null, facade(FACADE.windows, v.spacing, 3), cornice);
     }
     // No eave along the row: a unit's eave would hang over its neighbour's slope and leave a slit to see into the roof through.
     if (v.roof === "gable") b.gable(a, c, z0, uz1, top, Math.min(each, uz1 - z0) * 0.42, false, ROOF, WALL, 0);
@@ -704,6 +691,8 @@ export interface BlockVariant {
   forecourt: boolean;
   /** Top floors set back from the front and sides, behind a terrace, 0 for none. Flat roofs only. */
   setback?: number;
+  /** Balconies on its front and back above the ground floor, near the camera at High (M5.5-13): flats. */
+  balconies?: boolean;
 }
 
 /**
@@ -727,7 +716,13 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   const top = BASE_TOP + groundH + (v.floors - 1) * v.storey;
   base(b, x0, x1, z0, z1);
   const groundFacade = v.ground === "windows" ? facade(FACADE.windows, v.spacing, v.storey) : facade(v.ground === "lobby" ? FACADE.curtain : FACADE.storefront, 5, groundH);
-  b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade);
+  // The parts near the camera at High (M5.5-13): an entrance where the ground floor is not shops, a cornice under a
+  // flat roof over masonry, and balconies on flats where the walls are not glass.
+  const masonry = v.upper === "windows" && v.roof === "flat";
+  const balconies = v.balconies && v.upper !== "curtain" ? WALL_PARTS.balconies : 0;
+  const entrance = v.ground === "storefront" ? 0 : WALL_PARTS.entrance;
+  const onlyFloor = v.floors > 1 ? 0 : (v.ground === "windows" && v.roof === "flat" ? WALL_PARTS.cornice : 0);
+  b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade, entrance | onlyFloor);
   if (v.ground === "storefront") {
     // A canopy over the shops, at every preset, and at Balanced and High each shop's sign along its front.
     b.box(x0 - 0.1, x1 + 0.1, BASE_TOP + groundH - 0.45, BASE_TOP + groundH, z1, z1 + 1.2, TRIM, TRIM);
@@ -737,14 +732,14 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   // The top floors set back keep at least one floor in front of them.
   const back = v.roof === "flat" ? Math.max(0, Math.min(v.setback ?? 0, v.floors - 2)) : 0;
   const lowTop = top - back * v.storey;
-  if (v.floors > 1) b.box(x0, x1, BASE_TOP + groundH, lowTop, z0, z1, WALL, null, upper);
+  if (v.floors > 1) b.box(x0, x1, BASE_TOP + groundH, lowTop, z0, z1, WALL, null, upper, (masonry ? WALL_PARTS.cornice : 0) | balconies);
   // The outline of the top floors, and the height of their roof.
   let [r0, r1, q0, q1, roofY] = [x0, x1, z0, z1, top];
   if (back > 0) {
     const inset = Math.min(3, (x1 - x0) * 0.15, (z1 - z0) * 0.2);
-    flatRoof(b, x0, x1, z0, z1, lowTop, 0.25, false);
+    flatRoof(b, x0, x1, z0, z1, lowTop, 0.25);
     [r0, r1, q0, q1, roofY] = [x0 + inset, x1 - inset, z0 + inset * 0.5, z1 - inset, top + 0.4];
-    b.box(r0, r1, lowTop + 0.4, roofY, q0, q1, WALL, null, upper);
+    b.box(r0, r1, lowTop + 0.4, roofY, q0, q1, WALL, null, upper, masonry ? WALL_PARTS.cornice : 0);
   }
   const rise = Math.min(x1 - x0, z1 - z0) * 0.3;
   if (v.roof === "gable") b.gable(x0, x1, z0, z1, top, rise, true, ROOF, WALL);
@@ -796,6 +791,8 @@ export interface TowerVariant {
   setbacks?: number;
   /** Two slabs side by side, one shorter than the other, in place of one shaft. */
   split?: boolean;
+  /** Balconies on the shaft's front and back, near the camera at High (M5.5-13): flats, where its walls are not glass. */
+  balconies?: boolean;
 }
 
 /** A tower, alone on its lot or on a podium, on a paved plaza. */
@@ -810,14 +807,14 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   base(b, x0, x1, z0, z1);
   if (v.podium > 0) {
     const ground = 4.5;
-    b.box(x0, x1, y, y + ground, z0, z1, WALL, null, facade(v.shops ? FACADE.storefront : FACADE.curtain, v.shops ? 5 : 1.8, ground));
+    b.box(x0, x1, y, y + ground, z0, z1, WALL, null, facade(v.shops ? FACADE.storefront : FACADE.curtain, v.shops ? 5 : 1.8, ground), v.shops ? 0 : WALL_PARTS.entrance);
     if (v.shops) shopfront(b, x0, x1, z1, y + ground - 0.9, 5, true);
     y += ground;
     if (v.podium > 1) {
-      b.box(x0, x1, y, y + (v.podium - 1) * 4, z0, z1, WALL, null, facade(FACADE.windows, 4, 4));
+      b.box(x0, x1, y, y + (v.podium - 1) * 4, z0, z1, WALL, null, facade(FACADE.windows, 4, 4), WALL_PARTS.cornice);
       y += (v.podium - 1) * 4;
     }
-    flatRoof(b, x0, x1, z0, z1, y + 0.1, 0.3, false);
+    flatRoof(b, x0, x1, z0, z1, y + 0.1, 0.3);
     y += 0.5;
   }
   const tw = (x1 - x0) * (v.podium > 0 ? v.share : 1);
@@ -828,6 +825,11 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const u0 = tz - td / 2;
   const u1 = tz + td / 2;
   const walls = facadeOf(v.curtain ? "curtain" : v.bands ? "bands" : "windows", v.spacing, v.storey);
+  // The shaft's parts near the camera at High (M5.5-13): balconies on flats where the walls are not glass, an
+  // entrance at the foot of a shaft that stands on the plaza, and a cornice at the top of masonry.
+  const balconies = v.balconies && !v.curtain ? WALL_PARTS.balconies : 0;
+  const foot = v.podium > 0 ? 0 : WALL_PARTS.entrance;
+  const cornice = !v.curtain && !v.bands && v.crown !== "pyramid" ? WALL_PARTS.cornice : 0;
   // The outline of the shaft's top, which the crown stands on, and its height.
   let [r0, r1, q0, q1] = [t0, t1, u0, u1];
   let top = y + v.floors * v.storey;
@@ -836,9 +838,9 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
     const xm = t0 + tw * 0.56;
     const low = y + Math.max(2, Math.round(v.floors * 0.6)) * v.storey;
     const inset = td * 0.08;
-    b.box(xm, t1, y, low, u0 + inset, u1 - inset, WALL, null, walls);
+    b.box(xm, t1, y, low, u0 + inset, u1 - inset, WALL, null, walls, balconies | cornice);
     flatRoof(b, xm, t1, u0 + inset, u1 - inset, low + 0.2, 0.3);
-    b.box(t0, xm, y, top, u0, u1, WALL, null, walls);
+    b.box(t0, xm, y, top, u0, u1, WALL, null, walls, balconies | foot | cornice);
     r1 = xm;
   } else {
     // Each tier but the last is about a fifth of the floors less, then steps in.
@@ -849,10 +851,10 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
       const last = k === tiers - 1;
       const these = last ? floors : Math.min(floors - 1, Math.max(2, Math.round(v.floors * (k === 0 ? 1 - 0.22 * (tiers - 1) : 0.22))));
       floors -= these;
-      b.box(r0, r1, at, at + these * v.storey, q0, q1, WALL, null, walls);
+      b.box(r0, r1, at, at + these * v.storey, q0, q1, WALL, null, walls, balconies | (k === 0 ? foot : 0) | (last ? cornice : 0));
       at += these * v.storey;
       if (last) break;
-      flatRoof(b, r0, r1, q0, q1, at + 0.2, 0.3, false);
+      flatRoof(b, r0, r1, q0, q1, at + 0.2, 0.3);
       at += 0.6;
       const ix = (r1 - r0) * 0.13;
       const iz = (q1 - q0) * 0.13;
@@ -864,12 +866,12 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const rd = q1 - q0;
   const xm = (r0 + r1) / 2;
   const zm = (q0 + q1) / 2;
-  // Every crown closes the shaft's top: a roof the camera cannot see past.
-  // No roof kit on a tower: every crown has its own plant room, steps or roof.
-  flatRoof(b, r0, r1, q0, q1, top + 0.2, 0.3, false);
+  // Every crown closes the shaft's top: a roof the camera cannot see past. Its roof kit keeps clear of the crown's
+  // plant room, steps or pyramid, as of any solid (theme/model.ts, `solids`).
+  flatRoof(b, r0, r1, q0, q1, top + 0.2, 0.3);
   if (v.crown === "step") {
     b.box(r0 + 1.2, r1 - 1.2, top + 0.6, top + 0.6 + v.storey * 1.5, q0 + 1.2, q1 - 1.2, TRIM, null, facade(FACADE.windows, v.spacing, v.storey));
-    flatRoof(b, r0 + 1.2, r1 - 1.2, q0 + 1.2, q1 - 1.2, top + 0.6 + v.storey * 1.5 + 0.3, 0.25, false);
+    flatRoof(b, r0 + 1.2, r1 - 1.2, q0 + 1.2, q1 - 1.2, top + 0.6 + v.storey * 1.5 + 0.3, 0.25);
   } else if (v.crown === "pyramid") {
     b.hip(r0, r1, q0, q1, top + 0.6, Math.min(rw, rd) * 0.45, ROOF, 0);
   } else {
@@ -1132,25 +1134,25 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   ]),
   townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 5.5, 2.6), R(3, 5.5, "flat", false, false, 5.5, 2.4)]),
   apartments: of(block, [
-    B(4, "windows", "flat", { front: 5, cover: 0.7 }),
-    B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 3.4 }),
-    B(3, "windows", "hip", { front: 5, cover: 0.65, spacing: 2.8 }),
-    B(5, "windows", "flat", { front: 5, cover: 0.7, upper: "bands" }),
-    B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 2.8, setback: 1 }),
+    B(4, "windows", "flat", { front: 5, cover: 0.7, balconies: true }),
+    B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 3.4, balconies: true }),
+    B(3, "windows", "hip", { front: 5, cover: 0.65, spacing: 2.8, balconies: true }),
+    B(5, "windows", "flat", { front: 5, cover: 0.7, upper: "bands", balconies: true }),
+    B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 2.8, setback: 1, balconies: true }),
   ]),
   "low-tower": of(tower, [
-    T(12, 0, 1, { spacing: 3.2 }),
-    T(10, 2, 0.75, { crown: "step" }),
-    T(14, 0, 1, { curtain: true }),
-    T(12, 0, 1, { setbacks: 1, spacing: 2.8 }),
-    T(11, 2, 0.7, { bands: true, crown: "pyramid" }),
+    T(12, 0, 1, { spacing: 3.2, balconies: true }),
+    T(10, 2, 0.75, { crown: "step", balconies: true }),
+    T(14, 0, 1, { curtain: true, balconies: true }),
+    T(12, 0, 1, { setbacks: 1, spacing: 2.8, balconies: true }),
+    T(11, 2, 0.7, { bands: true, crown: "pyramid", balconies: true }),
   ]),
   "high-tower": of(tower, [
-    T(26, 3, 0.6, { curtain: true, crown: "mast" }),
-    T(22, 2, 0.65, { crown: "step", spacing: 3.4 }),
-    T(30, 0, 1, { curtain: true }),
-    T(28, 2, 0.6, { curtain: true, setbacks: 2 }),
-    T(24, 0, 1, { split: true, spacing: 3 }),
+    T(26, 3, 0.6, { curtain: true, crown: "mast", balconies: true }),
+    T(22, 2, 0.65, { crown: "step", spacing: 3.4, balconies: true }),
+    T(30, 0, 1, { curtain: true, balconies: true }),
+    T(28, 2, 0.6, { curtain: true, setbacks: 2, balconies: true }),
+    T(24, 0, 1, { split: true, spacing: 3, balconies: true }),
   ]),
 
   // Commercial.
@@ -1286,25 +1288,25 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
     B(3, "storefront", "flat", { front: 1.5, side: 0.5, cover: 0.8, spacing: 3.6 }),
   ], "parking"),
   "walk-up-over-shops": of(block, [
-    B(4, "storefront", "flat", { front: 1 }),
-    B(5, "storefront", "flat", { front: 1, spacing: 2.6 }),
-    B(4, "storefront", "hip", { front: 1.5 }),
-    B(5, "storefront", "gable", { front: 1, spacing: 3.2 }),
+    B(4, "storefront", "flat", { front: 1, balconies: true }),
+    B(5, "storefront", "flat", { front: 1, spacing: 2.6, balconies: true }),
+    B(4, "storefront", "hip", { front: 1.5, balconies: true }),
+    B(5, "storefront", "gable", { front: 1, spacing: 3.2, balconies: true }),
   ], "parking"),
   "mixed-mid-rise": of(block, [
-    B(7, "storefront", "flat", { front: 1 }),
-    B(6, "storefront", "flat", { front: 1.5, upper: "curtain" }),
-    B(8, "storefront", "flat", { front: 1, spacing: 2.8 }),
-    B(7, "storefront", "flat", { front: 1, setback: 2 }),
-    B(6, "storefront", "flat", { front: 1, upper: "bands" }),
+    B(7, "storefront", "flat", { front: 1, balconies: true }),
+    B(6, "storefront", "flat", { front: 1.5, upper: "curtain", balconies: true }),
+    B(8, "storefront", "flat", { front: 1, spacing: 2.8, balconies: true }),
+    B(7, "storefront", "flat", { front: 1, setback: 2, balconies: true }),
+    B(6, "storefront", "flat", { front: 1, upper: "bands", balconies: true }),
   ], "parking"),
   "perimeter-block": of(block, [
-    B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9 }),
-    B(5, "storefront", "hip", { front: 1, side: 0.5 }),
-    B(7, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }),
-    B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9, setback: 1 }),
+    B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9, balconies: true }),
+    B(5, "storefront", "hip", { front: 1, side: 0.5, balconies: true }),
+    B(7, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6, balconies: true }),
+    B(6, "storefront", "flat", { front: 1, side: 0.5, cover: 0.9, setback: 1, balconies: true }),
   ], "parking"),
-  "mixed-slab": of(tower, [T(12, 2, 0.7, { shops: true }), T(14, 2, 0.65, { shops: true, curtain: true }), T(10, 3, 0.75, { shops: true, crown: "step" }), T(12, 2, 0.7, { shops: true, bands: true, setbacks: 1 })]),
+  "mixed-slab": of(tower, [T(12, 2, 0.7, { shops: true, balconies: true }), T(14, 2, 0.65, { shops: true, curtain: true, balconies: true }), T(10, 3, 0.75, { shops: true, crown: "step", balconies: true }), T(12, 2, 0.7, { shops: true, bands: true, setbacks: 1, balconies: true })]),
   "podium-tower": of(tower, [
     T(16, 3, 0.6, { shops: true }),
     T(18, 3, 0.55, { shops: true, curtain: true }),

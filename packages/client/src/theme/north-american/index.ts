@@ -5,7 +5,7 @@
 
 import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
 import { SURFACE, type ModelArrays } from "../model";
-import { landmarkTypeId, type CarPaint, type Finish, type Palette, type Theme } from "../theme";
+import { ROOF_KINDS, landmarkTypeId, type CarPaint, type Finish, type Palette, type RoofFinish, type Theme } from "../theme";
 import { GENERATORS, LANDMARK_GENERATORS } from "./generators";
 import palettes from "./palettes.json" with { type: "json" };
 
@@ -55,6 +55,46 @@ const CAR_PAINTS: readonly CarPaint[] = (() => {
     if (typeof p.metallic !== "boolean") throw new Error(`palettes.json: the car paint ${p.colour} does not say whether it is metallic`);
     return { colour: hex(p.colour), metallic: p.metallic };
   });
+})();
+
+/** A finish's roughness and metalness, each checked to be a number from 0 to 1. */
+function figures(what: string, f: { roughness?: unknown; metalness?: unknown }): Finish {
+  const figure = (value: unknown, name: string) => {
+    if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new Error(`palettes.json: ${what}'s ${name} is not a number from 0 to 1`);
+    return value;
+  };
+  return { roughness: figure(f.roughness, "roughness"), metalness: figure(f.metalness, "metalness") };
+}
+
+/** The flat roofs' finishes (M5.5-13), one entry per colour of each kind, and each family's weight for each entry. */
+const ROOFS = (() => {
+  const finishes: RoofFinish[] = [];
+  for (const kind of ROOF_KINDS) {
+    const f = palettes.roofs.finishes[kind];
+    if (f.colours.length === 0) throw new Error(`palettes.json: the ${kind} roofs have no colours`);
+    const finish = figures(`the ${kind} roofs`, f);
+    for (const colour of f.colours) finishes.push({ kind, colour: hex(colour), ...finish });
+  }
+  const weights = new Map<string, number[]>();
+  for (const [family, w] of Object.entries(palettes.roofs.families as Record<string, Partial<Record<string, number>>>)) {
+    if (!(palettes.families as Record<string, unknown>)[family]) throw new Error(`palettes.json: the roofs weigh a family ${family} there is none of`);
+    const each = finishes.map((f) => {
+      const k = w[f.kind] ?? 0;
+      if (!(k >= 0)) throw new Error(`palettes.json: the ${family} roofs' weight for ${f.kind} is not a number of 0 or more`);
+      // A kind's weight is shared among its colours.
+      return k / palettes.roofs.finishes[f.kind].colours.length;
+    });
+    if (!(each.reduce((a, b) => a + b, 0) > 0)) throw new Error(`palettes.json: the ${family} roofs weigh no finish`);
+    weights.set(family, each);
+  }
+  return { finishes, weights };
+})();
+
+/** A roof kit's colours (M5.5-13), checked to hold at least one, and their finish. */
+const KITS = (() => {
+  const k = palettes.roofs.kits;
+  if (k.colours.length === 0) throw new Error("palettes.json: the roof kits have no colours");
+  return { colours: k.colours.map(hex), finish: figures("the roof kits", k) };
 })();
 
 const FAMILIES = new Map(Object.keys(palettes.families).map((name) => [name, palette(name)]));
@@ -114,6 +154,14 @@ export const NORTH_AMERICAN: Theme = {
     bays: hex(palettes.fixed.bays),
   },
   shopfronts: SHOPFRONTS,
+  roofs: {
+    finishes: ROOFS.finishes,
+    weights(typeId) {
+      const family = (palettes.types as Record<string, string | undefined>)[typeId];
+      return (family && ROOFS.weights.get(family)) || null;
+    },
+  },
+  kits: KITS,
   carPaints: CAR_PAINTS,
   surfaces: SURFACES,
 };

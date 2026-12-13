@@ -1,6 +1,7 @@
 // The vertical slice's surfaces (M5.5-02, #655; look-slice.ts says what the
 // slice is and how it goes away): the glass, roofs, cladding and paint of
-// buildings, and the slice's muted greens. Only used with `?look=slice`. Its
+// buildings, and the slice's muted greens. Its gravel on flat roofs moved to
+// roofs.ts, which finishes every flat roof at Balanced and High (M5.5-13). Only used with `?look=slice`. Its
 // asphalt, sidewalk flags and worn paint moved to road-materials.ts, which
 // draws every road at Balanced and High (M5.5-07), and its lawns to the
 // buildings' material, which draws every lot's ground (M5.5-09).
@@ -84,14 +85,14 @@ export function buildingSurface(surface: F, base: V3, colour: V3, pane: F, door:
   // Metal enough that it mirrors the sky and the ground: its colour is what it tints the reflection by.
   const glass = mix(vec3(tintGrey, tintGrey, tintGrey), colour, 0.5).mul(0.55).add(0.25);
 
-  // Roofs: shingles on a pitch, in courses 0.22 m high, each tab its own shade; gravel on a flat roof.
+  // Roofs: shingles on a pitch, in courses 0.22 m high, each tab its own shade. Its gravel on a flat roof is every
+  // flat roof's now, with the membrane and the tar (roofs.ts, M5.5-13): the caller keeps flat roofs.
   const flat = n.y.greaterThan(0.9);
   const course = floor(wp.y.div(0.22));
   const tab = tableCell(vec2(floor(along.div(0.34).add(course.mul(0.5))), course).add(seed.mul(7))).x;
   const shingleLine = smoothstep(0.12, 0, fract(wp.y.div(0.22)));
   const shingles = colour.mul(float(0.82).add(tab.mul(0.3))).mul(float(1).sub(shingleLine.mul(0.35)));
-  const gravel = colour.mul(float(0.85).add(tableNoise(wp.xz.mul(6)).y.mul(0.25)).add(tableNoise(wp.xz.mul(0.6)).z.mul(0.1)));
-  const roof = select(flat, gravel, shingles);
+  const roof = select(flat, colour, shingles);
 
   // House cladding: lap siding in the wall's colour, or brick for one house in three.
   const brick = fract(seed.mul(0.37)).lessThan(0.34);

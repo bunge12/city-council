@@ -137,7 +137,45 @@ export interface ModelArrays {
    * tree, hydrant or parked car stands in front of one.
    */
   driveMouths?: Float32Array;
+  /**
+   * The flat roofs a roof kit may stand on (M5.5-13): x0, x1, z0, z1 and the
+   * height of the roof's top, `ROOF_STRIDE` floats each, in the model's
+   * frame. The parts near the camera place each one's kit by a hash of the
+   * building (render/building-parts.ts), clear of its edges and of `solids`.
+   */
+  roofs?: Float32Array;
+  /**
+   * What stands on or over the roofs (M5.5-13): x0, x1, y0, y1, z0, z1 of
+   * every box, prism and pitched roof reaching above the ground floor,
+   * `SOLID_STRIDE` floats each: a tower on its podium, a plant room, a
+   * chimney, the floors over a terrace. No kit part stands in one.
+   */
+  solids?: Float32Array;
+  /**
+   * The walls that take parts near the camera at High (M5.5-13): x0, x1, y0,
+   * y1, z0, z1 of the box, its floor height, its window spacing, its
+   * `FACADE` kind and its `WALL_PARTS`, `WALL_STRIDE` floats each.
+   */
+  walls?: Float32Array;
 }
+
+/** Floats per flat roof in `roofs`. */
+export const ROOF_STRIDE = 5;
+/** Floats per box in `solids`. */
+export const SOLID_STRIDE = 6;
+/** Floats per wall in `walls`. */
+export const WALL_STRIDE = 10;
+
+/**
+ * The parts a box's walls take near the camera at High (M5.5-13), as bits:
+ * a cornice round its top, balconies on its front and back at each floor
+ * above the ground, and an entrance in the middle of its front at the
+ * ground. The generator says which, since it knows what the building is.
+ */
+export const WALL_PARTS = { cornice: 1, balconies: 2, entrance: 4 } as const;
+
+/** Solids no higher than this over the ground are left out of `solids`: a kit stands on a roof, never this low. */
+const SOLID_FLOOR = 1;
 
 /** What a car spot is (`carSpots`): on a drive or a parking pad, or in a car park's bay. */
 export const CAR_SPOT = { drive: 0, bay: 1 } as const;
@@ -180,6 +218,9 @@ export class ModelBuilder {
   private readonly cars: number[] = [];
   private readonly mouths: number[] = [];
   private readonly bays: number[] = [];
+  private readonly roofList: number[] = [];
+  private readonly solidList: number[] = [];
+  private readonly wallList: number[] = [];
   /** Above zero while a shape adds its faces, so they make one part. */
   private depth = 0;
 
@@ -261,8 +302,10 @@ export class ModelBuilder {
    * `facade`; its top is `top`, or left open when null. No bottom: it stands
    * on something.
    */
-  box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, wall: Surface, top: Surface | null, facade: Facade = NO_FACADE): void {
+  box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, wall: Surface, top: Surface | null, facade: Facade = NO_FACADE, parts = 0): void {
     if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
+    this.solid(x0, x1, y0, y1, z0, z1);
+    if (parts !== 0) this.wallList.push(x0, x1, y0, y1, z0, z1, facade.floor, facade.spacing, facade.kind, parts);
     this.open();
     const mid: Vec3 = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
     this.face([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], wall, mid, facade, y0);
@@ -282,6 +325,7 @@ export class ModelBuilder {
    */
   gable(x0: number, x1: number, z0: number, z1: number, y: number, rise: number, alongX: boolean, roof: Surface, wall: Surface, eave = 0.4): void {
     const top = y + rise;
+    this.solid(x0 - eave, x1 + eave, y, top, z0 - eave, z1 + eave);
     this.open();
     if (alongX) {
       const zm = (z0 + z1) / 2;
@@ -321,6 +365,7 @@ export class ModelBuilder {
    * a ridge along the longer side, or to a point over a square.
    */
   hip(x0: number, x1: number, z0: number, z1: number, y: number, rise: number, roof: Surface, eave = 0.4): void {
+    this.solid(x0 - eave, x1 + eave, y, y + rise, z0 - eave, z1 + eave);
     const a0 = x0 - eave;
     const a1 = x1 + eave;
     const b0 = z0 - eave;
@@ -353,6 +398,7 @@ export class ModelBuilder {
   /** An upright prism of `sides` sides around (x, z), radius `r`, from y0 to y1, with a lid of `top`. */
   prism(x: number, z: number, r: number, y0: number, y1: number, sides: number, wall: Surface, top: Surface | null): void {
     const inside: Vec3 = [x, (y0 + y1) / 2, z];
+    this.solid(x - r, x + r, y0, y1, z - r, z + r);
     this.open();
     const ring: Vec3[] = [];
     for (let k = 0; k < sides; k++) {
@@ -376,6 +422,7 @@ export class ModelBuilder {
    */
   dome(x: number, z: number, r: number, y: number, rise: number, sides: number, rings: number, surface: Surface): void {
     const inside: Vec3 = [x, y, z];
+    this.solid(x - r, x + r, y, y + rise, z - r, z + r);
     this.open();
     const at = (ring: number, k: number): Vec3 => {
       const t = (ring / rings) * (Math.PI / 2);
@@ -420,6 +467,16 @@ export class ModelBuilder {
     this.mouths.push(Math.min(x0, x1), Math.max(x0, x1), z);
   }
 
+  /** A flat roof over x0..x1, z0..z1 whose top is at `y`, where a roof kit may stand (M5.5-13). */
+  flatRoof(x0: number, x1: number, z0: number, z1: number, y: number): void {
+    this.roofList.push(x0, x1, z0, z1, y);
+  }
+
+  /** Something standing over x0..x1, y0..y1, z0..z1 that no roof kit part may stand in, if it reaches above the ground floor. */
+  solid(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void {
+    if (y1 > SOLID_FLOOR) this.solidList.push(x0, x1, y0, y1, z0, z1);
+  }
+
   /** Vertices so far. */
   get vertexCount(): number {
     return this.positions.length / 3;
@@ -438,6 +495,8 @@ export class ModelBuilder {
       ...(this.cars.length > 0 ? { carSpots: new Float32Array(this.cars) } : {}),
       ...(this.mouths.length > 0 ? { driveMouths: new Float32Array(this.mouths) } : {}),
       ...(this.bays.length > 0 ? { bayRows: new Float32Array(this.bays) } : {}),
+      ...(this.roofList.length > 0 ? { roofs: new Float32Array(this.roofList), solids: new Float32Array(this.solidList) } : {}),
+      ...(this.wallList.length > 0 ? { walls: new Float32Array(this.wallList) } : {}),
     };
   }
 }
