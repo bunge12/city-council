@@ -17,13 +17,18 @@ import { LAB_CITY_SCENE_NAMES, labCityScenes, type LabScene, type Vec3 } from ".
 // its own reads the motion clock, which LOOK_LAB_STATE stands still, and
 // the cars fill each view from the seed (`resetCars`) and then hold.
 //
-// The lab is four spec files, one for each preset's lab city and one for the
-// scale city, all from this module, with one test for each scene of the lab
-// city at each preset and backend (#711). On WebGPU in software a camera takes
-// up to two and a half minutes on a slow runner, and the High lab city as one
-// test took 20 minutes there. One file of them all took 50, past its runner's
-// limit. A test now holds one scene, and perf.yml deals the files out to three
-// runners.
+// The lab is spread over spec files, all from this module, with one test for
+// each scene of the lab city at each preset and backend (#711). On WebGPU in
+// software a camera takes up to six minutes, and the High lab city as one
+// test took 20 minutes on a slow runner. One file of them all took 50, past
+// its runner's limit, so #711 made a file for each preset and one for the
+// scale city. By December 2026 High's file took 89 minutes on a fast runner,
+// 75 of them on WebGPU, and ran into its job's 90 (#782). Now Balanced and
+// High each have a file for WebGL 2, look-lab-balanced-webgl2 and
+// -high-webgl2, and two for WebGPU, look-lab-balanced-webgpu-1 and -2 and
+// look-lab-high-webgpu-1 and -2, every other scene each. Low is
+// look-lab-low.spec.ts and the scale city look-lab-scale.spec.ts, both
+// backends in each. perf.yml deals the files out to six runners.
 //
 // What CI can count for each picture, read from the renderer after a frame
 // (`view.frameFigures()`, the next frame of the loop), goes to figures.json beside them, with the
@@ -80,6 +85,19 @@ export const BACKENDS = [
   { name: "webgpu", query: "" },
   { name: "webgl2", query: "webgl" },
 ] as const;
+/** The backend named `name`, for a spec file that runs one. */
+export function labBackend(name: (typeof BACKENDS)[number]["name"]): (typeof BACKENDS)[number] {
+  const backend = BACKENDS.find((b) => b.name === name);
+  if (!backend) throw new Error(`no backend ${name}`);
+  return backend;
+}
+/**
+ * The lab city's scenes that spec file `part` of `parts` draws: every `parts`th
+ * scene, from the `part`th. A scene added to the list goes to one of them (#782).
+ */
+export function labCitySceneShare(part: number, parts: number): (typeof LAB_CITY_SCENE_NAMES)[number][] {
+  return LAB_CITY_SCENE_NAMES.filter((_, i) => i % parts === part - 1);
+}
 /** Where the pictures and figures.json go. scripts/look.mjs sets it for a `--before` run. */
 export const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
 /**

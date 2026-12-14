@@ -69,22 +69,25 @@ jobs:
             echo "renderer changed: $render"
           fi
           echo "perf: $perf, evidence: $evidence"
-          # The runners: five for perf and three for evidence, each planned at
+          # The runners: five for perf and six for evidence, each planned at
           # about thirty-five to forty-five minutes, evidence's mostly the look
           # lab on WebGPU (node scripts/e2e-shard.mjs --list 5 --project perf,
-          # and --list 3 --project evidence). Two evidence runners took 50 minutes on a slow
+          # and --list 6 --project evidence). Two evidence runners took 50 minutes on a slow
           # one, past the limit of its Playwright run (#711). The look lab's
           # seconds, guessed in #712, were under a third of what it took after
           # #717, #725 and #729, and a slow runner passed its limit again (#730).
           # M5.5's look made perf's Balanced frames about three times dearer,
           # three perf runners planned at 58 minutes each, and a slow one
-          # reached the job's 90 minutes (#739), so perf has five.
+          # reached the job's 90 minutes (#739), so perf has five. The look lab
+          # at High, one spec file, took 89 minutes on a fast runner and ran
+          # into the 90 (#782): Balanced and High now have a file for WebGL 2
+          # and two for WebGPU each, and evidence has six runners.
           runners=""
           if [ "$perf" = true ]; then
             for i in 1 2 3 4 5; do runners="$runners{\"id\":\"perf-$i\",\"project\":\"perf\",\"files\":\"$i/5\"},"; done
           fi
           if [ "$evidence" = true ]; then
-            for i in 1 2 3; do runners="$runners{\"id\":\"evidence-$i\",\"project\":\"evidence\",\"files\":\"$i/3\"},"; done
+            for i in 1 2 3 4 5 6; do runners="$runners{\"id\":\"evidence-$i\",\"project\":\"evidence\",\"files\":\"$i/6\"},"; done
           fi
           echo "perf=$perf" >> "$GITHUB_OUTPUT"
           echo "runners=[${runners%,}]" >> "$GITHUB_OUTPUT"
