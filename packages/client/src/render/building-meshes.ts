@@ -108,7 +108,7 @@ import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
 import { facadeLook, shopSeed } from "./facades";
-import { facesUp, flatRoofLook, roofCode } from "./roofs";
+import { facesUp, farRoofLook, flatRoofLook, roofCode } from "./roofs";
 import { SHADOW_UNFADED } from "./shadow-cascades";
 import { gridLine, tableNoise } from "./noise";
 
@@ -849,9 +849,13 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   // The far forms have no shopfronts (theme/model.ts, `simplify`).
   // The far forms keep no surface, so no material: issue M5.5-14 draws them in the same materials.
   const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0));
-  m.colorNode = faced.colour;
+  // A flat roof in its finish's colour, as the full form draws it (roofs.ts, M5.5-13): its roof code rides on the
+  // facade number, which a roof has no use for (building-lod.ts, `mergeModels`).
+  const flatRoof = kind.lessThan(0.5).and(facesUp());
+  const roofed = farRoofLook(theme, facade.x, flatRoof, faced, (c) => dulled(c, use));
+  m.colorNode = roofed.colour;
   m.emissiveNode = pattern.emissive.mul(fakedLight);
-  setSurface(m, faced.roughness, faced.metalness);
+  setSurface(m, roofed.roughness, roofed.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): glass lit by the environment, not emitted.
     m.emissiveNode = vec3(0, 0, 0);
@@ -1779,6 +1783,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         built: p.builtAt,
         height: p.model.top,
         use: p.use,
+        roofCode: p.roof,
       });
       if (ids) ids.push(id);
     }

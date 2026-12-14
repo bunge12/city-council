@@ -460,7 +460,15 @@ export interface MergedItem {
   height?: number;
   /** Whether anyone uses it (issue M3-17): `IN_USE`, `VACANT` or `ABANDONED`. In use when left out. */
   use?: number;
+  /** Its flat roofs' finish (roofs.ts, `roofCode`): 0, or left out, keeps the roof tint. */
+  roofCode?: number;
 }
+
+/**
+ * How far up a normal points, of 127, for a face to count as a flat roof in the far forms, as `facesUp` (roofs.ts)
+ * counts one in the full form. A flat roof's facade number carries its roof code there: it has no facade pattern.
+ */
+const FLAT_UP = 0.9 * 127;
 
 /**
  * How a building is used, as its forms carry it (issue M3-17): in use,
@@ -631,7 +639,9 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
       colours[(v + k) * 4 + 1] = colour[1];
       colours[(v + k) * 4 + 2] = colour[2];
       colours[(v + k) * 4 + 3] = (m.facades[k * 4 + 3] ?? 0) + KINDS * (item.look ?? 0);
-      facades[(v + k) * 2] = (m.facades[k * 4] ?? 0) * baysOn(m, k, item.sx, item.sz);
+      const kind = m.facades[k * 4 + 3] ?? 0;
+      const flatRoof = (item.roofCode ?? 0) > 0 && surface === SURFACE.roof && kind === 0 && (normals[(v + k) * 4 + 1] ?? 0) > FLAT_UP;
+      facades[(v + k) * 2] = flatRoof ? (item.roofCode ?? 0) : (m.facades[k * 4] ?? 0) * baysOn(m, k, item.sx, item.sz);
       facades[(v + k) * 2 + 1] = (m.facades[k * 4 + 1] ?? 0) + USE_STRIDE * (item.use ?? IN_USE);
     }
     for (let k = 0; k < m.indices.length; k++) indices[i + k] = v + (m.indices[k] ?? 0);
@@ -720,8 +730,9 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
             facades[(v + n) * 2] = (side.t0 + (h - side.h0) * side.dt) * bays;
             facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used;
           } else {
-            // A roof has no facade pattern.
+            // A roof has no facade pattern: a flat one carries its roof code instead.
             colours[(v + n) * 4 + 3] = 0;
+            facades[(v + n) * 2] = (normals[(v + n) * 4 + 1] ?? 0) > FLAT_UP ? (item.roofCode ?? 0) : 0;
             facades[(v + n) * 2 + 1] = used;
           }
         }
