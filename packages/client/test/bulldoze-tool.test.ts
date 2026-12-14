@@ -147,14 +147,13 @@ const pickerOf =
     decks ? (kind === "road" ? (under.deck ?? NONE) : NONE) : kind === "road" ? (under.road ?? under.deck ?? NONE) : (under[kind] ?? NONE);
 
 describe("the target kinds", () => {
-  it("pick a raised road's deck, then buildings, then roads, and every kind starts on", () => {
+  it("pick a raised road's deck, then buildings, then roads", () => {
     expect(BULLDOZE_TARGETS.map((t) => t.id)).toEqual(["building", "road"]);
     expect(PICK_ORDER).toEqual([
       { kind: "road", decks: true },
       { kind: "building", decks: false },
       { kind: "road", decks: false },
     ]);
-    expect(INITIAL_BULLDOZE_TOOL.bulldozeFilters).toEqual({ building: true, road: true });
   });
 });
 
@@ -182,21 +181,6 @@ describe("BulldozeToolController", () => {
     tool.dragOver(tool.pick(pickerOf({ road })));
     expect(tool.pick(pickerOf({ road, deck: road + 1000 }))).toEqual({ kind: "road", id: road });
     tool.dragCancel();
-    // With roads filtered out the deck is passed over, and the building under it is picked.
-    tool.toggleFilter("road");
-    expect(tool.pick(pickerOf({ building: house, deck: road }))).toEqual({ kind: "building", id: house });
-  });
-
-  it("ignores a kind whose filter is off", () => {
-    const { tool, copy, ui } = setup(houseCity());
-    tool.toggle();
-    const house = housesWestToEast(copy())[0] ?? NONE;
-    const road = street(copy());
-    tool.toggleFilter("building");
-    expect(ui().bulldozeFilters).toEqual({ building: false, road: true });
-    expect(tool.pick(pickerOf({ building: house, road }))).toEqual({ kind: "road", id: road });
-    tool.toggleFilter("road");
-    expect(tool.pick(pickerOf({ building: house, road }))).toBeNull();
   });
 
   it("prices a road with the buildings on its cells, and removes them with it in one log entry", async () => {
@@ -456,13 +440,13 @@ describe("BulldozeToolController", () => {
     expect(liveBuildings(copy())).toEqual([]);
   });
 
-  it("with Buildings off, a drag along a road passes over the buildings", () => {
+  it("a drag that starts on a road passes over the buildings it meets after", () => {
     const { tool, copy, ui } = setup(houseCity());
     tool.toggle();
-    tool.toggleFilter("building");
     const road = street(copy());
     const house = housesWestToEast(copy())[0] ?? NONE;
     tool.dragStart();
+    tool.dragOver(tool.pick(pickerOf({ road })));
     tool.dragOver(tool.pick(pickerOf({ building: house, road })));
     expect(ui().bulldozeDrag).toEqual({ kind: "road", ids: [road] });
   });

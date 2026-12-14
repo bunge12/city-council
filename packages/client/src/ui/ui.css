@@ -1978,7 +1978,7 @@ kbd {
   font-weight: var(--weight-strong);
 }
 
-.budget-legend {
+.budget-chart-key {
   display: flex;
   gap: 12px;
   font-size: var(--text-sm);

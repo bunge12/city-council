@@ -24,8 +24,8 @@
 // them one a step (issue #353); each is refused on its own if a building in
 // it changed. A drag that starts on a
 // building passes over roads, and one that starts on a road removes the
-// buildings on it, as a road bulldoze does. Each kind has a filter in the
-// tool's menu; with one off the pointer ignores that kind.
+// buildings on it, as a road bulldoze does. The bulldozer has no menu: it
+// takes roads and buildings alike (#669).
 //
 // A road is taken a short stretch at a time around the pointer, or whole
 // with Shift held (issue 86, edit-section.ts): the road target carries the
@@ -143,8 +143,6 @@ export interface BulldozeCommand {
 /** What a target kind supplies to the bulldozer. */
 export interface BulldozeTargetKind {
   id: BulldozeKind;
-  /** The filter toggle's label. */
-  label: string;
   /** How `target` is now, as a command names it, or null when it is not there. */
   see(world: BulldozeWorld, target: BulldozeTarget): unknown;
   /**
@@ -242,18 +240,16 @@ function buildingPlan(world: BulldozeWorld, ids: readonly number[], seen: readon
   };
 }
 
-/** Every target kind, in the order the tool's menu lists their filters. `PICK_ORDER` says which wins where two are under the pointer. */
+/** Every target kind. `PICK_ORDER` says which wins where two are under the pointer. */
 export const BULLDOZE_TARGETS: readonly BulldozeTargetKind[] = [
   {
     id: "building",
-    label: "Buildings",
     see: (world, target) => seeBuilding(asState(world).buildings, target.id),
     takes: (world, id) => isBuilding(asState(world).buildings, id),
     plan: buildingPlan,
   },
   {
     id: "road",
-    label: "Roads",
     see: (world, target) => (liveRoadSegment(world.state.roads, target.id) ? seeSegment(world.state.roads, target.id, target.section) : null),
     seeMore: (seen, target) => seeMore(seen as SeenSegment, target.section),
     seenKey: (seen) => sectionKey((seen as SeenSegment | null)?.section),
@@ -295,8 +291,6 @@ interface Answers {
 
 /** The bulldozer's part of the UI store. */
 export interface BulldozeToolState {
-  /** Which kinds the pointer picks. Every kind starts on. */
-  bulldozeFilters: Readonly<Record<BulldozeKind, boolean>>;
   /** The kind a drag took first and what it has collected, in order, or null when no drag is on. */
   bulldozeDrag: { kind: BulldozeKind | null; ids: readonly number[] } | null;
   bulldozePending: readonly PendingBulldoze[];
@@ -305,7 +299,6 @@ export interface BulldozeToolState {
 }
 
 export const INITIAL_BULLDOZE_TOOL: BulldozeToolState = {
-  bulldozeFilters: { building: true, road: true },
   bulldozeDrag: null,
   bulldozePending: [],
   bulldozeNote: null,
@@ -399,13 +392,6 @@ export class BulldozeToolController {
     return true;
   }
 
-  /** Turns the filter for `kind` on or off. A drag of that kind is dropped. */
-  toggleFilter(kind: BulldozeKind): void {
-    const s = this.host.get();
-    const filters = { ...s.bulldozeFilters, [kind]: !s.bulldozeFilters[kind] };
-    this.host.set({ bulldozeFilters: filters, ...(s.bulldozeDrag?.kind === kind ? { bulldozeDrag: null } : {}) });
-  }
-
   /**
    * Whether `target` goes with a bulldoze already sent and not yet applied:
    * one the sim has not answered still shows in the copy, and a second
@@ -417,7 +403,7 @@ export class BulldozeToolController {
 
   /**
    * The target under the pointer: the first place in `PICK_ORDER` whose
-   * kind's filter is on and where `pick` finds one. Something a bulldoze
+   * `pick` finds one. Something a bulldoze
    * sent already takes is passed over. While a drag is on, only the drag's
    * kind, with the one it took last preferred.
    */
@@ -426,7 +412,6 @@ export class BulldozeToolController {
     const s = this.host.get();
     const drag = s.bulldozeDrag;
     for (const { kind, decks } of PICK_ORDER) {
-      if (!s.bulldozeFilters[kind]) continue;
       if (drag?.kind && drag.kind !== kind) continue;
       // A deck goes first only to win over a building. A drag of roads passes over buildings anyway, and asked for decks
       // first it would take an overpass it runs under ahead of the road it follows (M5-09 review).
@@ -487,7 +472,6 @@ export class BulldozeToolController {
     const drag = s.bulldozeDrag;
     const world = this.host.world();
     if (!this.active() || !drag || !world || !target || target.id === NONE) return;
-    if (!s.bulldozeFilters[target.kind]) return;
     if (drag.kind && drag.kind !== target.kind) return;
     if (this.going(target)) return;
     const kind = targetKind(target.kind);

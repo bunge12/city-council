@@ -77,16 +77,11 @@ test("the dock shows only the road button until a road tool is on, and opens the
   expect(Math.abs(menu.x + menu.width / 2 - (dock.x + dock.width / 2))).toBeLessThanOrEqual(1);
   await attach(page, testInfo, "2 the road menu above the road button");
 
-  // The bulldozer closes the road menu and opens its own, with its filters; pressing it again turns it off.
+  // The bulldozer closes the road menu and opens none: it takes roads and buildings alike (#669). Pressing it again turns it off.
   await page.locator("#bulldoze-tool").click();
   await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#road-menu")).toHaveCount(0);
-  expect(await groups(page, "#bulldoze-menu")).toEqual(["Removes"]);
-  const bulldozeMenu = await page.locator("#bulldoze-menu").boundingBox();
-  if (!bulldozeMenu) throw new Error("bulldoze menu not laid out");
-  expect(Math.abs(bulldozeMenu.x + bulldozeMenu.width / 2 - (dock.x + dock.width / 2))).toBeLessThanOrEqual(1);
-  await expect(page.locator("#bulldoze-filter-building")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#bulldoze-filter-road")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#bulldoze-menu")).toHaveCount(0);
   await attach(page, testInfo, "3 bulldoze on");
   await page.locator("#bulldoze-tool").click();
   await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "false");

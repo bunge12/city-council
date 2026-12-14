@@ -1,6 +1,5 @@
 import { useEffect, type ReactNode } from "react";
 import { DENSITY_UNLOCKS, LANDMARKS, ZONING_BALANCE, type Unlock } from "@city-council/sim";
-import { BULLDOZE_TARGETS } from "../tools/bulldoze-tool";
 import { ZONE_DEPTHS, ZONE_MODES, type ZoneMode } from "../tools/zone-tool";
 import { ICONS, IconLabel, ZONE_ICONS } from "./icons";
 import { useLockNote, useServices, useSim } from "./hooks";
@@ -72,7 +71,6 @@ export function BuildBar() {
   const zoneNote = useUi((s) => s.zoneNote);
   const bulldozePending = useUi((s) => s.bulldozePending.filter((p) => !p.plan).length);
   const bulldozeNote = useUi((s) => s.bulldozeNote);
-  const filters = useUi((s) => s.bulldozeFilters);
   const landmarkPick = useUi((s) => s.landmarkPick);
   const landmarkNote = useUi((s) => s.landmarkNote);
   const landmarkPending = useUi((s) => s.landmarkPending.length);
@@ -216,35 +214,11 @@ export function BuildBar() {
           </button>
         </div>
         <div className="dock-slot">
-          {bulldozing && (
-            <div
-              className="panel tool-menu"
-              id="bulldoze-menu"
-              aria-label="Bulldozer options"
-            >
-              <MenuGroup label="Removes" id="bulldoze-filters">
-                {BULLDOZE_TARGETS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    id={`bulldoze-filter-${t.id}`}
-                    aria-pressed={filters[t.id]}
-                    title={`${t.label}: ${filters[t.id] ? "the pointer picks them" : "the pointer passes over them"}`}
-                    onClick={() => bulldozeTool.toggleFilter(t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </MenuGroup>
-            </div>
-          )}
           <button
             type="button"
             className="tile"
             id="bulldoze-tool"
             aria-pressed={bulldozing}
-            aria-expanded={bulldozing}
-            aria-controls={bulldozing ? "bulldoze-menu" : undefined}
             disabled={!ready}
             title="Bulldozer (B): click to remove what is under the pointer. Shift takes the whole road, and a drag takes every thing of the kind it starts on."
             onClick={() => bulldozeTool.toggle()}
