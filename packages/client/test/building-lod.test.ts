@@ -4,9 +4,9 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-council/sim";
 import { Matrix4, Quaternion, Vector3 } from "three";
-import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
+import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, joinFacadeUse, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
 import { LOOKS } from "../src/render/building-tint";
-import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, WALL_PARTS, balconyFace, baseSurface, baysOn, facadeKind, simplify } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, WALL_PARTS, balconyOf, baseSurface, baysOn, facadeKind, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
@@ -502,9 +502,20 @@ describe("balconies painted far from the camera (#764)", () => {
       if (model.surfaces[v] !== SURFACE.wall) continue;
       const stored = model.facades[v * 4 + 3] ?? 0;
       const front = Math.abs(model.normals[v * 3 + 2] ?? 0) > 0.99;
-      expect(balconyFace(stored)).toBe(front);
+      // On the ground: its ground floor takes none.
+      expect(balconyOf(stored)).toBe(front ? 1 : 0);
       expect(facadeKind(stored)).toBe(FACADE.curtain);
     }
+  });
+
+  it("flag a box standing above the ground twice, so its first floor takes balconies too, as the parts near the camera do", () => {
+    const b = new ModelBuilder();
+    b.box(-8, 8, 4.5, 30, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.windows, spacing: 3, floor: 3 }, WALL_PARTS.balconies);
+    const m = b.build();
+    const levels = new Set<number>();
+    for (let v = 0; v < m.surfaces.length; v++) if (m.surfaces[v] === SURFACE.wall) levels.add(balconyOf(m.facades[v * 4 + 3] ?? 0));
+    expect([...levels].sort()).toEqual([0, 2]);
+    for (let use = 0; use <= 2; use++) for (const level of [0, 1, 2]) expect(splitFacadeUse(joinFacadeUse(-0.4, use, level))).toEqual({ up: expect.closeTo(-0.4, 4), use, balcony: level });
   });
 
   it("carry the flag in the simple form's floors, beside the use, and keep it when the use is rewritten", () => {
@@ -516,25 +527,25 @@ describe("balconies painted far from the camera (#764)", () => {
       expect((a.colours[v * 4 + 3] ?? 0) % KINDS).toBe(facadeKind(stored));
       const split = splitFacadeUse(a.facades?.[v * 2 + 1] ?? 0);
       expect(split.use).toBe(VACANT);
-      expect(split.balcony).toBe(balconyFace(stored));
+      expect(split.balcony).toBe(balconyOf(stored));
       expect(split.up).toBeCloseTo(model.facades[v * 4 + 1] ?? 0, 4);
-      if (split.balcony) flagged++;
+      if (split.balcony > 0) flagged++;
     }
     expect(flagged).toBeGreaterThan(0);
     setMergedUse("simple", a, 0, model.surfaces.length, ABANDONED);
     for (let v = 0; v < model.surfaces.length; v++) {
       const split = splitFacadeUse(a.facades?.[v * 2 + 1] ?? 0);
       expect(split.use).toBe(ABANDONED);
-      expect(split.balcony).toBe(balconyFace(model.facades[v * 4 + 3] ?? 0));
+      expect(split.balcony).toBe(balconyOf(model.facades[v * 4 + 3] ?? 0));
     }
   });
 
   it("carry the flag on the box form's front and back sides", () => {
     const masses = massesOf(model, GROUND_SURFACES, BUILDINGS.boxes);
     const sides = masses.flatMap((m) => m.sides).filter((s) => s.kind === FACADE.curtain);
-    expect(sides.filter((s) => s.balcony).length).toBe(2);
+    expect(sides.filter((s) => s.balcony === 1).length).toBe(2);
     const boxes = mergeBoxes([{ ...item, masses }], fixed);
-    expect([...(boxes.facades ?? [])].filter((_, k) => k % 2 === 1).some((y) => splitFacadeUse(y).balcony)).toBe(true);
+    expect([...(boxes.facades ?? [])].filter((_, k) => k % 2 === 1).some((y) => splitFacadeUse(y).balcony === 1)).toBe(true);
     for (let k = 3; k < boxes.colours.length; k += 4) expect((boxes.colours[k] ?? 0) % KINDS).toBeLessThan(KINDS);
   });
 });

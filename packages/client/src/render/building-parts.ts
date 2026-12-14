@@ -20,7 +20,7 @@
 
 import { BUILDING_PARTS } from "./config";
 import { cellHash, dice } from "./decor";
-import { FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
+import { BALCONY_GROUND, FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
 
 /** What a part is drawn as: a box in the kits' metal, a cylinder in it, a box in the building's trim, or a box of glass. */
 export const PART = { metal: 0, round: 1, trim: 2, glass: 3 } as const;
@@ -240,7 +240,7 @@ export function facadeParts(id: number, walls: Float32Array | undefined, sx: num
       const glassy = glassRails || (walls[o + 8] ?? 0) === FACADE.curtain;
       const floors = Math.floor((y1 - y0) / storey + 0.01);
       // A box standing on the ground has its ground floor at the street, which takes none.
-      const first = y0 < 1.5 ? 1 : 0;
+      const first = y0 < BALCONY_GROUND ? 1 : 0;
       const t = B.rail.thick;
       for (const side of [1, -1] as const) {
         const face = side > 0 ? z1 : z0;

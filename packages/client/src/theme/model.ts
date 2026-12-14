@@ -95,19 +95,20 @@ export type FacadeKind = (typeof FACADE)[keyof typeof FACADE];
 
 /**
  * Added to the `FACADE` kind of a box's front and back faces where its walls take balconies (`WALL_PARTS.balconies`),
- * so the facade shader paints them on flats too far away for the balconies near the camera (#764). Every reader of a
- * face's kind takes it off with `facadeKind`.
+ * so the facade shader paints them on flats too far away for the balconies near the camera (#764): once where the box
+ * stands on the ground and its ground floor takes none, twice where it stands higher and its first floor takes them
+ * too, as render/building-parts.ts places them. Every reader of a face's kind takes it off with `facadeKind`.
  */
 export const BALCONY_FACE = 8;
 
 /** A face's `FACADE` kind, without `BALCONY_FACE`. */
 export function facadeKind(stored: number): number {
-  return stored >= BALCONY_FACE - 0.5 ? stored - BALCONY_FACE : stored;
+  return stored - BALCONY_FACE * balconyOf(stored);
 }
 
-/** Whether a face's stored kind carries `BALCONY_FACE`. */
-export function balconyFace(stored: number): boolean {
-  return stored >= BALCONY_FACE - 0.5;
+/** How many times a face's stored kind carries `BALCONY_FACE`: 0 none, 1 above the ground floor, 2 from its first floor. */
+export function balconyOf(stored: number): number {
+  return Math.floor((stored + 0.5) / BALCONY_FACE);
 }
 
 /** How a box's walls are drawn: the pattern and its rhythm in metres. */
@@ -218,6 +219,9 @@ export const WALL_PARTS = { cornice: 1, balconies: 2, entrance: 4 } as const;
  * this along z, so no roof kit stands under a balcony on a roof below it.
  */
 export const BALCONY_REACH = 1.5;
+
+/** A box whose foot is lower than this stands on the ground: its ground floor is at the street and takes no balcony. */
+export const BALCONY_GROUND = 1.5;
 
 /** Solids no higher than this over the ground are left out of `solids`: a kit stands on a roof, never this low. */
 const SOLID_FLOOR = 1;
@@ -355,7 +359,8 @@ export class ModelBuilder {
     this.open();
     const mid: Vec3 = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
     // The front and back carry the balconies' flag, so the facade shader paints them far from the camera (#764).
-    const fronts = parts & WALL_PARTS.balconies && facade.kind !== FACADE.none ? { ...facade, kind: (facade.kind + BALCONY_FACE) as FacadeKind } : facade;
+    const level = y0 < BALCONY_GROUND ? 1 : 2;
+    const fronts = parts & WALL_PARTS.balconies && facade.kind !== FACADE.none ? { ...facade, kind: (facade.kind + BALCONY_FACE * level) as FacadeKind } : facade;
     this.face([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], wall, mid, fronts, y0);
     this.face([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], wall, mid, fronts, y0);
     this.face([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], wall, mid, facade, y0);

@@ -32,7 +32,7 @@
 
 import type { ZoomBand } from "../camera/zoom-band";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
-import { balconyFace, baysOn, facadeKind, FACADE, SURFACE, type ModelArrays } from "../theme/model";
+import { balconyOf, baysOn, facadeKind, FACADE, SURFACE, type ModelArrays } from "../theme/model";
 import { BUILDINGS } from "./config";
 
 export type BuildingForm = "full" | "simple" | "box" | "flat";
@@ -223,8 +223,8 @@ export interface MassSide {
   surface: number;
   /** Its `FACADE` kind, without `BALCONY_FACE`. */
   kind: number;
-  /** Whether it is the front or back of a box with balconies (`BALCONY_FACE`), which the facade shader paints (#764). */
-  balcony: boolean;
+  /** How many times its face carried `BALCONY_FACE` (theme/model.ts, `balconyOf`): balconies the facade shader paints (#764). */
+  balcony: number;
   span: number;
   h0: number;
   t0: number;
@@ -245,7 +245,7 @@ export interface Mass extends Extent {
 }
 
 /** A plain wall: no window pattern. */
-const PLAIN_SIDE: MassSide = { surface: SURFACE.wall, kind: 0, balcony: false, span: 0, h0: 0, t0: 0, dt: 0, y0: 0, f0: 0, df: 0 };
+const PLAIN_SIDE: MassSide = { surface: SURFACE.wall, kind: 0, balcony: 0, span: 0, h0: 0, t0: 0, dt: 0, y0: 0, f0: 0, df: 0 };
 
 /** The box round a whole extent, with plain walls: the box form before masses, and the fallback for a model with no parts. */
 export function plainMass(e: Extent): Mass {
@@ -422,7 +422,7 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
     best = {
       surface: m.surfaces[atH0] ?? SURFACE.wall,
       kind,
-      balcony: balconyFace(stored),
+      balcony: balconyOf(stored),
       span: m.facades[atH0 * 4 + 2] ?? 0,
       h0: hMin,
       t0: t(atH0),
@@ -494,21 +494,22 @@ export function useOf(b: { vacant: boolean; abandoned: boolean }): number {
 export const USE_STRIDE = 1024;
 
 /**
- * Steps of `USE_STRIDE` added to the floors of a face with balconies (`BALCONY_FACE`, #764): more than any use, so
- * the shader tells the two apart. The alpha byte that carries the kind has no room for the flag.
+ * Steps of `USE_STRIDE` added to the floors of a face with balconies, once for each time its kind carried
+ * `BALCONY_FACE` (theme/model.ts, `balconyOf`, #764): more than any use, so the shader tells the two apart. The alpha
+ * byte that carries the kind has no room for it.
  */
 export const BALCONY_USE = 4;
 
-/** The floors the simple form and boxes carry for a face `up` floors high, of a building in `use`, with balconies or not. */
-export function joinFacadeUse(up: number, use: number, balcony: boolean): number {
-  return up + USE_STRIDE * (use + (balcony ? BALCONY_USE : 0));
+/** The floors the simple form and boxes carry for a face `up` floors high, of a building in `use`, with its balconies (`balconyOf`). */
+export function joinFacadeUse(up: number, use: number, balcony: number): number {
+  return up + USE_STRIDE * (use + balcony * BALCONY_USE);
 }
 
-/** A facade's floors with any use taken out, the use, and whether the face has balconies, from the number the simple form and boxes carry. */
-export function splitFacadeUse(up: number): { up: number; use: number; balcony: boolean } {
+/** A facade's floors with any use taken out, the use, and its balconies (`balconyOf`), from the number the simple form and boxes carry. */
+export function splitFacadeUse(up: number): { up: number; use: number; balcony: number } {
   const steps = Math.floor((up + USE_STRIDE / 2) / USE_STRIDE);
-  const balcony = steps >= BALCONY_USE;
-  return { up: up - steps * USE_STRIDE, use: balcony ? steps - BALCONY_USE : steps, balcony };
+  const balcony = Math.floor(steps / BALCONY_USE);
+  return { up: up - steps * USE_STRIDE, use: steps - balcony * BALCONY_USE, balcony };
 }
 
 /** The colours no building tints, as sRGB hex: the glass and the lot ground's (theme/theme.ts, `fixed`). */
@@ -650,7 +651,7 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
       const stored = m.facades[k * 4 + 3] ?? 0;
       colours[(v + k) * 4 + 3] = facadeKind(stored) + KINDS * (item.look ?? 0);
       facades[(v + k) * 2] = (m.facades[k * 4] ?? 0) * baysOn(m, k, item.sx, item.sz);
-      facades[(v + k) * 2 + 1] = joinFacadeUse(m.facades[k * 4 + 1] ?? 0, item.use ?? IN_USE, balconyFace(stored));
+      facades[(v + k) * 2 + 1] = joinFacadeUse(m.facades[k * 4 + 1] ?? 0, item.use ?? IN_USE, balconyOf(stored));
     }
     for (let k = 0; k < m.indices.length; k++) indices[i + k] = v + (m.indices[k] ?? 0);
     v += n;
@@ -736,7 +737,7 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
             const h = local(c, f < 2 ? 2 : 0);
             colours[(v + n) * 4 + 3] = side.kind + KINDS * (item.look ?? 0);
             facades[(v + n) * 2] = (side.t0 + (h - side.h0) * side.dt) * bays;
-            facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used + (side.balcony ? BALCONY_USE * USE_STRIDE : 0);
+            facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used + side.balcony * BALCONY_USE * USE_STRIDE;
           } else {
             // A roof has no facade pattern.
             colours[(v + n) * 4 + 3] = 0;

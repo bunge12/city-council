@@ -603,7 +603,7 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
  * A wall's pattern with the facade shaders at Balanced and High (facades.ts): `pattern` from `patterned`,
  * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, `own` its finish without, `kind` and `up` the
  * vertex's facade, `sign` 1 on a shop's sign board, `building` its shops' seed (facades.ts, `shopSeed`), and `balcony`
- * 1 on the front or back of a box with balconies (#764). Low's look while the facades are off.
+ * on the front or back of a box with balconies (theme/model.ts, `balconyOf`, #764). Low's look while the facades are off.
  */
 function withFacade(
   theme: Theme,
@@ -735,7 +735,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   surface = select(isSurface(stored, STEP_CODE), float(SURFACE.concrete), surface);
   const storedFacade = attribute<"vec4">("buildingFacade", "vec4");
   // A face's kind, and whether it is the front or back of a box with balconies (theme/model.ts, `BALCONY_FACE`, #764).
-  const balcony = select(storedFacade.w.greaterThan(BALCONY_FACE - 0.5), float(1), float(0));
+  const balcony = floor(storedFacade.w.add(0.5).div(BALCONY_FACE));
   const facade = vec4(storedFacade.xyz, storedFacade.w.sub(balcony.mul(BALCONY_FACE)));
   // The wall, roof and trim colours, packed, and the building's look, use and materials.
   const tint = attribute<"vec4">("buildingTint", "vec4");
@@ -850,7 +850,7 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   // The building's use rides on the floors (building-lod.ts, `USE_STRIDE`).
   // And so does whether the face has balconies (building-lod.ts, `BALCONY_USE`, #764).
   const steps = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
-  const balcony = select(steps.greaterThan(BALCONY_USE - 0.5), float(1), float(0));
+  const balcony = floor(steps.add(0.5).div(BALCONY_USE));
   const use = steps.sub(balcony.mul(BALCONY_USE));
   const kind = packedKind.sub(look.mul(KINDS));
   const up = facade.y.sub(steps.mul(USE_STRIDE));
