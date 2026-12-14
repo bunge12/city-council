@@ -8,6 +8,12 @@ name: Nightly
 # also holds the zone tool's 50 ms task budget on the scale town, which pull
 # request CI prints for the same reason (issue #163). A failure here opens an
 # issue (the `report` job below, issue #233) and blocks nothing.
+#
+# It also runs the older milestones' walkthroughs on WebGPU, which ci.yml
+# runs on WebGL 2 only, on a pull request and on main alike (issue #749).
+# They took about 60 runner-minutes of every merge to main. A WebGPU-only
+# break in one of them now shows here, the next morning, rather than on the
+# commit that made it.
 
 on:
   schedule:
@@ -20,13 +26,21 @@ permissions:
 jobs:
   # The Playwright version in the lockfile, for the jobs' container (see the
   # e2e job in ci.yml). A job's container is chosen before its steps run.
-  playwright:
+  # And the walkthrough runners, from scripts/ci-plan.mjs, so their limits
+  # are the ones scripts/check-e2e-timeouts.mjs checks.
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.playwright.outputs.version }}
+      walkthroughs: ${{ steps.plan.outputs.walkthroughs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - id: plan
+        run: node scripts/ci-plan.mjs nightly >> "$GITHUB_OUTPUT"
       - id: playwright
         run: |
           version=$(grep -m1 -oP "^  '@playwright/test@\K[0-9][^']*" pnpm-lock.yaml)
@@ -34,10 +48,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   load-budget:
-    needs: playwright
+    needs: plan
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright:v${{ needs.playwright.outputs.version }}-noble
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.version }}-noble
       options: --ipc=host
     timeout-minutes: 30
     steps:
@@ -58,10 +72,10 @@ jobs:
           retention-days: 14
 
   zone-tool-task-budget:
-    needs: playwright
+    needs: plan
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright:v${{ needs.playwright.outputs.version }}-noble
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.version }}-noble
       options: --ipc=host
     timeout-minutes: 30
     steps:
@@ -83,10 +97,62 @@ jobs:
           path: test-results/zone-open-report.json
           retention-days: 14
 
+  # The older milestones' walkthroughs on WebGPU, each on a runner of its
+  # own, against the production build, as ci.yml's e2e job runs them.
+  walkthrough:
+    needs: plan
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.version }}-noble
+      options: --ipc=host
+    # The runner's limits from scripts/ci-plan.mjs. Playwright stops its run
+    # at `limit` minutes, before GitHub stops the job, so a hang still ends
+    # with its report.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.walkthroughs) }}
+    name: walkthrough (${{ matrix.id }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - env:
+          ARGS: ${{ matrix.args }}
+          GREP: ${{ matrix.grep }}
+          LIMIT: ${{ matrix.limit }}
+          E2E_RUNNER: ${{ matrix.id }}
+          # Printed, not held, as in ci.yml: the load-budget job holds it.
+          E2E_LOAD_BUDGET: report
+          E2E_TASK_BUDGET: report
+        shell: bash
+        # shellcheck disable=SC2086
+        run: xvfb-run -a pnpm e2e --project walkthrough $ARGS --global-timeout=$((LIMIT * 60000)) -g "$GREP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.id }}-nightly
+          path: walkthrough-screenshots
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: playwright-report-${{ matrix.id }}-nightly
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   # When a job above failed, open an issue that names the commit, or comment
   # on the one already open (scripts/report-failure.sh).
   report:
-    needs: [playwright, load-budget, zone-tool-task-budget]
+    needs: [plan, load-budget, zone-tool-task-budget, walkthrough]
     if: always() && contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -102,7 +168,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           LOAD: ${{ needs.load-budget.result }}
           ZONE: ${{ needs.zone-tool-task-budget.result }}
+          WALKTHROUGH: ${{ needs.walkthrough.result }}
         run: |
-          scripts/report-failure.sh "Nightly failed" "Nightly Failure" "The nightly load or task budget run failed" \
+          scripts/report-failure.sh "Nightly failed" "Nightly Failure" "The nightly budgets or WebGPU walkthroughs failed" \
             "The nightly run failed on \`main\`" \
-            "load-budget (M0 cold load under 5 s on the public address): $LOAD, zone-tool-task-budget (zone tool tasks under 50 ms on the scale town): $ZONE. Pull request CI only prints these budgets (issues #154 and #163). This blocks no merge."
+            "load-budget (M0 cold load under 5 s on the public address): $LOAD, zone-tool-task-budget (zone tool tasks under 50 ms on the scale town): $ZONE, walkthrough (the older milestones on WebGPU, which CI runs on WebGL 2 only, issue #749): $WALKTHROUGH. Pull request CI only prints these budgets (issues #154 and #163). This blocks no merge."

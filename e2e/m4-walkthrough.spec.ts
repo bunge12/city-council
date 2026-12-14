@@ -199,7 +199,7 @@ const COMMERCIAL = zoneNumber("commercial");
 const OFFICE = zoneNumber("office");
 const INDUSTRIAL = zoneNumber("industrial");
 /** The warning colour, `--bad-ink`, as the treasury below zero shows it (M4-14). */
-const WARNING = "rgb(122, 23, 18)";
+const WARNING = "rgb(255, 180, 171)";
 const CHARGE_INDEX = Object.fromEntries(CHARGE_LINES.map((line, i) => [line, i])) as Record<string, number>;
 const COMMERCIAL_CHARGE = CHARGE_INDEX["chargeCommercial"] ?? -1;
 const firstMilestone = MILESTONES[0];
@@ -556,7 +556,9 @@ async function drawRoad(page: Page, from: readonly [number, number], to: readonl
   await onScreen(page, [from, to]);
   await page.keyboard.press("KeyR");
   await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
-  await page.locator(`#road-type-${type}`).click();
+  // The type's key: its card may sit under another size tab (#669).
+  await page.keyboard.press(type === "avenue" ? "KeyX" : "KeyZ");
+  await expect(page.locator(`#road-type-${type}`)).toHaveAttribute("aria-pressed", "true");
   await page.locator("#draw-mode-straight").click();
   await expect(page.locator("#draw-mode-straight")).toHaveAttribute("aria-pressed", "true");
   await click(page, from[0], from[1]);
@@ -919,7 +921,7 @@ for (const variant of [
         await noTool(page);
         await look(page, SPEND_X0 + SPEND_MAX_LENGTH / 2, z, 2000);
         await page.keyboard.press("KeyR");
-        await page.locator("#road-type-avenue").click();
+        await page.keyboard.press("KeyX");
         await page.locator("#draw-mode-straight").click();
         await click(page, from[0], from[1]);
         const whole = await previewRoad(page, from, [SPEND_X0 + SPEND_MAX_LENGTH, z], "avenue");
@@ -938,7 +940,7 @@ for (const variant of [
       await noTool(page);
       await look(page, (REFUSED_STREET.from[0] + REFUSED_STREET.to[0]) / 2, REFUSED_STREET.from[1], 500);
       await page.keyboard.press("KeyR");
-      await page.locator("#road-type-street").click();
+      await page.keyboard.press("KeyZ");
       await click(page, REFUSED_STREET.from[0], REFUSED_STREET.from[1]);
       const refused = await previewRoad(page, REFUSED_STREET.from, REFUSED_STREET.to, "street");
       const readout = page.locator("#road-readout");

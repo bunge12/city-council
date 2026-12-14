@@ -5,9 +5,10 @@ import { buildingsDrawn, openCity } from "./helpers";
 
 // Issue #137: a downtown's towers are drawn in many shapes. The downtown
 // fixture of towers, slabs and podiums at Low, with no pictures: every
-// building drawn, and each tower type in several models. The pictures, at
-// Balanced, are building-looks.spec.ts in the evidence project (issue #225),
-// which does not gate a merge.
+// building drawn, and each tower type in several models. Its pictures at
+// Balanced were building-looks.spec.ts until #750; the look lab draws a
+// downtown now, and packages/client/test/building-looks.test.ts holds the
+// models.
 
 declare const window: {
   cityCouncil: { view: Promise<{ buildingStats(): { buildings: number; models: number } | null }> };

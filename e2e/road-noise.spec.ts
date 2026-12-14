@@ -19,7 +19,7 @@ import { isSegment, segmentIdLimit } from "../packages/sim/src/roads/network";
 import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "../packages/sim/src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../packages/sim/src/traffic/balance";
 import { syncCells } from "../packages/sim/src/zoning/cell-index";
-import { frames, openCity } from "./helpers";
+import { frames, openCity, overlayButton } from "./helpers";
 
 // M5-17 (#481): congestion and road noise in land value. On seed 2026's flat
 // square, an avenue runs east in two pieces, the west one jammed at the
@@ -157,7 +157,7 @@ test("the land value overlay takes congestion and road noise off the ground, non
   const city = trafficCity();
   await openCity(page, city.bytes, { name: "Road noise", timeout: 120_000 });
   await look(page, SPLIT_X, AVENUE_Z, 260);
-  await page.locator("#overlay-landValue").click();
+  await (await overlayButton(page, "landValue")).click();
   await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
   await page.waitForFunction(() => document.body.dataset["cellsPending"] === "0", null, { timeout: 60_000 });
   await frames(page, 4);

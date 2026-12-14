@@ -177,7 +177,7 @@ test("a treasury below zero shows in the warning colour", async ({ page }, testI
   await expect(shown).toHaveClass(/overdrawn/);
   // The warning colour, the same red as the other problems the page shows.
   const colours = await shown.evaluate((el) => ({ shown: getComputedStyle(el).color, date: getComputedStyle(document.querySelector("#game-date")).color }));
-  expect(colours.shown).toBe("rgb(122, 23, 18)");
+  expect(colours.shown).toBe("rgb(255, 180, 171)");
   expect(colours.shown).not.toBe(colours.date);
   await shown.hover();
   await expect(page.getByRole("tooltip")).toContainText("overdrawn");

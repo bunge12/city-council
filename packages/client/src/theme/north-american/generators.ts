@@ -1151,34 +1151,66 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   // Plexes built as one large house (issue #503): a side by side duplex
   // with a wing at each end, a duplex between two garages, an up-down
   // triplex under a steep gable, a hipped fourplex and a one-floor duplex.
+  // Since #673 also a side-gabled duplex between garages set close to the
+  // road, a one-floor plex with rooms in its steep roof behind a porch across
+  // its front, and a narrow up-down plex set far back under a gable.
   plex: of(plex, [
     P(17, "gable", "ends", { wings: true, chimney: true }),
     P(12, "hip", "ends", { garages: true }),
     P(10, "side-gable", "full", { deep: 14, pitch: 0.5 }),
     P(14, "hip", "middle", { deep: 13, chimney: true }),
     P(16, "gable", "ends", { floors: 1, deep: 10, spacing: 2.8, chimney: true }),
+    P(13, "side-gable", "middle", { garages: true, front: 5 }),
+    P(15, "side-gable", "full", { floors: 1, deep: 12, pitch: 0.55, chimney: true }),
+    P(11, "gable", "middle", { deep: 15, pitch: 0.45, front: 8 }),
   ]),
-  townhomes: of(row, [R(3, 6, "flat", true), R(2, 6, "gable", true, false, 3.5), R(3, 7, "gable", false, false, 5.5, 2.6), R(3, 5.5, "flat", false, false, 5.5, 2.4)]),
+  // Townhomes; since #673 also a low flat-roofed row of narrow units, a
+  // staggered row of four floors, and a gabled row of wide units set back.
+  townhomes: of(row, [
+    R(3, 6, "flat", true),
+    R(2, 6, "gable", true, false, 3.5),
+    R(3, 7, "gable", false, false, 5.5, 2.6),
+    R(3, 5.5, "flat", false, false, 5.5, 2.4),
+    R(2, 5, "flat", false, false, 3, 2.6),
+    R(4, 6.5, "flat", true, false, 4.5, 3),
+    R(2, 8, "gable", false, false, 6.5, 3.2),
+  ]),
+  // Apartments; since #673 also a hipped block with a lobby, a gabled
+  // walk-up close to the road, and a taller block behind a forecourt with
+  // its top floors set back.
   apartments: of(block, [
     B(4, "windows", "flat", { front: 5, cover: 0.7, balconies: true }),
     B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 3.4, balconies: true }),
     B(3, "windows", "hip", { front: 5, cover: 0.65, spacing: 2.8, balconies: true }),
     B(5, "windows", "flat", { front: 5, cover: 0.7, upper: "bands", balconies: true }),
     B(6, "lobby", "flat", { front: 6, cover: 0.7, spacing: 2.8, setback: 1, balconies: true }),
+    B(4, "lobby", "hip", { front: 6, cover: 0.6, spacing: 3.2, balconies: true }),
+    B(3, "windows", "gable", { front: 3.5, cover: 0.75, spacing: 3, balconies: true }),
+    B(7, "lobby", "flat", { front: 7, cover: 0.6, upper: "bands", setback: 2, forecourt: true, balconies: true }),
   ]),
+  // Low towers; since #673 also one with a mast on a tall podium, two
+  // banded slabs side by side, and one that steps in twice under a pyramid.
   "low-tower": of(tower, [
     T(12, 0, 1, { spacing: 3.2, balconies: true }),
     T(10, 2, 0.75, { crown: "step", balconies: true }),
     T(14, 0, 1, { curtain: true, balconies: true }),
     T(12, 0, 1, { setbacks: 1, spacing: 2.8, balconies: true }),
     T(11, 2, 0.7, { bands: true, crown: "pyramid", balconies: true }),
+    T(13, 3, 0.7, { crown: "mast", balconies: true }),
+    T(10, 0, 1, { split: true, bands: true, balconies: true }),
+    T(15, 1, 0.85, { setbacks: 2, crown: "pyramid", spacing: 3.4, balconies: true }),
   ]),
+  // High towers; since #673 also a slim one under a pyramid, a shorter
+  // banded one with a stepped top, and two glass slabs on a podium.
   "high-tower": of(tower, [
     T(26, 3, 0.6, { curtain: true, crown: "mast", balconies: true }),
     T(22, 2, 0.65, { crown: "step", spacing: 3.4, balconies: true }),
     T(30, 0, 1, { curtain: true, balconies: true }),
     T(28, 2, 0.6, { curtain: true, setbacks: 2, balconies: true }),
     T(24, 0, 1, { split: true, spacing: 3, balconies: true }),
+    T(32, 3, 0.55, { crown: "pyramid", setbacks: 1, balconies: true }),
+    T(20, 0, 1, { bands: true, crown: "step", balconies: true }),
+    T(27, 2, 0.65, { split: true, curtain: true, crown: "mast", balconies: true }),
   ]),
 
   // Commercial.
@@ -1306,12 +1338,29 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   "large-factory": of(factory, [S(14, "saw", "doors", "yard", { chimneys: 3, office: true }), S(15, "flat", "doors", "none", { chimneys: 2, office: true }), S(13, "gable", "doors", "yard", { chimneys: 3 })], "yard"),
 
   // Mixed.
-  "corner-walk-up": of(block, [B(3, "storefront", "flat", { front: 1, side: 0.5 }), B(4, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }), B(3, "storefront", "gable", { front: 1.5, side: 0.5 })], "parking"),
-  "shop-top-row": of(row, [R(3, 6, "flat", false, true, 1), R(2, 7, "flat", true, true, 1), R(3, 8, "gable", false, true, 1.5)], "parking"),
+  // Mixed density 1; since #673 each type has five models: a hipped and a
+  // banded walk-up with its top floor set back, a gabled row and a row of
+  // four floors, and a low and a banded main street block.
+  "corner-walk-up": of(block, [
+    B(3, "storefront", "flat", { front: 1, side: 0.5 }),
+    B(4, "storefront", "flat", { front: 1, side: 0.5, spacing: 2.6 }),
+    B(3, "storefront", "gable", { front: 1.5, side: 0.5 }),
+    B(3, "storefront", "hip", { front: 1, side: 0.5, spacing: 3.4 }),
+    B(4, "storefront", "flat", { front: 1, side: 0.5, upper: "bands", setback: 1 }),
+  ], "parking"),
+  "shop-top-row": of(row, [
+    R(3, 6, "flat", false, true, 1),
+    R(2, 7, "flat", true, true, 1),
+    R(3, 8, "gable", false, true, 1.5),
+    R(2, 6, "gable", true, true, 1),
+    R(4, 7, "flat", false, true, 1, 3.2),
+  ], "parking"),
   "main-street-block": of(block, [
     B(3, "storefront", "flat", { front: 1, side: 0.3, cover: 0.75 }),
     B(4, "storefront", "flat", { front: 1, side: 0.3, cover: 0.7, spacing: 2.6 }),
     B(3, "storefront", "flat", { front: 1.5, side: 0.5, cover: 0.8, spacing: 3.6 }),
+    B(2, "storefront", "flat", { front: 1, side: 0.3, cover: 0.85, spacing: 4 }),
+    B(4, "storefront", "flat", { front: 1, side: 0.3, cover: 0.7, upper: "bands", setback: 1 }),
   ], "parking"),
   "walk-up-over-shops": of(block, [
     B(4, "storefront", "flat", { front: 1, balconies: true }),

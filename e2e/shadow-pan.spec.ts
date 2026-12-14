@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { TEST_STATE } from "./browser-state";
 import { canvasShot, openPage, openSettings, settle } from "./helpers";
 
 // Issue M5.5-05 (#658): the sun's shadow cascades are snapped to their texel
@@ -45,7 +46,11 @@ declare class OffscreenCanvas {
   getContext(kind: "2d"): { drawImage(image: unknown, x: number, y: number): void; getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } | null;
 }
 
-test.use({ viewport: { width: 1280, height: 800 } });
+// In the evidence project since #749, out of the chromium runners a merge
+// waits on: it draws Balanced and High in software, about 5.5 minutes on a CI
+// runner. It runs on every pull request that touches the renderer. It keeps
+// the chromium project's cheap frames, as it had there.
+test.use({ viewport: { width: 1280, height: 800 }, storageState: TEST_STATE });
 
 /** How far the camera moves sideways between the two frames, metres. */
 const PAN = 3.3;

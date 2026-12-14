@@ -4,11 +4,12 @@
 // until it is off. An overlay the player turned on, such as land value, is
 // a window too, so Escape puts it away. Zoning is not: it comes and goes
 // with the tools that bring it. The car panel is a window, so Escape closes
-// it and lets a followed car go. Pure, so the order is checked without a page.
+// it and lets a followed car go. The list of overlays that Info views opens
+// is one too (#669). Pure, so the order is checked without a page.
 
 /** The panels that open from a button, and the tool on the dock. */
 export type PanelId = "settings" | "city" | "stats" | "budget" | "log" | "debug";
-export type WindowId = PanelId | "tool" | "overlay" | "car";
+export type WindowId = PanelId | "tool" | "overlay" | "car" | "info";
 
 /** The element each panel is, by id, for focus and the buttons that control it. */
 export const PANEL_ELEMENTS: Record<PanelId, string> = {

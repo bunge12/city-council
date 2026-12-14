@@ -185,15 +185,14 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
   await look(page, 4296, 4570, 220);
   const tag = page.locator("#bulldoze-tag");
 
-  await test.step("B turns the bulldozer on: its own dock button and filters, and the road menu is gone", async () => {
+  await test.step("B turns the bulldozer on: its own dock button, no menu of its own, and the road menu is gone", async () => {
     await expect(page.locator("#bulldoze-tool")).toBeVisible();
     await page.keyboard.press("KeyB");
     await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#road-menu")).toHaveCount(0);
-    await expect(page.locator("#bulldoze-filter-building")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator("#bulldoze-filter-road")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#bulldoze-menu")).toHaveCount(0);
     await away(page);
-    await attach(page, testInfo, "the bulldozer on, with its filters");
+    await attach(page, testInfo, "the bulldozer on");
   });
 
   await test.step("hovering the street shows its price and the houses it takes, and marks them", async () => {
@@ -295,10 +294,8 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
     await attach(page, testInfo, "a house in front of the street on screen is picked over it");
   });
 
-  await test.step("with Buildings off, a drag along the street passes over the houses, and removes them with the street", async () => {
+  await test.step("a drag that starts on the street passes over the houses, and removes them with the street", async () => {
     await look(page, 4296, 4570, 220);
-    await page.locator("#bulldoze-filter-building").click();
-    await expect(page.locator("#bulldoze-filter-building")).toHaveAttribute("aria-pressed", "false");
     const left = (await live(page)).length;
     expect(left).toBeGreaterThan(0);
     const log = (await logTypes(page)).length;
@@ -311,7 +308,7 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
     await expect(tag).toHaveAttribute("data-kind", "road");
     // The grower keeps filling the lots cleared above, so the count is checked against none left after.
     expect(Number(await tag.getAttribute("data-buildings"))).toBeGreaterThanOrEqual(left);
-    await attach(page, testInfo, "Buildings off: a drag along the street takes the street and the houses on it");
+    await attach(page, testInfo, "a drag along the street takes the street and the houses on it");
     await page.mouse.up();
     await expect.poll(async () => (await live(page)).length, { timeout: 30_000 }).toBe(0);
     expect((await logTypes(page)).slice(log)).toEqual(["BulldozeRoad"]);
@@ -319,7 +316,6 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
     expect(await roadsOn(page, 4480)).toHaveLength(1);
     await away(page);
     await attach(page, testInfo, "the street and its houses gone, one log entry");
-    await page.locator("#bulldoze-filter-building").click();
   });
 
   await test.step("an outside connection reads as one that cannot be removed, and a click sends nothing", async () => {

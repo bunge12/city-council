@@ -33,15 +33,12 @@
     "city-hall-scale.spec.ts"
   ],
   "evidence": [
-    "block-strips.spec.ts",
-    "building-looks.spec.ts",
-    "presets-forest.spec.ts",
-    "through-lots.spec.ts",
     "look-lab-low.spec.ts",
     "look-lab-balanced.spec.ts",
     "look-lab-high.spec.ts",
     "look-lab-scale.spec.ts",
-    "water.spec.ts"
+    "water.spec.ts",
+    "shadow-pan.spec.ts"
   ],
   "perfLimit": {
     "_about": "The one time limit of every test in the perf project, in minutes (issue #319). A perf test draws 30,000 segments in software at a frame every 1 to 4 seconds, so its time is the runner's speed: cells-scale.spec.ts took 4.2 minutes on a fast runner and 15.9 on an AMD EPYC 7763. The limits were raised by hand three times in four days (#257, #290, #295), each to just past the last slow run, and #318 proposed a fourth. The limit only has to stop a test that hangs, so there is one, well past the slowest run, and no spec sets its own: playwright.config.ts gives it to the perf project. scripts/check-e2e-timeouts.mjs fails when a perf spec sets a limit at all, when the limit is under timesSeconds times the longest perf file's `seconds` above, and when perf.yml's job cannot hold it. When that check fails after the weekly timings change, split or cheapen the spec that grew before raising testMinutes.",
@@ -56,7 +53,6 @@
   "seconds": {
     "ambience.spec.ts": 68,
     "background-jobs.spec.ts": 14,
-    "block-strips.spec.ts": 55,
     "blocks.spec.ts": 25,
     "bridges.spec.ts": 40,
     "budget-overlay.spec.ts": 45,
@@ -67,7 +63,6 @@
     "building-lod-scale-balanced.spec.ts": 769,
     "building-lod-scale.spec.ts": 205,
     "building-lod.spec.ts": 76,
-    "building-looks.spec.ts": 530,
     "building-use-scale-balanced.spec.ts": 780,
     "building-use-scale.spec.ts": 205,
     "building-use.spec.ts": 95,
@@ -113,7 +108,6 @@
     "plan-mode.spec.ts": 53,
     "plan-panel.spec.ts": 62,
     "population.spec.ts": 162,
-    "presets-forest.spec.ts": 237,
     "presets.spec.ts": 89,
     "prices.spec.ts": 27,
     "raise-lower.spec.ts": 63,
@@ -140,7 +134,6 @@
     "statistics-scale.spec.ts": 25,
     "statistics.spec.ts": 84,
     "terrain.spec.ts": 14,
-    "through-lots.spec.ts": 153,
     "tools-and-buildings.spec.ts": 112,
     "traffic-overlay.spec.ts": 82,
     "two-tabs.spec.ts": 39,

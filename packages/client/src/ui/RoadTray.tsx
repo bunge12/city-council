@@ -1,0 +1,256 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ROAD_TYPES, ROAD_TYPE_UNLOCKS } from "@city-council/sim";
+import { GUIDES } from "../tools/config";
+import { DRAW_MODES, LEVEL_LABELS, ROAD_LEVELS_ORDER, type DrawMode, type ToolRoadType } from "../tools/road-tool";
+import { GridPanel } from "./GridPanel";
+import { useLockNote, useServices, useSim } from "./hooks";
+import { ROAD_SIZES, SIZE_LABELS, roadPrice, roadSpec, roadWidth, sizeOf, typesOf, type RoadSize } from "./road-cards";
+import { UnlockButton } from "./UnlockButton";
+import { useUi } from "./store";
+
+export const TYPE_KEYS: Record<string, string> = {
+  street: "Z",
+  avenue: "X",
+  oneWay: "C",
+  highway: "J",
+  highwayRamp: "I",
+};
+
+const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
+  straight: {
+    label: "Straight",
+    key: "T",
+    title: "Straight: click the start, then the end",
+  },
+  curved: {
+    label: "Curved",
+    key: "Y",
+    title: "Curved: click the start, a point that sets the direction, then the end",
+  },
+  continuous: {
+    label: "Continuous",
+    key: "U",
+    title: "Continuous: each click ends one segment and starts the next",
+  },
+};
+
+const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
+const UPGRADE_TITLE =
+  "Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way. An upgrade keeps a road at its level: to raise or lower one, bulldoze it and build it again.";
+
+/**
+ * Where a road being drawn has got to, on the road menu for tests: the
+ * menu no longer explains each step in words (issue #332), since the
+ * buttons' tooltips say how each mode draws.
+ */
+function roadStep(mode: DrawMode, drawing: boolean, curving: boolean): string {
+  if (!drawing) return "start";
+  if (mode === "curved") return curving ? "end" : "direction";
+  return mode === "continuous" ? "next" : "end";
+}
+
+function typeName(id: string): string {
+  return ROAD_TYPES.find((t) => t.id === id)?.name ?? id;
+}
+
+/** One labelled row of the tray's options: its label, then its buttons. */
+function OptionRow({ label, id, children }: { label: string; id: string; children: ReactNode }) {
+  return (
+    <div className={`menu-group ${id}`} role="group" aria-label={label}>
+      <span className="group-label">{label}</span>
+      <div className="menu-buttons">{children}</div>
+    </div>
+  );
+}
+
+/** A plan view of a road of type `id`: its width to scale, its centre line, and an arrow on a one-way. */
+function RoadPicture({ id }: { id: string }) {
+  const w = Math.min(28, roadWidth(id) * 0.9);
+  const x = (32 - w) / 2;
+  const oneWay = id === "oneWay" || id === "highwayRamp";
+  return (
+    <svg className="road-picture" viewBox="0 0 32 40" aria-hidden="true" focusable="false">
+      <rect x={x} y={0} width={w} height={40} className="asphalt" />
+      {oneWay ? (
+        <path d="M16 31V9M12 13l4-4 4 4" className="marking" />
+      ) : id === "street" ? (
+        <path d="M16 0V40" className="marking dashed" />
+      ) : (
+        <path d="M15 0V40M17 0V40" className="marking" />
+      )}
+    </svg>
+  );
+}
+
+/** A road type's card: picture, name, key, lanes and speed, and its price, or the population that opens it. */
+function RoadCard({ id, picked, ready, onPick }: { id: ToolRoadType; picked: boolean; ready: boolean; onPick: () => void }) {
+  const locked = useLockNote(ROAD_TYPE_UNLOCKS[id]) !== null;
+  return (
+    <UnlockButton
+      unlock={ROAD_TYPE_UNLOCKS[id]}
+      id={`road-type-${id}`}
+      className="road-card"
+      aria-pressed={picked}
+      disabled={!ready}
+      title={`${typeName(id)} (${TYPE_KEYS[id] ?? ""})`}
+      onClick={onPick}
+    >
+      <RoadPicture id={id} />
+      <span className="road-card-name">
+        <span className="label">{typeName(id)}</span> <kbd>{TYPE_KEYS[id]}</kbd>
+        {!locked && <span className="road-card-price">{roadPrice(id)}</span>}
+      </span>
+      <span className="road-card-spec">{roadSpec(id)}</span>
+    </UnlockButton>
+  );
+}
+
+/**
+ * The road tray (#669, after Cities: Skylines): over the dock while the
+ * road, upgrade or grid tool is on, no taller than the menu it replaced so
+ * it keeps off the map. On its left every option shows at once, with no
+ * tabs: build or upgrade, the level, the shape, which takes in the grid,
+ * and the snapping guides. On the right, the road types as cards under
+ * Small, Medium and Large tabs, which open on the type picked.
+ */
+export function RoadTray() {
+  const { roadTool, gridTool, editTool } = useServices();
+  const ready = useSim((s) => s !== null);
+  const tool = useUi((s) => s.tool);
+  const roadType = useUi((s) => s.roadType);
+  const picks = useUi((s) => s.roadTypePicks);
+  const roadMode = useUi((s) => s.roadMode);
+  const roadLevel = useUi((s) => s.roadLevel);
+  const drawing = useUi((s) => s.roadStart !== null);
+  const curving = useUi((s) => s.roadControl !== null);
+  const guides = useUi((s) => s.guides);
+  const active = tool === "road";
+  const gridding = tool === "grid";
+  const editing = tool === "upgrade";
+
+  // The tab follows the type picked, by key or by card, until the player opens another.
+  const [tab, setTab] = useState<RoadSize | null>(null);
+  useEffect(() => setTab(null), [roadType, picks]);
+  const shown = tab ?? sizeOf(roadType);
+
+  // A type the city has not opened cannot stay picked: a new or loaded city goes back to streets (M5-06).
+  const typeLocked = useLockNote(ROAD_TYPE_UNLOCKS[roadType]) !== null;
+  useEffect(() => {
+    if (typeLocked) roadTool.dropLockedType();
+  }, [typeLocked, roadTool]);
+
+  // Build goes back to drawing roads in the shape picked; Upgrade and Grid go back to drawing roads when clicked again.
+  const build = () => {
+    if (!active) roadTool.pickMode(roadMode);
+  };
+  const upgrade = () => {
+    editTool.toggle("upgrade");
+    if (editing) roadTool.toggle();
+  };
+  const grid = () => {
+    gridTool.toggle();
+    if (gridding) roadTool.toggle();
+  };
+
+  return (
+    <div className="panel tool-menu road-tray" id="road-menu" aria-label="Road tool options" data-step={active ? roadStep(roadMode, drawing, curving) : undefined}>
+      <div className="tray-options">
+        <div className="option-line">
+          <OptionRow label="Action" id="actions">
+            <button type="button" id="road-build" aria-pressed={active || gridding} disabled={!ready} title="Build: draw new roads" onClick={build}>
+              Build
+            </button>
+            <button type="button" id="upgrade-tool" aria-pressed={editing} disabled={!ready} title={UPGRADE_TITLE} onClick={upgrade}>
+              Upgrade <kbd>V</kbd>
+            </button>
+          </OptionRow>
+          {/* The level the road is drawn at (M5-08). Either button turns road drawing on. */}
+          <OptionRow label="Level" id="road-levels-row">
+            <span className="road-levels" id="road-levels" role="group" aria-label="Level">
+              <button
+                type="button"
+                id="road-level-down"
+                disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
+                title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel, which opens the underground view. Part way through a road it makes a ramp from the start."
+                onClick={() => roadTool.stepLevel(-1)}
+              >
+                Lower <kbd>4</kbd>
+              </button>
+              <span className="road-level" id="road-level" data-level={roadLevel}>
+                {LEVEL_LABELS[roadLevel] ?? roadLevel}
+              </span>
+              <button
+                type="button"
+                id="road-level-up"
+                disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
+                title="Raise (5): the road being drawn goes up a level, out of a tunnel, which closes the underground view, then to elevated level 1 and 2. Part way through a road it makes a ramp from the start."
+                onClick={() => roadTool.stepLevel(1)}
+              >
+                Raise <kbd>5</kbd>
+              </button>
+            </span>
+          </OptionRow>
+        </div>
+        <OptionRow label="Shape" id="draw-modes">
+          {DRAW_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              id={`draw-mode-${mode}`}
+              aria-pressed={active && roadMode === mode}
+              disabled={!ready}
+              title={`${MODES[mode].title} (${MODES[mode].key})`}
+              onClick={() => roadTool.pickMode(mode)}
+            >
+              {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
+            </button>
+          ))}
+          <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
+            Grid <kbd>G</kbd>
+          </button>
+        </OptionRow>
+        <OptionRow label="Snapping" id="guides">
+          {GUIDES.map((g) => (
+            <button key={g.id} type="button" id={`guide-${g.id}`} aria-pressed={guides[g.id]} title={g.title} onClick={() => roadTool.toggleGuide(g.id)}>
+              {g.label}
+            </button>
+          ))}
+        </OptionRow>
+        {gridding && <GridPanel />}
+      </div>
+      <div className="tray-roads">
+        <div className="road-sizes" role="tablist" aria-label="Road sizes">
+          {ROAD_SIZES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              role="tab"
+              id={`road-size-${size}`}
+              aria-selected={shown === size}
+              aria-controls="road-types"
+              tabIndex={shown === size ? 0 : -1}
+              onClick={() => setTab(size)}
+              onKeyDown={(e) => {
+                // Arrow keys move between the tabs, as in any tab list, and do not pan the camera; Tab goes on to the cards.
+                const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                if (by === 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const next = ROAD_SIZES[(ROAD_SIZES.indexOf(size) + by + ROAD_SIZES.length) % ROAD_SIZES.length] ?? size;
+                setTab(next);
+                document.getElementById(`road-size-${next}`)?.focus();
+              }}
+            >
+              {SIZE_LABELS[size]} <span className="count">{typesOf(size).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="menu-group road-types" id="road-types" role="tabpanel" aria-label="Road type">
+          {typesOf(shown).map((id) => (
+            <RoadCard key={id} id={id} picked={roadType === id} ready={ready} onPick={() => roadTool.pickType(id)} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

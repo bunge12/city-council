@@ -206,6 +206,28 @@ describe("merged geometry", () => {
     expect([...a.colours.slice(0, 4)]).toEqual([0x11, 0x22, 0x33, FACADE.windows]);
   });
 
+  it("carries a flat roof's finish on its facade number in both far forms, and nothing else's (M5.5-13)", () => {
+    for (const merge of [mergeModels, mergeBoxes]) {
+      const plain = merge([item(0.7)], fixed);
+      const coded = merge([{ ...item(0.7), roofCode: 5 }], fixed);
+      let roofs = 0;
+      for (let v = 0; v < coded.positions.length / 3; v++) {
+        const up = (coded.normals?.[v * 4 + 1] ?? 0) > 0.9 * 127;
+        const roof = [...coded.colours.slice(v * 4, v * 4 + 3)].join() === [0x44, 0x55, 0x66].join();
+        const kind = (coded.colours[v * 4 + 3] ?? 0) % KINDS;
+        if (up && roof && kind === 0) {
+          roofs++;
+          expect(coded.facades?.[v * 2]).toBe(5);
+        } else {
+          expect(coded.facades?.[v * 2]).toBe(plain.facades?.[v * 2]);
+        }
+        // The floors and the use stay as they were.
+        expect(coded.facades?.[v * 2 + 1]).toBe(plain.facades?.[v * 2 + 1]);
+      }
+      expect(roofs).toBeGreaterThan(0);
+    }
+  });
+
   it("packs the building's look beside each vertex's facade kind, in one byte (issue #137)", () => {
     const look = LOOKS - 1;
     const a = mergeModels([{ ...item(0.7), look }], fixed);

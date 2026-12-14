@@ -23,6 +23,9 @@ async function attach(page: Page, testInfo: TestInfo, name: string): Promise<voi
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
+/** The road tray's groups, which show whichever of the road, upgrade and grid tools is on (#669). */
+const ALL_GROUPS = ["Action", "Level", "Shape", "Snapping", "Road type"];
+
 /** Group labels of the menu, top to bottom. */
 async function groups(page: Page, menu: string): Promise<string[]> {
   return page.locator(`${menu} .menu-group`).evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? ""));
@@ -40,11 +43,29 @@ test("the dock shows only the road button until a road tool is on, and opens the
   await expect(page.locator("#build-bar .hint")).toHaveCount(0);
   await attach(page, testInfo, "1 the dock with no tool on");
 
-  // The road tool: four groups, in a menu that sits above the road button, the level beside Upgrade (M5-08).
+  // The road tool: a tray above the road button, every option in a column on its left and the road types on its right (#669).
   await page.locator("#road-tool").click();
   await expect(page.locator("#road-menu")).toBeVisible();
   await expect(page.locator("#build-bar .hint")).toHaveCount(0);
-  expect(await groups(page, "#road-menu")).toEqual(["Actions", "Road type", "Build mode", "Snapping"]);
+  expect(await groups(page, "#road-menu")).toEqual(ALL_GROUPS);
+  // The types sit under size tabs, opened on the type picked.
+  await expect(page.locator("#road-size-small")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#road-type-street")).toBeVisible();
+  await expect(page.locator("#road-type-avenue")).toHaveCount(0);
+  await page.locator("#road-size-medium").click();
+  await expect(page.locator("#road-type-avenue")).toBeVisible();
+  // A type's key opens its tab.
+  await page.locator("#road-size-large").click();
+  await page.keyboard.press("KeyX");
+  await expect(page.locator("#road-size-medium")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#road-type-avenue")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("KeyZ");
+  await expect(page.locator("#road-size-small")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#road-type-street")).toHaveAttribute("aria-pressed", "true");
+  // So does the key of the type already picked.
+  await page.locator("#road-size-large").click();
+  await page.keyboard.press("KeyZ");
+  await expect(page.locator("#road-size-small")).toHaveAttribute("aria-selected", "true");
   const menu = await page.locator("#road-menu").boundingBox();
   const button = await page.locator("#road-tool").boundingBox();
   const dock = await page.getByRole("group", { name: "Tools" }).boundingBox();
@@ -56,31 +77,30 @@ test("the dock shows only the road button until a road tool is on, and opens the
   expect(Math.abs(menu.x + menu.width / 2 - (dock.x + dock.width / 2))).toBeLessThanOrEqual(1);
   await attach(page, testInfo, "2 the road menu above the road button");
 
-  // The bulldozer closes the road menu and opens its own, with its filters; pressing it again turns it off.
+  // The bulldozer closes the road menu and opens none: it takes roads and buildings alike (#669). Pressing it again turns it off.
   await page.locator("#bulldoze-tool").click();
   await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#road-menu")).toHaveCount(0);
-  expect(await groups(page, "#bulldoze-menu")).toEqual(["Removes"]);
-  const bulldozeMenu = await page.locator("#bulldoze-menu").boundingBox();
-  if (!bulldozeMenu) throw new Error("bulldoze menu not laid out");
-  expect(Math.abs(bulldozeMenu.x + bulldozeMenu.width / 2 - (dock.x + dock.width / 2))).toBeLessThanOrEqual(1);
-  await expect(page.locator("#bulldoze-filter-building")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#bulldoze-filter-road")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#bulldoze-menu")).toHaveCount(0);
   await attach(page, testInfo, "3 bulldoze on");
   await page.locator("#bulldoze-tool").click();
   await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "false");
   await page.locator("#road-tool").click();
   await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
 
-  // Upgrade shows the road type it upgrades to.
+  // Upgrade keeps every option in sight, and Build goes back to drawing roads (#669).
   await page.keyboard.press("KeyV");
-  expect(await groups(page, "#road-menu")).toEqual(["Actions", "Road type"]);
+  await expect(page.locator("#upgrade-tool")).toHaveAttribute("aria-pressed", "true");
+  expect(await groups(page, "#road-menu")).toEqual(ALL_GROUPS);
+  await page.locator("#road-build").click();
+  await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#upgrade-tool")).toHaveAttribute("aria-pressed", "false");
 
-  // The grid is a build mode: the menu stays, with the grid's sizes and no snapping toggles.
+  // The grid is a shape: the tray stays, with the grid's sizes.
   await page.keyboard.press("KeyG");
   await expect(page.locator("#grid-tool")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#draw-mode-straight")).toHaveAttribute("aria-pressed", "false");
-  expect(await groups(page, "#road-menu")).toEqual(["Actions", "Road type", "Build mode"]);
+  expect(await groups(page, "#road-menu")).toEqual(ALL_GROUPS);
   await expect(page.locator("#road-menu #grid-panel")).toBeVisible();
   await attach(page, testInfo, "4 the grid as a build mode");
   // Pressing it again goes back to drawing roads.

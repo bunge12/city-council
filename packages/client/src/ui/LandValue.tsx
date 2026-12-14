@@ -3,6 +3,7 @@ import { landValueColour } from "../render/cell-geometry";
 import { LAND_VALUE_SCALE } from "../render/config";
 import { landValueLines } from "./land-value-text";
 import { useLandValueHover, useUi } from "./store";
+import { IconLabel, OVERLAY_ICONS } from "./icons";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -22,7 +23,7 @@ export function LandValueLegend() {
   const gradient = `linear-gradient(to right, ${stops.map((s) => `${hex(s.colour)} ${(s.value / LAND_VALUE_MAX) * 100}%`).join(", ")})`;
   return (
     <section className="panel zone-legend land-value-legend" id="land-value-legend" aria-label="Land value legend">
-      <h2>Land value</h2>
+      <h2><IconLabel icon={OVERLAY_ICONS["landValue"]} label="Land value" /></h2>
       <div
         className="scale"
         role="img"
