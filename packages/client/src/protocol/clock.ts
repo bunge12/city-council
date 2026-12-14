@@ -12,6 +12,7 @@ export const CLOCK_CHANNEL = "clock";
  * steps, `release` hands back to the clock. `holdJobs` keeps the job
  * worker's outputs back, as if it were slow, until `releaseJobs` (M5-11).
  * `hidden` says whether the page's tab is hidden: the clock stops while it is.
+ * `pace` changes nothing and only asks for the reply's figures (#775).
  */
 export type ToClock =
   | { channel: typeof CLOCK_CHANNEL; type: "hold"; requestId: number }
@@ -19,13 +20,15 @@ export type ToClock =
   | { channel: typeof CLOCK_CHANNEL; type: "holdJobs"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "releaseJobs"; requestId: number }
   | { channel: typeof CLOCK_CHANNEL; type: "hidden"; hidden: boolean; requestId: number }
-  | { channel: typeof CLOCK_CHANNEL; type: "advance"; steps: number; requestId: number };
+  | { channel: typeof CLOCK_CHANNEL; type: "advance"; steps: number; requestId: number }
+  | { channel: typeof CLOCK_CHANNEL; type: "pace"; requestId: number };
 
 /**
  * Worker to page, after the request. `tick` is the sim's tick once it is
  * done. It is sent after the delta an `advance` produced, on the same port,
  * so the page's copy holds that delta when this arrives. `ok` is false when
- * this tab hosts no city.
+ * this tab hosts no city. `pacedMs` is the host's `paced`, read with `tick`
+ * in the worker, so the two agree however late the page takes them.
  */
 export interface FromClock {
   channel: typeof CLOCK_CHANNEL;
@@ -33,6 +36,7 @@ export interface FromClock {
   requestId: number;
   ok: boolean;
   tick: number;
+  pacedMs: number;
 }
 
 export function isClockMessage(data: unknown): boolean {
@@ -54,6 +58,8 @@ export function parseClockRequest(raw: unknown): ToClock | null {
       return { channel: CLOCK_CHANNEL, type: "holdJobs", requestId };
     case "releaseJobs":
       return { channel: CLOCK_CHANNEL, type: "releaseJobs", requestId };
+    case "pace":
+      return { channel: CLOCK_CHANNEL, type: "pace", requestId };
     case "hidden": {
       const hidden = message["hidden"];
       if (typeof hidden !== "boolean") return null;
@@ -74,7 +80,7 @@ export function serveClock(host: SimHost | null, transport: SimTransport<FromClo
   transport.onMessage((raw) => {
     const request = parseClockRequest(raw);
     if (!request) return;
-    const done = (): void => transport.send({ channel: CLOCK_CHANNEL, type: "done", requestId: request.requestId, ok: host !== null, tick: host?.tick ?? -1 });
+    const done = (): void => transport.send({ channel: CLOCK_CHANNEL, type: "done", requestId: request.requestId, ok: host !== null, tick: host?.tick ?? -1, pacedMs: host?.paced ?? 0 });
     if (!host) return done();
     switch (request.type) {
       case "hold":
@@ -89,6 +95,8 @@ export function serveClock(host: SimHost | null, transport: SimTransport<FromClo
       case "releaseJobs":
         host.releaseJobs();
         return done();
+      case "pace":
+        return done();
       case "hidden":
         host.setHidden(request.hidden);
         return done();
@@ -98,6 +106,9 @@ export function serveClock(host: SimHost | null, transport: SimTransport<FromClo
     }
   });
 }
+
+/** A request as the page's end builds it, before its channel and id. */
+type RequestBody = { type: "hold" | "release" | "holdJobs" | "releaseJobs" | "pace" } | { type: "advance"; steps: number } | { type: "hidden"; hidden: boolean };
 
 /**
  * The page's end. Each call resolves with the sim's tick once the worker has
@@ -151,17 +162,28 @@ export class ClockClient {
     return this.request({ type: "hidden", hidden });
   }
 
+  /**
+   * The worker's tick and the real milliseconds its clock has paced the sim
+   * for, read together in the worker. Two of these give the sim's rate as
+   * the worker ran it, not as the page drew it (#775).
+   */
+  pace(): Promise<{ tick: number; pacedMs: number }> {
+    return this.ask({ type: "pace" }).then((message) => ({ tick: message.tick, pacedMs: message.pacedMs }));
+  }
+
   /** Runs `steps` steps and resolves once their delta is in the page's copy. */
   advance(steps: number): Promise<number> {
     return this.request({ type: "advance", steps });
   }
 
-  private request(
-    body: { type: "hold" | "release" | "holdJobs" | "releaseJobs" } | { type: "advance"; steps: number } | { type: "hidden"; hidden: boolean },
-  ): Promise<number> {
+  private request(body: RequestBody): Promise<number> {
+    return this.ask(body).then((message) => message.tick);
+  }
+
+  private ask(body: RequestBody): Promise<FromClock> {
     const requestId = this.nextRequest++;
     return new Promise((resolve, reject) => {
-      this.waiting.set(requestId, (message) => (message.ok ? resolve(message.tick) : reject(new Error("this tab hosts no city"))));
+      this.waiting.set(requestId, (message) => (message.ok ? resolve(message) : reject(new Error("this tab hosts no city"))));
       this.transport.send({ channel: CLOCK_CHANNEL, requestId, ...body } as ToClock);
     });
   }
