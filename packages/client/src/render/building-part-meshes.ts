@@ -1,6 +1,7 @@
 // The parts near the camera on screen (M5.5-13): roof kits at Balanced and
 // High (`roofKits` in VISUAL_FEATURES), and cornices, balconies and
-// entrances at High (`facadeParts`), in the street band. Where they stand
+// entrances at Balanced and High since #760 (`facadeParts`), in the street
+// band. Where they stand
 // comes from building-parts.ts, chunk by chunk, from the roofs and walls of
 // the buildings drawn there (building-meshes.ts, `partsOf`).
 //
