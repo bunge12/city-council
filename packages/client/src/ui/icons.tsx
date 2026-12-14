@@ -14,6 +14,8 @@ import {
   BadgeDollarSign,
   Briefcase,
   Brush,
+  Download,
+  FolderOpen,
   Building,
   BuildingComplex,
   Bug,
@@ -27,10 +29,15 @@ import {
   Landmark,
   Layers,
   PaintBucket,
+  Pencil,
   PencilRuler,
+  Plus,
+  Save,
   ScrollText,
   Settings,
+  Shuffle,
   Store,
+  Upload,
   createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -92,6 +99,13 @@ export const ICONS = {
   log: ScrollText,
   debug: Bug,
   info: Layers,
+  save: Save,
+  download: Download,
+  import: Upload,
+  open: FolderOpen,
+  rename: Pencil,
+  random: Shuffle,
+  newCity: Plus,
 } as const satisfies Record<string, LucideIcon>;
 
 /**

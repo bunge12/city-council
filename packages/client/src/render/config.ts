@@ -668,9 +668,9 @@ export const ROAD_PREVIEW = {
     /** A road the sim would refuse. */
     refused: 0xe0453a,
     /** Sent, waiting for the sim. */
-    pending: 0xb9c6d3,
+    pending: 0x7ea6d6,
     /** Where the road would meet another. */
-    junction: 0xffd23a,
+    junction: 0xffe833,
     /** The part of a road that would be a bridge. */
     bridge: 0xb48cff,
     /** A road the bulldoze tool would remove (issue M1-13). */
@@ -682,7 +682,7 @@ export const ROAD_PREVIEW = {
     /** The marks across a ramp where it starts and lands (M5-08). */
     ramp: 0x3ee6c4,
     /** A tunnel's mouth, where the road meets the ground (M5-08). */
-    mouth: 0xffa23a,
+    mouth: 0xff9a2e,
   },
   /**
    * The pillars under a road drawn above the ground (M5-08), at most a pier
@@ -703,7 +703,8 @@ export const ROAD_PREVIEW = {
   /** The bridge strip: width as a share of the road's, and extra height over the strip. */
   bridgeScale: 0.6,
   bridgeLift: 0.05,
-  opacity: 0.72,
+  /** 0.72 until M5.5-17: at that the junction's yellow and the tunnel mouth's orange did not stand apart from the sand at the shore. */
+  opacity: 0.85,
   /** Metres above the ground. */
   lift: 0.6,
   /** Most pieces a curved preview is cut into, so a very tight refused curve stays cheap. */
@@ -724,7 +725,7 @@ export const ROAD_PREVIEW = {
 export const PLAN_OUTLINES = {
   colours: {
     /** A planned road, or the road an upgrade would make. */
-    road: 0xbff4ff,
+    road: 0x73e3ff,
     /** A road or building a plan removes: the bulldozer's orange. */
     remove: 0xff8a1f,
     /** An item picked in the plan panel for a build of part of the plan (M5-05). */
@@ -749,7 +750,7 @@ export const PLAN_OUTLINES = {
 export const SNAP_MARKS = {
   colours: {
     /** Caught an existing node. */
-    node: 0xffd23a,
+    node: 0xffe833,
     /** Caught a point on an existing segment. */
     segment: 0x3fe0c5,
     /** An angle guide line from the start. */
@@ -757,11 +758,11 @@ export const SNAP_MARKS = {
     /** The right-angle marker. */
     square: 0xffffff,
     /** Caught the terrain grid. */
-    grid: 0xd5dde6,
+    grid: 0x98c8ff,
     /** A guide line from a nearby node, faint blue. */
     line: 0x8fc7ff,
     /** A parallel offset beside a road, and the gap it measures. */
-    offset: 0xffa64d,
+    offset: 0xff9a3a,
     /** Where water or steep ground cuts a street of the grid tool's preview (issue M1-21). */
     cut: 0xff5a4a,
     /** Caught a corner or edge of zoned cells, and the cell edges it came from (issue M2-08). */
@@ -802,6 +803,25 @@ export const CONNECTION_MARKS = {
   arrowPx: 16,
   arrowWidthPx: 14,
   arrowStrokePx: 3.5,
+} as const;
+
+/**
+ * The contrast check on the tool previews and marks (M5.5-17,
+ * test/mark-contrast.test.ts). Each mark, laid over asphalt, sidewalk,
+ * grass, sand and water at its opacity, must differ from the bare ground by
+ * at least `least` in OKLab, a perceptual colour space where 0.02 is about
+ * the least an eye tells apart and 0.1 a plain difference. Each ground is
+ * taken lit at `sun` and at `shade`, shares of its colour in linear light,
+ * as bounds: in the look lab's shore and house street pictures (#670) flat
+ * meadow in the sun drew at 0.7 to 0.8 of its colour at Low and Balanced,
+ * and ground in a building's shadow well under half. `faint` marks stand back
+ * on purpose, as the hover over a lot and the faint guide lines from nearby
+ * nodes, and are held to half of `least`.
+ */
+export const MARK_CONTRAST = {
+  least: 0.1,
+  light: { sun: 1, shade: 0.3 },
+  faint: ["BUILDING_MARKS.hover", "SNAP_MARKS.line", "ROAD_PREVIEW.pending"],
 } as const;
 
 /** The graphics presets, cheapest first. Presentation only: no preset changes the sim. */
@@ -1258,7 +1278,7 @@ export const ROUTE_LINE = {
  */
 export const MAP_PINS = {
   car: 0x2f7df6,
-  origin: 0x2e9e4f,
+  origin: 0x22c55e,
   destination: 0xd64545,
   /** The ball's inner dot. */
   dot: 0xffffff,
@@ -1273,8 +1293,9 @@ export const MAP_PINS = {
  * The fixed daylight: one sun and one ambient light. No day and night cycle.
  * Colours are sRGB hex. `sun.direction` points from the scene towards the sun.
  * At Low the fill is one flat colour, `ambient.flat`. `sky` is the colour the
- * frame is cleared to, under the sky drawn over it (`SKY`), and the loading
- * screen's.
+ * frame is cleared to, under the sky drawn over it (`SKY`), and the page's
+ * behind it. The loading screen was this colour too until M5.5-17 drew it in
+ * the interface's dark slate.
  *
  * `skyLit` is the light at a preset with `skyLight` (M5.5-05): the vertical
  * slice's midday (M5.5-02, after Slop New York's js/lighting.js), tuned
@@ -2240,6 +2261,14 @@ export const ZONE_PREVIEW = {
   lift: 0.3,
   /** Each cell is drawn this share of its size, around its centre, so neighbouring cells stay apart. */
   inset: 0.9,
+  /**
+   * A white frame round each cell, `width` of its size on each side, the
+   * zone's colour inside it (M5.5-17). The zone's own colours are the
+   * legend's, and some are close to the ground: the darkest green to the
+   * meadow, the darkest teal to the shallows. The frame stands apart from
+   * every ground (test/mark-contrast.test.ts).
+   */
+  edge: { colour: 0xffffff, width: 0.08 },
 } as const;
 
 /**
@@ -2248,7 +2277,7 @@ export const ZONE_PREVIEW = {
  * would not or the treasury cannot pay. sRGB.
  */
 export const LANDMARK_PREVIEW = {
-  ok: 0x4cc26a,
+  ok: 0x5be37c,
   refused: 0xe0533d,
   opacity: 0.75,
   pendingOpacity: 0.5,

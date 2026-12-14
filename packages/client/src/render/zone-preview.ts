@@ -23,36 +23,53 @@ export interface ZoneMarkArrays {
   indices: Uint32Array;
 }
 
+/** A frame round each cell: `colour` as sRGB hex, `width` a share of the cell's size on each side. */
+export interface ZoneMarkEdge {
+  colour: number;
+  width: number;
+}
+
 /**
  * One quad a cell, shrunk around its centre by `inset` so neighbouring
- * cells read apart, lifted `lift` metres over the ground. The building
- * marks (building-marks.ts) draw lots the same way.
+ * cells read apart, lifted `lift` metres over the ground. With `edge`, each
+ * cell is a frame in the edge's colour with the cell's own colour inside it
+ * (M5.5-17): the cell's colour is the zone's, which can be close to the
+ * ground under it, and the frame is what stands apart from every ground. The
+ * building marks (building-marks.ts) draw lots the same way, with no frame.
  */
 export function buildZoneMarks(
   marks: readonly ZoneMark[],
   height: (x: number, z: number) => number,
   inset: number = ZONE_PREVIEW.inset,
   lift: number = ZONE_PREVIEW.lift,
+  edge: ZoneMarkEdge | null = null,
 ): ZoneMarkArrays {
-  const positions = new Float32Array(marks.length * 12);
-  const colours = new Float32Array(marks.length * 12);
-  const indices = new Uint32Array(marks.length * 6);
-  const k = inset;
-  marks.forEach((m, n) => {
-    const c = m.corners;
-    const cx = ((c[0] ?? 0) + (c[2] ?? 0) + (c[4] ?? 0) + (c[6] ?? 0)) / 4;
-    const cz = ((c[1] ?? 0) + (c[3] ?? 0) + (c[5] ?? 0) + (c[7] ?? 0)) / 4;
-    const rgb = linearRgb(m.colour);
+  const quads = edge ? 2 : 1;
+  const positions = new Float32Array(marks.length * 12 * quads);
+  const colours = new Float32Array(marks.length * 12 * quads);
+  const indices = new Uint32Array(marks.length * 6 * quads);
+  const edgeRgb = edge ? linearRgb(edge.colour) : null;
+  let q = 0;
+  const quad = (c: readonly number[], cx: number, cz: number, k: number, rgb: ArrayLike<number>) => {
     for (let i = 0; i < 4; i++) {
       const x = cx + ((c[i * 2] ?? 0) - cx) * k;
       const z = cz + ((c[i * 2 + 1] ?? 0) - cz) * k;
-      const v = n * 4 + i;
+      const v = q * 4 + i;
       positions.set([x, height(x, z) + lift, z], v * 3);
       colours.set(rgb, v * 3);
     }
-    const v0 = n * 4;
-    indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], n * 6);
-  });
+    const v0 = q * 4;
+    indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], q * 6);
+    q++;
+  };
+  for (const m of marks) {
+    const c = m.corners;
+    const cx = ((c[0] ?? 0) + (c[2] ?? 0) + (c[4] ?? 0) + (c[6] ?? 0)) / 4;
+    const cz = ((c[1] ?? 0) + (c[3] ?? 0) + (c[5] ?? 0) + (c[7] ?? 0)) / 4;
+    // The frame first, then the cell's colour over it: one mesh draws its triangles in order.
+    if (edge && edgeRgb) quad(c, cx, cz, inset, edgeRgb);
+    quad(c, cx, cz, edge ? inset - 2 * edge.width : inset, linearRgb(m.colour));
+  }
   return { positions, colours, indices };
 }
 
@@ -70,9 +87,11 @@ export interface ZoneMarkLook {
   name: string;
   opacity: number;
   pendingOpacity: number;
+  /** A frame round each cell, so it stands apart from the ground whatever its colour. */
+  edge?: ZoneMarkEdge;
 }
 
-const ZONE_LOOK: ZoneMarkLook = { name: "zone", opacity: ZONE_PREVIEW.opacity, pendingOpacity: ZONE_PREVIEW.pendingOpacity };
+const ZONE_LOOK: ZoneMarkLook = { name: "zone", opacity: ZONE_PREVIEW.opacity, pendingOpacity: ZONE_PREVIEW.pendingOpacity, edge: ZONE_PREVIEW.edge };
 
 /** The zone tool's marks, or with `look` another tool's cells drawn the same way: the road tools' new cells. */
 export function createZonePreviewLayer(scene: Scene, terrain: () => Terrain, look: ZoneMarkLook = ZONE_LOOK): ZonePreviewLayer {
@@ -99,7 +118,7 @@ export function createZonePreviewLayer(scene: Scene, terrain: () => Terrain, loo
     mesh.geometry.dispose();
     const geometry = new BufferGeometry();
     if (marks.length > 0) {
-      const a = buildZoneMarks(marks, height);
+      const a = buildZoneMarks(marks, height, ZONE_PREVIEW.inset, ZONE_PREVIEW.lift, look.edge ?? null);
       geometry.setAttribute("position", new BufferAttribute(a.positions, 3));
       geometry.setAttribute("color", new BufferAttribute(a.colours, 3));
       geometry.setIndex(new BufferAttribute(a.indices, 1));

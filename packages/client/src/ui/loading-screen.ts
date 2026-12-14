@@ -1,7 +1,9 @@
 // The loading screen's DOM (issue #327). Plain elements, not React: the
 // page shows a stage and then blocks its main thread on the next, so the
 // stage must be in the document before the browser paints, which a React
-// render scheduled for later would miss.
+// render scheduled for later would miss. Since M5.5-17 it is drawn in the
+// interface's style (ui.css, #669): a panel card on dark slate, the game's
+// name over the title, and the stage with its percentage under the bar.
 
 import { LoadingProgress, type LoadStage, type LoadStageTime } from "./loading";
 
@@ -25,6 +27,7 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
   let fill: HTMLElement | null = null;
   let track: HTMLElement | null = null;
   let step: HTMLElement | null = null;
+  let percentText: HTMLElement | null = null;
 
   const build = (): void => {
     root = document.createElement("div");
@@ -41,9 +44,15 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     logo.src = `${import.meta.env.BASE_URL}logo.svg`;
     logo.alt = "";
     logo.width = logo.height = 40;
+    const heading = document.createElement("div");
+    heading.className = "loading-heading";
+    const game = document.createElement("p");
+    game.className = "loading-game";
+    game.textContent = "City Council";
     const title = document.createElement("h1");
     title.id = "loading-title";
     title.textContent = "Opening the city";
+    heading.append(game, title);
     track = document.createElement("div");
     track.className = "loading-track";
     track.setAttribute("role", "progressbar");
@@ -53,10 +62,16 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     fill = document.createElement("div");
     fill.className = "loading-fill";
     track.append(fill);
+    const status = document.createElement("div");
+    status.className = "loading-status";
     step = document.createElement("p");
     step.className = "loading-step";
-    brand.append(logo, title);
-    card.append(brand, track, step);
+    percentText = document.createElement("span");
+    percentText.className = "loading-percent";
+    percentText.setAttribute("aria-hidden", "true");
+    status.append(step, percentText);
+    brand.append(logo, heading);
+    card.append(brand, track, status);
     root.append(card);
     parent.append(root);
   };
@@ -70,6 +85,7 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     track?.setAttribute("aria-valuenow", String(percent));
     track?.setAttribute("aria-valuetext", shown.label);
     if (step) step.textContent = `${shown.label}…`;
+    if (percentText) percentText.textContent = `${percent}%`;
     document.body.dataset["loadingStage"] = shown.stage;
     const seen = document.body.dataset["loadingStages"];
     document.body.dataset["loadingStages"] = seen ? `${seen},${shown.stage}` : shown.stage;
@@ -88,7 +104,7 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     done() {
       if (!progress.done()) return;
       root?.remove();
-      root = fill = track = step = null;
+      root = fill = track = step = percentText = null;
       document.body.dataset["loadingStage"] = "";
     },
     report: () => ({ stages: [...progress.times], doneAt: progress.doneAt }),
