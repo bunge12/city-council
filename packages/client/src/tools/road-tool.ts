@@ -463,6 +463,8 @@ export interface RoadToolState {
   roadLevel: string;
   /** The level the road being drawn starts at: `roadLevel` when its start was set. Read only while `roadStart` is set. */
   roadStartLevel: string;
+  /** How many times a road type was picked, by key or card, so the road tray's tab follows a pick of the type already picked (#669). */
+  roadTypePicks: number;
 }
 
 export const INITIAL_ROAD_TOOL: RoadToolState = {
@@ -477,6 +479,7 @@ export const INITIAL_ROAD_TOOL: RoadToolState = {
   guides: DEFAULT_GUIDES,
   roadLevel: "ground",
   roadStartLevel: "ground",
+  roadTypePicks: 0,
 };
 
 /** Nothing being drawn. */
@@ -542,7 +545,7 @@ export class RoadToolController {
     if (this.host.lock?.(type)) return;
     const current = this.host.get().tool;
     const tool = current === "upgrade" || current === "grid" ? current : "road";
-    this.host.set({ tool, roadType: type, roadNote: null });
+    this.host.set({ tool, roadType: type, roadNote: null, roadTypePicks: this.host.get().roadTypePicks + 1 });
   }
 
   /** Goes back to streets when the type picked is locked: a new or loaded city that has not reached its milestone. */

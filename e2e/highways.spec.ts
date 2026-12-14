@@ -105,6 +105,8 @@ test("the highway is locked until its milestone, then drawn at its whole constru
     await look(page, 4300, 2800, 420);
     await page.keyboard.press("KeyR");
     await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
+    // The highway sits under the Large tab (#669).
+    await page.locator("#road-size-large").click();
     const highway = page.locator("#road-type-highway");
     await expect(highway).toHaveAttribute("data-locked", "true");
     await expect(highway).toHaveAttribute("aria-disabled", "true");
@@ -114,6 +116,7 @@ test("the highway is locked until its milestone, then drawn at its whole constru
     await highway.click({ force: true });
     await page.keyboard.press("KeyJ");
     await expect(highway).toHaveAttribute("aria-pressed", "false");
+    await page.locator("#road-size-small").click();
     await expect(page.locator("#road-type-street")).toHaveAttribute("aria-pressed", "true");
     await attach(page, testInfo, "the road types with the highway locked", page.locator("#road-menu"), 20);
   });

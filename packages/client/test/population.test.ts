@@ -46,7 +46,7 @@ import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { MIXED_NOTE } from "../src/ui/ZoneReadout";
-import { PART_WORDS, demandTip, formatDemandTitle, formatHomesWaiting, formatWaiting, partLines, formatPopulationTitle, populationTrend, trendArrow } from "../src/ui/top-figures";
+import { PART_WORDS, demandTip, formatDemandTitle, formatHomesWaiting, formatWaiting, partLines, formatPopulationTitle, populationTrend, treasuryTrend, trendArrow } from "../src/ui/top-figures";
 
 const SEED = 2026;
 const RESIDENTIAL = ZONING_BALANCE.zones.findIndex((z) => z.id === "residential") + 1;
@@ -419,5 +419,26 @@ describe("the top bar's tooltips", () => {
 
   it("explains mixed ground, which has no bar", () => {
     expect(MIXED_NOTE).toBe("Builds when residential and commercial demand are both above zero, not counting homes and jobs still filling");
+  });
+});
+
+/** Statistics whose treasury samples, the balance each month opened with, are `samples`, oldest first. */
+function money(samples: number[]) {
+  const s = createStats();
+  s.money.treasury = Float64Array.from(samples);
+  s.next = samples.length;
+  return s;
+}
+
+describe("the treasury trend (#669)", () => {
+  it("compares the treasury with the balance the month opened with", () => {
+    expect(treasuryTrend(money([0, 5_000]), 6_000, MID_MONTH)).toBe("up");
+    expect(treasuryTrend(money([0, 5_000]), 4_000, MID_MONTH)).toBe("down");
+    expect(treasuryTrend(money([0, 5_000]), 5_000, MID_MONTH)).toBe("level");
+  });
+
+  it("on a month's first day compares with the month before's, and shows no arrow with no sample", () => {
+    expect(treasuryTrend(money([5_000, 9_000]), 9_000, FEB_FIRST)).toBe("up");
+    expect(treasuryTrend(money([]), 9_000, MID_MONTH)).toBeNull();
   });
 });

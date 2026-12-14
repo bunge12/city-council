@@ -260,16 +260,35 @@ async function box(page: Page, selector: string): Promise<{ x: number; y: number
   return b;
 }
 
-test("the controls sit in the corners: overlays top left, settings and stats top right, population bottom left, tools bottom centre, speed bottom right (#332)", async ({ page }, testInfo) => {
+test("the controls sit in the corners: views top left, settings and stats top right, population bottom left, tools bottom centre, money and speed bottom right (#332, #669)", async ({ page }, testInfo) => {
   await open(page);
   const bar = await box(page, ".top-bar");
   const barBottom = bar.y + bar.height;
 
-  const overlays = await box(page, "#overlay-bar");
-  expect(overlays.x).toBeLessThan(40);
-  expect(overlays.y).toBeGreaterThanOrEqual(barBottom);
-  expect(overlays.y).toBeLessThan(barBottom + 40);
+  // Info views over Underground, under the top bar on the left. The overlays open beside them.
+  const views = await box(page, "#view-stack");
+  expect(views.x).toBeLessThan(40);
+  expect(views.y).toBeGreaterThanOrEqual(barBottom);
+  expect(views.y).toBeLessThan(barBottom + 40);
+  const info = await box(page, "#info-views");
+  const underground = await box(page, "#underground-view");
+  expect(underground.y).toBeGreaterThanOrEqual(info.y + info.height);
+  await expect(page.locator("#overlay-bar")).toBeHidden();
+  await page.locator("#info-views").click();
   await expect(page.locator("#overlay-bar #overlay-landValue")).toBeVisible();
+  const overlays = await box(page, "#overlay-bar");
+  expect(overlays.x).toBeGreaterThanOrEqual(info.x + info.width);
+  // The list is a window: Escape shuts it first, and focus goes back to its button.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#overlay-bar")).toBeHidden();
+  await expect(page.locator("#info-views")).toBeFocused();
+  await page.locator("#info-views").click();
+  await page.locator("#overlay-landValue").click();
+  await expect(page.locator("#overlay-bar")).toBeHidden();
+  await expect(page.locator("#info-views")).toContainText("Land value");
+  await expect(page.locator("#info-views")).toBeFocused();
+  await page.keyboard.press("KeyO");
+  await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "false");
 
   const settings = await box(page, "#settings-toggle");
   const stats = await box(page, "#stats-toggle");
@@ -289,6 +308,9 @@ test("the controls sit in the corners: overlays top left, settings and stats top
   const dock = await box(page, "#build-bar .dock");
   expect(Math.abs(dock.x + dock.width / 2 - VIEWPORT.width / 2)).toBeLessThanOrEqual(40);
   expect(dock.y + dock.height).toBeGreaterThan(VIEWPORT.height - 80);
+  // Each tool is a tile with its name in sight, its key in the tooltip (#669).
+  await expect(page.locator("#road-tool")).toHaveText("Road");
+  await expect(page.locator("#road-tool kbd")).toHaveCount(0);
   // Undo is Ctrl+Z or Cmd+Z, with no button.
   await expect(page.locator("#undo")).toHaveCount(0);
 
@@ -296,6 +318,7 @@ test("the controls sit in the corners: overlays top left, settings and stats top
   expect(clock.x + clock.width).toBeGreaterThan(VIEWPORT.width - 40);
   expect(clock.y + clock.height).toBeGreaterThan(VIEWPORT.height - 40);
   await expect(page.locator("#game-clock #game-date")).toHaveText(/^\d+ [A-Z][a-z]{2}, Year \d+$/);
+  await expect(page.locator("#game-clock #treasury-trend")).toHaveCount(1);
   await expect(page.locator("#game-clock").getByRole("group", { name: "Game speed" })).toBeVisible();
   await testInfo.attach("the controls in their corners", { body: await page.screenshot(), contentType: "image/png" });
 });

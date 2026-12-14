@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { bandPoses, checkBands, fullSize, measureBands, poseAndSettle, writeReport, bandFigures, type BandReport } from "./building-lod-helpers";
 import { frameTime } from "./measure";
-import { openCity, settle } from "./helpers";
+import { openCity, settle, overlayButton } from "./helpers";
 import { moneyScaleCityFile } from "./scale-city-files";
 import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../packages/sim/src/index";
 
@@ -223,7 +223,7 @@ async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
       }),
     );
     await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "true");
-    await page.locator("#overlay-traffic").click();
+    await (await overlayButton(page, "traffic")).click();
     await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "false");
   }
   // The busiest segment in any period, and the breakdown of its morning peak, as the traffic panel asks for it.

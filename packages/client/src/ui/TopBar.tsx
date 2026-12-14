@@ -7,7 +7,7 @@ import { ICONS, IconLabel } from "./icons";
 import { formatTreasury, formatTreasuryTitle } from "./money-figures";
 import { useRoom, useSaveStatus, useServices, useSim } from "./hooks";
 import { tipParts, useTip, useTipState } from "./Tip";
-import { BAR_NAMES, demandTip, formatDemandTitle, type DemandTip, formatPopulationTitle, populationTrend, trendArrow } from "./top-figures";
+import { BAR_NAMES, demandTip, formatDemandTitle, type DemandTip, formatPopulationTitle, populationTrend, treasuryTrend, trendArrow } from "./top-figures";
 import { toggleBudget, toggleDebug, toggleLog, toggleMenu, toggleSettings, toggleStats, useGraphics, usePanelOrder, useSound, useUi } from "./store";
 
 /** The graphics setting: Low, Balanced or High, kept in this browser. */
@@ -231,14 +231,21 @@ function Treasury() {
   );
 }
 
-/** The treasury, the game date and the speed buttons, in the bottom right corner (issues #332, M4-14). */
+/** The treasury, with an arrow for the month so far, the game date and the speed buttons, in the bottom right corner (issues #332, M4-14, #669). */
 export function GameClock() {
   const { sendCommand } = useServices();
   const date = useSim((s) => (s ? formatGameDate(gameDate(s.tick)) : "-"));
   const speed = useSim((s) => s?.speed ?? null);
+  const trend = useSim((s) => (s ? treasuryTrend(s.stats, s.budget.treasury, s.tick) : null));
   return (
     <section className="panel game-clock" id="game-clock" aria-label="Money and time">
-      <Treasury />
+      <div className="money">
+        <span className="label">Treasury</span>
+        <Treasury />
+        <span className="trend" id="treasury-trend" data-trend={trend ?? ""} aria-label={trend ? `trend ${trend}` : undefined}>
+          {trendArrow(trend)}
+        </span>
+      </div>
       <span className="game-date" id="game-date" aria-label="Game date">{date}</span>
       <div className="speeds" role="group" aria-label="Game speed">
         {SPEEDS.map((s) => (
@@ -257,7 +264,7 @@ export function GameClock() {
   );
 }
 
-/** The top bar: the city on the left, statistics and settings on the right (issue #332). */
+/** The top bar: the city on the left, statistics and settings on the right (issues #332, #669). */
 export function TopBar() {
   const status = useSaveStatus();
   const city = !status ? "Loading…" : status.openElsewhere ? "No city open" : status.city.name;
@@ -266,8 +273,10 @@ export function TopBar() {
 
   return (
     <header className="top-bar">
-      <h1>City Council</h1>
-      <span className="city-name" id="city-name">{city}</span>
+      <div className="title">
+        <span className="city-name" id="city-name">{city}</span>
+        <h1>City Council</h1>
+      </div>
       <nav className="panels" aria-label="Panels">
         <button type="button" id="stats-toggle" aria-expanded={statsOpen} aria-controls="stats-panel" title="Statistics: population and the city's numbers over time (P)" onClick={toggleStats}><IconLabel icon={ICONS.stats} label="Stats" /></button>
         <button type="button" id="settings-toggle" aria-expanded={settingsOpen} aria-controls="settings-menu" title="Settings: graphics, sound, cities, the log and the debug panel" onClick={toggleSettings}><IconLabel icon={ICONS.settings} label="Settings" /></button>

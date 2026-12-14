@@ -4,7 +4,7 @@ import { devices, expect, test, type Page, type TestInfo } from "@playwright/tes
 import { PLAYER_STATE } from "./browser-state";
 import { TIME_BALANCE, WAITING_PART, YEAR_COUNTS, ZONING_BALANCE, deserialize, hashState, heightAt, generateTerrain, replayFrom } from "../packages/sim/src/index";
 import { MENU_SHIFT } from "./dock";
-import { cityReady, frames, hideNotes, openCity, openSettings, settingsButton, settle } from "./helpers";
+import { cityReady, frames, hideNotes, openCity, openSettings, settingsButton, settle, overlayButton } from "./helpers";
 import { HALF, HOMES, MAIN, REZONED, SEED, SHOPS, SHORE, UPPER, X0, X1, XM, abandonmentCity, fillPoint, redevelopmentCity, stripCell, townCity, townStart, type Strip } from "./m3-walkthrough-city";
 
 // The M3 exit test from docs/milestones/M3.md (issue M3-22), as one
@@ -675,7 +675,7 @@ for (const variant of [
     await test.step("7. two strips, one by the water and one beside factories: the land value overlay shows the first worth more, and it fills first", async () => {
       await zoneStrips(page, [SHORE_STRIP, FACTORY_SIDE_STRIP], "residential", 1, 4);
       await look(page, (XM + X1) / 2, (MAIN + SHORE) / 2, 620);
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"] ?? "")).toBe("landValue");
       const valueAt = async (strip: Strip) => {
         const [x, z] = stripCell(strip, 1);
@@ -692,7 +692,7 @@ for (const variant of [
       expect(shore).toBeGreaterThan(factories);
       await shot(page, info, dir, "7-land-value-beside-factories");
       await away(page);
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       await lookAtTown(page);
       const shoreKey = await stripKey(page, SHORE_STRIP);
       const factoryKey = await stripKey(page, FACTORY_SIDE_STRIP);

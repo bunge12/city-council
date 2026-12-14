@@ -3,15 +3,19 @@
    them back. */
 
 :root {
-  --ink: #1d2733;
-  --ink-soft: #4a5866;
-  --line: #d3dbe2;
-  --accent: #1d6fd6;
-  --accent-ink: #ffffff;
-  --warn-bg: #fff4d6;
-  --warn-ink: #5a4300;
-  --bad-bg: #fde2e1;
-  --bad-ink: #7a1712;
+  /* Light words on dark slate (#669, after Cities: Skylines), a teal accent for what is on. */
+  --ink: #eef3f7;
+  --ink-soft: #bccbd6;
+  --line: rgb(255 255 255 / 0.12);
+  --accent: #2bb3a4;
+  --accent-ink: #0b1a22;
+  --warn-bg: #4a3b12;
+  --warn-ink: #ffd98a;
+  --bad-bg: #4d1f1c;
+  --bad-ink: #ffb4ab;
+  --good: #7ee08a;
+  --bad: #ff8a7a;
+  --orange: #ffb259;
   /*
    * The type scale (M5.5-16, #669): every font size and weight in the
    * client's CSS is one of these, which lint holds (scripts/check-type-scale.mjs).
@@ -30,16 +34,16 @@
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /*
-   * The panel style (M5.5-16): every panel, bar, menu, legend and readout
-   * over the map. Light and nearly opaque, so text reads the same over the
-   * bright sky and over the city at every preset (test/ui-style.test.ts),
-   * lifted off the map by a soft shadow rather than a hard edge.
+   * The panel style (M5.5-16, #669): every panel, bar, menu, legend and
+   * readout over the map. Dark slate and nearly opaque, so text reads the
+   * same over the bright sky and over the city at every preset
+   * (test/ui-style.test.ts), lifted off the map by a soft shadow.
    */
-  --panel-bg: rgb(250 251 252 / 0.93);
+  --panel-bg: rgb(20 30 42 / 0.94);
   --panel: var(--panel-bg);
-  --panel-border: rgb(29 39 51 / 0.12);
+  --panel-border: rgb(255 255 255 / 0.08);
   --panel-radius: 10px;
-  --panel-shadow: 0 1px 2px rgb(16 24 32 / 0.1), 0 4px 14px rgb(16 24 32 / 0.12);
+  --panel-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
   --panel-pad: 10px 12px;
   --panel-gap: 8px;
   --heading-size: var(--text-lg);
@@ -48,25 +52,26 @@
   /* Readouts and tooltips: the panel's look, smaller. */
   --readout-pad: 6px 9px;
   --readout-radius: 8px;
-  --tip-bg: var(--ink);
+  --tip-bg: #0b141d;
   --tip-ink: #ffffff;
   /* Buttons and fields, and the icons in them, on Lucide's 24 unit grid drawn at 16 px. */
-  --control-bg: rgb(255 255 255 / 0.9);
-  --control-hover: #eef2f6;
-  --control-border: rgb(29 39 51 / 0.2);
+  --control-bg: rgb(255 255 255 / 0.08);
+  --control-hover: rgb(255 255 255 / 0.16);
+  --control-border: rgb(255 255 255 / 0.1);
   --control-radius: 6px;
-  --control-height: 26px;
+  --control-height: 28px;
   --icon: var(--ink);
-  --kbd-bg: rgb(29 39 51 / 0.05);
+  --kbd-bg: rgb(255 255 255 / 0.12);
   --icon-size: 16px;
-  --bar-height: 44px;
+  --tile-icon-size: 22px;
+  --bar-height: 52px;
   /* What the corner cards along the bottom take, so the columns above stop short of them. */
   --status-room: 170px;
-  --clock-room: 56px;
+  --clock-room: 104px;
   /* The statistics graph (M3-16): the line, its recessive grid, and the ring in the panel's colour that keeps a dot clear of the line. */
-  --stat-line: #1d6fd6;
-  --stat-grid: #e3e8ed;
-  --stat-surface: #fafbfc;
+  --stat-line: #4fd1c5;
+  --stat-grid: rgb(255 255 255 / 0.1);
+  --stat-surface: #141e2a;
   /* The budget graph (M4-15): income and expenses, categorical slots 1 and 2, run through the dataviz validator against the panel's white. */
   --money-income: #257de0;
   --money-expenses: #f47230;
@@ -121,6 +126,16 @@
 #ui input,
 #ui label.button {
   font: inherit;
+}
+
+/* Fields on the dark panels (#669). */
+#ui input:is([type="text"], [type="number"], :not([type])),
+#ui select {
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.08);
+  color: var(--ink);
+  color-scheme: dark;
 }
 
 #ui button,
@@ -220,23 +235,31 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 12px;
+  padding: 0 16px;
   background: var(--panel-bg);
   border-bottom: 1px solid var(--panel-border);
   box-shadow: var(--panel-shadow);
 }
 
+/* The city's name over the game's, on the left (#669). */
+.top-bar .title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .top-bar h1 {
-  font-size: var(--heading-size);
-  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--ink-soft);
   margin: 0;
   white-space: nowrap;
 }
 
-
 .top-bar .city-name {
-  color: var(--ink-soft);
-  font-weight: var(--weight-strong);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -245,8 +268,13 @@
 
 .top-bar .panels {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   margin-left: auto;
+}
+
+#ui .top-bar .panels button {
+  min-height: 32px;
+  padding-inline: 12px;
 }
 
 /* The settings menu (issue #332), under the Settings button at the top of the right column. */
@@ -300,19 +328,22 @@
    tooltips hang to the right of it, so it does not clip them. */
 .panel.city-status {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
-  width: 250px;
+  left: 10px;
+  bottom: 10px;
+  width: 236px;
   box-sizing: border-box;
   display: grid;
   gap: 6px;
   overflow: visible;
 }
 
+/* Population leads the card, ruled off from the demand under it (#669). */
 .city-status .population {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
   color: var(--ink-soft);
   cursor: default;
 }
@@ -332,11 +363,11 @@
 }
 
 .city-status .population .trend[data-trend="up"] {
-  color: #2f8f2f;
+  color: var(--good);
 }
 
 .city-status .population .trend[data-trend="down"] {
-  color: #c0392b;
+  color: var(--bad);
 }
 
 /* Four bars on their sides, -100 on the left to 100 on the right of a
@@ -349,7 +380,7 @@
 
 .city-status .demand-bar {
   display: grid;
-  grid-template-columns: 76px 1fr 32px;
+  grid-template-columns: 74px 1fr 32px;
   align-items: center;
   gap: 6px;
   padding: 2px 4px;
@@ -362,7 +393,7 @@
 .city-status .demand-bar .track {
   position: relative;
   height: 10px;
-  background: rgba(74, 88, 102, 0.16);
+  background: rgb(255 255 255 / 0.12);
   border-radius: 2px;
 }
 
@@ -390,7 +421,7 @@
 
 .city-status .population:hover,
 .city-status .demand-bar:hover {
-  background: rgba(74, 88, 102, 0.08);
+  background: rgb(255 255 255 / 0.06);
 }
 
 .city-status .population:focus-visible,
@@ -408,6 +439,7 @@
   width: max-content;
   max-width: 300px;
   padding: var(--readout-pad);
+  border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: var(--readout-radius);
   background: var(--tip-bg);
   color: var(--tip-ink);
@@ -436,13 +468,43 @@
 }
 
 /* The game date and speed, in the bottom right corner (issue #332). */
+/* The treasury over the date over the speeds (#669). */
 .game-clock {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: 10px;
+  bottom: 10px;
+  width: 220px;
+  box-sizing: border-box;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.game-clock .money {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.game-clock .money .label {
+  margin-right: auto;
+  color: var(--ink-soft);
+}
+
+.game-clock .trend {
+  display: inline-block;
+  width: 1em;
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.game-clock .trend[data-trend="up"] {
+  color: var(--good);
+}
+
+.game-clock .trend[data-trend="down"] {
+  color: var(--bad);
 }
 
 /* The treasury's tooltip opens above the card, outside its box (M4-14). */
@@ -459,12 +521,12 @@
 /* The treasury, first in the time card (M4-14). In the warning colour below zero. */
 #ui .game-clock .treasury {
   position: relative;
-  font-weight: var(--weight-strong);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  padding: 0 10px 0 0;
+  padding: 0;
   border: none;
-  border-right: 1px solid var(--line);
   border-radius: 0;
   background: none;
   text-decoration: underline dotted var(--ink-soft);
@@ -498,7 +560,7 @@
 /* A milestone reached (M4-14): over the time card, until it goes by itself or is closed. */
 .milestone-notice {
   position: absolute;
-  right: 8px;
+  right: 10px;
   bottom: calc(var(--clock-room) + 8px);
   width: min(320px, calc(100vw - 16px));
   padding-right: 32px;
@@ -533,8 +595,10 @@
   gap: 4px;
 }
 
-.game-clock .speeds button {
-  min-width: 44px;
+#ui .game-clock .speeds button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
 }
 
 /* The columns under the top bar stop short of the cards in the corners below them. */
@@ -549,7 +613,7 @@
 }
 
 .left-column {
-  left: 8px;
+  left: 10px;
   align-items: flex-start;
   max-height: calc(100vh - var(--bar-height) - 16px - var(--status-room));
 }
@@ -559,7 +623,7 @@
 }
 
 .right-column {
-  right: 8px;
+  right: 10px;
   max-height: calc(100vh - var(--bar-height) - 16px - var(--clock-room));
   overflow-y: auto;
 }
@@ -683,7 +747,7 @@
 .timings .budget {
   height: 6px;
   margin: 3px 0;
-  background: #e1e7ec;
+  background: rgb(255 255 255 / 0.12);
   border-radius: 3px;
   overflow: hidden;
 }
@@ -1031,14 +1095,10 @@ kbd {
 }
 
 /* Narrower screens: the dock rises above the clock card in the bottom right corner, so the two never meet. */
-@media (max-width: 1100px) {
-  .panel.build-bar {
-    bottom: 66px;
-  }
-}
 
-/* The build dock, centred along the bottom edge: the tool buttons on one
-   row, then the hint. A tool's options open in a menu above its button. */
+/* The build dock, centred along the bottom edge (#669, after Cities:
+   Skylines): no bar behind it, one dark tile a tool, then the hint. A
+   tool's options open in a tray or menu above the tiles. */
 .build-bar {
   position: absolute;
   left: 50%;
@@ -1049,29 +1109,85 @@ kbd {
   align-items: center;
   gap: 6px;
   width: max-content;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 20px);
   box-sizing: border-box;
-  /* The menus hang above the dock, outside the panel's box, and over the corner cards. */
-  overflow: visible;
+  pointer-events: none;
   z-index: 2;
+}
+
+.build-bar > * {
+  pointer-events: auto;
+}
+
+/* Narrower than the dock, its tray and the corner cards side by side, the dock rises over the cards. */
+@media (max-width: 1100px) {
+  #ui .build-bar {
+    bottom: calc(var(--status-room) + 10px);
+  }
 }
 
 /* A tool's menu is centred over the whole dock, not its own button (issue #332). */
 .build-bar .dock {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 6px;
 }
 
-/* Tight enough that the five tools, with City Hall's unlock note, clear the clock card at 1280 px (M5-04). */
-.build-bar .dock > .dock-slot > button {
-  padding-inline: 8px;
+/* A tool's tile: its icon over its name, its key in the tooltip. */
+#ui .build-bar .tile {
+  width: 80px;
+  min-height: 56px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 3px;
+  padding: 6px 4px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  font-weight: var(--weight-strong);
+}
+
+#ui .build-bar .tile:hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: rgb(36 50 66 / 0.96);
+}
+
+#ui .build-bar .tile[aria-pressed="true"],
+#ui .build-bar .tile[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+#ui .build-bar .tile .icon {
+  width: var(--tile-icon-size);
+  height: var(--tile-icon-size);
+}
+
+/* A locked tool (M4-16): its icon beside its name, the population that opens it on one line under them, no taller than the other tiles. */
+#ui .build-bar .tile[data-locked="true"] {
+  width: auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  padding-inline: 10px;
+  background: var(--panel-bg);
+}
+
+#ui .build-bar .tile .unlocks-at {
+  flex-basis: 100%;
+  font-weight: var(--weight-regular);
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .build-bar .tool-menu {
   position: absolute;
-  bottom: calc(100% + 14px);
+  bottom: calc(100% + 8px);
   /* Centred over the dock, which sits mid-screen, so a menu that grows
      (the grid's summary) has room on both sides. */
   left: 50%;
@@ -1081,7 +1197,9 @@ kbd {
   align-items: center;
   gap: 6px 10px;
   width: max-content;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 20px);
+  box-sizing: border-box;
+  overflow: visible;
 }
 
 /* A group: its label in the first column, its buttons in the second. */
@@ -1096,38 +1214,206 @@ kbd {
 }
 
 #ui .build-bar .tool-menu button {
-  padding-inline: 6px;
+  padding-inline: 8px;
 }
 
-/* Five road types since the highway ramp (M5-26) make the widest row; on a
-   narrower screen the ramp wraps under them, so the menu stays as wide as
-   it was with four and clears the population card at 1024 px. */
-@media (max-width: 1200px) {
-  .build-bar .road-types .menu-buttons {
-    max-width: 26rem;
-  }
+/*
+ * The road tray (#669): every option on the left, the road cards under
+ * their size tabs on the right. Kept as low as the menu it replaced, so
+ * the ground a road is drawn on stays clear of it.
+ */
+.build-bar .road-tray {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 8px 12px;
 }
 
-/* The level controls beside Upgrade (M5-08), set apart from it by a rule. */
-.build-bar .road-levels {
-  display: inline-flex;
+/* Three lines: build or upgrade and the level, the shape, the snapping. */
+.road-tray .tray-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line);
+}
+
+.road-tray .option-line {
+  display: flex;
+  gap: 16px;
+}
+
+.road-tray .option-line .group-label {
+  width: auto;
+}
+
+.road-tray .menu-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.road-tray .group-label {
+  flex: none;
+  width: 56px;
+}
+
+.road-tray .menu-buttons {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+
+#ui .road-tray .tray-options button {
+  min-height: var(--control-height);
+  white-space: nowrap;
+}
+
+#ui .road-tray .draw-modes button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* The level between its two buttons (M5-08). */
+.road-tray .road-levels {
+  display: flex;
   align-items: center;
   gap: 4px;
-  padding-left: 8px;
-  margin-left: 4px;
-  border-left: 1px solid var(--line);
 }
 
-/* The level the road is drawn at, between its two keys (M5-08). */
-.build-bar .road-level {
-  align-self: center;
-  min-width: 6em;
+.road-tray .road-level {
+  min-width: 5.5em;
   text-align: center;
+  color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
 
-#ui .build-bar .guides button {
+.road-tray .tray-roads {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 236px;
+}
+
+.road-tray .road-sizes {
+  display: flex;
+  gap: 4px;
+}
+
+#ui .road-tray .road-sizes button {
+  flex: 1;
+  min-height: 26px;
+  padding-block: 0;
+  padding-inline: 4px;
+  border-color: transparent;
+  white-space: nowrap;
+}
+
+#ui .road-tray .road-sizes button[aria-selected="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
+.road-tray .road-sizes .count {
+  opacity: 0.7;
+  font-weight: var(--weight-regular);
+}
+
+.road-tray .road-types {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A road type's card: a plan view beside its name, key and price, then its lanes and speed. */
+#ui .road-tray .road-card {
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding: 1px 8px 1px 4px;
+  line-height: 1.3;
+  text-align: left;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.06);
+  color: var(--ink);
+}
+
+#ui .road-tray .road-card:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+}
+
+#ui .road-tray .road-card[aria-pressed="true"],
+#ui .road-tray .road-card[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgb(43 179 164 / 0.16);
+  color: var(--ink);
+}
+
+.road-card .road-picture {
+  grid-row: 1 / span 3;
+  display: block;
+  width: 24px;
+  height: 30px;
+  border-radius: 4px;
+  background: #5f7a40;
+}
+
+.road-card .road-picture .asphalt {
+  fill: #4b5056;
+}
+
+.road-card .road-picture .marking {
+  fill: none;
+  stroke: #e9d27a;
+  stroke-width: 2;
+}
+
+.road-card .road-picture .marking.dashed {
+  stroke-dasharray: 5 4;
+}
+
+.road-card .road-card-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+
+.road-card .road-card-price {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.road-card .road-card-spec {
   font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+/* A locked type says the population that opens it in place of its lanes and speed. */
+.road-card[data-locked="true"] .road-card-spec {
+  display: none;
+}
+
+#ui .road-tray .road-card .unlocks-at {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  color: var(--orange);
+  font-weight: var(--weight-strong);
+}
+
+.road-tray .tray-options .grid-panel {
+  justify-content: flex-start;
+  padding-left: 64px;
 }
 
 .build-bar .tool-menu .grid-panel {
@@ -1163,11 +1449,13 @@ kbd {
 .build-bar .group-label {
   color: var(--ink-soft);
   font-size: var(--text-sm);
-  text-align: right;
 }
 
 .build-bar .hint {
   margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--readout-radius);
+  background: var(--panel-bg);
   text-align: center;
 }
 
@@ -1177,8 +1465,8 @@ kbd {
 
 .build-bar button[aria-pressed="true"] kbd,
 .build-bar button[aria-expanded="true"] kbd {
-  background: rgb(255 255 255 / 0.2);
-  border-color: rgb(255 255 255 / 0.5);
+  background: rgb(0 0 0 / 0.15);
+  border-color: rgb(0 0 0 / 0.25);
   color: inherit;
 }
 
@@ -1224,7 +1512,7 @@ kbd {
 }
 
 .road-readout.refused {
-  border-color: #d9827c;
+  border-color: #a6463f;
   background: var(--bad-bg);
   color: var(--bad-ink);
 }
@@ -1253,7 +1541,7 @@ kbd {
 /* The buildings a road or grid would clear (issue M2-15), in the red of their marks on the map. */
 .road-readout .clears,
 #grid-clears {
-  color: #c42d22;
+  color: #ff7b6e;
   font-weight: var(--weight-strong);
 }
 
@@ -1396,34 +1684,96 @@ kbd {
 }
 
 .bulldoze-tag .no-undo {
-  color: #b35a00;
+  color: var(--orange);
   font-weight: var(--weight-strong);
 }
 
 /* The buildings a road takes with it, in the orange they are marked in. */
 .bulldoze-tag .clears {
-  color: #b35a00;
+  color: var(--orange);
 }
 
-/* The overlay buttons (issue M3-18), in the top left corner under the top bar (issue #332). */
-/* One row on a desktop: as wide as its buttons, past the column's width if need be, so a new overlay's button does not push the panels under it down. It wraps only on a narrow screen. */
-.overlay-bar {
+/*
+ * The views, stacked in the top left corner under the top bar (#669): Info
+ * views, whose list of overlays (issue M3-18) opens beside it, over
+ * Underground. Each a card of its own over the map, as wide as the widest.
+ */
+.view-stack {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
+  pointer-events: auto;
+}
+
+.view-stack .info-views {
+  position: relative;
+  display: flex;
+}
+
+#ui .view-stack .view-button {
+  flex: 1;
+  justify-content: flex-start;
+  min-height: 36px;
+  padding-inline: 12px;
+  gap: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  font-weight: var(--weight-strong);
+}
+
+#ui .view-stack .view-button:hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: rgb(36 50 66 / 0.96);
+}
+
+#ui .view-stack .view-button[aria-pressed="true"],
+#ui .view-stack .view-button[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* The overlay on, named beside Info views while its list is shut. */
+.view-stack .view-on {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+}
+
+#ui .view-stack .view-button[aria-expanded="true"] .view-on {
+  display: none;
+}
+
+.overlay-bar {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px;
   width: max-content;
-  max-width: calc(100vw - 16px);
   box-sizing: border-box;
+  z-index: 3;
 }
 
-.overlay-bar button:not(:has(> .icon)) kbd {
-  margin-left: 4px;
+#ui .overlay-bar button {
+  justify-content: flex-start;
+  min-height: 32px;
+}
+
+.overlay-bar button .label {
+  flex: 1;
+  text-align: left;
 }
 
 .overlay-bar button[aria-pressed="true"] kbd {
-  background: rgb(255 255 255 / 0.2);
-  border-color: rgb(255 255 255 / 0.5);
+  background: rgb(0 0 0 / 0.15);
+  border-color: rgb(0 0 0 / 0.25);
   color: inherit;
 }
 
@@ -1501,7 +1851,7 @@ kbd {
   height: 8px;
   overflow: hidden;
   border-radius: 4px;
-  background: #e3e8ed;
+  background: rgb(255 255 255 / 0.15);
 }
 
 .loading-fill {
@@ -1837,7 +2187,7 @@ kbd {
 }
 
 .plan-build .no-undo {
-  color: #b35a00;
+  color: var(--orange);
   font-weight: var(--weight-strong);
 }
 
@@ -1894,13 +2244,13 @@ kbd {
 .car-progress-bar {
   height: 6px;
   border-radius: 3px;
-  background: #dde3e9;
+  background: rgb(255 255 255 / 0.15);
   overflow: hidden;
 }
 
 .car-progress-bar > div {
   height: 100%;
-  background: #3a7bd5;
+  background: var(--accent);
 }
 
 .car-progress-text {
@@ -1948,7 +2298,7 @@ kbd {
   flex-shrink: 1;
 }
 
-.left-column > .overlay-bar {
+.left-column > .view-stack {
   flex-shrink: 0;
 }
 
