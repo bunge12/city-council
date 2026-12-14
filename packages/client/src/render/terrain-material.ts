@@ -20,8 +20,8 @@ import { coverColour } from "./ground-cover";
 /** Vertex attribute holding the surface height a vertex belongs to. See `ChunkGeometry`. */
 export const SURFACE_HEIGHT_ATTRIBUTE = "surfaceHeight";
 
-/** Colours of the terrain, as hex. */
-const PALETTE = {
+/** Colours of the terrain at Low, as hex. The interface's contrast test (test/ui-style.test.ts) reads them. */
+export const TERRAIN_COLOURS = {
   deep: 0x2f4f5f,
   wetSand: 0xb09a6a,
   sand: 0xd9cb9b,
@@ -103,14 +103,14 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const above = attribute<"float">(SURFACE_HEIGHT_ATTRIBUTE, "float").sub(waterLevel);
   const up = clamp(normalWorld.y, 0, 1);
 
-  const upland = { colour: rgb(PALETTE.upland), amount: smoothstep(BANDS.uplandFrom, BANDS.uplandTo, above) };
-  const snow = { colour: rgb(PALETTE.snow), amount: smoothstep(BANDS.snowFrom, BANDS.snowTo, above).mul(up) };
+  const upland = { colour: rgb(TERRAIN_COLOURS.upland), amount: smoothstep(BANDS.uplandFrom, BANDS.uplandTo, above) };
+  const snow = { colour: rgb(TERRAIN_COLOURS.snow), amount: smoothstep(BANDS.snowFrom, BANDS.snowTo, above).mul(up) };
   // Low's colours: by height and steepness alone.
-  let low: Node<"vec3"> = rgb(PALETTE.grass);
+  let low: Node<"vec3"> = rgb(TERRAIN_COLOURS.grass);
   low = mix(low, upland.colour, upland.amount);
-  low = mix(rgb(PALETTE.sand), low, smoothstep(0, BANDS.beachTop, above));
+  low = mix(rgb(TERRAIN_COLOURS.sand), low, smoothstep(0, BANDS.beachTop, above));
   const steep = float(1).sub(smoothstep(ROCK_NORMAL_Y.from, ROCK_NORMAL_Y.to, up));
-  low = mix(low, rgb(PALETTE.rock), steep);
+  low = mix(low, rgb(TERRAIN_COLOURS.rock), steep);
   low = mix(low, snow.colour, snow.amount);
   // Balanced and High draw the ground's cover in its place (ground-cover.ts, M5.5-08).
   const cover = coverColour(terrain, low, above, upland, snow);
@@ -129,7 +129,7 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const forest = smoothstep(0.3, 0.7, texture(forestMap, uv).r);
   land = mix(land, rgb(canopy.colour), forest.mul(far).mul(canopy.cover));
 
-  const bed = mix(rgb(PALETTE.wetSand), rgb(PALETTE.deep), smoothstep(0, BANDS.deepAt, above.negate()));
+  const bed = mix(rgb(TERRAIN_COLOURS.wetSand), rgb(TERRAIN_COLOURS.deep), smoothstep(0, BANDS.deepAt, above.negate()));
   const underwater = float(1).sub(smoothstep(-0.5, 0, above));
 
   const material = litMaterial();

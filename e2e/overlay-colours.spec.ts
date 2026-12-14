@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { generateTerrain, heightAt } from "../packages/sim/src/index";
-import { canvasShot, frames, openCity, openSettings } from "./helpers";
+import { canvasShot, frames, openCity, openSettings, overlayButton } from "./helpers";
 import { decodePng, type Image } from "./png";
 import { OFFICES_Z, SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
 
@@ -119,7 +119,7 @@ async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<vo
  */
 const OVERLAYS = [
   { name: "zoning", toggle: (page: Page) => page.keyboard.press("k"), on: "zoning", heights: [900], least: 20_000 },
-  { name: "land value", toggle: (page: Page) => page.locator("#overlay-landValue").click(), on: "landValue", heights: [900, 3200], least: 20_000 },
+  { name: "land value", toggle: async (page: Page) => (await overlayButton(page, "landValue")).click(), on: "landValue", heights: [900, 3200], least: 20_000 },
   { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", heights: [3200], least: 300 },
 ] as const;
 

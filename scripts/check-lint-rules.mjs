@@ -1,6 +1,9 @@
 // Proves the rule-1/2/3/4/6/8 lint rules still fire. Each case lints a snippet as if
 // it lived at `file` and checks which rule reports it. Run by `pnpm lint`.
+// Then proves the type scale check (scripts/check-type-scale.mjs, M5.5-16)
+// still fires on a font size or weight off the scale, and passes one on it.
 import { ESLint } from "eslint";
+import { typeScaleProblems } from "./check-type-scale.mjs";
 
 const cases = [
   ["packages/sim/src/x.ts", 'import { a } from "@city-council/client";\nexport { a };', "no-restricted-imports"],
@@ -60,8 +63,43 @@ for (const [file, code, expected] of cases) {
     console.error(`FAIL ${file}: expected ${expected ?? "no errors"}, got [${[...rules].join(", ")}]\n  ${code}`);
   }
 }
+// The type scale: each snippet, the problems it should have, and whether it is index.html's own style.
+const scale = { sizes: new Map([["sm", 12], ["md", 13]]), weights: new Map([["regular", 400], ["strong", 600]]), aliases: { sizes: new Set(["heading-size"]), weights: new Set(["heading-weight"]) } };
+const scaleCases = [
+  [".a { font-size: 14px; }", 1],
+  [".a { font-size: 12px; }", 1],
+  [".a { font-size: 0.9em; }", 1],
+  [".a { font-size: var(--text-huge); }", 1],
+  [".a { font-weight: 700; }", 1],
+  [".a { font-weight: bold; }", 1],
+  [".a { font: 11px/1.4 ui-monospace, monospace; }", 1],
+  [".a { font: 600 var(--text-sm) system-ui; }", 1],
+  ["html { font: 15px/1.4 system-ui, sans-serif; }", 1, true],
+  [".a { font-size: var(--text-sm); font-weight: var(--weight-strong); }", 0],
+  [".a { font: inherit; font-size: inherit; }", 0],
+  [".a { font-size: var(--heading-size); font-weight: var(--heading-weight); }", 0],
+  [".a { font-size: var(--panel-gap); }", 1],
+  [".a { font: var(--text-sm) var(--font-ui); }", 0],
+  [".a { font: var(--weight-strong) var(--text-sm) Inter, sans-serif; }", 0],
+  [".a { font: small-caps var(--text-sm) var(--font-ui); }", 0],
+  [".a { font: 14px var(--font-ui); }", 1],
+  [".a { --text-sm: 20px; }", 1],
+  [".a { --title-size: var(--text-sm); }", 1],
+  [".a { font: var(--weight-strong) var(--text-md)/1.4 ui-monospace, monospace; }", 0],
+  ["/* font-size: 99px */ :root { --text-xl: 99px; }", 0],
+  ["html { font: 13px/1.4 system-ui, sans-serif; }", 0, true],
+];
+for (const [css, want, literals = false] of scaleCases) {
+  const got = typeScaleProblems(css, scale, { literals });
+  if (got.length !== want) {
+    failed++;
+    console.error(`FAIL type scale: expected ${want} problem(s), got ${got.length} [${got.join("; ")}]\n  ${css}`);
+  }
+}
+const total = cases.length + scaleCases.length;
+
 if (failed > 0) {
-  console.error(`${failed} of ${cases.length} lint rule checks failed`);
+  console.error(`${failed} of ${total} lint rule checks failed`);
   process.exit(1);
 }
-console.log(`lint rule checks: ${cases.length} passed`);
+console.log(`lint rule checks: ${total} passed`);

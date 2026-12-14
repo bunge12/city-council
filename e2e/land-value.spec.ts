@@ -3,7 +3,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { CELL_OPEN, ZONING_BALANCE, cellAt, createState, generateTerrain, heightAt, serialize, syncCells, type SimState } from "../packages/sim/src/index";
 import { buildEverySide, finishConstruction } from "./building-fixtures";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
-import { frames, openCity } from "./helpers";
+import { frames, openCity, overlayButton } from "./helpers";
 
 // Issue M3-18: the land value overlay. A city with two strips of R1: one by
 // the water, and one across a street from a row of factories. The overlay
@@ -137,7 +137,7 @@ test("the land value overlay shows the waterfront strip worth more than the stri
   // Off to start with, and on from the dock.
   expect(await overlay(page)).toBe("");
   await expect(page.locator("#land-value-legend")).toHaveCount(0);
-  await page.locator("#overlay-landValue").click();
+  await (await overlayButton(page, "landValue")).click();
   await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
   expect(await overlay(page)).toBe("landValue");
   await expect(page.locator("#land-value-legend")).toBeVisible();

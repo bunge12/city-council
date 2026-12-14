@@ -18,17 +18,29 @@ export type Trend = "up" | "down" | "level";
  * no arrow. `tick` is the copy's tick: the next one the sim will step.
  */
 export function populationTrend(stats: Pick<StatsState, "totals" | "history" | "next">, tick: number, ticksPerDay = TIME_BALANCE.ticksPerDay): Trend | null {
-  const series = stats.history["population"];
+  return sampleTrend(stats.history["population"], stats.next, stats.totals["population"] ?? 0, tick, ticksPerDay);
+}
+
+/**
+ * The treasury against its last monthly sample, the balance the month
+ * opened with (M4-02), read the way `populationTrend` reads the population:
+ * on a month's first day against the month before's (#669).
+ */
+export function treasuryTrend(stats: Pick<StatsState, "money" | "next">, treasury: number, tick: number, ticksPerDay = TIME_BALANCE.ticksPerDay): Trend | null {
+  return sampleTrend(stats.money.treasury, stats.next, treasury, tick, ticksPerDay);
+}
+
+/** `now` against the last monthly sample in `series`, written up to `next`, as `populationTrend` describes. */
+function sampleTrend(series: ArrayLike<number> | undefined, next: number, now: number, tick: number, ticksPerDay: number): Trend | null {
   if (!series || series.length === 0) return null;
   const count = series.length;
   // The newest sample is just before the write position.
-  const newest = (stats.next - 1 + count) % count;
+  const newest = (next - 1 + count) % count;
   const lastStepped = tick - 1;
   const today = lastStepped < 0 ? 0 : Math.floor(lastStepped / ticksPerDay) * ticksPerDay;
   const back = isMonthStart(today) ? 1 : 0;
   if (back >= count) return null;
   const sample = series[(newest - back + count) % count] ?? 0;
-  const now = stats.totals["population"] ?? 0;
   return now > sample ? "up" : now < sample ? "down" : "level";
 }
 

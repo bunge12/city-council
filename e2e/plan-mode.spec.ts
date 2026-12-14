@@ -143,7 +143,8 @@ test("plan mode: every road tool draws into a plan, dashed, for nothing, and a h
   // Paused, so nothing but a plan command could move the treasury. Commands still apply.
   expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
   await expect(page.locator("#sim-speed")).toHaveText("paused");
-  await look(page, 4450, 4560, 560);
+  // Centred a little west of the drawing, so its first click clears the plan panel under the views (#669).
+  await look(page, 4390, 4560, 560);
   const before = await treasury(page);
   const player = await page.evaluate(() => window.cityCouncil.mirror.playerId);
   const roadsBefore = await page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.roads.segFlags ?? []).filter((f) => (f & 1) !== 0).length);
@@ -247,7 +248,7 @@ test("plan mode: every road tool draws into a plan, dashed, for nothing, and a h
     await look(page, 4450, 4520, 1500);
     await expect.poll(() => page.evaluate(() => document.body.dataset["zoomBand"])).toBe("district");
     await attach(page, testInfo, "the whole plan at district zoom");
-    await look(page, 4450, 4560, 560);
+    await look(page, 4390, 4560, 560);
   });
 
   await test.step("hiding the plan takes all of it off the map, and showing it brings it back", async () => {

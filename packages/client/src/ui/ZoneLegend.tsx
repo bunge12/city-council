@@ -2,6 +2,7 @@ import { ZONING_BALANCE } from "@city-council/sim";
 import { cellColour } from "../render/cell-geometry";
 import { CELLS } from "../render/config";
 import { useUi } from "./store";
+import { ICONS, IconLabel } from "./icons";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -19,7 +20,7 @@ export function ZoneLegend() {
   if (!on) return null;
   return (
     <section className="panel zone-legend" id="zone-legend" aria-label="Zoning legend">
-      <h2>Zoning</h2>
+      <h2><IconLabel icon={ICONS.zone} label="Zoning" /></h2>
       <table>
         <thead>
           <tr>

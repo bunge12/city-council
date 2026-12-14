@@ -70,7 +70,7 @@ const EVIDENCE = process.env["PRICES_EVIDENCE_DIR"];
 /** What the city has left over its overdraft once both houses are paid for: less than any street. */
 const LEFT_OVER = 5_000;
 /** The warning colour, `--bad-ink`, as the treasury below zero shows it (M4-14). */
-const WARNING = "rgb(122, 23, 18)";
+const WARNING = "rgb(255, 180, 171)";
 
 const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4595 - CELL * k - CELL / 2];
 

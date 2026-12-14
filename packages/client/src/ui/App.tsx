@@ -24,7 +24,7 @@ import { BudgetPanel } from "./BudgetPanel";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeOverlay, setPanel, showCar, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { closeInfoViews, closeOverlay, setPanel, showCar, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -140,6 +140,11 @@ function useShortcuts(): void {
           const top = escapeTarget(useUi.getState().windows);
           if (top === "overlay") {
             closeOverlay();
+            return;
+          }
+          if (top === "info") {
+            closeInfoViews();
+            document.getElementById("info-views")?.focus();
             return;
           }
           if (top === "car") {

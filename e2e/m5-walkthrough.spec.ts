@@ -26,7 +26,7 @@ import { M5_PLAN_STATE, PLAYER_STATE } from "./browser-state";
 import { carsWalk } from "./cars-steps";
 import { AVENUE, FACTORIES, carsTown } from "./cars-town";
 import { MENU_SHIFT } from "./dock";
-import { cityReady, frames, hideNotes, openCity, openSettings, settingsButton } from "./helpers";
+import { cityReady, frames, hideNotes, openCity, openSettings, settingsButton, overlayButton } from "./helpers";
 import {
   BYPASS_X,
   ELEVATED_X,
@@ -614,7 +614,7 @@ for (const variant of [
     await test.step("14, the avenue. with the land value overlay on, ground beside the overloaded avenue is worth less for its traffic and noise", async () => {
       await page.keyboard.press("Digit7");
       await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "false");
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
       await look(page, LINK.from.x, GAP_MIDDLE, 260);
       const beside = await landValueAt(page, LINK.from.x + 14, OFFICES_SOUTH + 76);
@@ -624,7 +624,7 @@ for (const variant of [
       expect(beside.text).toContain("Noise −");
       await shot(page, info, dir, "14-beside-the-overloaded-avenue");
       await away(page);
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       info.annotations.push({ type: "step 14, the avenue", description: `value ${beside.value}, ${beside.congestion} off for traffic and ${beside.noise} for noise` });
     });
 
@@ -799,7 +799,7 @@ for (const variant of [
 
     await test.step("14, the elevated road and the tunnel. after three game days of traffic on them, ground beside the elevated road is worth less for its noise; over the tunnel it is not, apart from at each mouth", async () => {
       await runTicks(page, 3 * DAY);
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
       await look(page, (ELEVATED_X + TUNNEL_X) / 2, GAP_MIDDLE, 420);
       const elevated = await landValueAt(page, ELEVATED_X - 20, HOUSE_STREET.z - 20);
@@ -813,7 +813,7 @@ for (const variant of [
       const mouths = [await landValueAt(page, TUNNEL_X + 14, OFFICES_SOUTH + 16), await landValueAt(page, TUNNEL_X + 14, TOWERS_Z - 16)];
       for (const m of mouths) expect(m.noise).toBeGreaterThan(0);
       await away(page);
-      await page.locator("#overlay-landValue").click();
+      await (await overlayButton(page, "landValue")).click();
       info.annotations.push({ type: "step 14", description: `beside the elevated road ${elevated.value} (${elevated.noise} off for noise), over the tunnel ${over.value} (none), at its mouths ${mouths.map((m) => `${m.value} (${m.noise} off)`).join(", ")}` });
     });
 
