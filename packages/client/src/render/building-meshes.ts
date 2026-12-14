@@ -103,7 +103,7 @@ import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "./road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
 import { MATERIAL_PACKS, STYLES, lookFor, tintFor, type Tint } from "./building-tint";
 import { materialLook } from "./building-materials";
-import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMaterial, tickUniform, underConstruction } from "./construction";
+import { LONG_AGO, finishedAt, riseNode, rising, scaffoldMaterial, siteGeometry, tickUniform, underConstruction } from "./construction";
 import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
@@ -1263,9 +1263,9 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
 
   /** The scaffolding's mesh, with room for `capacity` buildings: one instance of the four walls each (construction.ts). */
   function scaffoldMeshFor(capacity: number): Scaffolds {
-    const g = scaffoldGeometry();
-    const sizes = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage);
-    const builts = new InstancedBufferAttribute(new Float32Array(capacity).fill(LONG_AGO), 1).setUsage(DynamicDrawUsage);
+    const g = siteGeometry();
+    const sizes = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
+    const builts = new InstancedBufferAttribute(new Float32Array(capacity * 2).fill(LONG_AGO), 2).setUsage(DynamicDrawUsage);
     const fades = new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1).setUsage(DynamicDrawUsage);
     g.setAttribute("scaffoldSize", sizes);
     g.setAttribute("scaffoldBuilt", builts);
@@ -1480,16 +1480,17 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     matrix.compose(position, turn, size);
     const k = p.scaffold;
     scaffolds.mesh.setMatrixAt(k, matrix);
-    scaffolds.sizes.setXYZ(k, w, h, d);
-    scaffolds.builts.setX(k, p.builtAt);
+    scaffolds.sizes.setXYZW(k, w, h, d, p.place.angle);
+    // When it was built, and how far the lot's ground is over the bottom of the box.
+    scaffolds.builts.setXY(k, p.builtAt, -base);
     scaffolds.fades.setX(k, chunkAt(p.chunk).fullFade);
     touchScaffold(k);
   }
 
   function touchScaffold(k: number): void {
     dirtyRange(scaffolds.mesh.instanceMatrix, k * 16, 16);
-    dirtyRange(scaffolds.sizes, k * 3, 3);
-    dirtyRange(scaffolds.builts, k, 1);
+    dirtyRange(scaffolds.sizes, k * 4, 4);
+    dirtyRange(scaffolds.builts, k * 2, 2);
     dirtyRange(scaffolds.fades, k, 1);
   }
 
@@ -1525,8 +1526,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     if (k !== last) {
       const moved = scaffolds.ids[last] ?? -1;
       scaffolds.mesh.instanceMatrix.array.copyWithin(k * 16, last * 16, last * 16 + 16);
-      scaffolds.sizes.array.copyWithin(k * 3, last * 3, last * 3 + 3);
-      scaffolds.builts.array.copyWithin(k, last, last + 1);
+      scaffolds.sizes.array.copyWithin(k * 4, last * 4, last * 4 + 4);
+      scaffolds.builts.array.copyWithin(k * 2, last * 2, last * 2 + 2);
       scaffolds.fades.array.copyWithin(k, last, last + 1);
       scaffolds.ids[k] = moved;
       const other = placed.get(moved);

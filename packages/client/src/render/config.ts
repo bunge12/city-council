@@ -2184,6 +2184,13 @@ export const BUILDING_MATERIALS = {
  * The scaffolding stands `margin` metres out from the building and `over`
  * metres above its roof: poles about `poleSpacing` apart and `pole` thick,
  * boards every `lift` metres of height and `board` deep.
+ *
+ * Round it (M5.5-14), a site hoarding of painted boards `fence.out` metres
+ * outside the scaffolding, still on the lot, and `fence.height` tall. A
+ * building `crane.from` metres tall or more gets a tower crane: its mast
+ * `crane.mast` square, `crane.aside` metres in from the scaffolding's corner and `crane.over` metres above
+ * it, a jib `crane.jib` metres long over the building, a counter-jib of
+ * `crane.counter` with its weight, and a cab. Colours are sRGB.
  */
 export const CONSTRUCTION = {
   ticks: 120,
@@ -2197,6 +2204,8 @@ export const CONSTRUCTION = {
   board: 0.22,
   poleColour: 0x8d939a,
   boardColour: 0xb98a4e,
+  fence: { out: 0.4, height: 2.4, colour: 0x3f5a48 },
+  crane: { from: 15, over: 12, aside: 3, mast: 1.5, boom: 1.1, jib: 40, counter: 12, colour: 0xd9a619 },
 } as const;
 
 /**
