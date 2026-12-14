@@ -114,6 +114,33 @@ function stations(run: KerbRun, spacing: number, phase: number, clear: number): 
 export function inFrontOfDrive(mouths: Float32Array | null, x: number, z: number, half = 0): boolean {
   if (!mouths) return false;
   const { margin, reach } = STREET_PROPS.drive;
+  const lines = mouthLines(mouths);
+  for (let k = 0; k + MOUTH_LINE <= lines.length; k += MOUTH_LINE) {
+    const px = x - (lines[k] ?? 0);
+    const pz = z - (lines[k + 1] ?? 0);
+    const along = (lines[k + 4] ?? 0) + margin + half;
+    // Further off than the box's corner: outside it whichever way it is turned. Most mouths of a chunk are, for any one point.
+    if (px * px + pz * pz > (along * along + reach * reach) * FAR) continue;
+    const ux = lines[k + 2] ?? 0;
+    const uz = lines[k + 3] ?? 0;
+    if (Math.abs(px * ux + pz * uz) < along && Math.abs(px * uz - pz * ux) < reach) return true;
+  }
+  return false;
+}
+
+/** Numbers a mouth has in `mouthLines`: its middle's x and z, the unit vector along it, and half its length. */
+const MOUTH_LINE = 5;
+/** A hair over one, so rounding never takes a mouth for out of reach when the test along and across would not. */
+const FAR = 1.001;
+/** Each array of mouths worked out once: a chunk's props ask about every station along its kerbs. */
+const mouthLinesOf = new WeakMap<Float32Array, Float64Array>();
+
+/** `mouths` (`MOUTH_STRIDE` floats each) as `MOUTH_LINE` numbers each, leaving out a mouth of no length. */
+function mouthLines(mouths: Float32Array): Float64Array {
+  const kept = mouthLinesOf.get(mouths);
+  if (kept) return kept;
+  const out = new Float64Array(Math.floor(mouths.length / MOUTH_STRIDE) * MOUTH_LINE);
+  let n = 0;
   for (let k = 0; k + MOUTH_STRIDE <= mouths.length; k += MOUTH_STRIDE) {
     const x0 = mouths[k] ?? 0;
     const z0 = mouths[k + 1] ?? 0;
@@ -121,15 +148,16 @@ export function inFrontOfDrive(mouths: Float32Array | null, x: number, z: number
     const z1 = mouths[k + 3] ?? 0;
     const len = Math.hypot(x1 - x0, z1 - z0);
     if (len < 1e-6) continue;
-    const ux = (x1 - x0) / len;
-    const uz = (z1 - z0) / len;
-    const px = x - (x0 + x1) / 2;
-    const pz = z - (z0 + z1) / 2;
-    const along = Math.abs(px * ux + pz * uz);
-    const across = Math.abs(px * uz - pz * ux);
-    if (along < len / 2 + margin + half && across < reach) return true;
+    out[n] = (x0 + x1) / 2;
+    out[n + 1] = (z0 + z1) / 2;
+    out[n + 2] = (x1 - x0) / len;
+    out[n + 3] = (z1 - z0) / len;
+    out[n + 4] = len / 2;
+    n += MOUTH_LINE;
   }
-  return false;
+  const lines = out.subarray(0, n);
+  mouthLinesOf.set(mouths, lines);
+  return lines;
 }
 
 /** How far past a deck's edge a street tree's crown may reach, metres: no tree stands nearer a bridge or a raised road over its street. */
