@@ -1,0 +1,11 @@
+import { test } from "@playwright/test";
+import { WAIT_VIEWPORT } from "./building-lod-helpers";
+import { scaleCheckpointsBalanced } from "./scale-checkpoints";
+
+// The scale checkpoints' Balanced bands on the city of 200,000 residents: see scale-checkpoints.ts.
+
+test.use({ viewport: WAIT_VIEWPORT });
+
+test("the scale checkpoints at Balanced on the city of 200,000 residents", async ({ page }, testInfo) => {
+  await scaleCheckpointsBalanced(page, testInfo, 200000);
+});
