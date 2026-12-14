@@ -10,8 +10,9 @@
 // shader holds the roofs' branch and skips it while they are off, so a
 // preset switch compiles no building shader, and Low's Lambert shader leaves
 // it out (materials.ts, `physicalOnly`). Every screen derivative is taken
-// before the branch. Only the full form draws them; the far forms take the
-// new look in M5.5-14.
+// before the branch. The far forms (building-lod.ts) draw each finish's own
+// colour and finish without its pattern (`farRoofLook`), so a roof keeps its
+// colour as the camera pulls back past the full form.
 //
 // The gravel is the vertical slice's (M5.5-02, look-slice-materials.ts),
 // which drew it on every flat roof with `?look=slice`.
@@ -121,6 +122,28 @@ export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2,
   })() as unknown as V3;
   return {
     colour: physicalOnly(base.colour, colour),
+    roughness: physicalOnly(base.roughness, select(on, entry((f) => float(f.roughness)), base.roughness)),
+    metalness: physicalOnly(base.metalness, select(on, entry((f) => float(f.metalness)), base.metalness)),
+  };
+}
+
+/**
+ * The far forms' flat roofs: `base`, or where `flat` is true and the roofs are on, the colour, roughness and metalness
+ * of roof code `code`'s finish, without its grain, seams or patches, which shrink under a pixel there and average to
+ * about the finish's colour. Dulled by `dull`. In the physically based shader only.
+ */
+export function farRoofLook(theme: Theme, code: F, flat: Node<"bool">, base: RoofSurface, dull: (colour: V3) => V3 = (c) => c): RoofSurface {
+  const finishes = theme.roofs.finishes;
+  if (finishes.length === 0) return base;
+  const whole = code.add(0.5).floor();
+  const on = roofsOn.greaterThan(0.5).and(flat).and(whole.greaterThan(0.5));
+  const entry = <T extends F | V3>(pick: (f: RoofFinish) => T): T => {
+    let out = pick(finishes[0] as RoofFinish);
+    for (let k = 1; k < finishes.length; k++) out = select(whole.greaterThan(k + 0.5), pick(finishes[k] as RoofFinish), out) as unknown as T;
+    return out;
+  };
+  return {
+    colour: physicalOnly(base.colour, select(on, dull(entry((f) => lin(f.colour))), base.colour)),
     roughness: physicalOnly(base.roughness, select(on, entry((f) => float(f.roughness)), base.roughness)),
     metalness: physicalOnly(base.metalness, select(on, entry((f) => float(f.metalness)), base.metalness)),
   };

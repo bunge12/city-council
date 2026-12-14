@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "district"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -135,6 +135,14 @@ export function labCityScenes(state: SimState): LabScene[] {
       name: "parts-near",
       about: "The camera coming in toward the mixed street's flats from the west over the houses, where the cornices and balconies fade in (M5.5-13)",
       cameras: [210, 170].map(comingIn),
+    },
+    {
+      name: "pullback",
+      // Two cameras, as the parts' scenes have (#761).
+      about: "Downtown's roofs from the south-east as the camera pulls back past the full form's reach, so a roof's colour can be held up across the switch to the simple form",
+      cameras: [600, 900].map((back) =>
+        camera(`back-${back}`, `${back} m south-east of downtown's middle, as high as it is far, looking at it`, GATE.x + back * 0.6, midZ + back * 0.8, back, GATE.x, midZ),
+      ),
     },
     {
       name: "district",
