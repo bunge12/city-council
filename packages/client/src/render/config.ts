@@ -975,7 +975,7 @@ export const VISUAL_FEATURES = {
    */
   clouds: "balanced",
   /**
-   * Smoke from industrial stacks and steam from tanks, as a few soft rising puffs per source, within
+   * Smoke from industrial stacks (none from storage tanks, #778), as a few soft rising puffs per source, within
    * `SMOKE.range` of the camera (`SMOKE`, M5.5-15), drifting on the wind with the motion clock.
    */
   smoke: "balanced",
