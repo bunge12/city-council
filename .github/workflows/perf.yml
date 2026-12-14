@@ -7,15 +7,16 @@ name: Perf and evidence
 # bound by how fast a runner draws in software, so on a pull request they
 # report and never block a merge.
 #
-# They run nightly, after each push to main, and on a pull request that
-# touches packages/client/src/render/ or carries the `perf` or `evidence`
-# label. A rendering pull request then gets a table of its frame times next
-# to main's in the job summary, before it merges (scripts/perf-table.mjs).
-# A failure on main or at night opens an issue, or comments on the one open.
+# They run nightly on main, and on a pull request that touches
+# packages/client/src/render/ or carries the `perf` or `evidence` label. A
+# rendering pull request then gets a table of its frame times next to
+# main's newest nightly figures in the job summary, before it merges
+# (scripts/perf-table.mjs). A failure at night opens an issue, or comments
+# on the one open. Until #749 they also ran after every push to main, about
+# 245 runner-minutes a merge, which held pull requests' CI jobs in the queue
+# behind it. A pull request that changes the renderer has run them already.
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
@@ -25,8 +26,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run. On main, each push
-# gets a run of its own, and so does a label other than `perf` or
+# A newer push to a pull request cancels its older run. Off a pull request,
+# each run gets a group of its own, and so does a label other than `perf` or
 # `evidence`, which then does nothing (see `plan`) and must not cancel the
 # run in flight.
 concurrency:
@@ -231,7 +232,7 @@ jobs:
           { cat table.md; echo; cat baseline-note.md 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
           cat table.md
 
-  # On main, after a push or at night, a failed run opens an issue, or
+  # On main, at night or run by hand, a failed run opens an issue, or
   # comments on the one already open, so a slow night does not open one
   # issue per run. It blocks nothing: the required check is ci.yml's.
   report:

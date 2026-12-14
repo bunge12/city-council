@@ -36,7 +36,7 @@
 // picks fails here. Run by `pnpm lint`.
 
 import { readFileSync, readdirSync } from "node:fs";
-import { deployRunners, mainRunners, pullRequestRunners } from "./ci-plan.mjs";
+import { deployRunners, mainRunners, nightlyRunners, pullRequestRunners } from "./ci-plan.mjs";
 import { attemptsOf, configTimeoutMs, perfLimitMs, timeouts } from "./e2e-limits.mjs";
 import { walkthroughTests } from "./e2e-plan.mjs";
 
@@ -57,8 +57,14 @@ function jobBlock(workflow, job) {
  * job limits from scripts/ci-plan.mjs, or the limits checked here are not
  * the ones CI uses. Problems as messages.
  */
-function workflowProblems(ci, deploy) {
+function workflowProblems(ci, deploy, nightly = null) {
   const wants = [
+    ...(nightly === null
+      ? []
+      : [
+          ["nightly.yml", nightly, "walkthrough", "include: ${{ fromJSON(needs.plan.outputs.walkthroughs) }}"],
+          ["nightly.yml", nightly, "walkthrough", "timeout-minutes: ${{ matrix.timeout }}"],
+        ]),
     ["ci.yml", ci, "e2e", "include: ${{ fromJSON(needs.changes.outputs.runners) }}"],
     ["ci.yml", ci, "e2e", "timeout-minutes: ${{ matrix.timeout }}"],
     ["deploy.yml", deploy, "walkthrough", "include: ${{ fromJSON(needs.build.outputs.walkthroughs) }}"],
@@ -215,7 +221,7 @@ function main() {
   const projectOf = (file) =>
     projects.perf.includes(file) ? "perf" : projects.evidence.includes(file) ? "evidence" : walkthrough.test(file) ? "walkthrough" : projects.roads.includes(file) ? "roads" : "chromium";
   const problems = [
-    ...workflowProblems(read(".github/workflows/ci.yml"), read(".github/workflows/deploy.yml")),
+    ...workflowProblems(read(".github/workflows/ci.yml"), read(".github/workflows/deploy.yml"), read(".github/workflows/nightly.yml")),
     ...perfLimitProblems(projects),
     ...perfConfigProblems(read("playwright.config.ts")),
   ];
@@ -226,7 +232,7 @@ function main() {
   const listed = walkthroughTests();
   const runners = [];
   const seen = new Set();
-  for (const [where, list] of [["", mainRunners()], ["", pullRequestRunners()], ["deploy ", deployRunners()]]) {
+  for (const [where, list] of [["", mainRunners()], ["", pullRequestRunners()], ["deploy ", deployRunners()], ["nightly ", nightlyRunners()]]) {
     for (const r of list) {
       const id = `${where}${r.id}`;
       if (seen.has(id)) continue;
@@ -245,10 +251,10 @@ function main() {
       runners.push({ id, project: r.project, minutes: r.timeout, files: r.files ?? null, limit: r.limit ?? null, plan: r.plan ?? null, specs });
     }
   }
-  // On main every walkthrough test runs; a pull request leaves some out on purpose.
-  const onMain = mainRunners();
+  // Every walkthrough test runs on main or at night (issue #749).
+  const onMain = [...mainRunners(), ...nightlyRunners()];
   for (const t of listed) {
-    if (!onMain.some((r) => r.tests?.includes(t.title))) problems.push(`e2e/${t.file}: no runner on main runs "${t.title}". Give it a runner in MAIN_WALKTHROUGH_RUNNERS in scripts/ci-plan.mjs.`);
+    if (!onMain.some((r) => r.tests?.includes(t.title))) problems.push(`e2e/${t.file}: no runner on main or at night runs "${t.title}". Give it a runner in MAIN_WALKTHROUGH_RUNNERS in scripts/ci-plan.mjs.`);
   }
   /** Whether a runner runs the file. */
   const runs = (runner, file) => runner.project === projectOf(file) && (runner.project !== "walkthrough" || runner.specs.has(file));
