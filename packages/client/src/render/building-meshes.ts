@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -91,6 +91,7 @@ import {
   vertexStarts,
   FLAT_VERTICES,
   USE_STRIDE,
+  BALCONY_USE,
   stepFade,
   type BuildingForm,
   type ChunkFade,
@@ -587,6 +588,7 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
     // For the facade shaders (facades.ts): where the fragment is in its window cells and floors, the pane's shape,
     // the wall and what Low draws in an opening, and whether its panes are boarded.
     cellU,
+    bay,
     rect,
     wall: colour,
     opening,
@@ -600,7 +602,8 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
 /**
  * A wall's pattern with the facade shaders at Balanced and High (facades.ts): `pattern` from `patterned`,
  * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, `own` its finish without, `kind` and `up` the
- * vertex's facade, `sign` 1 on a shop's sign board, and `building` its shops' seed (facades.ts, `shopSeed`). Low's look while the facades are off.
+ * vertex's facade, `sign` 1 on a shop's sign board, `building` its shops' seed (facades.ts, `shopSeed`), and `balcony`
+ * 1 on the front or back of a box with balconies (#764). Low's look while the facades are off.
  */
 function withFacade(
   theme: Theme,
@@ -613,10 +616,13 @@ function withFacade(
   sign: Node<"float">,
   building: Node<"float">,
   material: Node<"float">,
+  balcony: Node<"float">,
 ) {
   return facadeLook({
     kind,
     cellU: pattern.cellU,
+    bay: pattern.bay,
+    balcony,
     up,
     rect: pattern.rect,
     wall: pattern.wall,
@@ -727,7 +733,10 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   let surface: Node<"float"> = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
   for (const [code, as] of Object.entries(MATERIAL_BASE)) surface = select(isSurface(stored, Number(code)), float(as), surface);
   surface = select(isSurface(stored, STEP_CODE), float(SURFACE.concrete), surface);
-  const facade = attribute<"vec4">("buildingFacade", "vec4");
+  const storedFacade = attribute<"vec4">("buildingFacade", "vec4");
+  // A face's kind, and whether it is the front or back of a box with balconies (theme/model.ts, `BALCONY_FACE`, #764).
+  const balcony = select(storedFacade.w.greaterThan(BALCONY_FACE - 0.5), float(1), float(0));
+  const facade = vec4(storedFacade.xyz, storedFacade.w.sub(balcony.mul(BALCONY_FACE)));
   // The wall, roof and trim colours, packed, and the building's look, use and materials.
   const tint = attribute<"vec4">("buildingTint", "vec4");
   const parts = lookParts(tint.w);
@@ -767,7 +776,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const own = { roughness: material.roughness, metalness: material.metalness };
   const finish = { roughness: mix(own.roughness, float(theme.surfaces.glass.roughness), pattern.glassy), metalness: mix(own.metalness, float(theme.surfaces.glass.metalness), pattern.glassy) };
   // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
-  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors);
+  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors, balcony);
   // Flat roofs in gravel, membrane or tar at Balanced and High (M5.5-13).
   const flatRoof = isSurface(surface, SURFACE.roof).and(facesUp());
   const roofed = flatRoofLook(theme, parts.roof, flatRoof, lot, look, (c) => dulled(c, parts.use));
@@ -839,16 +848,19 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const packedKind = floor(fill.a.mul(255).add(0.5));
   const look = floor(packedKind.add(0.5).div(KINDS));
   // The building's use rides on the floors (building-lod.ts, `USE_STRIDE`).
-  const use = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
+  // And so does whether the face has balconies (building-lod.ts, `BALCONY_USE`, #764).
+  const steps = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
+  const balcony = select(steps.greaterThan(BALCONY_USE - 0.5), float(1), float(0));
+  const use = steps.sub(balcony.mul(BALCONY_USE));
   const kind = packedKind.sub(look.mul(KINDS));
-  const up = facade.y.sub(use.mul(USE_STRIDE));
+  const up = facade.y.sub(steps.mul(USE_STRIDE));
   const pattern = patterned(colour, glassColours(theme), kind, facade.x, up, look, use);
   // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
   const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
   // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
   // The far forms have no shopfronts (theme/model.ts, `simplify`).
   // The far forms keep no surface, so no material: issue M5.5-14 draws them in the same materials.
-  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0));
+  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0), balcony);
   m.colorNode = faced.colour;
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   setSurface(m, faced.roughness, faced.metalness);

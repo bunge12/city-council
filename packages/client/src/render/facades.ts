@@ -62,7 +62,8 @@ import {
   vec4,
 } from "three/tsl";
 import { Color, type Node } from "three/webgpu";
-import { BUILDING_MATERIALS, FACADES } from "./config";
+import { BALCONY_TOLERANCE } from "./building-parts";
+import { BUILDING_MATERIALS, BUILDING_PARTS, FACADES } from "./config";
 import { physicalOnly } from "./materials";
 import { FACADE } from "../theme/model";
 import { gridLineD, tableCell, tableNoise } from "./noise";
@@ -228,6 +229,10 @@ export interface FacadeInput {
   kind: F;
   /** Where the fragment is along its face in window cells: bays, or half bays for paired windows. */
   cellU: F;
+  /** Where the fragment is along its face in window bays. */
+  bay: F;
+  /** 1 on the front or back of a box with balconies (theme/model.ts, `BALCONY_FACE`, #764), else 0. */
+  balcony: F;
   /** How high, in floors from the foot of its box. */
   up: F;
   /** The pane's place in its cell: u0, u1, v0, v1 (building-meshes.ts, `PANES`). */
@@ -321,6 +326,18 @@ export function facadeLook(i: FacadeInput): FacadeLook {
         .add(dyy.mul(dyy))
         .div(max(dvx.mul(dvx).add(dvy.mul(dvy)), 1e-14)),
     );
+    const dbx = dFdx(i.bay);
+    const dby = dFdy(i.bay);
+    const bayRaw = sqrt(
+      dax
+        .mul(dax)
+        .add(day.mul(day))
+        .div(max(dbx.mul(dbx).add(dby.mul(dby)), 1e-14)),
+    );
+    const bayMetres = clamp(bayRaw, 0.8, 12).toVar();
+    const fwBay = fwidth(i.bay).toVar();
+    // How far the fragment is from the camera, for the balconies painted where the parts near the camera are not.
+    const distance = length(positionWorld.sub(cameraPosition)).toVar();
     const cellMetres = clamp(cellRaw, F_.rooms.bayMetres[0], F_.rooms.bayMetres[1]).toVar();
     const floorMetres = clamp(floorRaw, F_.rooms.floorMetres[0], F_.rooms.floorMetres[1]).toVar();
     // A shop's sign board is its cell wide and its floor high: how many board heights wide it is, so its shapes keep theirs.
@@ -336,7 +353,12 @@ export function facadeLook(i: FacadeInput): FacadeLook {
     // A shopfront fades its own sign when it is small, and keeps its colours however far: a canvas going grey with distance would show.
     const shop = isKind(i.kind, [FACADE.shop]);
     const shown = select(shop, float(1), detail).toVar();
-    If(facadesOn.greaterThan(0.5).and(wallKind).and(i.up.greaterThan(0)).and(shown.greaterThan(0)), () => {
+    // Balconies on flats (#764) are painted where the balconies near the camera have faded out (building-parts.ts),
+    // and stay when a wall's other detail fades to Low's: a floor is still a few pixels tall there.
+    const far = smoothstep(float(BUILDING_PARTS.facade.drawWithin - BUILDING_PARTS.facade.fade), float(BUILDING_PARTS.facade.drawWithin), distance)
+      .mul(i.balcony)
+      .toVar();
+    If(facadesOn.greaterThan(0.5).and(wallKind).and(i.up.greaterThan(0)).and(shown.greaterThan(0).or(far.greaterThan(0))), () => {
       const u = fract(i.cellU);
       const v = fract(i.up);
       const r = i.rect;
@@ -537,7 +559,34 @@ export function facadeLook(i: FacadeInput): FacadeLook {
       const c = mix(colour, glassColour, glassShare);
       const rr = mix(rough, glassRough, glassShare);
       const mm = mix(metal, glassMetal, glassShare);
-      out.assign(vec4(mix(i.low.colour, c, shown), packFinish(mix(i.low.roughness, rr, shown), mix(i.low.metalness, mm, shown))));
+      const seen = vec3(mix(i.low.colour, c, shown)).toVar();
+      const seenRough = float(mix(i.low.roughness, rr, shown)).toVar();
+      const seenMetal = float(mix(i.low.metalness, mm, shown)).toVar();
+      // The balconies: in columns of whole window bays at least `span` wide, as the parts near the camera stand, a
+      // slab at each floor above the ground, a railing over the foot of the floor and a shadow under the slab above.
+      If(far.greaterThan(0), () => {
+        const P = BUILDING_PARTS.balconies;
+        const B = F_.balconies;
+        // building-parts.ts, `balconyGroup`.
+        const group = max(float(1), floor(float(P.span).div(bayMetres).sub(BALCONY_TOLERANCE)).add(1));
+        const columnMetres = bayMetres.mul(group);
+        const share = min(float(P.most), columnMetres.mul(P.width)).div(columnMetres);
+        const inColumn = pulse(i.bay.div(group), float(0.5).sub(share.mul(0.5)), float(0.5).add(share.mul(0.5)), fwBay.div(group));
+        const floorM = clamp(floorRaw, 2.4, 8);
+        const slabTop = float(B.slab).div(floorM);
+        const railTop = float(P.rail.height).div(floorM);
+        const aboveGround = select(floor(i.up).greaterThan(0.5), float(1), float(0));
+        const amount = far.mul(inColumn);
+        const slab = pulse(i.up, float(0), slabTop, fw.y).mul(aboveGround).mul(amount);
+        const rail = pulse(i.up, slabTop, railTop, fw.y).mul(aboveGround).mul(amount).mul(B.railCover);
+        const shade = pulse(i.up, float(1).sub(float(B.shadow).div(floorM)), float(1), fw.y).mul(amount).mul(B.shadowDark);
+        // Glass railings on a glass wall, as the parts near the camera have.
+        const railColour = i.dull(select(isKind(i.kind, [FACADE.curtain]), lin(B.glassRail), lin(B.railColour)));
+        seen.assign(mix(mix(seen, railColour, rail), i.dull(lin(B.slabColour)), slab).mul(float(1).sub(shade)));
+        seenRough.assign(mix(mix(seenRough, float(B.railRoughness), rail), float(B.slabRoughness), slab));
+        seenMetal.assign(mix(mix(seenMetal, float(B.railMetalness), rail), float(0), slab));
+      });
+      out.assign(vec4(seen, packFinish(seenRough, seenMetal)));
     });
     return out;
   })();

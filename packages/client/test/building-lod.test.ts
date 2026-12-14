@@ -6,7 +6,7 @@ import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-co
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
 import { LOOKS } from "../src/render/building-tint";
-import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, baseSurface, baysOn, simplify } from "../src/theme/model";
+import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, WALL_PARTS, balconyFace, baseSurface, baysOn, facadeKind, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
@@ -486,5 +486,55 @@ describe("the box form's boxes (issue #507)", () => {
     }
     // About two boxes a model: a box form near twice M2-13's, far under the simple form's hundred vertices a building.
     expect(boxes / models).toBeLessThan(3.5);
+  });
+});
+
+describe("balconies painted far from the camera (#764)", () => {
+  const fixed = { glass: 0x0a0b0c, paving: 0x999999, hedge: 0x336633, lawn: 0x557733, asphalt: 0x555555, concrete: 0xaaaaaa, fence: 0xeeeeee };
+  const flats = new ModelBuilder();
+  flats.box(-8, 8, 0, 30, -6, 6, SURFACE.wall, SURFACE.roof, { kind: FACADE.curtain, spacing: 1.6, floor: 3 }, WALL_PARTS.balconies);
+  const model = flats.build();
+  const extent = modelExtent(model.positions, model.surfaces, GROUND_SURFACES);
+  const item: MergedItem = { model, extent, x: 0, y: 0, z: 0, angle: 0.3, sx: 1, sz: 1, wall: 0x112233, roof: 0x445566, trim: 0xaabbcc, flat: 0x778899, look: LOOKS - 1, use: VACANT };
+
+  it("flag the front and back of a box with balconies, and neither of its ends", () => {
+    for (let v = 0; v < model.surfaces.length; v++) {
+      if (model.surfaces[v] !== SURFACE.wall) continue;
+      const stored = model.facades[v * 4 + 3] ?? 0;
+      const front = Math.abs(model.normals[v * 3 + 2] ?? 0) > 0.99;
+      expect(balconyFace(stored)).toBe(front);
+      expect(facadeKind(stored)).toBe(FACADE.curtain);
+    }
+  });
+
+  it("carry the flag in the simple form's floors, beside the use, and keep it when the use is rewritten", () => {
+    const a = mergeModels([item], fixed);
+    let flagged = 0;
+    for (let v = 0; v < model.surfaces.length; v++) {
+      const stored = model.facades[v * 4 + 3] ?? 0;
+      // The byte keeps only the kind and the look, which still fit.
+      expect((a.colours[v * 4 + 3] ?? 0) % KINDS).toBe(facadeKind(stored));
+      const split = splitFacadeUse(a.facades?.[v * 2 + 1] ?? 0);
+      expect(split.use).toBe(VACANT);
+      expect(split.balcony).toBe(balconyFace(stored));
+      expect(split.up).toBeCloseTo(model.facades[v * 4 + 1] ?? 0, 4);
+      if (split.balcony) flagged++;
+    }
+    expect(flagged).toBeGreaterThan(0);
+    setMergedUse("simple", a, 0, model.surfaces.length, ABANDONED);
+    for (let v = 0; v < model.surfaces.length; v++) {
+      const split = splitFacadeUse(a.facades?.[v * 2 + 1] ?? 0);
+      expect(split.use).toBe(ABANDONED);
+      expect(split.balcony).toBe(balconyFace(model.facades[v * 4 + 3] ?? 0));
+    }
+  });
+
+  it("carry the flag on the box form's front and back sides", () => {
+    const masses = massesOf(model, GROUND_SURFACES, BUILDINGS.boxes);
+    const sides = masses.flatMap((m) => m.sides).filter((s) => s.kind === FACADE.curtain);
+    expect(sides.filter((s) => s.balcony).length).toBe(2);
+    const boxes = mergeBoxes([{ ...item, masses }], fixed);
+    expect([...(boxes.facades ?? [])].filter((_, k) => k % 2 === 1).some((y) => splitFacadeUse(y).balcony)).toBe(true);
+    for (let k = 3; k < boxes.colours.length; k += 4) expect((boxes.colours[k] ?? 0) % KINDS).toBeLessThan(KINDS);
   });
 });

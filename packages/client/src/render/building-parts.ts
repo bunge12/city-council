@@ -150,6 +150,17 @@ export function roofKits(id: number, roofs: Float32Array | undefined, solids: Fl
   return out;
 }
 
+/**
+ * How far over a whole number of window bays a balcony's `span` may come and still take that many: the parts near
+ * the camera and the balconies the facade shader paints far from it (facades.ts, #764) count a balcony's bays alike.
+ */
+export const BALCONY_TOLERANCE = 0.02;
+
+/** How many window bays `bay` metres wide one balcony spans: as few as make it `BUILDING_PARTS.balconies.span` wide. */
+export function balconyGroup(bay: number): number {
+  return Math.max(1, Math.floor(BUILDING_PARTS.balconies.span / bay - BALCONY_TOLERANCE) + 1);
+}
+
 /** Which columns of balconies a building takes, by `BUILDING_PARTS.balconies.patterns`. */
 type Pattern = keyof typeof BUILDING_PARTS.balconies.patterns;
 
@@ -218,11 +229,11 @@ export function facadeParts(id: number, walls: Float32Array | undefined, sx: num
       }
     }
     // A balcony spans as many window bays as it takes to be `span` wide, so narrow glass and banded bays still take
-    // balconies one flat wide; its columns are centred on the front.
-    const group = bays > 0 ? Math.max(1, Math.ceil(B.span / bay - 1e-6)) : 1;
+    // balconies one flat wide; its columns run from the face's start, as the facade shader paints them far away.
+    const group = bays > 0 ? balconyGroup(bay) : 1;
     const columns = Math.floor(bays / group);
     const column = bay * group;
-    const offset = x0 + ((bays - columns * group) * bay) / 2;
+    const offset = x0;
     if (flags & WALL_PARTS.balconies && columns > 0 && column >= B.least / B.width) {
       const bw = Math.min(B.most, column * B.width);
       // Glass walls take glass railings; others take metal or glass by the building's roll.

@@ -1958,6 +1958,14 @@ export const FACADES = {
     warble: 0.08,
   },
   /**
+   * Balconies painted on the front and back of flats (#764), for walls too far away for the balconies near the camera
+   * (`BUILDING_PARTS.balconies`, whose columns, widths and railing height they share, and whose fade they take over
+   * from: they come in as the parts go). They stay where the rest of a wall's detail has faded to Low's. At each floor above the ground a slab `slab` metres thick in `slabColour`, a
+   * railing over `railCover` of what is behind it, metal in `railColour` or, on a glass wall, glass in `glassRail`, with
+   * `railRoughness` and `railMetalness`, and a shadow `shadow` metres deep under each slab, darker by `shadowDark`.
+   */
+  balconies: { slab: 0.24, slabColour: 0xd8d3ca, slabRoughness: 0.85, railColour: 0x3b3f44, glassRail: 0xa8c0c9, railCover: 0.6, railRoughness: 0.4, railMetalness: 0.5, shadow: 0.4, shadowDark: 0.4 },
+  /**
    * Shopfronts (`storefront`): the glass in a dark metal frame `frame`
    * thick, with a mullion down the middle of each bay and a transom bar
    * `transom` of the way up the glass, over a stall riser in the wall's

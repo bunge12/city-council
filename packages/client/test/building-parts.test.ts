@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES } from "@city-council/sim";
 import { BUILDING_PARTS, VISUAL_FEATURES, featureOn } from "../src/render/config";
-import { PART, PART_STRIDE, facadeParts, roofKits, type PartColours } from "../src/render/building-parts";
+import { PART, PART_STRIDE, balconyGroup, facadeParts, roofKits, type PartColours } from "../src/render/building-parts";
 import { roofCode } from "../src/render/roofs";
 import { BALCONY_REACH, FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
@@ -156,10 +156,9 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
           if (!((flags ?? 0) & WALL_PARTS.balconies)) continue;
           const bays = Math.floor((((x1 ?? 0) - (x0 ?? 0)) / (spacing ?? 1)) * sx + 0.5);
           const bay = (((x1 ?? 0) - (x0 ?? 0)) * sx) / bays;
-          // A balcony spans whole bays, at least `span` wide, its columns centred on the front.
-          const group = Math.max(1, Math.ceil(B.span / bay - 1e-6));
-          const columns = Math.floor(bays / group);
-          const offset = (x0 ?? 0) * sx + ((bays - columns * group) * bay) / 2;
+          // A balcony spans whole bays, at least `span` wide, its columns from the face's start.
+          const group = balconyGroup(bay);
+          const offset = (x0 ?? 0) * sx;
           const one = walls.slice(o, o + WALL_STRIDE);
           one[9] = WALL_PARTS.balconies;
           for (const p of parts(facadeParts(3, one, sx, sz, COLOURS))) {
@@ -174,7 +173,7 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
             const column = (p.x - offset) / (bay * group) - 0.5;
             expect(Math.abs(column - Math.round(column)), label).toBeLessThan(1e-3);
             expect(p.w, label).toBeLessThanOrEqual(bay * group);
-            expect(p.w, label).toBeGreaterThanOrEqual(Math.min(B.most, B.span * B.width) - 1e-3);
+            expect(p.w, label).toBeGreaterThanOrEqual(Math.min(B.most, (B.span - 0.1) * B.width));
             const front = Math.abs(p.z - p.d / 2 - (z1 ?? 0) * sz) < 1e-3;
             const back = Math.abs(p.z + p.d / 2 - (z0 ?? 0) * sz) < 1e-3;
             expect(front || back, label).toBe(true);
