@@ -115,8 +115,8 @@ export default defineConfig({
       // 30,000 segment specs that came from the roads project, which ask
       // for headed Chromium themselves (see cells-scale.spec.ts). Each spec writes its
       // figures to test-results/perf/, which .github/workflows/perf.yml sets
-      // beside main's. It does not gate a merge: CI runs it nightly, after
-      // each push to main and on pull requests that touch the renderer or
+      // beside main's. It does not gate a merge: CI runs it nightly and on
+      // pull requests that touch the renderer or
       // carry the `perf` label. It starts after the walkthrough so nothing
       // else shares the machine while it measures; run it alone with
       // `pnpm e2e --project perf --no-deps`. With SCALE_WEBGPU set, the
