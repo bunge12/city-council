@@ -24,11 +24,11 @@ import { LAB_CITY_SCENE_NAMES, labCityScenes, type LabScene, type Vec3 } from ".
 // its runner's limit, so #711 made a file for each preset and one for the
 // scale city. By December 2026 High's file took 89 minutes on a fast runner,
 // 75 of them on WebGPU, and ran into its job's 90 (#782). Now Balanced and
-// High have a file for each backend, look-lab-balanced-webgpu,
-// -balanced-webgl2, -high-webgl2, and High's WebGPU scenes are in two,
+// High each have a file for WebGL 2, look-lab-balanced-webgl2 and
+// -high-webgl2, and two for WebGPU, look-lab-balanced-webgpu-1 and -2 and
 // look-lab-high-webgpu-1 and -2, every other scene each. Low is
 // look-lab-low.spec.ts and the scale city look-lab-scale.spec.ts, both
-// backends in each. perf.yml deals the files out to five runners.
+// backends in each. perf.yml deals the files out to six runners.
 //
 // What CI can count for each picture, read from the renderer after a frame
 // (`view.frameFigures()`, the next frame of the loop), goes to figures.json beside them, with the

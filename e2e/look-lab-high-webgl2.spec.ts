@@ -3,9 +3,9 @@ import { drawLabScene, LAB_PAGE, labBackend, leftOut } from "./look-lab";
 import { LAB_CITY_SCENE_NAMES } from "./look-lab-scenes";
 
 // The look lab's lab city at High on WebGL 2: one test for each scene (#711).
-// e2e/look-lab.ts has the lab and the list of its spec files. Each backend of
-// Balanced and High has a file of its own, and High's WebGPU scenes two, so
-// perf.yml can deal them out to more than one runner (#782).
+// e2e/look-lab.ts has the lab and the list of its spec files. Balanced and
+// High have a file for WebGL 2 and two for WebGPU, so perf.yml can deal them
+// out to more than one runner (#782).
 
 test.use(LAB_PAGE);
 
