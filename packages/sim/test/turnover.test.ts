@@ -43,7 +43,7 @@ import { popIndexOf } from "../src/pops/where";
 import { enqueue } from "../src/commands";
 import { submit } from "./seen-ends";
 import { holdDemand } from "./demand-helper";
-import { expectReplay, replayFixture, type ReplayFixture } from "./replay-helper";
+import { expectReplay, type ReplayFixture } from "./replay-helper";
 import { withValue } from "./with-value";
 import popsJson from "../balance/pops.json" with { type: "json" };
 import fixtureJson from "./fixtures/replay/turnover.json" with { type: "json" };
@@ -596,7 +596,8 @@ describe("replay fixture turnover", () => {
       }
       return state;
     });
+    // The fixture's hash is the uninterrupted replay's, which the test above
+    // proves, so the replay is not run again here (#751).
     expect(hashState(state)).toBe(fixture.hash);
-    expect(hashState(state)).toBe(hashState(replayFixture(fixture)));
   });
 });

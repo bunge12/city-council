@@ -6,7 +6,8 @@
 //   node scripts/ci-plan.mjs ci --event pull_request --changed changed.txt
 //   node scripts/ci-plan.mjs ci --event push --changed changed.txt
 //   node scripts/ci-plan.mjs deploy
-//   node scripts/ci-plan.mjs --list pull_request|push|deploy
+//   node scripts/ci-plan.mjs nightly
+//   node scripts/ci-plan.mjs --list pull_request|push|deploy|nightly
 //   node scripts/ci-plan.mjs --check
 //
 // `ci` prints the `changes` job's outputs, a `name=value` line each:
@@ -16,12 +17,14 @@
 // - measure: whether the soak and bench run. On main they always do. On a
 //   pull request only when it changes something they run or measure
 //   (`MEASURED` below), or the toolchain every job uses.
-// - runners: the e2e job's matrix, as JSON. main runs every walkthrough on
-//   both backends. A pull request runs the newest milestone's on both, and
-//   the older ones on WebGL 2 only, together on one runner.
+// - runners: the e2e job's matrix, as JSON. A pull request and a push to
+//   main run the same runners: the newest milestone's walkthrough on both
+//   backends, and the older ones on WebGL 2 only, together on one runner.
+//   The older ones on WebGPU run in nightly.yml (issue #749).
 //
 // With no --changed file, as for a push with no commit before it, every
-// file counts as changed. `deploy` prints deploy.yml's walkthrough runners.
+// file counts as changed. `deploy` prints deploy.yml's walkthrough runners,
+// and `nightly` nightly.yml's.
 // `--list` prints a context's runners and the command each runs. `--check`,
 // in `pnpm lint`, proves the soak and bench filter covers every file they
 // import and that the plan decides as below.
@@ -81,8 +84,12 @@ const CHROMIUM = [1, 2, 3, 4, 5, 6].map((i) => ({ id: `chromium-${i}`, project: 
 // sim or to any of the client but its sounds can change them (issue #558).
 const ROADS = [1, 2, 3].map((i) => ({ id: `roads-${i}`, project: "roads", files: `${i}/3`, args: "--no-deps --workers=1", timeout: JOB_MINUTES }));
 
-// The walkthroughs on main, each on runners of its own: each runs on WebGPU
-// in software, which takes most of a runner's CPU. A runner without `files`
+// Every walkthrough runner, each on a machine of its own: WebGPU in software
+// takes most of a runner's CPU. CI runs the newest milestone's from here on
+// a pull request and on main; nightly.yml runs the older milestones' WebGPU
+// tests from here (`nightlyRunners`), and deploy.yml picks M0 and the
+// newest (`deployRunners`). Until #749 every push to main ran them all,
+// about 60 runner-minutes a merge more. A runner without `files`
 // gives its Playwright run's time limit in `limit`, in minutes.
 // scripts/check-e2e-timeouts.mjs holds it to every attempt of its longest
 // test plus two minutes, and to three minutes under the job's limit. The
@@ -162,22 +169,40 @@ export function olderWebglRunner(newest = NEWEST_MILESTONE) {
   };
 }
 
-/** Every runner of ci.yml's e2e job on a push to main. */
+/**
+ * Every runner of ci.yml's e2e job on a push to main: the same as on a pull
+ * request (issue #749). Each merge to main used about 520 runner-minutes
+ * with every walkthrough on both backends and perf.yml beside it, and the
+ * repository gets 20 jobs at a time, so pull requests waited up to 50
+ * minutes behind a merge for their first job.
+ */
 export function mainRunners() {
-  return [...CHROMIUM, ...ROADS, ...MAIN_WALKTHROUGH_RUNNERS.map(walkthroughRunner)];
+  return pullRequestRunners();
 }
 
 /**
  * Every runner of ci.yml's e2e job on a pull request: the chromium and
  * roads runners, the newest milestone's walkthrough runners, and one runner
- * for the older milestones on WebGL 2. Their WebGPU tests run on main, on
- * the same commit after it merges; on WebGL 2 the four of them take about
- * as long as the M3 walkthrough on WebGPU alone.
+ * for the older milestones on WebGL 2. Their WebGPU tests run at night
+ * (`nightlyRunners`); on WebGL 2 the four of them take about as long as the
+ * M3 walkthrough on WebGPU alone.
  */
 export function pullRequestRunners() {
   const newest = MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone === NEWEST_MILESTONE).map(walkthroughRunner);
   const older = olderWebglRunner();
   return [...CHROMIUM, ...ROADS, ...newest, ...(older ? [older] : [])];
+}
+
+/**
+ * nightly.yml's walkthroughs: the older milestones on WebGPU, which no run
+ * of ci.yml takes (issue #749). A WebGPU-only break in one of them shows the
+ * next morning, in the issue titled "Nightly failed", rather than on the
+ * commit that made it.
+ */
+export function nightlyRunners() {
+  return MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone < NEWEST_MILESTONE && r.backends.includes("webgpu")).map((r) =>
+    walkthroughRunner({ ...r, id: `walkthrough-m${r.milestone}-webgpu`, backends: ["webgpu"] }),
+  );
 }
 
 /**
@@ -313,7 +338,15 @@ export function checkProblems() {
   const main = ids(mainRunners());
   const pr = ids(pullRequestRunners());
   const older = olderWebglRunner();
-  if (pr === main || !older || !pr.includes(older.id) || main.includes(older.id)) problems.push("ci-plan self-test: a pull request and main should run different walkthrough runners");
+  if (pr !== main || !older || !pr.includes(older.id)) problems.push("ci-plan self-test: a pull request and main should run the same runners, the older milestones on WebGL 2 among them");
+  // Every walkthrough test runs on main or at night, and only one of them.
+  const nightly = nightlyRunners();
+  for (const w of WALKTHROUGHS) {
+    for (const title of [w.webgpu, w.webgl]) {
+      const where = [...mainRunners(), ...nightly].filter((r) => r.tests?.includes(title)).length;
+      if (where !== 1) problems.push(`ci-plan self-test: "${title}" runs on ${where} runners of main and the nightly run, not one`);
+    }
+  }
   if (older && older.tests.some((t) => !WALKTHROUGHS.some((w) => w.webgl === t && w.milestone < NEWEST_MILESTONE))) problems.push("ci-plan self-test: the older milestones' runner runs more than their WebGL 2 tests");
   if (!new RegExp(older?.grep ?? "^$", "i").test("M0 walkthrough (webgl)") || new RegExp(older?.grep ?? "", "i").test("M0 walkthrough (webgpu)")) problems.push("ci-plan self-test: the older milestones' -g pattern does not pick M0 on WebGL 2 alone");
   const deploy = deployRunners();
@@ -338,7 +371,7 @@ function main() {
   }
   if (args[0] === "--list") {
     const context = args[1] ?? "pull_request";
-    const runners = context === "deploy" ? deployRunners() : context === "push" ? mainRunners() : pullRequestRunners();
+    const runners = context === "deploy" ? deployRunners() : context === "nightly" ? nightlyRunners() : context === "push" ? mainRunners() : pullRequestRunners();
     for (const r of runners) {
       // The command to run its share on this machine, as CONTRIBUTING.md gives it.
       const command = r.files
@@ -350,6 +383,10 @@ function main() {
   }
   if (args[0] === "deploy") {
     console.log(`walkthroughs=${JSON.stringify(deployRunners().map(matrixEntry))}`);
+    return;
+  }
+  if (args[0] === "nightly") {
+    console.log(`walkthroughs=${JSON.stringify(nightlyRunners().map(matrixEntry))}`);
     return;
   }
   if (args[0] === "ci") {
@@ -374,7 +411,7 @@ function main() {
     console.log(`runners=${JSON.stringify(decided.runners.map(matrixEntry))}`);
     return;
   }
-  console.error("usage: node scripts/ci-plan.mjs ci --event <event> [--changed <file>] | deploy | --list <pull_request|push|deploy> | --check");
+  console.error("usage: node scripts/ci-plan.mjs ci --event <event> [--changed <file>] | deploy | nightly | --list <pull_request|push|deploy|nightly> | --check");
   process.exit(1);
 }
 

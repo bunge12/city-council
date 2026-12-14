@@ -226,8 +226,11 @@ export async function drawScenes(page: Page, testInfo: TestInfo, backend: string
           await settle(page);
           const cars = await carsStand(page);
           await settle(page);
-          const first = await canvasShot(page);
+          // Before either picture: a counted frame draws every shadow map again where the camera stands (#761). A map
+          // kept from the camera before, within its margin, holds the same shadows a texel or so off, so a picture
+          // taken before it differed from one taken after by a pixel or two, and depended on the scene before.
           const figures = await page.evaluate(async () => (await window.cityCouncil.view).frameFigures());
+          const first = await canvasShot(page);
           const second = await canvasShot(page);
           writeFileSync(`${OUT}/${file}`, first);
           await testInfo.attach(file, { path: `${OUT}/${file}`, contentType: "image/png" });

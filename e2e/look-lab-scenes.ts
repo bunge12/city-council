@@ -64,13 +64,16 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "district"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "district"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
   const midZ = (DOWNTOWN.z0 + DOWNTOWN.z1) / 2;
   const site = lotMiddle(state, siteBuilding(state));
   const f = FLYOVER;
+  const across = (MIXED_STREET.z0 + MIXED_STREET.z1) / 2;
+  const comingIn = (back: number) =>
+    camera(`in-${back}`, `${back} m west of the mixed street, 45 m up, looking east at its flats`, MIXED_STREET.x - back, across, 45, MIXED_STREET.x + 12, across, 12);
   return [
     {
       name: "downtown",
@@ -121,12 +124,17 @@ export function labCityScenes(state: SimState): LabScene[] {
       about: "A street across seed 2026's inlet on a bridge, the banks sloping down to the water",
       cameras: [camera("bridge", "From the west bank, across the bridge", BRIDGE.x0 - 80, BRIDGE.z + 160, 35, (BRIDGE.x0 + BRIDGE.x1) / 2, BRIDGE.z)],
     },
+    // Two scenes of two cameras, not one of four: a camera takes up to five minutes on WebGPU in software, and four
+    // ran past the test's limit on every runner (#761).
     {
       name: "parts",
-      about: "The camera coming in toward the mixed street's flats from the west over the houses, where the parts near the camera fade in (M5.5-13)",
-      cameras: [320, 250, 210, 170].map((back) =>
-        camera(`in-${back}`, `${back} m west of the mixed street, 45 m up, looking east at its flats`, MIXED_STREET.x - back, (MIXED_STREET.z0 + MIXED_STREET.z1) / 2, 45, MIXED_STREET.x + 12, (MIXED_STREET.z0 + MIXED_STREET.z1) / 2, 12),
-      ),
+      about: "The camera coming in toward the mixed street's flats from the west over the houses, where the roof kits fade in (M5.5-13)",
+      cameras: [320, 250].map(comingIn),
+    },
+    {
+      name: "parts-near",
+      about: "The camera coming in toward the mixed street's flats from the west over the houses, where the cornices and balconies fade in (M5.5-13)",
+      cameras: [210, 170].map(comingIn),
     },
     {
       name: "district",
