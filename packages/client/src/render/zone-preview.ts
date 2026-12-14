@@ -32,7 +32,7 @@ export interface ZoneMarkEdge {
 /**
  * One quad a cell, shrunk around its centre by `inset` so neighbouring
  * cells read apart, lifted `lift` metres over the ground. With `edge`, each
- * cell is a frame in the edge's colour with the cell's own colour inside it
+ * cell is a ring in the edge's colour with the cell's own colour inside it
  * (M5.5-17): the cell's colour is the zone's, which can be close to the
  * ground under it, and the frame is what stands apart from every ground. The
  * building marks (building-marks.ts) draw lots the same way, with no frame.
@@ -44,31 +44,49 @@ export function buildZoneMarks(
   lift: number = ZONE_PREVIEW.lift,
   edge: ZoneMarkEdge | null = null,
 ): ZoneMarkArrays {
-  const quads = edge ? 2 : 1;
-  const positions = new Float32Array(marks.length * 12 * quads);
-  const colours = new Float32Array(marks.length * 12 * quads);
-  const indices = new Uint32Array(marks.length * 6 * quads);
+  // A cell is 4 corners and 2 triangles; a frame round it 8 corners, its outer and inner edges, and 8 triangles.
+  const verts = edge ? 12 : 4;
+  const tris = edge ? 10 : 2;
+  const positions = new Float32Array(marks.length * verts * 3);
+  const colours = new Float32Array(marks.length * verts * 3);
+  const indices = new Uint32Array(marks.length * tris * 3);
   const edgeRgb = edge ? linearRgb(edge.colour) : null;
-  let q = 0;
-  const quad = (c: readonly number[], cx: number, cz: number, k: number, rgb: ArrayLike<number>) => {
+  let v = 0;
+  let t = 0;
+  /** Adds the cell's corners shrunk to `k` around its middle in `rgb`, and returns the first one's number. */
+  const corners = (c: readonly number[], cx: number, cz: number, k: number, rgb: ArrayLike<number>): number => {
+    const first = v;
     for (let i = 0; i < 4; i++) {
       const x = cx + ((c[i * 2] ?? 0) - cx) * k;
       const z = cz + ((c[i * 2 + 1] ?? 0) - cz) * k;
-      const v = q * 4 + i;
       positions.set([x, height(x, z) + lift, z], v * 3);
       colours.set(rgb, v * 3);
+      v++;
     }
-    const v0 = q * 4;
-    indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], q * 6);
-    q++;
+    return first;
+  };
+  const triangle = (a: number, b: number, c: number) => {
+    indices.set([a, b, c], t * 3);
+    t++;
   };
   for (const m of marks) {
     const c = m.corners;
     const cx = ((c[0] ?? 0) + (c[2] ?? 0) + (c[4] ?? 0) + (c[6] ?? 0)) / 4;
     const cz = ((c[1] ?? 0) + (c[3] ?? 0) + (c[5] ?? 0) + (c[7] ?? 0)) / 4;
-    // The frame first, then the cell's colour over it: one mesh draws its triangles in order.
-    if (edge && edgeRgb) quad(c, cx, cz, inset, edgeRgb);
-    quad(c, cx, cz, edge ? inset - 2 * edge.width : inset, linearRgb(m.colour));
+    const inner = edge ? inset - 2 * edge.width : inset;
+    if (edge && edgeRgb) {
+      // A ring between the outer and inner edges, so the cell's colour inside it is drawn over the ground and not over the frame.
+      const o = corners(c, cx, cz, inset, edgeRgb);
+      const n = corners(c, cx, cz, inner, edgeRgb);
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        triangle(o + i, o + j, n + j);
+        triangle(o + i, n + j, n + i);
+      }
+    }
+    const f = corners(c, cx, cz, inner, linearRgb(m.colour));
+    triangle(f, f + 1, f + 2);
+    triangle(f, f + 2, f + 3);
   }
   return { positions, colours, indices };
 }

@@ -29,8 +29,10 @@ import { linearRgb } from "../src/render/road-geometry";
 // between presets is the ground under it: Low's terrain bands against
 // Balanced's and High's ground cover, Low's flat water against the water
 // material's shallows and depths. Each ground is taken in full sun and in
-// shade (`MARK_CONTRAST.light`), and the mark laid over it at its opacity,
-// in linear light as the blend draws it. The mark must then differ from the
+// shade (`MARK_CONTRAST.light`), and the mark laid over it at its opacity
+// in linear light. That is an approximation: at Balanced and High the ground
+// is tone mapped and graded before the mark goes over it, which is more than
+// a scale, and the sun and shade bounds stand in for it. The mark must then differ from the
 // bare ground by at least `MARK_CONTRAST.least` in OKLab, a perceptual
 // colour space where 0.1 is a plain difference and 0.02 about the least an
 // eye tells apart. The zone preview's cells are drawn in the zones'
@@ -78,7 +80,7 @@ interface Mark {
   opacity: number;
 }
 
-/** Every tool preview and mark, at the opacity it is drawn at. */
+/** Every tool preview and mark, at each opacity it is drawn at. */
 function marks(): Mark[] {
   const out: Mark[] = [];
   const add = (group: string, colours: Record<string, number>, opacity: number) => {
@@ -96,8 +98,18 @@ function marks(): Mark[] {
   add("ROUTE_LINE", { core: ROUTE_LINE.coreColour, casing: ROUTE_LINE.casingColour }, 1);
   add("MAP_PINS", { car: MAP_PINS.car, origin: MAP_PINS.origin, destination: MAP_PINS.destination }, 1);
   add("CONNECTION_MARKS", { disc: CONNECTION_MARKS.disc }, CONNECTION_MARKS.opacity);
+  // Dimmed on purpose, and held to half the figure (MARK_CONTRAST.faint): what is sent and waiting for the sim, and the
+  // route where something stands in front of it. A plan's fill, at PLAN_OUTLINES.fillOpacity, is a wash under its
+  // dashes that keeps the plan's place at district zoom: the dashes over it are the mark, and are checked.
+  add("ZONE_PREVIEW.pending", { erase: ZONE_PREVIEW.erase, edge: ZONE_PREVIEW.edge.colour }, ZONE_PREVIEW.pendingOpacity);
+  add("LANDMARK_PREVIEW.pending", { ok: LANDMARK_PREVIEW.ok, refused: LANDMARK_PREVIEW.refused }, LANDMARK_PREVIEW.pendingOpacity);
+  add("BUILDING_MARKS.pending", { clear: BUILDING_MARKS.clear }, BUILDING_MARKS.pendingOpacity);
+  add("ROUTE_LINE.hidden", { core: ROUTE_LINE.coreColour }, ROUTE_LINE.hiddenOpacity);
   return out;
 }
+
+/** Whether `mark` stands back on purpose: named in `MARK_CONTRAST.faint`, or a group of it is. */
+const isFaint = (mark: Mark): boolean => MARK_CONTRAST.faint.some((f) => mark.name === f || mark.name.startsWith(`${f}.`));
 
 /** How far `mark` drawn over `ground` lit by `light` stands from the ground alone. */
 function standsApart(mark: Mark, ground: number, light: number): number {
@@ -118,15 +130,21 @@ describe("the tool marks against the ground at every preset (M5.5-17)", () => {
     expect(ZONE_PREVIEW.inset - 2 * ZONE_PREVIEW.edge.width).toBeGreaterThan(0.5);
   });
 
-  it("draws a cell's frame first and its colour inside it, and a lot with no frame as before", () => {
+  it("draws a cell's frame as a ring round its colour, and a lot with no frame as before", () => {
     const cell = { corners: [0, 0, 10, 0, 10, 10, 0, 10], colour: 0x458507 };
     const framed = buildZoneMarks([cell], () => 0, 0.9, 0.3, ZONE_PREVIEW.edge);
-    expect(framed.indices.length).toBe(12);
+    // Eight triangles of ring and two of colour, none of them over another.
+    expect(framed.indices.length).toBe(30);
+    expect(framed.positions.length).toBe(36);
+    const inner = 5 - 5 * (0.9 - 2 * ZONE_PREVIEW.edge.width);
     expect([...framed.colours.slice(0, 3)]).toEqual([...new Float32Array(linearRgb(ZONE_PREVIEW.edge.colour))]);
-    expect([...framed.colours.slice(12, 15)]).toEqual([...new Float32Array(linearRgb(cell.colour))]);
-    // The frame's corner at 0.9 of the cell, the colour's at 0.9 less the frame on each side.
     expect(framed.positions[0]).toBeCloseTo(0.5);
-    expect(framed.positions[12]).toBeCloseTo(5 - 5 * (0.9 - 2 * ZONE_PREVIEW.edge.width));
+    expect(framed.positions[12]).toBeCloseTo(inner);
+    expect([...framed.colours.slice(24, 27)]).toEqual([...new Float32Array(linearRgb(cell.colour))]);
+    expect(framed.positions[24]).toBeCloseTo(inner);
+    // The colour's two triangles use only its own corners, 8 to 11.
+    expect([...framed.indices.slice(24)].every((i) => i >= 8)).toBe(true);
+    expect([...framed.indices.slice(0, 24)].every((i) => i < 8)).toBe(true);
     const plain = buildZoneMarks([cell], () => 0, 0.9, 0.3);
     expect(plain.indices.length).toBe(6);
     expect(plain.positions[0]).toBeCloseTo(0.5);
@@ -142,7 +160,7 @@ describe("the tool marks against the ground at every preset (M5.5-17)", () => {
     it(`keeps every mark apart from asphalt, sidewalk, grass, sand and water at ${preset}`, () => {
       const failures: string[] = [];
       for (const mark of marks()) {
-        if ((MARK_CONTRAST.faint as readonly string[]).includes(mark.name)) continue;
+        if (isFaint(mark)) continue;
         for (const [kind, colours] of Object.entries(grounds(preset))) {
           for (const [name, ground] of Object.entries(colours)) {
             for (const [lit, light] of Object.entries(MARK_CONTRAST.light)) {
@@ -156,9 +174,9 @@ describe("the tool marks against the ground at every preset (M5.5-17)", () => {
     });
   }
 
-  it("holds the faint marks, which stand back on purpose, to half the least", () => {
+  it("holds the faint and dimmed marks, which stand back on purpose, to half the least", () => {
     for (const preset of PRESETS) {
-      for (const mark of marks().filter((m) => (MARK_CONTRAST.faint as readonly string[]).includes(m.name))) {
+      for (const mark of marks().filter(isFaint)) {
         for (const colours of Object.values(grounds(preset))) {
           for (const ground of Object.values(colours)) {
             for (const light of Object.values(MARK_CONTRAST.light)) {

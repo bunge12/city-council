@@ -814,14 +814,26 @@ export const CONNECTION_MARKS = {
  * taken lit at `sun` and at `shade`, shares of its colour in linear light,
  * as bounds: in the look lab's shore and house street pictures (#670) flat
  * meadow in the sun drew at 0.7 to 0.8 of its colour at Low and Balanced,
- * and ground in a building's shadow well under half. `faint` marks stand back
- * on purpose, as the hover over a lot and the faint guide lines from nearby
- * nodes, and are held to half of `least`.
+ * and ground in a building's shadow well under half. A scale stands in for
+ * the tone mapping and grade the ground goes through at Balanced and High,
+ * which the marks drawn over them do not. `faint` marks stand back on
+ * purpose and are held to half of `least`: the hover over a lot, the faint
+ * guide lines from nearby nodes, and each mark at its dimmed opacity, sent
+ * and waiting for the sim, or behind a building (the route). A plan's fill
+ * is a wash under its dashes and is not checked; its dashes are.
  */
 export const MARK_CONTRAST = {
   least: 0.1,
   light: { sun: 1, shade: 0.3 },
-  faint: ["BUILDING_MARKS.hover", "SNAP_MARKS.line", "ROAD_PREVIEW.pending"],
+  faint: [
+    "BUILDING_MARKS.hover",
+    "SNAP_MARKS.line",
+    "ROAD_PREVIEW.pending",
+    "ZONE_PREVIEW.pending",
+    "LANDMARK_PREVIEW.pending",
+    "BUILDING_MARKS.pending",
+    "ROUTE_LINE.hidden",
+  ],
 } as const;
 
 /** The graphics presets, cheapest first. Presentation only: no preset changes the sim. */
