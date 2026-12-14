@@ -35,7 +35,7 @@ for (const { name, url, backend } of [
     const status = await openPage(page, url, 15_000);
     expect(status.backend).toMatch(backend);
     // readyMs is printed below, not held to the M0 exit test's 5 seconds. This
-    // is a headless copy of walkthrough.spec.ts step 1 without the throttled
+    // is a headless copy of m0-walkthrough.ts step 1 without the throttled
     // line, and on a slow CI runner it left 1.7 times headroom (issue #154).
     // A new city opens on an outside connection (issue M1-16). Look at the whole map.
     await setCamera(page, WHOLE_MAP.position, WHOLE_MAP.target);

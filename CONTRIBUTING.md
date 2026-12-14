@@ -31,7 +31,7 @@ pnpm soak    one hour of game time at 4x, headless; writes packages/client/soak-
 pnpm look    the look lab and its contact sheet; --before <ref> pairs each picture with the ref's
 ```
 
-`e2e/walkthrough.spec.ts` is the M0 exit test. It runs in its own Playwright project against a production build, once on WebGPU and once with `?webgl`, and saves a screenshot of each step under `walkthrough-screenshots/`. It opens a real browser window, because headless Chromium cannot show a WebGPU canvas. On Linux without a display, run the e2e suite under `xvfb-run -a`. To check the deployed game, point the walkthrough at it:
+`e2e/m0-walkthrough.ts` is the M0 exit test. It runs in its own Playwright project against a production build, once on WebGPU (`e2e/walkthrough.spec.ts`) and once with `?webgl` (`e2e/webgl-walkthrough.spec.ts`), each spec file in a browser of its own so step 1 times a first visit (#772), and saves a screenshot of each step under `walkthrough-screenshots/`. It opens a real browser window, because headless Chromium cannot show a WebGPU canvas. On Linux without a display, run the e2e suite under `xvfb-run -a`. To check the deployed game, point the walkthrough at it:
 
 ```
 BASE_URL=https://bunge12.github.io/city-council/ pnpm e2e --project walkthrough

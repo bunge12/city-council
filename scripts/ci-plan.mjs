@@ -43,7 +43,7 @@ const read = (path) => readFileSync(join(rootDir, path), "utf8");
 // and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number.
 export const NEWEST_MILESTONE = 5;
 
-// Each milestone's walkthrough: its spec file, the title of each backend's
+// Each milestone's walkthrough: its spec file (for M0, the WebGL 2 one), the title of each backend's
 // test as Playwright lists it, and the minutes its WebGL 2 test takes on a
 // slow CI runner, which plans the pull request runner that packs the older
 // milestones together. M0 and M1 are what both of their variants took
@@ -53,7 +53,7 @@ export const NEWEST_MILESTONE = 5;
 // same speed"). scripts/check-e2e-timeouts.mjs fails when a title is not one
 // Playwright lists.
 export const WALKTHROUGHS = [
-  { milestone: 0, spec: "walkthrough.spec.ts", webgpu: "M0 walkthrough (webgpu)", webgl: "M0 walkthrough (webgl)", webglMinutes: 2.3 },
+  { milestone: 0, spec: "webgl-walkthrough.spec.ts", webgpu: "M0 walkthrough (webgpu)", webgl: "M0 walkthrough (webgl)", webglMinutes: 2.3 },
   { milestone: 1, spec: "m1-walkthrough.spec.ts", webgpu: "M1 walkthrough (webgpu)", webgl: "M1 walkthrough (webgl)", webglMinutes: 7 },
   { milestone: 2, spec: "m2-walkthrough.spec.ts", webgpu: "M2 walkthrough (webgpu)", webgl: "M2 walkthrough (webgl)", webglMinutes: 6 },
   { milestone: 3, spec: "m3-walkthrough.spec.ts", webgpu: "M3 walkthrough (webgpu)", webgl: "M3 walkthrough (webgl)", webglMinutes: 5.2 },
@@ -95,7 +95,10 @@ const ROADS = [1, 2, 3].map((i) => ({ id: `roads-${i}`, project: "roads", files:
 // test plus two minutes, and to three minutes under the job's limit. The
 // walkthroughs took up to 2.3 (M0), 7 (M1) and 19.5 (M2) minutes on CI.
 const MAIN_WALKTHROUGH_RUNNERS = [
-  { id: "walkthrough-m0", milestone: 0, backends: ["webgpu", "webgl"], timeout: JOB_MINUTES, limit: 15 },
+  // M0's two variants are two spec files since #772, so each opens a browser
+  // of its own, and the runner gives a plan: on the EPYC 7763 deploy that
+  // failed, 3.1 minutes on software WebGPU and about one on WebGL 2.
+  { id: "walkthrough-m0", milestone: 0, backends: ["webgpu", "webgl"], timeout: JOB_MINUTES, limit: 17, plan: 5 },
   { id: "walkthrough-m1", milestone: 1, backends: ["webgpu", "webgl"], timeout: JOB_MINUTES, limit: 25 },
   // About 7.5 minutes on software WebGPU and 3 on WebGL 2 on a 4-core
   // container, with waits on the grower's draws in steps 3 and 5. A slow
