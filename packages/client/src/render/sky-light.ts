@@ -53,6 +53,7 @@ export function createSkyEnvironment(renderer: WebGPURenderer, sky: Sky, clear: 
     try {
       mesh.visible = true;
       sky.showSunDisc.value = 0;
+      sky.showClouds.value = 0;
       sky.saturation.value = LIGHTING.skyLit.bake.saturation;
       sky.setOutput({ exposure: LIGHTING.skyLit.bake.exposure, shoulder: false });
       envScene.add(mesh, ground);
@@ -60,6 +61,7 @@ export function createSkyEnvironment(renderer: WebGPURenderer, sky: Sky, clear: 
       return clear(() => generator.fromScene(envScene, 0, SKY_ENVIRONMENT.near, SKY_ENVIRONMENT.far, { size: SKY_ENVIRONMENT.size }));
     } finally {
       sky.showSunDisc.value = 1;
+      sky.showClouds.value = 1;
       sky.saturation.value = 1;
       sky.setOutput(output);
       envScene.remove(mesh);

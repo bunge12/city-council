@@ -99,6 +99,31 @@ export function keepOverlayColour(material: Material, cover?: Node<"float">): vo
 
 type Built = { material?: Material | null };
 
+/** The key `userData` marks a material by whose pixels leave the normal under them as it was (`keepNormalUnder`). */
+const KEEP_NORMAL = "keepNormal";
+
+/**
+ * Marks `material`'s pixels as leaving the normal target as it was under
+ * them: a soft see-through thing standing in the air, such as a puff of
+ * smoke, whose quad's normal would draw the occlusion as a dark square.
+ */
+export function keepNormalUnder(material: Material): void {
+  material.userData[KEEP_NORMAL] = true;
+}
+
+/**
+ * What a material writes to the normal target, blended as the material is:
+ * its normal at full alpha, which every material's blending writes as it
+ * is, or for one marked by `keepNormalUnder` nothing, at no alpha. Normal
+ * blending is the only kind that does: a material with additive or other
+ * blending would add its normal onto the one under it, and the occlusion and
+ * reflections would read that sum.
+ */
+const normalTarget = Fn((builder: Built) => {
+  if (builder.material?.userData[KEEP_NORMAL] === true) return vec4(0, 0, 0, 0);
+  return vec4(packNormalToRGB(normalView), 1);
+});
+
 /** What a material writes to the overlay target: an overlay's colour, premultiplied by its cover unless blending does it, or nothing. */
 const overlayTarget = Fn((builder: Built) => {
   const m = builder.material;
@@ -224,8 +249,9 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   renderer.toneMapping = NoToneMapping;
 
   const scenePass = pass(scene, camera);
-  const targets = mrt({ output, normal: packNormalToRGB(normalView), overlay: overlayTarget(), cover: coverTarget() });
+  const targets = mrt({ output, normal: normalTarget(), overlay: overlayTarget(), cover: coverTarget() });
   // Blended as each material says, as the light is: three.js leaves the others unblended.
+  targets.setBlendMode("normal", new BlendMode(MaterialBlending));
   targets.setBlendMode("overlay", new BlendMode(MaterialBlending));
   targets.setBlendMode("cover", new BlendMode(MaterialBlending));
   scenePass.setMRT(targets);

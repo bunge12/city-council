@@ -17,7 +17,7 @@
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/lighting.js, MIT License, Copyright (c) 2026 Mr.doob: its midday sky's
 // settings and its aerial fog. Changed: one fixed sun in place of its times
-// of day; no clouds (issue M5.5-15) and no moon; the fog's colour taken from
+// of day; clouds of our own (clouds.ts, M5.5-15) and no moon; the fog's colour taken from
 // the sky toward the sun and away from it rather than from a baked
 // environment map, so Low has it too; a distance the haze starts from; the
 // sky's light rolled off toward white while there is no tone mapping. The
@@ -96,13 +96,16 @@ import {
   positionWorld,
   pow,
   select,
+  smoothstep,
+  step,
   uniform,
   vec2,
   vec3,
   vec4,
 } from "three/tsl";
 import { BackSide, BoxGeometry, Color, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, Scene, Vector2, Vector3, type Camera, type Material, type Node, type WebGPURenderer } from "three/webgpu";
-import { HAZE, LIGHTING, SKY, featureOn, type Backend, type Preset } from "./config";
+import { cloudCover, cloudsShown } from "./clouds";
+import { CLOUDS, HAZE, LIGHTING, SKY, featureOn, type Backend, type Preset } from "./config";
 import type { Compile } from "./lighting";
 import { keepOverlayColour } from "./pipeline";
 
@@ -463,6 +466,8 @@ export interface Sky {
   readonly showSunDisc: { value: number };
   /** How saturated the atmospheric sky is drawn, 1 as it is: the environment is baked greyer. */
   readonly saturation: { value: number };
+  /** Whether the atmospheric sky draws its clouds, 1 or 0: the environment is baked without, since they move. */
+  readonly showClouds: { value: number };
   report(): SkyReport;
 }
 
@@ -474,17 +479,33 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
   let colours = skyColours(LIGHTING.sun.direction, SKY, out);
   setColours(colours);
 
-  // The atmospheric sky: the model for each pixel, no clouds until issue M5.5-15, its light into the output's range.
+  // The atmospheric sky: the model for each pixel, its light into the output's range, and the clouds over it.
   const model = atmosphereUniforms(LIGHTING.sun.direction, SKY);
   const exposure = uniform(out.exposure);
   const shoulder = uniform(out.shoulder ? 1 : 0);
   const saturation = uniform(1);
+  const showClouds = uniform(1);
   const skyMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false });
   skyMaterial.name = "atmospheric sky";
   const scaled = radianceNode(normalize(positionWorld.sub(cameraPosition)), model).mul(exposure);
   const ranged = mix(scaled, float(1).sub(exp(scaled.negate())), shoulder);
   const grey = dot(ranged, vec3(0.2126, 0.7152, 0.0722));
-  skyMaterial.colorNode = vec4(mix(vec3(grey, grey, grey), ranged, saturation), 1);
+  const clear = mix(vec3(grey, grey, grey), ranged, saturation);
+  // The clouds (M5.5-15, clouds.ts): where the view meets their layer, faded out far along it and near the horizon.
+  const view = normalize(positionWorld.sub(cameraPosition));
+  const reach = float(CLOUDS.height).sub(cameraPosition.y).max(0).div(max(view.y, 0.01));
+  const meets = vec2(cameraPosition.x.add(view.x.mul(reach)), cameraPosition.z.add(view.z.mul(reach)));
+  const cover = cloudCover(meets as unknown as Node<"vec2">);
+  // From above the layer no ray up meets it.
+  const seen = cover
+    .mul(step(cameraPosition.y, CLOUDS.height))
+    .mul(float(1).sub(smoothstep(CLOUDS.fade.from, CLOUDS.fade.to, reach)))
+    .mul(smoothstep(0, 0.05, view.y))
+    .mul(cloudsShown)
+    .mul(showClouds)
+    .mul(CLOUDS.opacity);
+  const cloud = mix(vec3(...CLOUDS.lit), vec3(...CLOUDS.shade), cover.mul(0.7));
+  skyMaterial.colorNode = vec4(mix(clear, cloud, seen), 1);
   const atmospheric = skyBox(new Mesh(new BoxGeometry(1, 1, 1), atFarPlane(skyMaterial)), "atmospheric sky");
 
   const gradient = gradientMesh();
@@ -545,6 +566,7 @@ export function createSky(renderer: WebGPURenderer, scene: Scene, camera: Camera
     atmospheric,
     showSunDisc: model.showSunDisc,
     saturation,
+    showClouds,
     report: () => ({
       preset,
       sky: shown,
