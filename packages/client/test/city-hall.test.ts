@@ -29,7 +29,7 @@ import {
 } from "@city-council/sim";
 import { landmarkLook } from "../src/protocol/landmark-stage";
 import { createBuildingLayer, type BuildingSource } from "../src/render/building-meshes";
-import { SURFACE } from "../src/theme/model";
+import { MATERIAL_CODES, SURFACE, baseSurface } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { cityHall } from "../src/theme/north-american/generators";
 import { landmarkTypeId } from "../src/theme/theme";
@@ -82,10 +82,19 @@ describe("City Hall's model (M4-17)", () => {
     expect(last).toBeGreaterThan(40);
   });
 
-  it("has a roof surface, the dome's, only from stage 2, when something rises on the central block", () => {
-    const roofs = (stage: number) => Array.from(cityHall(lot, stage).surfaces).filter((s) => s === SURFACE.roof).length;
+  it("has a roof surface, the dome's in copper, only from stage 2, when something rises on the central block", () => {
+    const roofs = (stage: number) => Array.from(cityHall(lot, stage).surfaces).filter((s) => baseSurface(s) === SURFACE.roof).length;
     expect(roofs(1)).toBe(0);
     for (const stage of [2, 3, 4]) expect(roofs(stage)).toBeGreaterThan(0);
+  });
+
+  it("is built of cut stone with copper domes and roofs (M5.5-14)", () => {
+    for (const stage of [1, 2, 3, 4]) {
+      const surfaces = new Set(Array.from(cityHall(lot, stage).surfaces));
+      expect(surfaces.has(MATERIAL_CODES.stone), `stage ${stage}`).toBe(true);
+      expect(surfaces.has(SURFACE.wall), `stage ${stage}: no plain wall left`).toBe(false);
+      expect(surfaces.has(MATERIAL_CODES.copper), `stage ${stage}`).toBe(stage >= 2);
+    }
   });
 });
 

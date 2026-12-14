@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -83,6 +83,13 @@ export function labCityScenes(state: SimState): LabScene[] {
         camera("corner", "From the south-east, over City Hall to the towers", DOWNTOWN.x1 + 80, DOWNTOWN.z1 + 220, 170, GATE.x, midZ),
         // M5.5-13: the flat roofs, their finishes and their kits.
         camera("roofs", "Down over the roofs of the blocks east of the avenue, from 70 m over the street", GATE.x + 20, DOWNTOWN.z1 - 40, 70, GATE.x + 90, DOWNTOWN.z1 - 140),
+      ],
+    },
+    {
+      name: "hall",
+      about: "City Hall at the south edge of downtown, in stone and copper (M5.5-14)",
+      cameras: [
+        camera("forecourt", "City Hall from the north-east, 32 m up over the road, at its forecourt and portico", GATE.x + 100, DOWNTOWN.z1 + 5, 32, GATE.x + 10, DOWNTOWN.z1 + 50, 14),
       ],
     },
     {

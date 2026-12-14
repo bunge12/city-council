@@ -47,9 +47,10 @@ export const SHOP_SURFACE = SHOP_CODES as unknown as Record<keyof typeof SHOP_CO
  * shader at Balanced and High (render/building-materials.ts): in its tint, its finish and its window pattern, so
  * Low, the far forms and picking see the wall or roof they always did. A tank takes the theme's `fixed.tank`.
  * `cladding` is siding, brick or stucco and `shingles` shingles or standing-seam metal, by the building's materials
- * (render/building-tint.ts, `materialsFor`).
+ * (render/building-tint.ts, `materialsFor`). City Hall's walls are cut `stone` and its domes and tower roof `copper`
+ * (M5.5-14), drawn with the house materials.
  */
-export const MATERIAL_CODES = { cladding: 10, shingles: 11, metalWall: 12, metalRoof: 13, tank: 14 } as const;
+export const MATERIAL_CODES = { cladding: 10, shingles: 11, metalWall: 12, metalRoof: 13, tank: 14, stone: 18, copper: 19 } as const;
 export const MATERIAL_SURFACE = MATERIAL_CODES as unknown as Record<keyof typeof MATERIAL_CODES, Surface>;
 
 /** The surface each material code draws as where the materials do not draw: its colour, its finish and its facade. */
@@ -59,6 +60,8 @@ export const MATERIAL_BASE: Readonly<Record<number, Surface>> = {
   [MATERIAL_CODES.metalWall]: SURFACE.wall,
   [MATERIAL_CODES.metalRoof]: SURFACE.roof,
   [MATERIAL_CODES.tank]: SURFACE.wall,
+  [MATERIAL_CODES.stone]: SURFACE.wall,
+  [MATERIAL_CODES.copper]: SURFACE.roof,
 };
 
 /** The surface `code` draws as where no material draws: a material code's wall or roof, and any other code itself. */

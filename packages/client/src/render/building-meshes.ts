@@ -793,6 +793,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
       .lessThan(0.5)
       .or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)))
       .or(stored.greaterThan(MATERIAL_CODES.cladding - 0.5).and(stored.lessThan(MATERIAL_CODES.tank + 0.5)))
+      .or(isSurface(stored, MATERIAL_CODES.stone).or(isSurface(stored, MATERIAL_CODES.copper)))
       .or(flatRoof);
     m.colorNode = select(isWall, roofed.colour, s.colour);
     m.emissiveNode = vec3(0, 0, 0);
