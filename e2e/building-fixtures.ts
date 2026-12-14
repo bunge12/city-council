@@ -64,7 +64,7 @@ export function buildEverySide(state: SimState): number[] {
         const area = (t: (typeof types)[number]) => t.width[1] * t.depth[1];
         const order = [...types].sort((a, b) => (counts[a.index] ?? 0) - (counts[b.index] ?? 0) || area(b) - area(a));
         done: for (const type of order) {
-          // A through-lot needs a second strip behind this one; through-lots.spec.ts draws those.
+          // A through-lot needs a second strip behind this one; packages/sim/test/through-lots.test.ts covers those.
           if (type.throughLot) continue;
           for (let w = type.width[1]; w >= type.width[0]; w--) {
             for (let dep = type.depth[1]; dep >= type.depth[0]; dep--) {
@@ -120,22 +120,6 @@ const DOWNTOWN = ["residential", "commercial", "office", "mixed"].map((id) => ZO
 export function downtownFixtureCity(): { bytes: Buffer; state: SimState; counts: number[]; buildings: number } {
   const { state } = fixtureCity();
   zoneSides(state, 0, DOWNTOWN);
-  const counts = buildEverySide(state);
-  finishConstruction(state);
-  state.speed = 0;
-  return { bytes: Buffer.from(serialize(state)), state, counts, buildings: buildingCount(state.buildings) };
-}
-
-/** The zone and density pair of R1: residential at the lowest density. */
-const R1 = ZONING_BALANCE.zones.findIndex((z) => z.id === "residential") * DENSITIES;
-
-/**
- * The road fixture zoned R1 on every side (issue #503), with buildings along
- * every side: a neighbourhood of houses and plexes, as a player's R1 grows.
- */
-export function r1FixtureCity(): { bytes: Buffer; state: SimState; counts: number[]; buildings: number } {
-  const { state } = fixtureCity();
-  zoneSides(state, 0, [R1]);
   const counts = buildEverySide(state);
   finishConstruction(state);
   state.speed = 0;

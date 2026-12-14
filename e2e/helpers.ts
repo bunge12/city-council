@@ -399,7 +399,7 @@ export async function settleThroughFrames(page: Page, timeout = 120_000): Promis
  * and puts the page back around its capture, and a locator's `boundingBox`
  * took 11 to 13 s at Balanced on its own: a forest edge at Balanced took
  * 32 s to shoot, and #717's canopy trees, which doubled a frame's cost, pushed
- * building-looks.spec.ts and presets-forest.spec.ts past their limits. Now
+ * two evidence specs, since retired (#750), past their limits. Now
  * one evaluate hides the UI and measures the canvas, the DevTools protocol's
  * `Page.captureScreenshot` (what `page.screenshot` calls) takes the picture,
  * and one evaluate shows the UI again: about 10 s for the same shot. The

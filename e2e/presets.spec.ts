@@ -4,8 +4,8 @@ import { openSettings, ready } from "./helpers";
 
 // Issue M2-02: graphics presets. The first-run benchmark, which runs once
 // per browser, and the settings that change the preset and keep the choice.
-// The same forest edge at Low, Balanced and High is presets-forest.spec.ts,
-// in the evidence project (issue #225); which lighting each preset gets is
+// The look lab draws each preset's light and shadows (presets-forest.spec.ts
+// did until #750); which lighting each preset gets is
 // packages/client/test/presets.test.ts. No preset changes the sim: lint
 // keeps the render code that applies one from importing what writes state
 // and from calling sendCommand (rule 8, issue #225), in place of a test of
