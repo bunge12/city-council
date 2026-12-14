@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GROUND_COVER, LIGHTING, PRESETS, WATER, featureOn, type Preset } from "../src/render/config";
+import { GROUND_COVER, LIGHTING, PRESETS, ROADS, WATER, featureOn, type Preset } from "../src/render/config";
 import { skyColours, type Rgb } from "../src/render/sky";
 import { TERRAIN_COLOURS } from "../src/render/terrain-material";
+import { NORTH_AMERICAN } from "../src/theme/north-american";
 
 // Issue M5.5-16 (#669): the interface's colours, read from ui.css, are
 // readable over the bright sky and over the ground at every preset. Every
@@ -13,7 +14,9 @@ import { TERRAIN_COLOURS } from "../src/render/terrain-material";
 // (roads, roofs, canopy). Text needs 4.5:1 against it (WCAG AA), and an
 // icon 3:1 (WCAG's non-text contrast). Today the panel is opaque enough that
 // the bounds decide it; the named colours say which backdrop failed if a
-// lighter, clearer panel is tried. Issue M5.5-17 runs this again once the new ground exists.
+// lighter, clearer panel is tried. Since M5.5-17 the ground also holds the
+// new ground the city is built on: the road surfaces, the sidewalks and the
+// lots' lawns, paving, concrete and car parks.
 
 const css = readFileSync(new URL("../src/ui/ui.css", import.meta.url), "utf8");
 const root = /:root\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
@@ -75,7 +78,10 @@ const sky = (() => {
 function ground(preset: Preset): Record<string, number> {
   // Ground cover replaces the meadow and the scrub; the terrain's own bands still show past it, such as upland and snow.
   const cover = featureOn("groundCover", preset, "webgl2") ? { ...TERRAIN_COLOURS, ...GROUND_COVER.colours } : TERRAIN_COLOURS;
-  return { ...cover, black: 0x000000, white: 0xffffff, waterLow: WATER.low.colour, waterShallow: WATER.shallow, waterDeep: WATER.deep };
+  const roads = Object.fromEntries(Object.entries(ROADS.surface).map(([k, v]) => [`road ${k}`, v]));
+  const lot = NORTH_AMERICAN.fixed;
+  const built = { sidewalk: ROADS.sidewalks.top, kerb: ROADS.sidewalks.kerb, lawn: lot.lawn, paving: lot.paving, concrete: lot.concrete, parking: lot.asphalt };
+  return { ...cover, ...roads, ...built, black: 0x000000, white: 0xffffff, waterLow: WATER.low.colour, waterShallow: WATER.shallow, waterDeep: WATER.deep };
 }
 
 /** Everything a panel can sit over at `preset`, by name, in sRGB. */
