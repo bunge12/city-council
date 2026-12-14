@@ -1037,9 +1037,8 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
     for (let j = 0; j < v.back; j++) {
       const x = -lot.w / 2 + 1 + cw * (i + 0.5);
       const z = z0 + cd * (j + 0.5);
+      // Storage tanks hold their contents: nothing rises from them. Smoke leaves the hall's stacks (#778).
       b.prism(x, z, r, -BASE_DEPTH, v.height, 12, TANK, ROOF);
-      // A vent on the first tank of each row lets off steam (M5.5-15).
-      if (i === 0) b.smokeSpot(x, v.height, z, "steam");
     }
   }
   if (hallD > 0) {

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { TICK_MS } from "@city-council/sim";
 import { massesOf, mergeBoxes, mergeFlats, mergeModels, mergedRise, modelExtent, type MergedItem } from "../src/render/building-lod";
 import { BUILDINGS, CONSTRUCTION } from "../src/render/config";
-import { createGameClock, finishedAt, scaffoldGeometry, stagesAt, underConstruction } from "../src/render/construction";
+import { SITE_PART, createGameClock, finishedAt, siteGeometry, stagesAt, underConstruction } from "../src/render/construction";
 import { GROUND_SURFACES, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 
@@ -79,20 +79,47 @@ describe("a merged chunk under construction", () => {
   });
 });
 
-describe("the scaffolding", () => {
-  it("is the four walls of a unit box standing on the ground, each saying which way it runs", () => {
-    const g = scaffoldGeometry();
+describe("the building site", () => {
+  it("has the scaffolding's four walls of a unit box standing on the ground, each saying which way it runs", () => {
+    const g = siteGeometry();
     const p = g.getAttribute("position");
     const axis = g.getAttribute("scaffoldAxis");
-    expect(p.count).toBe(16);
-    expect(g.getIndex()?.count).toBe(24);
+    const part = g.getAttribute("sitePart");
+    let walls = 0;
     for (let v = 0; v < p.count; v++) {
+      if (part.getX(v) !== SITE_PART.scaffold) continue;
+      walls++;
       expect(Math.abs(p.getX(v))).toBeLessThanOrEqual(0.5);
       expect(Math.abs(p.getZ(v))).toBeLessThanOrEqual(0.5);
       expect([0, 1]).toContain(p.getY(v));
       // A wall across x runs along z, and the other way round.
       expect(Math.abs(axis.getX(v) === 1 ? p.getX(v) : p.getZ(v))).toBe(0.5);
     }
+    expect(walls).toBe(16);
+  });
+
+  it("has a hoarding round the scaffolding and a crane whose top stands at the mast's top", () => {
+    const g = siteGeometry();
+    const p = g.getAttribute("position");
+    const part = g.getAttribute("sitePart");
+    const top = g.getAttribute("siteTop");
+    const fence: number[] = [];
+    let lifted = 0;
+    let crane = 0;
+    for (let v = 0; v < p.count; v++) {
+      const k = part.getX(v);
+      if (k === SITE_PART.fence) fence.push(p.getY(v));
+      if (k === SITE_PART.crane) {
+        crane++;
+        if (top.getX(v) === 1) lifted++;
+      } else expect(top.getX(v)).toBe(0);
+    }
+    expect(fence.length).toBe(16);
+    expect(Math.max(...fence)).toBeCloseTo(CONSTRUCTION.fence.height, 5);
+    // The mast's foot stays on the ground; everything else of the crane is at its top.
+    expect(crane).toBeGreaterThan(0);
+    expect(crane - lifted).toBe(8);
+    expect(g.getIndex()?.count).toBe((p.count / 4) * 6);
   });
 });
 
