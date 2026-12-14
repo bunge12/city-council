@@ -146,7 +146,7 @@ To run one e2e runner's share the way CI does, with one worker, the dev server o
 pnpm e2e:shard 3/6
 ```
 
-CI has six chromium runners. Add `--project roads` (three runners), `--project perf` (three) or `--project evidence` (two) for the others; those get `--no-deps`, so the rest of the suite does not run first. The walkthrough runners have no share to deal: `node scripts/ci-plan.mjs --list pull_request` prints the command for each. Any other argument goes to Playwright, for example `--trace off` or `--list`. To run a single roads, perf or evidence spec without the dealer, give it `--no-deps` yourself:
+CI has six chromium runners. Add `--project roads` (three runners), `--project perf` (five) or `--project evidence` (three) for the others; those get `--no-deps`, so the rest of the suite does not run first. The walkthrough runners have no share to deal: `node scripts/ci-plan.mjs --list pull_request` prints the command for each. Any other argument goes to Playwright, for example `--trace off` or `--list`. To run a single roads, perf or evidence spec without the dealer, give it `--no-deps` yourself:
 
 ```bash
 xvfb-run -a pnpm e2e --project roads --no-deps --workers=1 e2e/roads.spec.ts
