@@ -22,7 +22,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
-import { BUILDINGS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -31,6 +31,8 @@ import { createCellLayer, type CellLayer, type CellSource, type CellStats } from
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
 import { createStreetPropLayer, type StreetPropLayer, type StreetPropLook } from "./street-prop-meshes";
+import { createBuildingPartLayer, type BuildingPartLayer, type PartLook } from "./building-part-meshes";
+import { setRoofs } from "./roofs";
 import { setGroundCover } from "./ground-cover";
 import { setRoadSurfaces } from "./road-materials";
 import { setFacades, setRooms } from "./facades";
@@ -325,6 +327,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   setFacades(false);
   setRooms(false);
   setBuildingMaterials(false, false);
+  setRoofs(false);
+  /** What `preset` stands on the roofs and walls near the camera (M5.5-13). */
+  const partLook = (preset: Preset): PartLook => ({ kits: featureOn("roofKits", preset, backend), facade: featureOn("facadeParts", preset, backend) });
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
   /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
@@ -340,6 +345,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     faded: LitMaterial | null;
     decor: DecorLayer;
     props: StreetPropLayer;
+    parts: BuildingPartLayer;
     water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -374,6 +380,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.buildings?.setVisible(!underground);
     root.decor.setVisible(!underground);
     root.props.setVisible(!underground);
+    root.parts.setVisible(!underground);
     root.water.setUnderground(underground);
   }
 
@@ -474,6 +481,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const buildings = buildingSource ? createBuildingLayer(scene, buildingSource, NORTH_AMERICAN, (x, z) => surfaceHeightAt(terrain, x, z, TERRAIN_LODS[0]?.segments ?? 32)) : null;
     buildings?.setYardDetail(featureOn("yardDetail", shownPreset, backend));
     buildingsLayer = buildings;
+    // The roof kits, cornices, balconies and entrances near the camera (M5.5-13).
+    const parts = createBuildingPartLayer(scene, (chunk) => buildings?.partsOf(chunk) ?? null, NORTH_AMERICAN, partLook(shownPreset));
+    parts.setBand(band);
 
     terrainRoot = {
       terrain,
@@ -482,12 +492,14 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       faded: null,
       decor,
       props,
+      parts,
       water,
       roads,
       cells,
       buildings,
       dispose() {
         buildings?.dispose();
+        parts.dispose();
         cells?.dispose();
         decor.dispose();
         props.dispose();
@@ -544,6 +556,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.cells?.apply(lots);
       // A lot's drives and car spots move the props of the chunks round it, and the street trees of some of them.
       const moved = terrainRoot?.props.refresh(new Set(lots.flatMap(neighbourhood))) ?? [];
+      // A building that came, went or finished rising changes the parts of the chunk it is drawn in.
+      terrainRoot?.parts.refresh(lots);
       terrainRoot?.decor.refresh(new Set([...lots, ...moved]));
     }
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
@@ -553,6 +567,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, canvas.height);
     terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
     terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
+    terrainRoot?.parts.update(camera.position.x, camera.position.z, flush ? Infinity : BUILDING_PARTS.buildBudgetMs);
   }
 
   /** Whether every build queue is empty: buildings, their forms and fades, the decoration in range, and the overlay's cells while it is shown. */
@@ -563,6 +578,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (root.decor.pending() > 0) return false;
     if (root.roads.pending() > 0) return false;
     if (root.props.pending() > 0) return false;
+    if (root.parts.pending() > 0) return false;
     const cells = root.cells?.stats();
     return !cells?.visible || cells.pending === 0;
   }
@@ -746,6 +762,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.roads.setBand(next, nextHeight);
       terrainRoot?.cells?.setBand(next);
       terrainRoot?.props.setBand(next);
+      terrainRoot?.parts.setBand(next);
       terrainRoot?.decor.setBand(next);
     },
     setUnderground(on) {
@@ -832,6 +849,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         setRooms(featureOn("rooms", preset, backend));
         // And the house and industrial materials (M5.5-12).
         setBuildingMaterials(featureOn("houseMaterials", preset, backend), featureOn("industrialMaterials", preset, backend));
+        // And the flat roofs' finishes, and the parts near the camera (M5.5-13).
+        setRoofs(featureOn("flatRoofs", preset, backend));
+        terrainRoot?.parts.setLook(partLook(preset));
         // The props first: the decoration asks them for the street trees.
         terrainRoot?.props.setLook(propLook(preset));
         terrainRoot?.decor.setLook(decorLook(preset));

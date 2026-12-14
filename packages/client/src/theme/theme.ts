@@ -63,6 +63,16 @@ export interface CarPaint {
   metallic: boolean;
 }
 
+/** What a flat roof is covered in (M5.5-13). */
+export type RoofKind = "gravel" | "membrane" | "tar";
+export const ROOF_KINDS: readonly RoofKind[] = ["gravel", "membrane", "tar"];
+
+/** One finish a flat roof can take: its kind, its colour as sRGB hex, and how rough and how metal it is. */
+export interface RoofFinish extends Finish {
+  kind: RoofKind;
+  colour: number;
+}
+
 export interface Theme {
   /** A name for the debug panel. */
   name: string;
@@ -109,4 +119,12 @@ export interface Theme {
    * building, so a surface's finish is the same on every building.
    */
   surfaces: Readonly<Record<keyof typeof SURFACE, Finish>>;
+  /**
+   * Flat roofs at Balanced and High (M5.5-13, render/roofs.ts). `finishes` lists every finish a flat roof can take,
+   * one entry per colour of each kind. `weights` gives a type's weight for each entry, in the same order, or null for
+   * a type whose flat roofs keep their roof tint.
+   */
+  roofs: { finishes: readonly RoofFinish[]; weights(typeId: string): readonly number[] | null };
+  /** The colours a roof kit's units, vents and fans pick from (M5.5-13, render/building-parts.ts), as sRGB hex, and their finish. */
+  kits: { colours: readonly number[]; finish: Finish };
 }

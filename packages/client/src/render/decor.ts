@@ -46,7 +46,7 @@ export function cellHash(seed: number, gx: number, gz: number, salt: number): nu
 }
 
 /** A small stream of dice from one starting hash. Each call returns a number in [0, 1). */
-function dice(start: number): () => number {
+export function dice(start: number): () => number {
   let h = start;
   return () => {
     h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) + 0x6b43a9b5;

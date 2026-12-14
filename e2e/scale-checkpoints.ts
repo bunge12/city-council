@@ -32,6 +32,16 @@ import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../pac
 // to different runners (issue #494). The test is declared in the spec file
 // so that its seconds land under that file's name in e2e/projects.json.
 //
+// M5.5's look made Balanced frames three to six times dearer in software, and
+// one city's file grew to 25 minutes on an AMD EPYC 7763, past the perf
+// limit's share again (issue #739). So the frame time in each band at
+// Balanced has a file of its own, scale-checkpoints-<residents>-balanced.spec.ts,
+// which opens the city again and writes
+// test-results/scale-checkpoints-<residents>-balanced.json. On the
+// development container the Balanced bands were about half of a city's time,
+// and everything else, the street shot at Balanced in the traffic figures
+// included, the other half.
+//
 // In the perf project: CI runners have no GPU and draw in software, so the
 // figures are the runner's and only a gross regression fails. checkBands
 // holds the tab to the PRD's 500 MB.
@@ -74,15 +84,21 @@ function scalePoses(): ReturnType<typeof bandPoses> {
   return (poses = bandPoses(generateTerrain(state.seed), grids));
 }
 
-/** The scale checkpoints on the scale city of `residents`, with the page at `WAIT_VIEWPORT`. */
-export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents: ScaleCityResidents): Promise<void> {
-  const label = residents.toLocaleString("en");
-  const { bytes, totals, economy } = moneyScaleCityFile(residents);
-  const bands = scalePoses();
+/** Opens the scale city of `residents` at Low and waits for it to settle, in ms from the start of the opening until the page has it. */
+async function openScaleCity(page: Page, residents: ScaleCityResidents, bytes: Uint8Array): Promise<number> {
   const t0 = Date.now();
   await openCity(page, bytes, { query: "webgl&preset=low", name: `Scale ${residents}`, timeout: OPEN_TIMEOUT_MS, presetSettled: true });
   const openMs = Date.now() - t0;
   await settle(page, { timeout: 300_000 });
+  return openMs;
+}
+
+/** The scale checkpoints on the scale city of `residents` but its Balanced bands, with the page at `WAIT_VIEWPORT`. */
+export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents: ScaleCityResidents): Promise<void> {
+  const label = residents.toLocaleString("en");
+  const { bytes, totals, economy } = moneyScaleCityFile(residents);
+  const bands = scalePoses();
+  const openMs = await openScaleCity(page, residents, bytes);
 
   // The worker's step time at 4x: each delta carries the per-system times
   // of the last step before it, and the page reads it once a frame, so
@@ -185,12 +201,21 @@ export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents
 
   const name = `scale city of ${label}`;
   const low: Record<string, BandReport> = await measureBands(page, testInfo, "low", bands, name);
-  const balanced: Record<string, BandReport> = await measureBands(page, testInfo, "balanced", bands, name);
-  const report = { residents: totals.population, pops: totals.pops, buildings: totals.buildings, economy, fileBytes: bytes.byteLength, openMs, worker, saveMs, overlayMs, panelMs, traffic, low, balanced };
+  const report = { residents: totals.population, pops: totals.pops, buildings: totals.buildings, economy, fileBytes: bytes.byteLength, openMs, worker, saveMs, overlayMs, panelMs, traffic, low };
   await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents`, `scale-checkpoints-${residents}.json`, report);
   bandFigures(`scale-checkpoints-${residents}-low`, `scale city of ${label}, Low`, low);
-  bandFigures(`scale-checkpoints-${residents}-balanced`, `scale city of ${label}, Balanced`, balanced);
   checkBands(low);
+}
+
+/** Frame time, draw calls and the tab's memory in each zoom band at Balanced on the scale city of `residents`, with the page at `WAIT_VIEWPORT`. */
+export async function scaleCheckpointsBalanced(page: Page, testInfo: TestInfo, residents: ScaleCityResidents): Promise<void> {
+  const label = residents.toLocaleString("en");
+  const { bytes } = moneyScaleCityFile(residents);
+  const bands = scalePoses();
+  const openMs = await openScaleCity(page, residents, bytes);
+  const balanced: Record<string, BandReport> = await measureBands(page, testInfo, "balanced", bands, `scale city of ${label}`);
+  await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents, at Balanced`, `scale-checkpoints-${residents}-balanced.json`, { openMs, balanced });
+  bandFigures(`scale-checkpoints-${residents}-balanced`, `scale city of ${label}, Balanced`, balanced);
   checkBands(balanced);
 }
 

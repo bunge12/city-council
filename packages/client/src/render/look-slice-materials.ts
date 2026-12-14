@@ -10,7 +10,8 @@
 // cladding and shingles moved to building-materials.ts, which draws every
 // house's walls and pitched roof at Balanced and High (M5.5-12). Its car
 // paint moved to car-meshes.ts, which paints every car, parked or driving,
-// at Balanced and High (M5.5-10).
+// at Balanced and High (M5.5-10), and its flat roofs' gravel to roofs.ts,
+// which finishes every flat roof at Balanced and High (M5.5-13).
 
 import { float, mix, normalWorld, positionWorld, select, vec3 } from "three/tsl";
 import { type Node } from "three/webgpu";
@@ -42,21 +43,16 @@ export function natural(c: V3, mottle = true): V3 {
 
 /**
  * A building's surface with the slice on. `surface` is the vertex's `SURFACE` and `colour` what the pattern made of
- * it (linear). Flat roofs get gravel; pitched roofs keep their colour. Walls are the
- * facade shaders' (facades.ts, M5.5-11), the lot's ground the buildings' material's (M5.5-09), and a house's
+ * it (linear), which it keeps. Walls are the facade shaders' (facades.ts, M5.5-11), the lot's ground the buildings' material's (M5.5-09), and a house's
  * cladding and pitched roof and a factory's metal the materials' (building-materials.ts, M5.5-12): the caller keeps
  * them.
  */
 export function buildingSurface(surface: F, colour: V3): SliceSurface {
-  const wp = positionWorld;
-  const n = normalWorld;
-  // Roofs: gravel on a flat roof.
-  const flat = n.y.greaterThan(0.9);
-  const gravel = colour.mul(float(0.85).add(tableNoise(wp.xz.mul(6)).y.mul(0.25)).add(tableNoise(wp.xz.mul(0.6)).z.mul(0.1)));
-  const roof = select(flat, gravel, colour);
-
+  // A flat roof's gravel is every flat roof's now, with the membrane and the tar (roofs.ts, M5.5-13): the caller
+  // keeps flat roofs, and the colour stands.
+  const flat = normalWorld.y.greaterThan(0.9);
   const is = (k: number) => surface.greaterThan(k - 0.5).and(surface.lessThan(k + 0.5));
-  const out: V3 = select(is(1), roof, colour) as unknown as V3;
+  const out: V3 = colour;
 
   let roughness: F = float(0.85);
   roughness = select(is(1), select(flat, float(0.8), float(0.88)), roughness) as unknown as F;
