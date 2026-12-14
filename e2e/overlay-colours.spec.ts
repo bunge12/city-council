@@ -36,7 +36,14 @@ declare const document: {
 };
 declare function getComputedStyle(element: unknown): { backgroundColor: string; backgroundImage: string };
 
-test.use({ viewport: { width: 1280, height: 800 } });
+// 960 by 600, not 1280 by 800 (#769): at Balanced in software a frame of the
+// district band takes about a second at 1280 by 800, ambient occlusion and the
+// grade costing by the pixel, and every wait, toggle and picture pays for it.
+// The test took 4.7 of its 5 minutes on an EPYC 7763 and timed out on two pull
+// requests. With 56% of the pixels it took 60 s against 84 s on the
+// development container. Each count falls with the area, Low's and Balanced's
+// alike, so the comparison holds and each stays over its least.
+test.use({ viewport: { width: 960, height: 600 } });
 test.setTimeout(300_000);
 
 /** Levels on each channel a pixel may be off its legend colour. */
@@ -112,7 +119,8 @@ async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<vo
  * the legend's colours only on the city band's lines, a pixel or two wide:
  * the street and district bands light it on the road surface, at Low as at
  * Balanced. On the development container Balanced put 82,581, 203,657 and
- * 975 there, and Low the same to a pixel (#657). Zoning from the city band
+ * 975 there at 1280 by 800, and Low the same to a pixel (#657); at 960 by 600
+ * Low put 46,625, 114,937 and 467, and Balanced 46,854, 115,945 and 467 (#769). Zoning from the city band
  * and traffic from the district band put none there at either preset, so
  * they are not counted: Balanced matching Low's none checks nothing, and
  * each view costs seconds of rendering on a slow runner (#737).
