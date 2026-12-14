@@ -9,7 +9,7 @@ import { BUILDING_TYPES } from "@city-council/sim";
 import { BUILDING_PARTS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { PART, PART_STRIDE, facadeParts, roofKits, type PartColours } from "../src/render/building-parts";
 import { roofCode } from "../src/render/roofs";
-import { BALCONY_REACH, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE, type ModelArrays } from "../src/theme/model";
+import { BALCONY_REACH, FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE, type ModelArrays } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
 
 const COLOURS: PartColours = { metals: theme.kits.colours, trim: 0xeeeeee, glass: theme.fixed.glass };
@@ -41,13 +41,14 @@ const STRETCHES: readonly (readonly [number, number])[] = [
 ];
 
 describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
-  it("are in VISUAL_FEATURES: the roofs and the roof kits at Balanced, the facade parts at High", () => {
+  it("are in VISUAL_FEATURES: the roofs, the roof kits and the facade parts at Balanced (#760)", () => {
     expect(VISUAL_FEATURES.flatRoofs).toBe("balanced");
     expect(VISUAL_FEATURES.roofKits).toBe("balanced");
-    expect(VISUAL_FEATURES.facadeParts).toBe("high");
+    expect(VISUAL_FEATURES.facadeParts).toBe("balanced");
     for (const backend of ["webgl2", "webgpu"] as const) {
       expect(featureOn("roofKits", "low", backend)).toBe(false);
-      expect(featureOn("facadeParts", "balanced", backend)).toBe(false);
+      expect(featureOn("facadeParts", "low", backend)).toBe(false);
+      expect(featureOn("facadeParts", "balanced", backend)).toBe(true);
       expect(featureOn("facadeParts", "high", backend)).toBe(true);
     }
   });
@@ -155,6 +156,10 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
           if (!((flags ?? 0) & WALL_PARTS.balconies)) continue;
           const bays = Math.floor((((x1 ?? 0) - (x0 ?? 0)) / (spacing ?? 1)) * sx + 0.5);
           const bay = (((x1 ?? 0) - (x0 ?? 0)) * sx) / bays;
+          // A balcony spans whole bays, at least `span` wide, its columns centred on the front.
+          const group = Math.max(1, Math.ceil(B.span / bay - 1e-6));
+          const columns = Math.floor(bays / group);
+          const offset = (x0 ?? 0) * sx + ((bays - columns * group) * bay) / 2;
           const one = walls.slice(o, o + WALL_STRIDE);
           one[9] = WALL_PARTS.balconies;
           for (const p of parts(facadeParts(3, one, sx, sz, COLOURS))) {
@@ -166,9 +171,10 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
             expect(Math.abs(floor - Math.round(floor)), label).toBeLessThan(1e-3);
             expect(top, label).toBeGreaterThan((y0 ?? 0) + ((y0 ?? 0) < 1.5 ? (storey ?? 0) - 1e-3 : -1e-3));
             expect(top + B.rail.height, label).toBeLessThanOrEqual((y1 ?? 0) - 0.3 + 1e-3);
-            const column = (p.x - (x0 ?? 0) * sx) / bay - 0.5;
+            const column = (p.x - offset) / (bay * group) - 0.5;
             expect(Math.abs(column - Math.round(column)), label).toBeLessThan(1e-3);
-            expect(p.w, label).toBeLessThanOrEqual(bay);
+            expect(p.w, label).toBeLessThanOrEqual(bay * group);
+            expect(p.w, label).toBeGreaterThanOrEqual(Math.min(B.most, B.span * B.width) - 1e-3);
             const front = Math.abs(p.z - p.d / 2 - (z1 ?? 0) * sz) < 1e-3;
             const back = Math.abs(p.z + p.d / 2 - (z0 ?? 0) * sz) < 1e-3;
             expect(front || back, label).toBe(true);
@@ -195,6 +201,33 @@ describe("the flat roofs and the parts near the camera (M5.5-13)", () => {
     // Houses take none: their porches and stoops are their own.
     expect(flagsOf("single-family-home")).toBe(0);
     expect(theme.model("single-family-home", 0, 2, theme.modelDepth("single-family-home")).roofs).toBeUndefined();
+  });
+
+  it("give every apartment block and residential tower balconies, glass walls glass railings (#760)", () => {
+    const balconiesOnly = (walls: Float32Array) => {
+      const w = walls.slice();
+      for (let o = 0; o + WALL_STRIDE <= w.length; o += WALL_STRIDE) w[o + 9] = (w[o + 9] ?? 0) & WALL_PARTS.balconies;
+      return w;
+    };
+    let glassWalls = 0;
+    for (const typeId of ["apartments", "low-tower", "high-tower"]) {
+      for (let k = 0; k < theme.modelCount(typeId); k++) {
+        const walls = theme.model(typeId, k, 3, theme.modelDepth(typeId)).walls ?? new Float32Array(0);
+        for (const id of [1, 2, 3]) expect(parts(facadeParts(id, balconiesOnly(walls), 1, 1, COLOURS)).length, `${typeId} ${k}`).toBeGreaterThan(0);
+        for (let o = 0; o + WALL_STRIDE <= walls.length; o += WALL_STRIDE) {
+          if (walls[o + 8] !== FACADE.curtain || !((walls[o + 9] ?? 0) & WALL_PARTS.balconies)) continue;
+          glassWalls++;
+          const one = walls.slice(o, o + WALL_STRIDE);
+          one[9] = WALL_PARTS.balconies;
+          for (const id of [1, 2, 3]) {
+            const rails = parts(facadeParts(id, one, 1, 1, COLOURS)).filter((p) => p.kind !== PART.trim);
+            expect(rails.length).toBeGreaterThan(0);
+            expect(rails.every((p) => p.kind === PART.glass)).toBe(true);
+          }
+        }
+      }
+    }
+    expect(glassWalls).toBeGreaterThan(0);
   });
 
   it("put an entrance in the middle of the front at the ground, its door between its jambs", () => {

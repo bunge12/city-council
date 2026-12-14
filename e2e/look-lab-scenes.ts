@@ -97,7 +97,7 @@ export function labCityScenes(state: SimState): LabScene[] {
         camera("street", "Street level, north along the mixed street", MIXED_STREET.x + 6, MIXED_STREET.z1 - 6, 12, MIXED_STREET.x, MIXED_STREET.z0 + 30, 8),
         // As low as the player's camera goes (CAMERA_LIMITS: 60 m from a target on the ground, 8 degrees down), from the park east of the street, west at its shopfronts (M5.5-11).
         camera("shops", "As low as the camera goes, from across the mixed street at its west shopfronts", MIXED_STREET.x + 48, MIXED_STREET.z1 - 52, 8.6, MIXED_STREET.x - 11, MIXED_STREET.z1 - 70),
-        // M5.5-13: cornices, balconies and entrances at High.
+        // M5.5-13: cornices, balconies and entrances at Balanced and High (#760).
         camera("close", "From the park across the mixed street, 14 m up, at the flats over its shops", MIXED_STREET.x + 50, MIXED_STREET.z1 - 110, 14, MIXED_STREET.x - 14, MIXED_STREET.z1 - 150, 12),
       ],
     },

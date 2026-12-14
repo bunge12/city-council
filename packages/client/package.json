@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@city-council/sim": "workspace:*",
+    "lucide-react": "1.91.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "three": "0.187.0",

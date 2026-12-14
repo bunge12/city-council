@@ -69,6 +69,8 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
    * is not in a city file. Overlays and tools work with it on or off.
    */
   underground: boolean;
+  /** The list of overlays under the Info views button (#669), open or shut. The page's alone. */
+  infoOpen: boolean;
   /**
    * The period the traffic overlay and the traffic colour on the roads show
    * (issue #482), by its index in `PERIODS`: the morning peak until the
@@ -99,6 +101,7 @@ export const useUi = create<UiState>(() => ({
   milestoneNotice: null,
   overlay: null,
   underground: false,
+  infoOpen: false,
   trafficPeriod: DEFAULT_PERIOD,
   trafficSegment: null,
   ...INITIAL_ROAD_TOOL,
@@ -151,6 +154,16 @@ export function closeOverlay(): void {
 /** Turns the underground view on or off (M5-09). */
 export function toggleUnderground(): void {
   useUi.setState((s) => ({ underground: !s.underground }));
+}
+
+/** Opens or shuts the list of overlays under the Info views button (#669). */
+export function toggleInfoViews(): void {
+  useUi.setState((s) => ({ infoOpen: !s.infoOpen, windows: stacked(s.windows, "info", !s.infoOpen) }));
+}
+
+/** Shuts the list of overlays (#669). */
+export function closeInfoViews(): void {
+  useUi.setState((s) => (s.infoOpen ? { infoOpen: false, windows: stacked(s.windows, "info", false) } : {}));
 }
 
 /** Turns overlay `id` on, putting away the one showing, or off again (overlays.ts, `toggledOverlay`). */

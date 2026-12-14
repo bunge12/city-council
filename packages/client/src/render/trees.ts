@@ -14,15 +14,15 @@
 // Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts).
 // Changed: typed for three.js 0.187; an atlas of 4 x 2 tiles of 256 pixels
 // in place of 2 x 2 of 512; a spruce and its needles, and a far clump of
-// needles, written here, since Slop New York has no conifers; no wind, which
-// issue #668 adds; no tree field, cells or per-tree levels, since the
+// needles, written here, since Slop New York has no conifers; a wind of our
+// own (`SWAY`, issue #668) in place of its; no tree field, cells or per-tree levels, since the
 // decoration layer (decor-meshes.ts) draws each chunk at one level; no
 // clearance against buildings, since forest trees stand off roads and lots
 // by the decoration mask; no translucency lighting model or street-canyon
 // occlusion; the tint as the mesh's instance colour, and the bark's kind in
 // the vertices; and its hashes through sin replaced by the seeded generator.
 
-import { attribute, color, float, frontFacing, mix, normalViewGeometry, smoothstep, step, texture, uv, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, color, distance, float, frontFacing, mix, modelWorldMatrix, normalViewGeometry, positionLocal, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
   Box3,
   BufferGeometry,
@@ -44,6 +44,8 @@ import {
 } from "three/webgpu";
 import { litMaterial, type LitMaterial } from "./materials";
 import { tableNoise } from "./noise";
+import { motionTime } from "./clouds";
+import { SWAY, WIND } from "./config";
 
 type Rng = () => number;
 
@@ -1075,6 +1077,39 @@ export function buildTreeModel(species: TreeSpecies, metres: number[] = tileMetr
 // 5. The material: bark and leaves of every species, in one draw a mesh.
 // =============================================================================
 
+/** 1 where the preset sways the trees (`swayingTrees` in VISUAL_FEATURES, M5.5-15), 0 where not: one shader for every preset. */
+export const swayShown = uniform(0);
+
+/** The view camera's place, set by the view each frame: the sway fades by it, so the shadow pass, whose camera is the sun's, sways the same trees. */
+export const swayCentre = uniform(new Vector3());
+
+const TURN = 2 * Math.PI;
+
+/**
+ * Where a tree's vertex is drawn in the wind (M5.5-15): its crown bent down
+ * the wind as the square of its height in the tree, back and forth, its
+ * leaf cards fluttering, each tree's phase from where it stands, faded out
+ * past the street band. Exactly where it stands with `swayShown` at 0.
+ */
+function swayed(isLeaf: Node<"float">): Node<"vec3"> {
+  const raw = attribute<"vec3">("position", "vec3");
+  const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz;
+  const up = raw.y.max(0).div(SWAY.height);
+  const phase = at.x.mul(0.025).add(at.z.mul(0.018));
+  const t = motionTime;
+  const sway = sin(t.mul(TURN / SWAY.period).add(phase))
+    .mul(0.65)
+    .add(sin(t.mul(TURN / (SWAY.period * 0.37)).add(phase.mul(1.7))).mul(0.35));
+  const near = float(1).sub(smoothstep(SWAY.fade.from, SWAY.fade.to, distance(at, swayCentre)));
+  const amount = swayShown.mul(near);
+  const bend = up.mul(up).mul(SWAY.bend).mul(sway.add(0.35)).mul(amount);
+  const flutter = sin(t.mul(TURN / SWAY.flutterPeriod).add(raw.x.mul(3.1)).add(raw.z.mul(2.3)).add(phase.mul(5)))
+    .mul(SWAY.flutter)
+    .mul(isLeaf)
+    .mul(amount);
+  return positionLocal.add(vec3(bend.add(flutter).mul(WIND.direction[0]), flutter.mul(0.6), bend.add(flutter).mul(WIND.direction[1]))) as unknown as Node<"vec3">;
+}
+
 /** The instance colour three.js passes from the vertex stage, which it multiplies into the material's colour. */
 const instanceTint = new PropertyNode("vec3", "vInstanceColor", true) as unknown as Node<"vec3">;
 
@@ -1123,5 +1158,6 @@ export function createTreeMaterial(atlas: DataTexture): LitMaterial {
   m.normalNode = normalViewGeometry;
   // Deep inside the crown the sky's light reaches far less.
   m.aoNode = crownAO.mul(0.75).add(0.25);
+  m.positionNode = swayed(isLeaf);
   return m;
 }

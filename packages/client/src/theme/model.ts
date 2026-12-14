@@ -138,6 +138,13 @@ export interface ModelArrays {
    */
   treeSpots?: Float32Array;
   /**
+   * Where smoke or steam rises from the model (M5.5-15): x, the height of
+   * the stack's or vent's top, z and its `SMOKE_KIND`, for each, in the
+   * model's frame. The smoke layer draws a few puffs from each
+   * (render/smoke.ts).
+   */
+  smokeSpots?: Float32Array;
+  /**
    * Where a car may park on the lot (M5.5-10): x, z, the way its nose
    * points, radians from +x toward +z, and its `CAR_SPOT` kind, for each
    * spot, in the model's frame, on a drive or a parking pad. The street props
@@ -174,7 +181,7 @@ export interface ModelArrays {
    */
   solids?: Float32Array;
   /**
-   * The walls that take parts near the camera at High (M5.5-13): x0, x1, y0,
+   * The walls that take parts near the camera at Balanced and High (M5.5-13): x0, x1, y0,
    * y1, z0, z1 of the box, its floor height, its window spacing, its
    * `FACADE` kind and its `WALL_PARTS`, `WALL_STRIDE` floats each.
    */
@@ -189,7 +196,7 @@ export const SOLID_STRIDE = 6;
 export const WALL_STRIDE = 10;
 
 /**
- * The parts a box's walls take near the camera at High (M5.5-13), as bits:
+ * The parts a box's walls take near the camera at Balanced and High (M5.5-13), as bits:
  * a cornice round its top, balconies on its front and back at each floor
  * above the ground, and an entrance in the middle of its front at the
  * ground. The generator says which, since it knows what the building is.
@@ -207,6 +214,12 @@ const SOLID_FLOOR = 1;
 
 /** What a car spot is (`carSpots`): on a drive or a parking pad, or in a car park's bay. */
 export const CAR_SPOT = { drive: 0, bay: 1 } as const;
+
+/** What rises from a smoke spot (M5.5-15): grey smoke from a stack, or white steam from a vent. */
+export const SMOKE_KIND = { smoke: 0, steam: 1 } as const;
+export type SmokeKind = keyof typeof SMOKE_KIND;
+/** Floats per smoke spot: x, the top's height, z and the `SMOKE_KIND`. */
+export const SMOKE_SPOT_STRIDE = 4;
 export type CarSpotKind = (typeof CAR_SPOT)[keyof typeof CAR_SPOT];
 /** Floats per car spot in `carSpots`. */
 export const CAR_SPOT_STRIDE = 4;
@@ -243,6 +256,7 @@ export class ModelBuilder {
   private readonly indices: number[] = [];
   private readonly parts: number[] = [];
   private readonly spots: number[] = [];
+  private readonly smokes: number[] = [];
   private readonly cars: number[] = [];
   private readonly mouths: number[] = [];
   private readonly bays: number[] = [];
@@ -476,6 +490,11 @@ export class ModelBuilder {
     }
   }
 
+  /** A stack or vent at (x, z) whose top is `y` up, from which smoke or steam rises (M5.5-15). */
+  smokeSpot(x: number, y: number, z: number, kind: SmokeKind): void {
+    this.smokes.push(x, y, z, SMOKE_KIND[kind]);
+  }
+
   /** A spot where a yard tree may stand, its crown reaching at most `r` metres from (x, z). */
   treeSpot(x: number, z: number, r: number): void {
     this.spots.push(x, z, r);
@@ -521,6 +540,7 @@ export class ModelBuilder {
       indices: n > 0xffff ? new Uint32Array(this.indices) : new Uint16Array(this.indices),
       parts: Uint32Array.from(this.parts),
       ...(this.spots.length > 0 ? { treeSpots: new Float32Array(this.spots) } : {}),
+      ...(this.smokes.length > 0 ? { smokeSpots: new Float32Array(this.smokes) } : {}),
       ...(this.cars.length > 0 ? { carSpots: new Float32Array(this.cars) } : {}),
       ...(this.mouths.length > 0 ? { driveMouths: new Float32Array(this.mouths) } : {}),
       ...(this.bays.length > 0 ? { bayRows: new Float32Array(this.bays) } : {}),

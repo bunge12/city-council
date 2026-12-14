@@ -20,7 +20,7 @@
 
 import { BUILDING_PARTS } from "./config";
 import { cellHash, dice } from "./decor";
-import { ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
+import { FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
 
 /** What a part is drawn as: a box in the kits' metal, a cylinder in it, a box in the building's trim, or a box of glass. */
 export const PART = { metal: 0, round: 1, trim: 2, glass: 3 } as const;
@@ -174,8 +174,8 @@ function hasBalcony(pattern: Pattern, j: number, bays: number): boolean {
 /**
  * The cornices, balconies and entrances on a model's walls `walls` (`WALL_STRIDE` floats each), on a lot stretched by
  * `sx` and `sz`, for building `id`, each where its wall's `WALL_PARTS` ask. Balconies stand in the wall's window bays,
- * as the shader lays them out on the stretched lot (theme/model.ts, `baysOn`), at each whole floor above the ground,
- * and the entrance in the middle bay of its front. Parts are added to `out`, `PART_STRIDE` floats each, which is
+ * one or a few bays to a balcony, as the shader lays them out on the stretched lot (theme/model.ts, `baysOn`), at each
+ * whole floor above the ground, and the entrance in the middle bay of its front. Parts are added to `out`, `PART_STRIDE` floats each, which is
  * returned.
  */
 export function facadeParts(id: number, walls: Float32Array | undefined, sx: number, sz: number, colours: PartColours, out: number[] = []): number[] {
@@ -217,8 +217,16 @@ export function facadeParts(id: number, walls: Float32Array | undefined, sx: num
         push(out, PART.trim, x1 + out_ / 2, foot, zm, out_, h, d, colours.trim);
       }
     }
-    if (flags & WALL_PARTS.balconies && bays > 0 && bay >= B.least / B.width) {
-      const bw = Math.min(B.most, bay * B.width);
+    // A balcony spans as many window bays as it takes to be `span` wide, so narrow glass and banded bays still take
+    // balconies one flat wide; its columns are centred on the front.
+    const group = bays > 0 ? Math.max(1, Math.ceil(B.span / bay - 1e-6)) : 1;
+    const columns = Math.floor(bays / group);
+    const column = bay * group;
+    const offset = x0 + ((bays - columns * group) * bay) / 2;
+    if (flags & WALL_PARTS.balconies && columns > 0 && column >= B.least / B.width) {
+      const bw = Math.min(B.most, column * B.width);
+      // Glass walls take glass railings; others take metal or glass by the building's roll.
+      const glassy = glassRails || (walls[o + 8] ?? 0) === FACADE.curtain;
       const floors = Math.floor((y1 - y0) / storey + 0.01);
       // A box standing on the ground has its ground floor at the street, which takes none.
       const first = y0 < 1.5 ? 1 : 0;
@@ -229,12 +237,12 @@ export function facadeParts(id: number, walls: Float32Array | undefined, sx: num
           const at = y0 + k * storey;
           // Room for the railing under the wall's top.
           if (at + B.rail.height > y1 - 0.3) break;
-          for (let j = 0; j < bays; j++) {
-            if (!hasBalcony(pattern, j, bays)) continue;
-            const cx = x0 + (j + 0.5) * bay;
+          for (let j = 0; j < columns; j++) {
+            if (!hasBalcony(pattern, j, columns)) continue;
+            const cx = offset + (j + 0.5) * column;
             push(out, PART.trim, cx, at - B.slab, face + (side * B.depth) / 2, bw, B.slab, B.depth, colours.trim);
-            const railKind = glassRails ? PART.glass : PART.metal;
-            const railColour = glassRails ? colours.glass : rail;
+            const railKind = glassy ? PART.glass : PART.metal;
+            const railColour = glassy ? colours.glass : rail;
             push(out, railKind, cx, at, face + side * (B.depth - t / 2), bw, B.rail.height, t, railColour);
             push(out, railKind, cx - bw / 2 + t / 2, at, face + (side * B.depth) / 2, t, B.rail.height, B.depth - t, railColour);
             push(out, railKind, cx + bw / 2 - t / 2, at, face + (side * B.depth) / 2, t, B.rail.height, B.depth - t, railColour);

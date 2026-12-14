@@ -243,7 +243,7 @@ function MoneyGraph() {
         <p className="hint">No month has closed yet.</p>
       ) : (
         <>
-          <div className="budget-legend" aria-hidden="true">
+          <div className="budget-chart-key" aria-hidden="true">
             <span><span className="stats-key" style={{ background: COLOURS.income }} />Income</span>
             <span><span className="stats-key" style={{ background: COLOURS.expenses }} />Expenses</span>
           </div>

@@ -6,6 +6,7 @@ import { useServices, useSim } from "./hooks";
 import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficRoutes, useTrafficTrips, useUi, type TrafficRoutes } from "./store";
 import type { TrafficWay } from "../protocol/traffic-load";
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
+import { IconLabel, OVERLAY_ICONS } from "./icons";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -67,7 +68,7 @@ export function TrafficLegend() {
   if (!on) return null;
   return (
     <section className="panel zone-legend traffic-legend" id="traffic-legend" aria-label="Traffic legend">
-      <h2>Traffic</h2>
+      <h2><IconLabel icon={OVERLAY_ICONS["traffic"]} label="Traffic" /></h2>
       <PeriodPicker />
       <table>
         <tbody>

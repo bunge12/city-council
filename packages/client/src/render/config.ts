@@ -934,9 +934,10 @@ export const VISUAL_FEATURES = {
   roofKits: "balanced",
   /**
    * Cornices, balconies and entrances on the buildings nearest the camera, following each wall's floors and window
-   * bays (`BUILDING_PARTS.facade`, M5.5-13). Faded in and out by distance, so none pops.
+   * bays (`BUILDING_PARTS.facade`, M5.5-13). Faded in and out by distance, so none pops. At Balanced since #760:
+   * balconies are what tell flats from offices, and Balanced is the default.
    */
-  facadeParts: "high",
+  facadeParts: "balanced",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
   /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
@@ -967,6 +968,19 @@ export const VISUAL_FEATURES = {
    * ported from Slop New York). Low keeps the flat water.
    */
   waterMaterial: "balanced",
+  /**
+   * Clouds in the atmospheric sky, drifting on the wind, and their shadows: the sun's light on every lit surface dimmed
+   * where a cloud stands between it and the sun, a pattern that drifts across the ground, buildings and water in every
+   * band (`CLOUDS`, M5.5-15). They move with the motion clock and stand still with it.
+   */
+  clouds: "balanced",
+  /**
+   * Smoke from industrial stacks and steam from tanks, as a few soft rising puffs per source, within
+   * `SMOKE.range` of the camera (`SMOKE`, M5.5-15), drifting on the wind with the motion clock.
+   */
+  smoke: "balanced",
+  /** Canopy, yard and street trees that bend and flutter in the wind in the street band, in the vertex shader (`SWAY`, M5.5-15). */
+  swayingTrees: "high",
   /** Wind waves on the water, moving with the motion clock, in place of Balanced's small ripple (`WATER.waves`, M5.5-06, ported from Slop New York). */
   waves: { preset: "high", webgpu: true },
   /**
@@ -977,6 +991,81 @@ export const VISUAL_FEATURES = {
   reflections: { preset: "high", webgpu: true },
 } as const satisfies Record<string, FeatureEntry>;
 export type VisualFeature = keyof typeof VISUAL_FEATURES;
+
+/**
+ * The wind that moves the clouds, the smoke and the trees (M5.5-15): one
+ * fixed direction across the ground, x and z, of unit length. Real seconds
+ * of the motion clock (render/motion-clock.ts), never game time.
+ */
+export const WIND = {
+  direction: [0.92, 0.39],
+} as const;
+
+/**
+ * The clouds (`clouds` in VISUAL_FEATURES, render/clouds.ts): one layer at
+ * `height` metres, its cover from value noise of `cellMetres` a cell in
+ * three octaves, drifting at `speed` metres a second. A point is under
+ * cloud where the noise passes `cover`, blended over `softness` either way.
+ * The sky draws them out to `fade.to` metres along the view, fading from
+ * `fade.from`, so the far layer does not shimmer at the horizon. A lit
+ * surface under a cloud, seen from the sun, takes `shadow` less of the
+ * sun's direct light; the sky's light, which comes from every side, is not
+ * dimmed. Colours are linear, in the sky's output range.
+ */
+export const CLOUDS = {
+  height: 2200,
+  cellMetres: 1700,
+  cover: 0.56,
+  softness: 0.13,
+  speed: 9,
+  opacity: 0.9,
+  fade: { from: 14_000, to: 42_000 },
+  shadow: 0.42,
+  lit: [0.97, 0.97, 0.98],
+  shade: [0.62, 0.66, 0.74],
+} as const;
+
+/**
+ * The smoke and steam (`smoke` in VISUAL_FEATURES, render/smoke.ts): each
+ * source the industrial models name (theme/model.ts, `smokeSpots`) gives
+ * `puffs` soft puffs, each rising from it for `life` seconds of the motion
+ * clock at `rise` metres a second, drifting `drift` metres a second down
+ * the wind, wandering up to `scatter` metres a second to either side, and
+ * swelling from `size.from` to `size.to` metres across as it thins out. Sources within `range` metres of the camera are drawn, the
+ * nearest `most` of them; the layer looks again every `refresh` seconds or
+ * when the camera moves `moved` metres. Colours are sRGB.
+ */
+export const SMOKE = {
+  puffs: 14,
+  life: 12,
+  rise: 2.2,
+  drift: 1.4,
+  scatter: 0.35,
+  size: { from: 2.5, to: 13 },
+  opacity: { smoke: 0.38, steam: 0.5 },
+  colour: { smoke: 0x8d8a86, steam: 0xf2f2f0 },
+  range: 1600,
+  most: 240,
+  refresh: 2,
+  moved: 120,
+} as const;
+
+/**
+ * The trees' sway (`swayingTrees` in VISUAL_FEATURES, render/trees.ts):
+ * the crown bends down the wind by up to `bend` metres at `height` metres
+ * up, as the square of the height, back and forth over `period` seconds,
+ * and each leaf card flutters `flutter` metres over `flutterPeriod`. Each
+ * tree's phase comes from where it stands. Faded out between `fade.from`
+ * and `fade.to` metres from the camera, the street band's reach.
+ */
+export const SWAY = {
+  bend: 0.32,
+  height: 14,
+  period: 4.2,
+  flutter: 0.05,
+  flutterPeriod: 0.9,
+  fade: { from: 220, to: 320 },
+} as const;
 
 /** Whether a feature is on, and if not, why: the preset is below its own, or it needs WebGPU and the backend is WebGL 2. */
 export type FeatureState = "on" | "offAtPreset" | "offOnWebGL2";
@@ -1858,9 +1947,10 @@ export const BUILDINGS = {
  *
  * `cornice` is two bands round a wall box's top, `under` metres below it, so the roof's own lip still caps them: a
  * fascia and a corona that stands further out. `balconies` stand at each floor above the ground on a box's front and
- * back, in a pattern picked by a hash of the building from `patterns` (every bay, every other one, or pairs), each a
- * `width` share of its bay, at most `most` wide, a slab and a railing in metal or, on a `glass` share of buildings,
- * glass. `entrance` is a canopy over a door in the middle bay of a box's front at the ground, between two jambs, with a
+ * back, in columns of window bays at least `span` metres wide (one bay, or two or more where the bays are narrow, as
+ * on glass and banded walls), in a pattern picked by a hash of the building from `patterns` (every column, every other
+ * one, or pairs), each a `width` share of its column, at most `most` wide, a slab and a railing in metal or, on a `glass` share of buildings,
+ * glass, and always glass on a glass wall. `entrance` is a canopy over a door in the middle bay of a box's front at the ground, between two jambs, with a
  * step before it.
  */
 export const BUILDING_PARTS = {
@@ -1883,7 +1973,7 @@ export const BUILDING_PARTS = {
     skylights: { share: 0.5, least: 12, most: 3, w: [1.4, 3], d: [1, 2], h: 0.35 },
   },
   cornice: { under: 0.5, fascia: { height: 0.35, out: 0.18 }, corona: { height: 0.3, out: 0.5 } },
-  balconies: { patterns: { every: 2, alternate: 2, pairs: 1 }, width: 0.78, least: 1.2, most: 3.6, depth: 1.1, slab: 0.16, rail: { height: 1.0, thick: 0.05 }, glass: 0.4 },
+  balconies: { patterns: { every: 2, alternate: 2, pairs: 1 }, span: 2.4, width: 0.78, least: 1.2, most: 3.6, depth: 1.1, slab: 0.16, rail: { height: 1.0, thick: 0.05 }, glass: 0.4 },
   entrance: { width: 3.4, opening: 2.2, canopy: { depth: 1.8, thick: 0.22, at: 0.82, most: 3.6 }, jamb: { width: 0.35, depth: 0.3 }, door: 0.08, step: { depth: 1.2, height: 0.15 } },
 } as const;
 

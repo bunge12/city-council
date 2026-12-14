@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SOLID_STRIDE, STEP_CODE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SMOKE_SPOT_STRIDE, SOLID_STRIDE, STEP_CODE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -423,6 +423,8 @@ function mirrored(m: ModelArrays): ModelArrays {
   }
   const treeSpots = m.treeSpots?.slice();
   for (let k = 0; treeSpots && k < treeSpots.length; k += 3) treeSpots[k] = -(treeSpots[k] ?? 0);
+  const smokeSpots = m.smokeSpots?.slice();
+  for (let k = 0; smokeSpots && k < smokeSpots.length; k += SMOKE_SPOT_STRIDE) smokeSpots[k] = -(smokeSpots[k] ?? 0);
   // A car's nose turned over too: from +x toward +z by h becomes by pi - h.
   const carSpots = m.carSpots?.slice();
   for (let k = 0; carSpots && k + 2 < carSpots.length; k += CAR_SPOT_STRIDE) {
@@ -455,7 +457,7 @@ function mirrored(m: ModelArrays): ModelArrays {
   const roofs = turned(m.roofs, ROOF_STRIDE);
   const solids = turned(m.solids, SOLID_STRIDE);
   const walls = turned(m.walls, WALL_STRIDE);
-  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
+  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(smokeSpots ? { smokeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */
@@ -699,7 +701,7 @@ export interface BlockVariant {
   forecourt: boolean;
   /** Top floors set back from the front and sides, behind a terrace, 0 for none. Flat roofs only. */
   setback?: number;
-  /** Balconies on its front and back above the ground floor, near the camera at High (M5.5-13): flats. */
+  /** Balconies on its front and back above the ground floor, near the camera (M5.5-13, #760): flats. */
   balconies?: boolean;
 }
 
@@ -724,10 +726,10 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   const top = BASE_TOP + groundH + (v.floors - 1) * v.storey;
   base(b, x0, x1, z0, z1);
   const groundFacade = v.ground === "windows" ? facade(FACADE.windows, v.spacing, v.storey) : facade(v.ground === "lobby" ? FACADE.curtain : FACADE.storefront, 5, groundH);
-  // The parts near the camera at High (M5.5-13): an entrance where the ground floor is not shops, a cornice under a
-  // flat roof over masonry, and balconies on flats where the walls are not glass.
+  // The parts near the camera (M5.5-13): an entrance where the ground floor is not shops, a cornice under a flat roof
+  // over masonry, and balconies on flats, glass walls included (#760).
   const masonry = v.upper === "windows" && v.roof === "flat";
-  const balconies = v.balconies && v.upper !== "curtain" ? WALL_PARTS.balconies : 0;
+  const balconies = v.balconies ? WALL_PARTS.balconies : 0;
   const entrance = v.ground === "storefront" ? 0 : WALL_PARTS.entrance;
   const onlyFloor = v.floors > 1 ? 0 : (v.ground === "windows" && v.roof === "flat" ? WALL_PARTS.cornice : 0);
   b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade, entrance | onlyFloor);
@@ -799,7 +801,7 @@ export interface TowerVariant {
   setbacks?: number;
   /** Two slabs side by side, one shorter than the other, in place of one shaft. */
   split?: boolean;
-  /** Balconies on the shaft's front and back, near the camera at High (M5.5-13): flats, where its walls are not glass. */
+  /** Balconies on the shaft's front and back, near the camera (M5.5-13, #760): flats, glass walls included. */
   balconies?: boolean;
 }
 
@@ -833,9 +835,9 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const u0 = tz - td / 2;
   const u1 = tz + td / 2;
   const walls = facadeOf(v.curtain ? "curtain" : v.bands ? "bands" : "windows", v.spacing, v.storey);
-  // The shaft's parts near the camera at High (M5.5-13): balconies on flats where the walls are not glass, an
+  // The shaft's parts near the camera (M5.5-13): balconies on flats, glass walls included (#760), an
   // entrance at the foot of a shaft that stands on the plaza, and a cornice at the top of masonry.
-  const balconies = v.balconies && !v.curtain ? WALL_PARTS.balconies : 0;
+  const balconies = v.balconies ? WALL_PARTS.balconies : 0;
   const foot = v.podium > 0 ? 0 : WALL_PARTS.entrance;
   const cornice = !v.curtain && !v.bands && v.crown !== "pyramid" ? WALL_PARTS.cornice : 0;
   // The outline of the shaft's top, which the crown stands on, and its height.
@@ -981,6 +983,7 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking", me
   for (let k = 0; k < v.chimneys; k++) {
     const cx = x1 - 3 - k * 4;
     b.prism(cx, z0 + 3, 0.9, top, top + v.height * 1.4 + 4, 8, TRIM, TRIM);
+    b.smokeSpot(cx, top + v.height * 1.4 + 4, z0 + 3, "smoke");
   }
   if (v.lot === "front") {
     // A walk along the front, then the car park out to the verge.
@@ -1035,6 +1038,8 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
       const x = -lot.w / 2 + 1 + cw * (i + 0.5);
       const z = z0 + cd * (j + 0.5);
       b.prism(x, z, r, -BASE_DEPTH, v.height, 12, TANK, ROOF);
+      // A vent on the first tank of each row lets off steam (M5.5-15).
+      if (i === 0) b.smokeSpot(x, v.height, z, "steam");
     }
   }
   if (hallD > 0) {
@@ -1045,7 +1050,10 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
     base(b, h0, h1, hz0, hz1);
     b.box(h0, h1, BASE_TOP, BASE_TOP + 9, hz0, hz1, METAL_WALL, null, facade(FACADE.doors, 7, 9));
     flatRoof(b, h0, h1, hz0, hz1, BASE_TOP + 9, 0.2);
-    for (let k = 0; k < v.chimneys; k++) b.prism(h1 - 2.5 - k * 3.5, (hz0 + hz1) / 2, 0.8, BASE_TOP + 9, BASE_TOP + 26, 8, TRIM, TRIM);
+    for (let k = 0; k < v.chimneys; k++) {
+      b.prism(h1 - 2.5 - k * 3.5, (hz0 + hz1) / 2, 0.8, BASE_TOP + 9, BASE_TOP + 26, 8, TRIM, TRIM);
+      b.smokeSpot(h1 - 2.5 - k * 3.5, BASE_TOP + 26, (hz0 + hz1) / 2, "smoke");
+    }
   }
   return b.build();
 }

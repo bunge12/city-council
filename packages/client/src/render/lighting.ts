@@ -12,6 +12,7 @@
 // materials lit the new way, so the frame loop keeps drawing the old
 // lighting meanwhile and the first frame never waits for them.
 
+import { uniform } from "three/tsl";
 import {
   Color,
   DirectionalLight,
@@ -27,6 +28,7 @@ import {
   type Texture,
   type WebGPURenderer,
 } from "three/webgpu";
+import { cloudShade } from "./clouds";
 import { LIGHTING, SHADOWS, type Backend } from "./config";
 import { isLitMaterial, physicalTwin, setPhysicalMaterials } from "./materials";
 import { lightingFor, type Cascade, type LightingSettings, type Preset } from "./presets";
@@ -244,6 +246,21 @@ export function standInScene(scene: Scene, physical?: boolean): Scene {
   return proxy;
 }
 
+/** The colour and intensity the sun's light carries before the clouds, which `apply` sets: its colour node reads it. */
+const SUN_LIGHT = "sunLight";
+
+/**
+ * Gives `light` a colour node of its colour times its intensity, times the
+ * clouds' shade over the point it lights (clouds.ts, M5.5-15). With a colour
+ * node of its own three.js no longer multiplies the intensity in, so `apply`
+ * keeps the colour this reads.
+ */
+function cloudLit(light: DirectionalLight): void {
+  const lit = new Color().copy(light.color).multiplyScalar(light.intensity);
+  light.userData[SUN_LIGHT] = lit;
+  (light as DirectionalLight & { colorNode: unknown }).colorNode = uniform(lit).mul(cloudShade());
+}
+
 /**
  * Adds the sun and the ambient light to `scene`, lit as Low until `setPreset`
  * says otherwise. `compile` compiles the shaders a switch needs before it
@@ -261,6 +278,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
   sun.shadow.bias = SHADOWS.bias;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = SHADOWS.depth * 2;
+  cloudLit(sun);
   /** As many cascades as any preset draws: the shader is the same at Balanced and High. */
   const cascadeCount = SHADOWS.cascades.high.length;
   const cascades = useCascades(sun, cascadeCount);
@@ -302,6 +320,7 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
       fill.groundColor.set(LIGHTING.ambient.flat);
       fill.intensity = LIGHTING.ambient.intensity;
     }
+    (light.userData[SUN_LIGHT] as Color | undefined)?.copy(light.color).multiplyScalar(light.intensity);
     const shadows = next.shadows;
     light.castShadow = shadows !== null;
     for (let i = 0; i < cascadeCount; i++) {
@@ -326,6 +345,8 @@ export function createLighting(renderer: WebGPURenderer, scene: Scene, backend: 
    */
   async function compileFor(next: LightingSettings, camera: Camera): Promise<void> {
     const light = sun.clone();
+    // A clone has no colour node: the same as the sun's, so the shaders compiled are the ones the sun needs.
+    cloudLit(light);
     const fill = ambient.clone();
     // The clone's own cascades: the same shader as the sun's, as the same count.
     const clone = useCascades(light, cascadeCount);
