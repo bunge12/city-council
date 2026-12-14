@@ -1,9 +1,10 @@
-// Issue #620: the traffic layer sounds like cars, not static or the sea. Each
-// car's pitch, level and brightness from where it is, the mix of loops from
-// the cars on screen and their congestion, and the loops themselves: made
-// the same each time, without a seam, tonal where the old noise was flat, a
-// car going by dropping in pitch as it passes, and made a little each frame so
-// no frame waits for them.
+// Issue #620: the traffic layer sounds like cars, not static or the sea, and
+// #756: not waves on a beach either. Each car's pitch, level and brightness
+// from where it is, the mix of loops from the cars on screen and their
+// congestion, and the loops themselves: made the same each time, without a
+// seam, tonal where the old noise was flat, a car going by dropping in pitch
+// as it passes, its tyres whining and not hissing, and made a little each frame
+// so no frame waits for them.
 import { describe, expect, it } from "vitest";
 import { zoomBand } from "../src/camera/zoom-band";
 import { Ambience, type AmbientView, type CityHeard } from "../src/sound/ambience";
@@ -181,6 +182,23 @@ describe("the traffic's loops", () => {
     const quiet = levels[Math.floor(levels.length * 0.1)] ?? 0;
     const loud = levels[Math.floor(levels.length * 0.9)] ?? 0;
     expect(loud / quiet).toBeGreaterThan(2);
+  });
+
+  it("have tyres that whine in a narrow band, not hiss in swells heard as waves", () => {
+    const sound = renderFlow(RATE);
+    // Power above the engines' harmonics and the tyres' whine, as a share of all of it, a frame at a time.
+    const size = 512;
+    let high = 0;
+    let all = 0;
+    for (let from = 0; from + size <= sound.length; from += size) {
+      const p = power(sound, from, size);
+      for (let i = 1; i < size / 2; i++) {
+        all += p[i] ?? 0;
+        if (i >= (1500 * size) / RATE) high += p[i] ?? 0;
+      }
+    }
+    // Before #756 the tyres were a rush of noise, and a quarter of the power was above 1.5 kHz. Now it is about 1%.
+    expect(high / all).toBeLessThan(0.05);
   });
 
   it("have a jam whose cars do not dip in level where their sound wraps round the loop", () => {
