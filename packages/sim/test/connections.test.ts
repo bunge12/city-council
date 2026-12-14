@@ -83,11 +83,13 @@ function beyond(c: Placed, metres: number): { x: number; z: number } {
 }
 
 describe("outside connections on a new city", () => {
-  it("are two or three on every one of 100 seeds, all on dry gentle land at the edge and spread apart", () => {
+  // 25 seeds spread over the 100 this once walked (#751): each builds a new
+  // city, about 0.7 s, and the committed places below pin four more.
+  it("are two or three on every one of 25 seeds, all on dry gentle land at the edge and spread apart", () => {
     const b = CONNECTION_BALANCE;
     const highway = ROAD_TYPES[HIGHWAY];
     if (!highway) throw new Error("no highway type");
-    for (let seed = 1000; seed < 1100; seed++) {
+    for (let seed = 1000; seed < 1100; seed += 4) {
       const state = createState(seed);
       const terrain = terrainOf(seed);
       const edge = mapEdge(terrain);

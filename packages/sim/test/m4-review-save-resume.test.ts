@@ -60,9 +60,20 @@ function run(state: SimState, from: number, to: number): SimState {
   return state;
 }
 
+// Half way, as the review asks, and next to each command.
+const SAVES = [STEPS / 2, 121, STEPS / 2 - 1, 651];
+
+// The straight run writes a save at each point on its way (#751). `serialize`
+// only reads the state, so the saves are those a run stopped there would
+// write, and each test runs only the ticks after its save.
 let straight: SimState;
+const saves = new Map<number, Uint8Array>();
 beforeAll(() => {
-  straight = run(deserialize(start).state, 0, STEPS);
+  straight = deserialize(start).state;
+  for (let i = 0; i < STEPS; i++) {
+    if (SAVES.includes(i)) saves.set(i, serialize(straight));
+    drive(straight, i);
+  }
 }, 180_000);
 
 it("the straight run expropriated one home and balanced its totals", () => {
@@ -70,12 +81,11 @@ it("the straight run expropriated one home and balanced its totals", () => {
   expect(straight.stats.totals).toEqual(recountTotals(straight));
 });
 
-// Half way, as the review asks, and next to each command.
-for (const at of [STEPS / 2, 121, STEPS / 2 - 1, 651]) {
+for (const at of SAVES) {
   it(`${at} ticks, save, load, ${STEPS - at} more end on the straight hash`, () => {
-    let resumed = run(deserialize(start).state, 0, at);
-    resumed = deserialize(serialize(resumed)).state;
-    run(resumed, at, STEPS);
+    const saved = saves.get(at);
+    if (!saved) throw new Error(`no save at ${at}`);
+    const resumed = run(deserialize(saved).state, at, STEPS);
     expect(resumed.budget.treasury).toBe(straight.budget.treasury);
     expect(resumed.budget.month).toEqual(straight.budget.month);
     expect(hashState(resumed)).toBe(hashState(straight));
