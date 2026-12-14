@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CITY_NAME_MAX_LENGTH } from "../save/config";
 import { useSaveStatus, useServices } from "./hooks";
+import { ICONS, IconLabel } from "./icons";
 import { parseSeed, randomSeed } from "./seed";
 import { usePanelOrder, useUi } from "./store";
 
@@ -30,7 +31,7 @@ function NewCityForm() {
 
   return (
     <form className="new-city" onSubmit={submit} aria-label="New city">
-      <h3>New city</h3>
+      <h3><IconLabel icon={ICONS.newCity} label="New city" /></h3>
       <label htmlFor={nameId}>Name</label>
       <input id={nameId} name="name" value={name} maxLength={CITY_NAME_MAX_LENGTH} onChange={(e) => setName(e.target.value)} />
       <label htmlFor={seedId}>Seed</label>
@@ -44,12 +45,12 @@ function NewCityForm() {
           aria-describedby={`${seedId}-hint`}
           onChange={(e) => setSeedText(e.target.value)}
         />
-        <button type="button" onClick={() => setSeedText(String(randomSeed()))}>Random</button>
+        <button type="button" onClick={() => setSeedText(String(randomSeed()))}><IconLabel icon={ICONS.random} label="Random" /></button>
       </div>
       <p id={`${seedId}-hint`} className="hint">
         {seed === null ? "A seed is a whole number from 0 to 4294967295." : "The same seed always makes the same map."}
       </p>
-      <button type="submit" disabled={seed === null || busy}>Start new city</button>
+      <button type="submit" className="primary" disabled={seed === null || busy}>Start new city</button>
     </form>
   );
 }
@@ -87,7 +88,7 @@ function RunningCity({ name, seed, saved }: { name: string; seed: number; saved:
             setEditing(true);
           }}
         >
-          Rename
+          <IconLabel icon={ICONS.rename} label="Rename" hideLabel />
         </button>
       </span>
     );
@@ -143,7 +144,7 @@ export function CityMenu() {
   const order = usePanelOrder("city");
   return (
     <section id="city-menu" className="panel city-menu" aria-label="City menu" hidden={!open} style={{ order }}>
-      <h2>City</h2>
+      <h2><IconLabel icon={ICONS.city} label="City" /></h2>
       <dl>
         <dt>Running</dt>
         <dd id="save-city">
@@ -157,12 +158,12 @@ export function CityMenu() {
         <dd id="save-status">{saveText}</dd>
       </dl>
       <div className="actions">
-        <button type="button" disabled={elsewhere} onClick={() => void saveNow()}>Save</button>
+        <button type="button" disabled={elsewhere} onClick={() => void saveNow()}><IconLabel icon={ICONS.save} label="Save" /></button>
         <button id="download-city" type="button" disabled={elsewhere} onClick={() => void downloadCity().catch(() => undefined)}>
-          Download
+          <IconLabel icon={ICONS.download} label="Download" />
         </button>
         <label className="button">
-          Import
+          <IconLabel icon={ICONS.import} label="Import" />
           <input
             id="import-file"
             type="file"
@@ -193,7 +194,7 @@ export function CityMenu() {
                 <span className="running">{elsewhere ? "open in another tab" : "open now"}</span>
               ) : (
                 <button type="button" disabled={busy} aria-label={`Open ${c.name}`} onClick={() => void openCity(c.id)}>
-                  Open
+                  <IconLabel icon={ICONS.open} label="Open" />
                 </button>
               )}
             </li>

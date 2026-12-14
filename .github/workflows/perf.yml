@@ -11,14 +11,18 @@ name: Perf and evidence
 # packages/client/src/render/ or carries the `perf` or `evidence` label. A
 # rendering pull request then gets a table of its frame times next to
 # main's newest nightly figures in the job summary, before it merges
-# (scripts/perf-table.mjs). A failure at night opens an issue, or comments
+# (scripts/perf-table.mjs). A draft pull request runs them only under a
+# label, and marking it ready for review starts the run (issue #787): from 9
+# to 14 December 2026, 12,057 of the 15,053 runner-minutes these runs took
+# on pull requests went to drafts, a quarter of all the minutes CI used,
+# while jobs waited up to 162 minutes for one of the account's 20 runners. A failure at night opens an issue, or comments
 # on the one open. Until #749 they also ran after every push to main, about
 # 245 runner-minutes a merge, which held pull requests' CI jobs in the queue
 # behind it. A pull request that changes the renderer has run them already.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
   schedule:
     - cron: "41 6 * * *"
   workflow_dispatch:
@@ -37,8 +41,9 @@ concurrency:
 jobs:
   # Decides which projects run, and reads the Playwright version for the
   # container. Off a pull request both run. On one, each runs when its label
-  # is on it or when the change touches the renderer. A label added to the
-  # pull request starts a run only when it is one of those two.
+  # is on it, or when the change touches the renderer and the pull request
+  # is not a draft. A label added to the pull request starts a run only when
+  # it is one of those two.
   plan:
     if: github.event.action != 'labeled' || github.event.label.name == 'perf' || github.event.label.name == 'evidence'
     runs-on: ubuntu-latest
@@ -55,6 +60,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           perf=true
           evidence=true
@@ -64,27 +70,36 @@ jobs:
             if git diff --name-only HEAD^1 HEAD | grep -q '^packages/client/src/render/'; then render=true; fi
             perf=$render
             evidence=$render
+            # A draft takes more pushes, and each would start every runner
+            # and have the next push cancel them. Its labels still count.
+            if [ "$DRAFT" = true ]; then
+              perf=false
+              evidence=false
+            fi
             if echo "$LABELS" | grep -q '"perf"'; then perf=true; fi
             if echo "$LABELS" | grep -q '"evidence"'; then evidence=true; fi
-            echo "renderer changed: $render"
+            echo "renderer changed: $render, draft: $DRAFT"
           fi
           echo "perf: $perf, evidence: $evidence"
-          # The runners: five for perf and three for evidence, each planned at
+          # The runners: five for perf and six for evidence, each planned at
           # about thirty-five to forty-five minutes, evidence's mostly the look
           # lab on WebGPU (node scripts/e2e-shard.mjs --list 5 --project perf,
-          # and --list 3 --project evidence). Two evidence runners took 50 minutes on a slow
+          # and --list 6 --project evidence). Two evidence runners took 50 minutes on a slow
           # one, past the limit of its Playwright run (#711). The look lab's
           # seconds, guessed in #712, were under a third of what it took after
           # #717, #725 and #729, and a slow runner passed its limit again (#730).
           # M5.5's look made perf's Balanced frames about three times dearer,
           # three perf runners planned at 58 minutes each, and a slow one
-          # reached the job's 90 minutes (#739), so perf has five.
+          # reached the job's 90 minutes (#739), so perf has five. The look lab
+          # at High, one spec file, took 89 minutes on a fast runner and ran
+          # into the 90 (#782): Balanced and High now have a file for WebGL 2
+          # and two for WebGPU each, and evidence has six runners.
           runners=""
           if [ "$perf" = true ]; then
             for i in 1 2 3 4 5; do runners="$runners{\"id\":\"perf-$i\",\"project\":\"perf\",\"files\":\"$i/5\"},"; done
           fi
           if [ "$evidence" = true ]; then
-            for i in 1 2 3; do runners="$runners{\"id\":\"evidence-$i\",\"project\":\"evidence\",\"files\":\"$i/3\"},"; done
+            for i in 1 2 3 4 5 6; do runners="$runners{\"id\":\"evidence-$i\",\"project\":\"evidence\",\"files\":\"$i/6\"},"; done
           fi
           echo "perf=$perf" >> "$GITHUB_OUTPUT"
           echo "runners=[${runners%,}]" >> "$GITHUB_OUTPUT"
@@ -118,6 +133,11 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # On a pull request, four at a time: started together, one push's
+      # jobs held eight of the account's 20 runners for 45 minutes, ahead of
+      # other pull requests' required checks (issue #787). At night nothing
+      # waits behind them, and 20 is every runner there is.
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 20 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.runners) }}
     name: ${{ matrix.id }}
