@@ -100,8 +100,10 @@ if (sorted.length === 0) {
     );
   }
   // Without the base's figures every budget is absolute, and a miss may be the runner.
+  // CI benches the base only after a case missed (issue #790, `BENCH_BASE`).
   if (process.env["GITHUB_ACTIONS"] && title === "Bench" && sorted.every((r) => typeof r.base !== "number")) {
-    lines.push("", "**No figures from the commit before this change**, so every budget here was held as an absolute number. Look at the \"Bench the code before the change\" step.");
+    if (process.env["BENCH_BASE"] === "true") lines.push("", "**No figures from the commit before this change**, so every budget here was held as an absolute number. Look at the \"Bench the code before the change\" step.");
+    else lines.push("", "No case missed its budget, so the commit before this change was not benched and there is no \"Before\" figure (issue #790).");
   }
   lines.push("");
 }

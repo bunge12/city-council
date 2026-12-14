@@ -16,7 +16,9 @@
 //
 // The log, and the GitHub job summary when there is one, say which attempt
 // failed and with what. The child sees `BUDGET_ATTEMPT` set to 1 or 2.
-// With `BUDGET_NO_RETRY=1` there is one attempt, whatever failed.
+// With `BUDGET_NO_RETRY=1` there is one attempt, whatever failed. With
+// `BUDGET_VERDICT=<file>` as well, a failed attempt appends `budget <package>`
+// there when every failure was a missed budget, and `other <package>` if not.
 //
 // The child also sees `BUDGET_ROWS`, the package's `budget-rows/`, emptied
 // before the first attempt. Each held figure appends its row there, one
@@ -115,6 +117,16 @@ if (first.status === 0) process.exit(0);
 // verdict, so it is not run again (issue #319).
 if (process.env["BUDGET_NO_RETRY"] === "1") {
   console.log("budget-retry: attempt 1 failed, and BUDGET_NO_RETRY is set, so nothing is run again");
+  // CI's first bench of a change asks what failed (issue #790): a missed
+  // budget is judged again against the commit before, and anything else
+  // fails the job there and then. One line a package, `budget` or `other`.
+  const verdictFile = process.env["BUDGET_VERDICT"];
+  if (verdictFile) {
+    const failedFiles = first.report ? failures(first.report) : [];
+    const outside = !first.report || first.report.success === true || first.report.numFailedTests === 0;
+    const budgetOnly = failedFiles.length > 0 && !outside && failedFiles.every((f) => f.budgetOnly && f.fileMessage.length === 0);
+    appendFileSync(verdictFile, `${budgetOnly ? "budget" : "other"} ${basename(process.cwd())}\n`);
+  }
   process.exit(first.status);
 }
 if (!first.report) {

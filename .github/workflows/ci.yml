@@ -251,14 +251,12 @@ jobs:
     runs-on: ubuntu-latest
     # The bench runs once on the change, and that is the job when no case
     # misses its budget (issue #790). After a miss it runs on the code
-    # before the change and on the change again, where a missed budget runs
-    # the file once more (issue #231), so a job can take four times one
-    # bench and still pass. One bench, the sim's and the client's, takes
-    # about 9.5 minutes, and up to 13 on the slowest runners (#478, measured
-    # on the runs of #533). The limit is four of those and two minutes to
-    # install, one bench more than before #790 for the one bench more a
-    # miss now costs; it stops a hang and holds no speed.
-    timeout-minutes: 54
+    # before the change and on the change again, so a job can take three
+    # times one bench and still pass. One bench, the sim's and the client's,
+    # takes about 9.5 minutes, and up to 13 on the slowest runners (#478,
+    # measured on the runs of #533). The limit is three of those and two
+    # minutes to install; it stops a hang and holds no speed.
+    timeout-minutes: 41
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,11 +279,27 @@ jobs:
       # figures below are read only for a case over its budget (`hold` in
       # packages/sim/test/budget.ts), and benching the base first took
       # about 13 minutes of every run to judge misses that mostly were not
-      # there. Its failure does not fail the job; the steps below judge it.
+      # there. A failure that is all missed budgets goes on to the steps
+      # below (scripts/budget-retry.mjs writes which it was). Any other
+      # failure, a hash that differs or a crash, fails the job here, as it
+      # did before without a second run.
       - name: Bench the change
         id: first
-        continue-on-error: true
-        run: BUDGET_NO_RETRY=1 env -u GITHUB_STEP_SUMMARY pnpm bench
+        run: |
+          verdict="$RUNNER_TEMP/bench-verdict.txt"
+          : > "$verdict"
+          if BUDGET_NO_RETRY=1 BUDGET_VERDICT="$verdict" env -u GITHUB_STEP_SUMMARY pnpm bench; then
+            echo "No case missed its budget: the code before the change is not benched."
+            echo "missed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$verdict"
+          if [ ! -s "$verdict" ] || grep -qv '^budget ' "$verdict"; then
+            echo "The bench failed on more than a missed budget."
+            exit 1
+          fi
+          echo "A case missed its budget: benching the code before the change to judge it."
+          echo "missed=true" >> "$GITHUB_OUTPUT"
       # After a miss, the same bench on the code before the change, on this
       # runner (issue #319). Runners differ by a factor of two, so a figure
       # near its budget misses on the slow ones whatever the change did:
@@ -295,7 +309,7 @@ jobs:
       # (`judgeBudget`); one that was over already is a warning. This step
       # never fails the job: with no base figures every budget is absolute.
       - name: Bench the code before the change
-        if: steps.first.outcome == 'failure'
+        if: steps.first.outputs.missed == 'true'
         continue-on-error: true
         run: |
           : > "$RUNNER_TEMP/base-rows.jsonl"
@@ -307,16 +321,18 @@ jobs:
           BUDGET_NO_RETRY=1 env -u GITHUB_STEP_SUMMARY pnpm bench || echo "The base's bench did not pass."
           cat packages/*/budget-rows/attempt-*.jsonl > "$RUNNER_TEMP/base-rows.jsonl"
           echo "$(wc -l < "$RUNNER_TEMP/base-rows.jsonl") base figures from $(git rev-parse HEAD)"
-      # The change again, judged against the base. A bench file that misses
-      # a budget runs once more, and the job fails only when it misses
-      # again (scripts/budget-retry.mjs, issue #231). The first attempt's
-      # results are kept in bench-results/attempt-1/. A failure of the
-      # first bench that was no missed budget fails here the same way.
+      # The change again, judged against the base, as the second of its two
+      # attempts: a miss fails the job when it happens twice and the second
+      # is no inherited one, as before #790, when a missed file ran once
+      # more (issue #231). So this run is not retried again.
       - name: Bench the change against the code before it
-        if: steps.first.outcome == 'failure'
-        run: BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
+        if: steps.first.outputs.missed == 'true'
+        run: BUDGET_NO_RETRY=1 BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
       # As in the soak job: every held figure and its headroom (issue #232).
       - if: always()
+        env:
+          # Whether the base was benched, for the table's note on "Before".
+          BENCH_BASE: ${{ steps.first.outputs.missed }}
         run: node scripts/budget-table.mjs --title Bench --out budget-table.jsonl packages/sim/budget-rows packages/client/budget-rows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -368,10 +384,10 @@ jobs:
   # the same software adapter as on the bare runner.
   #
   # The runners come from scripts/ci-plan.mjs, through the `changes` job: a
-  # push to main runs every walkthrough on both backends, a pull request the
-  # newest milestone's on both and the older ones on WebGL 2 on one runner.
-  # The weekly timings take their seconds from main's runs only, so that
-  # runner's times never reach e2e/projects.json. `node scripts/ci-plan.mjs
+  # pull request and a push to main run the newest milestone's walkthrough
+  # on both backends and the older ones on WebGL 2 on one runner (#749).
+  # The weekly timings take their seconds from main's runs only, the ones
+  # that ran their e2e jobs (issue #790). `node scripts/ci-plan.mjs
   # --list pull_request` (or `push`) prints each runner and its command.
   e2e:
     needs: changes
@@ -566,6 +582,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
         continue-on-error: true
+        timeout-minutes: 1
         with:
           name: tested-tree-${{ needs.changes.outputs.tree }}
           path: tested-tree.txt

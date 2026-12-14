@@ -206,7 +206,6 @@ async function carWithTime(page: Page, least: number, most: number, toWork: bool
   );
 }
 
-/** Which of the walk's steps to run: all of them, the cars on the roads and at the lights, or a clicked car's. */
 /**
  * The cars walk on `town`, the cars town (cars-town.ts), opened with
  * `query` and the worker's clock held. The M5 walkthrough (#487) runs it as

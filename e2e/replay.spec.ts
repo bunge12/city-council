@@ -38,18 +38,20 @@ test("there are replay fixtures to check, the curves one among them", () => {
 // One page for every fixture since #790: each replay starts from its seed
 // and leaves nothing behind in the page, and a page load in software
 // rendering took longer than the replay it was for, 22 times a run. A
-// fixture that gives another hash fails softly, so the rest still replay
-// and the report names each one that failed.
+// fixture that gives another hash, or throws, fails softly, so the rest
+// still replay and the report names each one that failed.
 test("every replay fixture gives its Node hash in the browser", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto("/");
   await page.waitForFunction(() => "cityCouncil" in globalThis);
   for (const { name, fixture } of fixtures) {
     await test.step(name, async () => {
-      const result = await page.evaluate(
-        ([seed, log, untilTick, held, treasury, credited]) => window.cityCouncil.replayCheck(seed, log, untilTick, held, treasury, credited),
-        [fixture.seed, fixture.log, fixture.untilTick, fixture.heldDemand ?? null, fixture.treasury ?? null, fixture.credited ?? false] as const,
-      );
+      const result = await page
+        .evaluate(
+          ([seed, log, untilTick, held, treasury, credited]) => window.cityCouncil.replayCheck(seed, log, untilTick, held, treasury, credited),
+          [fixture.seed, fixture.log, fixture.untilTick, fixture.heldDemand ?? null, fixture.treasury ?? null, fixture.credited ?? false] as const,
+        )
+        .catch((error: unknown) => ({ hash: `threw: ${String(error)}`, logLength: -1 }));
       expect.soft(result.logLength, `${name}: commands in the log`).toBe(fixture.log.length);
       expect.soft(result.hash, `${name}: state hash`).toBe(fixture.hash);
     });
