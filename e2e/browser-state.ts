@@ -68,9 +68,6 @@ export const SAVING_STATE = state({ cheapFrames: true, autosave: true, heldDeman
 /** The bar the plan panel's walkthrough holds every demand bar at (M5-05): high, so houses grow in a plan's path within a game day. */
 export const PLAN_PANEL_DEMAND = 50;
 
-/** For the plan panel's walkthrough (M5-05): the chromium project's switch, with every demand bar held so the town grows. */
-export const PLAN_PANEL_STATE = state({ cheapFrames: true, autosave: false, heldDemand: PLAN_PANEL_DEMAND, milestones: true, frozenClock: null });
-
 /** The bar the M2 walkthrough holds every demand bar at (M3-07). */
 export const WALKTHROUGH_DEMAND = 25;
 

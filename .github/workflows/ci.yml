@@ -10,9 +10,16 @@ name: CI
 #
 # A pull request runs less than main (issue #558): the soak and bench only
 # when it changes what they measure, and the older milestones' walkthroughs
-# on WebGL 2 only, on one runner. main runs everything on every push, so a
-# failure a pull request could not see shows there, on the commit after it
-# merged. scripts/ci-plan.mjs decides both.
+# on WebGL 2 only, on one runner. main runs the soak and bench on every push,
+# so a slower sim a pull request could not see shows there, on the commit
+# after it merged. scripts/ci-plan.mjs decides both.
+#
+# A push to main skips lint, the unit tests and the e2e jobs when a pull
+# request's run already passed on the same tree (issue #790): its `check`
+# job leaves an artifact named after the tree it tested, and `changes` looks
+# for it. That is a merge made while main stood where the pull request's
+# last push found it, 15 of the 45 merges from 9 to 14 December 2026, each
+# about 160 runner-minutes of the same tests on the same files.
 on:
   pull_request:
   push:
@@ -37,11 +44,17 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # `actions: read` to look for the tested tree's artifact and its run.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.plan.outputs.code }}
       measure: ${{ steps.plan.outputs.measure }}
       runners: ${{ steps.plan.outputs.runners }}
       playwright: ${{ steps.playwright.outputs.version }}
+      tree: ${{ steps.tree.outputs.tree }}
+      tested: ${{ steps.tree.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +89,36 @@ jobs:
           fi
           node scripts/ci-plan.mjs ci --event "$EVENT" "${changed[@]}" > "$RUNNER_TEMP/plan.txt"
           cat "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
+      # The tree under test, and on a push to main whether a pull request's
+      # run passed on that same tree (issue #790). The `check` job of a
+      # passing pull request uploads an artifact named `tested-tree-<tree>`.
+      # It counts when its run is this workflow's, on a pull request from
+      # this repository, and ended in success. Anything else, a failed
+      # lookup included, leaves `tested` false and every job runs.
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          CODE: ${{ steps.plan.outputs.code }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          tested=false
+          if [ "$EVENT" = push ] && [ "$CODE" = true ]; then
+            runs=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree&per_page=20" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id') || runs=""
+            for run in $runs; do
+              ok=$(gh api "repos/$REPO/actions/runs/$run" --jq '.event == "pull_request" and .conclusion == "success" and .path == ".github/workflows/ci.yml" and .head_repository.full_name == .repository.full_name') || ok=false
+              if [ "$ok" = true ]; then
+                tested=true
+                echo "Tree $tree passed in run $run on its pull request: lint, the unit tests and the e2e jobs are skipped."
+                echo "The same tree passed in [run $run](https://github.com/$REPO/actions/runs/$run) on its pull request, so lint, the unit tests and the e2e jobs are skipped here (issue #790)." >> "$GITHUB_STEP_SUMMARY"
+                break
+              fi
+            done
+            [ "$tested" = true ] || echo "No pull request's run passed on tree $tree: every job runs."
+          fi
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
       # The Playwright version in the lockfile, for the e2e jobs' container.
       # A job's container is chosen before its steps run, so it is read here.
       - id: playwright
@@ -96,7 +139,7 @@ jobs:
   # shard took about 2.5 minutes in the development container.
   lint-build:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -112,7 +155,7 @@ jobs:
 
   test:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -200,18 +243,19 @@ jobs:
           retention-days: 7
 
   # As the soak: on a pull request that changes what it measures, and on
-  # every push to main. A pull request that skips it skips its comparison
-  # with the commit before, and main's run of the merge compares again.
+  # every push to main. A pull request that skips it skips its bench, and
+  # main's run of the merge benches the merge.
   bench:
     needs: changes
     if: needs.changes.outputs.measure == 'true'
     runs-on: ubuntu-latest
-    # The bench runs once on the code before the change and then on the
-    # change, where a missed budget runs it once more (issue #231), so a job
-    # can take three times one bench and still pass. One bench, the sim's and
-    # the client's, takes about 9.5 minutes, and up to 13 on the slowest
-    # runners (#478, measured on the runs of #533). The limit is three of
-    # those and two minutes to install; it stops a hang and holds no speed.
+    # The bench runs once on the change, and that is the job when no case
+    # misses its budget (issue #790). After a miss it runs on the code
+    # before the change and on the change again, so a job can take three
+    # times one bench and still pass. One bench, the sim's and the client's,
+    # takes about 9.5 minutes, and up to 13 on the slowest runners (#478,
+    # measured on the runs of #533). The limit is three of those and two
+    # minutes to install; it stops a hang and holds no speed.
     timeout-minutes: 41
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,16 +274,42 @@ jobs:
       # soak hold steps to the 20 ms tick (issue #154).
       - run: |
           node -e "const os = require('os'); const c = os.cpus(); console.log('machine: ' + c.length + ' x ' + c[0].model + ', ' + Math.round(os.totalmem() / 2 ** 30) + ' GB')"
-      # The same bench on the code before the change, on this runner (issue
-      # #319). Runners differ by a factor of two, so a figure near its
-      # budget misses on the slow ones whatever the change did: from 22 to
-      # 23 November 2026 jobs.tick failed five pull requests that had not
-      # touched it. With the base's figures beside it, a case over its
-      # budget fails the change only when the change made it slower
+      # The change alone first, every budget absolute and one attempt
+      # (issue #790). When no case misses, the job is done: the base's
+      # figures below are read only for a case over its budget (`hold` in
+      # packages/sim/test/budget.ts), and benching the base first took
+      # about 13 minutes of every run to judge misses that mostly were not
+      # there. A failure that is all missed budgets goes on to the steps
+      # below (scripts/budget-retry.mjs writes which it was). Any other
+      # failure, a hash that differs or a crash, fails the job here, as it
+      # did before without a second run.
+      - name: Bench the change
+        id: first
+        run: |
+          verdict="$RUNNER_TEMP/bench-verdict.txt"
+          : > "$verdict"
+          if BUDGET_NO_RETRY=1 BUDGET_VERDICT="$verdict" env -u GITHUB_STEP_SUMMARY pnpm bench; then
+            echo "No case missed its budget: the code before the change is not benched."
+            echo "missed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$verdict"
+          if [ ! -s "$verdict" ] || grep -qv '^budget ' "$verdict"; then
+            echo "The bench failed on more than a missed budget."
+            exit 1
+          fi
+          echo "A case missed its budget: benching the code before the change to judge it."
+          echo "missed=true" >> "$GITHUB_OUTPUT"
+      # After a miss, the same bench on the code before the change, on this
+      # runner (issue #319). Runners differ by a factor of two, so a figure
+      # near its budget misses on the slow ones whatever the change did:
+      # from 22 to 23 November 2026 jobs.tick failed five pull requests that
+      # had not touched it. With the base's figures beside it, a case over
+      # its budget fails the change only when the change made it slower
       # (`judgeBudget`); one that was over already is a warning. This step
-      # never fails the job: with no base figures every budget is absolute,
-      # as before.
+      # never fails the job: with no base figures every budget is absolute.
       - name: Bench the code before the change
+        if: steps.first.outputs.missed == 'true'
         continue-on-error: true
         run: |
           : > "$RUNNER_TEMP/base-rows.jsonl"
@@ -251,12 +321,18 @@ jobs:
           BUDGET_NO_RETRY=1 env -u GITHUB_STEP_SUMMARY pnpm bench || echo "The base's bench did not pass."
           cat packages/*/budget-rows/attempt-*.jsonl > "$RUNNER_TEMP/base-rows.jsonl"
           echo "$(wc -l < "$RUNNER_TEMP/base-rows.jsonl") base figures from $(git rev-parse HEAD)"
-      # A bench file that misses a budget runs once more, and the job fails
-      # only when it misses again (scripts/budget-retry.mjs, issue #231).
-      # The first attempt's results are kept in bench-results/attempt-1/.
-      - run: BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
+      # The change again, judged against the base, as the second of its two
+      # attempts: a miss fails the job when it happens twice and the second
+      # is no inherited one, as before #790, when a missed file ran once
+      # more (issue #231). So this run is not retried again.
+      - name: Bench the change against the code before it
+        if: steps.first.outputs.missed == 'true'
+        run: BUDGET_NO_RETRY=1 BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
       # As in the soak job: every held figure and its headroom (issue #232).
       - if: always()
+        env:
+          # Whether the base was benched, for the table's note on "Before".
+          BENCH_BASE: ${{ steps.first.outputs.missed }}
         run: node scripts/budget-table.mjs --title Bench --out budget-table.jsonl packages/sim/budget-rows packages/client/budget-rows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -308,14 +384,14 @@ jobs:
   # the same software adapter as on the bare runner.
   #
   # The runners come from scripts/ci-plan.mjs, through the `changes` job: a
-  # push to main runs every walkthrough on both backends, a pull request the
-  # newest milestone's on both and the older ones on WebGL 2 on one runner.
-  # The weekly timings take their seconds from main's runs only, so that
-  # runner's times never reach e2e/projects.json. `node scripts/ci-plan.mjs
+  # pull request and a push to main run the newest milestone's walkthrough
+  # on both backends and the older ones on WebGL 2 on one runner (#749).
+  # The weekly timings take their seconds from main's runs only, the ones
+  # that ran their e2e jobs (issue #790). `node scripts/ci-plan.mjs
   # --list pull_request` (or `push`) prints each runner and its command.
   e2e:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-noble
@@ -363,10 +439,6 @@ jobs:
           # the spread between runners (issue #154). deploy.yml and
           # nightly.yml hold it, where a failure does not block a merge.
           E2E_LOAD_BUDGET: report
-          # The zone tool's 50 ms task budget on the scale town is printed, not
-          # held: the slowest runners leave it less than two times headroom.
-          # A task over 200 ms still fails (issue #163).
-          E2E_TASK_BUDGET: report
         # Bash for the array below. The container has it; GitHub picks sh
         # in a container only when it does not.
         shell: bash
@@ -431,8 +503,10 @@ jobs:
           retention-days: 7
 
   # The one required check. It passes when every job above passed or was
-  # skipped as `changes` decided: all of them on a Markdown only change, and
-  # the soak and bench on a pull request that changes nothing they measure.
+  # skipped as `changes` decided: all of them on a Markdown only change, the
+  # soak and bench on a pull request that changes nothing they measure, and
+  # lint, the unit tests and the e2e jobs on a push to main whose tree a
+  # pull request's run passed on (issue #790).
   # A job skipped when it should have run, or run when it should have been
   # skipped, fails it.
   #
@@ -462,13 +536,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           MEASURE: ${{ needs.changes.outputs.measure }}
+          TESTED: ${{ needs.changes.outputs.tested }}
           LINT_BUILD: ${{ needs.lint-build.result }}
           TEST: ${{ needs.test.result }}
           SOAK: ${{ needs.soak.result }}
           BENCH: ${{ needs.bench.result }}
           E2E: ${{ needs.e2e.result }}
         run: |
-          echo "changes: $CHANGES (code=$CODE, measure=$MEASURE), lint-build: $LINT_BUILD, test: $TEST, soak: $SOAK, bench: $BENCH, e2e: $E2E"
+          echo "changes: $CHANGES (code=$CODE, measure=$MEASURE, tested=$TESTED), lint-build: $LINT_BUILD, test: $TEST, soak: $SOAK, bench: $BENCH, e2e: $E2E"
           [ "$CHANGES" = success ] || { echo "changes did not pass."; exit 1; }
           case "$CODE/$MEASURE" in
             true/true | true/false | false/false) ;;
@@ -482,15 +557,37 @@ jobs:
               failed=1
             fi
           }
-          expect lint-build "$LINT_BUILD" success
-          expect test "$TEST" success
-          expect e2e "$E2E" success
+          # Skipped on main when a pull request's run passed on this tree
+          # (issue #790), and only then.
+          if [ "$TESTED" = true ]; then ran=skipped; else ran=success; fi
+          expect lint-build "$LINT_BUILD" "$ran"
+          expect test "$TEST" "$ran"
+          expect e2e "$E2E" "$ran"
           # Skipped by the plan only: a soak that should have run and did
           # not fails here, as one that ran and failed does.
           if [ "$MEASURE" = true ]; then want=success; else want=skipped; fi
           expect soak "$SOAK" "$want"
           expect bench "$BENCH" "$want"
           exit "$failed"
+      # A passing pull request names the tree it tested, for the run on main
+      # after it merges (issue #790, the `changes` job). It runs only after
+      # the verdict above passed, and a failed upload costs main one full run.
+      - name: Name the tested tree
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        continue-on-error: true
+        env:
+          TREE: ${{ needs.changes.outputs.tree }}
+          SHA: ${{ github.sha }}
+        run: echo "tree $TREE, merge commit $SHA" > tested-tree.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: tested-tree-${{ needs.changes.outputs.tree }}
+          path: tested-tree.txt
+          overwrite: true
+          retention-days: 14
       # The summary, after the verdict and each step under a limit of its own,
       # so a slow download can neither change the verdict nor run this job
       # into its five minutes.

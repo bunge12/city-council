@@ -63,8 +63,17 @@ export default defineConfig({
       name: "chromium",
       // Every file the other projects do not run. In CI its files are dealt
       // out to runners by scripts/e2e-shard.mjs, by how long each takes.
-      testIgnore: [walkthroughFiles, ...projectFiles.roads, ...projectFiles.perf, ...projectFiles.evidence],
+      testIgnore: [walkthroughFiles, ...projectFiles.roads, ...projectFiles.perf, ...projectFiles.evidence, ...projectFiles.nightly],
       // Cheap frames and no autosave on an interval (issue #226). A spec that tests saving overrides it.
+      use: { ...devices["Desktop Chrome"], storageState: TEST_STATE },
+    },
+    {
+      // The files only .github/workflows/nightly.yml runs (issue #790), as
+      // the chromium project would: a measurement whose budget pull request
+      // CI could not hold on its slowest runners (issue #163). Run it with
+      // `pnpm e2e --project nightly`.
+      name: "nightly",
+      testMatch: projectFiles.nightly,
       use: { ...devices["Desktop Chrome"], storageState: TEST_STATE },
     },
     {
