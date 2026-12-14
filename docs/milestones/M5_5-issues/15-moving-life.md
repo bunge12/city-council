@@ -9,7 +9,7 @@ The city stops looking frozen: clouds drift with their shadows crossing the map,
 ## Scope
 
 - Clouds in the sky from issue 03, drifting on a fixed wind, and their shadows on the ground, buildings and water as a moving pattern the materials read, in every band
-- Smoke from industrial stacks and steam from rooftop units and tanks, as a few soft particles per source in the street and district bands, from the sources issue 12's industrial models and issue 13's roof kits name
+- Smoke from industrial stacks and steam from rooftop units (storage tanks give off nothing, #778), as a few soft particles per source in the street and district bands, from the sources issue 12's industrial models and issue 13's roof kits name
 - Trees that sway in the street band: street, yard and forest trees, a bend from the wind in the vertex shader
 - Everything reads issue 01's clock, so all of it stands still with `frozenClock` on
 - Clouds and their shadows at Balanced, smoke and steam at Balanced in the street and district bands, swaying trees at High, with counts and ranges in the render config

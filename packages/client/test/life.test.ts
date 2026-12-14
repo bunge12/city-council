@@ -54,11 +54,13 @@ describe("where smoke and steam rise", () => {
     }
   });
 
-  it("lets steam off the tanks of a tank farm", () => {
-    for (const { spots } of spotsOf("tank-farm")) {
-      const kinds = [];
-      for (let k = 0; spots && k < spots.length; k += SMOKE_SPOT_STRIDE) kinds.push(spots[k + 3]);
-      expect(kinds).toContain(SMOKE_KIND.steam);
+  it("lets nothing rise from storage tanks, only from the hall's stacks", () => {
+    for (const { spots, top } of [...spotsOf("tank-farm"), ...spotsOf("processing-plant")]) {
+      for (let k = 0; spots && k < spots.length; k += SMOKE_SPOT_STRIDE) {
+        // The hall's stacks stand above the tanks, so a spot at a tank's top would sit below the model's top.
+        expect(spots[k + 1]).toBeCloseTo(top, 3);
+        expect(spots[k + 3]).toBe(SMOKE_KIND.smoke);
+      }
     }
   });
 });
