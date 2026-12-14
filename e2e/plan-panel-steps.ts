@@ -1,6 +1,6 @@
 // The plan panel's walkthrough as steps (M5-05), on the town of
-// plan-panel-city.ts. e2e/plan-panel.spec.ts runs them in order, and the
-// M5 close-out's walkthrough (#487) runs them as its steps 1 to 5. Each
+// plan-panel-city.ts. The M5 close-out's walkthrough (#487) runs them as its steps 1 to 5
+// and 15; until #790 plan-panel.spec.ts ran the same five again. Each
 // step works through the page's own tools and panel; the page's copy of
 // the city is read only to check what the panel says.
 //

@@ -37,7 +37,10 @@ test.describe("the fixture city", () => {
     { band: "city", position: [GRID.x - 800, ground + 3600, GRID.z + 3000], form: "flat" },
   ];
 
-  for (const preset of ["balanced", "low"] as const) {
+  // At Low only since #790: a band's form does not depend on the preset
+  // (packages/client/src/render/building-lod.ts never reads it), and the
+  // M2 walkthrough's step 11 checks the bands on the production build.
+  for (const preset of ["low"] as const) {
     test(`the same district in all three bands, at ${preset}`, async ({ page }, testInfo) => {
       await openFixture(page, `webgl&debug&preset=${preset}`, "Built", fixture.bytes);
       const chunk = chunkAt(target[0], target[2]);

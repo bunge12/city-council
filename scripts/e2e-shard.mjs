@@ -69,7 +69,7 @@ if (!dealtProjects.includes(project)) {
   process.exit(1);
 }
 
-const listed = [...projects.roads, ...projects.perf, ...projects.evidence];
+const listed = [...projects.roads, ...projects.perf, ...projects.evidence, ...projects.nightly];
 const missing = listed.filter((f) => !specFiles().includes(f));
 if (missing.length > 0) {
   console.error(`e2e/projects.json lists spec files that do not exist: ${missing.join(", ")}`);

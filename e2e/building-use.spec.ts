@@ -216,7 +216,11 @@ async function shotOf(page: Page, zoom: number): Promise<Buffer> {
   return page.screenshot({ clip: { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height } });
 }
 
-for (const preset of ["low", "balanced"] as const) {
+// At Low only since #790. The checks read the view's use of each building
+// and the zoom band, which no preset changes, and compare no picture: at
+// Balanced the same test took 174 s of a CI run to find the same answers.
+// building-use-scale-balanced.spec.ts and the look lab draw them at Balanced.
+for (const preset of ["low"] as const) {
   test(`the four houses close up, and a city's in use, vacant and abandoned thirds in every band, at ${preset}`, async ({ page }, testInfo) => {
     const { state, ids } = fourHouses();
     await openCity(page, state, { query: `webgl&preset=${preset}`, name: "Four houses", presetSettled: true });
