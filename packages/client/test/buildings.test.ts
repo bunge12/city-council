@@ -65,6 +65,40 @@ describe("the North American theme", () => {
     }
   });
 
+  // Issue #673: more models for the types a player sees in bulk.
+  const MORE_MODELS: Readonly<Record<string, number>> = {
+    plex: 8,
+    townhomes: 7,
+    apartments: 8,
+    "low-tower": 8,
+    "high-tower": 8,
+    "corner-walk-up": 5,
+    "shop-top-row": 5,
+    "main-street-block": 5,
+  };
+
+  it("has more models for the types that repeat most (issue #673)", () => {
+    for (const [id, models] of Object.entries(MORE_MODELS)) expect(theme.modelCount(id), id).toBe(models);
+  });
+
+  it("builds each model of those types in geometry of its own at every width the type comes in (issue #673)", () => {
+    for (const id of Object.keys(MORE_MODELS)) {
+      const t = BUILDING_TYPES.find((type) => type.id === id);
+      if (!t) throw new Error(`no type ${id}`);
+      const depth = theme.modelDepth(id);
+      for (let w = t.width[0]; w <= t.width[1]; w++) {
+        const seen = new Map<string, number>();
+        for (let model = 0; model < theme.modelCount(id); model++) {
+          // The shape alone: what each vertex is made of, and so its colour, is left out.
+          const m = theme.model(id, model, w, depth);
+          const key = [...m.positions].map((x) => x.toFixed(3)).join(",");
+          expect(seen.get(key), `${id} model ${model} at width ${w} has the shape of model ${seen.get(key)}`).toBeUndefined();
+          seen.set(key, model);
+        }
+      }
+    }
+  });
+
   it("winds every face so its normal points out of the model", () => {
     const m = theme.model("warehouse", 1, 3, theme.modelDepth("warehouse"));
     const at = (k: number, axis: number) => m.positions[k * 3 + axis] ?? 0;
