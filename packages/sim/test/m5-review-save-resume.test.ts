@@ -65,9 +65,22 @@ function run(state: SimState, from: number, to: number): SimState {
   return state;
 }
 
+// Half way, as the review asks; just after the job starts; just after the
+// plan builds mid-job; on the first and last land ticks.
+const SAVES = [STEPS / 2, 4 * DAY + START + 1, 451, 4 * DAY + START + LAND - PARTS + 1, 4 * DAY + START + LAND];
+
+// The straight run writes a save at each point on its way (#751). `serialize`
+// only reads the state, so the saves are those a run stopped there would
+// write, and each test runs only the ticks after its save, not the whole
+// prefix again.
 let straight: SimState;
+const saves = new Map<number, Uint8Array>();
 beforeAll(() => {
-  straight = run(deserialize(start).state, 0, STEPS);
+  straight = deserialize(start).state;
+  for (let i = 0; i < STEPS; i++) {
+    if (SAVES.includes(i)) saves.set(i, serialize(straight));
+    drive(straight, i);
+  }
 }, 300_000);
 
 it("tick 500 is inside an assignment, and the straight run landed one a day and built the plan", () => {
@@ -84,13 +97,11 @@ it("tick 500 is inside an assignment, and the straight run landed one a day and 
   expect(straight.stats.totals).toEqual(recountTotals(straight));
 });
 
-// Half way, as the review asks; just after the job starts; just after the
-// plan builds mid-job; on the first and last land ticks.
-for (const at of [STEPS / 2, 4 * DAY + START + 1, 451, 4 * DAY + START + LAND - PARTS + 1, 4 * DAY + START + LAND]) {
+for (const at of SAVES) {
   it(`${at} ticks, save, load, ${STEPS - at} more end on the straight hash`, () => {
-    let resumed = run(deserialize(start).state, 0, at);
-    resumed = deserialize(serialize(resumed)).state;
-    run(resumed, at, STEPS);
+    const saved = saves.get(at);
+    if (!saved) throw new Error(`no save at ${at}`);
+    const resumed = run(deserialize(saved).state, at, STEPS);
     expect(resumed.budget.treasury).toBe(straight.budget.treasury);
     expect(resumed.traffic.volume).toEqual(straight.traffic.volume);
     expect(hashState(resumed)).toBe(hashState(straight));
