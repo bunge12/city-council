@@ -86,6 +86,13 @@ export function labCityScenes(state: SimState): LabScene[] {
       ],
     },
     {
+      name: "hall",
+      about: "City Hall at the south edge of downtown, in stone and copper (M5.5-14)",
+      cameras: [
+        camera("forecourt", "City Hall from the north-east, 32 m up over the road, at its forecourt and portico", GATE.x + 100, DOWNTOWN.z1 + 5, 32, GATE.x + 10, DOWNTOWN.z1 + 50, 14),
+      ],
+    },
+    {
       name: "houses",
       about: "A street of houses at density 1, with yards",
       cameras: [camera("street", "Street level, west along the houses' street", HOUSE_STREET.x1 - 50, HOUSE_STREET.z + 14, 10, HOUSE_STREET.x0 + 40, HOUSE_STREET.z, 2)],

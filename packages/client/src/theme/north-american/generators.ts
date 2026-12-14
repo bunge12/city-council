@@ -41,7 +41,7 @@ const { wall: WALL, roof: ROOF, trim: TRIM, glass: GLASS, paving: PAVING, hedge:
  * standing-seam metal, by the building (render/building-tint.ts, `materialsFor`). Walls and a roof everywhere the
  * materials do not draw (theme/model.ts, `MATERIAL_BASE`).
  */
-const { cladding: CLADDING, shingles: SHINGLES, metalWall: METAL_WALL, metalRoof: METAL_ROOF, tank: TANK } = MATERIAL_SURFACE;
+const { cladding: CLADDING, shingles: SHINGLES, metalWall: METAL_WALL, metalRoof: METAL_ROOF, tank: TANK, stone: STONE, copper: COPPER } = MATERIAL_SURFACE;
 
 function facade(kind: FacadeKind, spacing: number, floor: number): Facade {
   return { kind, spacing, floor };
@@ -1425,6 +1425,21 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
  * then a square tower, then a drum and dome, then a taller drum, a dome
  * with a lantern and a spire.
  */
+/** A stone parapet 0.9 m tall round a flat roof x0..x1, z0..z1 standing at `y`, with a coping in trim (M5.5-14). */
+function parapet(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number, y: number): void {
+  const t = 0.35;
+  const h = 0.9;
+  for (const [a0, a1, c0, c1] of [
+    [x0, x1, z0, z0 + t],
+    [x0, x1, z1 - t, z1],
+    [x0, x0 + t, z0 + t, z1 - t],
+    [x1 - t, x1, z0 + t, z1 - t],
+  ] as const) {
+    b.box(a0, a1, y, y + h, c0, c1, STONE, STONE);
+    b.box(a0 - 0.05, a1 + 0.05, y + h, y + h + 0.15, c0 - 0.05, c1 + 0.05, TRIM, TRIM);
+  }
+}
+
 export function cityHall(lot: Lot, stage: number): ModelArrays {
   const b = new ModelBuilder();
   // A lawn round it, under the forecourt.
@@ -1444,16 +1459,20 @@ export function cityHall(lot: Lot, stage: number): ModelArrays {
     [core - 0.5, half],
   ] as const) {
     base(b, x0, x1, back + 2, wingFront);
-    b.box(x0, x1, BASE_TOP, BASE_TOP + storey, back + 2, wingFront, WALL, null, facade(FACADE.windows, 3.6, storey));
-    b.box(x0, x1, BASE_TOP + storey, wingTop, back + 2, wingFront, WALL, null, windows);
+    b.box(x0, x1, BASE_TOP, BASE_TOP + storey, back + 2, wingFront, STONE, null, facade(FACADE.windows, 3.6, storey));
+    b.box(x0, x1, BASE_TOP + storey, wingTop, back + 2, wingFront, STONE, null, windows);
     b.box(x0 - 0.3, x1 + 0.3, wingTop - 0.4, wingTop + 0.6, back + 1.7, wingFront + 0.3, TRIM, TRIM);
+    // A string course over the ground floor, and a stone parapet round the roof (M5.5-14).
+    b.box(x0 - 0.15, x1 + 0.15, BASE_TOP + storey - 0.25, BASE_TOP + storey + 0.1, back + 1.85, wingFront + 0.15, TRIM, TRIM);
+    parapet(b, x0 - 0.2, x1 + 0.2, back + 1.8, wingFront + 0.2, wingTop + 0.6);
   }
   // The central block, a floor taller at each of the first three stages.
   const floors = 2 + Math.min(s, 3);
   const top = BASE_TOP + floors * storey;
   base(b, -core, core, back, front);
-  b.box(-core, core, BASE_TOP, top, back, front, WALL, null, windows);
+  b.box(-core, core, BASE_TOP, top, back, front, STONE, null, windows);
   b.box(-core - 0.4, core + 0.4, top - 0.5, top + 0.8, back - 0.4, front + 0.4, TRIM, TRIM);
+  if (s < 3) parapet(b, -core - 0.3, core + 0.3, back - 0.3, front + 0.3, top + 0.8);
   // The portico: columns two storeys tall, the beam across them and a pediment, with steps down to the forecourt.
   const deep = 4.5;
   const portico = BASE_TOP + 2 * storey;
@@ -1476,22 +1495,22 @@ export function cityHall(lot: Lot, stage: number): ModelArrays {
   const zm = (back + front) / 2;
   if (s === 2) {
     const t = Math.min(4.5, core * 0.5);
-    b.box(-t, t, top + 0.8, top + 0.8 + 2 * storey, zm - t, zm + t, WALL, null, facade(FACADE.windows, 2.4, storey));
+    b.box(-t, t, top + 0.8, top + 0.8 + 2 * storey, zm - t, zm + t, STONE, null, facade(FACADE.windows, 2.4, storey));
     b.box(-t - 0.3, t + 0.3, top + 0.8 + 2 * storey - 0.3, top + 0.8 + 2 * storey + 0.5, zm - t - 0.3, zm + t + 0.3, TRIM, TRIM);
-    b.hip(-t, t, zm - t, zm + t, top + 0.8 + 2 * storey + 0.5, t * 0.9, ROOF, 0.3);
+    b.hip(-t, t, zm - t, zm + t, top + 0.8 + 2 * storey + 0.5, t * 0.9, COPPER, 0.3);
   } else if (s >= 3) {
     const r = Math.min(6.5, core * 0.7);
     const drum = s === 4 ? 7 : 4.5;
     b.prism(0, zm, r + 0.6, top + 0.8, top + 1.6, 16, TRIM, TRIM);
-    b.prism(0, zm, r, top + 1.6, top + 1.6 + drum, 16, WALL, null);
+    b.prism(0, zm, r, top + 1.6, top + 1.6 + drum, 16, STONE, null);
     b.prism(0, zm, r + 0.3, top + 1.6 + drum, top + 2.2 + drum, 16, TRIM, null);
     const domeY = top + 2.2 + drum;
     const rise = s === 4 ? r * 1.05 : r * 0.9;
-    b.dome(0, zm, r, domeY, rise, 16, 5, ROOF);
+    b.dome(0, zm, r, domeY, rise, 16, 5, COPPER);
     if (s === 4) {
       const lantern = domeY + rise - 0.6;
       b.prism(0, zm, 1.5, lantern, lantern + 3, 8, TRIM, null);
-      b.dome(0, zm, 1.7, lantern + 3, 1.4, 8, 3, ROOF);
+      b.dome(0, zm, 1.7, lantern + 3, 1.4, 8, 3, COPPER);
       b.prism(0, zm, 0.18, lantern + 4.2, lantern + 9, 6, TRIM, TRIM);
     }
   }

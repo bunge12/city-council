@@ -2164,6 +2164,10 @@ export const BUILDING_MATERIALS = {
   metal: { rib: 0.25, ribTone: 0.14, sheet: 3, lapDark: 0.25, weather: 6, weatherTone: 0.08 },
   /** A tank's painted steel: welded courses `course` high and plates `plate` long, the seams `seamDark` darker, and rust streaks down it by `streaks`. */
   tank: { course: 2.4, plate: 3.2, seamDark: 0.2, streaks: 0.1 },
+  /** City Hall's cut stone (M5.5-14): courses `course` high of blocks `block` long, each its own shade by `tone`, in joints `joint` thick `jointDark` darker. */
+  stone: { course: 0.6, block: 1.4, tone: 0.08, joint: 0.012, jointDark: 0.3 },
+  /** City Hall's copper (M5.5-14): a seam every `seam`, `width` either side, lighter by `bright`, and a patina in patches `patch` across, from the roof's colour towards `patina` by up to `patinaShare`, streaked down by `streaks`. */
+  copper: { seam: 0.55, width: 0.025, bright: 0.25, patch: 3, patina: 0x5d9a84, patinaShare: 0.45, streaks: 0.12 },
   /** A house's garage door: sections up the door, in the theme's garage door paint. A factory's roller door: slats up the door, in its steel. */
   doors: { garageSections: 4, rollerSlats: 24, jointDark: 0.35 },
 } as const;

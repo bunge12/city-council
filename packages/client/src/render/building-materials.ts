@@ -115,7 +115,9 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
     const doors = float(DOOR_STYLE.none).toVar();
     const house = is(i.stored, C.cladding).or(is(i.stored, C.shingles));
     const industrial = is(i.stored, C.metalWall).or(is(i.stored, C.metalRoof)).or(is(i.stored, C.tank));
-    If(house.and(houseOn.greaterThan(0.5)).or(industrial.and(industrialOn.greaterThan(0.5))), () => {
+    // City Hall's stone and copper (M5.5-14) draw where the house materials do.
+    const civic = is(i.stored, C.stone).or(is(i.stored, C.copper));
+    If(house.or(civic).and(houseOn.greaterThan(0.5)).or(industrial.and(industrialOn.greaterThan(0.5))), () => {
       /** How far a pattern `period` metres a repeat has settled to its mean, by the pixel's share of it. */
       const blurOf = (dCoord: F, period: number) => smoothstep(M.fade[0], M.fade[1], dCoord.div(period));
       const seed = floor(i.seed.add(0.5));
@@ -182,6 +184,27 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
             const pan = tableCell(vec2(floor(along.div(S.seam)), seed)).y.sub(0.5).mul(float(1).sub(blurOf(fAlong, S.seam)));
             set(base.mul(float(1).add(pan.mul(S.tone)).add(seam.mul(S.bright))), fin("standingSeam"));
           });
+        })
+        .ElseIf(is(i.stored, C.stone), () => {
+          // Cut stone: courses of long blocks, each its own shade, a half block offset a course, in thin dark joints.
+          const S = M.stone;
+          const row = floor(wp.y.div(S.course));
+          const bx = along.div(S.block).add(row.mul(0.5));
+          const blur = max(blurOf(fUp, S.course), blurOf(fAlong, S.block));
+          const tone = mix(tableCell(vec2(floor(bx), row).add(seed.mul(3))).y, float(0.5), blur);
+          const block = base.mul(float(1).add(tone.sub(0.5).mul(S.tone)));
+          const jointShare = (S.joint * 2) / S.course + (S.joint * 2) / S.block;
+          const joint = mix(max(gridLineD(wp.y, fUp, S.course, S.joint), gridLineD(bx, fAlong.div(S.block), 1, S.joint / S.block)), float(jointShare), blur);
+          set(block.mul(float(1).sub(clamp(joint, 0, 1).mul(S.jointDark))), fin("stucco"));
+        })
+        .ElseIf(is(i.stored, C.copper), () => {
+          // Copper: standing seams, weathered to a green patina in patches and streaks washed down it.
+          const S = M.copper;
+          const seam = gridLineD(along, fAlong, S.seam, S.width);
+          const patch = tableNoise(vec2(along, wp.y).div(S.patch).add(seed.mul(0.43))).x;
+          const streak = mix(tableNoise(vec2(along.mul(1.3), wp.y.mul(0.15))).y, float(0.5), blurOf(fAlong, 0.8));
+          const patina = mix(base, lin(S.patina), clamp(patch.mul(S.patinaShare * 2), 0, S.patinaShare));
+          set(patina.mul(float(1).add(seam.mul(S.bright))).mul(float(1).sub(streak.mul(S.streaks))), fin("standingSeam"));
         })
         .ElseIf(is(i.stored, C.tank), () => {
           // Painted steel: welded courses and plates, and rust streaks washed down it.
