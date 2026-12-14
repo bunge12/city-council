@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SOLID_STRIDE, STEP_CODE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SMOKE_SPOT_STRIDE, SOLID_STRIDE, STEP_CODE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -423,6 +423,8 @@ function mirrored(m: ModelArrays): ModelArrays {
   }
   const treeSpots = m.treeSpots?.slice();
   for (let k = 0; treeSpots && k < treeSpots.length; k += 3) treeSpots[k] = -(treeSpots[k] ?? 0);
+  const smokeSpots = m.smokeSpots?.slice();
+  for (let k = 0; smokeSpots && k < smokeSpots.length; k += SMOKE_SPOT_STRIDE) smokeSpots[k] = -(smokeSpots[k] ?? 0);
   // A car's nose turned over too: from +x toward +z by h becomes by pi - h.
   const carSpots = m.carSpots?.slice();
   for (let k = 0; carSpots && k + 2 < carSpots.length; k += CAR_SPOT_STRIDE) {
@@ -455,7 +457,7 @@ function mirrored(m: ModelArrays): ModelArrays {
   const roofs = turned(m.roofs, ROOF_STRIDE);
   const solids = turned(m.solids, SOLID_STRIDE);
   const walls = turned(m.walls, WALL_STRIDE);
-  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
+  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(smokeSpots ? { smokeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */
@@ -981,6 +983,7 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking", me
   for (let k = 0; k < v.chimneys; k++) {
     const cx = x1 - 3 - k * 4;
     b.prism(cx, z0 + 3, 0.9, top, top + v.height * 1.4 + 4, 8, TRIM, TRIM);
+    b.smokeSpot(cx, top + v.height * 1.4 + 4, z0 + 3, "smoke");
   }
   if (v.lot === "front") {
     // A walk along the front, then the car park out to the verge.
@@ -1035,6 +1038,8 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
       const x = -lot.w / 2 + 1 + cw * (i + 0.5);
       const z = z0 + cd * (j + 0.5);
       b.prism(x, z, r, -BASE_DEPTH, v.height, 12, TANK, ROOF);
+      // A vent on the first tank of each row lets off steam (M5.5-15).
+      if (i === 0) b.smokeSpot(x, v.height, z, "steam");
     }
   }
   if (hallD > 0) {
@@ -1045,7 +1050,10 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
     base(b, h0, h1, hz0, hz1);
     b.box(h0, h1, BASE_TOP, BASE_TOP + 9, hz0, hz1, METAL_WALL, null, facade(FACADE.doors, 7, 9));
     flatRoof(b, h0, h1, hz0, hz1, BASE_TOP + 9, 0.2);
-    for (let k = 0; k < v.chimneys; k++) b.prism(h1 - 2.5 - k * 3.5, (hz0 + hz1) / 2, 0.8, BASE_TOP + 9, BASE_TOP + 26, 8, TRIM, TRIM);
+    for (let k = 0; k < v.chimneys; k++) {
+      b.prism(h1 - 2.5 - k * 3.5, (hz0 + hz1) / 2, 0.8, BASE_TOP + 9, BASE_TOP + 26, 8, TRIM, TRIM);
+      b.smokeSpot(h1 - 2.5 - k * 3.5, BASE_TOP + 26, (hz0 + hz1) / 2, "smoke");
+    }
   }
   return b.build();
 }

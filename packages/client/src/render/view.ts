@@ -48,6 +48,9 @@ import { createSky, type SkyReport } from "./sky";
 import { createSkyEnvironment } from "./sky-light";
 import type { LitMaterial } from "./materials";
 import { createWater, waterTime, type Water, type WaterLook } from "./water";
+import { cloudsShown, motionTime } from "./clouds";
+import { createSmoke, type Smoke, type SmokeStats } from "./smoke";
+import { swayCentre, swayShown } from "./trees";
 import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -212,6 +215,8 @@ export interface View {
   pipeline(): PipelineReport;
   /** Which water is drawn (M5.5-06): Low's flat water, Balanced's ripple or High's waves, or null before a map is shown. */
   water(): WaterLook | null;
+  /** The smoke and steam drawn now (M5.5-15), or null before a map. */
+  smoke(): SmokeStats | null;
   /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
   gpuTime(): GpuTimeReport;
   /**
@@ -346,6 +351,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     decor: DecorLayer;
     props: StreetPropLayer;
     parts: BuildingPartLayer;
+    smoke: Smoke;
     water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -484,6 +490,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // The roof kits, cornices, balconies and entrances near the camera (M5.5-13).
     const parts = createBuildingPartLayer(scene, (chunk) => buildings?.partsOf(chunk) ?? null, NORTH_AMERICAN, partLook(shownPreset));
     parts.setBand(band);
+    // Smoke and steam from the stacks and vents near the camera (M5.5-15).
+    const smoke = createSmoke(scene, (chunk) => buildings?.smokeSpots(chunk) ?? null);
+    smoke.setShown(featureOn("smoke", shownPreset, backend));
 
     terrainRoot = {
       terrain,
@@ -493,6 +502,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       decor,
       props,
       parts,
+      smoke,
       water,
       roads,
       cells,
@@ -500,6 +510,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       dispose() {
         buildings?.dispose();
         parts.dispose();
+        smoke.dispose();
         cells?.dispose();
         decor.dispose();
         props.dispose();
@@ -568,6 +579,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
     terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
     terrainRoot?.parts.update(camera.position.x, camera.position.z, flush ? Infinity : BUILDING_PARTS.buildBudgetMs);
+    // A building that came or went may light a stack or put one out: the layer looks again every few seconds.
+    if (terrainRoot?.smoke.update(camera.position.x, camera.position.z, flush ? Infinity : seconds)) dirty = true;
   }
 
   /** Whether every build queue is empty: buildings, their forms and fades, the decoration in range, and the overlay's cells while it is shown. */
@@ -655,9 +668,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const moved = clock.frame(seconds);
     // The water's waves and wakes move with the clock (M5.5-06); a step by a test moves them too.
     waterTime.value = clock.now();
+    // The clouds, the smoke and the trees' sway too (M5.5-15).
+    motionTime.value = clock.now();
+    swayCentre.value.copy(camera.position);
     if (waterTime.value !== waterDrawnAt) {
       waterDrawnAt = waterTime.value;
       if (terrainRoot && terrainRoot.water.look() !== "flat") dirty = true;
+      if (cloudsShown.value > 0 || swayShown.value > 0 || terrainRoot?.smoke.drawing()) dirty = true;
     }
     for (const b of before) b(seconds, moved);
     build(seconds, false);
@@ -852,6 +869,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         // And the flat roofs' finishes, and the parts near the camera (M5.5-13).
         setRoofs(featureOn("flatRoofs", preset, backend));
         terrainRoot?.parts.setLook(partLook(preset));
+        // The clouds and their shadows, the trees' sway and the smoke (M5.5-15): uniforms and one mesh, no new shaders.
+        cloudsShown.value = featureOn("clouds", preset, backend) ? 1 : 0;
+        swayShown.value = featureOn("swayingTrees", preset, backend) ? 1 : 0;
+        terrainRoot?.smoke.setShown(featureOn("smoke", preset, backend));
         // The props first: the decoration asks them for the street trees.
         terrainRoot?.props.setLook(propLook(preset));
         terrainRoot?.decor.setLook(decorLook(preset));
@@ -870,6 +891,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     sky: () => sky.report(),
     pipeline: () => frame.report(),
     water: () => terrainRoot?.water.look() ?? null,
+    smoke: () => terrainRoot?.smoke.stats() ?? null,
     gpuTime: () => gpuTimer.report(),
     settled,
     ...(options.flush ? { flush } : {}),
