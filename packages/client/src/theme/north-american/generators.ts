@@ -699,7 +699,7 @@ export interface BlockVariant {
   forecourt: boolean;
   /** Top floors set back from the front and sides, behind a terrace, 0 for none. Flat roofs only. */
   setback?: number;
-  /** Balconies on its front and back above the ground floor, near the camera at High (M5.5-13): flats. */
+  /** Balconies on its front and back above the ground floor, near the camera (M5.5-13, #760): flats. */
   balconies?: boolean;
 }
 
@@ -724,10 +724,10 @@ export function block(lot: Lot, v: BlockVariant, ground: LotGround = "parking"):
   const top = BASE_TOP + groundH + (v.floors - 1) * v.storey;
   base(b, x0, x1, z0, z1);
   const groundFacade = v.ground === "windows" ? facade(FACADE.windows, v.spacing, v.storey) : facade(v.ground === "lobby" ? FACADE.curtain : FACADE.storefront, 5, groundH);
-  // The parts near the camera at High (M5.5-13): an entrance where the ground floor is not shops, a cornice under a
-  // flat roof over masonry, and balconies on flats where the walls are not glass.
+  // The parts near the camera (M5.5-13): an entrance where the ground floor is not shops, a cornice under a flat roof
+  // over masonry, and balconies on flats, glass walls included (#760).
   const masonry = v.upper === "windows" && v.roof === "flat";
-  const balconies = v.balconies && v.upper !== "curtain" ? WALL_PARTS.balconies : 0;
+  const balconies = v.balconies ? WALL_PARTS.balconies : 0;
   const entrance = v.ground === "storefront" ? 0 : WALL_PARTS.entrance;
   const onlyFloor = v.floors > 1 ? 0 : (v.ground === "windows" && v.roof === "flat" ? WALL_PARTS.cornice : 0);
   b.box(x0, x1, BASE_TOP, BASE_TOP + groundH, z0, z1, WALL, null, groundFacade, entrance | onlyFloor);
@@ -799,7 +799,7 @@ export interface TowerVariant {
   setbacks?: number;
   /** Two slabs side by side, one shorter than the other, in place of one shaft. */
   split?: boolean;
-  /** Balconies on the shaft's front and back, near the camera at High (M5.5-13): flats, where its walls are not glass. */
+  /** Balconies on the shaft's front and back, near the camera (M5.5-13, #760): flats, glass walls included. */
   balconies?: boolean;
 }
 
@@ -833,9 +833,9 @@ export function tower(lot: Lot, v: TowerVariant): ModelArrays {
   const u0 = tz - td / 2;
   const u1 = tz + td / 2;
   const walls = facadeOf(v.curtain ? "curtain" : v.bands ? "bands" : "windows", v.spacing, v.storey);
-  // The shaft's parts near the camera at High (M5.5-13): balconies on flats where the walls are not glass, an
+  // The shaft's parts near the camera (M5.5-13): balconies on flats, glass walls included (#760), an
   // entrance at the foot of a shaft that stands on the plaza, and a cornice at the top of masonry.
-  const balconies = v.balconies && !v.curtain ? WALL_PARTS.balconies : 0;
+  const balconies = v.balconies ? WALL_PARTS.balconies : 0;
   const foot = v.podium > 0 ? 0 : WALL_PARTS.entrance;
   const cornice = !v.curtain && !v.bands && v.crown !== "pyramid" ? WALL_PARTS.cornice : 0;
   // The outline of the shaft's top, which the crown stands on, and its height.

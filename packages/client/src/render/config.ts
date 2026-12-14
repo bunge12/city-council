@@ -934,9 +934,10 @@ export const VISUAL_FEATURES = {
   roofKits: "balanced",
   /**
    * Cornices, balconies and entrances on the buildings nearest the camera, following each wall's floors and window
-   * bays (`BUILDING_PARTS.facade`, M5.5-13). Faded in and out by distance, so none pops.
+   * bays (`BUILDING_PARTS.facade`, M5.5-13). Faded in and out by distance, so none pops. At Balanced since #760:
+   * balconies are what tell flats from offices, and Balanced is the default.
    */
-  facadeParts: "high",
+  facadeParts: "balanced",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
   /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
@@ -1858,9 +1859,10 @@ export const BUILDINGS = {
  *
  * `cornice` is two bands round a wall box's top, `under` metres below it, so the roof's own lip still caps them: a
  * fascia and a corona that stands further out. `balconies` stand at each floor above the ground on a box's front and
- * back, in a pattern picked by a hash of the building from `patterns` (every bay, every other one, or pairs), each a
- * `width` share of its bay, at most `most` wide, a slab and a railing in metal or, on a `glass` share of buildings,
- * glass. `entrance` is a canopy over a door in the middle bay of a box's front at the ground, between two jambs, with a
+ * back, in columns of window bays at least `span` metres wide (one bay, or two or more where the bays are narrow, as
+ * on glass and banded walls), in a pattern picked by a hash of the building from `patterns` (every column, every other
+ * one, or pairs), each a `width` share of its column, at most `most` wide, a slab and a railing in metal or, on a `glass` share of buildings,
+ * glass, and always glass on a glass wall. `entrance` is a canopy over a door in the middle bay of a box's front at the ground, between two jambs, with a
  * step before it.
  */
 export const BUILDING_PARTS = {
@@ -1883,7 +1885,7 @@ export const BUILDING_PARTS = {
     skylights: { share: 0.5, least: 12, most: 3, w: [1.4, 3], d: [1, 2], h: 0.35 },
   },
   cornice: { under: 0.5, fascia: { height: 0.35, out: 0.18 }, corona: { height: 0.3, out: 0.5 } },
-  balconies: { patterns: { every: 2, alternate: 2, pairs: 1 }, width: 0.78, least: 1.2, most: 3.6, depth: 1.1, slab: 0.16, rail: { height: 1.0, thick: 0.05 }, glass: 0.4 },
+  balconies: { patterns: { every: 2, alternate: 2, pairs: 1 }, span: 2.4, width: 0.78, least: 1.2, most: 3.6, depth: 1.1, slab: 0.16, rail: { height: 1.0, thick: 0.05 }, glass: 0.4 },
   entrance: { width: 3.4, opening: 2.2, canopy: { depth: 1.8, thick: 0.22, at: 0.82, most: 3.6 }, jamb: { width: 0.35, depth: 0.3 }, door: 0.08, step: { depth: 1.2, height: 0.15 } },
 } as const;
 

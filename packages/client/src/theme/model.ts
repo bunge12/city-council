@@ -174,7 +174,7 @@ export interface ModelArrays {
    */
   solids?: Float32Array;
   /**
-   * The walls that take parts near the camera at High (M5.5-13): x0, x1, y0,
+   * The walls that take parts near the camera at Balanced and High (M5.5-13): x0, x1, y0,
    * y1, z0, z1 of the box, its floor height, its window spacing, its
    * `FACADE` kind and its `WALL_PARTS`, `WALL_STRIDE` floats each.
    */
@@ -189,7 +189,7 @@ export const SOLID_STRIDE = 6;
 export const WALL_STRIDE = 10;
 
 /**
- * The parts a box's walls take near the camera at High (M5.5-13), as bits:
+ * The parts a box's walls take near the camera at Balanced and High (M5.5-13), as bits:
  * a cornice round its top, balconies on its front and back at each floor
  * above the ground, and an entrance in the middle of its front at the
  * ground. The generator says which, since it knows what the building is.

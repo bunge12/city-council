@@ -1737,8 +1737,8 @@ By M5 the game looks cheap next to its references. The renderer has a flat sky, 
 | Preset | What the player sees |
 | --- | --- |
 | Low | Today's flat lighting, no shadows and plain materials. It takes only what costs no frame time: the sky gradient, the haze, the wider palettes and the lot ground. |
-| Balanced | Sky lighting, tone mapping and one colour grade, screen space ambient occlusion, cascaded sun shadows, physically based materials, facade shaders without interiors, road and sidewalk surfaces, roof kits, props near the camera. |
-| High | Everything in Balanced, plus reflections on glass and water, rooms behind the glass, bloom, wave-simulated water, longer shadows, facade parts such as cornices and balconies near the camera, and the densest props. |
+| Balanced | Sky lighting, tone mapping and one colour grade, screen space ambient occlusion, cascaded sun shadows, physically based materials, facade shaders without interiors, road and sidewalk surfaces, roof kits, facade parts such as cornices and balconies near the camera, props near the camera. |
+| High | Everything in Balanced, plus reflections on glass and water, rooms behind the glass, bloom, wave-simulated water, longer shadows, and the densest props. |
 
 The full detail shows in the street band. In the district and city bands the look is light, atmosphere and colour, since detail there is smaller than a pixel. A feature that needs WebGPU is off on the WebGL 2 fallback, whatever the preset.
 
@@ -1784,7 +1784,7 @@ The buildings, about 11 items:
 - [ ] Wider tint palettes for commercial, industrial and office walls, with brick reds, sandstone, cream, and dark green and blue glass
 - [ ] Flat roofs in tan gravel, white membrane and dark tar
 - [ ] Roof kits: vents, mechanical units in muted metal greys and off-whites, parapets, skylights
-- [ ] Cornices, balconies and entrances added near the camera, High only
+- [ ] Cornices, balconies and entrances added near the camera, at Balanced and High (moved down from High only by #760: balconies tell flats from offices, and Balanced is the default)
 - [ ] The simplified far models, in the same materials
 - [ ] Construction sites in the new look
 
