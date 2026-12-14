@@ -242,17 +242,20 @@ export const TRAFFIC_SOUND = {
     wobble: { hz: [0.7, 2.2], depth: 0.02 },
   },
   tyres: {
-    /** The tyres' rush, beside the engine, for a car at `speed` metres a second; it grows with speed. */
-    level: 0.5,
-    speed: 14,
-    /** High-pass cut-off of the tyres' noise, Hz, so they hiss and do not rumble. */
-    low: 350,
     /**
-     * A car going by's tyres fall off with this power of its engine's level,
-     * so only the nearest cars hiss, briefly. Falling off as the engine did
-     * (#620), the tyres of every car, near and far, swelled for seconds as it
-     * passed: filtered noise rising and falling, heard as waves on a beach.
+     * The tyres' whine (#756): the hum tread makes on asphalt, noise through
+     * a narrow band at `hz` for a car at `speed` metres a second, higher for
+     * a faster car and dropping as it passes, as the engine does. Its level
+     * beside the engine at `speed` grows with speed. The tyres were a rush of
+     * broadband noise until #756, which rose and fell as each car passed and
+     * was heard as waves on a beach.
      */
+    level: 0.3,
+    speed: 14,
+    hz: 800,
+    /** How narrow the band is: its centre over its width. A narrow band is a tone, a wide one a rush. */
+    q: 6,
+    /** A car going by's tyres fall off with this power of its engine's level, so only the nearest are heard. */
     falloff: 2,
   },
   /** Air and the car's own body take the highs off a car further away: low-pass cut-off `near` Hz at `nearMetres`, falling with distance, never under `far`. */
@@ -293,8 +296,6 @@ export const TRAFFIC_SOUND = {
     seam: 0.5,
     /** Idling engines are rougher. */
     roughness: 0.5,
-    /** The tyres, a share of `tyres.level`, while pulling away. */
-    tyres: 0.72,
     /** Low-pass cut-off at idle and pulling away, Hz. */
     cutoff: [900, 2200],
     /** Volume over capacity of the cars' roads at which the jam starts to be heard, and at which it is all there is but `flowAtJam` of the flowing cars. */

@@ -1,8 +1,8 @@
 // The traffic layer's two loops (#620), made in code: cars going by at speed,
 // and cars idling in a jam. Each car is an engine, harmonics of its firing
-// rate with a little roughness from firing to firing, under the noise of its
-// tyres, with a level, a brightness and, going by, a pitch that follow where
-// it is. The numbers are in config.ts (`TRAFFIC_SOUND`).
+// rate with a little roughness from firing to firing, and, going by, the
+// whine of its tyres (#756), with a level, a brightness and a pitch that
+// follow where it is. The numbers are in config.ts (`TRAFFIC_SOUND`).
 //
 // The loops are drawn from a fixed seed, so they are the same every time
 // and a test can render them and look at them. Every car is added in with its
@@ -161,6 +161,8 @@ interface Moment {
   hz: number;
   tyres: number;
   cutoff: number;
+  /** Pitch, Hz, of the tyres' whine. */
+  tyreHz: number;
 }
 
 /** Samples between updates of a car's level, pitch and brightness. Short enough not to be heard as steps. */
@@ -183,10 +185,10 @@ interface CarState {
   rough: number;
   /** The cylinder that fires next. */
   cylinder: number;
-  lastNoise: number;
-  hp: number;
   lp1: number;
   lp2: number;
+  wLow: number;
+  wBand: number;
   now: Moment;
 }
 
@@ -213,10 +215,10 @@ function* addCar(out: Float32Array, rate: number, from: number, to: number, roug
     phase: random(),
     rough: 1,
     cylinder: 0,
-    lastNoise: 0,
-    hp: 0,
     lp1: 0,
     lp2: 0,
+    wLow: 0,
+    wBand: 0,
     now: at(first / rate),
   };
   for (;;) {
@@ -232,14 +234,16 @@ function addBlocks(car: CarState, until: number): void {
   const n = out.length;
   const table = engineTable();
   const noise = noiseTable();
-  const hpA = 1 / (1 + (2 * Math.PI * T.tyres.low) / rate);
   const cylinders = T.engine.cylinders;
-  let { w, ni, phase, rough, cylinder, lastNoise, hp, lp1, lp2, now } = car;
+  let { w, ni, phase, rough, cylinder, lp1, lp2, wLow, wBand, now } = car;
+  const damping = 1 / T.tyres.q;
   let s = car.s;
   for (; s < until; s += BLOCK) {
     const next = at((s + BLOCK) / rate);
     const k = 1 - Math.exp((-2 * Math.PI * now.cutoff) / rate);
     const step = now.hz / rate;
+    // The whine's band-pass (a state-variable filter), tuned once a block.
+    const tune = 2 * Math.sin((Math.PI * Math.min(now.tyreHz, rate / 6)) / rate);
     const end = Math.min(until, s + BLOCK);
     // Levels move in a straight line across the block, so they do not step.
     let engine = now.engine;
@@ -259,9 +263,9 @@ function addBlocks(car: CarState, until: number): void {
       const e = a + ((table[j + 1] as number) - a) * (p - j);
       const white = noise[ni] as number;
       ni = (ni + 1) & (NOISE - 1);
-      hp = hpA * (hp + white - lastNoise);
-      lastNoise = white;
-      lp1 += k * (e * engine * rough + hp * tyres - lp1);
+      wLow += tune * wBand;
+      wBand += tune * (white - wLow - damping * wBand);
+      lp1 += k * (e * engine * rough + wBand * tyres - lp1);
       lp2 += k * (lp1 - lp2);
       out[w] = (out[w] as number) + lp2;
       if (++w === n) w = 0;
@@ -270,7 +274,7 @@ function addBlocks(car: CarState, until: number): void {
     }
     now = next;
   }
-  Object.assign(car, { s, w, ni, phase, rough, cylinder, lastNoise, hp, lp1, lp2, now });
+  Object.assign(car, { s, w, ni, phase, rough, cylinder, lp1, lp2, wLow, wBand, now });
 }
 
 /** Scales `data` to the loops' RMS level, kept under their peak: one pass to measure it, one to scale it, each `CHUNK` samples a slice. */
@@ -324,6 +328,7 @@ function* flowLoop(rate: number, cars: readonly PassBy[], length: number): Gener
     const half = Math.sqrt(reach * reach - car.distance * car.distance) / car.speed;
     const hz = firingHz(car.rpm);
     const tyres = T.tyres.level * (car.speed / T.tyres.speed);
+    const whine = T.tyres.hz * (car.speed / T.tyres.speed);
     yield* addCar(out, rate, car.at - half, car.at + half, T.engine.roughness, random, (t) => {
       const x = car.speed * (t - car.at);
       const r = Math.sqrt(x * x + car.distance * car.distance);
@@ -331,8 +336,9 @@ function* flowLoop(rate: number, cars: readonly PassBy[], length: number): Gener
       const edge = clamp01((reach - r) / (reach * 0.2));
       const near = levelAt(r);
       const level = near * edge;
+      const shift = doppler(x, car.distance, car.speed);
       const wobble = 1 + T.engine.wobble.depth * Math.sin(2 * Math.PI * car.wobbleHz * t);
-      return { engine: level, tyres: near ** T.tyres.falloff * edge * tyres, hz: hz * wobble * doppler(x, car.distance, car.speed), cutoff: cutoffAt(r) };
+      return { engine: level, tyres: near ** T.tyres.falloff * edge * tyres, hz: hz * wobble * shift, cutoff: cutoffAt(r), tyreHz: whine * shift };
     });
     // Each car starts a slice of its own, so no slice runs on into the next car's.
     yield;
@@ -382,7 +388,9 @@ function* jamLoop(rate: number, cars: readonly Idler[], length: number): Generat
       const ends = clamp01(Math.min(t - start, end - t) / fade);
       return {
         engine: ends * level * (T.jam.idle + (1 - T.jam.idle) * rev),
-        tyres: ends * level * T.tyres.level * T.jam.tyres * rev,
+        // A car pulling away a few metres is too slow for its tyres to be heard.
+        tyres: 0,
+        tyreHz: T.tyres.hz,
         hz: hzAt(t) * inStep,
         cutoff: T.jam.cutoff[0] + (T.jam.cutoff[1] - T.jam.cutoff[0]) * rev,
       };

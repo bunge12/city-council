@@ -3,7 +3,7 @@
 // from where it is, the mix of loops from the cars on screen and their
 // congestion, and the loops themselves: made the same each time, without a
 // seam, tonal where the old noise was flat, a car going by dropping in pitch
-// as it passes, its tyres hissing only briefly, and made a little each frame
+// as it passes, its tyres whining and not hissing, and made a little each frame
 // so no frame waits for them.
 import { describe, expect, it } from "vitest";
 import { zoomBand } from "../src/camera/zoom-band";
@@ -184,20 +184,21 @@ describe("the traffic's loops", () => {
     expect(loud / quiet).toBeGreaterThan(2);
   });
 
-  it("hiss only briefly, as the nearest cars pass, and not in long swells heard as waves", () => {
+  it("have tyres that whine in a narrow band, not hiss in swells heard as waves", () => {
     const sound = renderFlow(RATE);
-    // The tyres' hiss: power above the engines' harmonics, a frame at a time.
+    // Power above the engines' harmonics and the tyres' whine, as a share of all of it, a frame at a time.
     const size = 512;
-    const hiss: number[] = [];
+    let high = 0;
+    let all = 0;
     for (let from = 0; from + size <= sound.length; from += size) {
       const p = power(sound, from, size);
-      let sum = 0;
-      for (let i = Math.ceil((1500 * size) / RATE); i < size / 2; i++) sum += p[i] ?? 0;
-      hiss.push(sum);
+      for (let i = 1; i < size / 2; i++) {
+        all += p[i] ?? 0;
+        if (i >= (1500 * size) / RATE) high += p[i] ?? 0;
+      }
     }
-    const loudest = Math.max(...hiss);
-    // Before, every car's tyres swelled for seconds as it passed, and the hiss was within 12 dB of its loudest for 30% of the loop. Now it is for about 16%.
-    expect(hiss.filter((h) => h > loudest / 16).length / hiss.length).toBeLessThan(0.22);
+    // Before #756 the tyres were a rush of noise, and a quarter of the power was above 1.5 kHz. Now it is about 1%.
+    expect(high / all).toBeLessThan(0.05);
   });
 
   it("have a jam whose cars do not dip in level where their sound wraps round the loop", () => {
