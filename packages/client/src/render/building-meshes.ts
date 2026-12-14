@@ -101,13 +101,14 @@ import {
 } from "./building-lod";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "./road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
-import { STYLES, lookFor, tintFor, type Tint } from "./building-tint";
+import { MATERIAL_PACKS, STYLES, lookFor, tintFor, type Tint } from "./building-tint";
 import { materialLook } from "./building-materials";
 import { LONG_AGO, finishedAt, riseNode, rising, scaffoldGeometry, scaffoldMaterial, tickUniform, underConstruction } from "./construction";
 import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
 import { buildingSurface } from "./look-slice-materials";
 import { facadeLook, shopSeed } from "./facades";
+import { facesUp, flatRoofLook, roofCode } from "./roofs";
 import { SHADOW_UNFADED } from "./shadow-cascades";
 import { gridLine, tableNoise } from "./noise";
 
@@ -174,6 +175,23 @@ export interface BuildingStats {
   scaffolds: number;
   /** Buildings re-tinted in place since the layer was made because they came into or out of use (issue M3-17). */
   retints: number;
+}
+
+/** One building, as the parts near the camera need it (`partsOf`). */
+export interface PartSource {
+  id: number;
+  /** The middle of its lot at the ground it stands on, and its turn about +y, as its instance's matrix turns its model. */
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  sx: number;
+  sz: number;
+  roofs: Float32Array | undefined;
+  solids: Float32Array | undefined;
+  walls: Float32Array | undefined;
+  /** Its trim colour, sRGB hex. */
+  trim: number;
 }
 
 /** Where the camera is, for the layer's frame work. */
@@ -254,6 +272,13 @@ export interface BuildingLayer {
    * construction has no cars until it stands. Null when no building there has either.
    */
   parking(chunk: number): { cars: Float32Array; mouths: Float32Array } | null;
+  /**
+   * What the parts near the camera stand on, for the buildings drawn in chunk `chunk` (M5.5-13,
+   * building-part-meshes.ts): each one's id, where it stands and how it is turned, its model's stretch, its flat
+   * roofs, solids and walls (theme/model.ts), and its trim colour. A building still under construction has none
+   * until it stands. Null when the chunk has no building.
+   */
+  partsOf(chunk: number): PartSource[] | null;
   /**
    * Draws the fences and hedges and the shopfronts of the models near the camera, or leaves them out (`yardDetail` and
    * `shopfronts` in VISUAL_FEATURES, M5.5-09 and M5.5-11, which share one preset): the model's `DETAIL_SURFACES`.
@@ -444,14 +469,21 @@ function glassColours(theme: Theme): GlassColours {
 const LOOK_STRIDE = 32;
 /** Past the look and the use, of which there are three (building-lod.ts, `ABANDONED`). */
 const MATERIAL_STRIDE = 128;
+/**
+ * Past the materials: the flat roofs' finish (M5.5-13, roofs.ts, `roofCode`) is `ROOF_CODE_STRIDE` times the roof
+ * code. Every packed number stays far below 2^24, so whole in a float32.
+ */
+const ROOF_CODE_STRIDE = MATERIAL_STRIDE * MATERIAL_PACKS;
 
-/** A tint's fourth number taken apart (`LOOK_STRIDE`, `MATERIAL_STRIDE`): whole numbers, read per vertex. */
-function lookParts(packed: Node<"float">): { look: Node<"float">; use: Node<"float">; materials: Node<"float"> } {
-  const all = floor(packed.add(0.5));
+/** A tint's fourth number taken apart (`LOOK_STRIDE`, `MATERIAL_STRIDE`, `ROOF_CODE_STRIDE`): whole numbers, read per vertex. */
+function lookParts(packed: Node<"float">): { look: Node<"float">; use: Node<"float">; materials: Node<"float">; roof: Node<"float"> } {
+  const whole = floor(packed.add(0.5));
+  const roof = floor(whole.add(0.5).div(ROOF_CODE_STRIDE));
+  const all = whole.sub(roof.mul(ROOF_CODE_STRIDE));
   const materials = floor(all.add(0.5).div(MATERIAL_STRIDE));
   const lookUse = all.sub(materials.mul(MATERIAL_STRIDE));
   const use = floor(lookUse.add(0.5).div(LOOK_STRIDE));
-  return { look: lookUse.sub(use.mul(LOOK_STRIDE)), use, materials };
+  return { look: lookUse.sub(use.mul(LOOK_STRIDE)), use, materials, roof };
 }
 
 /**
@@ -736,22 +768,27 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const finish = { roughness: mix(own.roughness, float(theme.surfaces.glass.roughness), pattern.glassy), metalness: mix(own.metalness, float(theme.surfaces.glass.metalness), pattern.glassy) };
   // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
   const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors);
-  m.colorNode = look.colour;
+  // Flat roofs in gravel, membrane or tar at Balanced and High (M5.5-13).
+  const flatRoof = isSurface(surface, SURFACE.roof).and(facesUp());
+  const roofed = flatRoofLook(theme, parts.roof, flatRoof, lot, look, (c) => dulled(c, parts.use));
+  m.colorNode = roofed.colour;
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
-  setSurface(m, look.roughness, look.metalness);
+  setSurface(m, roofed.roughness, roofed.metalness);
   if (lookSlice()) {
     // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted. Its
     // walls are the facade shaders' now (M5.5-11).
     const s = buildingSurface(surface, mix(pattern.colour, bays, painted));
-    // Walls and shopfronts are the facade shaders' (facades.ts), and the house and industrial materials are building-materials.ts's.
+    // Walls and shopfronts are the facade shaders' (facades.ts), the house and industrial materials are
+    // building-materials.ts's, and flat roofs the roofs' (roofs.ts).
     const isWall = surface
       .lessThan(0.5)
       .or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)))
-      .or(stored.greaterThan(MATERIAL_CODES.cladding - 0.5).and(stored.lessThan(MATERIAL_CODES.tank + 0.5)));
-    m.colorNode = select(isWall, look.colour, s.colour);
+      .or(stored.greaterThan(MATERIAL_CODES.cladding - 0.5).and(stored.lessThan(MATERIAL_CODES.tank + 0.5)))
+      .or(flatRoof);
+    m.colorNode = select(isWall, roofed.colour, s.colour);
     m.emissiveNode = vec3(0, 0, 0);
-    setSurface(m, select(isWall, look.roughness, s.roughness), select(isWall, look.metalness, s.metalness));
+    setSurface(m, select(isWall, roofed.roughness, s.roughness), select(isWall, roofed.metalness, s.metalness));
   }
   // After the instance's matrix, which turns about y only, so down is down.
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
@@ -914,6 +951,8 @@ interface Placed {
   tint: Tint;
   /** Its look: the shape of its windows and the shade of its glass. */
   look: number;
+  /** Its flat roofs' finish (roofs.ts, `roofCode`). */
+  roof: number;
   place: Placement;
   /** The model's stretch along the road and back from it. */
   sx: number;
@@ -1361,7 +1400,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     size.set(p.sx, 1, p.sz);
     matrix.compose(position, turn, size);
     m.mesh.setMatrixAt(p.slot, matrix);
-    m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use + MATERIAL_STRIDE * p.tint.material);
+    m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use + MATERIAL_STRIDE * p.tint.material + ROOF_CODE_STRIDE * p.roof);
     m.scales.setXY(p.slot, p.sx, p.sz);
     m.fades.setX(p.slot, chunkAt(p.chunk).fullFade);
     m.builts.setXYZ(p.slot, p.builtAt, m.top, m.extent.minY);
@@ -1601,7 +1640,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const lots = cornerChunks(corners);
     fileLot(info.id, lots);
     lotChunks.add(chunk);
-    const p: Placed = { id: info.id, model, slot: -1, chunk, sig, lotChunks: lots, corners, tint, look: lookFor(info.id, palette), place, ...placeInfo(info, place), flat: flatColour(info), builtAt: look.builtAt, scaffold: -1, use: useOf(info) };
+    const p: Placed = { id: info.id, model, slot: -1, chunk, sig, lotChunks: lots, corners, tint, look: lookFor(info.id, palette), roof: roofCode(theme, typeIdOf(info), info.id), place, ...placeInfo(info, place), flat: flatColour(info), builtAt: look.builtAt, scaffold: -1, use: useOf(info) };
     placed.set(info.id, p);
     if (underConstruction(p.builtAt, now)) young.add(p);
     chunkAt(chunk).ids.add(info.id);
@@ -2231,6 +2270,20 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         }
       }
       return cars.length + mouths.length > 0 ? { cars: Float32Array.from(cars), mouths: Float32Array.from(mouths) } : null;
+    },
+    partsOf(chunk) {
+      const ids = chunks.get(chunk)?.ids;
+      if (!ids) return null;
+      const out: PartSource[] = [];
+      for (const id of ids) {
+        const p = placed.get(id);
+        // None for a building still rising: its parts would stand in the air over it.
+        if (!p || young.has(p)) continue;
+        const a = p.model.arrays;
+        if (!a.roofs && !a.walls) continue;
+        out.push({ id, x: p.place.x, y: p.place.y, z: p.place.z, angle: p.place.angle, sx: p.sx, sz: p.sz, roofs: a.roofs, solids: a.solids, walls: a.walls, trim: p.tint.trim });
+      }
+      return out;
     },
     setYardDetail(on) {
       if (on === yardDetail) return;

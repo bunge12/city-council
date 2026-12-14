@@ -14,7 +14,9 @@
 // Its lot round a house, the lawn, path and fence or hedge, now serves every
 // house, with the rest of the lot ground (M5.5-09).
 //
-// The rest of it serves every scene now. Its curtain walls moved to
+// The rest of it serves every scene now. Its roof kit serves every flat roof
+// near the camera (building-parts.ts), and its gravel every flat roof with
+// the membrane and the tar (roofs.ts, M5.5-13). Its curtain walls moved to
 // facades.ts (M5.5-11). Its asphalt, sidewalk flags and
 // worn paint moved to road-materials.ts (M5.5-07). The sky and the haze moved to
 // sky.ts (M5.5-03); the post-processing to pipeline.ts (M5.5-04); and the
@@ -56,8 +58,6 @@
 //   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { setSliceParts } from "../theme/north-american/generators";
-
 /** The look `?look=` asks for: only `slice` is one. */
 export function lookFromAddress(search: string): "slice" | null {
   return new URLSearchParams(search).get("look") === "slice" ? "slice" : null;
@@ -68,7 +68,6 @@ let on = false;
 /** Turns the slice on for this page. Called once, before any layer makes its materials or any model is built. */
 export function setLookSlice(value: boolean): void {
   on = value;
-  setSliceParts(value);
 }
 
 /** Whether `?look=slice` turned the slice on. */

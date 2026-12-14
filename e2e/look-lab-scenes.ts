@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "district"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "district"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -78,6 +78,8 @@ export function labCityScenes(state: SimState): LabScene[] {
       cameras: [
         camera("street", "Street level, north up the avenue's street through downtown", GATE.x + 3, DOWNTOWN.z1 - 8, 12, GATE.x, DOWNTOWN.z0 + 40, 25),
         camera("corner", "From the south-east, over City Hall to the towers", DOWNTOWN.x1 + 80, DOWNTOWN.z1 + 220, 170, GATE.x, midZ),
+        // M5.5-13: the flat roofs, their finishes and their kits.
+        camera("roofs", "Down over the roofs of the blocks east of the avenue, from 70 m over the street", GATE.x + 20, DOWNTOWN.z1 - 40, 70, GATE.x + 90, DOWNTOWN.z1 - 140),
       ],
     },
     {
@@ -92,6 +94,8 @@ export function labCityScenes(state: SimState): LabScene[] {
         camera("street", "Street level, north along the mixed street", MIXED_STREET.x + 6, MIXED_STREET.z1 - 6, 12, MIXED_STREET.x, MIXED_STREET.z0 + 30, 8),
         // As low as the player's camera goes (CAMERA_LIMITS: 60 m from a target on the ground, 8 degrees down), from the park east of the street, west at its shopfronts (M5.5-11).
         camera("shops", "As low as the camera goes, from across the mixed street at its west shopfronts", MIXED_STREET.x + 48, MIXED_STREET.z1 - 52, 8.6, MIXED_STREET.x - 11, MIXED_STREET.z1 - 70),
+        // M5.5-13: cornices, balconies and entrances at High.
+        camera("close", "From the park across the mixed street, 14 m up, at the flats over its shops", MIXED_STREET.x + 50, MIXED_STREET.z1 - 110, 14, MIXED_STREET.x - 14, MIXED_STREET.z1 - 150, 12),
       ],
     },
     {
@@ -116,6 +120,13 @@ export function labCityScenes(state: SimState): LabScene[] {
       name: "shore",
       about: "A street across seed 2026's inlet on a bridge, the banks sloping down to the water",
       cameras: [camera("bridge", "From the west bank, across the bridge", BRIDGE.x0 - 80, BRIDGE.z + 160, 35, (BRIDGE.x0 + BRIDGE.x1) / 2, BRIDGE.z)],
+    },
+    {
+      name: "parts",
+      about: "The camera coming in toward the mixed street's flats from the west over the houses, where the parts near the camera fade in (M5.5-13)",
+      cameras: [320, 250, 210, 170].map((back) =>
+        camera(`in-${back}`, `${back} m west of the mixed street, 45 m up, looking east at its flats`, MIXED_STREET.x - back, (MIXED_STREET.z0 + MIXED_STREET.z1) / 2, 45, MIXED_STREET.x + 12, (MIXED_STREET.z0 + MIXED_STREET.z1) / 2, 12),
+      ),
     },
     {
       name: "district",

@@ -921,6 +921,22 @@ export const VISUAL_FEATURES = {
   industrialMaterials: "balanced",
   /** Rooms behind the glass, from the shader, varied by a hash of the building and the window, and never lit (`FACADES.rooms`, M5.5-11, ported from Slop New York). */
   rooms: "high",
+  /**
+   * Flat roofs in tan gravel, a white membrane in sheets or dark tar with patches, each building's by a hash of its id
+   * and its family's weights in the theme's `roofs` (`BUILDING_PARTS.roofs`, M5.5-13). Low keeps the roof tint.
+   */
+  flatRoofs: "balanced",
+  /**
+   * A roof kit on every flat roof near the camera in the street band: mechanical units with fans, vents, a parapet
+   * and skylights, placed by a hash of the building clear of the roof's edges and of what stands on it
+   * (`BUILDING_PARTS.kits`, M5.5-13, from the vertical slice's). Faded in and out by distance, so none pops.
+   */
+  roofKits: "balanced",
+  /**
+   * Cornices, balconies and entrances on the buildings nearest the camera, following each wall's floors and window
+   * bays (`BUILDING_PARTS.facade`, M5.5-13). Faded in and out by distance, so none pops.
+   */
+  facadeParts: "high",
   /** One fixed sun, lighting terrain, roads and trees from one side. */
   sunLight: "low",
   /** The atmospheric sky lights the scene from an environment baked from it once a switch, with the sun and the fill retuned to it (`LIGHTING.skyLit`, M5.5-05), in place of one flat fill. */
@@ -1818,6 +1834,57 @@ export const BUILDINGS = {
    * civic when every building is a block of its zone's colour.
    */
   landmarkFlat: 0xc0583f,
+} as const;
+
+/**
+ * Flat roofs, roof kits and the parts near the camera (M5.5-13, render/roofs.ts, render/building-parts.ts and
+ * render/building-part-meshes.ts). Every size is in metres; a pair is the least and the most, a part's size picked
+ * between them by a hash of the building. The colours are the theme's (`roofs` in palettes.json), and trim parts take
+ * the building's trim tint.
+ *
+ * `roofs` is how the flat roof finishes are drawn: gravel's grain and its coarser mottle, the membrane's sheets and
+ * the darker line at each seam and its broad stains, and tar's darker patches.
+ *
+ * `kits` and `facade` are where the two kinds of part are built and drawn: chunks within `buildWithin` of the camera,
+ * across the ground, are placed, a few a frame in `buildBudgetMs`; each part within `drawWithin` is drawn, dithered
+ * out over the last `fade` metres, so a part comes and goes with no pop as the camera moves. The parts drawn are
+ * chosen again each `redrawEvery` metres the camera moves, so `buildWithin` is at least `drawWithin` and that.
+ *
+ * `kit` is a roof kit: kept `edge` in from the roof's edges and `gap` from every solid and from each other; a parapet
+ * round the edge on a `parapet.share` of roofs at least `parapet.least` across; mechanical units, one per
+ * `units.perArea` square metres up to `units.most`, a fan on top of a `fan.share` of them; vents one per
+ * `vents.perArea` up to `vents.most`; and skylights on a `skylights.share` of roofs at least `skylights.least`
+ * across. A part is tried `tries` times before it is left out.
+ *
+ * `cornice` is two bands round a wall box's top, `under` metres below it, so the roof's own lip still caps them: a
+ * fascia and a corona that stands further out. `balconies` stand at each floor above the ground on a box's front and
+ * back, in a pattern picked by a hash of the building from `patterns` (every bay, every other one, or pairs), each a
+ * `width` share of its bay, at most `most` wide, a slab and a railing in metal or, on a `glass` share of buildings,
+ * glass. `entrance` is a canopy over a door in the middle bay of a box's front at the ground, between two jambs, with a
+ * step before it.
+ */
+export const BUILDING_PARTS = {
+  buildBudgetMs: 2,
+  redrawEvery: 20,
+  roofs: {
+    gravel: { grainMetres: 0.18, grain: 0.22, mottleMetres: 2.5, mottle: 0.1 },
+    membrane: { sheetMetres: 1.8, seam: 0.035, seamDark: 0.12, stainMetres: 9, stain: 0.12 },
+    tar: { patchMetres: 4, patch: 0.16 },
+  },
+  kits: { buildWithin: 560, drawWithin: 440, fade: 110 },
+  facade: { buildWithin: 330, drawWithin: 260, fade: 80 },
+  kit: {
+    edge: 1.2,
+    gap: 0.6,
+    tries: 6,
+    parapet: { share: 0.55, least: 6, height: [0.6, 1.0], thick: 0.25 },
+    units: { perArea: 80, most: 8, w: [1.6, 3.4], d: [1.2, 2.2], h: [0.9, 1.8], fan: { share: 0.6, radius: [0.35, 0.6], h: 0.28 } },
+    vents: { perArea: 40, most: 10, radius: [0.12, 0.22], h: [0.5, 1.1] },
+    skylights: { share: 0.5, least: 12, most: 3, w: [1.4, 3], d: [1, 2], h: 0.35 },
+  },
+  cornice: { under: 0.5, fascia: { height: 0.35, out: 0.18 }, corona: { height: 0.3, out: 0.5 } },
+  balconies: { patterns: { every: 2, alternate: 2, pairs: 1 }, width: 0.78, least: 1.2, most: 3.6, depth: 1.1, slab: 0.16, rail: { height: 1.0, thick: 0.05 }, glass: 0.4 },
+  entrance: { width: 3.4, opening: 2.2, canopy: { depth: 1.8, thick: 0.22, at: 0.82, most: 3.6 }, jamb: { width: 0.35, depth: 0.3 }, door: 0.08, step: { depth: 1.2, height: 0.15 } },
 } as const;
 
 /**
