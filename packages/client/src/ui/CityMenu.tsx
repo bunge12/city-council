@@ -88,7 +88,7 @@ function RunningCity({ name, seed, saved }: { name: string; seed: number; saved:
             setEditing(true);
           }}
         >
-          <IconLabel icon={ICONS.rename} label="Rename" />
+          <IconLabel icon={ICONS.rename} label="Rename" hideLabel />
         </button>
       </span>
     );

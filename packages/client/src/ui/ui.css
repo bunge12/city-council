@@ -877,7 +877,7 @@ kbd {
 
 .new-city {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 8px;
   align-items: center;
   margin-top: 12px;
@@ -900,6 +900,7 @@ kbd {
 .new-city .row {
   display: flex;
   gap: 4px;
+  min-width: 0;
 }
 
 .new-city input {
