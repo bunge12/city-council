@@ -57,7 +57,10 @@ export const WALKTHROUGHS = [
   { milestone: 1, spec: "m1-walkthrough.spec.ts", webgpu: "M1 walkthrough (webgpu)", webgl: "M1 walkthrough (webgl)", webglMinutes: 7 },
   { milestone: 2, spec: "m2-walkthrough.spec.ts", webgpu: "M2 walkthrough (webgpu)", webgl: "M2 walkthrough (webgl)", webglMinutes: 6 },
   { milestone: 3, spec: "m3-walkthrough.spec.ts", webgpu: "M3 walkthrough (webgpu)", webgl: "M3 walkthrough (webgl)", webglMinutes: 5.2 },
-  { milestone: 4, spec: "m4-walkthrough.spec.ts", webgpu: "M4 walkthrough on WebGPU", webgl: "M4 walkthrough on WebGL", webglMinutes: 14 },
+  // M4 on WebGPU is two tests, the new city and the towns, each with the
+  // whole test limit: as one it took 26.0 of its 26 minutes on an EPYC 7763
+  // and timed out in the nightly run (#774).
+  { milestone: 4, spec: "m4-walkthrough.spec.ts", webgpu: ["M4 walkthrough on WebGPU, the new city", "M4 walkthrough on WebGPU, the towns"], webgl: "M4 walkthrough on WebGL", webglMinutes: 14 },
   { milestone: 5, spec: "m5-walkthrough.spec.ts", webgpu: "M5 walkthrough on WebGPU", webgl: "M5 walkthrough on WebGL", webglMinutes: 7 },
 ];
 
@@ -114,7 +117,8 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // milestone town of steps 9 to 12, and reloads two. About 7 minutes on
   // WebGL 2 and 16.5 on software WebGPU on a 4-core container, so its two
   // variants run on runners of their own, each with M3's limits: the test
-  // limit of 26 minutes is a third of 80.
+  // limit of 26 minutes is a third of 80. Its WebGPU variant is two tests
+  // (#774), and nightlyRunners gives each a runner with these limits.
   { id: "walkthrough-m4-webgpu", milestone: 4, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m4-webgl", milestone: 4, backends: ["webgl"], timeout: 80, limit: 68 },
   // The M5 walkthrough opens four towns: the plan town of steps 1 to 5,
@@ -132,10 +136,10 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The runner as the e2e job's matrix takes it: its tests become a -g pattern. */
 function walkthroughRunner({ id, milestone, backends, timeout, limit, plan }) {
-  const tests = backends.map((b) => {
+  const tests = backends.flatMap((b) => {
     const w = WALKTHROUGHS.find((x) => x.milestone === milestone);
     if (!w) throw new Error(`no walkthrough for M${milestone} in WALKTHROUGHS`);
-    return w[b];
+    return [w[b]].flat();
   });
   return { id, project: "walkthrough", args: "--no-deps --workers=1", timeout, limit, ...(plan ? { plan } : {}), grep: tests.map(escape).join("|"), tests };
 }
@@ -200,9 +204,12 @@ export function pullRequestRunners() {
  * commit that made it.
  */
 export function nightlyRunners() {
-  return MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone < NEWEST_MILESTONE && r.backends.includes("webgpu")).map((r) =>
-    walkthroughRunner({ ...r, id: `walkthrough-m${r.milestone}-webgpu`, backends: ["webgpu"] }),
-  );
+  // A walkthrough of more than one WebGPU test gets a runner for each (#774).
+  return MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone < NEWEST_MILESTONE && r.backends.includes("webgpu")).flatMap((r) => {
+    const runner = walkthroughRunner({ ...r, id: `walkthrough-m${r.milestone}-webgpu`, backends: ["webgpu"] });
+    if (runner.tests.length === 1) return [runner];
+    return runner.tests.map((title, i) => ({ ...runner, id: `${runner.id}-${i + 1}`, grep: escape(title), tests: [title] }));
+  });
 }
 
 /**
@@ -339,10 +346,20 @@ export function checkProblems() {
   const pr = ids(pullRequestRunners());
   const older = olderWebglRunner();
   if (pr !== main || !older || !pr.includes(older.id)) problems.push("ci-plan self-test: a pull request and main should run the same runners, the older milestones on WebGL 2 among them");
+  // A walkthrough of more than one test on a backend (#774) is held to the
+  // limits of one test a runner, which only nightlyRunners deals out: no
+  // other runner may run two of its tests one after the other.
+  for (const w of WALKTHROUGHS) {
+    for (const titles of [w.webgpu, w.webgl].filter(Array.isArray)) {
+      for (const r of [...mainRunners(), ...nightlyRunners(), ...deployRunners()]) {
+        if (titles.filter((t) => r.tests?.includes(t)).length > 1) problems.push(`ci-plan self-test: runner ${r.id} runs ${titles.length} M${w.milestone} tests one after the other; give each a runner of its own, as nightlyRunners does`);
+      }
+    }
+  }
   // Every walkthrough test runs on main or at night, and only one of them.
   const nightly = nightlyRunners();
   for (const w of WALKTHROUGHS) {
-    for (const title of [w.webgpu, w.webgl]) {
+    for (const title of [w.webgpu, w.webgl].flat()) {
       const where = [...mainRunners(), ...nightly].filter((r) => r.tests?.includes(title)).length;
       if (where !== 1) problems.push(`ci-plan self-test: "${title}" runs on ${where} runners of main and the nightly run, not one`);
     }
