@@ -329,9 +329,10 @@ function* flowLoop(rate: number, cars: readonly PassBy[], length: number): Gener
       const r = Math.sqrt(x * x + car.distance * car.distance);
       // The level fades to nothing at the edge of the window, so a car does not start or stop with a click.
       const edge = clamp01((reach - r) / (reach * 0.2));
-      const level = levelAt(r) * edge;
+      const near = levelAt(r);
+      const level = near * edge;
       const wobble = 1 + T.engine.wobble.depth * Math.sin(2 * Math.PI * car.wobbleHz * t);
-      return { engine: level, tyres: level * tyres, hz: hz * wobble * doppler(x, car.distance, car.speed), cutoff: cutoffAt(r) };
+      return { engine: level, tyres: near ** T.tyres.falloff * edge * tyres, hz: hz * wobble * doppler(x, car.distance, car.speed), cutoff: cutoffAt(r) };
     });
     // Each car starts a slice of its own, so no slice runs on into the next car's.
     yield;
