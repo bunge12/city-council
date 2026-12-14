@@ -177,6 +177,13 @@ export class SimHost {
   private lastTimings: SystemTiming[] = [];
   /** Real time not yet turned into steps. */
   private owedMs = 0;
+  /**
+   * Real time the clock has paced the sim for: time passed while neither
+   * held nor hidden, less what a stall or a job's wait dropped (see `pump`).
+   * Steps run over it at the speed's rate, so a test can measure that rate
+   * without counting time the machine kept the worker from running (#775).
+   */
+  private pacedMs = 0;
   private lastPump: number;
   /** While true, `pump` steps nothing and only `advance` moves the sim (see `hold`). */
   private held = false;
@@ -559,23 +566,25 @@ export class SimHost {
    */
   pump(): void {
     const now = this.now();
-    this.owedMs += now - this.lastPump;
+    const passed = now - this.lastPump;
+    this.owedMs += passed;
     this.lastPump = now;
     if (this.held || this.hidden) {
       this.owedMs = 0;
       this.flushDelta();
       return;
     }
+    this.pacedMs += passed;
     let steps = 0;
     while (this.owedMs >= stepIntervalMs(this.state.speed)) {
       if (steps === MAX_CATCH_UP_STEPS) {
-        this.owedMs = 0;
+        this.dropOwed();
         break;
       }
       // A step that lands a job waits for its output (M5-11). The time it
       // waits is dropped, as after a stall, so the city does not lurch on.
       if (this.mustWait()) {
-        this.owedMs = 0;
+        this.dropOwed();
         break;
       }
       // Speed can change inside a step, so read the interval before it.
@@ -584,6 +593,22 @@ export class SimHost {
       steps++;
     }
     this.flushDelta();
+  }
+
+  /** Drops the real time not yet stepped, which then never counts as paced. */
+  private dropOwed(): void {
+    this.pacedMs -= this.owedMs;
+    this.owedMs = 0;
+  }
+
+  /**
+   * Real milliseconds the clock has paced the sim for since the host began:
+   * time passed while it could step, less time dropped after a stall or a
+   * job's wait. Over any span the tick moves by about this times the speed
+   * over `TICK_MS`, however slow the machine (#775).
+   */
+  get paced(): number {
+    return this.pacedMs;
   }
 
   /**

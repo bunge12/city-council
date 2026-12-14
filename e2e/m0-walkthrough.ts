@@ -40,6 +40,7 @@ declare const window: {
     saves: { status: SaveStatus | null };
     mirror: { state: { tick: number; seed: number; log: LogEntry[] } | null };
     renderStatus(): { backend: string; seed: number; readyMs: number } | null;
+    simPace(): Promise<{ tick: number; pacedMs: number }>;
     view: Promise<{ lodCounts(): number[] }>;
     camera: Promise<{
       rig: {
@@ -130,11 +131,20 @@ async function setSpeed(page: Page, name: "Pause" | "1x" | "2x" | "4x"): Promise
 
 /** Ticks per real second over `ms`, from the tick the page shows. */
 async function measureRate(page: Page, ms: number): Promise<number> {
-  const t0 = await tick(page);
-  const start = Date.now();
-  await page.waitForTimeout(ms);
-  const t1 = await tick(page);
-  return ((t1 - t0) * 1000) / (Date.now() - start);
+  // Tick and time are both read in the worker, over the time its clock paced
+  // the sim (#775). The page's copy of the tick moves only when a frame takes
+  // a delta, and a frame drawn in software takes up to a second, so a rate
+  // read from it was off by a frame at either end. A stall that kept the
+  // worker from running is not paced time either, so this measures the
+  // host's pacing, not how busy the runner was.
+  const pace = () => page.evaluate(() => window.cityCouncil.simPace());
+  const start = await pace();
+  let end = start;
+  while (end.pacedMs - start.pacedMs < ms) {
+    await page.waitForTimeout(ms - (end.pacedMs - start.pacedMs));
+    end = await pace();
+  }
+  return ((end.tick - start.tick) * 1000) / (end.pacedMs - start.pacedMs);
 }
 
 /** The city menu, opened if it is closed. */
@@ -291,11 +301,20 @@ export function m0Walkthrough(variant: (typeof VARIANTS)[keyof typeof VARIANTS])
 
     await test.step("3. the sim ticks at 10 per second; pause, 1x, 2x and 4x change the rate", async () => {
       await expect(page.locator("#sim-speed")).toHaveText("1x");
-      await expect.poll(async () => Number(await page.locator("#sim-tps").textContent()), { timeout: 10_000 }).toBeGreaterThan(8);
-      expect(Number(await page.locator("#sim-tps").textContent())).toBeLessThan(12);
-      // Rates measured over 2 s of real time, within a generous margin for a
-      // shared CI machine. The host catches up on late steps, so the average
-      // holds even when a frame is slow.
+      // The panel's readout is the page's view over one second, which a slow
+      // frame pushes either way for a moment (#775), so it is read until it
+      // shows the rate.
+      await expect
+        .poll(
+          async () => {
+            const tps = Number(await page.locator("#sim-tps").textContent());
+            return tps > 8 && tps < 12;
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      // Rates measured over 2 s of the worker's paced time, within a margin
+      // for a step that lands just before or after either end.
       for (const [name, speed] of [["1x", 1], ["2x", 2], ["4x", 4]] as const) {
         await setSpeed(page, name);
         const rate = await measureRate(page, 2000);

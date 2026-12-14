@@ -2775,6 +2775,8 @@ declare global {
       holdJobs: () => Promise<number>;
       /** Hands the job worker's outputs over again. */
       releaseJobs: () => Promise<number>;
+      /** The worker's tick and the real ms its clock has paced the sim for, read together in the worker (#775). */
+      simPace: () => Promise<{ tick: number; pacedMs: number }>;
       /** The cars on screen and what they stand for (M5-19). Read only. */
       cars: () => CarsState;
       /**
@@ -2826,6 +2828,7 @@ window.cityCouncil = {
   releaseClock: () => simClock.release(),
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
+  simPace: () => simClock.pace(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
   freezeClock: (at) => motionClock?.freeze(at),

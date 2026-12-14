@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { createBareState } from "@city-council/sim";
 import { ClockClient, parseClockRequest, serveClock, type FromClock, type ToClock } from "../src/protocol/clock";
-import { SimHost } from "../src/protocol/host";
+import { MAX_CATCH_UP_STEPS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { isSimMessage, memoryTransportPair, portTransport, type MessagePortLike, type SimTransport } from "../src/protocol/transport";
 import type { FromSimMessage, ToSimMessage } from "@city-council/sim";
@@ -75,6 +75,42 @@ describe("the clock channel", () => {
       host.pump();
     }
     expect(mirror.state?.tick).toBe(35);
+  });
+
+  it("reports the tick with the time the clock paced the sim for, less a stall's dropped time and any time held (#775)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    let now = 0;
+    const host = new SimHost(createBareState(3), hostEnd, () => now);
+    new SimMirror(client, "p1");
+    const { page, worker } = clockPair();
+    serveClock(host, worker);
+    const clock = new ClockClient(page);
+    await expect(clock.pace()).resolves.toEqual({ tick: 0, pacedMs: 0 });
+
+    // A second of pumps every 10 ms: ten steps over 1000 ms paced.
+    for (let i = 0; i < 100; i++) {
+      now += 10;
+      host.pump();
+    }
+    await expect(clock.pace()).resolves.toEqual({ tick: 10, pacedMs: 1000 });
+
+    // A five-second stall catches up eight steps; the rest of it never counts.
+    now += 5_000;
+    host.pump();
+    const stalled = await clock.pace();
+    expect(stalled.tick).toBe(10 + MAX_CATCH_UP_STEPS);
+    expect(stalled.pacedMs).toBe(1000 + MAX_CATCH_UP_STEPS * 100);
+
+    // Held time is not paced, and `pace` itself steps nothing.
+    await clock.hold();
+    now += 3_000;
+    host.pump();
+    await clock.release();
+    now += 250;
+    host.pump();
+    const after = await clock.pace();
+    expect(after.tick).toBe(stalled.tick + 2);
+    expect(after.pacedMs).toBe(stalled.pacedMs + 250);
   });
 
   it("refuses every request in a tab that hosts no city", async () => {
