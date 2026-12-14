@@ -63,7 +63,7 @@ import {
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -264,6 +264,14 @@ export interface BuildingLayer {
    * The decoration picks which take a tree (decor.ts, `yardTrees`).
    */
   yardSpots(chunk: number): Float32Array | null;
+  /**
+   * Where smoke and steam rise from the buildings drawn in chunk `chunk`
+   * (theme/model.ts, `smokeSpots`, M5.5-15), in the world:
+   * `SMOKE_SPOT_STRIDE` floats each, x, the top's height, z and its
+   * `SMOKE_KIND`. None from a building still under construction. Null when
+   * none has any.
+   */
+  smokeSpots(chunk: number): Float32Array | null;
   /**
    * The parking of the buildings drawn in chunk `chunk`, in the world (M5.5-10): `cars`, the spots on their drives
    * and in their bays (theme/model.ts, `carSpots` and `bayRows`), `LOT_CAR_STRIDE` floats each (street-props.ts): the building's id,
@@ -2240,6 +2248,26 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
           const z = (spots[k + 1] ?? 0) * p.sz;
           // three.js's turn about +y, as the instance's matrix turns the model.
           out.push(id, p.place.x + x * c + z * s, p.place.y, p.place.z - x * s + z * c, (spots[k + 2] ?? 0) * Math.min(p.sx, p.sz));
+        }
+      }
+      return out.length > 0 ? Float32Array.from(out) : null;
+    },
+    smokeSpots(chunk) {
+      const ids = chunks.get(chunk)?.ids;
+      if (!ids) return null;
+      const out: number[] = [];
+      for (const id of ids) {
+        const p = placed.get(id);
+        const spots = p?.model.arrays.smokeSpots;
+        // None while it rises: its stacks are not lit yet.
+        if (!p || !spots || young.has(p)) continue;
+        const c = Math.cos(p.place.angle);
+        const s = Math.sin(p.place.angle);
+        for (let k = 0; k + SMOKE_SPOT_STRIDE <= spots.length; k += SMOKE_SPOT_STRIDE) {
+          const x = (spots[k] ?? 0) * p.sx;
+          const z = (spots[k + 2] ?? 0) * p.sz;
+          // three.js's turn about +y, as the instance's matrix turns the model.
+          out.push(p.place.x + x * c + z * s, p.place.y + (spots[k + 1] ?? 0), p.place.z - x * s + z * c, spots[k + 3] ?? 0);
         }
       }
       return out.length > 0 ? Float32Array.from(out) : null;
