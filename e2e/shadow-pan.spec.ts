@@ -47,8 +47,8 @@ declare class OffscreenCanvas {
 }
 
 // In the evidence project since #749, out of the chromium runners a merge
-// waits on: it draws Balanced and High in software, about 5.5 minutes on a CI
-// runner. It runs on every pull request that touches the renderer. It keeps
+// waits on: it draws Balanced and High in software, about 3 minutes each on a
+// CI runner. It runs on every pull request that touches the renderer. It keeps
 // the chromium project's cheap frames, as it had there.
 test.use({ viewport: { width: 1280, height: 800 }, storageState: TEST_STATE });
 
@@ -234,24 +234,26 @@ async function attach(testInfo: TestInfo, name: string, body: Buffer): Promise<v
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
-// On `?webgl`, which draws a frame the same to the pixel each time.
-test("panning a few metres at street level leaves the shadow edges in place, within a pixel, at Balanced and High", async ({ page }, testInfo) => {
-  // Three presets on one page load, each switch compiling shaders, at a few frames a second on a runner without a GPU.
-  test.setTimeout(360_000);
-  await openPage(page, "/?webgl&preset=low");
-  await usePreset(page, "low");
-  // 25 m up, over the rig's clearance of 20 m, so the rig keeps the pitch asked for.
-  const from = await forestPose(page, 8, 25);
-  const to = panned(from, PAN);
-  const size = page.viewportSize() ?? { width: 1280, height: 800 };
-  const shifts = await rowShifts(page, from, to, size.height, size.width);
-  const ground = shifts.filter(([sx]) => Number.isFinite(sx));
-  expect(ground.length, "rows of ground on screen").toBeGreaterThan(size.height / 4);
-  // The ground nearest the camera moves furthest: tens of pixels for a few metres.
-  expect(Math.max(...ground.map(([sx]) => Math.abs(sx))), "the pan moves the ground across the screen").toBeGreaterThan(20);
-
-  for (const preset of ["balanced", "high"] as const) {
+// On `?webgl`, which draws a frame the same to the pixel each time. One test per preset, each on a page opened at
+// it: the two in one test, on a page opened at Low, took about 6 minutes on a CI runner against a 6 minute limit,
+// so a slow runner timed out in the middle of High (issue #802). Opened at its preset, a test compiles one
+// preset's shaders, not three, and takes about half that.
+for (const preset of ["balanced", "high"] as const) {
+  test(`panning a few metres at street level leaves the shadow edges in place, within a pixel, at ${preset}`, async ({ page }, testInfo) => {
+    // A page load and one preset's shaders, at a few frames a second on a runner without a GPU: about 3 minutes.
+    test.setTimeout(360_000);
+    await openPage(page, `/?webgl&preset=${preset}`);
     await usePreset(page, preset);
+    // 25 m up, over the rig's clearance of 20 m, so the rig keeps the pitch asked for.
+    const from = await forestPose(page, 8, 25);
+    const to = panned(from, PAN);
+    const size = page.viewportSize() ?? { width: 1280, height: 800 };
+    const shifts = await rowShifts(page, from, to, size.height, size.width);
+    const ground = shifts.filter(([sx]) => Number.isFinite(sx));
+    expect(ground.length, "rows of ground on screen").toBeGreaterThan(size.height / 4);
+    // The ground nearest the camera moves furthest: tens of pixels for a few metres.
+    expect(Math.max(...ground.map(([sx]) => Math.abs(sx))), "the pan moves the ground across the screen").toBeGreaterThan(20);
+
     await setPose(page, from);
     const a = await canvasShot(page);
     const report = await page.evaluate(async () => (await window.cityCouncil.view).lighting());
@@ -279,5 +281,5 @@ test("panning a few metres at street level leaves the shadow edges in place, wit
     // shadows, whose edges a sub-pixel miss of the row's shift takes past SAME more often than the low-poly trees'
     // smooth ones did: with those the figures were 2.2 and 5.6%. The limit sits between, about twice from each.
     expect(result.moved / result.edges, `${preset} shadow edges that moved`).toBeLessThan(0.09);
-  }
-});
+  });
+}
