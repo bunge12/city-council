@@ -313,9 +313,12 @@ describe("lines offered where cells do not line up", () => {
 
   /**
    * Each offered point clear of the zoned cells by half a street, unless it
-   * lies on a cell line or on a road's centre line. A line is checked as the
-   * road drawn on it would be: a band half a street to either side, ending
-   * square at the line's ends, as a road's end is drawn.
+   * lies on a cell line or on a road's centre line. A line is checked every
+   * 2 m: each point between its ends a half street from every cell, and the
+   * band a road on it covers clear of the cells, its ends square as a road's
+   * end is drawn. With 12 m streets a line's end can come a little closer
+   * than a half street to a cell's corner, diagonally, where the road's
+   * square end still clears it (the wedge at a bend).
    */
   function expectClear(state: SimState, minX: number, minZ: number, maxX: number, maxZ: number): number {
     const quads = zonedQuads(state, minX - 60, minZ - 60, maxX + 60, maxZ + 60);
@@ -337,10 +340,21 @@ describe("lines offered where cells do not line up", () => {
       const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
       const nx = -(l.bz - l.az) / len;
       const nz = (l.bx - l.ax) / len;
-      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      // A sample every 2 m or closer, so no cell falls between two.
+      const steps = Math.max(4, Math.ceil(len / 2));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const cx = l.ax + (l.bx - l.ax) * t;
+        const cz = l.az + (l.bz - l.az) * t;
+        // Along the line, a full half street from every cell, as before.
+        if (i > 0 && i < steps) {
+          const d = Math.min(...quads.map((q) => toQuad(q, cx, cz)));
+          expect(d, `the edge from (${l.ax.toFixed(2)}, ${l.az.toFixed(2)}) at (${cx.toFixed(2)}, ${cz.toFixed(2)})`).toBeGreaterThan(half);
+        }
+        // Across it, the band a road on it covers, square at the ends.
         for (const across of [-1, -0.5, 0, 0.5, 1]) {
-          const x = l.ax + (l.bx - l.ax) * t + nx * half * across;
-          const z = l.az + (l.bz - l.az) * t + nz * half * across;
+          const x = cx + nx * half * across;
+          const z = cz + nz * half * across;
           const inside = quads.some((q) => toQuad(q, x, z) === 0);
           expect(inside, `the band of the edge from (${l.ax.toFixed(2)}, ${l.az.toFixed(2)}) at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBe(false);
         }

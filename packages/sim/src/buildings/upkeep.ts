@@ -30,7 +30,9 @@
 
 import type { SimState } from "../state";
 import { cellsSettled } from "../zoning/cell-index";
-import { buildingIdLimit, isBuilding, removeBuilding, removeBuildings } from "./buildings";
+import { moveMoney } from "../economy/budget";
+import { buildingIdLimit, isBuilding, isLandmark, removeBuilding, removeBuildings } from "./buildings";
+import { LANDMARKS } from "./landmarks";
 import { buildingWorkDue, lotStands, takeBuildingsToCheck, takeLostBuildings } from "./where";
 
 /**
@@ -49,17 +51,30 @@ export function keepBuildings(state: SimState): void {
 
 /**
  * Removes every building whose lot does not stand with the cells as they
- * are now, in ascending id order, and returns how many went. For a save
- * from before M5.6's road widths (#812): its lots moved out with the wider
- * roads, and one with no room left goes once, as the save is read. No one
- * pays for it, and its people look for new homes as after any lot a road
- * took, with no grievance against the city.
+ * are now, in ascending id order, and returns how many of them the wider
+ * roads took. For a save from before M5.6's road widths (#812): its lots
+ * moved out with the wider roads, and one with no room left goes once, as
+ * the save is read. No one pays for it, and its people look for new homes
+ * as after any lot a road took, with no grievance against the city. A
+ * landmark the player bought gives its whole price back. A building a road
+ * command had already paid to clear, waiting for its cells to settle, goes
+ * as it would have, and is not counted.
  */
 export function removeBuildingsOffTheirLots(state: SimState): number {
   const b = state.buildings;
   const ids: number[] = [];
+  let counted = 0;
+  let refund = 0;
   const limit = buildingIdLimit(b);
-  for (let id = 0; id < limit; id++) if (isBuilding(b, id) && !lotStands(state, id)) ids.push(id);
+  for (let id = 0; id < limit; id++) {
+    if (!isBuilding(b, id) || lotStands(state, id)) continue;
+    ids.push(id);
+    if ((b.paid[id] ?? 0) !== 0) continue;
+    counted++;
+    if (isLandmark(b, id)) refund += LANDMARKS[b.type[id] ?? 0]?.price ?? 0;
+  }
   removeBuildings(state, ids);
-  return ids.length;
+  // A refund is a demolition that paid out, as a landmark's clearing is (M4-13).
+  if (refund !== 0) moveMoney(state, "demolition", -refund);
+  return counted;
 }

@@ -7,8 +7,12 @@
 // and no grievance against the city.
 
 import { describe, expect, it } from "vitest";
-import { buildingIdLimit, cellAt, createState, deserialize, isBuilding, popCount, ROAD_TYPES, serialize, step, submit, type SimState } from "../src/index";
+import { buildingIdLimit, buildingInfo, cellAt, createState, deserialize, isBuilding, popCount, ROAD_TYPES, serialize, step, submit, type SimState } from "../src/index";
 import { buildingSlots, lotStands } from "../src/buildings/where";
+import { isLandmark } from "../src/buildings/buildings";
+import { LANDMARKS } from "../src/buildings/landmarks";
+import { credited } from "./credited";
+import { funded } from "./funds";
 import { DISPLACED_BY_NONE, NO_HOME } from "../src/pops/pops";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
 
@@ -128,5 +132,43 @@ describe("opening a version 50 save at the new road widths (#812)", () => {
   it("opens a save made since without removing anything", () => {
     const again = deserialize(serialize(state));
     expect(again.removedForWidths).toBe(0);
+  });
+});
+
+describe("a landmark the wider streets leave no room for (#812)", () => {
+  // City Hall, six cells deep, beside a street from the stub, with a second
+  // street behind it whose near edge was half a metre past the hall's back
+  // at the old widths. At 12 m both streets reach a metre further in, and
+  // the hall's lot runs onto the second street's surface.
+  function hallSave(): { bytes: Uint8Array; hall: number; treasury: number } {
+    return atOldWidths(() => {
+      const state = credited(funded(createState(SEED)));
+      send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
+      const segment = state.roads.segA.length - 1;
+      send(state, "PlaceLandmark", { landmark: "cityHall", segment, side: 0, place: 20 });
+      const b = state.buildings;
+      let hall = -1;
+      for (let id = 0; id < buildingIdLimit(b); id++) if (isBuilding(b, id) && isLandmark(b, id)) hall = id;
+      if (hall < 0) throw new Error("no hall");
+      const xs = (buildingInfo(state, hall)?.corners as number[]).filter((_, i) => i % 2 === 0);
+      const far = Math.abs(Math.max(...xs) - STUB.x) > Math.abs(Math.min(...xs) - STUB.x) ? Math.max(...xs) : Math.min(...xs);
+      const out = Math.sign(far - STUB.x);
+      // The hall's back is 5 + 48 m out; the new street's centre 58.5 m, its near edge 53.5 m.
+      expect(Math.abs(far - STUB.x)).toBeCloseTo(53, 6);
+      const x = STUB.x + out * 58.5;
+      send(state, "BuildRoad", { from: { x, z: 300 }, to: { x, z: 900 }, type: "street" });
+      step(state);
+      expect(isBuilding(b, hall)).toBe(true);
+      return { bytes: serialize({ ...state, version: 50 }), hall, treasury: state.budget.treasury };
+    });
+  }
+
+  it("removes it, counts it, and gives its whole price back", () => {
+    const old = hallSave();
+    const { state, removedForWidths } = deserialize(old.bytes);
+    expect(isBuilding(state.buildings, old.hall)).toBe(false);
+    expect(removedForWidths).toBe(1);
+    const price = LANDMARKS.find((l) => l.id === "cityHall")?.price as number;
+    expect(state.budget.treasury).toBe(old.treasury + price);
   });
 });
