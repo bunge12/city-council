@@ -188,7 +188,13 @@ class CarBuilder {
         const q = (k + 1) % n;
         // A band whose both ends are on the ring's top half: the roof or the top of the hood and deck.
         const upper = (ring[Math.min(k, n - 1 - k)]?.[1] ?? 0) >= 0.8 && (ring[Math.min(q, n - 1 - q)]?.[1] ?? 0) >= 0.8;
-        this.face([rings[i]?.[k] as Point, rings[i]?.[q] as Point, rings[i + 1]?.[q] as Point, rings[i + 1]?.[k] as Point], part(i, k, upper), inside);
+        // Two triangles, each with its own normal: a band from a low station to a tall one is far from flat.
+        const a0 = rings[i]?.[k] as Point;
+        const a1 = rings[i]?.[q] as Point;
+        const b0 = rings[i + 1]?.[k] as Point;
+        const b1 = rings[i + 1]?.[q] as Point;
+        this.face([a0, a1, b1], part(i, k, upper), inside);
+        this.face([a0, b1, b0], part(i, k, upper), inside);
       }
     }
     if (cap === undefined) return;
@@ -305,8 +311,8 @@ export function paintedCarGeometry(m: { name: string; length: number; width: num
     );
     b.loft(
       [
-        { x: back, bottom: belt - 0.02, top: top - 0.06, half: h * 0.92 },
-        { x: cab + 0.1, bottom: belt - 0.02, top: top - 0.06, half: h * 0.92 },
+        { x: back, bottom: belt - 0.02, top: top - 0.06, half: h * 0.8 },
+        { x: cab + 0.1, bottom: belt - 0.02, top: top - 0.06, half: h * 0.8 },
         { x: L - 0.32, bottom: belt - drop - 0.02, top: belt - drop + 0.01, half: h * 0.84 },
       ],
       GLASS_RING,
@@ -318,7 +324,7 @@ export function paintedCarGeometry(m: { name: string; length: number; width: num
     const back = -L + m.length * (suv ? 0.1 : 0.2);
     const roofFront = front - m.length * (suv ? 0.14 : 0.18);
     const roofBack = back + m.length * (suv ? 0.05 : 0.13);
-    const g = h * 0.9;
+    const g = h * 0.8;
     b.loft(
       [
         { x: back, bottom: belt - 0.02, top: belt + 0.01, half: g },

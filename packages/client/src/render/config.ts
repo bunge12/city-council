@@ -299,7 +299,7 @@ export const CAR_LOOK = {
   fresnelPower: 3.2,
   /** Tyres, bumpers and the seals round the glass. */
   trim: { colour: 0x16181b, roughness: 0.78, metalness: 0.04 },
-  /** The head lamps' lenses and the tail lamps', sRGB, unlit: they show by day as colour, not light. */
+  /** The head lamps' lenses and the tail lamps', sRGB, lit as the trim is: by day they show as colour, not light. */
   lamps: { head: 0xd9dde0, tail: 0x9a1418, roughness: 0.3 },
 } as const;
 

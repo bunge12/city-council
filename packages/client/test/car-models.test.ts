@@ -31,6 +31,17 @@ describe("painted car models", () => {
         expect(pos.count / 3).toBeLessThanOrEqual(320);
       });
 
+      it("keeps the glass inside the body's shoulder where they meet", () => {
+        const widest = (p: number, below: number) => {
+          let most = 0;
+          for (let k = 0; k < pos.count; k++) if (part.getX(k) === p && pos.getY(k) < below) most = Math.max(most, Math.abs(pos.getZ(k)));
+          return most;
+        };
+        let lowestGlass = Infinity;
+        for (let k = 0; k < pos.count; k++) if (part.getX(k) === CAR_PART.glass) lowestGlass = Math.min(lowestGlass, pos.getY(k));
+        expect(widest(CAR_PART.glass, lowestGlass + 0.03)).toBeLessThanOrEqual(model.width * 0.42);
+      });
+
       it("faces every painted face and every pane of glass away from the car's middle", () => {
         // The middle of the car, low in the body: every paint and glass face but one facing down looks away from it.
         const mid = [0, model.height * 0.3, 0];
