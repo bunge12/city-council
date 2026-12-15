@@ -1,0 +1,39 @@
+# M5.6-02: A road type's numbers from its slots
+
+Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 01.
+
+## Goal
+
+The sim reads everything it needs about a road type from its slots, its kind and its class, so a type a player builds works exactly as a built-in one does. See "What the sim reads from a road type" under "M5.6" in the PRD.
+
+## Scope
+
+- One function in the sim, exported from its entry file, that turns a class, a kind and a row of slots into the numbers a road type holds: lanes each way, one-way or not, speed, capacity a lane, grade, curve radius, whether it can be zoned, junction rule, price, upkeep and demolition a metre, and the bridge multiplier
+- Three kinds: road, highway and highway ramp. `roads.json` gets a table by kind and class holding the numbers each built-in type holds today: speed, capacity a lane, grade, curve radius, zonable, and the unlock. A road of the small class is the street, of the medium and large classes the avenue. A highway is the highway in every class. A highway ramp exists in the small class only
+- Lanes each way come from the lane slots. A type whose lanes all run one way is a one-way
+- Price and upkeep a metre are the sum of the slots' prices, kept in `roads.json` per slot kind, each with a source year or a placeholder flag. A lane's price depends on the kind: $700 a metre for a road and $3,000 for a highway or a ramp give today's prices exactly. Sidewalk, shoulder, median, parking and verge get a sourced price or a placeholder
+- The junction rule, as M5_6.md proposes: a highway and a highway ramp merge as they do now. A small road has signals with three or more lanes and yield signs otherwise. Medium and large roads have signals. `traffic.json`'s `signalTypes`, `priorityTypes`, `mergeTypes` and `joinRoadTypes` are replaced by the rule, or kept and proven equal to it, whichever leaves less to go wrong
+- The five built-in types are then nothing but a name, a class, a kind and a row. The per-type numbers go from `roads.json`
+- A sidewalk is not needed for a side to be zoned
+
+## Out of scope
+
+- Custom types in state, which is issue 06
+- Any change to a built-in type's speed, capacity, grade or radius
+- Lane-level traffic. Capacity stays lanes times capacity a lane
+
+## Done when
+
+- [ ] A test derives each built-in type and finds its lanes, direction, speed, capacity, grade, radius, zoning and junction rule exactly as before this issue
+- [ ] A test holds each built-in type's price, upkeep, demolition and bridge price within a tenth of the figures before this issue, and the pull request lists both
+- [ ] Tests for rows no built-in has: one lane each way on 18 m, three lanes one way on 12 m, a highway on 18 m, lanes with parking either side
+- [ ] Tests give the junction type for each mix of kinds and lane counts at a node
+- [ ] A test refuses a highway ramp outside the small class
+- [ ] Replay fixtures move only with the balance stamp, or the pull request says which moved and why
+- [ ] `pnpm balance` on the standard cities before and after, in the pull request
+
+## Notes
+
+If a sourced sidewalk or shoulder price pushes a built-in type past a tenth of today's, lower the lane's share so the total holds. The prices players have learned matter more here than which slot carries them.
+
+The highway's median slot is new ground the old highway did not price. Its 24 m is also 6 m less to demolish and to deck on a bridge, so the demolition and bridge figures will move the most.

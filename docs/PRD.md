@@ -1976,7 +1976,7 @@ Not in the first version: continuous mode, since two straight pairs meeting at a
 
 #### Issues and exit test
 
-About eleven issues.
+About eleven issues. With the seven under "Road widths and the road builder" they are the eighteen issues of [`M5_6.md`](milestones/M5_6.md), which orders them, widths first, and holds the exit test in steps.
 
 - [ ] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet
 - [ ] The interchange tool: hover, the draft in plan mode, the handles
