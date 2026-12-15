@@ -258,22 +258,28 @@ export const STREET_PROPS = {
 
 /**
  * The cars' paint and glass at Balanced and High (`carPaint` in
- * VISUAL_FEATURES, M5.5-10, ported from Slop New York's js/cars.js): a body
- * of `CARS.models`' size with a raked glasshouse and four wheels, drawn by one
- * material. The paint is a clear coat: smooth, and metal enough to mirror the
- * sky, more so toward a glancing view; a metallic paint (`metallic` in the
- * theme's car paints) is a little rougher and flops darker at a glancing
- * view, and a light paint is held back from white. The glass shows a dark
- * cabin tinted green-grey, giving way to the reflection at a glancing view.
+ * VISUAL_FEATURES, M5.5-10, ported from Slop New York's js/cars.js): a lofted
+ * body of `CARS.models`' size with a raked glasshouse, lamps and four wheels,
+ * drawn by one material. The paint is a satin clear coat that takes the sky
+ * without mirroring the sun; a metallic paint (`metallic` in the theme's car
+ * paints) is a little rougher and flops darker at a glancing view, and a light
+ * paint is held back from white. The glass shows a dark cabin tinted
+ * green-grey, giving way to the reflection at a glancing view.
  */
 export const CAR_LOOK = {
   paint: {
-    roughness: 0.11,
-    metallicRoughness: 0.16,
-    metalness: 0.32,
-    metallicMetalness: 0.42,
+    /**
+     * A clear coat seen from a city camera, 60 m off at the least: rough enough that the sun's highlight spreads into
+     * a sheen and does not flare when the camera looks toward the sun. Slop New York's 0.11 and 0.16 suit a street
+     * level camera a few metres from the car.
+     */
+    roughness: 0.38,
+    metallicRoughness: 0.42,
+    /** Metal enough that what the paint reflects takes its colour, so a sheen of sun does not wash it out to white. */
+    metalness: 0.2,
+    metallicMetalness: 0.32,
     /** Metalness added toward a glancing view, by the Fresnel term. */
-    glancingMetalness: 0.14,
+    glancingMetalness: 0.04,
     /** A paint's colour is scaled by `white.most` up to luma `white.from` and by `white.least` from `white.to`. */
     white: { most: 0.98, least: 0.84, from: 0.6, to: 0.92 },
     /** A metallic paint's colour at a glancing view: `flop` of it, rising by `flopRise` as the view comes square on. */
@@ -285,14 +291,18 @@ export const CAR_LOOK = {
     cabin: 0.02,
     tint: [0.6, 0.66, 0.64],
     /** How much of the cabin gives way to the reflection toward a glancing view. */
-    glancing: 0.85,
-    roughness: 0.08,
-    metalness: { square: 0.16, glancing: 0.36 },
+    glancing: 0.6,
+    roughness: 0.24,
+    metalness: { square: 0.04, glancing: 0.16 },
   },
   /** The Fresnel term's power, of one less the cosine of the view to the surface. */
   fresnelPower: 3.2,
   /** Tyres, bumpers and the seals round the glass. */
   trim: { colour: 0x16181b, roughness: 0.78, metalness: 0.04 },
+  /** The head lamps' lenses and the tail lamps', sRGB, lit as the trim is: by day they show as colour, not light. */
+  lamps: { head: 0xd9dde0, tail: 0x9a1418, roughness: 0.3 },
+  /** The wheels' rims, sRGB: brushed alloy. */
+  wheels: { colour: 0x8e949a, roughness: 0.45, metalness: 0.5 },
 } as const;
 
 /**
