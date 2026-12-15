@@ -993,7 +993,6 @@ function blockMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   void wallRough;
   void wallMetal;
   setSurface(m, 1, 0);
-  if (lookSlice()) m.emissiveNode = vec3(0, 0, 0);
   // Facing up for its roof and towards the camera across the ground for its walls, in view space.
   const toCamera = cameraPosition.sub(positionWorld);
   const across = normalize(vec3(toCamera.x, 0, toCamera.z).add(vec3(0, 0, 1e-5)));

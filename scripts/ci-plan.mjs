@@ -67,10 +67,9 @@ export const WALKTHROUGHS = [
   // and timed out in the nightly run (#774).
   { milestone: 4, spec: "m4-walkthrough.spec.ts", webgpu: ["M4 walkthrough on WebGPU, the new city", "M4 walkthrough on WebGPU, the towns"], webgl: "M4 walkthrough on WebGL", webglMinutes: 14 },
   { milestone: 5, spec: "m5-walkthrough.spec.ts", webgpu: "M5 walkthrough on WebGPU", webgl: "M5 walkthrough on WebGL", webglMinutes: 7 },
-  // M5.5 on WebGPU is two tests, as M4's is (#671): on a 4-core container
-  // its first eight steps took 20 minutes on software WebGPU, and all
-  // fourteen 7.5 on WebGL 2.
-  { milestone: 5.5, spec: "m5-5-walkthrough.spec.ts", webgpu: ["M5.5 walkthrough on WebGPU, the presets and the places", "M5.5 walkthrough on WebGPU, life, the bands and the reload"], webgl: "M5.5 walkthrough on WebGL", webglMinutes: 15 },
+  // M5.5 on WebGPU is three tests (#671): on a 4-core container its
+  // fourteen steps took 35 minutes on software WebGPU, and 7.5 on WebGL 2.
+  { milestone: 5.5, spec: "m5-5-walkthrough.spec.ts", webgpu: ["M5.5 walkthrough on WebGPU, the presets and the places", "M5.5 walkthrough on WebGPU, life and the bands", "M5.5 walkthrough on WebGPU, a building site, the interface and the reload"], webgl: "M5.5 walkthrough on WebGL", webglMinutes: 15 },
 ];
 
 /** A runner's minutes when it names none, the e2e job's limit before #558. */
@@ -143,7 +142,7 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   { id: "walkthrough-m5-webgl", milestone: 5, backends: ["webgl"], timeout: 80, limit: 68 },
   // The M5.5 walkthrough (#671) opens the look lab's city and takes it
   // through the three presets, five places, the clock, the bands, a building
-  // site and a reload. Its WebGPU variant is two tests, and every runner list
+  // site and a reload. Its WebGPU variant is three tests, and every runner list
   // gives each a runner of its own (`splitTests`), with M4's limits.
   { id: "walkthrough-m5-5-webgpu", milestone: 5.5, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m5-5-webgl", milestone: 5.5, backends: ["webgl"], timeout: 80, limit: 68 },

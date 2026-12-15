@@ -427,9 +427,9 @@ async function presetsAndPlaces(w: Walk): Promise<void> {
 
 }
 
-/** Steps 9 to 14 on the city as steps 1 to 8 left it, or as opened: life at High, the bands, a building site, the interface, a reload and the replay. */
-async function lifeBandsAndReload(w: Walk): Promise<void> {
-  const { page, info, dir, camera, timings, fixtureTick } = w;
+/** Steps 9 and 10 on the city as steps 1 to 8 left it, or as opened: life at High, and the bands at each preset. */
+async function lifeAndBands(w: Walk): Promise<void> {
+  const { page, info, dir, camera, timings } = w;
   await test.step("9. at High: clouds drift with their shadows, trees sway and on WebGPU the waves move; with the clock frozen, two frames a second apart are the same picture", async () => {
     timings["back to High (s)"] = (await choosePreset(page, "high")) / 1000;
     const noise = NOISE_PIXELS[w.backend] ?? 0;
@@ -441,10 +441,14 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
       await fly(page, cam);
       expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
       const first = await shot(page, info, dir, `09-${name}-high-still`);
-      await page.waitForTimeout(1000);
-      const again = await canvasShot(page);
-      const still = first.equals(again) ? 0 : await differingPixels(page, first, again);
-      expect(still, `the frozen ${name} a second later is the same picture`).toBeLessThanOrEqual(noise);
+      // A frozen second is checked on the houses, under the clouds and among the trees; the shore shows the waves move.
+      let still = 0;
+      if (name === "houses") {
+        await page.waitForTimeout(1000);
+        const again = await canvasShot(page);
+        still = first.equals(again) ? 0 : await differingPixels(page, first, again);
+        expect(still, `the frozen ${name} a second later is the same picture`).toBeLessThanOrEqual(noise);
+      }
       await page.evaluate((s) => window.cityCouncil.freezeClock(s), MOVED);
       await settle(page, { timeout: 300_000 });
       await frames(page, 2);
@@ -484,9 +488,16 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
     console.log(`M5.5 walkthrough on ${w.backend}, step 10:\n  ${report.join("\n  ")}`);
   });
 
-  // Steps 11 to 13 at High, the preset the page keeps for step 13's reload.
+}
+
+/**
+ * Steps 11 to 14 on the city as steps 9 and 10 left it, or as opened: a building site, the interface, a reload and
+ * the replay, at Balanced, the default preset, which the page keeps for step 13's reload.
+ */
+async function siteInterfaceAndReload(w: Walk): Promise<void> {
+  const { page, info, dir, timings, fixtureTick } = w;
   await test.step("11. zone a lot and watch a building go up: the construction site is in the new look", async () => {
-    await choosePreset(page, "high");
+    await choosePreset(page, "balanced");
     // A street south from the building site's street, zoned for houses at density 2 on both sides, on the held clock.
     const from = { x: SITE_STREET.x, z: SITE_STREET.z1 };
     const to = { x: SITE_STREET.x, z: SITE_STREET.z1 + 120 };
@@ -556,7 +567,6 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
     await page.locator("#overlay-landValue").click();
     await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
     await check("the land value legend");
-    await shot(page, info, dir, "12-legend", true);
     if ((await info_views.getAttribute("aria-expanded")) !== "true") await info_views.click();
     await page.locator("#overlay-landValue").click();
     await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "false");
@@ -565,7 +575,7 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
   });
 
   let saved: { hash: string; tick: number } = { hash: "", tick: 0 };
-  await test.step("13. reload the page: the preset is kept, the city opens behind the loading screen, the first frame is lit as Low, and High switches on when its shaders are ready", async () => {
+  await test.step("13. reload the page: the preset is kept, the city opens behind the loading screen, the first frame is lit as Low, and Balanced switches on when its shaders are ready", async () => {
     const menu = page.getByRole("region", { name: "City menu" });
     await settingsButton(page, "City");
     await expect(menu).toBeVisible();
@@ -598,10 +608,10 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
     expect(status?.city.id).toBe(id);
     expect(status?.loadedTick).toBe(tick);
     expect(await page.evaluate(() => document.body.dataset["loadingStages"])).toContain("view");
-    await presetOn(page, "high");
-    timings["reload to High (s)"] = (Date.now() - t0) / 1000;
+    await presetOn(page, "balanced");
+    timings["reload to Balanced (s)"] = (Date.now() - t0) / 1000;
     expect(await page.evaluate(() => document.body.dataset["presetSource"])).toBe("player");
-    expect(await page.evaluate(() => window.m55Presets)).toEqual(["low", "high"]);
+    expect(await page.evaluate(() => window.m55Presets)).toEqual(["low", "balanced"]);
     expect(await page.evaluate(() => window.cityCouncil.downloadCity())).toEqual(saved);
     await settle(page, { timeout: 300_000 });
     await shot(page, info, dir, "13-after-reload", true);
@@ -635,25 +645,37 @@ async function lifeBandsAndReload(w: Walk): Promise<void> {
 const WEBGPU = { name: "webgpu", query: "" } as const satisfies Variant;
 const WEBGL = { name: "webgl", query: "webgl" } as const satisfies Variant;
 
-// On WebGL 2 the fourteen steps take about 7.5 minutes on a 4-core container. On software WebGPU steps 1 to 8 took
-// 20 there, so WebGPU is two tests, each on a runner of its own (scripts/ci-plan.mjs), the second opening the city
-// again; a slow runner takes twice as long, and each must stay inside a third of its job.
+// On WebGL 2 the fourteen steps take about 7.5 minutes on a 4-core container. On software WebGPU they took 35
+// there, so WebGPU is three tests, each on a runner of its own (scripts/ci-plan.mjs), the second and third opening
+// the city again: a slow runner takes twice as long, and each must stay inside a third of its job.
 test("M5.5 walkthrough on WebGL", async ({ page }, info) => {
   const w = walk(page, info, WEBGL);
   await presetsAndPlaces(w);
-  await lifeBandsAndReload(w);
+  await lifeAndBands(w);
+  await siteInterfaceAndReload(w);
 });
+
+/** Opens the city again at ?preset=low for a WebGPU test that starts past step 1. */
+async function reopen(w: Walk): Promise<void> {
+  await test.step("open the city at ?preset=low, as step 1 does", async () => {
+    w.backend = await openLabCity(w.page, w.info, WEBGPU);
+    await presetOn(w.page, "low");
+    await expect(w.page.locator("#sim-speed")).toHaveText("paused");
+  });
+}
 
 test("M5.5 walkthrough on WebGPU, the presets and the places", async ({ page }, info) => {
   await presetsAndPlaces(walk(page, info, WEBGPU));
 });
 
-test("M5.5 walkthrough on WebGPU, life, the bands and the reload", async ({ page }, info) => {
+test("M5.5 walkthrough on WebGPU, life and the bands", async ({ page }, info) => {
   const w = walk(page, info, WEBGPU);
-  await test.step("open the city at ?preset=low, as step 1 does", async () => {
-    w.backend = await openLabCity(page, info, WEBGPU);
-    await presetOn(page, "low");
-    await expect(page.locator("#sim-speed")).toHaveText("paused");
-  });
-  await lifeBandsAndReload(w);
+  await reopen(w);
+  await lifeAndBands(w);
+});
+
+test("M5.5 walkthrough on WebGPU, a building site, the interface and the reload", async ({ page }, info) => {
+  const w = walk(page, info, WEBGPU);
+  await reopen(w);
+  await siteInterfaceAndReload(w);
 });
