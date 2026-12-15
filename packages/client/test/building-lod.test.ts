@@ -4,9 +4,9 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS } from "@city-council/sim";
 import { Matrix4, Quaternion, Vector3 } from "three";
-import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, chunkDistance, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, joinFacadeUse, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
-import { LOOKS } from "../src/render/building-tint";
-import { FACADE, GROUND_SURFACES, ModelBuilder, SURFACE, WALL_PARTS, balconyOf, baseSurface, baysOn, facadeKind, simplify } from "../src/theme/model";
+import { FLAT_GROUPS_PER_SIDE, FLAT_SLOTS, KINDS, MATERIAL_SLOTS, chunkDistance, farLookOf, materialSlot, roofShare, draws, fadeOf, flatGroupOf, flatSlotOf, flatSlots, formFor, isNear, massesOf, mergeBoxes, mergeFlats, mergeModels, modelExtent, joinFacadeUse, setMergedUse, splitFacadeUse, stepFade, useOf, vertexStarts, ABANDONED, IN_USE, VACANT, type ChunkFade, type Extent, type MergedItem } from "../src/render/building-lod";
+import { LOOKS, MATERIAL_PACKS } from "../src/render/building-tint";
+import { FACADE, GROUND_SURFACES, MATERIAL_CODES, MATERIAL_SURFACE, ModelBuilder, SURFACE, WALL_PARTS, balconyOf, baseSurface, baysOn, facadeKind, simplify } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { landmarkTypeId } from "../src/theme/theme";
 import { tower } from "../src/theme/north-american/generators";
@@ -284,6 +284,67 @@ describe("merged geometry", () => {
     }
     expect([...a.colours.slice(0, 4)]).toEqual([0x77, 0x88, 0x99, 0]);
     expect(a.radius).toBeGreaterThan(8);
+  });
+
+  it("carries each vertex's material and its building's materials in the far forms' normals (M5.5-14)", () => {
+    const mb = new ModelBuilder();
+    mb.box(-4, 4, 0, 6, -6, 6, MATERIAL_SURFACE.cladding, MATERIAL_SURFACE.shingles, { kind: FACADE.windows, spacing: 2, floor: 3 });
+    const house = mb.build();
+    const houseItem: MergedItem = { ...item(0.7), model: house, masses: massesOf(house, GROUND_SURFACES, BUILDINGS.boxes), materials: MATERIAL_PACKS - 1, far: farLookOf(house) };
+    for (const merge of [mergeModels, mergeBoxes]) {
+      const a = merge([houseItem], fixed);
+      const slots = new Set<number>();
+      for (let v = 0; v < a.positions.length / 3; v++) {
+        const byte = a.normals?.[v * 4 + 3] ?? -1;
+        expect(Math.floor(byte / MATERIAL_SLOTS)).toBe(MATERIAL_PACKS - 1);
+        slots.add(byte % MATERIAL_SLOTS);
+      }
+      // The walls are siding or brick, the roof shingles: on boxes too, whose roof takes the model's roof surface.
+      expect([...slots].sort()).toEqual([materialSlot(MATERIAL_CODES.cladding), materialSlot(MATERIAL_CODES.shingles)].sort());
+    }
+    // A plain model's vertices carry no material, and every slot and pack fits a signed byte.
+    expect(materialSlot(SURFACE.wall)).toBe(0);
+    expect(materialSlot(MATERIAL_CODES.copper)).toBe(MATERIAL_SLOTS - 1);
+    expect(MATERIAL_SLOTS - 1 + MATERIAL_SLOTS * (MATERIAL_PACKS - 1)).toBeLessThan(128);
+  });
+
+  it("gives a block its building's own colours, its materials and how much of it a camera sees as roof (M5.5-14)", () => {
+    const far = farLookOf(model);
+    expect(far.wallSurface).toBe(SURFACE.wall);
+    expect(far.wallKind).toBe(FACADE.windows);
+    expect(far.roofSurface).toBe(SURFACE.roof);
+    // An 8 by 12 m box 9 m tall: its roof faces up, its walls along x and z.
+    expect(far.roof.up).toBeCloseTo(96, 3);
+    expect(far.wall.x).toBeGreaterThan(0);
+    expect(far.wall.z).toBeGreaterThan(0);
+    const a = mergeFlats([{ ...item(0.7), far, roofCode: 2, look: 9, materials: 3 }], fixed);
+    const look = [...(a.blocks?.slice(0, 12) ?? [])];
+    expect(look.slice(0, 4)).toEqual([0x11, 0x22, 0x33, FACADE.windows]);
+    // A flat roof carries its finish.
+    expect(look.slice(4, 8)).toEqual([0x44, 0x55, 0x66, MATERIAL_SLOTS * 2]);
+    const share = roofShare(far, 1.5, 0.8);
+    expect(look[8]).toBe(Math.round(share * 255));
+    expect(look.slice(9, 12)).toEqual([9, 3, 0]);
+    // Every vertex of a block the same.
+    for (let v = 1; v < 4; v++) expect([...(a.blocks?.slice(v * 12, v * 12 + 12) ?? [])]).toEqual(look);
+    // A low wide building is mostly roof from up there, a tower mostly wall.
+    const tb = new ModelBuilder();
+    tb.box(-10, 10, 0, 150, -10, 10, SURFACE.wall, SURFACE.roof, { kind: FACADE.curtain, spacing: 2, floor: 3 });
+    const towerFar = farLookOf(tb.build());
+    expect(share).toBeGreaterThan(0.5);
+    expect(roofShare(towerFar, 1, 1)).toBeLessThan(0.3);
+    expect(towerFar.wallKind).toBe(FACADE.curtain);
+  });
+
+  it("gives a block a tank's steel on its top, from the model's roof surface", () => {
+    const tank = new ModelBuilder();
+    tank.box(-4, 4, 0, 8, -4, 4, MATERIAL_SURFACE.tank, MATERIAL_SURFACE.tank);
+    const m = tank.build();
+    const far = farLookOf(m);
+    const a = mergeFlats([{ ...item(0.7), model: m, far }], { ...fixed, tank: 0xc0c1c2 });
+    expect([...(a.blocks?.slice(4, 7) ?? [])]).toEqual([0xc0, 0xc1, 0xc2]);
+    const box = mergeBoxes([{ ...item(0.7), model: m, masses: massesOf(m, GROUND_SURFACES, BUILDINGS.boxes), far }], { ...fixed, tank: 0xc0c1c2 });
+    expect([...box.colours.slice(16 * 4, 16 * 4 + 3)]).toEqual([0xc0, 0xc1, 0xc2]);
   });
 
   it("carries each building's use where the shaders read it, and rewrites one building's in place (issue M3-17)", () => {

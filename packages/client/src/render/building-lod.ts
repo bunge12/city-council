@@ -32,7 +32,7 @@
 
 import type { ZoomBand } from "../camera/zoom-band";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
-import { balconyOf, baysOn, facadeKind, FACADE, SURFACE, type ModelArrays } from "../theme/model";
+import { balconyOf, baseSurface, baysOn, facadeKind, FACADE, SURFACE, type ModelArrays } from "../theme/model";
 import { BUILDINGS } from "./config";
 
 export type BuildingForm = "full" | "simple" | "box" | "flat";
@@ -467,6 +467,127 @@ export interface MergedItem {
   use?: number;
   /** Its flat roofs' finish (roofs.ts, `roofCode`): 0, or left out, keeps the roof tint. */
   roofCode?: number;
+  /** Its materials, packed (building-tint.ts, `packMaterials`, M5.5-12): 0, siding and shingles, when left out. */
+  materials?: number;
+  /** What its model shows from afar (`farLookOf`), for its block in the city band: a plain wall and roof when left out. */
+  far?: FarLook;
+}
+
+/**
+ * Slots a vertex of the simple form and boxes carries its material in (M5.5-14): 0 for none, and 1 to 10 for the
+ * theme's material codes 10 to 19 (theme/model.ts, `MATERIAL_CODES`). The fourth byte of its normal holds the slot
+ * plus `MATERIAL_SLOTS` times its building's packed materials, which the shader takes apart, so the far forms draw the
+ * same materials as the full models. Below 127 for every pack (building-tint.ts, `MATERIAL_PACKS`).
+ */
+export const MATERIAL_SLOTS = 11;
+
+/** The slot (`MATERIAL_SLOTS`) of a stored surface: its material code less 9, or 0 for a surface that is no material. */
+export function materialSlot(surface: number): number {
+  return surface >= 10 && surface < 10 + MATERIAL_SLOTS - 1 ? surface - 9 : 0;
+}
+
+/** The fourth byte of a far vertex's normal: its surface's slot and its building's materials. */
+function materialByte(surface: number, materials: number): number {
+  return materialSlot(surface) + MATERIAL_SLOTS * materials;
+}
+
+/**
+ * What a model shows from afar (M5.5-14): for its walls and for its roofs, anything facing up counted as roof, the area they face up (`up`) and the
+ * area they face along x and along z (`x`, `z`), each projected, in its own frame before any stretch, and the
+ * surface and facade kind the most of its walls take and the surface the most of its roofs take. A city band block
+ * takes its colour from them, so a building keeps its colour as the camera pulls back.
+ */
+export interface FarLook {
+  wall: { up: number; x: number; z: number };
+  roof: { up: number; x: number; z: number };
+  /** Of the roofs' area facing up, how much is flat: faces within about 25 degrees of level. */
+  flatUp: number;
+  wallSurface: number;
+  wallKind: number;
+  roofSurface: number;
+}
+
+/** A model's `FarLook`, from its simplified copy (theme/model.ts, `simplify`), which has no lot ground. */
+export function farLookOf(m: ModelArrays): FarLook {
+  const wall = { up: 0, x: 0, z: 0 };
+  const roof = { up: 0, x: 0, z: 0 };
+  let flatUp = 0;
+  const walls = new Map<string, number>();
+  const roofs = new Map<number, number>();
+  const p = m.positions;
+  for (let t = 0; t + 2 < m.indices.length; t += 3) {
+    const a = m.indices[t] ?? 0;
+    const b = m.indices[t + 1] ?? 0;
+    const c = m.indices[t + 2] ?? 0;
+    const ux = (p[b * 3] ?? 0) - (p[a * 3] ?? 0);
+    const uy = (p[b * 3 + 1] ?? 0) - (p[a * 3 + 1] ?? 0);
+    const uz = (p[b * 3 + 2] ?? 0) - (p[a * 3 + 2] ?? 0);
+    const vx = (p[c * 3] ?? 0) - (p[a * 3] ?? 0);
+    const vy = (p[c * 3 + 1] ?? 0) - (p[a * 3 + 1] ?? 0);
+    const vz = (p[c * 3 + 2] ?? 0) - (p[a * 3 + 2] ?? 0);
+    // Half the cross product: the triangle's area along each axis, signed by the way it faces.
+    const nx = (uy * vz - uz * vy) / 2;
+    const ny = (uz * vx - ux * vz) / 2;
+    const nz = (ux * vy - uy * vx) / 2;
+    // Not the foundations under the ground, nor the plinth's top round the building's foot: neither shows from afar.
+    const top = Math.max(p[a * 3 + 1] ?? 0, p[b * 3 + 1] ?? 0, p[c * 3 + 1] ?? 0);
+    const low = Math.min(p[a * 3 + 1] ?? 0, p[b * 3 + 1] ?? 0, p[c * 3 + 1] ?? 0);
+    const mid = ((p[a * 3 + 1] ?? 0) + (p[b * 3 + 1] ?? 0) + (p[c * 3 + 1] ?? 0)) / 3;
+    if (top <= 0.05 || (ny > 0 && mid < 1.5)) continue;
+    // A face reaching down into the foundations counts for its share above the ground, about.
+    const above = top > low ? (top - Math.max(low, 0)) / (top - low) : 1;
+    const surface = Math.round(m.surfaces[a] ?? SURFACE.wall);
+    // A roof by its surface, or anything facing up, as a tank's top: from up there it is roof.
+    const isRoof = baseSurface(surface) === SURFACE.roof || ny > 0.9 * Math.hypot(nx, ny, nz);
+    const into = isRoof ? roof : wall;
+    into.up += Math.max(ny, 0);
+    into.x += Math.abs(nx) * above;
+    into.z += Math.abs(nz) * above;
+    // The roof a box's top and a block take is the one the most of the model's area facing up is.
+    if (isRoof) roofs.set(surface, (roofs.get(surface) ?? 0) + Math.max(ny, 0));
+    if (isRoof && ny > 0.9 * Math.hypot(nx, ny, nz)) flatUp += ny;
+    else {
+      const key = `${surface} ${facadeKind(m.facades[a * 4 + 3] ?? 0)}`;
+      walls.set(key, (walls.get(key) ?? 0) + (Math.abs(nx) + Math.abs(nz)) * above);
+    }
+  }
+  const most = <K>(map: Map<K, number>, none: K): K => {
+    let best = none;
+    let area = -1;
+    for (const [k, v] of map) if (v > area) [best, area] = [k, v];
+    return best;
+  };
+  const [wallSurface, wallKind] = most(walls, `${SURFACE.wall} 0`).split(" ").map(Number) as [number, number];
+  return { wall, roof, flatUp, wallSurface, wallKind, roofSurface: most(roofs, SURFACE.roof as number) };
+}
+
+/**
+ * The flat roof finish a box's top or a block takes (roofs.ts, `roofCode`): the item's, where its model's roof is the
+ * plain roof surface and most of it facing up is flat, as the simple form and the full models only finish a flat
+ * plain roof; and 0 for a pitched roof or one of a material, such as a factory's metal, which they draw in their own
+ * roofing (M5.5-14). A box's top, flat whatever its model's roof, took a pitched roof's building's finish before.
+ */
+function flatRoofCode(item: MergedItem): number {
+  const far = item.far;
+  if (!far) return item.roofCode ?? 0;
+  return far.roofSurface === SURFACE.roof && far.flatUp * 2 > far.roof.up ? (item.roofCode ?? 0) : 0;
+}
+
+/** A far look with no model to draw it from: a plain wall and a flat roof. */
+const PLAIN_FAR: FarLook = { wall: { up: 0, x: 1, z: 1 }, roof: { up: 1, x: 0, z: 0 }, flatUp: 1, wallSurface: SURFACE.wall, wallKind: 0, roofSurface: SURFACE.roof };
+
+/**
+ * How much of a building's colour on screen from the city band is its roofs', 0 to 1, from its far look stretched
+ * as its lot stretches it: each area as a camera `BUILDINGS.blockPitch` above the horizon sees it, from any side, a
+ * face up at the sine of the pitch and a wall at the cosine over pi, the share of the turns of the camera that face it.
+ */
+export function roofShare(far: FarLook, sx: number, sz: number): number {
+  const up = Math.sin(BUILDINGS.blockPitch);
+  const side = Math.cos(BUILDINGS.blockPitch) / Math.PI;
+  const seen = (a: { up: number; x: number; z: number }) => a.up * sx * sz * up + (a.x * sz + a.z * sx) * side;
+  const roof = seen(far.roof);
+  const all = roof + seen(far.wall);
+  return all > 0 ? roof / all : 1;
 }
 
 /**
@@ -557,10 +678,10 @@ export const KINDS = 8;
  * `FACADE` and its building's look, packed as `KINDS` says, and `facades`
  * holds where it is on its facade, in window bays from the start of its
  * face on the stretched lot and in floors up, as the full models' shader
- * works them out (theme/model.ts, `baysOn`). Normals are signed bytes, x, y, z and a
- * zero. The flat form has neither, and its alpha is the building's use
- * (`IN_USE`, `VACANT`, `ABANDONED`). The simple form and boxes carry the use
- * in their facades (`USE_STRIDE`).
+ * works them out (theme/model.ts, `baysOn`). Normals are signed bytes, x, y, z and
+ * the material byte (`MATERIAL_SLOTS`). The flat form has neither, its colour is its zone's, for the zoning overlay,
+ * and its alpha is the building's use (`IN_USE`, `VACANT`, `ABANDONED`). The simple form and boxes carry the use
+ * in their facades (`USE_STRIDE`). The flat form's `blocks` are its own look (`mergeFlats`).
  */
 export interface MergedArrays {
   positions: Float32Array;
@@ -568,6 +689,12 @@ export interface MergedArrays {
   colours: Uint8Array;
   facades: Float32Array | null;
   indices: Uint16Array | Uint32Array;
+  /**
+   * The flat form's look, twelve bytes a vertex (M5.5-14): its wall's colour as sRGB bytes and its facade kind plus
+   * `KINDS` times its material slot; its roof's colour and its material slot plus `MATERIAL_SLOTS` times its flat
+   * roof's finish (roofs.ts, `roofCode`); and its roof share (`roofShare`) of 255, its look and its materials.
+   */
+  blocks?: Uint8Array | null;
   /** The centre and radius of a sphere round every vertex, for culling. */
   centre: [number, number, number];
   radius: number;
@@ -652,6 +779,7 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
       normals[(v + k) * 4 + 1] = Math.round((ly / len) * 127);
       normals[(v + k) * 4 + 2] = Math.round(((-lx * s + lz * c) / len) * 127);
       const surface = Math.round(m.surfaces[k] ?? SURFACE.wall);
+      normals[(v + k) * 4 + 3] = materialByte(surface, item.materials ?? 0);
       const colour = bySurface[surface] ?? bySurface[SURFACE.wall] ?? [0, 0, 0, 0];
       colours[(v + k) * 4] = colour[0];
       colours[(v + k) * 4 + 1] = colour[1];
@@ -704,7 +832,9 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
   let i = 0;
   for (const item of items) {
     const bySurface = surfaceColours(item, fixed);
-    const roof = rgbaOf(item.roof);
+    // The roof in its model's roof surface's colour and material: a tank's top is its steel.
+    const roofSurface = item.far?.roofSurface ?? SURFACE.roof;
+    const roof = bySurface[roofSurface] ?? rgbaOf(item.roof);
     const used = USE_STRIDE * (item.use ?? IN_USE);
     for (const e of massesFor(item)) {
       const local = (k: number, axis: 0 | 1 | 2) => (axis === 0 ? (k & 1 ? e.maxX : e.minX) : axis === 1 ? (k & 2 ? e.maxY : e.minY) : k & 4 ? e.maxZ : e.minZ);
@@ -740,6 +870,7 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
           normals[(v + n) * 4] = Math.round((nx / len) * 127);
           normals[(v + n) * 4 + 1] = Math.round((ny / len) * 127);
           normals[(v + n) * 4 + 2] = Math.round((nz / len) * 127);
+          normals[(v + n) * 4 + 3] = materialByte(side ? side.surface : roofSurface, item.materials ?? 0);
           colours[(v + n) * 4] = colour[0];
           colours[(v + n) * 4 + 1] = colour[1];
           colours[(v + n) * 4 + 2] = colour[2];
@@ -751,7 +882,7 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
           } else {
             // A roof has no facade pattern: a flat one carries its roof code instead.
             colours[(v + n) * 4 + 3] = 0;
-            facades[(v + n) * 2] = (normals[(v + n) * 4 + 1] ?? 0) > FLAT_UP ? (item.roofCode ?? 0) : 0;
+            facades[(v + n) * 2] = (normals[(v + n) * 4 + 1] ?? 0) > FLAT_UP ? flatRoofCode(item) : 0;
             facades[(v + n) * 2 + 1] = used;
           }
         }
@@ -771,12 +902,15 @@ function massesFor(item: MergedItem): readonly Mass[] {
 
 /**
  * Buildings as flat blocks, merged: each the footprint of its
- * box, at the highest ground under its lot, in its `flat` colour. Wound to
+ * box, at the highest ground under its lot, in its `flat` colour, with its
+ * look from afar in `blocks` (M5.5-14): its walls' and roofs' colours from
+ * its tints or `fixed`, their materials, and how much of it is roof. Wound to
  * face up.
  */
-export function mergeFlats(items: readonly MergedItem[]): MergedArrays {
+export function mergeFlats(items: readonly MergedItem[], fixed?: FixedColours): MergedArrays {
   const positions = new Float32Array(items.length * 4 * 3);
   const colours = new Uint8Array(items.length * 4 * 4);
+  const blocks = new Uint8Array(items.length * 4 * 12);
   const indices = new Uint32Array(items.length * 6);
   const at = new Array<number>(12).fill(0);
   let v = 0;
@@ -792,16 +926,37 @@ export function mergeFlats(items: readonly MergedItem[]): MergedArrays {
     const order = cross >= 0 ? [0, 1, 2, 3] : [0, 3, 2, 1];
     const colour = rgbaOf(item.flat);
     colour[3] = item.use ?? IN_USE;
+    const far = item.far ?? PLAIN_FAR;
+    const bySurface = fixed ? surfaceColours(item, fixed) : [rgbaOf(item.wall), rgbaOf(item.roof)];
+    const wall = bySurface[far.wallSurface] ?? rgbaOf(item.wall);
+    const roof = bySurface[far.roofSurface] ?? rgbaOf(item.roof);
+    // A roof facing up more than along counts as flat, and takes its finish.
+    const flatRoof = flatRoofCode(item);
+    const look = [
+      wall[0],
+      wall[1],
+      wall[2],
+      far.wallKind + KINDS * materialSlot(far.wallSurface),
+      roof[0],
+      roof[1],
+      roof[2],
+      materialSlot(far.roofSurface) + MATERIAL_SLOTS * flatRoof,
+      Math.round(roofShare(far, item.sx, item.sz) * 255),
+      item.look ?? 0,
+      item.materials ?? 0,
+      0,
+    ];
     for (let n = 0; n < 4; n++) {
       const k = (order[n] ?? 0) * 3;
       positions.set([at[k] ?? 0, at[k + 1] ?? 0, at[k + 2] ?? 0], (v + n) * 3);
       colours.set(colour, (v + n) * 4);
+      blocks.set(look, (v + n) * 12);
     }
     indices.set([v, v + 1, v + 2, v, v + 2, v + 3], i);
     v += 4;
     i += 6;
   }
-  return { positions, normals: null, colours, facades: null, indices, ...bounds(positions) };
+  return { positions, normals: null, colours, facades: null, blocks, indices, ...bounds(positions) };
 }
 
 /**

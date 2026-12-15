@@ -1897,6 +1897,25 @@ export const BUILDINGS = {
   fadeSeconds: 0.35,
   flatLift: { base: 0.4, perMetre: 0.0012 },
   flatGroup: 4,
+  /**
+   * The pitch a block's roof share is worked out for (building-lod.ts, `roofShare`, M5.5-14): the camera's opening
+   * pitch above the horizon (camera/config.ts), 55 degrees, in radians.
+   */
+  blockPitch: (55 * Math.PI) / 180,
+  /**
+   * How much less light a block's walls take than it is lit by (M5.5-14): a block lights its walls' share as one wall
+   * facing the camera, but a box shows the camera two walls at 45 degrees to it, which take about 1 / sqrt(2) of that
+   * wall's sunlight each, one of them often none.
+   */
+  blockWallLight: 0.7,
+  /**
+   * How much darker a block draws at each preset (M5.5-14): at Balanced and High the boxes it stands for shade each
+   * other with ambient occlusion, and at High, whose shadow cascades reach 2.4 km, cast shadows on each other where
+   * the city band begins; a block on the ground takes none of either. Measured by e2e/building-colour.spec.ts:
+   * without it the blocks read about 15 of 255 lighter than the boxes at Balanced and 25 at High, and as light as
+   * them at Low.
+   */
+  blockShade: { low: 1, balanced: 0.88, high: 0.8 },
   /** What the simple form leaves out of a model, in metres (theme/model.ts, `simplify`). */
   simplify: { minSpan: 1.5, minSize: 3, keepHeight: 6 },
   /**

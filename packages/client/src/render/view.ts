@@ -26,7 +26,7 @@ import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERES
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
-import { createBuildingLayer, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
+import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
@@ -155,6 +155,8 @@ export interface View {
   setBuildingSource(source: BuildingSource): void;
   /** The chunk's buildings' form shown whole, or null. For tests. */
   buildingForm(chunk: number): "full" | "simple" | "box" | "flat" | null;
+  /** Draws every chunk's buildings in `form`, or with null as the camera says. For tests (M5.5-14). */
+  forceBuildingForm(form: "full" | "simple" | "box" | "flat" | null): void;
   /** Draws every building again, as after a snapshot, over the next frames. */
   showBuildings(): void;
   /**
@@ -335,6 +337,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   setFacades(false);
   setRooms(false);
   setBuildingMaterials(false, false);
+  setBlockShade(1);
   setRoofs(false);
   /** What `preset` stands on the roofs and walls near the camera (M5.5-13). */
   const partLook = (preset: Preset): PartLook => ({ kits: featureOn("roofKits", preset, backend), facade: featureOn("facadeParts", preset, backend) });
@@ -505,6 +508,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const buildings = buildingSource ? createBuildingLayer(scene, buildingSource, NORTH_AMERICAN, (x, z) => surfaceHeightAt(terrain, x, z, TERRAIN_LODS[0]?.segments ?? 32)) : null;
     buildings?.setYardDetail(featureOn("yardDetail", shownPreset, backend));
     buildingsLayer = buildings;
+    // Under the zoning overlay the blocks show their zones (M5.5-14).
+    buildings?.setZoned(cellsVisible);
     // The roof kits, cornices, balconies and entrances near the camera (M5.5-13).
     const parts = createBuildingPartLayer(scene, (chunk) => buildings?.partsOf(chunk) ?? null, NORTH_AMERICAN, partLook(shownPreset));
     parts.setBand(band);
@@ -829,6 +834,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     setCellsVisible(on) {
       cellsVisible = on;
       terrainRoot?.cells?.setVisible(on);
+      terrainRoot?.buildings?.setZoned(on);
     },
     setCellColouring(colouring) {
       cellColouring = colouring;
@@ -857,6 +863,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       gameTick = tick;
     },
     buildingForm: (chunk) => terrainRoot?.buildings?.formOf(chunk) ?? null,
+    forceBuildingForm: (form) => terrainRoot?.buildings?.forceForm(form),
     buildingTint: (id) => terrainRoot?.buildings?.tintOf(id) ?? null,
     buildingUse: (id) => terrainRoot?.buildings?.useOf(id) ?? null,
     pickBuilding: (ray, limit) => terrainRoot?.buildings?.pick(ray, limit) ?? -1,
@@ -889,6 +896,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         setRooms(featureOn("rooms", preset, backend));
         // And the house and industrial materials (M5.5-12).
         setBuildingMaterials(featureOn("houseMaterials", preset, backend), featureOn("industrialMaterials", preset, backend));
+        // And how much darker the city band's blocks draw (M5.5-14).
+        setBlockShade(BUILDINGS.blockShade[preset]);
         // And the flat roofs' finishes, and the parts near the camera (M5.5-13).
         setRoofs(featureOn("flatRoofs", preset, backend));
         terrainRoot?.parts.setLook(partLook(preset));
