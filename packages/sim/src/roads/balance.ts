@@ -2,6 +2,7 @@
 // with every price brought to 2026 dollars.
 
 import balance from "../../balance/roads.json" with { type: "json" };
+import { checkSlotRow, parseSlot, type Slot, type WidthClassBalance } from "./slots";
 
 /** A price as written in the balance file: whole dollars in its source year. */
 export interface BalancePrice {
@@ -49,6 +50,10 @@ export interface RoadTypeBalance {
   capacitySource: BalanceSource;
   /** Metres, kerb to kerb. */
   width: number;
+  /** The id of its width class in `widthClasses` (M5.6-01). */
+  class: string;
+  /** Its row of slots, left to right looking forward, as `parseSlot` reads them. */
+  slots: string[];
   zonable: boolean;
   /** Whether a player can build it. Highway is in the data before it is buildable. */
   buildable: boolean;
@@ -185,13 +190,16 @@ export interface RoadBalance {
   plans: RoadPlanBalance;
   levels: RoadLevelBalance;
   levelCosts: RoadLevelCostBalance;
+  widthClasses: WidthClassBalance;
   types: RoadTypeBalance[];
 }
 
 /** A road type with its prices in whole 2026 dollars. */
-export interface RoadType extends Omit<RoadTypeBalance, "buildCostPerMetre" | "upkeepShare" | "demolitionCostPerMetre"> {
+export interface RoadType extends Omit<RoadTypeBalance, "buildCostPerMetre" | "upkeepShare" | "demolitionCostPerMetre" | "slots"> {
   /** Index in the balance file. This is what segments store. */
   index: number;
+  /** Its row of slots, left to right looking forward. */
+  slots: readonly Slot[];
   buildCostPerMetre: number;
   /** The share of a segment's build cost, the bridge multiplier included on a bridge, that it costs a year to keep. */
   upkeepShare: number;
@@ -341,6 +349,55 @@ function checkPlanLimits(plans: unknown, errors: string[]): void {
   }
 }
 
+/** Adds every problem with the width classes to `errors`. Returns the classes' slot counts by id. */
+function checkWidthClasses(widthClasses: unknown, errors: string[]): Map<string, number> {
+  const slots = new Map<string, number>();
+  if (!isRecord(widthClasses)) {
+    errors.push("widthClasses is missing");
+    return slots;
+  }
+  if (!isPositive(widthClasses["slotWidth"])) errors.push("widthClasses.slotWidth must be a positive number");
+  const classes = widthClasses["classes"];
+  if (!Array.isArray(classes) || classes.length === 0) {
+    errors.push("widthClasses.classes must be a non-empty list");
+    return slots;
+  }
+  classes.forEach((entry: unknown, i) => {
+    const where = `widthClasses.classes[${i}]`;
+    if (!isRecord(entry)) {
+      errors.push(`${where} is not an object`);
+      return;
+    }
+    const id = entry["id"];
+    const count = entry["slots"];
+    if (typeof id !== "string" || id === "") errors.push(`${where}.id is missing`);
+    else if (slots.has(id)) errors.push(`${where}.id "${id}" appears twice`);
+    if (!Number.isSafeInteger(count) || (count as number) < 1) errors.push(`${where}.slots must be a whole number of at least 1`);
+    else if (typeof id === "string" && id !== "" && !slots.has(id)) slots.set(id, count as number);
+  });
+  return slots;
+}
+
+/** Adds every problem with a type's class and row of slots to `errors`. */
+function checkTypeSlots(type: Record<string, unknown>, where: string, classes: ReadonlyMap<string, number>, errors: string[]): void {
+  const id = type["class"];
+  const classSlots = typeof id === "string" ? classes.get(id) : undefined;
+  if (classSlots === undefined) errors.push(`${where}.class must name one of widthClasses.classes`);
+  const spellings = type["slots"];
+  if (!Array.isArray(spellings)) {
+    errors.push(`${where}.slots must be a list`);
+    return;
+  }
+  const row: Slot[] = [];
+  spellings.forEach((spelling: unknown, i) => {
+    const slot = typeof spelling === "string" ? parseSlot(spelling) : undefined;
+    if (slot === undefined) errors.push(`${where}.slots[${i}] names no slot: ${JSON.stringify(spelling)}`);
+    else row.push(slot);
+  });
+  if (classSlots === undefined || row.length !== spellings.length) return;
+  for (const problem of checkSlotRow(row, classSlots)) errors.push(`${where}.slots: ${problem}`);
+}
+
 /**
  * Every problem with a road balance file, or none. A type missing a field,
  * or a price with no source or source year, is a problem.
@@ -391,6 +448,7 @@ export function checkRoadBalance(data: unknown): string[] {
   checkLevels(data["levels"], errors);
   checkLevelCosts(data["levelCosts"], toYear, errors);
   checkPlanLimits(data["plans"], errors);
+  const classes = checkWidthClasses(data["widthClasses"], errors);
   const types = data["types"];
   if (!Array.isArray(types) || types.length === 0) return [...errors, "types must be a non-empty list"];
   if (types.length > MAX_TYPES) errors.push(`there are more than ${MAX_TYPES} road types`);
@@ -417,6 +475,7 @@ export function checkRoadBalance(data: unknown): string[] {
     checkShare(type["upkeepShare"], `${where}.upkeepShare`, toYear, errors);
     checkSource(type["capacitySource"], `${where}.capacitySource`, toYear, errors);
     checkBridge(type["bridge"], `${where}.bridge`, toYear, errors);
+    checkTypeSlots(type, where, classes, errors);
   });
   return errors;
 }
@@ -440,6 +499,7 @@ export function resolveRoadTypes(data: unknown): RoadType[] {
   return types.map((type, index) => ({
     ...type,
     index,
+    slots: type.slots.map((spelling) => parseSlot(spelling) as Slot),
     buildCostPerMetre: escalate(type.buildCostPerMetre, escalation),
     upkeepShare: type.upkeepShare.share,
     demolitionCostPerMetre: escalate(type.demolitionCostPerMetre, escalation),
@@ -448,6 +508,21 @@ export function resolveRoadTypes(data: unknown): RoadType[] {
 
 /** The road balance file as written. */
 export const ROAD_BALANCE: RoadBalance = balance;
+
+/** The width classes and the slot width (M5.6-01). Checked with the types below. */
+export const ROAD_WIDTH_CLASSES: WidthClassBalance = ROAD_BALANCE.widthClasses;
+
+/** How many whole slots a class holds. Throws if there is no such class. */
+export function classSlots(classId: string): number {
+  const found = ROAD_WIDTH_CLASSES.classes.find((c) => c.id === classId);
+  if (found === undefined) throw new RangeError(`no width class "${classId}"`);
+  return found.slots;
+}
+
+/** Metres across a road of a class: its slots times the slot width. */
+export function classWidth(classId: string): number {
+  return classSlots(classId) * ROAD_WIDTH_CLASSES.slotWidth;
+}
 
 /** Road types in id order, prices in 2026 dollars. */
 export const ROAD_TYPES: readonly RoadType[] = resolveRoadTypes(balance);

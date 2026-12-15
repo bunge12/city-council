@@ -1929,9 +1929,13 @@ describe("snapshots with a road network", () => {
     const v50 = { ...now, balance: "ae7e1e4b0151da55" } as SimState;
     expect(digest(serialize(v50))).toBe("27024:f86cb917e3e9d4b3");
     expect(digest(serializeDetached(v50))).toBe("27000:b09eb58a31ec37ad");
+    // #812's width classes in roads.json moved the stamp: with the stamp before it put back, the bytes are main's.
+    const beforeSlots = { ...now, balance: "36edafc43a555225" } as SimState;
+    expect(digest(serialize(beforeSlots))).toBe("27024:d7cb85ecb3b95156");
+    expect(digest(serializeDetached(beforeSlots))).toBe("27000:7336234026bd4cf5");
     // The city as it is now.
-    expect(digest(serialize(now))).toBe("27024:d7cb85ecb3b95156");
-    expect(digest(serializeDetached(now))).toBe("27000:7336234026bd4cf5");
+    expect(digest(serialize(now))).toBe("27024:348041e37f2caf4a");
+    expect(digest(serializeDetached(now))).toBe("27000:3c1fc66eeeb29803");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
