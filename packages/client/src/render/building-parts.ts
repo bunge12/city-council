@@ -20,7 +20,7 @@
 
 import { BUILDING_PARTS } from "./config";
 import { cellHash, dice } from "./decor";
-import { FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
+import { BALCONY_GROUND, FACADE, ROOF_STRIDE, SOLID_STRIDE, WALL_PARTS, WALL_STRIDE } from "../theme/model";
 
 /** What a part is drawn as: a box in the kits' metal, a cylinder in it, a box in the building's trim, or a box of glass. */
 export const PART = { metal: 0, round: 1, trim: 2, glass: 3 } as const;
@@ -150,6 +150,17 @@ export function roofKits(id: number, roofs: Float32Array | undefined, solids: Fl
   return out;
 }
 
+/**
+ * How far over a whole number of window bays a balcony's `span` may come and still take that many: the parts near
+ * the camera and the balconies the facade shader paints far from it (facades.ts, #764) count a balcony's bays alike.
+ */
+export const BALCONY_TOLERANCE = 0.02;
+
+/** How many window bays `bay` metres wide one balcony spans: as few as make it `BUILDING_PARTS.balconies.span` wide. */
+export function balconyGroup(bay: number): number {
+  return Math.max(1, Math.floor(BUILDING_PARTS.balconies.span / bay - BALCONY_TOLERANCE) + 1);
+}
+
 /** Which columns of balconies a building takes, by `BUILDING_PARTS.balconies.patterns`. */
 type Pattern = keyof typeof BUILDING_PARTS.balconies.patterns;
 
@@ -218,18 +229,18 @@ export function facadeParts(id: number, walls: Float32Array | undefined, sx: num
       }
     }
     // A balcony spans as many window bays as it takes to be `span` wide, so narrow glass and banded bays still take
-    // balconies one flat wide; its columns are centred on the front.
-    const group = bays > 0 ? Math.max(1, Math.ceil(B.span / bay - 1e-6)) : 1;
+    // balconies one flat wide; its columns run from the face's start, as the facade shader paints them far away.
+    const group = bays > 0 ? balconyGroup(bay) : 1;
     const columns = Math.floor(bays / group);
     const column = bay * group;
-    const offset = x0 + ((bays - columns * group) * bay) / 2;
+    const offset = x0;
     if (flags & WALL_PARTS.balconies && columns > 0 && column >= B.least / B.width) {
       const bw = Math.min(B.most, column * B.width);
       // Glass walls take glass railings; others take metal or glass by the building's roll.
       const glassy = glassRails || (walls[o + 8] ?? 0) === FACADE.curtain;
       const floors = Math.floor((y1 - y0) / storey + 0.01);
       // A box standing on the ground has its ground floor at the street, which takes none.
-      const first = y0 < 1.5 ? 1 : 0;
+      const first = y0 < BALCONY_GROUND ? 1 : 0;
       const t = B.rail.thick;
       for (const side of [1, -1] as const) {
         const face = side > 0 ? z1 : z0;
