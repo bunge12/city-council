@@ -31,12 +31,15 @@ const lowPreset = JSON.stringify({ preset: "low", source: "player", benchmarkMs:
 const remoteBase = process.env["BASE_URL"];
 const REMOTE_ORIGIN = remoteBase ? new URL(remoteBase).origin : null;
 
-function state(testSwitch: TestSwitch | null, origins: readonly string[] = ORIGINS) {
+function state(testSwitch: TestSwitch | null, origins: readonly string[] = ORIGINS, keepsPreset = true) {
   return {
     cookies: [],
     origins: origins.map((origin) => ({
       origin,
-      localStorage: [{ name: "city-council:graphics", value: lowPreset }, ...(testSwitch ? [{ name: TEST_SWITCH_KEY, value: JSON.stringify(testSwitch) }] : [])],
+      localStorage: [
+        ...(keepsPreset ? [{ name: "city-council:graphics", value: lowPreset }] : []),
+        ...(testSwitch ? [{ name: TEST_SWITCH_KEY, value: JSON.stringify(testSwitch) }] : []),
+      ],
     })),
   };
 }
@@ -61,6 +64,15 @@ export const MEASURE_STATE = state({ cheapFrames: false, autosave: false, heldDe
  * page took to draw it.
  */
 export const LOOK_LAB_STATE = state({ cheapFrames: false, autosave: false, heldDemand: null, milestones: true, frozenClock: 0 });
+
+/**
+ * For the presets spec's first visits (#793): `TEST_STATE` with no preset
+ * kept, so the page runs the benchmark. Cheap frames keep the frames around
+ * it from costing what a player's frames cost in software, which put the
+ * first visit near its wait on slow runners. The benchmark itself draws
+ * every frame it times, cheap frames or not (render/view.ts).
+ */
+export const NO_PRESET_STATE = state({ cheapFrames: true, autosave: false, heldDemand: null, milestones: true, frozenClock: null }, ORIGINS, false);
 
 /** For a spec about saving: cheap frames, and the worker's autosave on as a player has it. */
 export const SAVING_STATE = state({ cheapFrames: true, autosave: true, heldDemand: null, milestones: true, frozenClock: null });

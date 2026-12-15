@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { NO_PRESET_STATE } from "./browser-state";
 import { openSettings, ready } from "./helpers";
 
 // Issue M2-02: graphics presets. The first-run benchmark, which runs once
@@ -12,7 +13,9 @@ import { openSettings, ready } from "./helpers";
 // the state hash.
 //
 // playwright.config.ts starts every test with Low kept in the browser. The
-// tests here that need a first visit clear it.
+// tests here that need a first visit start with nothing kept but the test
+// switch (NO_PRESET_STATE, #793), so the frames around the benchmark are
+// cheap ones and the first visit does not hang on how fast a runner draws.
 
 declare const window: {
   cityCouncil: { view: Promise<{ lighting(): { preset: string } }> };
@@ -24,9 +27,15 @@ test.use({ viewport: { width: 1280, height: 800 } });
 // Page loads of the whole map, drawn in software on a CI runner.
 test.setTimeout(240_000);
 
-/** Waits until the preset on screen is the one wanted and no benchmark runs. */
+/**
+ * Waits until the preset on screen is the one wanted and no benchmark runs.
+ * It has no limit of its own: the test's stops a hang. A first visit builds
+ * the Balanced shaders, lets the trees settle and runs the benchmark before
+ * it settles, all drawn in software, so a limit here held the runner's speed
+ * and failed on the slow ones (#793, #798).
+ */
 async function presetSettled(page: Page): Promise<void> {
-  await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 120_000 });
+  await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 0 });
 }
 
 async function lighting(page: Page): Promise<{ preset: string }> {
@@ -40,7 +49,7 @@ async function attach(testInfo: TestInfo, name: string, body: Buffer): Promise<v
 }
 
 test.describe("a browser with no preset kept", () => {
-  test.use({ storageState: { cookies: [], origins: [] } });
+  test.use({ storageState: NO_PRESET_STATE });
 
   test("the first visit runs the benchmark and shows its choice; the second does not run it", async ({ page }, testInfo) => {
     await page.goto("/?webgl&debug");
