@@ -440,7 +440,9 @@ export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from ".
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";
 export type { BuildingDelta } from "./buildings/delta";
 export type { ZoneCellsPayload, ZonePlan, ZonePlanResult, ZonePoint, ZoneRect } from "./zoning/zone";
-export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, roadTypeIndex } from "./roads/balance";
+export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, ROAD_WIDTH_CLASSES, classSlots, classWidth, roadTypeIndex } from "./roads/balance";
+export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
+export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgeBalance, RoadBalance, RoadBuildBalance, RoadType, RoadTypeBalance } from "./roads/balance";
 export { HIGHWAY_SIDE, RAMP_ACROSS, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";

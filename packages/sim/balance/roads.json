@@ -61,6 +61,15 @@
       "note": "Arup's review of large bored tunnels gives $200M to $700M a mile of twin bore, far more again than this for a six-lane highway; ten times is the low, general figure."
     }
   },
+  "widthClasses": {
+    "_about": "Width classes (M5.6-01). Every road is one class wide and is a row of `slotWidth` slots across, left to right looking along the road from its first node to its last. A type's `slots` spell that row: a kind alone is a whole slot (`sidewalk`), `-half` after a sidewalk, shoulder, median or verge is a half slot, and a lane, highway lane or highway ramp lane names its direction, `forward` the way the road was drawn and `backward` against it. A row has at least one lane, all of one kind, each direction's lanes together with the backward ones on the left, and fills its class exactly. Until the widths move (M5.6-01, second part) a type's `width` still sets how wide it is built and drawn; the rows are the widths it moves to. Taken from the PRD's table \"What happens to today's types\".",
+    "slotWidth": 3,
+    "classes": [
+      { "id": "small", "slots": 4 },
+      { "id": "medium", "slots": 6 },
+      { "id": "large", "slots": 8 }
+    ]
+  },
   "types": [
     {
       "id": "street",
@@ -77,6 +86,8 @@
         "note": "M5-10 could not reach a state DOT's planning capacity tables from the development container (FDOT's Multimodal Quality/Level of Service Handbook, 2023, holds them). The tuning pass, issue #486, checks the figure against one."
       },
       "width": 10,
+      "class": "small",
+      "slots": ["sidewalk", "lane-backward", "lane-forward", "sidewalk"],
       "zonable": true,
       "maxSlope": 0.16,
       "minCurveRadius": 12,
@@ -127,6 +138,8 @@
         "note": "M5-10 could not reach a state DOT's planning capacity tables from the development container (FDOT's Multimodal Quality/Level of Service Handbook, 2023, holds them). The tuning pass, issue #486, checks the figure against one."
       },
       "width": 18,
+      "class": "medium",
+      "slots": ["sidewalk", "lane-backward", "lane-backward", "lane-forward", "lane-forward", "sidewalk"],
       "zonable": true,
       "maxSlope": 0.13,
       "minCurveRadius": 25,
@@ -175,6 +188,8 @@
         "placeholder": true
       },
       "width": 8,
+      "class": "small",
+      "slots": ["sidewalk", "lane-forward", "lane-forward", "sidewalk"],
       "zonable": true,
       "maxSlope": 0.16,
       "minCurveRadius": 12,
@@ -223,6 +238,8 @@
         "note": "HCM 7.1 (2025) may give 2,300 passenger cars as the base; the 2,000 here sits under both."
       },
       "width": 30,
+      "class": "large",
+      "slots": ["shoulder-half", "highwayLane-backward", "highwayLane-backward", "highwayLane-backward", "median", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder-half"],
       "zonable": false,
       "maxSlope": 0.13,
       "minCurveRadius": 25,
@@ -273,6 +290,8 @@
         "note": "Read from TxDOT's Traffic Safety Program manual, which reproduces the table, not from the manual itself; the tuning pass, issue #486, checks it against the manual."
       },
       "width": 8,
+      "class": "small",
+      "slots": ["verge-half", "shoulder", "rampLane-forward", "shoulder", "verge-half"],
       "zonable": false,
       "maxSlope": 0.16,
       "minCurveRadius": 12,
