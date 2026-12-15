@@ -143,7 +143,7 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // The M5.5 walkthrough (#671) opens the look lab's city and takes it
   // through the three presets, five places, the clock, the bands, a building
   // site and a reload. Its WebGPU variant is three tests, and every runner list
-  // gives each a runner of its own (`splitTests`), with M4's limits.
+  // gives each a runner of its own (`splitTests`), with M4's and M5's limits.
   { id: "walkthrough-m5-5-webgpu", milestone: 5.5, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m5-5-webgl", milestone: 5.5, backends: ["webgl"], timeout: 80, limit: 68 },
 ];

@@ -1841,7 +1841,7 @@ The decisions [M5_5.md](milestones/M5_5.md) left to the milestone, as it made th
 - **Screenshot baselines.** A pull request that moves a baseline shows the old and new pictures and names the feature that moved it.
 - **The first-run benchmark.** Its thresholds are scaled by the pipeline's cost on the development container (`BENCHMARK_PIPELINE_RATIO`, 1.2) until they are measured on the reference classes.
 - **Icons.** Lucide (ISC), as SVG through `lucide-react`, with the game's own icons drawn in its stroke. No image file ships.
-- **The walkthrough's city.** The M5.5 walkthrough (`e2e/m5-5-walkthrough.spec.ts`) opens the look lab's city and looks through the lab's cameras, so the exit test and the lab see the same places. That city's trips stay inside it: no trip comes in from the outside connection, so its highway, its elevated stretch and its tunnel carry no traffic. Step 7 shows them in the new materials and the cars in paint and glass downtown.
+- **The walkthrough's city.** The M5.5 walkthrough (`e2e/m5-5-walkthrough.spec.ts`) opens the look lab's city and looks through the lab's cameras, so the exit test and the lab see the same places. That city's trips stay inside it: no trip comes in from the outside connection, so its highway, its elevated stretch and its tunnel carry no traffic. Step 7 shows them in the new materials and the cars in paint and glass downtown. On software WebGPU the fourteen steps took 35 minutes on the development container, so that variant is three tests on runners of their own (steps 1 to 8, 9 and 10, 11 to 14), each opening the city, and steps 11 to 13 run at Balanced, the default, which step 13's reload keeps. On WebGL 2 they are one test of about 7.5 minutes.
 
 ### M5.6 Interchange and roundabout tools
 
