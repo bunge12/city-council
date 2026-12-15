@@ -71,7 +71,7 @@ function refused(state: SimState, c: Command, reason: RegExp): void {
   expect(hashState(state)).toBe(before);
 }
 
-/** A street running east from (4200, 4600) for 24 cells: its left strip is north of it, from z 4595 back to 4547. */
+/** A street running east from (4200, 4600) for 24 cells: its left strip is north of it, from z 4594 back to 4546. */
 function street(): SimState {
   const state = credited(createState(SEED));
   ok(state, road([4200, 4600], [4392, 4600]));
@@ -107,9 +107,9 @@ function nameOf(state: SimState, slot: number) {
 describe("ZoneCells", () => {
   it("paints the open cells whose centres lie in the rectangle, edges included", () => {
     const state = street();
-    // The row nearest the road on its north side has centres at z 4591, x 4204 to 4388.
+    // The row nearest the road on its north side has centres at z 4590, x 4204 to 4388.
     // From the first centre to the eighth, a hair wide: both end centres are on the edge.
-    ok(state, zone("residential", 1, [rect([4204, 4591], [4260, 4591], 0.5)]));
+    ok(state, zone("residential", 1, [rect([4204, 4590], [4260, 4590], 0.5)]));
     const cells = zoned(state).map((entry) => entry.split(":"));
     expect(cells.map(([, value]) => value)).toEqual(Array.from({ length: 8 }, () => `${R}/1`));
     const names = cells.map(([slot]) => nameOf(state, Number(slot)));
@@ -120,7 +120,7 @@ describe("ZoneCells", () => {
   it("paints every row a wider rectangle covers, on both sides of the street", () => {
     const state = street();
     // 16 m either side of the centre line takes the first row each side
-    // (centres 9 m out) and stops short of the second (17 m out).
+    // (centres 10 m out) and stops short of the second (18 m out).
     ok(state, zone("office", 3, [rect([4200, 4600], [4392, 4600], 32)]));
     expect(zoned(state)).toHaveLength(24 * 2);
     // Two rows a side.
@@ -369,8 +369,8 @@ describe("ZoneCells", () => {
       origin: { x: 4104, z: 4404 },
       along: { x: 4680, z: 4404 },
       across: { x: 4104, z: 4980 },
-      depth: 86,
-      width: 86,
+      depth: 84,
+      width: 84,
       type: "street",
     });
     const strokes = [
@@ -410,7 +410,7 @@ describe("ZoneCells", () => {
 
   it("holds the player's later strokes behind a waiting one, in order, and lets their road go on", () => {
     const state = credited(createState(SEED));
-    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 86, width: 86, type: "street" }));
+    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 84, width: 84, type: "street" }));
     const stroke = zone("residential", 1, [rect([4110, 4500], [4366, 4500], 200)]);
     const street = road([4150, 4300], [4400, 4300]);
     const again = zone("commercial", 2, [rect([4110, 4500], [4366, 4500], 100)]);
@@ -425,7 +425,7 @@ describe("ZoneCells", () => {
 
   it("lets another player's commands go on while one player's stroke waits", () => {
     const state = credited(createState(SEED));
-    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 86, width: 86, type: "street" }));
+    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 84, width: 84, type: "street" }));
     const stroke = zone("residential", 1, [rect([4110, 4500], [4366, 4500], 200)]);
     const street = command("BuildRoad", { from: { x: 4150, z: 4300 }, to: { x: 4400, z: 4300 }, type: "street" }, "p2");
     expect(submit(state, stroke)).toEqual({ ok: true });
@@ -465,8 +465,8 @@ function playLive(pausedSteps: number, reloadAt = -1): SimState {
           origin: { x: 4104, z: 4704 },
           along: { x: 4488, z: 4704 },
           across: { x: 4104, z: 4992 },
-          depth: 86,
-          width: 86,
+          depth: 84,
+          width: 84,
           type: "street",
         });
         break;
@@ -478,7 +478,7 @@ function playLive(pausedSteps: number, reloadAt = -1): SimState {
       case 6:
         // A street through the first strip, and a stroke in the same tick.
         build("p1", [4296, 4500], [4296, 4704]);
-        paint("p2", "mixed", 1, [rect([4200, 4591], [4392, 4591], 4)]);
+        paint("p2", "mixed", 1, [rect([4200, 4590], [4392, 4590], 4)]);
         break;
       case 9:
         send("p1", "SetSpeed", { speed: 0 });
@@ -508,6 +508,7 @@ function segmentAt(state: SimState, x: number, z: number): number {
 }
 
 describe("replay fixture zoning", () => {
+
   it("replays to its recorded hash", () => {
     const state = expectReplay(fixture);
     expect(state.log).toEqual(fixture.log);
@@ -537,7 +538,7 @@ describe("replay fixture zoning", () => {
 describe("pausing while a stroke waits (M2 review, #147)", () => {
   it("applies the player's SetSpeed at once, and the stroke with it once paused", () => {
     const state = credited(createState(SEED));
-    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 86, width: 86, type: "street" }));
+    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4404 }, along: { x: 4680, z: 4404 }, across: { x: 4104, z: 4980 }, depth: 84, width: 84, type: "street" }));
     const stroke = zone("residential", 1, [rect([4110, 4500], [4366, 4500], 200)]);
     const pause = command("SetSpeed", { speed: 0 });
     expect(submit(state, stroke)).toEqual({ ok: true });

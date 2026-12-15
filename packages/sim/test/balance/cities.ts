@@ -204,7 +204,7 @@ function gridPayload(col: number, row: number, blocks: number) {
   const x = X0 + col * SPACING;
   const z = Z0 + row * SPACING;
   const side = blocks * SPACING;
-  return { origin: { x, z }, along: { x: x + side, z }, across: { x, z: z + side }, depth: SPACING - 10, width: SPACING - 10, type: "street" };
+  return { origin: { x, z }, along: { x: x + side, z }, across: { x, z: z + side }, depth: SPACING - 12, width: SPACING - 12, type: "street" };
 }
 
 /** The street in from the connection and the grids of street blocks. */

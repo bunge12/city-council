@@ -54,8 +54,8 @@ function grownTown(): SimState {
     origin: { x, z },
     along: { x: x + 4 * SPACING, z },
     across: { x, z: z + 4 * SPACING },
-    depth: SPACING - 10,
-    width: SPACING - 10,
+    depth: SPACING - 12,
+    width: SPACING - 12,
     type: "street",
   });
   QUARTER.forEach((line, row) =>

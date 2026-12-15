@@ -2,7 +2,7 @@
 // with every price brought to 2026 dollars.
 
 import balance from "../../balance/roads.json" with { type: "json" };
-import { checkSlotRow, parseSlot, type Slot, type WidthClassBalance } from "./slots";
+import { checkSlotRow, parseSlot, type Slot, type WidthClass, type WidthClassBalance } from "./slots";
 
 /** A price as written in the balance file: whole dollars in its source year. */
 export interface BalancePrice {
@@ -48,9 +48,7 @@ export interface RoadTypeBalance {
   capacityPerLane: number;
   /** Where `capacityPerLane` comes from (M5-10). */
   capacitySource: BalanceSource;
-  /** Metres, kerb to kerb. */
-  width: number;
-  /** The id of its width class in `widthClasses` (M5.6-01). */
+  /** The id of its width class in `widthClasses` (M5.6-01), which sets its width. */
   class: string;
   /** Its row of slots, left to right looking forward, as `parseSlot` reads them. */
   slots: string[];
@@ -200,13 +198,15 @@ export interface RoadType extends Omit<RoadTypeBalance, "buildCostPerMetre" | "u
   index: number;
   /** Its row of slots, left to right looking forward. */
   slots: readonly Slot[];
+  /** Metres, kerb to kerb: its class's slots times the slot width (M5.6-01). */
+  width: number;
   buildCostPerMetre: number;
   /** The share of a segment's build cost, the bridge multiplier included on a bridge, that it costs a year to keep. */
   upkeepShare: number;
   demolitionCostPerMetre: number;
 }
 
-const NUMBER_FIELDS = ["lanes", "speedKmh", "capacityPerLane", "width", "maxSlope", "minCurveRadius"] as const;
+const NUMBER_FIELDS = ["lanes", "speedKmh", "capacityPerLane", "maxSlope", "minCurveRadius"] as const;
 const BOOLEAN_FIELDS = ["oneWay", "zonable", "buildable"] as const;
 const BUILD_FIELDS = [
   "gridStep",
@@ -495,11 +495,12 @@ export function escalate(price: BalancePrice, escalation: RoadBalance["escalatio
 export function resolveRoadTypes(data: unknown): RoadType[] {
   const errors = checkRoadBalance(data);
   if (errors.length > 0) throw new TypeError(`balance/roads.json: ${errors.join("; ")}`);
-  const { escalation, types } = data as RoadBalance;
+  const { escalation, types, widthClasses } = data as RoadBalance;
   return types.map((type, index) => ({
     ...type,
     index,
     slots: type.slots.map((spelling) => parseSlot(spelling) as Slot),
+    width: (widthClasses.classes.find((c) => c.id === type.class) as WidthClass).slots * widthClasses.slotWidth,
     buildCostPerMetre: escalate(type.buildCostPerMetre, escalation),
     upkeepShare: type.upkeepShare.share,
     demolitionCostPerMetre: escalate(type.demolitionCostPerMetre, escalation),

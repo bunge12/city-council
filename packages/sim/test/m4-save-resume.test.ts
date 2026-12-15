@@ -66,7 +66,7 @@ const STREETS: [number, number, number, number][] = [
   [X0, UPPER, X1, UPPER],
   [320, SHORE, X1, SHORE],
 ];
-const HALF = 5;
+const HALF = 6;
 
 /** A ZoneCells payload for one side of one piece of a street, `depth` cells deep, as the zone tool's fill sends. */
 function strip(z: number, piece: "west" | "east", side: 1 | -1, zone: string, depth: number): unknown {

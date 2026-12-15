@@ -59,7 +59,8 @@ import { replaysUnderThisBalance } from "./balance-stamp";
 import { checkDemand } from "./demand/demand";
 import { Fnv64 } from "./hash";
 import { checkLogSpent, isLogEntry, type LogEntry } from "./log";
-import { migrateState } from "./migrate";
+import { migrateState, WIDTHS_VERSION } from "./migrate";
+import { removeBuildingsOffTheirLots } from "./buildings/upkeep";
 import { RNG_WORDS } from "./rng";
 import { checkConnections } from "./roads/connections";
 import { checkRoadNetwork, type RoadNetwork } from "./roads/network";
@@ -124,6 +125,11 @@ export interface Snapshot {
    * the caller must supply them to have the whole log.
    */
   logDetached: boolean;
+  /**
+   * How many buildings reading the save removed because the wider roads of
+   * M5.6 left their lots no room (#812). Always 0 for a save made since.
+   */
+  removedForWidths: number;
 }
 
 type TypedArray =
@@ -852,7 +858,8 @@ export function deserialize(bytes: Uint8Array): Snapshot {
     throw corrupt(`it could not be upgraded (${error instanceof Error ? error.message : String(error)})`);
   }
   checkState(state as unknown as Record<string, unknown>, pagedLog, header);
-  return { header, state, pagedLog: (pagedLog ?? []) as LogEntry[], logDetached };
+  const removedForWidths = header.stateVersion < WIDTHS_VERSION ? removeBuildingsOffTheirLots(state) : 0;
+  return { header, state, pagedLog: (pagedLog ?? []) as LogEntry[], logDetached, removedForWidths };
 }
 
 /**

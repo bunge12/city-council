@@ -100,8 +100,8 @@ function grid(state: SimState, z0: number): void {
     origin: { x: X0, z: z0 },
     along: { x: X0 + COLS * SPACING, z: z0 },
     across: { x: X0, z: z0 + ROWS * SPACING },
-    depth: SPACING - 10,
-    width: SPACING - 10,
+    depth: SPACING - 12,
+    width: SPACING - 12,
     type: "street",
   });
 }

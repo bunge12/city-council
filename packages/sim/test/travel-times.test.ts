@@ -701,7 +701,7 @@ describe("what counts as a change of roads", () => {
       stepUntilReady(state);
       const readyAt = state.travelReadyAt;
       // validateCommand rehearses a grid by building it and taking it back, as submit does.
-      const grid = { origin: { x: 4150, z: 4800 }, along: { x: 4450, z: 4800 }, across: { x: 4150, z: 4950 }, depth: 86, width: 86, type: "street" };
+      const grid = { origin: { x: 4150, z: 4800 }, along: { x: 4450, z: 4800 }, across: { x: 4150, z: 4950 }, depth: 84, width: 84, type: "street" };
       expect(validateCommand(state, { seq: 9, playerId: "p1", type: "BuildRoadGrid", payload: grid })).toEqual({ ok: true });
       step(state);
       expect(state.travelReadyAt).toBe(readyAt);

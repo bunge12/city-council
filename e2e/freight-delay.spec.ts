@@ -44,7 +44,7 @@ function buildCity(): SimState {
   apply(state, "BuildRoad", { from: STUB, to: GATE, type: "avenue" });
   const x = GATE.x - 2 * SPACING;
   const z = GATE.z;
-  apply(state, "BuildRoadGrid", { origin: { x, z }, along: { x: x + 4 * SPACING, z }, across: { x, z: z + 4 * SPACING }, depth: SPACING - 10, width: SPACING - 10, type: "street" });
+  apply(state, "BuildRoadGrid", { origin: { x, z }, along: { x: x + 4 * SPACING, z }, across: { x, z: z + 4 * SPACING }, depth: SPACING - 12, width: SPACING - 12, type: "street" });
   QUARTER.forEach((line, row) =>
     [...line].forEach((letter, col) => {
       const bx = x + col * SPACING;

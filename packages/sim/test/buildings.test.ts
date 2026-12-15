@@ -432,7 +432,7 @@ describe("the lot finder", () => {
       state.cells.zone[slot] = 1;
       state.cells.density[slot] = 3;
     }
-    const seg = cellAt(state, 4300, 4620)?.segment ?? -1;
+    const seg = cellAt(state, 4300, 4612)?.segment ?? -1;
     for (const side of [0, 1]) {
       const result = findLot(state, { segment: seg, side, place: 10, depth: 0 });
       expect(result.ok && result.lot.width, `side ${side}`).toBeGreaterThanOrEqual(5);
@@ -656,8 +656,8 @@ describe("buildings in state", () => {
     const zs = [1, 3, 5, 7].map((i) => info.corners?.[i] ?? 0);
     expect(Math.min(...xs)).toBeCloseTo(4232, 6);
     expect(Math.max(...xs)).toBeCloseTo(4264, 6);
-    expect(Math.max(...zs)).toBeCloseTo(4595, 6);
-    expect(Math.min(...zs)).toBeCloseTo(4547, 6);
+    expect(Math.max(...zs)).toBeCloseTo(4594, 6);
+    expect(Math.min(...zs)).toBeCloseTo(4546, 6);
     expect(buildingsInChunk(state, info.chunk)).toEqual(ids);
     expect(buildingInfo(state, 7)).toBeNull();
   });

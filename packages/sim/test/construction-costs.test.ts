@@ -52,7 +52,7 @@ function road(from: [number, number], to: [number, number], type = "street"): Co
 
 function grid(origin: [number, number], cols: number, rows: number): Command {
   const [x, z] = origin;
-  return command("BuildRoadGrid", { origin: { x, z }, along: { x: x + cols * 96, z }, across: { x, z: z + rows * 96 }, depth: 86, width: 86, type: "street" });
+  return command("BuildRoadGrid", { origin: { x, z }, along: { x: x + cols * 96, z }, across: { x, z: z + rows * 96 }, depth: 84, width: 84, type: "street" });
 }
 
 const undo = (playerId = "p1") => command("Undo", {}, playerId);

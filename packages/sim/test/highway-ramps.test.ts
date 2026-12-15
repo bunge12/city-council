@@ -94,8 +94,8 @@ function withHighway(level?: string): SimState {
 }
 
 describe("the highway ramp type", () => {
-  it("is one lane, one way and narrow, priced per lane as the highway is, with the street's grade", () => {
-    expect(RAMP_TYPE).toMatchObject({ id: "highwayRamp", name: "Highway ramp", lanes: 1, oneWay: true, width: 8, zonable: false, speedKmh: 60, maxSlope: 0.16 });
+  it("is one lane, one way and 12 m wide, priced per lane as the highway is, with the street's grade", () => {
+    expect(RAMP_TYPE).toMatchObject({ id: "highwayRamp", name: "Highway ramp", lanes: 1, oneWay: true, width: 12, zonable: false, speedKmh: 60, maxSlope: 0.16 });
     expect(RAMP_TYPE.buildCostPerMetre / RAMP_TYPE.lanes).toBe(HIGHWAY_TYPE.buildCostPerMetre / HIGHWAY_TYPE.lanes);
     // A ramp to elevated level 1 is 47 m, against the highway's 58.
     expect(Math.round(rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, RAMP_TYPE))).toBe(47);

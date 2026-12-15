@@ -30,7 +30,7 @@
 
 import type { SimState } from "../state";
 import { cellsSettled } from "../zoning/cell-index";
-import { isBuilding, removeBuilding } from "./buildings";
+import { buildingIdLimit, isBuilding, removeBuilding, removeBuildings } from "./buildings";
 import { buildingWorkDue, lotStands, takeBuildingsToCheck, takeLostBuildings } from "./where";
 
 /**
@@ -45,4 +45,21 @@ export function keepBuildings(state: SimState): void {
   for (const id of takeBuildingsToCheck(state)) {
     if (isBuilding(state.buildings, id) && !lotStands(state, id)) removeBuilding(state, id);
   }
+}
+
+/**
+ * Removes every building whose lot does not stand with the cells as they
+ * are now, in ascending id order, and returns how many went. For a save
+ * from before M5.6's road widths (#812): its lots moved out with the wider
+ * roads, and one with no room left goes once, as the save is read. No one
+ * pays for it, and its people look for new homes as after any lot a road
+ * took, with no grievance against the city.
+ */
+export function removeBuildingsOffTheirLots(state: SimState): number {
+  const b = state.buildings;
+  const ids: number[] = [];
+  const limit = buildingIdLimit(b);
+  for (let id = 0; id < limit; id++) if (isBuilding(b, id) && !lotStands(state, id)) ids.push(id);
+  removeBuildings(state, ids);
+  return ids.length;
 }

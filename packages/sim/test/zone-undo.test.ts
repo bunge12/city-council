@@ -442,8 +442,8 @@ describe("Undo of a road change over zoned cells", () => {
       origin: { x: 4250, z: 4500 },
       along: { x: 4442, z: 4500 },
       across: { x: 4250, z: 4692 },
-      depth: 86,
-      width: 86,
+      depth: 84,
+      width: 84,
       type: "street",
     };
     ok(state, command("BuildRoadGrid", grid));

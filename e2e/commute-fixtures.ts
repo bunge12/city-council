@@ -39,7 +39,7 @@ function apply(state: SimState, type: string, payload: unknown): void {
 }
 
 function grid(state: SimState, x: number, z: number): void {
-  apply(state, "BuildRoadGrid", { origin: { x, z }, along: { x: x + BLOCKS * SPACING, z }, across: { x, z: z + BLOCKS * SPACING }, depth: SPACING - 10, width: SPACING - 10, type: "street" });
+  apply(state, "BuildRoadGrid", { origin: { x, z }, along: { x: x + BLOCKS * SPACING, z }, across: { x, z: z + BLOCKS * SPACING }, depth: SPACING - 12, width: SPACING - 12, type: "street" });
 }
 
 function zoneBlock(state: SimState, x: number, z: number, zone: string): void {

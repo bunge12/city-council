@@ -294,7 +294,18 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // rebuild dirty where the build that saved it started it again: the
   // start tick was not kept to tell.
   49: (old) => ({ ...old, version: 50, travelStart: -1, travelDirty: false, travelGraph: null }),
+  // Version 51 (M5.6-01, #812) puts every road on a width class: a street
+  // and a one-way 12 m wide, a highway 24 m, a highway ramp 12 m. Widths
+  // are read from the balance, not stored, and cells sit on a segment's
+  // anchors, so the shape is the same and every lot moves out with its
+  // road's edge on its own. A lot the wider roads leave no room for is
+  // removed once the save is read (`removeBuildingsOffTheirLots`, called
+  // by `deserialize` for a save from before this version).
+  50: (old) => ({ ...old, version: 51 }),
 };
+
+/** The first snapshot version with M5.6's road widths (#812). A save from before it loses the buildings whose lots no longer fit. */
+export const WIDTHS_VERSION = 51;
 
 /**
  * Version 48 traffic with version 49's `periodFrom` (#569). Before it a job

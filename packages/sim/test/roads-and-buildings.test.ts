@@ -251,7 +251,7 @@ describe("a road that comes", () => {
 
   it("refuses a grid whose streets cross houses, and builds nothing (M4-09)", () => {
     const { state } = housesBothSides();
-    const payload = { origin: { x: 4248, z: 4520 }, along: { x: 4344, z: 4520 }, across: { x: 4248, z: 4680 }, depth: 70, width: 86, type: "street" };
+    const payload = { origin: { x: 4248, z: 4520 }, along: { x: 4344, z: 4520 }, across: { x: 4248, z: 4680 }, depth: 68, width: 84, type: "street" };
     const preview = previewBuildRoadGrid(state, payload);
     if (!preview.ok) throw new Error(preview.reason);
     const n = preview.clears.ids.length;
@@ -841,7 +841,7 @@ describe("undo of a bulldoze over ground built on since (M2 review, #147)", () =
 
   it("is held, not refused, while a change of roads settles, and checked once the cells settle", () => {
     const state = bulldozedThenBuiltBeside();
-    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4704 }, along: { x: 4680, z: 4704 }, across: { x: 4104, z: 4992 }, depth: 86, width: 86, type: "street" }, "p2"));
+    ok(state, command("BuildRoadGrid", { origin: { x: 4104, z: 4704 }, along: { x: 4680, z: 4704 }, across: { x: 4104, z: 4992 }, depth: 84, width: 84, type: "street" }, "p2"));
     expect(cellsSettled(state)).toBe(false);
     const undo = command("Undo", {});
     expect(submit(state, undo)).toEqual({ ok: true });

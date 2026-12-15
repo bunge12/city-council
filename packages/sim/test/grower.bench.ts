@@ -93,7 +93,7 @@ function gridOver(): BuildRoadGridPayload {
   for (const g of grids) {
     for (const off of [24, 72]) {
       const o = { x: g.x + off, z: g.z + off };
-      const payload = { origin: o, along: { x: o.x + 4 * LINE, z: o.z }, across: { x: o.x, z: o.z + 5 * LINE }, depth: 86, width: 86, type: "street" };
+      const payload = { origin: o, along: { x: o.x + 4 * LINE, z: o.z }, across: { x: o.x, z: o.z + 5 * LINE }, depth: 84, width: 84, type: "street" };
       const result = planRoadGrid(net, terrain, payload);
       if (result.ok && result.plan.work * 1.1 > ROAD_BUILD.gridMaxSections && checkRoadGrid(net, terrain, result.plan) === null) return payload;
     }
