@@ -100,17 +100,12 @@ export function labCitySceneShare(part: number, parts: number): (typeof LAB_CITY
 }
 /** Where the pictures and figures.json go. scripts/look.mjs sets it for a `--before` run. */
 export const OUT = process.env["LOOK_LAB_DIR"] ?? "test-results/look-lab";
-/**
- * A look to draw the lab in, added to every page's address as `look=<name>` (M5.5-02): `slice` turns the
- * vertical slice on. scripts/look.mjs sets it for `--look`. Unset, the lab draws the look players see.
- */
-const LOOK = process.env["LOOK_LAB_LOOK"] ?? "";
 /** Only these scenes, by name and comma separated, when set: for a quick look at one change. */
 const ONLY = (process.env["LOOK_LAB_SCENES"] ?? "").split(",").filter((s) => s !== "");
 /** Whether LOOK_LAB_SCENES leaves scene `name` out. */
 export const leftOut = (name: string): boolean => ONLY.length > 0 && !ONLY.includes(name);
-/** The address's query for `backend` at `preset`, with the look when one is asked for. */
-export const query = (backend: (typeof BACKENDS)[number], preset: string): string => [backend.query, `preset=${preset}`, LOOK ? `look=${LOOK}` : ""].filter((p) => p !== "").join("&");
+/** The address's query for `backend` at `preset`. */
+export const query = (backend: (typeof BACKENDS)[number], preset: string): string => [backend.query, `preset=${preset}`].filter((p) => p !== "").join("&");
 /** How long the cars of a view get to fill before the spec gives up: a hang, not a speed. */
 const CARS_FILL_MS = 120_000;
 

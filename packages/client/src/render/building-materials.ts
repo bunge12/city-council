@@ -18,7 +18,7 @@
 // the branch.
 //
 // The house cladding and the shingles began in the vertical slice
-// (M5.5-02, look-slice-materials.ts) with `?look=slice` only; they serve
+// (M5.5-02) with `?look=slice` only; they serve
 // every house now. Slop New York has no suburbs and no factories: written
 // here.
 

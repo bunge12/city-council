@@ -18,7 +18,6 @@
 // props are. From higher up their crowns would hide the roads and the
 // overlays drawn on them.
 
-import { attribute, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -41,9 +40,7 @@ import { TREE_LEVELS, buildTreeModel, createLeafAtlas, createTreeMaterial, speci
 import type { LitMaterial } from "./materials";
 import { MASK_GRASS, MASK_TREES, masked } from "./road-geometry";
 import { chunkCentre, chunksPerSide } from "./terrain-chunks";
-import { lookSlice } from "./look-slice";
 import { litMaterial, setFinish } from "./materials";
-import { natural } from "./look-slice-materials";
 
 /**
  * Milliseconds of each frame spent building chunks that came into range, so
@@ -321,13 +318,6 @@ export function createDecorLayer(
   const grassMaterial = litMaterial({ vertexColors: true });
   grassMaterial.name = "grass";
   setFinish(grassMaterial, MATERIALS.grass);
-  if (lookSlice()) {
-    // The vertical slice (M5.5-02): the greens muted as the ground's are.
-    for (const m of [treeMaterial, grassMaterial]) {
-      m.vertexColors = false;
-      m.colorNode = vec4(natural(attribute<"vec3">("color", "vec3"), false), 1);
-    }
-  }
 
   const root = stillGroup();
   root.name = "decor";

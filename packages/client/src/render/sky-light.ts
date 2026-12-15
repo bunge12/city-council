@@ -8,9 +8,9 @@
 // first bake builds those shaders in the switch's handler: a pause of the
 // page then, never of a frame already drawing.
 //
-// Taken from the vertical slice's baked light (look-slice.ts, M5.5-02),
+// Taken from the vertical slice's baked light (M5.5-02),
 // itself after Slop New York's js/lighting.js (MIT License, Copyright (c)
-// 2026 Mr.doob; the license in full in look-slice.ts). Changed: built at a
+// 2026 Mr.doob; the license in full in slop-newyork-license.txt). Changed: built at a
 // preset switch rather than at the slice's, its settings in the render
 // config.
 

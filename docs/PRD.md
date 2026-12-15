@@ -186,7 +186,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M3 ✓ | Demand | M2 | Growth follows four demand bars for residential, commercial, office and industrial. Pops move in, take jobs, and leave when there are none. An all-residential city stalls. Each cell builds at the density it is zoned for. A first land value orders which lots fill. Population shows in the top bar and its history is graphed. Pops turn over at a steady yearly rate. The tools make sounds. |
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
-| M5.5 | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
+| M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
 | M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
@@ -1754,53 +1754,53 @@ It starts with a vertical slice. One downtown block and one street of houses are
 
 The frame, about 9 items:
 
-- [ ] The look lab: about eight fixed scenes and cameras, drawn at each preset by an evidence spec
-- [ ] The vertical slice
-- [ ] An atmospheric sky that also lights the scene, with a sky gradient at Low (port)
-- [ ] Haze by distance and height
-- [ ] The render pipeline: ambient occlusion with a denoiser, bloom, filmic tone mapping, one colour grade (port)
-- [ ] Screen space reflections, High only (port)
-- [ ] Cascaded sun shadows that reach further and do not crawl
-- [ ] Physically based materials in place of Lambert, with a warm sun and a cool sky light tuned together
-- [ ] Water with a depth tint near the shore and a sun glint, and wave simulation at High (port)
+- [x] The look lab: about eight fixed scenes and cameras, drawn at each preset by an evidence spec
+- [x] The vertical slice
+- [x] An atmospheric sky that also lights the scene, with a sky gradient at Low (port)
+- [x] Haze by distance and height
+- [x] The render pipeline: ambient occlusion with a denoiser, bloom, filmic tone mapping, one colour grade (port)
+- [x] Screen space reflections, High only (port)
+- [x] Cascaded sun shadows that reach further and do not crawl
+- [x] Physically based materials in place of Lambert, with a warm sun and a cool sky light tuned together
+- [x] Water with a depth tint near the shore and a sun glint, and wave simulation at High (port)
 
 The ground, about 9 items:
 
-- [ ] Asphalt with wear, cracks and patches, and road paint that fades (port)
-- [ ] Kerbs, and sidewalks with joints, lighter than the road (port)
-- [ ] Terrain with meadow, scrub, rock on slopes and sand at the shore
-- [ ] House lots with driveways, paths, lawns, fenced yards and hedges
-- [ ] Ground for the other lots: asphalt with painted parking bays, concrete yards, grass verges, plazas
-- [ ] Street trees with real canopies (port), lamp posts, signals and hydrants
-- [ ] Forest and yard trees to match
-- [ ] Parked cars in lots and along streets
+- [x] Asphalt with wear, cracks and patches, and road paint that fades (port)
+- [x] Kerbs, and sidewalks with joints, lighter than the road (port)
+- [x] Terrain with meadow, scrub, rock on slopes and sand at the shore
+- [x] House lots with driveways, paths, lawns, fenced yards and hedges
+- [x] Ground for the other lots: asphalt with painted parking bays, concrete yards, grass verges, plazas
+- [x] Street trees with real canopies (port), lamp posts, signals and hydrants
+- [x] Forest and yard trees to match
+- [x] Parked cars in lots and on drives. Along the kerb waits for a road type with a parking lane (see "Graphics presets")
 
 The buildings, about 11 items:
 
-- [ ] Curtain wall and masonry facade shaders with floor bands, and rooms behind the glass at High (port)
-- [ ] Shopfronts, awnings and signs on commercial ground floors (port)
-- [ ] House materials: siding, brick, shingles, garage doors, porches
-- [ ] Industrial materials: metal cladding, roller doors, yards
-- [ ] Wider tint palettes for commercial, industrial and office walls, with brick reds, sandstone, cream, and dark green and blue glass
-- [ ] Flat roofs in tan gravel, white membrane and dark tar
-- [ ] Roof kits: vents, mechanical units in muted metal greys and off-whites, parapets, skylights
-- [ ] Cornices, balconies and entrances added near the camera, at Balanced and High (moved down from High only by #760: balconies tell flats from offices, and Balanced is the default)
-- [ ] The simplified far models, in the same materials
-- [ ] Construction sites in the new look
+- [x] Curtain wall and masonry facade shaders with floor bands, and rooms behind the glass at High (port)
+- [x] Shopfronts, awnings and signs on commercial ground floors (port)
+- [x] House materials: siding, brick, shingles, garage doors, porches
+- [x] Industrial materials: metal cladding, roller doors, yards
+- [x] Wider tint palettes for commercial, industrial and office walls, with brick reds, sandstone, cream, and dark green and blue glass
+- [x] Flat roofs in tan gravel, white membrane and dark tar
+- [x] Roof kits: vents, mechanical units in muted metal greys and off-whites, parapets, skylights
+- [x] Cornices, balconies and entrances added near the camera, at Balanced and High (moved down from High only by #760: balconies tell flats from offices, and Balanced is the default)
+- [x] The simplified far models, in the same materials
+- [x] Construction sites in the new look
 
 Life, about 4 items:
 
-- [ ] Car paint and glass on M5's traffic (port)
-- [ ] Clouds, and their shadows drifting over the map
-- [ ] Smoke, steam and moving water
-- [ ] Trees that sway in the street band
+- [x] Car paint and glass on M5's traffic (port)
+- [x] Clouds, and their shadows drifting over the map
+- [x] Smoke, steam and moving water. Steam from the roof kits' rooftop units is left for a follow-up: the parts layer places them, not the models
+- [x] Trees that sway in the street band
 
 The interface, about 4 items:
 
-- [ ] A type scale, an icon set and one panel style for the bars, panels and readouts
-- [ ] Overlay legends and the build bar in that style
-- [ ] The loading screen and the city menu
-- [ ] Tool cursors, previews and marks tuned against the new ground and light
+- [x] A type scale, an icon set and one panel style for the bars, panels and readouts
+- [x] Overlay legends and the build bar in that style
+- [x] The loading screen and the city menu
+- [x] Tool cursors, previews and marks tuned against the new ground and light
 
 **The interface's style** (M5.5-16, #669). Five font sizes (11, 12, 13, 15 and 17 px) and three weights (400, 600, 700), as `--text-*` and `--weight-*` on `:root` in `ui.css`, and no other size or weight in the client's CSS, which `scripts/check-type-scale.mjs` holds in `pnpm lint`. One panel style, as `--panel-*` custom properties, for every panel, bar, menu, legend and readout: a dark slate, nearly opaque card with light text and a teal accent for whatever is on, so text reads the same over the bright sky and over the city. `test/ui-style.test.ts` holds its text at 4.5:1 and its icons at 3:1 over the sky's colours and each preset's ground and water. Icons are Lucide's, with the game's own (the road tool, the bulldozer, the underground view) drawn in its stroke. Every button shows its name in words, the zone menu's included: the dock's tiles show an icon over the name and no key, since the tooltip names the key; the road tray's options show the name and the key. Small icon-only buttons were tried and dropped as too hard to read (#745); the layout that replaced them is under "The screen's corners".
 
@@ -1824,6 +1824,24 @@ The interface, about 4 items:
 - The richer presets compile more shaders. The background compile already keeps the first frame fast, but Balanced and High will arrive later after it than they do now.
 
 **Out of scope:** a day and night cycle, weather and seasons, photo textures and hand-made models.
+
+#### What M5.5 decided
+
+The decisions [M5_5.md](milestones/M5_5.md) left to the milestone, as it made them:
+
+- **The spec's file name.** `M5_5.md`, with its issues under `M5_5-issues/`: a dot in a file name reads as an extension to some tools. The CI plan writes the milestone's dot as a dash in runner ids (`walkthrough-m5-5-webgl`), and `NEWEST_MILESTONE` may be a fraction.
+- **The pipeline's budget.** 3 ms of GPU time at 1080p on the Balanced reference class with the 500,000 resident city, in `frame-budgets.json`, read by the GPU timer and reported, not held (#672). CI holds what it counts: passes, full-screen passes and render target memory per preset, and draw calls and triangles per band and preset, on the scale town (`e2e/frame-budgets.spec.ts`), on the lab city in the walkthrough's step 10, and in the scale checkpoints on the three scale cities at Low, Balanced and High.
+- **Who approves the look.** The project owner, twice, on an artifact of the look lab's pictures: the vertical slice after M5.5-02, and the whole lab at the close-out (#672).
+- **The vertical slice.** It landed behind `?look=slice` and was taken apart issue by issue. The close-out removed what was left, the slice's house cladding and muted greens, which no player saw, with `lookSlice`, `look-slice.ts` and `pnpm look --look`. Slop New York's license, which `look-slice.ts` held, is `packages/client/src/render/slop-newyork-license.txt`.
+- **Features that need WebGPU.** A `VISUAL_FEATURES` entry may say it needs WebGPU (`{ preset, webgpu: true }`), and `featureState` gives on, off by preset or off on WebGL 2; the debug panel's list says which. Waves and screen space reflections are the two.
+- **Ported code and the pin.** three.js stays at 0.187.0. No ported feature needed r188. Each ported file keeps its notice and says what changed, and the README credits Slop New York.
+- **Moving pictures.** One motion clock for clouds, water, smoke, swaying trees and the cars, in real time and never in sim state, with the test switch's `frozenClock` and `freezeClock` and `freeClock` on the test hook, so a test compares pictures with it still and moves it by seconds, never by waiting.
+- **Overlays under the new light.** The overlays, the tool previews and marks and the plan layer are drawn after the tone mapping and the grade, and are not hazed, so a legend's swatch matches the map.
+- **Placing things at random.** Parked cars, street props, yard trees and kit parts are placed by a hash of the seed and an id, so every player sees the same street and the lab draws the same picture twice.
+- **Screenshot baselines.** A pull request that moves a baseline shows the old and new pictures and names the feature that moved it.
+- **The first-run benchmark.** Its thresholds are scaled by the pipeline's cost on the development container (`BENCHMARK_PIPELINE_RATIO`, 1.2) until they are measured on the reference classes.
+- **Icons.** Lucide (ISC), as SVG through `lucide-react`, with the game's own icons drawn in its stroke. No image file ships.
+- **The walkthrough's city.** The M5.5 walkthrough (`e2e/m5-5-walkthrough.spec.ts`) opens the look lab's city and looks through the lab's cameras, so the exit test and the lab see the same places. That city's trips stay inside it: no trip comes in from the outside connection, so its highway, its elevated stretch and its tunnel carry no traffic. Step 7 shows them in the new materials and the cars in paint and glass downtown.
 
 ### M5.6 Interchange and roundabout tools
 
@@ -2524,7 +2542,7 @@ Where this sits in the build:
 | Start of M2 | The preset setting and its plumbing, the sun and ambient lighting, the building material with tint, and shadows in Balanced. Buildings are the first real visual content, and adding shadow support to instanced materials later is harder than starting with it. |
 | M5 | Car counts and street detail per preset, tied to the zoom bands |
 | M5.5 | The realistic look: the render pipeline, materials, ground, building detail and the High extras, each feature assigned to a preset |
-| M3 onward | Scale checkpoints measure Balanced and Low at each city size |
+| M3 onward | Scale checkpoints measure Low and Balanced at each city size, and High since the M5.5 close-out |
 | M11 | The tuning pass against real 500,000 resident cities |
 ### Testing
 

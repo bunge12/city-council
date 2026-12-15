@@ -134,11 +134,20 @@ function zoneSides(state: SimState, kind: string, density: number, from: { x: nu
   }
 }
 
-/** The city, grown and paused. */
-export function labCity(): SimState {
+/**
+ * The state the lab city's commands start from: seed 2026, its milestones credited and its funds put in, which are
+ * not commands. The M5.5 walkthrough replays the city's whole log from it (step 14).
+ */
+export function labCityBase(): SimState {
   const state = createState(SEED);
   creditMilestones(state);
   fundCity(state, FUNDS);
+  return state;
+}
+
+/** The city, grown and paused. */
+export function labCity(): SimState {
+  const state = labCityBase();
   holdDemand(FULL_DEMAND, () => {
     road(state, STUB, HIGHWAY_END, "highway");
     road(state, HIGHWAY_END, GATE, "avenue");

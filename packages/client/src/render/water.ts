@@ -26,7 +26,7 @@
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/tsl-materials.js, its wave texture and createWaterMaterial, MIT License,
-// Copyright (c) 2026 Mr.doob (the notice is in look-slice.ts). Changed: the
+// Copyright (c) 2026 Mr.doob (the notice is in slop-newyork-license.txt). Changed: the
 // colour by depth from our terrain, the see-through shallows and the shore
 // band in place of its sediment noise and park ponds; the wind patches read
 // from the wave texture rather than a noise function; no night reflections;

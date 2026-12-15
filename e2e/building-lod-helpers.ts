@@ -40,6 +40,7 @@ declare const window: {
       buildingForm(chunk: number): Form | null;
       decorCounts(): unknown;
       setPreset(preset: string): Promise<void>;
+      frameFigures(): Promise<{ passes: number; fullScreenPasses: number; renderTargetBytes: number; drawCalls: number; triangles: number }>;
       lighting(): { preset: string; shadows: boolean };
       renderer: { info: { render: { drawCalls: number; triangles: number }; memory: { geometries: number; textures: number } } };
       scene: SceneNode;
@@ -155,6 +156,8 @@ export interface BandReport {
   triangles: number;
   meshesByLayer: Record<string, number>;
   forms: Record<Form, FormStats> | undefined;
+  /** What the next frame drew, from `view.frameFigures()` (M5.5-04): its passes, full-screen passes and render target memory, with every shadow map drawn again. */
+  frame: { passes: number; fullScreenPasses: number; renderTargetMb: number; drawCalls: number; triangles: number };
   memoryMb: { pageMb: number; workerMb: number | null; merged: { simpleMb: number; boxMb: number; flatMb: number } };
 }
 
@@ -163,7 +166,7 @@ export interface BandReport {
  * memory in each zoom band at one graphics preset, with a screenshot of
  * each. `checkBands` checks them, after the report is written.
  */
-export async function measureBands(page: Page, testInfo: TestInfo, preset: "low" | "balanced", poses?: readonly BandPose[], label = "scale city with buildings"): Promise<Record<string, BandReport>> {
+export async function measureBands(page: Page, testInfo: TestInfo, preset: "low" | "balanced" | "high", poses?: readonly BandPose[], label = "scale city with buildings"): Promise<Record<string, BandReport>> {
   const BANDS = poses ?? scaleCity().bands;
   await page.evaluate(async (p) => (await window.cityCouncil.view).setPreset(p), preset);
   expect(await page.evaluate(async () => (await window.cityCouncil.view).lighting().shadows)).toBe(preset !== "low");
@@ -174,9 +177,11 @@ export async function measureBands(page: Page, testInfo: TestInfo, preset: "low"
     const frameMs = Math.round((await frameTime(page, 30)) * 10) / 10;
     const drawn = await drawnNow(page);
     const s = await stats(page);
+    const f = await page.evaluate(async () => (await window.cityCouncil.view).frameFigures());
+    const frame = { passes: f.passes, fullScreenPasses: f.fullScreenPasses, renderTargetMb: mb(f.renderTargetBytes), drawCalls: f.drawCalls, triangles: f.triangles };
     // The heap leaves out typed-array storage, so the merged meshes' geometry is reported on its own.
     const merged = { simpleMb: mb(s.mergedBytes.simple), boxMb: mb(s.mergedBytes.box), flatMb: mb(s.mergedBytes.flat) };
-    bands[band] = { frameMs, ...drawn, forms: s.forms, memoryMb: { ...(await memory(page)), merged } };
+    bands[band] = { frameMs, ...drawn, forms: s.forms, frame, memoryMb: { ...(await memory(page)), merged } };
     await attachCanvas(page, testInfo, `${label}, ${band} band, ${preset}`);
   }
   return bands;

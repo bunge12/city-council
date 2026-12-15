@@ -14,13 +14,12 @@
 // taken before the branches.
 //
 // The vertical slice (M5.5-02) drew the curtain wall's frames and spandrels
-// with `?look=slice` only, in look-slice-materials.ts; they serve every
-// building now.
+// with `?look=slice` only; they serve every building now.
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/tsl-materials.js: `createCurtainWallMaterial`, `createPreWarBuildingMaterial`,
 // `evaluateApartmentInterior` and `filteredPulse`. MIT License, Copyright (c)
-// 2026 Mr.doob (the license in full in look-slice.ts). Changed: typed for
+// 2026 Mr.doob (the license in full in slop-newyork-license.txt). Changed: typed for
 // three.js 0.187's TSL; one material for every building, in our window bays
 // and floors, with the pane shapes of each building's look, in place of one
 // material per style; its hash through sin replaced by a multiply-and-fraction

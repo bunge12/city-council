@@ -183,7 +183,7 @@ function flatRoof(b: ModelBuilder, x0: number, x1: number, z0: number, z1: numbe
  * shader gives each shop its colours and its sign's shape (render/facades.ts). With `awning`, a canvas awning
  * sloping out 1.3 m over the sidewalk with a valance; always a sign board on the fascia above it. Drawn only at
  * Balanced and High (`SHOP_CODES`, theme/model.ts). Ported in spirit from Slop New York's js/storefront-details.js
- * (MIT, Copyright (c) 2026 Mr.doob; the license in full in render/look-slice.ts): its shed awning's slope and valance,
+ * (MIT, Copyright (c) 2026 Mr.doob; the license in full in render/slop-newyork-license.txt): its shed awning's slope and valance,
  * without its lettering, its blade signs and its lights.
  */
 function shopfront(b: ModelBuilder, x0: number, x1: number, front: number, y: number, bay: number, awning: boolean, first = 0): void {

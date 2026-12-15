@@ -11,7 +11,7 @@
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/trees.js and createTreeMaterial in js/tsl-materials.js, MIT License,
-// Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts).
+// Copyright (c) 2026 Mr.doob (the license in full in slop-newyork-license.txt).
 // Changed: typed for three.js 0.187; an atlas of 4 x 2 tiles of 256 pixels
 // in place of 2 x 2 of 512; a spruce and its needles, and a far clump of
 // needles, written here, since Slop New York has no conifers; a wind of our

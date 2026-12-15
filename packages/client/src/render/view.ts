@@ -41,7 +41,6 @@ import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { findCasters, frameSignature } from "./frame-signature";
 import { createLighting, skyColour, standInScene, type LightingReport, type ShadowCasters } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
-import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
 import { createPipeline, startNodeFrame, type FramePipeline, type PipelineReport } from "./pipeline";
 import { createSky, type SkyReport } from "./sky";
@@ -263,9 +262,9 @@ export function wantsWebGL(search: string): boolean {
 /** Rounds of building `View.flush` runs at most before it draws, settled or not. */
 const FLUSH_ROUNDS = 8;
 
-/** Test hooks a page asks for in its query: `?flush` adds `View.flush`, and `?look=slice` turns the vertical slice on (M5.5-02, look-slice.ts). */
-export function viewOptions(search: string): { flush: boolean; lookSlice: boolean } {
-  return { flush: new URLSearchParams(search).has("flush"), lookSlice: lookFromAddress(search) === "slice" };
+/** Test hooks a page asks for in its query: `?flush` adds `View.flush`. */
+export function viewOptions(search: string): { flush: boolean } {
+  return { flush: new URLSearchParams(search).has("flush") };
 }
 
 /**
@@ -275,10 +274,9 @@ export function viewOptions(search: string): { flush: boolean; lookSlice: boolea
  * `frozenClock` is the switch's too (M5.5-01): the seconds the clock stands
  * at from the start, or null. A player's page has both off.
  */
-export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; lookSlice?: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
+export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean, options: { flush: boolean; cheapFrames?: boolean; frozenClock?: number | null } = { flush: false }): Promise<View> {
   const cheapFrames = options.cheapFrames ?? false;
   // Before any layer makes its materials or the theme builds a model.
-  setLookSlice(options.lookSlice ?? false);
   const clock = createMotionClock({ frozenAt: options.frozenClock ?? null, cheapFrames });
   const useWebGL = forceWebGL || !("gpu" in navigator);
   // trackTimestamp times each pass on the GPU where the browser offers it (gpu-timer.ts).

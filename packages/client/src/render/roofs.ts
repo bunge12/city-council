@@ -14,7 +14,7 @@
 // colour and finish without its pattern (`farRoofLook`), so a roof keeps its
 // colour as the camera pulls back past the full form.
 //
-// The gravel is the vertical slice's (M5.5-02, look-slice-materials.ts),
+// The gravel is the vertical slice's (M5.5-02),
 // which drew it on every flat roof with `?look=slice`.
 
 import { Fn, If, clamp, float, fwidth, normalWorld, select, smoothstep, uniform, vec3 } from "three/tsl";
