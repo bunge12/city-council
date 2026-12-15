@@ -85,6 +85,11 @@ export interface MaterialInput {
   finish: { roughness: F; metalness: F };
   /** How far the building is sunk while it goes up (construction.ts): its courses keep to the building, not the world. */
   sink: F;
+  /**
+   * Each pattern at its mean, as a wall far off draws it, whatever the pixel covers: a city band block (M5.5-14), flat
+   * on the ground, stands for walls and roofs its own slope says nothing of.
+   */
+  far?: boolean;
 }
 
 /** A fragment's material: its colour, its finish, and how its facade draws its doors (`DOOR_STYLE`). */
@@ -109,8 +114,10 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
     const n = normalWorld;
     const across = normalize(vec3(n.z.negate(), 0, n.x.add(1e-5)));
     const along = dot(wp, across).toVar();
-    const fAlong = fwidth(along).toVar();
-    const fUp = fwidth(wp.y).toVar();
+    // Far off, a noise is its mean too: a block would take it at one point of the building for all of it.
+    const noise = (p: Node<"vec2">) => (i.far ? vec4(0.5, 0.5, 0.5, 0.5) : tableNoise(p));
+    const fAlong = (i.far ? float(1e4) : fwidth(along)).toVar();
+    const fUp = (i.far ? float(1e4) : fwidth(wp.y)).toVar();
     const out = vec4(i.colour, packFinish(i.finish.roughness, i.finish.metalness)).toVar();
     const doors = float(DOOR_STYLE.none).toVar();
     const house = is(i.stored, C.cladding).or(is(i.stored, C.shingles));
@@ -161,8 +168,8 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
             // Stucco: a trowelled finish in broad patches and a fine grain, no pattern to settle.
             const S = M.stucco;
             const p = vec2(along, wp.y);
-            const patch = tableNoise(p.div(S.patch).add(seed.mul(0.37))).x.sub(0.5);
-            const grain = tableNoise(p.div(S.grain)).y.sub(0.5).mul(float(1).sub(blurOf(max(fAlong, fUp), S.grain)));
+            const patch = noise(p.div(S.patch).add(seed.mul(0.37))).x.sub(0.5);
+            const grain = noise(p.div(S.grain)).y.sub(0.5).mul(float(1).sub(blurOf(max(fAlong, fUp), S.grain)));
             set(base.mul(float(1).add(patch.mul(S.tone)).add(grain.mul(S.grainTone))), fin("stucco"));
           });
       })
@@ -201,8 +208,8 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
           // Copper: standing seams, weathered to a green patina in patches and streaks washed down it.
           const S = M.copper;
           const seam = gridLineD(along, fAlong, S.seam, S.width);
-          const patch = tableNoise(vec2(along, wp.y).div(S.patch).add(seed.mul(0.43))).x;
-          const streak = mix(tableNoise(vec2(along.mul(1.3), wp.y.mul(0.15))).y, float(0.5), blurOf(fAlong, 0.8));
+          const patch = noise(vec2(along, wp.y).div(S.patch).add(seed.mul(0.43))).x;
+          const streak = mix(noise(vec2(along.mul(1.3), wp.y.mul(0.15))).y, float(0.5), blurOf(fAlong, 0.8));
           const patina = mix(base, lin(S.patina), clamp(patch.mul(S.patinaShare * 2), 0, S.patinaShare));
           set(patina.mul(float(1).add(seam.mul(S.bright))).mul(float(1).sub(streak.mul(S.streaks))), fin("standingSeam"));
         })
@@ -210,7 +217,7 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
           // Painted steel: welded courses and plates, and rust streaks washed down it.
           const T = M.tank;
           const seams = max(gridLineD(wp.y, fUp, T.course, 0.02), gridLineD(along, fAlong, T.plate, 0.02));
-          const streak = mix(tableNoise(vec2(along.mul(1.6), wp.y.mul(0.12)).add(seed.mul(3))).x, float(0.5), blurOf(fAlong, 0.6));
+          const streak = mix(noise(vec2(along.mul(1.6), wp.y.mul(0.12)).add(seed.mul(3))).x, float(0.5), blurOf(fAlong, 0.6));
           set(base.mul(float(1).sub(seams.mul(T.seamDark))).mul(float(1).sub(streak.mul(T.streaks))), fin("tank"));
         })
         .Else(() => {
@@ -222,7 +229,7 @@ export function materialLook(theme: Theme, i: MaterialInput): MaterialLook {
           const rib = mix(profile, float(0), blurOf(fAlong, S.rib));
           const onWall = is(i.stored, C.metalWall);
           const lap = select(onWall, gridLineD(wp.y, fUp, S.sheet, 0.015), float(0));
-          const weather = tableNoise(vec2(along, wp.y).div(S.weather).add(seed.mul(0.21))).z.sub(0.5);
+          const weather = noise(vec2(along, wp.y).div(S.weather).add(seed.mul(0.21))).z.sub(0.5);
           const c = base.mul(float(1).add(rib.mul(S.ribTone * 2))).mul(float(1).sub(lap.mul(S.lapDark))).mul(float(1).add(weather.mul(S.weatherTone)));
           // A wall's finish is the cladding's, a roof's the roofing's.
           set(c, fin("metalWall"));

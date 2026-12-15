@@ -41,11 +41,13 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { Fn, If, attribute, clamp, dot, float, floor, fract, fwidth, max, mix, mod, positionGeometry, positionLocal, positionWorld, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, attribute, cameraViewMatrix, clamp, dot, float, floor, fract, fwidth, max, mix, mod, normalize, positionGeometry, positionLocal, positionWorld, cameraPosition, screenCoordinate, select, smoothstep, sRGBTransferEOTF, step, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   DynamicDrawUsage,
   Frustum,
   Group,
@@ -81,6 +83,9 @@ import {
   isNear,
   mergeBoxes,
   massesOf,
+  farLookOf,
+  MATERIAL_SLOTS,
+  type FarLook,
   mergeFlats,
   mergeModels,
   KINDS,
@@ -300,6 +305,11 @@ export interface BuildingLayer {
   /** The form chunk `chunk` shows whole, or null. For tests. */
   formOf(chunk: number): BuildingForm | null;
   /**
+   * Draws every chunk in `form`, whatever the band and the distance, or with null as the camera says (M5.5-14). For
+   * tests: the colour check draws one camera in each form to compare a building's colour across the switches.
+   */
+  forceForm(form: BuildingForm | null): void;
+  /**
    * The building whose drawn box `ray` enters first, no further than
    * `limit` along it, or -1 (issue 116): the bulldozer's pick. The page
    * passes where the ray meets the ground, so a building behind a hill is
@@ -328,6 +338,11 @@ export interface BuildingLayer {
   stats(): BuildingStats;
   /** Shows or hides every building: the underground view hides them (M5-09). A hidden building is never picked. */
   setVisible(on: boolean): void;
+  /**
+   * Draws the city band's blocks in their zones' colours, unlit, as while the zoning overlay shows, or in their
+   * buildings' own (M5.5-14). Under the overlay a block is the zone its cells would show.
+   */
+  setZoned(on: boolean): void;
   dispose(): void;
 }
 
@@ -544,7 +559,7 @@ function dulled(colour: Node<"vec3">, use: Node<"float">): Node<"vec3"> {
  * the sky. There are no blinds: a pale blind read as a missing window. The
  * reflection is emitted, not lit, so windows on a wall in shadow still show.
  */
-function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">, bay: Node<"float">, up: Node<"float">, look: Node<"float">, use: Node<"float">) {
+function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">, bay: Node<"float">, up: Node<"float">, look: Node<"float">, use: Node<"float">, far = false) {
   const disuse = disuseOf(use);
   const colour = dulled(base, use);
   // Whole numbers first: the look reaches the fragment a hair either side
@@ -565,7 +580,8 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   // Where a window bay or a floor comes to less than a couple of pixels, the
   // panes fade to the share of the wall they cover, so a far facade has no
   // moiré.
-  const blur = smoothstep(0.25, 0.6, max(fwidth(cellU), fwidth(up)));
+  // A city band block stands for walls it has no facade of (M5.5-14): its panes are always the share they cover.
+  const blur = far ? float(1) : smoothstep(0.25, 0.6, max(fwidth(cellU), fwidth(up)));
   const cover = rect.y.sub(rect.x).mul(rect.w.sub(rect.z));
   // No panes below a wall's first floor: a box of the box form runs its walls' pattern down over its foundations (issue #507),
   // which a slope can bare. No model's own wall has a floor below zero.
@@ -770,7 +786,8 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const tinted = select(isSurface(stored, MATERIAL_CODES.tank), linear(theme.fixed.tank), select(surface.lessThan(0.5), wall, select(surface.lessThan(1.5), roof, select(surface.lessThan(2.5), trim, glass))));
   const lowColour = groundColour(theme, surface, tinted, lot);
   // The house and industrial materials over it at Balanced and High (building-materials.ts, M5.5-12).
-  const material = materialLook(theme, { stored, colour: lowColour, materials, seed: buildingSeed, finish: finishOf(theme, surface, float(0)), sink: rise.sink });
+  // Seeded by the look, as the far forms are, which carry no wall colour to make the shop seed of.
+  const material = materialLook(theme, { stored, colour: lowColour, materials, seed: parts.look, finish: finishOf(theme, surface, float(0)), sink: rise.sink });
   const colour = material.colour;
   // A whole number of window bays along the face, on the lot as this
   // instance stretches it along the face's axis (theme/model.ts, `baysOn`).
@@ -843,6 +860,17 @@ function slotFade(slot: Node<"float">): Node<"float"> {
 }
 
 /**
+ * A far vertex's material byte taken apart (building-lod.ts, `MATERIAL_SLOTS`): the material code it stands for, or 0
+ * where it is none, and its building's packed materials. `byte` is the normal's fourth number, a signed byte over 127.
+ */
+function materialOf(byte: Node<"float">): { stored: Node<"float">; materials: Node<"float"> } {
+  const whole = floor(byte.mul(127).add(0.5));
+  const materials = floor(whole.add(0.5).div(MATERIAL_SLOTS));
+  const slot = whole.sub(materials.mul(MATERIAL_SLOTS));
+  return { stored: select(slot.greaterThan(0.5), slot.add(9), float(0)), materials };
+}
+
+/**
  * The simple form's material: lit as the full models are, each vertex in
  * its surface's colour, with the same window pattern drawn from where it is
  * on its facade (building-lod.ts, `mergeModels`).
@@ -863,13 +891,20 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const use = steps.sub(balcony.mul(BALCONY_USE));
   const kind = packedKind.sub(look.mul(KINDS));
   const up = facade.y.sub(steps.mul(USE_STRIDE));
-  const pattern = patterned(colour, glassColours(theme), kind, facade.x, up, look, use);
-  // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
-  const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
+  // A chunk with a building under construction (issue 136): each vertex's builtAt, its building's height and its own height in its model.
+  const rise = tick ? rising(tick, attribute<"vec3">("mergedRise", "vec3").x, attribute<"vec3">("mergedRise", "vec3").y, attribute<"vec3">("mergedRise", "vec3").z) : null;
+  // Its material and its building's materials ride on the normal's fourth byte (building-lod.ts, `MATERIAL_SLOTS`,
+  // M5.5-14), so the far forms draw the house, industrial and civic materials the full models do (building-materials.ts).
+  const { stored, materials } = materialOf(attribute<"vec4">("normal", "vec4").w);
+  const wallFinish = finishOf(theme, float(SURFACE.wall), float(0));
+  const material = materialLook(theme, { stored, colour, materials, seed: look, finish: wallFinish, sink: rise ? rise.sink : float(0) });
+  const pattern = patterned(material.colour, glassColours(theme), kind, facade.x, up, look, use);
+  // The simple form keeps no surface but its materials: a wall's finish, or its material's, and the glass's on its panes.
+  const own = { roughness: material.roughness, metalness: material.metalness };
+  const finish = { roughness: mix(own.roughness, float(theme.surfaces.glass.roughness), pattern.glassy), metalness: mix(own.metalness, float(theme.surfaces.glass.metalness), pattern.glassy) };
   // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
   // The far forms have no shopfronts (theme/model.ts, `simplify`).
-  // The far forms keep no surface, so no material: issue M5.5-14 draws them in the same materials.
-  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0), balcony);
+  const faced = withFacade(theme, pattern, pattern.colour, finish, own, kind, up, float(0), pattern.seed, material.doors, balcony);
   // A flat roof in its finish's colour, as the full form draws it (roofs.ts, M5.5-13): its roof code rides on the
   // facade number, which a roof has no use for (building-lod.ts, `mergeModels`).
   const flatRoof = kind.lessThan(0.5).and(facesUp());
@@ -882,41 +917,103 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
     m.emissiveNode = vec3(0, 0, 0);
   }
   const shown = kept(objectFade()).greaterThan(0.5);
-  if (!tick) {
+  if (!rise) {
     m.maskNode = shown;
     // Its shadow whole while it fades, as the full form's (`buildingMaterial`).
     m.maskShadowNode = float(1).greaterThan(0);
     return m;
   }
-  // A chunk with a building under construction (issue 136): each vertex's builtAt, its building's height and its own height in its model.
-  const r = attribute<"vec3">("mergedRise", "vec3");
-  const rise = rising(tick, r.x, r.y, r.z);
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
   m.maskNode = shown.and(rise.keep);
   m.maskShadowNode = rise.keep;
   return m;
 }
 
-/**
- * The flat form's material: unlit like the zoning overlay, so a block's
- * colour is its zone's in the legend at every preset, and lifted in the
- * shader as the overlay's cells are, a little higher so a block lies over
- * them.
- */
-function flatMaterial(tick: Node<"float"> | null): MeshBasicNodeMaterial {
-  const m = new MeshBasicNodeMaterial();
-  m.name = tick ? "rising building blocks" : "building blocks";
-  const fill = attribute<"vec4">("mergedColour", "vec4");
+/** How much darker the blocks draw at the preset in use (`BUILDINGS.blockShade`). A uniform: a switch changes no shader. */
+const blockShade = uniform(1);
+
+/** Sets how much darker the blocks draw, for the preset in use (`BUILDINGS.blockShade`). */
+export function setBlockShade(shade: number): void {
+  blockShade.value = shade;
+}
+
+/** A block's lift, its fade and its rise, shared by both of the flat form's materials. */
+function blockShape(m: MeshBasicNodeMaterial | LitMaterial, tick: Node<"float"> | null): void {
   const distance = cameraPosition.distance(positionLocal);
   m.positionNode = positionLocal.add(vec3(0, distance.mul(BUILDINGS.flatLift.perMetre).add(BUILDINGS.flatLift.base), 0));
-  // The alpha byte is the building's use (building-lod.ts, `mergeFlats`).
-  m.colorNode = vec4(dulled(sRGBTransferEOTF(fill.rgb) as unknown as Node<"vec3">, floor(fill.a.mul(255).add(0.5))), 1);
   const shown = kept(varying(slotFade(attribute<"float">("mergedSlot", "float")))).greaterThan(0.5);
   // A block has no height to rise by: one under construction dithers in over the stage its building rises in.
   m.maskNode = tick ? shown.and(dither().lessThan(varying(riseNode(tick, attribute<"vec3">("mergedRise", "vec3").x)).sub(1e-4))) : shown;
   m.polygonOffset = true;
   m.polygonOffsetFactor = -1;
   m.polygonOffsetUnits = -1;
+}
+
+/**
+ * The flat form's material while the zoning overlay shows: unlit like the
+ * overlay, so a block's colour is its zone's in the legend at every preset,
+ * and lifted in the shader as the overlay's cells are, a little higher so a
+ * block lies over them.
+ */
+function zoneBlockMaterial(tick: Node<"float"> | null): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial();
+  m.name = tick ? "rising zoned building blocks" : "zoned building blocks";
+  const fill = attribute<"vec4">("mergedColour", "vec4");
+  // The alpha byte is the building's use (building-lod.ts, `mergeFlats`).
+  m.colorNode = vec4(dulled(sRGBTransferEOTF(fill.rgb) as unknown as Node<"vec3">, floor(fill.a.mul(255).add(0.5))), 1);
+  blockShape(m, tick);
+  return m;
+}
+
+/**
+ * The flat form's material (M5.5-14): a block in its building's own colours, lit as the far forms are, so a building
+ * keeps its colour as the camera pulls back into the city band. A block is the mean of what the box it stands for
+ * shows from there (building-lod.ts, `mergeFlats`): its walls, their windows and their material at the share they
+ * cover, and its roof in its material or its flat roof's finish, mixed by how much of it a camera at the opening
+ * pitch sees. It is lit as that mix faces: up for its roof's share, towards the camera for its walls'.
+ */
+function blockMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
+  const m = litMaterial();
+  m.name = tick ? "rising building blocks" : "building blocks";
+  const fill = attribute<"vec4">("mergedColour", "vec4");
+  const use = floor(fill.a.mul(255).add(0.5));
+  const wallIn = attribute<"vec4">("blockWall", "vec4");
+  const roofIn = attribute<"vec4">("blockRoof", "vec4");
+  const mixIn = attribute<"vec4">("blockMix", "vec4");
+  const wallByte = floor(wallIn.a.mul(255).add(0.5));
+  const wallSlot = floor(wallByte.add(0.5).div(KINDS));
+  const kind = wallByte.sub(wallSlot.mul(KINDS));
+  const roofByte = floor(roofIn.a.mul(255).add(0.5));
+  const roofCodeOf = floor(roofByte.add(0.5).div(MATERIAL_SLOTS));
+  const roofSlot = roofByte.sub(roofCodeOf.mul(MATERIAL_SLOTS));
+  const share = mixIn.x;
+  const look = floor(mixIn.y.mul(255).add(0.5));
+  const materials = floor(mixIn.z.mul(255).add(0.5));
+  const slotCode = (slot: Node<"float">) => select(slot.greaterThan(0.5), slot.add(9), float(0));
+  const wallFinish = finishOf(theme, float(SURFACE.wall), float(0));
+  const roofFinish = finishOf(theme, float(SURFACE.roof), float(0));
+  const at = (c: Node<"vec4">) => sRGBTransferEOTF(c.rgb) as unknown as Node<"vec3">;
+  const wallMaterial = materialLook(theme, { stored: slotCode(wallSlot), colour: at(wallIn), materials, seed: look, finish: wallFinish, sink: float(0), far: true });
+  const roofMaterial = materialLook(theme, { stored: slotCode(roofSlot), colour: at(roofIn), materials, seed: look, finish: roofFinish, sink: float(0), far: true });
+  // A wall at the share of it its panes cover, half way up a floor, a bay along.
+  const pattern = patterned(wallMaterial.colour, glassColours(theme), kind, float(0.5), float(1.5), look, use, true);
+  const wallRough = mix(wallMaterial.roughness, float(theme.surfaces.glass.roughness), pattern.glassy);
+  const wallMetal = mix(wallMaterial.metalness, float(theme.surfaces.glass.metalness), pattern.glassy);
+  const roof = farRoofLook(theme, roofCodeOf, roofCodeOf.greaterThan(0.5), { colour: dulled(roofMaterial.colour, use), roughness: roofMaterial.roughness, metalness: roofMaterial.metalness }, (c) => dulled(c, use));
+  m.colorNode = mix(pattern.colour.mul(BUILDINGS.blockWallLight), roof.colour, share).mul(blockShade);
+  m.emissiveNode = pattern.emissive.mul(float(1).sub(share)).mul(fakedLight);
+  // Fully diffuse: a block's one normal cannot reflect what a box's walls and roof each reflect, and its glass facing
+  // part way up caught the sky the box's walls, facing across, do not.
+  void wallRough;
+  void wallMetal;
+  setSurface(m, 1, 0);
+  if (lookSlice()) m.emissiveNode = vec3(0, 0, 0);
+  // Facing up for its roof and towards the camera across the ground for its walls, in view space.
+  const toCamera = cameraPosition.sub(positionWorld);
+  const across = normalize(vec3(toCamera.x, 0, toCamera.z).add(vec3(0, 0, 1e-5)));
+  const facing = normalize(mix(across, vec3(0, 1, 0), share));
+  m.normalNode = cameraViewMatrix.mul(vec4(facing, 0)).xyz.normalize();
+  blockShape(m, tick);
   return m;
 }
 
@@ -939,6 +1036,8 @@ interface Model {
   top: number;
   /** The boxes the box form draws for it, from its simplified model without its lot ground (building-lod.ts, `massesOf`). */
   masses: readonly Mass[];
+  /** What it shows from afar, for its block in the city band (building-lod.ts, `farLookOf`). */
+  far: FarLook;
   /** Null while no building near the camera uses the model. */
   mesh: InstancedMesh | null;
   tints: InstancedBufferAttribute | null;
@@ -1139,8 +1238,13 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   const material = buildingMaterial(theme, tick);
   const simples = simpleMaterial(theme, null);
   const risingSimples = simpleMaterial(theme, tick);
-  const flats = flatMaterial(null);
-  const risingFlats = flatMaterial(tick);
+  const flats = blockMaterial(theme, null);
+  const risingFlats = blockMaterial(theme, tick);
+  const zonedFlats = zoneBlockMaterial(null);
+  const risingZonedFlats = zoneBlockMaterial(tick);
+  /** Whether the blocks show their zones' colours, as while the zoning overlay shows (`setZoned`). */
+  let zoned = false;
+  const flatMaterialFor = (rising: boolean) => (zoned ? (rising ? risingZonedFlats : zonedFlats) : rising ? risingFlats : flats);
   const scaffolding = scaffoldMaterial(tick, kept);
   const models = new Map<string, Model>();
   /** Whether the models near the camera draw their fences and hedges (`yardDetail`). */
@@ -1185,6 +1289,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   let batchMs = 0;
   let merged = 0;
   let formChanges = 0;
+  /** The form every chunk takes for a test, or null (`forceForm`). */
+  let forced: BuildingForm | null = null;
   /** Buildings re-tinted in place for a change of use since the layer was made (issue M3-17). */
   let retints = 0;
   /** One box reused for every test, so a pick allocates nothing per building. */
@@ -1219,10 +1325,11 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   };
   const warmSimple = mergedMesh("warm-up simple buildings", warmMerged, "simple");
   const warmSlots = new Float32Array(3);
-  const warmFlat = mergedMesh("warm-up blocks", { ...warmMerged, normals: null, facades: null, slots: warmSlots }, "flat");
+  const warmBlocks = new Uint8Array(36);
+  const warmFlat = mergedMesh("warm-up blocks", { ...warmMerged, normals: null, facades: null, slots: warmSlots, blocks: warmBlocks }, "flat");
   const warmRise = new Float32Array(9);
   const warmRisingSimple = mergedMesh("warm-up rising simple buildings", { ...warmMerged, rise: warmRise }, "simple");
-  const warmRisingFlat = mergedMesh("warm-up rising blocks", { ...warmMerged, normals: null, facades: null, rise: warmRise, slots: warmSlots }, "flat");
+  const warmRisingFlat = mergedMesh("warm-up rising blocks", { ...warmMerged, normals: null, facades: null, rise: warmRise, slots: warmSlots, blocks: warmBlocks }, "flat");
   const warmScaffold = scaffoldMeshFor(1);
   warmScaffold.mesh.name = "warm-up scaffolding";
   warmScaffold.mesh.setMatrixAt(0, new Matrix4().makeScale(0, 0, 0));
@@ -1303,12 +1410,19 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     if (a.facades) g.setAttribute("mergedFacade", new BufferAttribute(a.facades, 2));
     if (a.rise) g.setAttribute("mergedRise", new BufferAttribute(a.rise, 3));
     if (a.slots) g.setAttribute("mergedSlot", new BufferAttribute(a.slots, 1));
+    if (a.blocks) {
+      // A block's look, twelve bytes a vertex (building-lod.ts, `mergeFlats`).
+      const look = new InterleavedBuffer(a.blocks, 12);
+      g.setAttribute("blockWall", new InterleavedBufferAttribute(look, 4, 0, true));
+      g.setAttribute("blockRoof", new InterleavedBufferAttribute(look, 4, 4, true));
+      g.setAttribute("blockMix", new InterleavedBufferAttribute(look, 4, 8, true));
+    }
     g.setIndex(new BufferAttribute(a.indices, 1));
     // The flat form is lifted in the shader: the sphere allows for it.
     g.boundingSphere = new Sphere(new Vector3(...a.centre), a.radius + (form === "flat" ? 40 : 0));
     // Simple buildings and boxes share one vertex format and one material.
     // A chunk with a building under construction draws with the rising materials until the last of them is finished.
-    const mesh = new Mesh(g, form === "flat" ? (a.rise ? risingFlats : flats) : a.rise ? risingSimples : simples);
+    const mesh = new Mesh(g, form === "flat" ? flatMaterialFor(!!a.rise) : a.rise ? risingSimples : simples);
     mesh.name = name;
     mesh.matrixAutoUpdate = false;
     mesh.userData["fade"] = 1;
@@ -1344,7 +1458,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const { model: arrays, solid } = detailLast(theme.model(typeId, model, info.width, theme.modelDepth(typeId)));
     const simple = simplify(arrays, BUILDINGS.simplify);
     const top = modelExtent(arrays.positions, arrays.surfaces, GROUND_SURFACES.filter((g) => !DETAIL_SURFACES.includes(g))).maxY;
-    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), far: farLookOf(simple), top, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1806,6 +1920,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         height: p.model.top,
         use: p.use,
         roofCode: p.roof,
+        materials: p.tint.material,
+        far: p.model.far,
       });
       if (ids) ids.push(id);
     }
@@ -1856,7 +1972,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       runs.push({ slot: ch.slot, count: own.length });
     }
     if (items.length > 0) {
-      const arrays = mergeFlats(items);
+      const arrays = mergeFlats(items, theme.fixed);
       const slots = flatSlots(runs);
       let until = 0;
       for (const item of items) if (underConstruction(item.built ?? LONG_AGO, now)) until = Math.max(until, finishedAt(item.built ?? LONG_AGO));
@@ -1865,7 +1981,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       const gi = group.id % FLAT_GROUPS_PER_SIDE;
       const gj = (group.id - gi) / FLAT_GROUPS_PER_SIDE;
       const mesh = mergedMesh(`${MERGED_NAMES.flat} ${gi},${gj}`, { ...arrays, rise, slots }, "flat");
-      const bytes = arrays.positions.byteLength + arrays.colours.byteLength + arrays.indices.byteLength + slots.byteLength + (rise?.byteLength ?? 0);
+      const bytes = arrays.positions.byteLength + arrays.colours.byteLength + (arrays.blocks?.byteLength ?? 0) + arrays.indices.byteLength + slots.byteLength + (rise?.byteLength ?? 0);
       mesh.userData["bytes"] = bytes;
       mesh.userData["fades"] = group.fades;
       mesh.userData["ids"] = Int32Array.from(ids);
@@ -2017,7 +2133,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       }
       ch.near = isNear(c, camera.x, camera.z, ch.near, BUILDINGS.fullRadius, BUILDINGS.fullHysteresis);
       ch.mid = isNear(c, camera.x, camera.z, ch.mid, BUILDINGS.simpleRadius, BUILDINGS.simpleHysteresis);
-      const want = formFor(view.band, ch.near, ch.mid);
+      const want = forced ?? formFor(view.band, ch.near, ch.mid);
       const d = chunkDistance(c, camera.x, camera.z);
       if (!ready(ch, want)) needs.push({ c, ch, d, form: want });
       else if (want !== "full" && staleOf(ch, want)) needs.push({ c, ch, d, form: want });
@@ -2045,7 +2161,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     let fading = 0;
     let waiting = 0;
     for (const ch of chunks.values()) {
-      const want = formFor(view.band, ch.near, ch.mid);
+      const want = forced ?? formFor(view.band, ch.near, ch.mid);
       const shownBefore = ch.fade.shown;
       const { released } = stepFade(ch.fade, want, (form) => ready(ch, form), view.seconds, BUILDINGS.fadeSeconds);
       // A chunk filled for a fade that never started, because another was under way and then the camera left, is freed too.
@@ -2343,6 +2459,15 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     },
     useOf: (id) => placed.get(id)?.use ?? null,
     formOf: (chunk) => chunks.get(chunk)?.fade.shown ?? null,
+    forceForm(form) {
+      forced = form;
+    },
+    setZoned(on) {
+      if (on === zoned) return;
+      zoned = on;
+      const meshes = [warmFlat, warmRisingFlat, ...[...groups.values()].map((g) => g.mesh)];
+      for (const mesh of meshes) if (mesh) mesh.material = flatMaterialFor(!!mesh.geometry.getAttribute("mergedRise"));
+    },
     pick(ray, limit = Infinity) {
       if (!root.visible) return -1;
       let best = -1;
@@ -2432,6 +2557,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       flats.dispose();
       risingSimples.dispose();
       risingFlats.dispose();
+      zonedFlats.dispose();
+      risingZonedFlats.dispose();
       scaffolding.dispose();
     },
   };
