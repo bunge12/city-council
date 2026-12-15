@@ -141,10 +141,17 @@ interface Variant {
 
 // ---- The page ----
 
-/** Back to `VIEWPORT` from waiting small: two frames drawn at full size, with every building still settled. */
+/**
+ * Back to `VIEWPORT` from waiting small, settled at full size. Two animation frames alone were not enough: on a
+ * fast CI runner a WebGPU picture taken then could still be a frame from before the resize, and step 9's frozen
+ * second differed in every pixel. The render settle runs after the frames, since its signal still describes the
+ * small frame until one is drawn at the new size.
+ */
 async function fullSize(page: Page): Promise<void> {
   if (page.viewportSize()?.width === VIEWPORT.width) return;
   await page.setViewportSize(VIEWPORT);
+  await frames(page, 2);
+  await settle(page, { timeout: 300_000 });
   await frames(page, 2);
   await page.waitForFunction(() => document.body.dataset["buildingsSettled"] === "true", null, { timeout: 300_000 });
 }
