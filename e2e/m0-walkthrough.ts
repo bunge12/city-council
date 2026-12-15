@@ -173,9 +173,17 @@ async function coldOpen(page: Page, cdp: CDPSession, url: string): Promise<{ wal
   const start = Date.now();
   await page.goto(url);
   await cityReady(page, 15_000);
-  const wallMs = Date.now() - start;
-  const render = await page.evaluate(() => window.cityCouncil.renderStatus());
+  const { render, origin } = await page.evaluate(() => ({ render: window.cityCouncil.renderStatus(), origin: performance.timeOrigin }));
   if (!render) throw new Error("render status missing after ready");
+  // From just before the test asked for the page to the moment the page marked
+  // itself ready, on the machine's clock: everything before navigation start
+  // counts, but not how long the test took to notice. `waitForFunction` polls
+  // on animation frames, and right after ready the page starts its graphics
+  // (`startGraphics`), so on a software WebGPU adapter the next frame can be
+  // seconds away. Reading the time after the wait put that frame in the
+  // figure: 2.3 to 4.5 s over the in-page time on some WebGPU runs, about 1 s
+  // on the rest, with the page itself ready in 1.4 to 2.4 s (#811, #736).
+  const wallMs = Math.round(origin + render.readyMs - start);
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: false });
   return { wallMs, readyMs: render.readyMs };
