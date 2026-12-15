@@ -78,7 +78,19 @@ M5, traffic, is done:
 - Traffic and industry sounds at street level and a city hum further out
 - Scale checks of the routing on the three test cities, the largest with 500,000 residents
 
-M5.5, the look, is in progress: the city made to look real in daylight, with no change to the sim. It has 19 issues, worked in five layers: light and atmosphere first, then the ground, the buildings, what moves, and the interface. A look lab draws a fixed set of scenes at every preset, so each change shows before and after. One downtown block and one street of houses are taken to the full look first, for the project owner to approve before the rest starts. Low stays bare, Balanced gets most of the look, and High all of it. The spec is [docs/milestones/M5_5.md](docs/milestones/M5_5.md).
+M5.5, the look, is done. The city looks real in daylight, with no change to the sim:
+
+- Three graphics presets: Low stays bare and fast, Balanced has most of the look, High all of it. Choosing one switches it without a reload, and the city keeps drawing while its shaders compile
+- A sky that lights the city, haze, filmic tone mapping, ambient occlusion and sun shadows in cascades that do not crawl, with physically based materials
+- Worn asphalt and faded paint, kerbs and lighter sidewalks, meadow, scrub, rock and sand on the terrain, and water tinted by its depth, with waves at High on WebGPU
+- House lots with lawns, drives, paths, fences and hedges, car parks with painted bays, factory yards and plazas, street trees, hydrants and parked cars
+- Curtain walls and masonry facades, shopfronts with awnings and signs, house and industrial materials, roofs in gravel, membrane and tar with their kits, cornices and balconies near the camera, and rooms behind the glass at High
+- Far buildings in the same colours, construction sites and City Hall in the new look
+- Clouds and their shadows, smoke from factory stacks, and trees that sway at High
+- One style for the interface: a type scale, Lucide icons and one panel style
+- A look lab that draws fixed scenes at every preset on both backends, so each change to the look shows before and after
+
+M5.6, interchange and roundabout tools, is next.
 
 ## Roadmap
 
@@ -92,8 +104,8 @@ Fourteen milestones, built in order. There are no dates. The full table, with th
 | M3 | Demand | Done |
 | M4 | Economy | Done |
 | M5 | Traffic | Done |
-| M5.5 | Look | In progress |
-| M5.6 | Interchange and roundabout tools | |
+| M5.5 | Look | Done |
+| M5.6 | Interchange and roundabout tools | Next |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
 | M8 | Services | |
@@ -138,15 +150,14 @@ The whole plan rests on one rule. `sim` takes commands and produces state, and i
 
 ## Credits
 
-The look is heading toward [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT licensed, and some of its code is ported here: the sky and the haze (`packages/client/src/render/sky.ts`), the post-processing and its screen space reflections (`pipeline.ts`), the water and its wave texture (`water.ts`), the trees with canopies (`trees.ts`), the asphalt, sidewalks and road paint (`road-materials.ts`), the facades and the rooms behind the glass (`facades.ts`), the value noise its shaders share (`noise.ts`), and the vertical slice's materials (`look-slice.ts` and `look-slice-materials.ts`), all beside it. Each ported file keeps its MIT notice and says what changed. The sky's model is three.js's SkyMesh (the Preetham model), which Slop New York draws, ported to our own shader without its clouds.
+The look follows [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT licensed, and some of its code is ported here: the sky and the haze (`packages/client/src/render/sky.ts`), the post-processing and its screen space reflections (`pipeline.ts`), the water and its wave texture (`water.ts`), the trees with canopies (`trees.ts`), the asphalt, sidewalks and road paint (`road-materials.ts`), the facades and the rooms behind the glass (`facades.ts`), the value noise its shaders share (`noise.ts`), the sky's light (`sky-light.ts`), car paint (`car-meshes.ts`) and the shopfronts in the North American theme's generators. Each ported file keeps its MIT notice and says what changed, and the license in full is `packages/client/src/render/slop-newyork-license.txt`. The sky's model is three.js's SkyMesh (the Preetham model), which Slop New York draws, ported to our own shader without its clouds.
 
 The interface's icons are from [Lucide](https://lucide.dev), ISC licensed, through `lucide-react`. The icons Lucide has no match for, the road tool, the bulldozer, the road types, the drawing modes and the underground view, are drawn in its stroke in `packages/client/src/ui/icons.tsx`.
 
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestone in progress: [docs/milestones/M5_5.md](docs/milestones/M5_5.md)
-- The ones before it: [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
+- The milestones so far: [M5.5](docs/milestones/M5_5.md), [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 MIT licensed.

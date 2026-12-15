@@ -110,9 +110,7 @@ import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "./config";
 import { MATERIAL_PACKS, STYLES, lookFor, tintFor, type Tint } from "./building-tint";
 import { materialLook } from "./building-materials";
 import { LONG_AGO, finishedAt, riseNode, rising, scaffoldMaterial, siteGeometry, tickUniform, underConstruction } from "./construction";
-import { lookSlice } from "./look-slice";
 import { fakedLight, litMaterial, setSurface, type LitMaterial } from "./materials";
-import { buildingSurface } from "./look-slice-materials";
 import { facadeLook, shopSeed } from "./facades";
 import { facesUp, farRoofLook, flatRoofLook, roofCode } from "./roofs";
 import { SHADOW_UNFADED } from "./shadow-cascades";
@@ -611,7 +609,7 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
   return {
     colour: mix(colour, opening, pane),
     emissive: glass.sky.mul(glassy.mul(high.mul(0.6).add(0.4)).mul(BUILDINGS.glass.reflection).mul(disuse.glass)),
-    // For the vertical slice (look-slice-materials.ts): how much is glass and how much a door, and the building's seed.
+    // How much is glass and how much a door, and the building's seed.
     glassy,
     door: select(door, pane, 0),
     seed,
@@ -817,22 +815,6 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   setSurface(m, roofed.roughness, roofed.metalness);
-  if (lookSlice()) {
-    // The vertical slice (M5.5-02): the slice's own surfaces, and the glass lit by the environment, not emitted. Its
-    // walls are the facade shaders' now (M5.5-11).
-    const s = buildingSurface(surface, mix(pattern.colour, bays, painted));
-    // Walls and shopfronts are the facade shaders' (facades.ts), the house and industrial materials are
-    // building-materials.ts's, and flat roofs the roofs' (roofs.ts).
-    const isWall = surface
-      .lessThan(0.5)
-      .or(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)))
-      .or(stored.greaterThan(MATERIAL_CODES.cladding - 0.5).and(stored.lessThan(MATERIAL_CODES.tank + 0.5)))
-      .or(isSurface(stored, MATERIAL_CODES.stone).or(isSurface(stored, MATERIAL_CODES.copper)))
-      .or(flatRoof);
-    m.colorNode = select(isWall, roofed.colour, s.colour);
-    m.emissiveNode = vec3(0, 0, 0);
-    setSurface(m, select(isWall, roofed.roughness, s.roughness), select(isWall, roofed.metalness, s.metalness));
-  }
   // After the instance's matrix, which turns about y only, so down is down.
   m.positionNode = positionLocal.sub(vec3(0, rise.sink, 0));
   // A mask and not an opacity, so a fading form leaves the pixels the other form takes.
@@ -920,10 +902,6 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   m.colorNode = roofed.colour;
   m.emissiveNode = pattern.emissive.mul(fakedLight);
   setSurface(m, roofed.roughness, roofed.metalness);
-  if (lookSlice()) {
-    // The vertical slice (M5.5-02): glass lit by the environment, not emitted.
-    m.emissiveNode = vec3(0, 0, 0);
-  }
   const shown = kept(objectFade()).greaterThan(0.5);
   if (!rise) {
     m.maskNode = shown;
@@ -1015,7 +993,6 @@ function blockMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   void wallRough;
   void wallMetal;
   setSurface(m, 1, 0);
-  if (lookSlice()) m.emissiveNode = vec3(0, 0, 0);
   // Facing up for its roof and towards the camera across the ground for its walls, in view space.
   const toCamera = cameraPosition.sub(positionWorld);
   const across = normalize(vec3(toCamera.x, 0, toCamera.z).add(vec3(0, 0, 1e-5)));

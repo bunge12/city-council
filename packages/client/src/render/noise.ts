@@ -1,7 +1,7 @@
 // Value noise for the shaders, from a table: a fixed 256 x 256 lattice of
 // random values in four channels, read through a texture. It needs no sin,
 // so two machines draw the same pattern. Ported from Slop New York's
-// js/tsl-materials.js by the vertical slice (M5.5-02, look-slice-materials.ts,
+// js/tsl-materials.js by the vertical slice (M5.5-02,
 // which has the license), and moved here when the ground cover (M5.5-08) came
 // to use it as well.
 
@@ -45,7 +45,7 @@ export function tableCell(i: Node<"vec2">) {
   return texture(noiseTable(), fract(i.mul(1 / NOISE_TABLE)).add(0.5 / NOISE_TABLE)).level(float(0));
 }
 
-/** Anti-aliased repeating line every `period` along `coord`, `halfWidth` either side of it. From Slop New York's js/tsl-materials.js (look-slice-materials.ts has the license). */
+/** Anti-aliased repeating line every `period` along `coord`, `halfWidth` either side of it. From Slop New York's js/tsl-materials.js (slop-newyork-license.txt has the license). */
 export function gridLine(coord: Node<"float">, period: number, halfWidth: number): Node<"float"> {
   return gridLineD(coord, fwidth(coord), period, halfWidth);
 }

@@ -13,13 +13,12 @@
 // value that needs a screen derivative is taken before the branch.
 //
 // The vertical slice (M5.5-02) drew the asphalt, the flags and the paint
-// with `?look=slice` only; they serve every road now and left
-// look-slice-materials.ts.
+// with `?look=slice` only; they serve every road now.
 //
 // The asphalt's patches, cracks and tar snakes, the sidewalk's flags and the
 // paint's wear are ported from Slop New York
 // (https://github.com/mrdoob/slop-newyork), js/tsl-materials.js, MIT License,
-// Copyright (c) 2026 Mr.doob (the license in full in look-slice.ts). Changed:
+// Copyright (c) 2026 Mr.doob (the license in full in slop-newyork-license.txt). Changed:
 // typed for three.js 0.187's TSL; its noise2D and hash2D (a hash through sin)
 // replaced by the noise table (noise.ts), which needs no sin; no wetness,
 // puddles, potholes, manholes, chewing gum, stone chips, relief or bump

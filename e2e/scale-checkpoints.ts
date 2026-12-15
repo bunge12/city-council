@@ -42,6 +42,12 @@ import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../pac
 // and everything else, the street shot at Balanced in the traffic figures
 // included, the other half.
 //
+// The M5.5 close-out (M5.5-18, #671) measures High the same way, in
+// scale-checkpoints-<residents>-high.spec.ts, and both write each band's
+// passes, full-screen passes and render target memory beside its draw calls
+// and triangles, and the time from the first frame at Low to the preset's
+// switch.
+//
 // In the perf project: CI runners have no GPU and draw in software, so the
 // figures are the runner's and only a gross regression fails. checkBands
 // holds the tab to the PRD's 500 MB.
@@ -57,7 +63,7 @@ declare const window: {
       stats: { timings: readonly SystemTiming[] };
       segmentTrips(segment: number, period: number): Promise<{ result: { ok: boolean } }>;
     };
-    view: Promise<{ renderer: unknown; trafficShown(): boolean; setPreset(preset: string): void }>;
+    view: Promise<{ renderer: unknown; trafficShown(): boolean; setPreset(preset: string): Promise<void> }>;
     cars(): { target: number; cars: readonly unknown[] };
     sendCommand(type: string, payload: unknown): { ok: boolean };
     saveNow(): Promise<{ lastSave: { tick: number } | null; saveError: string | null }>;
@@ -207,16 +213,27 @@ export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents
   checkBands(low);
 }
 
-/** Frame time, draw calls and the tab's memory in each zoom band at Balanced on the scale city of `residents`, with the page at `WAIT_VIEWPORT`. */
-export async function scaleCheckpointsBalanced(page: Page, testInfo: TestInfo, residents: ScaleCityResidents): Promise<void> {
+/**
+ * Frame time, draw calls, triangles, passes, render target memory and the tab's memory in each zoom band at
+ * `preset` on the scale city of `residents`, with the page at `WAIT_VIEWPORT`, and how long the preset took to
+ * switch on from Low once the city's first frame was up (M5.5-18, #671): the shaders it compiles while the page
+ * keeps drawing at Low, as a player who picks it in the settings waits for them.
+ */
+export async function scaleCheckpointsAt(page: Page, testInfo: TestInfo, residents: ScaleCityResidents, preset: "balanced" | "high"): Promise<void> {
   const label = residents.toLocaleString("en");
+  const name = preset === "high" ? "High" : "Balanced";
   const { bytes } = moneyScaleCityFile(residents);
   const bands = scalePoses();
   const openMs = await openScaleCity(page, residents, bytes);
-  const balanced: Record<string, BandReport> = await measureBands(page, testInfo, "balanced", bands, `scale city of ${label}`);
-  await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents, at Balanced`, `scale-checkpoints-${residents}-balanced.json`, { openMs, balanced });
-  bandFigures(`scale-checkpoints-${residents}-balanced`, `scale city of ${label}, Balanced`, balanced);
-  checkBands(balanced);
+  const switchMs = await page.evaluate(async (p) => {
+    const t0 = performance.now();
+    await (await window.cityCouncil.view).setPreset(p);
+    return Math.round(performance.now() - t0);
+  }, preset);
+  const measured: Record<string, BandReport> = await measureBands(page, testInfo, preset, bands, `scale city of ${label}`);
+  await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents, at ${name}`, `scale-checkpoints-${residents}-${preset}.json`, { openMs, switchMs, [preset]: measured });
+  bandFigures(`scale-checkpoints-${residents}-${preset}`, `scale city of ${label}, ${name}`, measured);
+  checkBands(measured);
 }
 
 /**

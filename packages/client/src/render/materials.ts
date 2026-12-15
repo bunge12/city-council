@@ -14,7 +14,7 @@
 // compiles once and a switch back finds the other ready.
 //
 // Taken from the vertical slice's `litMaterial` and `setSurface`
-// (look-slice.ts, M5.5-02), which made the physically based material only
+// (M5.5-02), which made the physically based material only
 // with `?look=slice`.
 
 import { float, Fn, uniform } from "three/tsl";

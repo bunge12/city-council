@@ -12,9 +12,7 @@ import { Color, DataTexture, LinearFilter, RedFormat, UnsignedByteType } from "t
 import type { Node } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { DECOR, MATERIALS } from "./config";
-import { lookSlice } from "./look-slice";
 import { litMaterial, setFinish, type LitMaterial } from "./materials";
-import { natural } from "./look-slice-materials";
 import { coverColour } from "./ground-cover";
 
 /** Vertex attribute holding the surface height a vertex belongs to. See `ChunkGeometry`. */
@@ -135,7 +133,7 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const material = litMaterial();
   setFinish(material, MATERIALS.terrain);
   // The vertical slice (M5.5-02) mutes the greens and mottles them, under the water's bed.
-  const colour = mix(lookSlice() ? natural(land) : land, bed, underwater);
+  const colour = mix(land, bed, underwater);
   material.colorNode = faded ? mix(colour, rgb(faded.to), faded.amount) : colour;
   material.name = faded ? "terrain faded" : "terrain";
   material.addEventListener("dispose", () => {

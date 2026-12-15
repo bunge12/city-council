@@ -38,7 +38,7 @@
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/post-processing.js, MIT License, Copyright (c) 2026 Mr.doob (the
-// notice is in look-slice.ts, which first ported it). Changed: three.js
+// notice is in slop-newyork-license.txt). Changed: three.js
 // 0.187's RenderPipeline with its GTAO and denoiser in place of the
 // occlusion Slop New York passes in; no vignette; the overlays drawn over
 // the grade; tone mapping in the pipeline's own output node rather than the

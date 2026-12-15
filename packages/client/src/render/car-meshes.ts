@@ -11,7 +11,7 @@
 //
 // The paint and the glass are ported from Slop New York
 // (https://github.com/mrdoob/slop-newyork), js/cars.js, MIT License,
-// Copyright (c) 2026 Mr.doob; the license in full in look-slice.ts. Changed:
+// Copyright (c) 2026 Mr.doob; the license in full in slop-newyork-license.txt. Changed:
 // only its paint (the white held back, a metallic flop, the clear coat's
 // roughness and metalness with Fresnel) and its glass (a dark cabin under a
 // green-grey tint giving way to the reflection at a glancing view), on boxes

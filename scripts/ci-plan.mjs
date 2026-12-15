@@ -40,8 +40,13 @@ const read = (path) => readFileSync(join(rootDir, path), "utf8");
 // The newest milestone: the one being built. A pull request runs its
 // walkthrough on both backends, and deploy.yml walks it against the public
 // address. When a new milestone starts, add its walkthrough to WALKTHROUGHS
-// and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number.
-export const NEWEST_MILESTONE = 5;
+// and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number. A
+// milestone between two others has a fractional number, as M5.5 has: ids
+// and file names write its dot as a dash (`milestoneId`).
+export const NEWEST_MILESTONE = 5.5;
+
+/** A milestone as runner ids write it: `5` for M5, `5-5` for M5.5. */
+export const milestoneId = (milestone) => String(milestone).replace(".", "-");
 
 // Each milestone's walkthrough: its spec file (for M0, the WebGL 2 one), the title of each backend's
 // test as Playwright lists it, and the minutes its WebGL 2 test takes on a
@@ -62,6 +67,9 @@ export const WALKTHROUGHS = [
   // and timed out in the nightly run (#774).
   { milestone: 4, spec: "m4-walkthrough.spec.ts", webgpu: ["M4 walkthrough on WebGPU, the new city", "M4 walkthrough on WebGPU, the towns"], webgl: "M4 walkthrough on WebGL", webglMinutes: 14 },
   { milestone: 5, spec: "m5-walkthrough.spec.ts", webgpu: "M5 walkthrough on WebGPU", webgl: "M5 walkthrough on WebGL", webglMinutes: 7 },
+  // M5.5 on WebGPU is three tests (#671): on a 4-core container its
+  // fourteen steps took 35 minutes on software WebGPU, and 7.5 on WebGL 2.
+  { milestone: 5.5, spec: "m5-5-walkthrough.spec.ts", webgpu: ["M5.5 walkthrough on WebGPU, the presets and the places", "M5.5 walkthrough on WebGPU, life and the bands", "M5.5 walkthrough on WebGPU, a building site, the interface and the reload"], webgl: "M5.5 walkthrough on WebGL", webglMinutes: 15 },
 ];
 
 /** A runner's minutes when it names none, the e2e job's limit before #558. */
@@ -132,6 +140,12 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // limit of 26 minutes a third of 80.
   { id: "walkthrough-m5-webgpu", milestone: 5, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m5-webgl", milestone: 5, backends: ["webgl"], timeout: 80, limit: 68 },
+  // The M5.5 walkthrough (#671) opens the look lab's city and takes it
+  // through the three presets, five places, the clock, the bands, a building
+  // site and a reload. Its WebGPU variant is three tests, and every runner list
+  // gives each a runner of its own (`splitTests`), with M4's and M5's limits.
+  { id: "walkthrough-m5-5-webgpu", milestone: 5.5, backends: ["webgpu"], timeout: 80, limit: 68 },
+  { id: "walkthrough-m5-5-webgl", milestone: 5.5, backends: ["webgl"], timeout: 80, limit: 68 },
 ];
 
 /** A title as a regular expression that matches only it. Playwright's -g ignores case. */
@@ -165,7 +179,7 @@ export function olderWebglRunner(newest = NEWEST_MILESTONE) {
   const limit = Math.ceil(plan + 2 * longestMinutes + 2);
   const timeout = Math.max(limit + 3, Math.ceil(3 * longestMinutes));
   return {
-    id: `walkthrough-m0-m${newest - 1}-webgl`,
+    id: `walkthrough-m0-m${milestoneId(older[older.length - 1]?.milestone ?? 0)}-webgl`,
     project: "walkthrough",
     args: "--no-deps --workers=1",
     timeout,
@@ -195,7 +209,7 @@ export function mainRunners() {
  * M3 walkthrough on WebGPU alone.
  */
 export function pullRequestRunners() {
-  const newest = MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone === NEWEST_MILESTONE).map(walkthroughRunner);
+  const newest = MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone === NEWEST_MILESTONE).flatMap((r) => splitTests(walkthroughRunner(r)));
   const older = olderWebglRunner();
   return [...CHROMIUM, ...ROADS, ...newest, ...(older ? [older] : [])];
 }
@@ -209,10 +223,14 @@ export function pullRequestRunners() {
 export function nightlyRunners() {
   // A walkthrough of more than one WebGPU test gets a runner for each (#774).
   return MAIN_WALKTHROUGH_RUNNERS.filter((r) => r.milestone < NEWEST_MILESTONE && r.backends.includes("webgpu")).flatMap((r) => {
-    const runner = walkthroughRunner({ ...r, id: `walkthrough-m${r.milestone}-webgpu`, backends: ["webgpu"] });
-    if (runner.tests.length === 1) return [runner];
-    return runner.tests.map((title, i) => ({ ...runner, id: `${runner.id}-${i + 1}`, grep: escape(title), tests: [title] }));
+    return splitTests(walkthroughRunner({ ...r, id: `walkthrough-m${milestoneId(r.milestone)}-webgpu`, backends: ["webgpu"] }));
   });
+}
+
+/** A runner of more than one test as a runner for each, `-1`, `-2` and so on after its id (#774), each with its limits. */
+function splitTests(runner) {
+  if (runner.tests.length === 1) return [runner];
+  return runner.tests.map((title, i) => ({ ...runner, id: `${runner.id}-${i + 1}`, grep: escape(title), tests: [title] }));
 }
 
 /**
@@ -369,6 +387,11 @@ export function checkProblems() {
   }
   if (older && older.tests.some((t) => !WALKTHROUGHS.some((w) => w.webgl === t && w.milestone < NEWEST_MILESTONE))) problems.push("ci-plan self-test: the older milestones' runner runs more than their WebGL 2 tests");
   if (!new RegExp(older?.grep ?? "^$", "i").test("M0 walkthrough (webgl)") || new RegExp(older?.grep ?? "", "i").test("M0 walkthrough (webgpu)")) problems.push("ci-plan self-test: the older milestones' -g pattern does not pick M0 on WebGL 2 alone");
+  // A fractional milestone (M5.5) writes its dot as a dash in every id, which names jobs and artifacts.
+  for (const r of [...mainRunners(), ...nightlyRunners(), ...deployRunners()]) {
+    if (!/^[a-z0-9-]+$/.test(r.id)) problems.push(`ci-plan self-test: runner id ${r.id} has more than letters, digits and dashes`);
+  }
+  if (older && older.id !== `walkthrough-m0-m${milestoneId(WALKTHROUGHS.filter((w) => w.milestone < NEWEST_MILESTONE).at(-1)?.milestone ?? 0)}-webgl`) problems.push(`ci-plan self-test: the older milestones' runner ${older.id} does not name the last milestone before M${NEWEST_MILESTONE}`);
   const deploy = deployRunners();
   if (deploy.length !== 2 || deploy[0]?.tests.length !== 2 || deploy[1]?.tests.join() !== WALKTHROUGHS.find((w) => w.milestone === NEWEST_MILESTONE)?.webgl) problems.push(`ci-plan self-test: deploy should walk M0 on both backends and M${NEWEST_MILESTONE} on WebGL 2, not ${ids(deploy)}`);
   return problems;

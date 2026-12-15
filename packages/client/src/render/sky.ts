@@ -10,9 +10,8 @@
 // and the haze's colours are the sky's own and the unit tests can check them
 // (test/sky.test.ts).
 //
-// The sky's light on the city, a baked environment map, stays in the
-// vertical slice (look-slice.ts) until issue M5.5-05, since the Lambert
-// materials drawn today have no specular light to take it.
+// The sky's light on the city, a baked environment map, is sky-light.ts's
+// (M5.5-05).
 //
 // Ported from Slop New York (https://github.com/mrdoob/slop-newyork),
 // js/lighting.js, MIT License, Copyright (c) 2026 Mr.doob: its midday sky's
