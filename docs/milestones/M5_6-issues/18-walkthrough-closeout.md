@@ -12,6 +12,7 @@ The M5.6 exit test runs automatically, every template has a replay fixture, the 
 - The walkthrough wired into CI as the newest milestone's, so pull requests run it on both backends and `deploy.yml` walks it against the public address: an entry in `WALKTHROUGHS` and the main runners in `scripts/ci-plan.mjs`, and `NEWEST_MILESTONE = 5.6`. The M5.5 walkthrough becomes an older one, on WebGL 2 on pull requests and on WebGPU nightly
 - Step 16: the walkthrough's log replays in Node to the page's hash, and a version 50 save opens at the new widths
 - Step 17's sim tests, named in the exit test, pass in CI
+- A sim test builds a diamond, a trumpet and a cloverleaf from their generators on the 50,000 resident scale city's highway, where the PRD's exit test puts them, each at the price its plan gave
 - A replay fixture for each template: diamond, trumpet under and over, directional T, cloverleaf and roundabout, and one for a custom road type, a widening that takes buildings and a road pair. Most come from their own issues. This issue checks the set is whole and adds what is missing
 - The scale checks, on the cities of 50,000, 200,000 and 500,000 residents:
   - the step that applies a widening at the cap, a road pair, a built cloverleaf plan and a `CreateRoadType`, against the 20 ms tick

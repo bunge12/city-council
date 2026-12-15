@@ -28,7 +28,7 @@ Two more templates: a directional T where a highway ends on another, and a clove
 - [ ] Tests for the options: a cloverleaf with one loop dropped, a directional T with its ramps moved along the through highway
 - [ ] Tests refuse a cloverleaf where the highways share a level, and a directional T with no third level, each with its reason
 - [ ] A randomised test over angles and offsets inside the fit rules finds every plan builds
-- [ ] A Playwright test drafts a cloverleaf, drops one loop, builds the rest at the cost shown, and switches a T's draft between trumpet and directional T
+- [ ] A Playwright test drafts a cloverleaf, drops one loop, builds the rest with the sim paused at the cost shown, and switches a T's draft between trumpet and directional T
 - [ ] A replay fixture for each template
 - [ ] Browser evidence of each draft and each built template at street and district zoom, published as an artifact and linked on the pull request
 

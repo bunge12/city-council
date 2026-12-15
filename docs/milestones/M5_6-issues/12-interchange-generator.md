@@ -8,10 +8,10 @@ A function in the sim reads the roads at a point and returns an interchange as a
 
 ## Scope
 
-- A generator, exported from the sim's entry file, that takes the state, a point and options, and returns either plan items or a refusal with its reason. It is pure, adds nothing to state, and uses only the arithmetic rule 6 allows: no `Math.sin`, `Math.atan2` or `Math.pow`. Angles are compared through dot and cross products
+- A generator, exported from the sim's entry file, that takes the state, a point and options, and returns either plan items or a refusal with its reason. It can also be given one road that is not built yet and reads it as if it were, so issue 14's offer can draft from a highway the player is still drawing. It is pure, adds nothing to state, and uses only the arithmetic rule 6 allows: no `Math.sin`, `Math.atan2` or `Math.pow`. Angles are compared through dot and cross products
 - It reads what meets at the point: which roads are highways, their levels, their directions and the angle between them, and says which templates fit
 - **The fit rules.** Both roads are near straight through the template's footprint, and they meet between about 60 and 120 degrees. Outside that the generator refuses with the reason. "Near straight" is a figure in the balance file
-- **Diamond.** A highway crossing a street or an avenue on another level gets four one-way ramps. `diamondInterchange` moves from a fixed layout at a point to this generator, and the tests, fixtures, benches and walkthrough cities that call it keep working
+- **Diamond.** A highway crossing a street or an avenue on another level gets four one-way ramps. `diamondInterchange` stays what it is: a fixed layout that builds a street, a highway and four ramps on empty ground, which `scale.ts`, the ramp tests, a save test and `e2e/highway-ramps.spec.ts` rely on. A test builds its street and highway, runs the generator at the crossing, and finds the same four ramps, or the pull request says where they differ and why
 - **Trumpet.** A highway ending on another gets two slip ramps for the near-side turns, a 270 degree loop and an outer ramp for the two turns that cross the through highway. The plan removes the end of the ending highway back to where the ramps leave it. The crossing ramps take the level the options name. Choosing the level, and the options a player sees, are issue 14
 - Each ramp is the highway ramp type, one way, drawn in the direction its traffic goes, and joins the carriageway its traffic uses (M5-32). A two-lane ramp may be a one-way highway if issue 04 has landed
 - **Options the generator takes**, for the tool's handles: the template, how far along each road the ramps leave and land, which ramps to keep, the side the loop is on, and under or over
@@ -35,7 +35,7 @@ A function in the sim reads the roads at a point and returns an interchange as a
 - [ ] Tests for each option: a ramp dropped, the loop on the other side, the ramps moved along a road, the crossing ramps under and over
 - [ ] A randomised test over angles, levels and offsets inside the fit rules, by the state's generator, finds every plan builds
 - [ ] The generator returns the same items on two runs and across a save and load
-- [ ] `ramps.json` and any fixture that used `diamondInterchange` recorded again if their roads moved, with the reason
+- [ ] `diamondInterchange`'s callers untouched. If its lengths have to move for the generator to match, `ramps.json` and the scale cities are recorded again, with the reason
 - [ ] The bench times the generator at a point on the 30,000 segment city against the tool's frame, since the tool calls it on hover
 
 ## Notes

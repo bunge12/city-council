@@ -18,7 +18,7 @@ A panel where the player builds a road type by filling slots, sees what it will 
 - The built-in types are listed too and open in the panel read-only, as a start for a new type: "Copy" fills the slots from one
 - The panel says, beside Save, that a type cannot be changed once saved
 - Keyboard use, labels and focus as the other panels have. The keyboard help lists the key that opens it
-- A saved type is offered by the road tool, the upgrade tool and plan mode at once, with an icon drawn from its row
+- A saved type is offered by the road tool, the upgrade tool and plan mode at once, with an icon drawn from its row. The client reads the table from its copy of the state: the renderer, the previews, the readouts and the cost panel look a type up there as they look up a built-in one, and a road of a custom type draws from its row as soon as it is built
 
 ## Out of scope
 

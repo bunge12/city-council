@@ -1,6 +1,6 @@
 # M5.6-14: The same-level T and "Make interchange"
 
-Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 12, 13.
+Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 04, 09, 12, 13.
 
 ## Goal
 
@@ -13,9 +13,9 @@ A highway that ends on another at the same level, which leaves a wide slab of as
   - Over is the default for highways on the ground
   - For highways at elevated level 2 the ramps go under at elevated level 1 or the ground. For a highway in a tunnel the generator refuses with the reason
 - The tool shows "Under" and "Over" where both clear, and the side the loop is on. Where one does not clear, for a building, water or another road in the way, it is disabled with the reason
-- The cut back: the plan removes the ending highway from the junction to where its ramps leave it, and the junction node goes with it, so the through highway is one unbroken road again
+- The cut back: the plan removes the ending highway from the junction to where its ramps leave it. A bulldoze never merges two segments, so the old node stays as a joint between two pieces of the through highway. A joint of two roads is not a junction and has no delay
 - A through highway built as a pair of one-way highways works as a single highway does: each ramp joins the carriageway its traffic uses
-- The road tool's offer. When a highway being drawn ends on another highway, the preview shows "Make interchange" at the new junction. Taking it builds the highway and opens issue 13's draft at that junction. Ignoring it builds the junction as before, unless the decision below refuses it
+- The road tool's offer. When a highway being drawn ends on another highway, the preview shows "Make interchange" at the new junction. Taking it opens issue 13's draft with the new highway in it, read by the generator as a road not yet built (issue 12), so the slab is never built. Ignoring it builds the junction as before, unless the decision below refuses it
 - **The open decision**, settled by the project owner before this issue starts: whether `BuildRoad` refuses a new same-level junction of two highways and points to the tool, leaving those in saved cities as they are, or allows it with a delay the size of a signal's. The proposal is to refuse. Whichever is chosen goes into the PRD in place of its "Open" paragraph
 
 ## Out of scope
@@ -27,7 +27,7 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 ## Done when
 
 - [ ] Tests generate and build the trumpet at a same-level T on the ground, at elevated level 1 and at elevated level 2, under and over where each clears, and find the clearance between every pair of surfaces at least 6.5 m
-- [ ] A test finds the through highway one road with no junction left where the T was, and a route for all four turns
+- [ ] A test finds no junction left where the T was, no delay charged at the joint, and a route for all four turns
 - [ ] A test with a building under the default level's ramp finds the other level offered, and a test with neither clear refuses with the reason
 - [ ] A test of the same T on a through highway made of two one-way highways
 - [ ] Tests for the decision: the refusal with its reason through `BuildRoad`, `BuildRoadPair` and a plan's build, and an old save with such a junction loading and routing as before. Or, if the delay is chosen, the junction's delay
@@ -37,6 +37,6 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 
 ## Notes
 
-If new same-level junctions are refused, the outside connections and the scale cities must not have one, and the M5 walkthrough city must still build from its commands. Search the fixtures before changing the rule.
+If new same-level junctions are refused, nothing built from commands may hold one: the outside connections, the scale cities, the M5 walkthrough city and the M5.6 walkthrough city. Search the fixtures before changing the rule. Exit test step 9 needs a same-level T that already stands, so under the refusal the walkthrough opens that part from a save written before the rule, which also shows that old saves keep theirs. Step 10 then runs through the offer.
 
-The offer builds the highway first so the generator has a real junction to read. If the refusal is chosen, the offer becomes the only way through, and the highway and the draft's plan go in together.
+Under the refusal the offer is the only way to end one highway on another, and the highway goes in with the draft.

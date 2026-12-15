@@ -1,6 +1,6 @@
 # M5.6-16: The roundabout generator and tool
 
-Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 11, 13.
+Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 04, 11, 13.
 
 ## Goal
 
@@ -37,6 +37,6 @@ The player hovers a ground junction and one click replaces it with a roundabout:
 
 ## Notes
 
-A circle from quadratic curves is close, not exact. Four arcs are within about a quarter of a metre at the smallest radius. Use as many as keep each arc inside the ring type's curve radius, and check that the pieces between arms pass `minLength` at five arms on the smallest ring. If they cannot, five arms need a larger smallest radius, and the tool says so.
+A circle from quadratic curves is close, not exact, and each curve is tighter in its middle than the circle. On a 12 m radius a 90 degree piece is 0.73 m off the circle and as tight as 8.5 m, which the build check refuses. A 60 degree piece is 0.12 m off and as tight as 10.4 m, and a 45 degree one 0.04 m and 11.1 m, but only 9.4 m long, under `minLength`. Issue 11 sizes the ring type and the smallest radius with this in mind. The ring's joints come without `Math.sin`: add the unit vectors to two points on the circle, scale the sum back to the radius with `Math.sqrt`, and that is the point halfway between them. An arm's node counts as a joint, so check the pieces between arms pass `minLength` at five arms on the smallest ring. If they cannot, five arms need a larger smallest radius, and the tool says so.
 
 The exit test's claims about delay and congestion are issue 11's assignment test, on a ring drawn by hand. This issue's routing test shows the generated ring is the same thing.

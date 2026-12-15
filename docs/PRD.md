@@ -2074,7 +2074,7 @@ The sim has no lanes to simulate, so a type comes down to a few numbers.
 
 Custom types are city state. They live in a flat table, one row a type, with its class, kind and slot codes. `CreateRoadType` and `DeleteRoadType` are the two new commands. The shape of state changes, so the snapshot version goes up and a migration ships with a test.
 
-The same migration handles the new widths. Streets and one-ways get wider in every saved city. The migration moves the lots beside them out with the edge, once and free of charge, since the player did not ask for the widening. Highways get narrower and are not zoned, so nothing beside them moves.
+A migration of its own handles the new widths, since they land first and in a separate pull request (see `M5_6.md`): the version goes up twice in M5.6. Streets and one-ways get wider in every saved city. The migration moves the lots beside them out with the edge, once and free of charge, since the player did not ask for the widening. Highways get narrower and are not zoned, so nothing beside them moves.
 
 **What it costs**
 

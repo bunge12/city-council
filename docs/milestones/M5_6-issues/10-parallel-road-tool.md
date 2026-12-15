@@ -8,7 +8,7 @@ The player draws one line and gets two parallel roads, with the gap and the dire
 
 ## Scope
 
-- A mode of the road tool, with a fourth button in the drawing mode group and a key the keyboard help lists. It draws in straight and curved modes. In continuous mode the button is disabled with the reason
+- A switch on the road tool, "Pair", beside the drawing modes in `RoadTray`, with a key the keyboard help lists. It is not a drawing mode of its own: it works with straight and curved. In continuous mode and in the grid it is disabled with the reason
 - Four gap presets in the client's tool config, beside the offset guide's: a 2 m median, a 6 m median, 6 cells and 12 cells. A key steps through them
 - The preview draws both roads from `parallelPair`, with their direction arrows, the gap in metres or cells, and one combined length and price. The road tool's lot marks show the buildings both roads would take
 - A key swaps which side runs forward, and the arrows follow

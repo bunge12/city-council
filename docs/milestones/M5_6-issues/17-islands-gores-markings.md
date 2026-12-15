@@ -1,6 +1,6 @@
 # M5.6-17: Islands, gores and markings
 
-Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 03, 13, 16.
+Milestone: M5.6 Interchange and roundabout tools. Spec: [M5_6.md](../M5_6.md). Depends on: 03, 13, 14, 15, 16.
 
 ## Goal
 

@@ -10,8 +10,8 @@ A roundabout is a real ring of one-way road. This issue adds the ring's road typ
 
 - Three built-in types appended to `roads.json`, one for each lane count, all in the small class, one way and not zonable, as the PRD's "What happens to today's types" gives them: three lanes between a 1.5 m sidewalk and a 1.5 m shoulder, two lanes between a sidewalk and a shoulder, and one lane with a sidewalk, a shoulder and a verge. The sidewalk is on the outside of the ring
 - A fourth kind, roundabout, in issue 02's table, with the ring's speed, capacity a lane, grade and curve radius, each with a source or a placeholder flag. The road builder does not offer it
-- The ring's curve radius is small enough for the smallest roundabout to pass the build rules. This issue works that size out against the rules, for 12 m streets meeting at right angles, and says how much it takes off each corner lot. The PRD's estimate is about 36 m across
-- A junction type, roundabout, for a node where a ring segment meets any other road, with its delay in `traffic.json`. The delay is set so that entering and leaving together cost less than one signal, 15 s today, and has a source or a placeholder flag
+- The smallest roundabout, worked out against the build rules for 12 m streets meeting at right angles, with how much it takes off each corner lot. The PRD's estimate is about 36 m across, from a 12 m radius. A ring is made of quadratic curves, and a quadratic that spans an arc is tighter in its middle than the circle it follows: about 0.92 of the radius for a 45 degree piece and 0.87 for a 60 degree one. A piece must also be at least `minLength`, 10 m. So at the street's 12 m curve radius the smallest ring comes out nearer 40 m across than 36. This issue fixes the ring's curve radius and the smallest size together and writes both into the PRD
+- A junction type, roundabout, for a node where a ring segment meets any other road, with its delay in `traffic.json`, with a source or a placeholder flag. The routing graph adds a junction's delay to every edge into its node, so a car pays at each ring node it passes, not once to enter and once to leave: two nodes for the first exit of a four-arm ring, three to go straight on, four for the far turn, and up to six on five arms. The proposal is 2 s a node, so straight on costs 6 s against a signal's 15 s and the longest turn on five arms 12 s. Charging only the edges that enter the ring from an arm is the other choice, and it changes the routing graph, so it is taken only if the first cannot be tuned
 - Capacity is lanes times capacity a lane, so a three-lane ring clogs later than a one-lane ring. Nothing else is new in traffic
 - No trip starts on a ring, and no lot faces one
 - Changing a ring's lane count is an upgrade inside the small class, so it takes no lots and the roundabout stays the same size
@@ -29,7 +29,7 @@ A roundabout is a real ring of one-way road. This issue adds the ring's road typ
 ## Done when
 
 - [ ] Tests build a ring by hand from each of the three types and read back lanes, direction, width and price
-- [ ] A test gives the junction type at a ring node, and the delay a route pays to enter and leave, less than one signal's
+- [ ] A test gives the junction type at a ring node, and the delay a route pays for each turn through a four-arm and a five-arm ring, every one less than a signal's
 - [ ] An assignment test on a four-way junction of streets replaced by a hand-drawn ring: with light traffic the trip through is quicker than through the signals, and with volume past the ring's capacity the ring's segments are over capacity and the trip is slower
 - [ ] A test upgrades a one-lane ring to three lanes and finds no cell moved and no building taken
 - [ ] A test finds no zoning cells on either side of a ring, and refuses a highway that would join one

@@ -13,7 +13,7 @@ A large avenue, a 3-lane one-way and a one-way highway, so a player has somethin
   - `oneWay3`, "3-lane one-way". Small class, road: a 1.5 m sidewalk, three lanes one way, a 1.5 m sidewalk. $2,100 a metre
   - `highwayOneWay`, "One-way highway". Small class, highway: shoulder, two lanes one way, shoulder. $6,000 a metre
 - Their numbers come from issue 02's table. The large avenue takes the avenue's speed, capacity a lane, grade and radius. The 3-lane one-way takes the one-way's. The one-way highway takes the highway's and unlocks with `highways`
-- The one-way highway counts as a highway for every highway rule. A junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. `BuildRoad`, `UpgradeRoad` and `Undo` all count by this rule
+- The one-way highway counts as a highway for every highway rule. A junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. `BuildRoad`, `UpgradeRoad` and `Undo` all count by this rule. The carriageway code (`carriageways.ts`) asks for the highway and the ramp by their ids today. It asks by kind from here on, which issue 06's custom highways need too
 - Traffic. The large avenue and the 3-lane one-way have signals and start trips. The one-way highway merges and starts none
 - Upgrades. Any type upgrades to any other. A two-way road made one-way runs from A to B
 - The road tool, the upgrade tool and the plan cost panel offer all three. Keys Shift+X, Shift+C and Shift+J, listed in the keyboard help. The one-way highway shows the highway lock note until it unlocks

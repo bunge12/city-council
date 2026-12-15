@@ -40,6 +40,6 @@ One command builds two parallel roads from one centre line. With a one-way type 
 
 ## Notes
 
-A pair of one-way highways (issue 04) is a divided highway. This issue does not wait for 04: it works with every type the sim has, and 04's test of a divided highway can come with whichever lands second.
+A pair of one-way highways (issue 04) is a divided highway. This issue does not wait for issue 04: it works with every type the sim has, and issue 04's test of a divided highway can come with whichever lands second.
 
 A street crossing a narrow pair passes two junctions and pays two delays, where a four-lane avenue costs one. The PRD leaves that until delay by turn lands.

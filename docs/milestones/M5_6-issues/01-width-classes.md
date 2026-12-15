@@ -14,10 +14,10 @@ Every road is 12 m, 18 m or 24 m wide, and each built-in type is a row of 3 m sl
 - A check, run when the balance loads and exported for the builder, that a row is valid: at least one lane, the lanes of one direction together with traffic keeping right, and the row filling its class exactly. A test holds every built-in row to it, and holds each row's lane count to the type's `lanes` and `oneWay`
 - A type's width comes from its class. The per-type `width` goes, and everything that read it reads the class: build checks, cells, the grid's spacing, demolition by area, bridge decks, the clearing strip under an elevated road, road noise
 - `SNAPSHOT_VERSION` goes from 50 to 51, with a migration and its test. Cells start at the road's edge, so the lots beside streets and one-ways move out with it, once and free. Highways get narrower and are not zoned, so nothing beside them moves
-- Before the migration is written, count on the three scale cities and the M3, M4 and M5 walkthrough cities how many buildings have a lot that cannot be relaid: on another road's cells, on water, on ground too steep, or overlapping the strip behind it in a block sized for the old width. Put the counts in the pull request. If more than about 1 building in 100 would go on any of them, stop and raise it with the project owner
+- Before the migration is written, count on the three scale cities and the M3, M4 and M5 walkthrough cities how many buildings have a lot that cannot be relaid: on another road's cells, on water, on ground too steep, or overlapping the strip behind it in a block sized for the old width. Count too what the wider surfaces themselves cover: a one-way and a highway ramp each grow from 8 m to 12 m, and an elevated one clears a wider strip under it, so a ramp can now touch a building or the ramp beside it. Put the counts in the pull request. If more than about 1 building in 100 would go on any of them, stop and raise it with the project owner
 - A building whose lot cannot be relaid is removed by the migration at no charge. Its people move as they do after a bulldoze, without the satisfaction penalty. The city gets one note on opening that says how many buildings went and why
 - `diamondInterchange` still builds with 12 m ramps, or its lengths in `DIAMOND` move until it does
-- Every replay fixture, the three scale cities, the snapshots under `packages/sim/test/fixtures` and the balance runs are recorded again. The roads, cells and buildings baselines move. The pull request shows old and new pictures and says the widths moved them
+- Every replay fixture under `packages/sim/test/fixtures/replay`, the three scale cities and the balance runs are recorded again. The versioned saves under `fixtures/snapshots` (`v1.json` to `v50.json`) are what the migration tests read, so they stay byte for byte. A `v51.json` is added, and only what a test expects after migrating may move. The roads, cells and buildings baselines move. The pull request shows old and new pictures and says the widths moved them
 - CONTRIBUTING's rule that a Low baseline moves only with a look feature Low takes gets its exception: a change to road geometry moves every preset's
 - PRD: the road type table under "M1 Road networks", the sidewalk widths under "Sidewalks and street lights", and anything else that quotes a width
 
@@ -29,7 +29,7 @@ Every road is 12 m, 18 m or 24 m wide, and each built-in type is a row of 3 m sl
 
 ## Done when
 
-- [ ] Unit tests for the row check: each rule broken once, halves that do and do not pair up, and every built-in row passing
+- [ ] Unit tests for the row check: each rule broken once, a row with an odd number of halves, which cannot fill its class, and every built-in row passing. Halves need not sit side by side: the highway and the highway ramp have one at each end
 - [ ] Tests read each built-in type's width from its class, on the ground and on a bridge
 - [ ] A migration test opens a version 50 save of a grown grid town, finds its streets 12 m wide, every building either on its ground or gone with its people rehoused, no building on another's cells, and the note's count right
 - [ ] The count of buildings the migration removes on each scale city and walkthrough city, in the pull request
