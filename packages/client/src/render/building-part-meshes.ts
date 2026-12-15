@@ -20,7 +20,8 @@
 // camera is built a few chunks a frame, and the frame keeps drawing.
 
 import { cameraPosition, dot, float, floor, fract, positionWorld, screenCoordinate, vec2 } from "three/tsl";
-import { BoxGeometry, Color, CylinderGeometry, Group, InstancedBufferAttribute, InstancedMesh, type BufferGeometry, type Object3D } from "three/webgpu";
+import { BoxGeometry, Color, CylinderGeometry, InstancedBufferAttribute, InstancedMesh, type BufferGeometry, type Object3D } from "three/webgpu";
+import { stillGroup } from "./still";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { BUILDING_PARTS } from "./config";
@@ -113,7 +114,7 @@ function unitShape(kind: PartKind): BufferGeometry {
 const KINDS: Record<Set_, readonly PartKind[]> = { kits: [PART.metal, PART.round, PART.trim, PART.glass], facade: [PART.metal, PART.trim, PART.glass] };
 
 export function createBuildingPartLayer(parent: Object3D, partsOf: (chunk: number) => PartSource[] | null, theme: Theme, initial: PartLook = NO_PARTS): BuildingPartLayer {
-  const root = new Group();
+  const root = stillGroup();
   root.name = "building parts";
   parent.add(root);
   const finishes: Record<PartKind, SurfaceFinish> = { [PART.metal]: theme.kits.finish, [PART.round]: theme.kits.finish, [PART.trim]: theme.surfaces.trim, [PART.glass]: theme.surfaces.glass };

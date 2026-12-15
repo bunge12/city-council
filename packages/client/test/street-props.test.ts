@@ -180,6 +180,44 @@ describe("street props along a road", () => {
     for (const t of before) if (Math.abs(t.x - tree.x) > (STREET_PROPS.trees.spacing.high["street"] ?? 0)) expect(kept.has(key(t))).toBe(true);
   });
 
+  it("finds a point in front of a drive exactly where the test along and across each mouth does", () => {
+    // Mouths at every angle and length, one of no length, and points round them: a seeded run, the same each time.
+    let state = 12345;
+    const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+    const mouths = new Float32Array(60 * MOUTH_STRIDE);
+    for (let k = 0; k < 60; k++) {
+      const x = next() * 120;
+      const z = next() * 120;
+      const turn = next() * 2 * Math.PI;
+      const half = k === 7 ? 0 : 1 + next() * 4;
+      mouths.set([x - Math.cos(turn) * half, z - Math.sin(turn) * half, x + Math.cos(turn) * half, z + Math.sin(turn) * half], k * MOUTH_STRIDE);
+    }
+    const { margin, reach } = STREET_PROPS.drive;
+    const plain = (x: number, z: number, half: number): boolean => {
+      for (let k = 0; k < mouths.length; k += MOUTH_STRIDE) {
+        const [x0 = 0, z0 = 0, x1 = 0, z1 = 0] = mouths.subarray(k, k + MOUTH_STRIDE);
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        if (len < 1e-6) continue;
+        const px = x - (x0 + x1) / 2;
+        const pz = z - (z0 + z1) / 2;
+        if (Math.abs((px * (x1 - x0) + pz * (z1 - z0)) / len) < len / 2 + margin + half && Math.abs((px * (z1 - z0) - pz * (x1 - x0)) / len) < reach) return true;
+      }
+      return false;
+    };
+    let inFront = 0;
+    for (let n = 0; n < 4000; n++) {
+      const x = next() * 120;
+      const z = next() * 120;
+      const half = n % 3 === 0 ? 0 : next() * 3;
+      const want = plain(x, z, half);
+      if (want) inFront++;
+      expect(inFrontOfDrive(mouths, x, z, half), `point ${n}`).toBe(want);
+    }
+    // Both answers come up, or the run proves little.
+    expect(inFront).toBeGreaterThan(100);
+    expect(inFront).toBeLessThan(3900);
+  });
+
   it("stand more trees at High than at Balanced", () => {
     const net = city([[[4150, 4450], [4650, 4450], "avenue"]]);
     expect(points(allProps(net, "high"), "trees").length).toBeGreaterThan(points(allProps(net, "balanced"), "trees").length);

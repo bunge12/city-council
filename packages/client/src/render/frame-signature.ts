@@ -97,10 +97,11 @@ function hashObject(h: Hash, object: Object3D): void {
 
 /**
  * The signature of `root` as `camera` would draw it now. Brings world
- * matrices up to date first, as a render would, so a moved object counts.
+ * matrices up to date first, as a render would, so a moved object counts,
+ * unless the caller says they are `fresh`.
  */
-export function frameSignature(root: Object3D, camera: Camera): number {
-  root.updateMatrixWorld();
+export function frameSignature(root: Object3D, camera: Camera, fresh = false): number {
+  if (!fresh) root.updateMatrixWorld();
   const h = new Hash();
   h.floats(camera.matrixWorld.elements);
   h.floats(camera.projectionMatrix.elements);
@@ -176,9 +177,9 @@ export class FoundCasters {
   }
 }
 
-/** The shown casters under `root`, for their signatures. Brings world matrices up to date first, as a render would. */
-export function findCasters(root: Object3D): FoundCasters {
-  root.updateMatrixWorld();
+/** The shown casters under `root`, for their signatures. Brings world matrices up to date first, as a render would, unless the caller says they are `fresh`. */
+export function findCasters(root: Object3D, fresh = false): FoundCasters {
+  if (!fresh) root.updateMatrixWorld();
   const found: Caster[] = [];
   findIn(found, root);
   return new FoundCasters(found);

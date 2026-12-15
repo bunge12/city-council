@@ -39,7 +39,7 @@ import { setFacades, setRooms } from "./facades";
 import { setBuildingMaterials } from "./building-materials";
 import { watchFrameFigures, type FrameFigures } from "./frame-figures";
 import { findCasters, frameSignature } from "./frame-signature";
-import { createLighting, skyColour, type LightingReport, type ShadowCasters } from "./lighting";
+import { createLighting, skyColour, standInScene, type LightingReport, type ShadowCasters } from "./lighting";
 import { createMotionClock, type MotionClock } from "./motion-clock";
 import { lookFromAddress, setLookSlice } from "./look-slice";
 import { createGpuTimer, type GpuTimeReport } from "./gpu-timer";
@@ -294,6 +294,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let countFrame: ((counted: FrameFigures) => void) | null = null;
   const scene = new Scene();
   scene.background = skyColour();
+  // World matrices are brought up to date once a frame, in `draw`. Left on, three.js walks every object of the scene
+  // again for the scene pass, after the shadows' casters were found on a walk of their own.
+  scene.matrixWorldAutoUpdate = false;
 
   const camera = new PerspectiveCamera(45, window.innerWidth / window.innerHeight, 10, 60_000);
 
@@ -394,6 +397,27 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // has changed, so the next frame is drawn.
   let dirty = true;
 
+  /**
+   * Builds, off the frame loop, the shaders of everything standing in the scene, shown or hidden, as the preset on
+   * screen draws them and lit by the scene's own lights. Each layer keeps a hidden mesh of what the street band adds
+   * (the parts on roofs and walls, hydrants, parked cars, canopy trees), and the lighting's compile before a switch
+   * builds their programs on a stand-in scene with lights of its own, whose node builds the real scene cannot reuse;
+   * a map shown at a preset already chosen missed that compile altogether. So the first zoom into the street band
+   * built them on the frame that first drew them. Above Low only: Low's shaders are few and small.
+   */
+  function warm(): void {
+    if (shownPreset === "low") return;
+    const stands = new Group();
+    for (const stand of [...standInScene(scene).children]) stands.add(stand);
+    if (stands.children.length === 0) return;
+    void frame
+      .compile(stands, camera, shownPreset, scene)
+      .catch(() => undefined)
+      .finally(() => {
+        dirty = true;
+      });
+  }
+
   function showTerrain(terrain: Terrain): void {
     dirty = true;
     terrainRoot?.dispose();
@@ -437,14 +461,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // The water plane, with a mesh for each preset's water (M5.5-06): the one the preset on screen draws is shown.
     const water = createWater(terrain, backend);
     for (const mesh of water.meshes) scene.add(mesh);
+    // The waters this preset does not draw have their shaders built by `warm` below, so a switch to High does not build the waves on its first frame.
     water.show(shownPreset);
-    // A map shown above Low missed the stand-in compile of the switch up, which built the hidden water's shaders on the
-    // last map: compile them now, so a switch to High does not build the waves on its first frame.
-    if (shownPreset !== "low") {
-      const hidden = new Group();
-      for (const mesh of water.meshes) if (!mesh.visible) hidden.add(new Mesh(mesh.geometry, mesh.material));
-      if (hidden.children.length > 0) void frame.compile(hidden, camera, shownPreset, scene).catch(() => undefined);
-    }
 
     const roads = createRoadLayer(terrain, scene);
     roads.setTrafficOverlay(trafficOverlay);
@@ -523,6 +541,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       },
     };
     if (underground) showUnderground();
+    // The layers' hidden meshes, for a map shown at a preset already on screen.
+    warm();
   }
 
   function setCamera(position: readonly [number, number, number], target: readonly [number, number, number]): void {
@@ -605,7 +625,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
 
   /** Under cheap frames, whether anything on screen changed since the last frame drawn. */
   function changed(): boolean {
-    const signature = frameSignature(scene, camera);
+    const signature = frameSignature(scene, camera, true);
     // The construction tick moves only what is under construction.
     const ticking = gameTick !== drawnTick && (terrainRoot?.buildings?.stats().building ?? 0) > 0;
     const yes = dirty || ticking || signature !== drawnSignature;
@@ -624,7 +644,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    * it draw again each frame only the cascades a building rises in.
    */
   const casters: ShadowCasters = {
-    find: () => findCasters(scene),
+    // `draw` has brought the world matrices up to date.
+    find: () => findCasters(scene, true),
     rising: (visit) => terrainRoot?.buildings?.forEachRising(visit),
     tick: null,
   };
@@ -636,6 +657,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
    */
   function draw(always: boolean, shadows = false): FrameStats {
     const shown = terrainRoot?.terrain;
+    // Once a frame, for the casters, the frame's signature and every pass (`scene.matrixWorldAutoUpdate`).
+    scene.updateMatrixWorld();
     if (shadows) lighting.redrawShadows();
     casters.tick = gameTick;
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null, casters);
@@ -880,6 +903,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         cars.setPaint(featureOn("carPaint", preset, backend));
         // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).
         terrainRoot?.buildings?.setYardDetail(featureOn("yardDetail", preset, backend));
+        // Once the layers have their new look: what the switch made, and what the scene's own lights need built.
+        warm();
       }
       dirty = true;
     },
@@ -899,6 +924,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       const size = renderer.getDrawingBufferSize(new Vector2());
       const target = new RenderTarget(Math.max(1, size.x), Math.max(1, size.y));
       // The frame as the preset draws it, through the render pipeline above Low (M5.5-04), into its own target.
+      scene.updateMatrixWorld();
       const draw = () => frame.render(target);
       // Waits for the GPU: reading a pixel back finishes once every draw before it has.
       const finish = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
