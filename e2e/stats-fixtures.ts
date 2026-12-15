@@ -41,7 +41,7 @@ function street(state: SimState, places: number): Street {
 }
 
 function zone(state: SimState, s: Street, zoneId: string, density: number, p0: number, width: number, depth: number, side: 1 | -1): void {
-  const off = side * (5 + (CELL * depth) / 2);
+  const off = side * (6 + (CELL * depth) / 2);
   const nx = -s.dz * off;
   const nz = s.dx * off;
   const a = CELL * p0 + 2;

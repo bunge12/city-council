@@ -39,6 +39,12 @@ export interface SaveStatus {
    * too-new save that was left alone. Null when all went well.
    */
   problem: string | null;
+  /**
+   * Something the player should know about the city that opened as it
+   * should, such as the buildings a save from before M5.6 lost to the wider
+   * roads (#812). Null when there is nothing to tell.
+   */
+  notice: string | null;
   /** Why the most recent save failed, or null if it worked. */
   saveError: string | null;
   /** Every saved city, most recently saved first. */

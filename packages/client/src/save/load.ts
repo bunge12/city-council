@@ -26,6 +26,25 @@ export interface OpenedCity {
   from: LoadedFrom;
   /** A message for the player when loading did not go to plan. */
   problem: string | null;
+  /**
+   * Something the player should know about a city that opened as it should:
+   * the buildings a save from before M5.6 lost to the wider roads (#812).
+   */
+  notice?: string | null;
+}
+
+/**
+ * What the player is told when a save from before M5.6's road widths
+ * (#812) lost buildings as it opened, or null when it lost none.
+ */
+export function widthsNotice(removed: number): string | null {
+  if (removed <= 0) return null;
+  const buildings = removed === 1 ? "1 building" : `${removed.toLocaleString("en-US")} buildings`;
+  return (
+    `Roads are wider now: streets, one-ways and ramps are 12 m and highways 24 m. ` +
+    `This city was saved before, and ${buildings} no longer fit beside the wider roads, so ${removed === 1 ? "it was" : "they were"} cleared at no cost. ` +
+    `${removed === 1 ? "Its" : "Their"} residents are looking for new homes.`
+  );
 }
 
 function reason(error: unknown): string {
@@ -109,6 +128,8 @@ interface Decoded {
   state: SimState;
   pagedLog: LogEntry[];
   logPagesStored: number;
+  /** Buildings the save lost to M5.6's wider roads as it was read (#812). */
+  removedForWidths: number;
 }
 
 /**
@@ -118,7 +139,8 @@ interface Decoded {
  */
 async function decode(store: CityStore, id: string, bytes: Uint8Array): Promise<Decoded> {
   const snapshot = deserialize(bytes);
-  if (!snapshot.logDetached) return { state: snapshot.state, pagedLog: snapshot.pagedLog, logPagesStored: 0 };
+  const { removedForWidths } = snapshot;
+  if (!snapshot.logDetached) return { state: snapshot.state, pagedLog: snapshot.pagedLog, logPagesStored: 0, removedForWidths };
   const { logOffset } = snapshot.state;
   const damaged = (what: string) => new SnapshotError("corrupt", `This save is damaged: ${what}.`);
   if (logOffset % LOG_PAGE_SIZE !== 0) throw damaged("its log offset is not a whole number of pages");
@@ -132,7 +154,7 @@ async function decode(store: CityStore, id: string, bytes: Uint8Array): Promise<
     }
     for (const entry of page.entries) pagedLog.push(entry);
   }
-  return { state: snapshot.state, pagedLog, logPagesStored: count };
+  return { state: snapshot.state, pagedLog, logPagesStored: count, removedForWidths };
 }
 
 async function openCity(store: CityStore, meta: CityMeta, makeId: () => string, opening: OpeningSeed): Promise<OpenedCity> {
@@ -141,12 +163,13 @@ async function openCity(store: CityStore, meta: CityMeta, makeId: () => string, 
   const left = `"${meta.name}" was left as it is, and a new city was started.`;
   const snapshots = await store.read(meta.id);
   if (!snapshots) return newCityFallback(`The save of "${meta.name}" is missing. ${left}`, makeId, opening);
-  const opened = (snapshot: Decoded, from: LoadedFrom, problem: string | null) => ({
+  const opened = ({ removedForWidths, ...snapshot }: Decoded, from: LoadedFrom, problem: string | null): OpenedCity => ({
     id: meta.id,
     name: meta.name,
     ...snapshot,
     from,
     problem,
+    notice: widthsNotice(removedForWidths),
   });
   try {
     return opened(await decode(store, meta.id, snapshots.latest), "latest save", null);

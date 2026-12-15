@@ -397,10 +397,10 @@ describe("junctions", () => {
     const tee = [0, 1, 2, 3].find((n) => roadSegmentsAt(net, n).length === 3) ?? -1;
     const j = junctionAt(net, tee);
     expect(j?.segs.length).toBe(3);
-    // A street is 10 m wide, so the kerbs meet 5 m out, and each road gives
+    // A street is 12 m wide, so the kerbs meet 6 m out, and each road gives
     // up a street's corner radius more for the rounded kerb. At 90 degrees
     // the arc's tangent length is its radius.
-    for (const t of j?.trims ?? []) expect(t).toBeCloseTo(5 + (ROADS.corners.radius["street"] ?? 0), 9);
+    for (const t of j?.trims ?? []) expect(t).toBeCloseTo(6 + (ROADS.corners.radius["street"] ?? 0), 9);
     const end = [0, 1, 2, 3].find((n) => net.nodeX[n] === 4250 && net.nodeZ[n] === 4550) ?? -1;
     expect(junctionAt(net, end)).toBeNull();
   });
@@ -415,7 +415,7 @@ describe("junctions", () => {
     expect(Math.max(...xs)).toBe(4250);
     const atEnd: number[] = [];
     for (let v = 0; v < p.length / 3; v++) if (Math.round(p[v * 3] ?? 0) === 4150) atEnd.push(p[v * 3 + 2] ?? 0);
-    expect(atEnd.sort()).toEqual([4445, 4455]);
+    expect(atEnd.sort()).toEqual([4444, 4456]);
   });
 });
 
@@ -646,15 +646,15 @@ describe("corners and tapers (issue 87)", () => {
       [[x, z - 100], [x, z + 100]],
     ]);
     const r = ROADS.corners.radius["street"] ?? 0;
-    // The sharp corner, 5 m out each way, is road now, and so is a point inside the arc.
+    // The sharp corner, 6 m out each way, is road now, and so is a point inside the arc.
     // (Points off the diagonal: the fan's triangles share an edge along it.)
-    expect(covers(net, x + 5.3, z + 5.2)).toBe(1);
-    expect(covers(net, x + 5 + r * 0.2, z + 5 + r * 0.15)).toBe(1);
+    expect(covers(net, x + 6.3, z + 6.2)).toBe(1);
+    expect(covers(net, x + 6 + r * 0.2, z + 6 + r * 0.15)).toBe(1);
     // The arc bends no further out than a circle of the corner radius would.
-    const round = 5 + r - r / Math.SQRT2;
+    const round = 6 + r - r / Math.SQRT2;
     expect(covers(net, x + round + 0.25, z + round + 0.2)).toBe(0);
     // Along each kerb the arc starts the radius past the sharp corner.
-    expect(covers(net, x + 5 + r + 0.5, z + 5.2)).toBe(0);
+    expect(covers(net, x + 6 + r + 0.5, z + 6.2)).toBe(0);
     expectTiled(net, x - 30, z - 30, x + 30, z + 30, 0.5);
   });
 
@@ -668,15 +668,15 @@ describe("corners and tapers (issue 87)", () => {
     const node = [0, 1, 2].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     const j = junctionAt(net, node);
     const street = j?.segs.find((s) => net.segType[s] === 0) ?? -1;
-    // A street is 5 m from centre to kerb and an avenue 9, so the taper is 4 m times the ratio long.
-    const length = 4 * ROADS.taper.ratio;
+    // A street is 6 m from centre to kerb and an avenue 9, so the taper is 3 m times the ratio long.
+    const length = 3 * ROADS.taper.ratio;
     expect(trimAt(j, street)).toBeCloseTo(length, 9);
-    // Half way along it the road is 7 m from centre to kerb. (Just off the
+    // Half way along it the road is 7.5 m from centre to kerb. (Just off the
     // half-way station: the taper's quads share an edge along it.)
     const mid = x - length / 2 + 0.3;
-    expect(covers(net, mid, z + 6.8)).toBe(1);
-    expect(covers(net, mid, z + 7.2)).toBe(0);
-    expect(covers(net, mid, z - 6.8)).toBe(1);
+    expect(covers(net, mid, z + 7.3)).toBe(1);
+    expect(covers(net, mid, z + 7.7)).toBe(0);
+    expect(covers(net, mid, z - 7.3)).toBe(1);
     expectTiled(net, x - 40, z - 15, x + 20, z + 15, 0.4);
   });
 
@@ -690,10 +690,10 @@ describe("corners and tapers (issue 87)", () => {
     const nodeAt = (x: number, z: number) => [0, 1, 2, 3, 4, 5].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     const bent = junctionAt(net, nodeAt(4250, 4450));
     const street = bent?.segs.find((s) => net.segType[s] === 0) ?? -1;
-    expect(trimAt(bent, street)).toBeGreaterThanOrEqual(4 * ROADS.taper.ratio - 1e-9);
+    expect(trimAt(bent, street)).toBeGreaterThanOrEqual(3 * ROADS.taper.ratio - 1e-9);
     const sharp = junctionAt(net, nodeAt(4250, 4650));
     const sharpStreet = sharp?.segs.find((s) => net.segType[s] === 0) ?? -1;
-    expect(trimAt(sharp, sharpStreet)).toBeLessThan(4 * ROADS.taper.ratio);
+    expect(trimAt(sharp, sharpStreet)).toBeLessThan(3 * ROADS.taper.ratio);
     expectTiled(net, 4220, 4420, 4290, 4480, 0.4);
     expectTiled(net, 4220, 4620, 4290, 4690, 0.4);
   });
@@ -708,14 +708,14 @@ describe("corners and tapers (issue 87)", () => {
     const node = [0, 1, 2].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     const j = junctionAt(net, node);
     const street = j?.segs.find((s) => net.segType[s] === 0) ?? -1;
-    const length = 4 * ROADS.taper.ratio;
+    const length = 3 * ROADS.taper.ratio;
     expect(trimAt(j, street)).toBeCloseTo(length, 9);
-    // Half way along the curve the kerbs are half way out: 7 m from the curved centre line.
+    // Half way along the curve the kerbs are half way out: 7.5 m from the curved centre line.
     const path = segPath(net, street);
     const fromA = net.segA[street] === node;
     for (const side of [1, -1]) {
-      const inside = taperPoint(path, fromA, length / 2, side * 6.7);
-      const outside = taperPoint(path, fromA, length / 2, side * 7.3);
+      const inside = taperPoint(path, fromA, length / 2, side * 7.2);
+      const outside = taperPoint(path, fromA, length / 2, side * 7.8);
       expect(covers(net, inside.x, inside.z)).toBe(1);
       expect(covers(net, outside.x, outside.z)).toBe(0);
     }
@@ -1041,7 +1041,7 @@ describe("sidewalks and street lights (issue 151)", () => {
       [[x, z], [x, z + 100]],
     ]);
     const c = carriageHalf(roadType("street"));
-    const near = walkVertices(net).filter(([vx, , vz]) => Math.abs(vx - x) < 12 && Math.abs(vz - z) < 12);
+    const near = walkVertices(net).filter(([vx, , vz]) => Math.abs(vx - x) < 14 && Math.abs(vz - z) < 14);
     // The two corners beside the stem, and the far side of the through road.
     expect(near.some(([vx, , vz]) => vx > x + c && vz > z + c)).toBe(true);
     expect(near.some(([vx, , vz]) => vx < x - c && vz > z + c)).toBe(true);
@@ -1159,9 +1159,9 @@ describe("decoration near roads", () => {
     expect(mask).not.toBeNull();
     expect(masked(mask, chunk, 4200, 4450, MASK_TREES)).toBe(true);
     expect(masked(mask, chunk, 4200, 4450, MASK_GRASS)).toBe(true);
-    // 5 m half-width, then 3 m for trees and 0.5 m for grass.
-    expect(masked(mask, chunk, 4200, 4450 + 7, MASK_TREES)).toBe(true);
-    expect(masked(mask, chunk, 4200, 4450 + 7, MASK_GRASS)).toBe(false);
+    // 6 m half-width, then 3 m for trees and 0.5 m for grass.
+    expect(masked(mask, chunk, 4200, 4450 + 8, MASK_TREES)).toBe(true);
+    expect(masked(mask, chunk, 4200, 4450 + 8, MASK_GRASS)).toBe(false);
     expect(masked(mask, chunk, 4200, 4450 + 12, MASK_TREES)).toBe(false);
     expect(roadMask(net, chunkAt(1000, 1000), segs)).toBeNull();
   });
@@ -1196,7 +1196,7 @@ describe("a bridge", () => {
       const y = p[i + 1] ?? 0;
       const z = p[i + 2] ?? 0;
       if (y < deck - ROADS.bridges.deckDepth - 0.5) below++;
-      if (heightAt(terrain, x, z) > terrain.waterLevel || Math.abs(z - 6600) > 5.01) continue;
+      if (heightAt(terrain, x, z) > terrain.waterLevel || Math.abs(z - 6600) > 6.01) continue;
       overWater++;
       if (Math.abs(y - deck) < 1e-6) atDeck++;
     }

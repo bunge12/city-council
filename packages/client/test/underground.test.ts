@@ -140,8 +140,8 @@ describe("the bulldozer's pick below and above the ground", () => {
     const under = heightAt(terrain, 4350, Z);
     expect(pickSegment(raised.roads, terrain, tilted(4350, under, Z))).toBe(NONE);
     // Just past the deck's edge, within the few pixels a road on the ground is allowed, a deck is not picked.
-    // A street is 10 m wide: 0.2 m past its edge is 4 px here, inside a ground road's grace.
-    expect(pickSegment(raised.roads, terrain, tilted(4350, top, Z - 5.2))).toBe(NONE);
+    // A street is 12 m wide: 0.2 m past its edge is 4 px here, inside a ground road's grace.
+    expect(pickSegment(raised.roads, terrain, tilted(4350, top, Z - 6.2))).toBe(NONE);
     // A road on the ground is never a deck.
     const g = heightAt(terrain, 4350, Z + 200);
     expect(pickSegment(raised.roads, terrain, tilted(4350, g, Z + 200))).toBe(ground);

@@ -337,10 +337,10 @@ describe("pickSegment", () => {
     };
     expect(heightAt(terrain, 3545, 6600 + drop)).toBeLessThanOrEqual(terrain.waterLevel);
     expect(pickSegment(net, terrain, over)).toBe(bridge);
-    // Where the middle of an 8 m one-way would be drawn if it lay on the water, 5 m below the deck, is 1 m past
-    // the deck's drawn edge, 20 px here: no pick.
-    const below = project(3545, terrain.waterLevel, 6600);
-    const under: PickView = { ...over, pointer: below, ground: { x: 3545, z: 6600 }, deck: { x: 3545, z: 6600 - drop } };
+    // A pointer on the water 2 m off the 12 m one-way's middle, 5 m below the deck, has the deck level 7 m
+    // from its middle under it: 1 m past the deck's drawn edge, 20 px here. No pick.
+    const below = project(3545, terrain.waterLevel, 6602);
+    const under: PickView = { ...over, pointer: below, ground: { x: 3545, z: 6602 }, deck: { x: 3545, z: 6602 - drop } };
     expect(pickSegment(net, terrain, under)).toBe(NONE);
   });
 });

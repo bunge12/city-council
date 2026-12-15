@@ -42,7 +42,7 @@ const CELL = 8;
 const EVIDENCE = process.env["BUILDING_USE_EVIDENCE_DIR"];
 
 /** The centre of the cell `k` deep at place `p` along the street, on its north side. */
-const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4595 - CELL * k - CELL / 2];
+const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4594 - CELL * k - CELL / 2];
 
 /** The four houses, west to east, and what each is. */
 const HOUSES = [

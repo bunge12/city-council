@@ -57,7 +57,7 @@ The look lab, `e2e/look-lab.ts` and its spec files in the `evidence` project, is
 
 Anything on screen that moves on its own reads the one motion clock (`packages/client/src/render/motion-clock.ts`), which counts real seconds. The test switch's `frozenClock` stands it still at a given second, and `cheapFrames` always does. A test moves it with `window.cityCouncil.driveCars(seconds)`, or frees and freezes it with `freeClock()` and `freezeClock()`.
 
-A pull request that moves a baseline in an `e2e/*-snapshots` folder shows the old and the new picture in its evidence and names the feature in `VISUAL_FEATURES` that moved it. A Low baseline moves only with a feature that Low takes.
+A pull request that moves a baseline in an `e2e/*-snapshots` folder shows the old and the new picture in its evidence and names the feature in `VISUAL_FEATURES` that moved it. A Low baseline moves only with a feature that Low takes. The one exception is road geometry: a change to the widths in `roads.json`, such as M5.6's width classes (#812), moves every roads baseline at every preset, Low included, and the pull request says so instead of naming a feature.
 
 ## Diagnosing CI
 

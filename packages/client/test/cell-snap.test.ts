@@ -225,7 +225,7 @@ describe("a road drawn with the cell snap", () => {
     expect([from.x, to.x, to.z]).toEqual([line, line, Z]);
     expect(submit(state, { seq: 99, playerId: "test", type: "BuildRoad", payload: { from, to, type: "street" } })).toEqual({ ok: true });
     for (let i = 0; i < 5; i++) step(state);
-    // The line runs between places 7 and 8; a street 10 m wide covers part of each.
+    // The line runs between places 7 and 8; a street 12 m wide covers part of each.
     for (const c of run(state)) expect(c.open, `place ${c.place}`).toBe(c.place !== 7 && c.place !== 8);
   });
 });
@@ -311,10 +311,16 @@ describe("lines offered where cells do not line up", () => {
     return hits;
   }
 
-  /** Each offered point clear of the zoned cells by half a street, unless it lies on a cell line or on a road's centre line. */
+  /**
+   * Each offered point clear of the zoned cells by half a street, unless it
+   * lies on a cell line or on a road's centre line. A line is checked as the
+   * road drawn on it would be: a band half a street to either side, ending
+   * square at the line's ends, as a road's end is drawn.
+   */
   function expectClear(state: SimState, minX: number, minZ: number, maxX: number, maxZ: number): number {
     const quads = zonedQuads(state, minX - 60, minZ - 60, maxX + 60, maxZ + 60);
     const hits = offered(state, minX, minZ, maxX, maxZ);
+    const half = STREET / 2 - 0.02;
     let outside = 0;
     for (const h of hits) {
       if (h.kind === "corner" && h.segment !== undefined) continue;
@@ -323,10 +329,21 @@ describe("lines offered where cells do not line up", () => {
       if (onCellLine) continue;
       outside++;
       const l = h.kind === "edge" ? h.edgeLine : undefined;
-      const points = l ? [0, 0.25, 0.5, 0.75, 1].map((t) => ({ x: l.ax + (l.bx - l.ax) * t, z: l.az + (l.bz - l.az) * t })) : [h];
-      for (const p of points) {
-        const d = Math.min(...quads.map((q) => toQuad(q, p.x, p.z)));
-        expect(d, `${h.kind} at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(STREET / 2 - 0.02);
+      if (!l) {
+        const d = Math.min(...quads.map((q) => toQuad(q, h.x, h.z)));
+        expect(d, `${h.kind} at (${h.x.toFixed(2)}, ${h.z.toFixed(2)})`).toBeGreaterThan(half);
+        continue;
+      }
+      const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+      const nx = -(l.bz - l.az) / len;
+      const nz = (l.bx - l.ax) / len;
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        for (const across of [-1, -0.5, 0, 0.5, 1]) {
+          const x = l.ax + (l.bx - l.ax) * t + nx * half * across;
+          const z = l.az + (l.bz - l.az) * t + nz * half * across;
+          const inside = quads.some((q) => toQuad(q, x, z) === 0);
+          expect(inside, `the band of the edge from (${l.ax.toFixed(2)}, ${l.az.toFixed(2)}) at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBe(false);
+        }
       }
     }
     return outside;
@@ -334,7 +351,7 @@ describe("lines offered where cells do not line up", () => {
 
   it("between two strips back to back whose cells are offset along the road", () => {
     // Twelve cells edge to edge, the second street starting 3 m further east.
-    const north = 4494;
+    const north = 4492;
     const state = layout(
       [
         [{ x: 4200, z: Z }, { x: 4392, z: Z }],

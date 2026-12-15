@@ -72,7 +72,7 @@ const LEFT_OVER = 5_000;
 /** The warning colour, `--bad-ink`, as the treasury below zero shows it (M4-14). */
 const WARNING = "rgb(255, 180, 171)";
 
-const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4595 - CELL * k - CELL / 2];
+const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4594 - CELL * k - CELL / 2];
 
 interface PricesCity {
   bytes: Uint8Array;

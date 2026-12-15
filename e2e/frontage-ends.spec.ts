@@ -47,8 +47,8 @@ function grownCity(): SimState {
   const rect = ([p0, p1]: [number, number], z: number) => ({ from: { x: WEST + CELL * p0 + 2, z }, to: { x: WEST + CELL * p1 - 2, z }, width: 6 * CELL - 4 });
   let seq = 0;
   for (const [zone, rects] of [
-    ["office", LOTS.map((lot) => rect(lot, 4595 - 3 * CELL))],
-    ["commercial", [rect([0, 24], 4605 + 3 * CELL)]],
+    ["office", LOTS.map((lot) => rect(lot, 4594 - 3 * CELL))],
+    ["commercial", [rect([0, 24], 4606 + 3 * CELL)]],
   ] as const) {
     const result = submit(state, { seq: ++seq, playerId: "fixture", type: "ZoneCells", payload: { zone, density: 3, rects } });
     if (!result.ok) throw new Error(`zoning refused: ${result.reason}`);

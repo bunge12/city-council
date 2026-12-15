@@ -152,10 +152,10 @@ describe("the grid tool's price (M4-16)", () => {
     grid.toggle();
     // One block, as the grid tool's tests draw it: a side along z = 4700, then the reach and a click.
     grid.dragStart({ x: 4200, z: 4700 });
-    grid.dragMove({ x: 4301, z: 4700 });
-    grid.dragMove({ x: 4402, z: 4700 });
+    grid.dragMove({ x: 4302, z: 4700 });
+    grid.dragMove({ x: 4404, z: 4700 });
     grid.dragEnd();
-    grid.hover({ x: 4402, z: 4806, kind: "node", lengthSnapped: false, source: null, angle: null, square: false, squareTo: null });
+    grid.hover({ x: 4404, z: 4808, kind: "node", lengthSnapped: false, source: null, angle: null, square: false, squareTo: null });
     grid.click();
     const broke = grid.preview();
     if (!broke) throw new Error("no preview");

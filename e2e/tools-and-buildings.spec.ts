@@ -39,7 +39,7 @@ const terrain = generateTerrain(SEED);
 const CELL = 8;
 
 /** The centre of the cell `k` deep at place `p` along the street, north (side 1) or south of it. */
-const cellCentre = (p: number, k: number, northSide: boolean): [number, number] => [4200 + CELL * p + CELL / 2, northSide ? 4595 - CELL * k - CELL / 2 : 4605 + CELL * k + CELL / 2];
+const cellCentre = (p: number, k: number, northSide: boolean): [number, number] => [4200 + CELL * p + CELL / 2, northSide ? 4594 - CELL * k - CELL / 2 : 4606 + CELL * k + CELL / 2];
 
 /** Zones the cells `places` by `depth` on one side of the street, straight into state. */
 function zone(state: SimState, places: [number, number], depth: number, northSide: boolean, zoneNumber: number, density: number): void {
