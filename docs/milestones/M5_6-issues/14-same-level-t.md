@@ -15,8 +15,8 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 - The tool shows "Under" and "Over" where both clear, and the side the loop is on. Where one does not clear, for a building, water or another road in the way, it is disabled with the reason
 - The cut back: the plan removes the ending highway from the junction to where its ramps leave it. A bulldoze never merges two segments, so the old node stays as a joint between two pieces of the through highway. A joint of two roads is not a junction and has no delay
 - A through highway built as a pair of one-way highways works as a single highway does: each ramp joins the carriageway its traffic uses
-- The road tool's offer. When a highway being drawn ends on another highway, the preview shows "Make interchange" at the new junction. Taking it opens issue 13's draft with the new highway in it, read by the generator as a road not yet built (issue 12), so the slab is never built. Ignoring it builds the junction as before, unless the decision below refuses it
-- **The open decision**, settled by the project owner before this issue starts: whether `BuildRoad` refuses a new same-level junction of two highways and points to the tool, leaving those in saved cities as they are, or allows it with a delay the size of a signal's. The proposal is to refuse. Whichever is chosen goes into the PRD in place of its "Open" paragraph
+- The road tool's offer. When a highway being drawn ends on another highway, the preview shows "Make interchange" at the new junction. Taking it opens issue 13's draft with the new highway in it, read by the generator as a road not yet built (issue 12), so the slab is never built. There is no building the junction as it was: see the rule below
+- **The rule for new ones**, decided by the project owner on 15 December. A same-level junction of two highways that already stands is left as it is, in saved cities too: it loads, routes and costs a merge as before, and the interchange tool replaces it only when the player clicks it. A new one is not built. `BuildRoad` refuses a highway that would end on another highway at the same level, or cross one there, with a reason that names the interchange tool. A plan's build and `BuildRoadPair` refuse the same way. The PRD has the decision in place of its "Open" paragraph
 
 ## Out of scope
 
@@ -30,13 +30,15 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 - [ ] A test finds no junction left where the T was, no delay charged at the joint, and a route for all four turns
 - [ ] A test with a building under the default level's ramp finds the other level offered, and a test with neither clear refuses with the reason
 - [ ] A test of the same T on a through highway made of two one-way highways
-- [ ] Tests for the decision: the refusal with its reason through `BuildRoad`, `BuildRoadPair` and a plan's build, and an old save with such a junction loading and routing as before. Or, if the delay is chosen, the junction's delay
+- [ ] Tests for the rule: the refusal with its reason through `BuildRoad`, `BuildRoadPair` and a plan's build, a highway joining another at a merge on its own carriageway still allowed (a 6-lane highway splitting into two one-way highways, a ramp), and an old save with a same-level junction loading and routing as before, with the bulldozer and the upgrade tool still working on its roads
 - [ ] A Playwright test draws a highway to another, takes "Make interchange", and builds the draft
 - [ ] A replay fixture with a same-level T replaced by a trumpet
 - [ ] Browser evidence of the offer, the draft under and over, and the built trumpet, published as an artifact and linked on the pull request
 
 ## Notes
 
-If new same-level junctions are refused, nothing built from commands may hold one: the outside connections, the scale cities, the M5 walkthrough city and the M5.6 walkthrough city. Search the fixtures before changing the rule. Exit test step 9 needs a same-level T that already stands, so under the refusal the walkthrough opens that part from a save written before the rule, which also shows that old saves keep theirs. Step 10 then runs through the offer.
+New same-level junctions are refused, so nothing built from commands may hold one: the outside connections, the scale cities, the M5 walkthrough city and the M5.6 walkthrough city. Search the fixtures before changing the rule. Exit test step 9 needs a same-level T that already stands, so the walkthrough opens that part from a save written before the rule, which also shows that old saves keep theirs. Step 10 then runs through the offer.
 
-Under the refusal the offer is the only way to end one highway on another, and the highway goes in with the draft.
+The offer is the only way to end one highway on another, and the highway goes in with the draft.
+
+The rule has to tell a T or a crossing from a highway that splits into its two one-way carriageways (issue 04), which also puts three highway segments on one node and stays allowed. Settle how before anything else: by the kinds that meet, or by the angle between them.
