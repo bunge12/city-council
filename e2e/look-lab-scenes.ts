@@ -153,8 +153,12 @@ export function labCityScenes(state: SimState): LabScene[] {
     },
     {
       name: "district",
-      about: "Downtown and the streets round it from the district band, with traffic",
-      cameras: [camera("traffic", "650 m up from the south, below the height cars are drawn to", GATE.x, DOWNTOWN.z1 + 650, 650, GATE.x, midZ)],
+      about: "Downtown and the streets round it from the district band, with traffic, and from higher up as boxes and as the city band's blocks (M5.5-14)",
+      cameras: [
+        camera("traffic", "650 m up from the south, below the height cars are drawn to", GATE.x, DOWNTOWN.z1 + 650, 650, GATE.x, midZ),
+        camera("boxes", "1,500 m up from the south-east, where downtown's buildings are boxes", GATE.x + 630, midZ + 840, 1500, GATE.x, midZ),
+        camera("blocks", "3,100 m up from the south-east, in the city band, where they are blocks", GATE.x + 1300, midZ + 1740, 3100, GATE.x, midZ),
+      ],
     },
   ];
 }
