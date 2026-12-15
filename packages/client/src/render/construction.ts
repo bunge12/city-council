@@ -187,7 +187,7 @@ function lines(t: F, size: F, spacing: number, half: number) {
 /**
  * The building site's material (`siteGeometry`). Each instance carries its
  * scaffolding's box size in metres and its turn, `scaffoldSize`, its building's
- * `builtAt` and its lot's ground over the box's bottom, `scaffoldBuilt`, and its chunk's fade, `scaffoldFade`. The
+ * `builtAt`, its lot's ground over the box's bottom and its chunk's fade, `scaffoldBuilt`. The
  * scaffolding is drawn where a pole or a board is, up to the share of the
  * height the stage has standing; the hoarding and the crane stand the whole time the building is under construction, the crane
  * only round a building `CONSTRUCTION.crane.from` metres tall or more.
@@ -202,11 +202,12 @@ export function scaffoldMaterial(tick: F, kept: (fade: Node<"float">) => Node<"f
   const sized = attribute<"vec4">("scaffoldSize", "vec4");
   // The box's size in metres, and its turn about y, which the instance's matrix holds too.
   const size = sized.xyz;
-  const builtAt = attribute<"vec2">("scaffoldBuilt", "vec2");
+  const builtAt = attribute<"vec3">("scaffoldBuilt", "vec3");
   // When the building was built, and how far its lot's ground stands over the bottom of the box.
   const built = builtAt.x;
   const ground = builtAt.y;
-  const fade = varying(attribute<"float">("scaffoldFade", "float"));
+  // Its chunk's fade rides with them, so the mesh keeps to seven attributes (building-meshes.ts, `meshFor`).
+  const fade = varying(builtAt.z);
   const axis = attribute<"float">("scaffoldAxis", "float");
   const part = attribute<"float">("sitePart", "float");
   const top = attribute<"float">("siteTop", "float");
