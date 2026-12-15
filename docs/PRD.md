@@ -1843,6 +1843,30 @@ The decisions [M5_5.md](milestones/M5_5.md) left to the milestone, as it made th
 - **Icons.** Lucide (ISC), as SVG through `lucide-react`, with the game's own icons drawn in its stroke. No image file ships.
 - **The walkthrough's city.** The M5.5 walkthrough (`e2e/m5-5-walkthrough.spec.ts`) opens the look lab's city and looks through the lab's cameras, so the exit test and the lab see the same places. That city's trips stay inside it: no trip comes in from the outside connection, so its highway, its elevated stretch and its tunnel carry no traffic. Step 7 shows them in the new materials and the cars in paint and glass downtown. On software WebGPU the fourteen steps took 35 minutes on the development container, so that variant is three tests on runners of their own (steps 1 to 8, 9 and 10, 11 to 14), each opening the city, and steps 11 to 13 run at Balanced, the default, which step 13's reload keeps. On WebGL 2 they are one test of about 7.5 minutes.
 
+#### M5.5 exit numbers
+
+**M5.5 exit numbers** (issue M5.5-18, #671). These are the scale checkpoints on the three scale cities of M3-20, with M4-20's money in them, at each preset. They come from one run of the perf project on the close-out's pull request (#805), on GitHub's runners drawing in software with no GPU, at Playwright's 1280 x 720 window. Each band's figures are one frame of `view.frameFigures()`, with the scene's own draw calls and triangles plus the shadow, sky and post passes. The budgets are in `frame-budgets.json`, and the presets' render target budgets there are for 1080p, so this window's targets sit well under them. Frame times in software say nothing about a GPU and are left out, as at M5.
+
+| Draw calls, triangles | 50,000 | 200,000 | 500,000 | Budget |
+| --- | --- | --- | --- | --- |
+| Low, street band | 226, 0.43M | 265, 0.42M | 303, 0.40M | 500, 1M |
+| Low, district band | 263, 0.65M | 260, 0.64M | 261, 0.64M | 500, 1M |
+| Low, city band | 942, 0.28M | 954, 0.33M | 970, 0.36M | 1,000, 1M |
+| Balanced, street band | 629, 2.65M | 749, 2.48M | 866, 1.98M | 1,500, 3M |
+| Balanced, district band | 404, 1.23M | 390, 1.16M | 381, 1.07M | 1,500, 3M |
+| Balanced, city band | 951, 0.28M | 963, 0.33M | 979, 0.36M | 1,500, 3M |
+| High, street band | 1,006, 4.52M | 1,185, 4.42M | 1,331, 3.78M | 2,000, 5M |
+| High, district band | 641, 2.00M | 657, 2.08M | 633, 1.92M | 2,000, 5M |
+| High, city band | 967, 0.28M | 979, 0.33M | 995, 0.36M | 2,000, 5M |
+
+Every figure is inside its budget. The closest are the city band at Low, at 942 to 970 draw calls of 1,000, and the street band at High, at 4.52M triangles of 5M on the smallest city. The city band draws about the same on every city because it is mostly the terrain's chunks and the roads, and a bigger city adds blocks, which are merged.
+
+Passes and full-screen passes were 2 and 1 at Low, 5 and 2 at Balanced, and 18 and 14 at High on WebGL 2, each at its budget. Render target memory at 1280 x 720 was 31.3 MB, 190.6 MB and 234.6 MB. The page's JS heap was 138 to 185 MB and the sim worker's 70 to 77 MB, with little between presets.
+
+Switching from Low took 6.2, 9.0 and 13.7 s to Balanced and 8.0, 8.6 and 13.1 s to High on the three cities, most of it compiling the new materials in software. Opening each city took 10 to 17 s.
+
+The GPU time is the one figure CI cannot give. Its budget is 3 ms at 1080p on the Balanced reference class with the 500,000 resident city, reported and not held (#672). No reading from a machine with a GPU was taken by the close-out. The project owner reads it from the debug panel's GPU time, or `window.cityCouncil.gpuTime()`, and it goes here. A reading over budget gets an issue, not a stop.
+
 ### M5.6 Interchange and roundabout tools
 
 Two tools draft a whole junction from one click: an interchange where a highway meets another road, and a roundabout where ground roads meet. Decided on 4 December 2026. By hand, the only easy way to join two highways is to run one into the other at the same level, which leaves a wide slab of asphalt where a real city has ramps. The milestone runs after M5.5, so the ramps, islands and markings are drawn once, in the new look.
