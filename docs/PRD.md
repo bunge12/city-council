@@ -187,7 +187,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
-| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
+| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -1913,14 +1913,14 @@ The ring was chosen over a flag on the node for four reasons. It needs no new st
 
 What it needs:
 
-- **A road type.** "Roundabout" is appended to `roads.json`, as the highway ramp was: one way, not zonable, so no lot faces the island and the island is never zoned. One or two lanes, from the widest road that joins.
+- **A road type.** "Roundabout" is appended to `roads.json`, as the highway ramp was: one way, not zonable, so no lot faces the island and the island is never zoned. The ring has one, two or three lanes and is 12 m wide whichever it has. The draft picks the count from the widest road that joins, and the player can change it before building. Capacity is lanes times capacity a lane, so a three-lane ring clogs later than a one-lane ring.
 - **A junction type.** A node on the ring is a roundabout junction, with a delay in `traffic.json` set so that entering and leaving together cost less than one signal.
 - **The island.** The client draws the middle as grass with a kerb, and yield markings where each road joins.
 
 Limits in the first version:
 
 - Ground level only, and no highways. A roundabout under a highway is a later interchange template.
-- A smallest size. With the street's 12 m curve radius and a ring 8 m wide, the smallest roundabout is about 32 m across and takes about 11 m off each corner where two 10 m streets meet. Both figures assume the new type's numbers and are checked against the build rules by the first issue.
+- A smallest size. With the street's 12 m curve radius and a ring 12 m wide, the smallest roundabout is about 36 m across. The figure assumes the new type's numbers. The first issue checks it against the build rules and works out how much it takes off each corner where two 12 m streets meet.
 - A road can be drawn to the ring afterwards to add an arm.
 
 #### Widening takes the lots beside it
@@ -1948,12 +1948,12 @@ Decided on 9 December 2026 (#703). A player had nothing between a 4-lane avenue 
 | 3-lane one-way | 3 | one way | yes | signals | $2,100, the street's per lane |
 | One-way highway | 2 | one way | no | merge | $6,000, the highway's $3,000 a lane-metre |
 
-- **Large avenue.** The avenue's speed, capacity a lane, grade and curve radius. About 26 m wide: six 3.3 m lanes, a 2.5 m sidewalk each side and a painted median. In the city band it draws as an avenue line.
-- **3-lane one-way.** The one-way's speed, capacity a lane, grade and curve radius, about 13 m wide with its 1.5 m sidewalks. It is the weakest of the three, half again the 2-lane one-way's capacity and nothing more. It stays because a pair of them is the usual downtown grid.
-- **One-way highway.** The highway's speed, capacity a lane, grade and curve radius, about 12 m wide for two 3.6 m lanes and shoulders, with no sidewalk. It unlocks with `highways`. It counts as a highway for every highway rule: a junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. The interchange templates may use it for two-lane directional ramps.
+- **Large avenue.** The avenue's speed, capacity a lane, grade and curve radius. 24 m wide, the large class: a sidewalk, six 3 m lanes and a sidewalk (see "Road widths and the road builder"). In the city band it draws as an avenue line.
+- **3-lane one-way.** The one-way's speed, capacity a lane, grade and curve radius, 12 m wide, the small class, with its 1.5 m sidewalks. It is the weakest of the three, half again the 2-lane one-way's capacity and nothing more. It stays because a pair of them is the usual downtown grid.
+- **One-way highway.** The highway's speed, capacity a lane, grade and curve radius, 12 m wide, the small class: two 3 m lanes between shoulders, with no sidewalk. It unlocks with `highways`. It counts as a highway for every highway rule: a junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. The interchange templates may use it for two-lane directional ramps.
 - **Traffic.** The two zonable types join `signalTypes` and `joinRoadTypes`. The one-way highway joins `mergeTypes` and stays out of `joinRoadTypes`, so no trip starts on it. Capacity stays lanes times capacity a lane.
 - **Upgrades.** Any type upgrades to any other. A two-way road made one-way runs from A to B. An avenue upgraded to a large avenue widens it, so it takes the lots beside it under "Widening takes the lots beside it".
-- **Keys.** Shift+X, Shift+C and Shift+J, beside the avenue, one-way and highway. If eight types crowd the build bar, the issue groups them as local, arterial and highway rather than adding keys.
+- **Keys.** Shift+X, Shift+C and Shift+J, beside the avenue, one-way and highway. The build bar groups types by width class (see "Road widths and the road builder") rather than adding keys.
 
 The shape of state does not change and the snapshot version stays. The roundabout type is appended too, and whichever issue lands second takes the next id.
 
@@ -1993,6 +1993,111 @@ About eleven issues.
 **Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back. A highway splits into two one-way highways at a merge, and an avenue over capacity upgraded to a large avenue carries more and shortens the commutes on it. One stroke of the parallel road tool draws a curved one-way pair with a 6 m median, its arrows running opposite ways, and one undo takes both roads back.
 
 **Open.** Whether two highways may still meet at the same level once the tool exists. Today they may, at the cost of a merge, which is why the slab is the easy choice. The proposal is to refuse a new one and point to the tool, and to leave those in saved cities as they are. The other choice is to allow it with a signal-sized delay.
+
+#### Road widths and the road builder
+
+Decided on 15 December 2026. Every road is 12 m, 18 m or 24 m wide, and a road is a row of 3 m slots. The player builds new road types by filling the slots. Changing a road for another of the same width never moves its edge, so it takes no lots.
+
+**Three width classes**
+
+| Class | Width | Slots | Holds |
+| --- | --- | --- | --- |
+| Small | 12 m | 4 | Streets, one-ways, the one-way highway, highway ramps, the roundabout ring |
+| Medium | 18 m | 6 | Avenues |
+| Large | 24 m | 8 | Large avenues and highways |
+
+The widths do not line up with the 8 m zoning cell and do not need to. Cells start at the road's edge.
+
+**What happens to today's types**
+
+| Type | Width now | Width after | Slots, left to right |
+| --- | --- | --- | --- |
+| Street | 10 m | 12 m | sidewalk, lane, lane, sidewalk |
+| One-way | 8 m | 12 m | sidewalk, lane, lane, sidewalk |
+| 3-lane one-way | 13 m planned | 12 m | narrow sidewalk, three lanes, narrow sidewalk |
+| Avenue | 18 m | 18 m | sidewalk, four lanes, sidewalk |
+| Large avenue | 26 m planned | 24 m | sidewalk, six lanes, sidewalk |
+| Highway | 30 m | 24 m | narrow shoulder, three lanes, median, three lanes, narrow shoulder |
+| One-way highway | 12 m planned | 12 m | shoulder, lane, lane, shoulder |
+| Highway ramp | 8 m | 12 m | narrow verge, shoulder, lane, shoulder, narrow verge |
+
+The ramp is 12 m so a player can build a ramp of two or three lanes in the same strip. A one-lane ramp now reserves 4 m more ground than it did, so every interchange template grows a little. The roundabout ring is 12 m so it holds one, two or three lanes. Each count is a built-in type: three lanes between a narrow sidewalk and a narrow shoulder, two lanes between a sidewalk and a shoulder, or one lane with a sidewalk, a shoulder and a verge. Changing a ring's lane count is an upgrade inside the small class, so it takes no lots and the roundabout stays the same size.
+
+A lane draws 3 m wide on every road, a highway's included. Real highway lanes are 3.6 m.
+
+**Slots**
+
+A slot is 3 m. Some kinds come as a 1.5 m half, and two halves fill one slot. There are no free widths.
+
+| Kind | Sizes | What it does |
+| --- | --- | --- |
+| Lane | 3 m | Carries cars one way. Counts toward capacity. |
+| Sidewalk | 3 m or 1.5 m | Drawn only until pedestrians arrive in M6 |
+| Shoulder | 3 m or 1.5 m | Drawn only |
+| Median | 3 m or 1.5 m | Drawn only |
+| Parking | 3 m | Drawn only. Gives M5.5's kerbside parked cars a place. |
+| Verge | 3 m or 1.5 m | Grass and trees, drawn only |
+
+Bike lanes and bus lanes join the list in M6, and tram tracks in M7. M5.6 ships cars only.
+
+Rules for a valid row of slots:
+
+- At least one lane.
+- The lanes of one direction sit together, and traffic keeps right.
+- The row fills its class exactly.
+
+**What the sim reads from a road type**
+
+The sim has no lanes to simulate, so a type comes down to a few numbers.
+
+- Width comes from the class.
+- Lanes each way come from the lane slots. A type whose lanes all run one way is a one-way.
+- A kind, chosen in the builder, is road, highway or highway ramp. Kind and class set speed, capacity a lane, grade, curve radius, junction rule and whether the road can be zoned. These are the numbers each type holds in `roads.json` today.
+- Price and upkeep a metre are the sum of the slots' prices, kept in `roads.json` per slot kind. The built-in types must come out close to today's prices.
+
+**The builder**
+
+- Every city starts with the built-in types above. They are rows of slots in `roads.json` and cannot be edited or deleted.
+- The builder is a panel that shows the cross-section. The player picks a class and a kind, fills the slots from the list, and names the type. The panel shows lanes, capacity and price a metre as the slots change.
+- A type cannot be edited once it is saved. An edit would upgrade every road built with it for free. To change a road, the player makes a new type and upgrades to it.
+- A type no road or plan uses can be deleted.
+- A city holds at most 32 custom types. The number is a proposal.
+- Custom types belong to the city, so every player in a shared city sees and can build them.
+
+**Upgrades**
+
+- An upgrade inside one class keeps the road's edge. It takes no lots and moves no cells. This is the cheap way to reserve a right of way: build two lanes on 18 m now, and fill the other slots later.
+- An upgrade to a wider class widens the road and takes the lots beside it, as "Widening takes the lots beside it" says.
+- The build bar groups types by class.
+
+**State and saves**
+
+Custom types are city state. They live in a flat table, one row a type, with its class, kind and slot codes. `CreateRoadType` and `DeleteRoadType` are the two new commands. The shape of state changes, so the snapshot version goes up and a migration ships with a test.
+
+The same migration handles the new widths. Streets and one-ways get wider in every saved city. The migration moves the lots beside them out with the edge, once and free of charge, since the player did not ask for the widening. Highways get narrower and are not zoned, so nothing beside them moves.
+
+**What it costs**
+
+- Road surfaces, markings and sidewalks are drawn per type today. They are redrawn from the slots.
+- Replay fixtures, the scale cities and the balance runs are recorded again, because a wider street leaves less ground in every block.
+- The look lab scenes approved in M5.5 are approved again.
+
+**Order.** The width classes land first in M5.6. The interchange templates, the roundabout's size and the parallel road tool's gaps all depend on road widths.
+
+**Issues**
+
+- [ ] Width classes: the built-in types as rows of slots in `roads.json`, the new widths, the save migration, fixtures recorded again
+- [ ] Numbers from slots: lanes, capacity, price and upkeep worked out from a type's slots, kind and class
+- [ ] Roads drawn from slots: surfaces, markings, sidewalks, medians, parking and verges
+- [ ] Custom types in state: the table, `CreateRoadType`, `DeleteRoadType`, the cap, the snapshot bump
+- [ ] The builder panel
+- [ ] Build bar grouped by class, and an upgrade tool that says when an upgrade takes no lots
+- [ ] Walkthrough: build a two-lane road on 18 m, grow buildings beside it, upgrade it to four lanes, lose no building
+
+**Open**
+
+- Prices for sidewalk, shoulder, median, parking and verge slots have no source yet. The first issue finds them or marks them as placeholders.
+- Whether a road kind needs a sidewalk on a side before that side can be zoned. The proposal is no.
 
 ### M6 Public transport: buses
 
