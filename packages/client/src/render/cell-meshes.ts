@@ -46,7 +46,8 @@
 // The renderer reads the mirror; it never writes it.
 
 import { attribute, cameraPosition, float, fract, fwidth, max, min, mix, positionLocal, sRGBTransferEOTF, step, uniform, vec3, vec4 } from "three/tsl";
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicNodeMaterial, type Object3D } from "three/webgpu";
+import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Object3D } from "three/webgpu";
+import { stillGroup } from "./still";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type ChunkCellShapes } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { buildCellChunk, buildCityCells, paintCells, paintCity, type CellArrays, type CellColouring, type CityCellArrays } from "./cell-geometry";
@@ -317,14 +318,14 @@ interface ChunkMesh {
 }
 
 export function createCellLayer(parent: Object3D, source: CellSource, height: (x: number, z: number) => number): CellLayer {
-  const root = new Group();
+  const root = stillGroup();
   root.name = "zoning cells";
   root.visible = false;
   parent.add(root);
   /** The street and district bands' meshes, one per chunk, and the city band's, one per group of chunks. */
-  const detail = new Group();
+  const detail = stillGroup();
   detail.name = "zoning cells by chunk";
-  const city = new Group();
+  const city = stillGroup();
   city.name = "zoning cells, city band";
   city.visible = false;
   root.add(detail, city);

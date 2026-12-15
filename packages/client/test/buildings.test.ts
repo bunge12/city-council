@@ -1,11 +1,12 @@
 // Issue M2-12: building rendering. The theme's generators and palettes, a
 // building's tint and place, and the instanced layer that draws them.
 import { describe, expect, it } from "vitest";
-import { Scene } from "three/webgpu";
+import { InstancedMesh, Scene } from "three/webgpu";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { createBuildingLayer, type BuildingSource } from "../src/render/building-meshes";
 import { ABANDONED, IN_USE, VACANT, splitFacadeUse } from "../src/render/building-lod";
 import { placeLot } from "../src/render/building-place";
+import { SHADOW_UNFADED } from "../src/render/shadow-cascades";
 import { hashId, tintFor } from "../src/render/building-tint";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "../src/render/road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "../src/render/config";
@@ -286,6 +287,31 @@ function settle(layer: ReturnType<typeof createBuildingLayer>, camera = { x: 400
 }
 
 describe("the building layer", () => {
+  it("keeps every instanced mesh to seven attributes, so its models share one shader build, and a fade leaves the shadows be", () => {
+    const { source, put } = fakeSource();
+    for (let id = 0; id < 6; id++) put(id, 4000 + id * 16, 4000, id % 2);
+    const scene = new Scene();
+    const layer = createBuildingLayer(scene, source, theme, () => 0);
+    layer.reset();
+    settle(layer);
+    const instanced: InstancedMesh[] = [];
+    scene.traverse((o) => {
+      if (o instanceof InstancedMesh) instanced.push(o);
+    });
+    // The models' meshes and the scaffolding's, and their warm-up stand-ins.
+    expect(instanced.length).toBeGreaterThanOrEqual(4);
+    for (const mesh of instanced) {
+      // With the instances' matrices, eight vertex buffers: past that three.js builds the material's nodes again for
+      // every mesh (its `canReferenceInstanceData`), which made the zoom into the street band stand still for seconds.
+      expect(Object.keys(mesh.geometry.attributes).length, mesh.name).toBeLessThanOrEqual(7);
+      // The attribute a fade writes is the one the shadow casters' signature leaves out.
+      const unfaded = mesh.userData[SHADOW_UNFADED] as string[];
+      expect(unfaded.length, mesh.name).toBe(1);
+      expect(mesh.geometry.getAttribute(unfaded[0] ?? ""), mesh.name).toBeDefined();
+    }
+    layer.dispose();
+  });
+
   it("draws every building after a snapshot, one instanced mesh per model", () => {
     const { source, put } = fakeSource();
     for (let id = 0; id < 10; id++) put(id, 4000 + id * 16, 4000, id % 2);

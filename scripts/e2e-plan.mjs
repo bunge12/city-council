@@ -34,11 +34,11 @@ export function specFiles() {
     .sort();
 }
 
-/** The spec files of a project. The chromium project runs every one the others do not. */
+/** The spec files of a project. The chromium project runs every one the others do not; `nightly` is the files only nightly.yml runs. */
 export function projectFiles(projects, project) {
   const walkthrough = new RegExp(projects.walkthrough);
   if (project === "chromium") {
-    const others = [...projects.roads, ...projects.perf, ...projects.evidence];
+    const others = [...projects.roads, ...projects.perf, ...projects.evidence, ...projects.nightly];
     return specFiles().filter((f) => !walkthrough.test(f) && !others.includes(f));
   }
   if (project === "walkthrough") return specFiles().filter((f) => walkthrough.test(f));

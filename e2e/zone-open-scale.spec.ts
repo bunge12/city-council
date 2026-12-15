@@ -47,9 +47,11 @@ const LONG_TASK_MS = 50;
  * no tool on the page already runs tasks of up to about 30 ms. Runners differ
  * by up to two times (issue #152), so the slowest leave the budget less
  * than the two times headroom a required check needs (PRD, "Time budgets on
- * CI"). Pull request CI sets E2E_TASK_BUDGET=report: there a task over the
- * budget is printed and annotated, and only one over STALL_MS fails. Local
- * runs and the nightly run (nightly.yml) hold the budget.
+ * CI"). So it is in the nightly project, which pull request CI does not run
+ * (issue #790): until then it ran there with E2E_TASK_BUDGET=report, a task
+ * over the budget only printed and one over STALL_MS failing, for three
+ * minutes of every run. Local runs and the nightly run (nightly.yml) hold
+ * the budget; `pnpm e2e:shard` still sets the variable.
  */
 const ENFORCE_TASK_BUDGET = process.env["E2E_TASK_BUDGET"] !== "report";
 /** A stall, held everywhere: four times the budget, so the slowest runner leaves it twice its own longest task. The 4 to 6 s stall this issue fixed is far over it. */

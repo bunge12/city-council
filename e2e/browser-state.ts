@@ -31,12 +31,15 @@ const lowPreset = JSON.stringify({ preset: "low", source: "player", benchmarkMs:
 const remoteBase = process.env["BASE_URL"];
 const REMOTE_ORIGIN = remoteBase ? new URL(remoteBase).origin : null;
 
-function state(testSwitch: TestSwitch | null, origins: readonly string[] = ORIGINS) {
+function state(testSwitch: TestSwitch | null, origins: readonly string[] = ORIGINS, keepsPreset = true) {
   return {
     cookies: [],
     origins: origins.map((origin) => ({
       origin,
-      localStorage: [{ name: "city-council:graphics", value: lowPreset }, ...(testSwitch ? [{ name: TEST_SWITCH_KEY, value: JSON.stringify(testSwitch) }] : [])],
+      localStorage: [
+        ...(keepsPreset ? [{ name: "city-council:graphics", value: lowPreset }] : []),
+        ...(testSwitch ? [{ name: TEST_SWITCH_KEY, value: JSON.stringify(testSwitch) }] : []),
+      ],
     })),
   };
 }
@@ -62,14 +65,20 @@ export const MEASURE_STATE = state({ cheapFrames: false, autosave: false, heldDe
  */
 export const LOOK_LAB_STATE = state({ cheapFrames: false, autosave: false, heldDemand: null, milestones: true, frozenClock: 0 });
 
+/**
+ * For the presets spec's first visits (#793): `TEST_STATE` with no preset
+ * kept, so the page runs the benchmark. Cheap frames keep the frames around
+ * it from costing what a player's frames cost in software, which put the
+ * first visit near its wait on slow runners. The benchmark itself draws
+ * every frame it times, cheap frames or not (render/view.ts).
+ */
+export const NO_PRESET_STATE = state({ cheapFrames: true, autosave: false, heldDemand: null, milestones: true, frozenClock: null }, ORIGINS, false);
+
 /** For a spec about saving: cheap frames, and the worker's autosave on as a player has it. */
 export const SAVING_STATE = state({ cheapFrames: true, autosave: true, heldDemand: null, milestones: true, frozenClock: null });
 
 /** The bar the plan panel's walkthrough holds every demand bar at (M5-05): high, so houses grow in a plan's path within a game day. */
 export const PLAN_PANEL_DEMAND = 50;
-
-/** For the plan panel's walkthrough (M5-05): the chromium project's switch, with every demand bar held so the town grows. */
-export const PLAN_PANEL_STATE = state({ cheapFrames: true, autosave: false, heldDemand: PLAN_PANEL_DEMAND, milestones: true, frozenClock: null });
 
 /** The bar the M2 walkthrough holds every demand bar at (M3-07). */
 export const WALKTHROUGH_DEMAND = 25;

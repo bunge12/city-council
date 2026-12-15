@@ -89,7 +89,7 @@ jobs:
       - name: Opening the zone tool on the scale town, every task under 50 ms
         env:
           E2E_DEV_SERVER_ONLY: "1"
-        run: xvfb-run -a pnpm e2e --project chromium --workers=1 e2e/zone-open-scale.spec.ts
+        run: xvfb-run -a pnpm e2e --project nightly --workers=1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

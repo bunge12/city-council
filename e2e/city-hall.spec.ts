@@ -243,49 +243,49 @@ test("City Hall unlocks at the first milestone, the tool places it for the price
   await attach(page, testInfo, "bulldoze tag");
 });
 
-for (const backend of ["webgl", "default"] as const) {
-  test(`City Hall grows a stage at Town and is drawn going up again (${backend === "webgl" ? "?webgl" : "default backend"})`, async ({ page }, testInfo) => {
-    const city = townEveCity();
-    const info = buildingInfo(city.state, city.hall);
-    const mid = middle(info?.corners ?? []);
-    const used = await openCity(page, city.bytes, { query: backend === "webgl" ? "webgl&heldclock" : "heldclock", name: "Town eve" });
-    testInfo.annotations.push({ type: "backend", description: used });
-    // CI's runners have SwiftShader's WebGPU adapter, so the default backend is WebGPU there.
-    if (backend === "default" && process.env["CI"]) expect(used).toBe("webgpu");
-    await look(page, mid.x, mid.z, 60, -110);
-    await settleThroughFrames(page);
-    const height = () => page.evaluate(async (id) => (await window.cityCouncil.view).buildingTop(id)?.y ?? null, city.hall);
-    const first = (await height()) ?? 0;
-    expect(first).toBeGreaterThan(0);
-    await attach(page, testInfo, `stage 1 ${backend}`);
+// On WebGL 2 only since #790. The checks read the model's top, the rising
+// list and the readout, none of them a pixel, so the default backend gave
+// the same answers for another 78 s. The M4 walkthrough grows City Hall on
+// WebGPU at night, and the roads project compares both backends' pictures.
+test("City Hall grows a stage at Town and is drawn going up again (?webgl)", async ({ page }, testInfo) => {
+  const city = townEveCity();
+  const info = buildingInfo(city.state, city.hall);
+  const mid = middle(info?.corners ?? []);
+  const used = await openCity(page, city.bytes, { query: "webgl&heldclock", name: "Town eve" });
+  testInfo.annotations.push({ type: "backend", description: used });
+  await look(page, mid.x, mid.z, 60, -110);
+  await settleThroughFrames(page);
+  const height = () => page.evaluate(async (id) => (await window.cityCouncil.view).buildingTop(id)?.y ?? null, city.hall);
+  const first = (await height()) ?? 0;
+  expect(first).toBeGreaterThan(0);
+  await attach(page, testInfo, "stage 1 webgl");
 
-    // Town, the first milestone that grows it, in steps short of the construction's length so it is caught going up.
-    await runUntilMilestones(page, 2, 3, Math.floor(CONSTRUCTION.ticks / 4));
-    expect(MILESTONES[1]?.grows).toContain(CITY_HALL.id);
-    await frames(page, 4);
-    const rising = await page.evaluate(async ([x, z]) => {
-      let near = 0;
-      (await window.cityCouncil.view).forEachRising((rx, _y, rz) => {
-        if (Math.abs(rx - x) < 30 && Math.abs(rz - z) < 30) near++;
-      });
-      return near;
-    }, [mid.x, mid.z] as const);
-    expect(rising).toBe(1);
-    await attach(page, testInfo, `stage 2 going up ${backend}`);
+  // Town, the first milestone that grows it, in steps short of the construction's length so it is caught going up.
+  await runUntilMilestones(page, 2, 3, Math.floor(CONSTRUCTION.ticks / 4));
+  expect(MILESTONES[1]?.grows).toContain(CITY_HALL.id);
+  await frames(page, 4);
+  const rising = await page.evaluate(async ([x, z]) => {
+    let near = 0;
+    (await window.cityCouncil.view).forEachRising((rx, _y, rz) => {
+      if (Math.abs(rx - x) < 30 && Math.abs(rz - z) < 30) near++;
+    });
+    return near;
+  }, [mid.x, mid.z] as const);
+  expect(rising).toBe(1);
+  await attach(page, testInfo, "stage 2 going up webgl");
 
-    // Once it is up, the model is the next stage's: taller, and the readout says so.
-    await runTicks(page, CONSTRUCTION.ticks + 1);
-    await settleThroughFrames(page);
-    await expect.poll(height).toBeGreaterThan(first + 5);
-    // The readout names the building on the ground under the pointer.
-    await hover(page, mid.x, mid.z);
-    await expect(page.locator("#building-readout")).toHaveAttribute("data-stage", "2");
-    // Off the map, onto the top bar, so no readout covers it.
-    await page.mouse.move(640, 20);
-    await frames(page);
-    await attach(page, testInfo, `stage 2 ${backend}`);
-  });
-}
+  // Once it is up, the model is the next stage's: taller, and the readout says so.
+  await runTicks(page, CONSTRUCTION.ticks + 1);
+  await settleThroughFrames(page);
+  await expect.poll(height).toBeGreaterThan(first + 5);
+  // The readout names the building on the ground under the pointer.
+  await hover(page, mid.x, mid.z);
+  await expect(page.locator("#building-readout")).toHaveAttribute("data-stage", "2");
+  // Off the map, onto the top bar, so no readout covers it.
+  await page.mouse.move(640, 20);
+  await frames(page);
+  await attach(page, testInfo, "stage 2 webgl");
+});
 
 test("City Hall reads as civic at each stage in every zoom band", async ({ page }, testInfo) => {
   const city = townEveCity();

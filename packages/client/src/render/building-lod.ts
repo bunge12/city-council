@@ -32,7 +32,7 @@
 
 import type { ZoomBand } from "../camera/zoom-band";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
-import { baysOn, FACADE, SURFACE, type ModelArrays } from "../theme/model";
+import { balconyOf, baysOn, facadeKind, FACADE, SURFACE, type ModelArrays } from "../theme/model";
 import { BUILDINGS } from "./config";
 
 export type BuildingForm = "full" | "simple" | "box" | "flat";
@@ -221,7 +221,10 @@ export function modelExtent(positions: ArrayLike<number>, surfaces: ArrayLike<nu
  */
 export interface MassSide {
   surface: number;
+  /** Its `FACADE` kind, without `BALCONY_FACE`. */
   kind: number;
+  /** How many times its face carried `BALCONY_FACE` (theme/model.ts, `balconyOf`): balconies the facade shader paints (#764). */
+  balcony: number;
   span: number;
   h0: number;
   t0: number;
@@ -242,7 +245,7 @@ export interface Mass extends Extent {
 }
 
 /** A plain wall: no window pattern. */
-const PLAIN_SIDE: MassSide = { surface: SURFACE.wall, kind: 0, span: 0, h0: 0, t0: 0, dt: 0, y0: 0, f0: 0, df: 0 };
+const PLAIN_SIDE: MassSide = { surface: SURFACE.wall, kind: 0, balcony: 0, span: 0, h0: 0, t0: 0, dt: 0, y0: 0, f0: 0, df: 0 };
 
 /** The box round a whole extent, with plain walls: the box form before masses, and the fallback for a model with no parts. */
 export function plainMass(e: Extent): Mass {
@@ -405,7 +408,8 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
       if (y > yMax) [yMax, atY1] = [y, v];
     }
     if (atH0 < 0) continue;
-    const kind = m.facades[atH0 * 4 + 3] ?? 0;
+    const stored = m.facades[atH0 * 4 + 3] ?? 0;
+    const kind = facadeKind(stored);
     // A patterned wall beats any plain one, and an upper floors' pattern beats a ground floor's, so a shop front or loading doors
     // under upper floors give way to them; then the larger wins. The box's floors count from that wall's first, and the shader
     // draws no panes below it, so a short crown band at the top would leave the building under it bare.
@@ -418,6 +422,7 @@ function sideOf(m: ModelArrays, parts: readonly { from: number; to: number }[], 
     best = {
       surface: m.surfaces[atH0] ?? SURFACE.wall,
       kind,
+      balcony: balconyOf(stored),
       span: m.facades[atH0 * 4 + 2] ?? 0,
       h0: hMin,
       t0: t(atH0),
@@ -496,10 +501,23 @@ export function useOf(b: { vacant: boolean; abandoned: boolean }): number {
  */
 export const USE_STRIDE = 1024;
 
-/** A facade's floors with any use taken out, and the use, from the number the simple form and boxes carry. */
-export function splitFacadeUse(up: number): { up: number; use: number } {
-  const use = Math.floor((up + USE_STRIDE / 2) / USE_STRIDE);
-  return { up: up - use * USE_STRIDE, use };
+/**
+ * Steps of `USE_STRIDE` added to the floors of a face with balconies, once for each time its kind carried
+ * `BALCONY_FACE` (theme/model.ts, `balconyOf`, #764): more than any use, so the shader tells the two apart. The alpha
+ * byte that carries the kind has no room for it.
+ */
+export const BALCONY_USE = 4;
+
+/** The floors the simple form and boxes carry for a face `up` floors high, of a building in `use`, with its balconies (`balconyOf`). */
+export function joinFacadeUse(up: number, use: number, balcony: number): number {
+  return up + USE_STRIDE * (use + balcony * BALCONY_USE);
+}
+
+/** A facade's floors with any use taken out, the use, and its balconies (`balconyOf`), from the number the simple form and boxes carry. */
+export function splitFacadeUse(up: number): { up: number; use: number; balcony: number } {
+  const steps = Math.floor((up + USE_STRIDE / 2) / USE_STRIDE);
+  const balcony = Math.floor(steps / BALCONY_USE);
+  return { up: up - steps * USE_STRIDE, use: steps - balcony * BALCONY_USE, balcony };
 }
 
 /** The colours no building tints, as sRGB hex: the glass and the lot ground's (theme/theme.ts, `fixed`). */
@@ -638,11 +656,12 @@ export function mergeModels(items: readonly MergedItem[], fixed: FixedColours): 
       colours[(v + k) * 4] = colour[0];
       colours[(v + k) * 4 + 1] = colour[1];
       colours[(v + k) * 4 + 2] = colour[2];
-      colours[(v + k) * 4 + 3] = (m.facades[k * 4 + 3] ?? 0) + KINDS * (item.look ?? 0);
-      const kind = m.facades[k * 4 + 3] ?? 0;
+      const stored = m.facades[k * 4 + 3] ?? 0;
+      const kind = facadeKind(stored);
+      colours[(v + k) * 4 + 3] = kind + KINDS * (item.look ?? 0);
       const flatRoof = (item.roofCode ?? 0) > 0 && surface === SURFACE.roof && kind === 0 && (normals[(v + k) * 4 + 1] ?? 0) > FLAT_UP;
       facades[(v + k) * 2] = flatRoof ? (item.roofCode ?? 0) : (m.facades[k * 4] ?? 0) * baysOn(m, k, item.sx, item.sz);
-      facades[(v + k) * 2 + 1] = (m.facades[k * 4 + 1] ?? 0) + USE_STRIDE * (item.use ?? IN_USE);
+      facades[(v + k) * 2 + 1] = joinFacadeUse(m.facades[k * 4 + 1] ?? 0, item.use ?? IN_USE, balconyOf(stored));
     }
     for (let k = 0; k < m.indices.length; k++) indices[i + k] = v + (m.indices[k] ?? 0);
     v += n;
@@ -728,7 +747,7 @@ export function mergeBoxes(items: readonly MergedItem[], fixed: FixedColours): M
             const h = local(c, f < 2 ? 2 : 0);
             colours[(v + n) * 4 + 3] = side.kind + KINDS * (item.look ?? 0);
             facades[(v + n) * 2] = (side.t0 + (h - side.h0) * side.dt) * bays;
-            facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used;
+            facades[(v + n) * 2 + 1] = side.f0 + (local(c, 1) - side.y0) * side.df + used + side.balcony * BALCONY_USE * USE_STRIDE;
           } else {
             // A roof has no facade pattern: a flat one carries its roof code instead.
             colours[(v + n) * 4 + 3] = 0;
@@ -809,7 +828,10 @@ export function setMergedUse(form: "simple" | "box" | "flat", arrays: { facades:
   }
   const f = arrays.facades;
   if (!f) return { from: 0, count: 0 };
-  for (let v = start; v < end; v++) f[v * 2 + 1] = splitFacadeUse(f[v * 2 + 1] ?? 0).up + USE_STRIDE * use;
+  for (let v = start; v < end; v++) {
+    const was = splitFacadeUse(f[v * 2 + 1] ?? 0);
+    f[v * 2 + 1] = joinFacadeUse(was.up, use, was.balcony);
+  }
   return { from: start * 2, count: (end - start) * 2 };
 }
 

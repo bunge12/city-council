@@ -217,9 +217,12 @@ function main() {
   const projects = JSON.parse(read("e2e/projects.json"));
   const defaultMs = configTimeoutMs(read("playwright.config.ts"));
   const perf = perfMinutes(read(".github/workflows/perf.yml"));
+  // The nightly project's files run in nightly.yml's zone-tool-task-budget job (issue #790).
+  const nightlyMinutes = Number(/\n {2}zone-tool-task-budget:[\s\S]*?\n {4}timeout-minutes: (\d+)/.exec(read(".github/workflows/nightly.yml"))?.[1]);
+  if (!nightlyMinutes) throw new Error("nightly.yml's zone-tool-task-budget job has no `timeout-minutes: N`");
   const walkthrough = new RegExp(projects.walkthrough);
   const projectOf = (file) =>
-    projects.perf.includes(file) ? "perf" : projects.evidence.includes(file) ? "evidence" : walkthrough.test(file) ? "walkthrough" : projects.roads.includes(file) ? "roads" : "chromium";
+    projects.nightly.includes(file) ? "nightly" : projects.perf.includes(file) ? "perf" : projects.evidence.includes(file) ? "evidence" : walkthrough.test(file) ? "walkthrough" : projects.roads.includes(file) ? "roads" : "chromium";
   const problems = [
     ...workflowProblems(read(".github/workflows/ci.yml"), read(".github/workflows/deploy.yml"), read(".github/workflows/nightly.yml")),
     ...perfLimitProblems(projects),
@@ -276,7 +279,12 @@ function main() {
   const sources = new Map(files.map((f) => [f, read(`e2e/${f}`)]));
   for (const [file, source] of sources) {
     const project = projectOf(file);
-    const jobs = project === "perf" || project === "evidence" ? [{ id: "perf.yml e2e", minutes: perf }] : runners.filter((r) => runs(r, file));
+    const jobs =
+      project === "perf" || project === "evidence"
+        ? [{ id: "perf.yml e2e", minutes: perf }]
+        : project === "nightly"
+          ? [{ id: "nightly.yml zone-tool-task-budget", minutes: nightlyMinutes }]
+          : runners.filter((r) => runs(r, file));
     if (jobs.length === 0) {
       problems.push(`e2e/${file}: no CI job runs it`);
       continue;

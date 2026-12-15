@@ -48,7 +48,6 @@ import {
   Color,
   DynamicDrawUsage,
   Frustum,
-  Group,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
@@ -60,10 +59,11 @@ import {
   type Node,
   type Object3D,
 } from "three/webgpu";
+import { stillGroup } from "./still";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -91,6 +91,7 @@ import {
   vertexStarts,
   FLAT_VERTICES,
   USE_STRIDE,
+  BALCONY_USE,
   stepFade,
   type BuildingForm,
   type ChunkFade,
@@ -337,6 +338,12 @@ const PICK_CHUNK_Y = { min: -200, max: 2000 };
 /** A flat block's box, in its frame: the blocks lie on the ground. */
 const FLAT_PICK_Y = { minY: -1, maxY: 1 };
 
+/** Numbers an instance has in `buildingBuilt`, and which of them is its chunk's fade (`meshFor`). */
+const BUILT_STRIDE = 4;
+const BUILT_FADE = 3;
+/** The same for the scaffolding's `scaffoldBuilt`. */
+const SCAFFOLD_BUILT_STRIDE = 3;
+const SCAFFOLD_FADE = 2;
 /** Instances a model's mesh has room for at first. It doubles when full. */
 const FIRST_CAPACITY = 16;
 /**
@@ -595,6 +602,7 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
     // For the facade shaders (facades.ts): where the fragment is in its window cells and floors, the pane's shape,
     // the wall and what Low draws in an opening, and whether its panes are boarded.
     cellU,
+    bay,
     rect,
     wall: colour,
     opening,
@@ -608,7 +616,8 @@ function patterned(base: Node<"vec3">, glass: GlassColours, kind: Node<"float">,
 /**
  * A wall's pattern with the facade shaders at Balanced and High (facades.ts): `pattern` from `patterned`,
  * `colour` what Low draws, `finish` the surface's finish with the glass's on its panes, `own` its finish without, `kind` and `up` the
- * vertex's facade, `sign` 1 on a shop's sign board, and `building` its shops' seed (facades.ts, `shopSeed`). Low's look while the facades are off.
+ * vertex's facade, `sign` 1 on a shop's sign board, `building` its shops' seed (facades.ts, `shopSeed`), and `balcony`
+ * on the front or back of a box with balconies (theme/model.ts, `balconyOf`, #764). Low's look while the facades are off.
  */
 function withFacade(
   theme: Theme,
@@ -621,10 +630,13 @@ function withFacade(
   sign: Node<"float">,
   building: Node<"float">,
   material: Node<"float">,
+  balcony: Node<"float">,
 ) {
   return facadeLook({
     kind,
     cellU: pattern.cellU,
+    bay: pattern.bay,
+    balcony,
     up,
     rect: pattern.rect,
     wall: pattern.wall,
@@ -735,18 +747,23 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   let surface: Node<"float"> = select(isSurface(stored, SHOP_CODES.awning).or(isSurface(stored, SHOP_CODES.sign)), float(SURFACE.trim), stored);
   for (const [code, as] of Object.entries(MATERIAL_BASE)) surface = select(isSurface(stored, Number(code)), float(as), surface);
   surface = select(isSurface(stored, STEP_CODE), float(SURFACE.concrete), surface);
-  const facade = attribute<"vec4">("buildingFacade", "vec4");
+  const storedFacade = attribute<"vec4">("buildingFacade", "vec4");
+  // A face's kind, and whether it is the front or back of a box with balconies (theme/model.ts, `BALCONY_FACE`, #764).
+  const balcony = floor(storedFacade.w.add(0.5).div(BALCONY_FACE));
+  const facade = vec4(storedFacade.xyz, storedFacade.w.sub(balcony.mul(BALCONY_FACE)));
   // The wall, roof and trim colours, packed, and the building's look, use and materials.
   const tint = attribute<"vec4">("buildingTint", "vec4");
   const parts = lookParts(tint.w);
+  // When the building was built, how tall its model is above the ground, and where the bottom of its foundations is, for its
+  // construction (construction.ts), and its chunk's fade: one attribute of four, so a model's mesh has seven and shares its
+  // shaders with every other model's (`meshFor`).
+  const built = attribute<"vec4">("buildingBuilt", "vec4");
   // The fade, and the building's shop seed (facades.ts, `shopSeed`) with its materials, share one varying: the shader is at its limit of them.
-  const perInstance = varying(vec2(attribute<"float">("buildingFade", "float"), shopSeed(parts.look, tint.x).add(parts.materials.mul(SEED_STRIDE))));
+  const perInstance = varying(vec2(built.w, shopSeed(parts.look, tint.x).add(parts.materials.mul(SEED_STRIDE))));
   const fade = perInstance.x;
   const seedMaterials = floor(perInstance.y.add(0.5));
   const materials = floor(seedMaterials.add(0.5).div(SEED_STRIDE));
   const buildingSeed = seedMaterials.sub(materials.mul(SEED_STRIDE));
-  // When the building was built, how tall its model is above the ground, and where the bottom of its foundations is, for its construction (construction.ts).
-  const built = attribute<"vec3">("buildingBuilt", "vec3");
   const rise = rising(tick, built.x, built.y, positionGeometry.y.sub(built.z));
   const glass = linear(theme.fixed.glass);
   // Unpacked per vertex: the packed number is exact there, and the same at
@@ -775,7 +792,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const own = { roughness: material.roughness, metalness: material.metalness };
   const finish = { roughness: mix(own.roughness, float(theme.surfaces.glass.roughness), pattern.glassy), metalness: mix(own.metalness, float(theme.surfaces.glass.metalness), pattern.glassy) };
   // Walls take the facade shaders at Balanced and High (M5.5-11); every other surface has no facade kind.
-  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors);
+  const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors, balcony);
   // Flat roofs in gravel, membrane or tar at Balanced and High (M5.5-13).
   const flatRoof = isSurface(surface, SURFACE.roof).and(facesUp());
   const roofed = flatRoofLook(theme, parts.roof, flatRoof, lot, look, (c) => dulled(c, parts.use));
@@ -848,16 +865,19 @@ function simpleMaterial(theme: Theme, tick: Node<"float"> | null): LitMaterial {
   const packedKind = floor(fill.a.mul(255).add(0.5));
   const look = floor(packedKind.add(0.5).div(KINDS));
   // The building's use rides on the floors (building-lod.ts, `USE_STRIDE`).
-  const use = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
+  // And so does whether the face has balconies (building-lod.ts, `BALCONY_USE`, #764).
+  const steps = floor(facade.y.add(USE_STRIDE / 2).div(USE_STRIDE));
+  const balcony = floor(steps.add(0.5).div(BALCONY_USE));
+  const use = steps.sub(balcony.mul(BALCONY_USE));
   const kind = packedKind.sub(look.mul(KINDS));
-  const up = facade.y.sub(use.mul(USE_STRIDE));
+  const up = facade.y.sub(steps.mul(USE_STRIDE));
   const pattern = patterned(colour, glassColours(theme), kind, facade.x, up, look, use);
   // The simple form keeps no surface: a wall's finish, and the glass's on its panes.
   const finish = finishOf(theme, float(SURFACE.wall), pattern.glassy);
   // The same facade shaders as the full form's (M5.5-11), which fade to Low's pattern as a window shrinks.
   // The far forms have no shopfronts (theme/model.ts, `simplify`).
   // The far forms keep no surface, so no material: issue M5.5-14 draws them in the same materials.
-  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0));
+  const faced = withFacade(theme, pattern, pattern.colour, finish, finishOf(theme, float(SURFACE.wall), float(0)), kind, up, float(0), pattern.seed, float(0), balcony);
   // A flat roof in its finish's colour, as the full form draws it (roofs.ts, M5.5-13): its roof code rides on the
   // facade number, which a roof has no use for (building-lod.ts, `mergeModels`).
   const flatRoof = kind.lessThan(0.5).and(facesUp());
@@ -931,7 +951,6 @@ interface Model {
   mesh: InstancedMesh | null;
   tints: InstancedBufferAttribute | null;
   scales: InstancedBufferAttribute | null;
-  fades: InstancedBufferAttribute | null;
   builts: InstancedBufferAttribute | null;
   /** The building drawn by each instance. */
   ids: Int32Array;
@@ -943,7 +962,6 @@ interface Scaffolds {
   mesh: InstancedMesh;
   sizes: InstancedBufferAttribute;
   builts: InstancedBufferAttribute;
-  fades: InstancedBufferAttribute;
   ids: Int32Array;
   count: number;
 }
@@ -1118,7 +1136,7 @@ function zeroStats(): Record<BuildingForm, FormStats> {
 }
 
 export function createBuildingLayer(parent: Object3D, source: BuildingSource, theme: Theme, height: (x: number, z: number) => number): BuildingLayer {
-  const root = new Group();
+  const root = stillGroup();
   root.name = "buildings";
   parent.add(root);
   /** The game tick on screen, and the uniform the construction shaders read it from (construction.ts). */
@@ -1228,7 +1246,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   const size = new Vector3();
   const sphere = new Sphere();
 
-  function geometryFor(arrays: ModelArrays, tints: InstancedBufferAttribute, scales: InstancedBufferAttribute, fades: InstancedBufferAttribute, builts: InstancedBufferAttribute): BufferGeometry {
+  function geometryFor(arrays: ModelArrays, tints: InstancedBufferAttribute, scales: InstancedBufferAttribute, builts: InstancedBufferAttribute): BufferGeometry {
     // Attributes of its own around the model's arrays, so disposing an
     // outgrown mesh's geometry frees nothing a newer one uses.
     const g = new BufferGeometry();
@@ -1238,49 +1256,58 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     g.setAttribute("buildingFacade", new BufferAttribute(arrays.facades, 4));
     g.setAttribute("buildingTint", tints);
     g.setAttribute("buildingScale", scales);
-    g.setAttribute("buildingFade", fades);
     g.setAttribute("buildingBuilt", builts);
     g.setIndex(new BufferAttribute(arrays.indices, 1));
     return g;
   }
 
-  function meshFor(key: string, arrays: ModelArrays, capacity: number): { mesh: InstancedMesh; tints: InstancedBufferAttribute; scales: InstancedBufferAttribute; fades: InstancedBufferAttribute; builts: InstancedBufferAttribute } {
+  /**
+   * A model's mesh with room for `capacity` buildings. Its geometry carries seven attributes, and the instances'
+   * matrices make eight vertex buffers, the most three.js binds per mesh from one shader build shared by every mesh of
+   * the material (its `canReferenceInstanceData`). With an eighth attribute each model's mesh built the
+   * material's nodes again for itself, and again for each shadow cascade, the first time it was drawn: about 60 ms a
+   * model, and a street band coming into view holds two hundred models, so a zoom into it stood still for seconds.
+   * So a building's fade rides in the fourth number of `buildingBuilt`.
+   */
+  function meshFor(key: string, arrays: ModelArrays, capacity: number): { mesh: InstancedMesh; tints: InstancedBufferAttribute; scales: InstancedBufferAttribute; builts: InstancedBufferAttribute } {
     const tints = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
     const scales = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(DynamicDrawUsage);
-    const fades = new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1).setUsage(DynamicDrawUsage);
-    const builts = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(LONG_AGO), 3).setUsage(DynamicDrawUsage);
-    const mesh = new InstancedMesh(geometryFor(arrays, tints, scales, fades, builts), material, capacity);
+    // Built long ago, and drawn whole.
+    const builts = new InstancedBufferAttribute(new Float32Array(capacity * BUILT_STRIDE).fill(LONG_AGO), BUILT_STRIDE).setUsage(DynamicDrawUsage);
+    for (let k = 0; k < capacity; k++) builts.array[k * BUILT_STRIDE + BUILT_FADE] = 1;
+    const mesh = new InstancedMesh(geometryFor(arrays, tints, scales, builts), material, capacity);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.name = `buildings ${key}`;
     mesh.count = 0;
     mesh.castShadow = true;
-    mesh.userData[SHADOW_UNFADED] = ["buildingFade"];
+    // The fade's attribute: every other number in it is written with the instance's matrix and tints, which the shadow's signature does see.
+    mesh.userData[SHADOW_UNFADED] = ["buildingBuilt"];
     mesh.receiveShadow = true;
     // The instances spread over the chunks near the camera: one bounding sphere would cull little.
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
-    return { mesh, tints, scales, fades, builts };
+    return { mesh, tints, scales, builts };
   }
 
   /** The scaffolding's mesh, with room for `capacity` buildings: one instance of the four walls each (construction.ts). */
   function scaffoldMeshFor(capacity: number): Scaffolds {
     const g = siteGeometry();
     const sizes = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
-    const builts = new InstancedBufferAttribute(new Float32Array(capacity * 2).fill(LONG_AGO), 2).setUsage(DynamicDrawUsage);
-    const fades = new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1).setUsage(DynamicDrawUsage);
+    // When each was built, its ground over the box's bottom, and its chunk's fade, in one attribute, as a model's mesh carries them (`meshFor`).
+    const builts = new InstancedBufferAttribute(new Float32Array(capacity * SCAFFOLD_BUILT_STRIDE).fill(LONG_AGO), SCAFFOLD_BUILT_STRIDE).setUsage(DynamicDrawUsage);
+    for (let k = 0; k < capacity; k++) builts.array[k * SCAFFOLD_BUILT_STRIDE + SCAFFOLD_FADE] = 1;
     g.setAttribute("scaffoldSize", sizes);
     g.setAttribute("scaffoldBuilt", builts);
-    g.setAttribute("scaffoldFade", fades);
     const mesh = new InstancedMesh(g, scaffolding, capacity);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.name = "scaffolding";
     mesh.count = 0;
     mesh.castShadow = true;
-    mesh.userData[SHADOW_UNFADED] = ["scaffoldFade"];
+    mesh.userData[SHADOW_UNFADED] = ["scaffoldBuilt"];
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
-    return { mesh, sizes, builts, fades, ids: new Int32Array(capacity).fill(-1), count: 0 };
+    return { mesh, sizes, builts, ids: new Int32Array(capacity).fill(-1), count: 0 };
   }
 
   function mergedMesh(name: string, a: MergedArrays & { rise?: Float32Array | null; slots?: Float32Array }, form: Merged): Mesh {
@@ -1332,7 +1359,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const { model: arrays, solid } = detailLast(theme.model(typeId, model, info.width, theme.modelDepth(typeId)));
     const simple = simplify(arrays, BUILDINGS.simplify);
     const top = modelExtent(arrays.positions, arrays.surfaces, GROUND_SURFACES.filter((g) => !DETAIL_SURFACES.includes(g))).maxY;
-    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top, mesh: null, tints: null, scales: null, fades: null, builts: null, ids: new Int32Array(0), count: 0 };
+    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), top, mesh: null, tints: null, scales: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }
@@ -1342,11 +1369,10 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const capacity = Math.max(FIRST_CAPACITY, m.ids.length * 2);
     const next = meshFor(m.key, m.arrays, capacity);
     const ids = new Int32Array(capacity).fill(-1);
-    if (m.mesh && m.tints && m.scales && m.fades && m.builts) {
+    if (m.mesh && m.tints && m.scales && m.builts) {
       next.mesh.instanceMatrix.array.set(m.mesh.instanceMatrix.array);
       next.tints.array.set(m.tints.array);
       next.scales.array.set(m.scales.array);
-      next.fades.array.set(m.fades.array);
       next.builts.array.set(m.builts.array);
       ids.set(m.ids);
       m.mesh.removeFromParent();
@@ -1359,7 +1385,6 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     m.mesh = next.mesh;
     m.tints = next.tints;
     m.scales = next.scales;
-    m.fades = next.fades;
     m.builts = next.builts;
     m.ids = ids;
   }
@@ -1373,7 +1398,6 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     m.mesh = null;
     m.tints = null;
     m.scales = null;
-    m.fades = null;
     m.builts = null;
     m.ids = new Int32Array(0);
   }
@@ -1396,18 +1420,17 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   }
 
   function touched(m: Model, slot: number): void {
-    if (!m.mesh || !m.tints || !m.scales || !m.fades || !m.builts) return;
+    if (!m.mesh || !m.tints || !m.scales || !m.builts) return;
     dirtyRange(m.mesh.instanceMatrix, slot * 16, 16);
     dirtyRange(m.tints, slot * 4, 4);
     dirtyRange(m.scales, slot * 2, 2);
-    dirtyRange(m.fades, slot, 1);
-    dirtyRange(m.builts, slot * 3, 3);
+    dirtyRange(m.builts, slot * BUILT_STRIDE, BUILT_STRIDE);
     writes++;
   }
 
   function write(p: Placed): void {
     const m = p.model;
-    if (!m.mesh || !m.tints || !m.scales || !m.fades || !m.builts || p.slot < 0) return;
+    if (!m.mesh || !m.tints || !m.scales || !m.builts || p.slot < 0) return;
     position.set(p.place.x, p.place.y, p.place.z);
     turn.setFromAxisAngle(up, p.place.angle);
     size.set(p.sx, 1, p.sz);
@@ -1415,8 +1438,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     m.mesh.setMatrixAt(p.slot, matrix);
     m.tints.setXYZW(p.slot, packed(p.tint.wall), packed(p.tint.roof), packed(p.tint.trim), p.look + LOOK_STRIDE * p.use + MATERIAL_STRIDE * p.tint.material + ROOF_CODE_STRIDE * p.roof);
     m.scales.setXY(p.slot, p.sx, p.sz);
-    m.fades.setX(p.slot, chunkAt(p.chunk).fullFade);
-    m.builts.setXYZ(p.slot, p.builtAt, m.top, m.extent.minY);
+    m.builts.setXYZW(p.slot, p.builtAt, m.top, m.extent.minY, chunkAt(p.chunk).fullFade);
     touched(m, p.slot);
     if (p.scaffold >= 0) writeScaffold(p);
   }
@@ -1437,7 +1459,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   function removeInstance(p: Placed): void {
     const m = p.model;
     removeScaffold(p);
-    if (p.slot < 0 || !m.mesh || !m.tints || !m.scales || !m.fades || !m.builts) {
+    if (p.slot < 0 || !m.mesh || !m.tints || !m.scales || !m.builts) {
       p.slot = -1;
       return;
     }
@@ -1447,8 +1469,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       m.mesh.instanceMatrix.array.copyWithin(p.slot * 16, last * 16, last * 16 + 16);
       m.tints.array.copyWithin(p.slot * 4, last * 4, last * 4 + 4);
       m.scales.array.copyWithin(p.slot * 2, last * 2, last * 2 + 2);
-      m.fades.array.copyWithin(p.slot, last, last + 1);
-      m.builts.array.copyWithin(p.slot * 3, last * 3, last * 3 + 3);
+      m.builts.array.copyWithin(p.slot * BUILT_STRIDE, last * BUILT_STRIDE, (last + 1) * BUILT_STRIDE);
       m.ids[p.slot] = moved;
       const other = placed.get(moved);
       if (other) other.slot = p.slot;
@@ -1483,16 +1504,14 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     scaffolds.mesh.setMatrixAt(k, matrix);
     scaffolds.sizes.setXYZW(k, w, h, d, p.place.angle);
     // When it was built, and how far the lot's ground is over the bottom of the box.
-    scaffolds.builts.setXY(k, p.builtAt, -base);
-    scaffolds.fades.setX(k, chunkAt(p.chunk).fullFade);
+    scaffolds.builts.setXYZ(k, p.builtAt, -base, chunkAt(p.chunk).fullFade);
     touchScaffold(k);
   }
 
   function touchScaffold(k: number): void {
     dirtyRange(scaffolds.mesh.instanceMatrix, k * 16, 16);
     dirtyRange(scaffolds.sizes, k * 4, 4);
-    dirtyRange(scaffolds.builts, k * 2, 2);
-    dirtyRange(scaffolds.fades, k, 1);
+    dirtyRange(scaffolds.builts, k * SCAFFOLD_BUILT_STRIDE, SCAFFOLD_BUILT_STRIDE);
   }
 
   function addScaffold(p: Placed): void {
@@ -1501,7 +1520,6 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       next.mesh.instanceMatrix.array.set(scaffolds.mesh.instanceMatrix.array);
       next.sizes.array.set(scaffolds.sizes.array);
       next.builts.array.set(scaffolds.builts.array);
-      next.fades.array.set(scaffolds.fades.array);
       next.ids.set(scaffolds.ids);
       next.count = scaffolds.count;
       next.mesh.count = scaffolds.count;
@@ -1528,8 +1546,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       const moved = scaffolds.ids[last] ?? -1;
       scaffolds.mesh.instanceMatrix.array.copyWithin(k * 16, last * 16, last * 16 + 16);
       scaffolds.sizes.array.copyWithin(k * 4, last * 4, last * 4 + 4);
-      scaffolds.builts.array.copyWithin(k * 2, last * 2, last * 2 + 2);
-      scaffolds.fades.array.copyWithin(k, last, last + 1);
+      scaffolds.builts.array.copyWithin(k * SCAFFOLD_BUILT_STRIDE, last * SCAFFOLD_BUILT_STRIDE, (last + 1) * SCAFFOLD_BUILT_STRIDE);
       scaffolds.ids[k] = moved;
       const other = placed.get(moved);
       if (other) other.scaffold = k;
@@ -1964,12 +1981,12 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     for (const id of ch.ids) {
       const p = placed.get(id);
       const m = p?.model;
-      if (!p || !m?.fades || p.slot < 0) continue;
-      m.fades.setX(p.slot, f);
-      dirtyRange(m.fades, p.slot, 1);
+      if (!p || !m?.builts || p.slot < 0) continue;
+      m.builts.setW(p.slot, f);
+      dirtyRange(m.builts, p.slot * BUILT_STRIDE + BUILT_FADE, 1);
       if (p.scaffold >= 0) {
-        scaffolds.fades.setX(p.scaffold, f);
-        dirtyRange(scaffolds.fades, p.scaffold, 1);
+        scaffolds.builts.setZ(p.scaffold, f);
+        dirtyRange(scaffolds.builts, p.scaffold * SCAFFOLD_BUILT_STRIDE + SCAFFOLD_FADE, 1);
       }
     }
   }

@@ -50,7 +50,6 @@ import {
   CylinderGeometry,
   DataTexture,
   FloatType,
-  Group,
   NearestFilter,
   RGBAFormat,
   type UniformNode,
@@ -62,6 +61,7 @@ import {
   type Node,
   type Object3D,
 } from "three/webgpu";
+import { stillGroup } from "./still";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
@@ -499,7 +499,7 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
 }
 
 export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
-  const roots = { surface: new Group(), sidewalks: new Group(), markings: new Group(), lines: new Group(), props: new Group(), wakes: new Group() };
+  const roots = { surface: stillGroup(), sidewalks: stillGroup(), markings: stillGroup(), lines: stillGroup(), props: stillGroup(), wakes: stillGroup() };
   roots.surface.name = "road surfaces";
   roots.sidewalks.name = "sidewalks";
   roots.markings.name = "road markings";
@@ -507,11 +507,11 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   roots.props.name = "road props";
   roots.wakes.name = "pier wakes";
   // The roads below the ground, and the kerbs of the rest, for the underground view (M5-09).
-  const below = { surface: new Group(), markings: new Group(), lines: new Group() };
+  const below = { surface: stillGroup(), markings: stillGroup(), lines: stillGroup() };
   below.surface.name = "road surfaces below ground";
   below.markings.name = "road markings below ground";
   below.lines.name = "road lines below ground";
-  const outlines = new Group();
+  const outlines = stillGroup();
   outlines.name = "road outlines";
   outlines.visible = false;
   for (const r of [...Object.values(roots), ...Object.values(below), outlines]) parent.add(r);

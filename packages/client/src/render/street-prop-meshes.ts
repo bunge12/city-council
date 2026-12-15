@@ -12,7 +12,8 @@
 // are written again when a chunk is built or dropped, or the camera has
 // moved far enough that others come within the distance they are drawn at.
 
-import { Color, Group, InstancedMesh, Object3D, type BufferGeometry, type InstancedBufferAttribute } from "three/webgpu";
+import { Color, InstancedMesh, Object3D, type BufferGeometry, type InstancedBufferAttribute } from "three/webgpu";
+import { stillGroup } from "./still";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
 import { CARS, STREET_PROPS } from "./config";
@@ -89,7 +90,7 @@ function sameData(a: Float32Array, b: Float32Array): boolean {
 const REDRAW_EVERY = 20;
 
 export function createStreetPropLayer(terrain: Terrain, parent: Object3D, sources: StreetPropSources, paints: readonly CarPaint[], initial: StreetPropLook = NO_PROPS): StreetPropLayer {
-  const root = new Group();
+  const root = stillGroup();
   root.name = "street props";
   parent.add(root);
   const propMaterial = createPropMaterial();

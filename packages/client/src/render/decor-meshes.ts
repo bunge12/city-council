@@ -31,6 +31,7 @@ import {
   Object3D,
   Vector3,
 } from "three/webgpu";
+import { stillGroup } from "./still";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNK_SIZE, type Terrain } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
@@ -328,7 +329,7 @@ export function createDecorLayer(
     }
   }
 
-  const root = new Group();
+  const root = stillGroup();
   root.name = "decor";
   parent.add(root);
 
@@ -440,7 +441,7 @@ export function createDecorLayer(
     }
     const street: InstancedMesh[] = [];
     const levels = Array.from({ length: TREE_LEVELS }, (_, l) => {
-      const g = new Group();
+      const g = stillGroup();
       g.name = `canopy trees ${l}`;
       g.visible = false;
       return g;
@@ -529,14 +530,14 @@ export function createDecorLayer(
       slot.street = canopyBuilt.street;
       slot.streetCount = street?.count ?? 0;
     } else {
-      const g = new Group();
+      const g = stillGroup();
       for (const m of [instanced("broadleaf", decor.broadleaf, 1), instanced("conifer", decor.conifer, 1)]) {
         if (m) g.add(m);
       }
       g.visible = false;
       trees = [g];
     }
-    const grass = new Group();
+    const grass = stillGroup();
     const g = instanced("grass", decor.grass, 1);
     if (g) grass.add(g);
     grass.visible = false;

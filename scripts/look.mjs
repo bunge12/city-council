@@ -93,7 +93,7 @@ function runBefore(ref, backend) {
   try {
     if (run("git", ["worktree", "add", "--detach", tree, ref], { cwd: root }) !== 0) throw new Error(`could not check out ${ref}`);
     added = true;
-    // One spec file until #711 split it in four, look-lab-<preset>.spec.ts and look-lab-scale.spec.ts.
+    // One spec file until #711 split it in four, look-lab-<preset>.spec.ts and look-lab-scale.spec.ts, and #782 split Balanced and High by backend.
     if (!existsSync(join(tree, "e2e", "look-lab.spec.ts")) && !existsSync(join(tree, "e2e", "look-lab.ts"))) throw new Error(`${ref} has no look lab (e2e/look-lab.spec.ts): pick a commit since #654`);
     if (run("pnpm", ["install", "--frozen-lockfile"], { cwd: tree }) !== 0) throw new Error(`pnpm install failed at ${ref}`);
     const status = runLab(tree, out, backend);

@@ -5,8 +5,8 @@ import { generateTerrain, heightAt, serialize, type SimState } from "../packages
 import { GATE, QUIET, segmentNear, volumes } from "./cars-town";
 import { loadReport, openCity } from "./helpers";
 
-// Issue M5-19 (#483): cars on screen, as steps for cars.spec.ts and the M5
-// walkthrough (#487). The cars town is grown in Node until
+// Issue M5-19 (#483): cars on screen, as the steps of the M5
+// walkthrough's step 12 (#487). The cars town is grown in Node until
 // a morning peak's assignment has landed: an avenue that carries every
 // morning commute and a quiet street with a few houses on it. The page
 // holds the worker's clock (`?heldclock`), so the sim moves only a tick at
@@ -206,21 +206,15 @@ async function carWithTime(page: Page, least: number, most: number, toWork: bool
   );
 }
 
-/** Which of the walk's steps to run: all of them, the cars on the roads and at the lights, or a clicked car's. */
-export type CarsPart = "all" | "roads" | "clicks";
-
 /**
  * The cars walk on `town`, the cars town (cars-town.ts), opened with
- * `query` and the worker's clock held. cars.spec.ts runs it in two parts,
- * each in a test of its own with its own city and time limit, because the
- * whole walk took longer than one limit on the slowest runners (#737). The
- * M5 close-out's walkthrough (#487) runs all of it as its step 12. Each
- * step sets up its own view and clock, so the clicks need nothing the
- * roads' steps left behind.
+ * `query` and the worker's clock held. The M5 walkthrough (#487) runs it as
+ * its step 12 on both backends. Until #790 cars.spec.ts ran it a third time
+ * in the chromium project, on the walkthrough's own WebGL 2 query, in two
+ * tests with four minutes each, and on the slowest runners a test ran out
+ * of them (#737, #785). Each step sets up its own view and clock.
  */
-export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, query = "webgl&heldclock", shots = SHOTS, part: CarsPart = "all"): Promise<void> {
-  const roads = part !== "clicks";
-  const clicks = part !== "roads";
+export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, query = "webgl&heldclock", shots = SHOTS): Promise<void> {
   mkdirSync(shots, { recursive: true });
   const { avenue, quiet } = volumes(town);
   // The fixture's premise: the avenue carries the morning, the quiet street almost nothing.
@@ -230,7 +224,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
 
   await openCity(page, serialize(town), { query, name: "Cars", timeout: 120_000 });
 
-  if (roads) await test.step("at street level over the avenue there are more cars on it than on the quiet street", async () => {
+  await test.step("at street level over the avenue there are more cars on it than on the quiet street", async () => {
     await lookAt(page, 5592, 1000, 220);
     await page.waitForFunction(() => {
       const c = window.cityCouncil.cars();
@@ -258,14 +252,14 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await testInfo.attach("cars on the avenue, close", { path: `${shots}/cars-close.png`, contentType: "image/png" });
   });
 
-  if (roads) await test.step("above the height cars are drawn to they vanish (#547)", async () => {
+  await test.step("above the height cars are drawn to they vanish (#547)", async () => {
     await lookAt(page, 5592, 1000, 1500);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length === 0, null, { timeout: 10_000 });
     await lookAt(page, 5592, 1000, 220);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
   });
 
-  if (roads) await test.step("cars wait their turn at the lights where the street meets the avenue", async () => {
+  await test.step("cars wait their turn at the lights where the street meets the avenue", async () => {
     // Both ends of the avenue's busy stretch meet a street, and an avenue among the roads gives each junction signals.
     // The cars run on the motion clock, which a frame moves by its length, the cars at most `CARS.mostSecondsPerFrame`
     // of it, so a slow page drives fewer car seconds in the same wall time, in bigger steps, and different cars meet the
@@ -302,7 +296,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     }
   });
 
-  if (clicks) await test.step("a clicked car shows the home and workplace tripPops gave its pop", async () => {
+  await test.step("a clicked car shows the home and workplace tripPops gave its pop", async () => {
     // Nearly straight down: the towers beside the avenue hide cars from a low angle, and a click does not pick a car behind a building.
     await lookAt(page, 5592, 960, 120, 0.15);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
@@ -364,7 +358,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await setSpeed(page, 1);
   });
 
-  if (clicks) await test.step("a clicked car shows its route and pins; followed, Space resumes the game and the camera turns and zooms on it (#619)", async () => {
+  await test.step("a clicked car shows its route and pins; followed, Space resumes the game and the camera turns and zooms on it (#619)", async () => {
     await lookAt(page, 5592, 960, 120, 0.15);
     await page.waitForFunction(() => window.cityCouncil.cars().cars.length >= 1, null, { timeout: 60_000 });
     // Paused, so the car stands where it was clicked however slow the runner is.
@@ -455,7 +449,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await setSpeed(page, 1);
   });
 
-  if (clicks) await test.step("a followed car on a short trip ends at its workplace", async () => {
+  await test.step("a followed car on a short trip ends at its workplace", async () => {
     await lookAt(page, 5592, 960, 120, 0.15);
     const car = await clickStillCar(page, 3, 40, true, 80);
     if (!car) {
@@ -507,7 +501,7 @@ export async function carsWalk(page: Page, testInfo: TestInfo, town: SimState, q
     await expect(page.locator("#car-panel")).toBeHidden();
   });
 
-  if (clicks) await test.step("paused, the cars stand still", async () => {
+  await test.step("paused, the cars stand still", async () => {
     await setSpeed(page, 0);
     const before = await page.evaluate(() => window.cityCouncil.cars().cars);
     expect(before.length).toBeGreaterThan(0);
