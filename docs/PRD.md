@@ -1865,7 +1865,7 @@ Passes and full-screen passes were 2 and 1 at Low, 5 and 2 at Balanced, and 18 a
 
 Switching from Low took 6.2, 9.0 and 13.7 s to Balanced and 8.0, 8.6 and 13.1 s to High on the three cities, most of it compiling the new materials in software. Opening each city took 10 to 17 s.
 
-The GPU time is the one figure CI cannot give. Its budget is 3 ms at 1080p on the Balanced reference class with the 500,000 resident city, reported and not held (#672). No reading from a machine with a GPU was taken by the close-out. The project owner reads it from the debug panel's GPU time, or `window.cityCouncil.gpuTime()`, and it goes here. A reading over budget gets an issue, not a stop.
+The GPU time is the one figure CI cannot give. Its budget is 3 ms at 1080p on the Balanced reference class with the 500,000 resident city, reported and not held (#672). It was not measured. On 15 December 2026 the project owner played the merged build on their own machine, found it smooth, with the freeze seen before gone, and chose to skip the reading. The GPU timer stays in the debug panel and `window.cityCouncil.gpuTime()`, so a reading can be added here later, and one over budget gets an issue, not a stop.
 
 ### M5.6 Interchange and roundabout tools
 
