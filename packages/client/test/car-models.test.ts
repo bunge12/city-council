@@ -17,9 +17,9 @@ describe("painted car models", () => {
         const box = g.boundingBox;
         expect(box).not.toBeNull();
         if (!box) return;
-        // Bumpers stand a few centimetres proud of the body's ends.
+        // Bumpers stand a few centimetres proud of the body's ends, and the wheel arches and wheels of its sides.
         expect(box.max.x - box.min.x).toBeLessThanOrEqual(model.length + 0.12);
-        expect(box.max.z - box.min.z).toBeLessThanOrEqual(model.width + 0.001);
+        expect(box.max.z - box.min.z).toBeLessThanOrEqual(model.width + 0.02);
         expect(box.max.y).toBeLessThanOrEqual(model.height + 0.001);
         expect(box.min.y).toBeCloseTo(0, 3);
       });
@@ -28,18 +28,20 @@ describe("painted car models", () => {
         const parts = new Set<number>();
         for (let k = 0; k < part.count; k++) parts.add(part.getX(k));
         expect([...parts].sort()).toEqual(Object.values(CAR_PART).sort());
-        expect(pos.count / 3).toBeLessThanOrEqual(320);
+        expect(pos.count / 3).toBeLessThanOrEqual(360);
       });
 
       it("keeps the glass inside the body's shoulder where they meet", () => {
-        const widest = (p: number, below: number) => {
-          let most = 0;
-          for (let k = 0; k < pos.count; k++) if (part.getX(k) === p && pos.getY(k) < below) most = Math.max(most, Math.abs(pos.getZ(k)));
-          return most;
-        };
         let lowestGlass = Infinity;
         for (let k = 0; k < pos.count; k++) if (part.getX(k) === CAR_PART.glass) lowestGlass = Math.min(lowestGlass, pos.getY(k));
-        expect(widest(CAR_PART.glass, lowestGlass + 0.03)).toBeLessThanOrEqual(model.width * 0.42);
+        let glass = 0;
+        let paint = 0;
+        for (let k = 0; k < pos.count; k++) {
+          const y = pos.getY(k);
+          if (part.getX(k) === CAR_PART.glass && y < lowestGlass + 0.03) glass = Math.max(glass, Math.abs(pos.getZ(k)));
+          if (part.getX(k) === CAR_PART.paint && Math.abs(y - lowestGlass) < 0.06) paint = Math.max(paint, Math.abs(pos.getZ(k)));
+        }
+        expect(glass).toBeLessThanOrEqual(paint);
       });
 
       it("faces every painted face and every pane of glass away from the car's middle", () => {

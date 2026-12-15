@@ -301,6 +301,8 @@ export const CAR_LOOK = {
   trim: { colour: 0x16181b, roughness: 0.78, metalness: 0.04 },
   /** The head lamps' lenses and the tail lamps', sRGB, lit as the trim is: by day they show as colour, not light. */
   lamps: { head: 0xd9dde0, tail: 0x9a1418, roughness: 0.3 },
+  /** The wheels' rims, sRGB: brushed alloy. */
+  wheels: { colour: 0x8e949a, roughness: 0.45, metalness: 0.5 },
 } as const;
 
 /**
