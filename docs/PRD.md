@@ -1927,7 +1927,8 @@ Limits in the first version:
 
 Decided on 9 December 2026 (#705). Until now a wider road moved the lots beside it out with its edge (issue 98), so widening a street carried its houses back a few metres and the city paid nothing for them. Where a moved lot landed on another road's cells, on water or on ground too steep, or ran across the end of the stretch widened, the building went when the cells settled, and the upgrade tool neither counted nor charged it. A city that widens a road buys the frontage, as a real one does. A building is never moved.
 
-- **What widening means.** An upgrade widens a stretch when the new type's cells start farther from the centre line than the old type's. An upgrade to the same width or a narrower one, and a one-way reversed, keep their buildings as before.
+- **What widening means.** An upgrade widens a stretch when the new type's cells start farther from the centre line than the old type's. An upgrade to the same width, and a one-way reversed, keep their buildings as before.
+- **Narrowing does the same.** Decided on 15 December 2026 (#830). An upgrade to a narrower road moves the edge in, and a building is never moved, so it takes the buildings beside the stretch at the eminent domain price exactly as a widening does. Everything below applies to both.
 - **What it takes.** Every building with a cell on a widened stretch, on either side, through-lots included, and every building whose ground the relaid cells claim once they settle. `upgradeClears` returns all of them, with the claim walk run over the widened segments' cells only.
 - **When.** On the command's tick, before the road changes, as #456 does for a new road. Each is charged at the eminent domain price and marked paid, and the undo record counts them, so the undo is refused as for any road change that took buildings.
 - **Zoning stays.** The cells are relaid at the new edge with their zone and density, and the grower builds again.
@@ -1935,8 +1936,6 @@ Decided on 9 December 2026 (#705). Until now a wider road moved the lots beside 
 - **Shown before the click.** The upgrade tool marks the lots it would take in red, as the road tool does, and its readout gives the count, the residents, and the price as construction, compensation and total. An upgrade item in a plan lists the same buildings in the cost panel.
 
 The shape of state does not change and the snapshot version stays. A log that widened a built road replays to a different city, which the balance stamp does not catch, so replay fixtures with such an upgrade are recorded again.
-
-**Open.** Narrowing. A narrower road pulls its lots in, so its buildings come forward a few metres. It takes nothing from anyone, so the proposal is to leave it as it is.
 
 #### More road types
 
@@ -2032,7 +2031,9 @@ A slot is 3 m. Some kinds come as a 1.5 m half, and two halves fill one slot. Th
 | Kind | Sizes | What it does |
 | --- | --- | --- |
 | Lane | 3 m | Carries cars one way. Counts toward capacity. |
-| Sidewalk | 3 m or 1.5 m | Drawn only until pedestrians arrive in M6 |
+| Highway lane | 3 m | A lane at a highway's speed, capacity and price. A road with these is a highway. |
+| Highway ramp lane | 3 m | A lane at a ramp's speed, capacity and price. A road with these is a highway ramp. |
+| Sidewalk | 3 m or 1.5 m | At the edge of a road it lets that side be zoned. Otherwise drawn only until pedestrians arrive in M6 |
 | Shoulder | 3 m or 1.5 m | Drawn only |
 | Median | 3 m or 1.5 m | Drawn only |
 | Parking | 3 m | Drawn only. Gives M5.5's kerbside parked cars a place. |
@@ -2042,7 +2043,7 @@ Bike lanes and bus lanes join the list in M6, and tram tracks in M7. M5.6 ships 
 
 Rules for a valid row of slots:
 
-- At least one lane.
+- At least one lane, and every lane of the same kind: lanes, highway lanes or highway ramp lanes (decided on 15 December 2026, #830).
 - The lanes of one direction sit together, and traffic keeps right.
 - The row fills its class exactly.
 
@@ -2052,13 +2053,14 @@ The sim has no lanes to simulate, so a type comes down to a few numbers.
 
 - Width comes from the class.
 - Lanes each way come from the lane slots. A type whose lanes all run one way is a one-way.
-- A kind, chosen in the builder, is road, highway or highway ramp. Kind and class set speed, capacity a lane, grade, curve radius, junction rule and whether the road can be zoned. These are the numbers each type holds in `roads.json` today.
+- A kind is road, highway or highway ramp, and comes from the kind of lane the type has. Kind and class set speed, capacity a lane, grade, curve radius and junction rule. These are the numbers each type holds in `roads.json` today.
+- A side can be zoned when the kind is road and the outermost slot on that side is a sidewalk (decided on 15 December 2026, #830). A highway and a ramp are never zoned.
 - Price and upkeep a metre are the sum of the slots' prices, kept in `roads.json` per slot kind. The built-in types must come out close to today's prices.
 
 **The builder**
 
 - Every city starts with the built-in types above. They are rows of slots in `roads.json` and cannot be edited or deleted.
-- The builder is a panel that shows the cross-section. The player picks a class and a kind, fills the slots from the list, and names the type. The panel shows lanes, capacity and price a metre as the slots change.
+- The builder is a panel that shows the cross-section. The player picks a class, fills the slots from the list, and names the type. The panel shows lanes, capacity and price a metre as the slots change.
 - A type cannot be edited once it is saved. An edit would upgrade every road built with it for free. To change a road, the player makes a new type and upgrades to it.
 - A type no road or plan uses can be deleted.
 - A city holds at most 32 custom types. The number is a proposal.
@@ -2067,7 +2069,7 @@ The sim has no lanes to simulate, so a type comes down to a few numbers.
 **Upgrades**
 
 - An upgrade inside one class keeps the road's edge. It takes no lots and moves no cells. This is the cheap way to reserve a right of way: build two lanes on 18 m now, and fill the other slots later.
-- An upgrade to a wider class widens the road and takes the lots beside it, as "Widening takes the lots beside it" says.
+- An upgrade to a wider or a narrower class moves the road's edge and takes the lots beside it, as "Widening takes the lots beside it" says.
 - The build bar groups types by class.
 
 **State and saves**
@@ -2097,7 +2099,6 @@ A migration of its own handles the new widths, since they land first and in a se
 **Open**
 
 - Prices for sidewalk, shoulder, median, parking and verge slots have no source yet. The first issue finds them or marks them as placeholders.
-- Whether a road kind needs a sidewalk on a side before that side can be zoned. The proposal is no.
 
 ### M6 Public transport: buses
 

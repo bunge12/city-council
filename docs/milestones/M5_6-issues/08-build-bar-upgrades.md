@@ -8,12 +8,12 @@ With eight built-in types and up to 32 of the player's own, the build bar groups
 
 ## Scope
 
-- The build bar's road types in three groups, small, medium and large, each listing its built-in types and then the city's custom ones. The keys the built-in types have keep working. Custom types have no keys
+- The build bar's road types in three groups, small, medium and large, each listing its built-in types and then the city's custom ones, every one with issue 07's picture of its cross-section. The keys the built-in types have keep working. Custom types have no keys
 - The group holds as many types as a city can have without growing past the bar: it scrolls or opens a tray, as `RoadTray` does
 - The upgrade tool offers the same groups. With a type picked, hovering a road shows one of three things:
   - the same class: "Takes no lots", the price, and no red marks
   - a wider class: issue 05's red lots, count, residents and price
-  - a narrower class: the price, and a note that the lots move in
+  - a narrower class: the same red lots, count, residents and price, since narrowing takes the buildings too
 - The plan cost panel says the same for an upgrade item
 - A locked type shows its lock note in its group
 - PRD: the build bar and the upgrade tool's wording
@@ -27,7 +27,7 @@ With eight built-in types and up to 32 of the player's own, the build bar groups
 
 - [ ] Unit tests for the grouping, with no custom types, with 32, and with locked highway kinds
 - [ ] A Playwright test, the builder's walkthrough from the PRD: build a two-lane road on 18 m from a custom type, zone both sides and let buildings grow, pick the avenue in the upgrade tool, read "Takes no lots", click with the sim paused, and find every building on the same ground and four lanes on the road
-- [ ] A Playwright test hovers the same road with the large avenue picked and sees the red lots and the count
+- [ ] A Playwright test hovers the same road with the large avenue picked, and again with a street picked, and sees the red lots and the count both times
 - [ ] The keyboard help and every key for a road type still work
 - [ ] Browser evidence published as an artifact and linked on the pull request
 

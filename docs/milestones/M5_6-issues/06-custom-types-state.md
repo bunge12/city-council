@@ -8,8 +8,8 @@ A city holds road types its players made. They are state, so they save, replay a
 
 ## Scope
 
-- A flat table in state, one row a type: its class, its kind, its slot codes in a fixed-width typed array, and its name. No objects, per rule 7. The name is stored as the other names in state are (a plan's, for one)
-- Two commands, each carrying a player id. `CreateRoadType` takes a name, a class, a kind and a row of slots, checks the row with issue 01's check and the kind against the class with issue 02's rule, and adds a row. `DeleteRoadType` removes one
+- A flat table in state, one row a type: its class, its slot codes in a fixed-width typed array, and its name. No objects, per rule 7. The name is stored as the other names in state are (a plan's, for one)
+- Two commands, each carrying a player id. `CreateRoadType` takes a name, a class and a row of slots, checks the row with issue 01's check and the kind its lanes give against the class with issue 02's rule, and adds a row. `DeleteRoadType` removes one
 - A type is never edited. There is no command for it
 - Commands name a road type by a string id such as `avenue`. A custom type gets a stable one from its row, for example `custom:3`, never the player's name for it. `BuildRoad`, `UpgradeRoad`, `BuildRoadGrid`, `BuildRoadPair` and plan items take it as they take a built-in id
 - `DeleteRoadType` is refused while any segment or any plan item uses the type, with a reason that says how many of each. It is also refused while an undo record names the type, since undoing a bulldoze would rebuild a road of a type that is gone. The reason says so
@@ -25,6 +25,7 @@ A city holds road types its players made. They are state, so they save, replay a
 ## Out of scope
 
 - The builder panel, which is issue 07. This issue is tested through commands
+- Storing the built-in types in the table. They are rows of slots in `roads.json` and go through the same lookup, so one code path serves both. In state they would stop following the balance file, and every type a later milestone adds would need a migration of every saved city
 - Sharing a type between cities, or exporting one
 - Roles: who in a shared city may create or delete a type waits for M10
 
@@ -43,6 +44,6 @@ A city holds road types its players made. They are state, so they save, replay a
 
 ## Notes
 
-Rule 10 keeps balance numbers in data. A custom type holds no numbers of its own: only a class, a kind and slot codes. Its speed, capacity and price are worked out from `roads.json` by issue 02's function every time, so a change to a slot's price reprices custom roads with the built-in ones.
+Rule 10 keeps balance numbers in data. A custom type holds no numbers of its own: only a class and slot codes. Its speed, capacity and price are worked out from `roads.json` by issue 02's function every time, so a change to a slot's price reprices custom roads with the built-in ones.
 
 The assignment job copies what it reads out of state when it starts (M5-11). A type created or deleted while a job runs must not change that job's output: check what the job copies.
