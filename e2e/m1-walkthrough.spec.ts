@@ -77,7 +77,7 @@ test.setTimeout(600_000);
 const SCREENSHOTS = "walkthrough-screenshots";
 const terrain = generateTerrain(SEED);
 const street = ROAD_TYPES.find((t) => t.id === "street");
-const STREET_WIDTH = 10;
+const STREET_WIDTH = 12;
 
 /** The first street, west to east across the flat square. */
 const A = { x0: 4220, x1: 4524, z: 4600 };
