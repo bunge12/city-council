@@ -3713,24 +3713,44 @@ function drawBend(
     const hi = mitre(o1);
     patches.push({ poly: [lo.pa, lo.m, hi.m, hi.pa], rgb }, { poly: [lo.m, lo.pb, hi.pb, hi.m], rgb });
   }
+  const ringPts: XZ[] = [];
+  for (let k = 0; k + 1 < b.ring.length; k += 2) ringPts.push({ x: b.ring[k] ?? 0, z: b.ring[k + 1] ?? 0 });
+  // On the ground, a point the cut makes takes its height across the fan triangle it lies in, not from the ground
+  // under it: on the wedge's edge that is the line the road's own cut runs along, so no crack opens between them.
+  const middle = { x: j.x, z: j.z };
+  const fanHeight = (q: XZ): number => {
+    for (let k = 0; k < ringPts.length; k++) {
+      const a = middle;
+      const p1 = ringPts[k] as XZ;
+      const p2 = ringPts[(k + 1) % ringPts.length] as XZ;
+      const det = (p1.x - a.x) * (p2.z - a.z) - (p2.x - a.x) * (p1.z - a.z);
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((q.x - a.x) * (p2.z - a.z) - (p2.x - a.x) * (q.z - a.z)) / det;
+      const v = ((p1.x - a.x) * (q.z - a.z) - (q.x - a.x) * (p1.z - a.z)) / det;
+      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+      return (1 - u - v) * y(a.x, a.z) + u * y(p1.x, p1.z) + v * y(p2.x, p2.z);
+    }
+    return y(q.x, q.z);
+  };
   const fan = (poly: readonly XZ[], colour: readonly number[]) => {
     const vs = poly.map((q) => {
-      if (lift === 0) return ground(surface, q.x, q.z, colour);
+      if (lift === 0) {
+        const v = ground(surface, q.x, q.z, colour);
+        surface.positions[v * 3 + 1] = fanHeight(q);
+        return v;
+      }
       const v = surface.vertex(q.x, deckY(q.x, q.z), q.z, colour);
       surface.normals.push(0, 1, 0);
       return v;
     });
     for (let k = 1; k + 1 < vs.length; k++) surface.triangle(vs[0] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
   };
-  const ringPts: XZ[] = [];
-  for (let k = 0; k + 1 < b.ring.length; k += 2) ringPts.push({ x: b.ring[k] ?? 0, z: b.ring[k + 1] ?? 0 });
   if (patches.length === 0) {
     const centre = at(j.x, j.z);
     const ring = ringPts.map((q) => at(q.x, q.z));
     for (let k = 0; k < ring.length; k++) surface.triangle(centre, ring[k] ?? 0, ring[(k + 1) % ring.length] ?? 0);
   } else {
     // The wedge's fan, less the patches, in convex pieces that keep its triangles' winding.
-    const middle = { x: j.x, z: j.z };
     for (let k = 0; k < ringPts.length; k++) {
       let pieces: XZ[][] = [[middle, ringPts[k] as XZ, ringPts[(k + 1) % ringPts.length] as XZ]];
       for (const patch of patches) pieces = pieces.flatMap((piece) => outsideConvex(piece, patch.poly));
