@@ -18,6 +18,8 @@ import {
   NETWORKS_ROAD,
   ZONING_BALANCE,
   deserialize,
+  draftInterchange,
+  planItems,
   findRouteBetween,
   gridEffects,
   planRoad,
@@ -46,6 +48,7 @@ import { buildRoad, type RoadPlan } from "../src/roads/build";
 import { buildRoadGrid, checkRoadGrid } from "../src/roads/grid";
 import { endJournal, isSegment, reverseOps, segmentCount, startJournal, type NetworkOp, type RoadNetwork } from "../src/roads/network";
 import { roadIndexOf } from "../src/roads/spatial";
+import { diamondInterchange } from "../src/roads/interchange";
 import { ROAD_BUILD } from "../src/roads/balance";
 import { terrainOf } from "../src/terrain/cache";
 import { buildCellIndex, settleCells, stepCells, syncCells } from "../src/zoning/cell-index";
@@ -428,6 +431,53 @@ function bigPlan(): PlanItemInput[] {
   if (roads.length < 160 || stretches.length < 40) throw new Error(`only ${roads.length} roads and ${stretches.length} stretches for the plan`);
   return [...roads, ...stretches];
 }
+
+/**
+ * The interchange generator (M5.6-12) where the tool asks it, on hover. The
+ * scale city has no highway over its streets, so a copy of it gets the
+ * street and highway of the scale cities' interchanges (#478) at a gap
+ * crossing, with no ramps. It times the draft there, where a diamond
+ * fits, then builds that diamond and times the draft again, which its own
+ * ramps now refuse.
+ */
+test("draftInterchange on the 30,000 segment city", async ({ bench, annotate }) => {
+  const city = loadScaleCity().state;
+  const roads = city.roads;
+  const send = (type: string, payload: unknown) => {
+    const reason = COMMANDS[type]?.applyIfValid?.(city, { seq: 0, playerId: "bench", type, payload });
+    if (reason !== null) throw new Error(`${type}: ${String(reason)}`);
+  };
+  // Where the gap row between tiles 7 and 8 meets the gap column, as generateScaleCity's highway does.
+  const centre = LINE + 8 * (SPAN + 2 * LINE) + SPAN + LINE;
+  for (const { payload: p } of diamondInterchange(centre, centre)) {
+    if (p.type === "highwayRamp") continue;
+    // The highway comes down from its ground end, so it does not land on a street past its end.
+    send("BuildRoad", p.toLevel === "ground" ? { ...p, from: p.to, to: p.from, level: "ground", toLevel: p.level } : p);
+  }
+  const fresh = draftInterchange(city, centre, centre);
+  if (!fresh.ok) throw new Error(`no diamond fits on the scale city's highway: ${fresh.reason}`);
+  const segments = segmentCount(roads);
+  const time = async (name: string, fn: () => void): Promise<number> => {
+    collect();
+    const result = await bench(name, { writeResult: `bench-results/scale-${name.replace(/[^a-z0-9]+/gi, "-")}.json`, async: false }, fn).run({ iterations: 30, time: 0, warmupIterations: 2, warmupTime: 0 });
+    return result.latency.mean;
+  };
+  const meanMs: Record<string, number> = {};
+  const fits = "draftInterchange where a diamond fits";
+  meanMs[fits] = await time(fits, () => void draftInterchange(city, centre, centre));
+  // A draft builds nothing.
+  expect(segmentCount(roads)).toBe(segments);
+  send("CreatePlan", { name: "Interchange" });
+  const plan = city.plans.planFlags.length - 1;
+  send("AddPlanItems", { plan, items: fresh.items });
+  send("BuildPlan", { plan, items: planItems(city.plans, plan) });
+  const taken = draftInterchange(city, centre, centre);
+  if (taken.ok) throw new Error("a second diamond drafted over the first");
+  const refused = "draftInterchange at a diamond already built, refused";
+  meanMs[refused] = await time(refused, () => void draftInterchange(city, centre, centre));
+  await annotate(JSON.stringify({ centre, refusal: taken.reason, meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])) }, null, 2), "M5.6-12 interchange draft");
+  for (const [name, mean] of Object.entries(meanMs)) hold("interchange.draft", name, { mean });
+}, 600_000);
 
 test("previewPlan on a plan of 200 items", async ({ bench, annotate }) => {
   const items = bigPlan();

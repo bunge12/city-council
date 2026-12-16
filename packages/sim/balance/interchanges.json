@@ -1,0 +1,22 @@
+{
+  "_about": "The lengths the interchange generator lays its templates out with (M5.6-12, #823). No prices: a template's roads are priced as any road. Metres unless named otherwise.",
+  "find": {
+    "_about": "How far from the point clicked the generator looks for the crossing it builds on.",
+    "radius": 40
+  },
+  "fit": {
+    "_about": "When a template fits. Both roads must meet between 60 and 120 degrees: the cosine of the angle between them is at most maxCosine either way (cos 60 = 0.5). Near straight: every point sampled along a road through the footprint, every sampleStep metres, is within straightness of the straight line through the crossing. margin is how far past the outermost ramp the roads must run straight.",
+    "maxCosine": 0.5,
+    "straightness": 2,
+    "sampleStep": 20,
+    "margin": 40
+  },
+  "diamond": {
+    "_about": "A highway crossing a street or avenue on another level. The ramps leave and join the highway `leave` from the foot of their landing on the highway's line, each way, and land on the road `land` from the crossing: at right angles, the lengths of the fixed diamond in roads/interchange.ts. Each ramp is a curve that leaves the highway `departure` metres across for each metre along (1 is 45 degrees) and meets the road square, so a skewed crossing builds too. Options may move leave and land between min and max.",
+    "leave": 300,
+    "land": 200,
+    "departure": 1,
+    "min": 120,
+    "max": 600
+  }
+}

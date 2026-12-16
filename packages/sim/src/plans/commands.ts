@@ -257,7 +257,7 @@ function readEnds(value: unknown): SegmentEnds | null {
 }
 
 /** An item row for payload item `value` of plan `plan`, or why it is not one. */
-function readItemInput(net: HasRoadTypes, plan: number, value: unknown, size: number): number[] | string {
+export function readItemInput(net: HasRoadTypes, plan: number, value: unknown, size: number): number[] | string {
   if (!isRecord(value)) return `each item needs a kind, one of ${KINDS}`;
   const network = value["network"];
   if (network !== undefined && network !== "road") return "Plans hold roads only, until rail joins plan mode";
