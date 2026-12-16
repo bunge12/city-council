@@ -13,6 +13,7 @@
 // importing the sim reads the balance files.
 
 import {
+  BUILDINGS_BALANCE,
   BUILDING_TYPES,
   ZONE_CLEAR,
   ZONING_BALANCE,
@@ -247,7 +248,7 @@ function zoneMap(player: Player, map: readonly string[]): void {
   }
 }
 
-/** Bulldozes every building of `zone`, at most `bulldozeMaxBuildings` a command (5,000). */
+/** Bulldozes every building of `zone`, at most `bulldozeMaxBuildings` a command (#841). */
 function bulldozeZone(player: Player, zone: string): void {
   const b = player.state.buildings;
   const seen: BuildingSeen[] = [];
@@ -256,7 +257,8 @@ function bulldozeZone(player: Player, zone: string): void {
     const s = seeBuilding(b, id);
     if (s) seen.push(s);
   }
-  for (let k = 0; k < seen.length; k += 5000) player.send("BulldozeBuilding", { buildings: seen.slice(k, k + 5000) });
+  const most = BUILDINGS_BALANCE.bulldozeMaxBuildings;
+  for (let k = 0; k < seen.length; k += most) player.send("BulldozeBuilding", { buildings: seen.slice(k, k + most) });
 }
 
 /** One standard city: how it is laid out, and what the player does to it at the start of later years. */
