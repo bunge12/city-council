@@ -1,0 +1,325 @@
+// The interchange tool's state (M5.6-13): hovering a crossing, opening a
+// draft, each adjustment working the items out again from the generator,
+// and closing the tool, which keeps the draft as one plan. The host here
+// runs the sim's own commands on a city built in Node; the tool's state is
+// a plain object standing in for the UI store.
+import { describe, expect, it } from "vitest";
+import {
+  INTERCHANGE_BALANCE,
+  createState,
+  creditMilestones,
+  draftInterchange,
+  fundCity,
+  planIds,
+  planItems,
+  planName,
+  step,
+  submit,
+  unlockMilestone,
+  type CommandResult,
+  type PlanRoadInput,
+  type SimState,
+} from "@city-council/sim";
+import { INITIAL_INTERCHANGE_TOOL, InterchangeToolController, draftPlanName, handlesOf, lengthAt, optionsOf, type InterchangeToolState } from "../src/tools/interchange-tool";
+import { INITIAL_PLAN_MODE, type PlanModeState } from "../src/tools/plan-mode";
+import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
+
+const [X, Z] = [5500, 1500];
+let seq = 0;
+
+function run(state: SimState, type: string, payload: unknown): CommandResult {
+  const result = submit(state, { seq: ++seq, playerId: "p1", type, payload });
+  if (!result.ok) return result;
+  do step(state);
+  while (state.pending.length > 0);
+  return result;
+}
+
+/** A funded city past the highway's milestone with an elevated highway east to west over a street at `degrees`. */
+function crossingCity(degrees = 90): SimState {
+  const state = createState(2026);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  state.speed = 0;
+  const at = (x: number, z: number) => ({ x: Math.round(x), z: Math.round(z) });
+  const roads = [
+    { from: at(X - 900, Z), to: at(X - 500, Z), type: "highway", level: "ground", toLevel: "elevated1" },
+    { from: at(X - 500, Z), to: at(X + 500, Z), type: "highway", level: "elevated1" },
+    { from: at(X + 500, Z), to: at(X + 900, Z), type: "highway", level: "elevated1", toLevel: "ground" },
+  ];
+  const [dx, dz] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+  roads.push({ from: at(X - 900 * dx, Z - 900 * dz), to: at(X + 900 * dx, Z + 900 * dz), type: "street", level: "ground", toLevel: "ground" });
+  for (const road of roads) {
+    const r = run(state, "BuildRoad", road);
+    if (!r.ok) throw new Error(r.reason);
+  }
+  return state;
+}
+
+type Ui = RoadToolState & InterchangeToolState & PlanModeState;
+
+function setUp(state: SimState) {
+  let ui: Ui = { ...INITIAL_ROAD_TOOL, ...INITIAL_INTERCHANGE_TOOL, ...INITIAL_PLAN_MODE };
+  let version = 0;
+  const sent: { type: string; payload: unknown }[] = [];
+  const tool = new InterchangeToolController({
+    get: () => ui,
+    set: (patch) => {
+      const before = ui.tool;
+      ui = { ...ui, ...patch };
+      // As the page's store subscription does.
+      if (ui.tool !== before) tool.toolChanged(ui.tool, before);
+    },
+    city: () => state as never,
+    version: () => version,
+    player: () => "p1",
+    send: (type, payload) => {
+      sent.push({ type, payload });
+      const result = run(state, type, payload);
+      version++;
+      return Promise.resolve(result);
+    },
+  });
+  return { tool, ui: () => ui, sent, bump: () => version++ };
+}
+
+describe("the interchange tool", () => {
+  it("is locked until highways open, and turns on with them", () => {
+    const short = createState(2026);
+    creditMilestones(short, unlockMilestone("highways"));
+    const locked = setUp(short);
+    expect(locked.tool.lock()).toMatch(/locked until/i);
+    locked.tool.toggle();
+    expect(locked.ui().tool).toBe(null);
+    const open = setUp(crossingCity());
+    expect(open.tool.lock()).toBe(null);
+    open.tool.toggle();
+    expect(open.ui().tool).toBe("interchange");
+  });
+
+  it("hovering the crossing shows the generator's default diamond, and anywhere else shows nothing", () => {
+    const state = crossingCity();
+    const { tool } = setUp(state);
+    tool.toggle();
+    const hover = tool.hover(X + 5, Z - 5);
+    expect(hover.kind).toBe("draft");
+    if (hover.kind !== "draft") return;
+    expect(hover.draft.template).toBe("diamond");
+    const same = draftInterchange(state, X, Z);
+    if (!same.ok) expect.fail(same.reason);
+    expect(hover.draft.items).toEqual(same.items);
+    // The same crossing from another point gives the same answer, worked out once.
+    expect(tool.hover(X - 10, Z + 10)).toBe(hover);
+    // Over the highway far from the street, and over open ground: nothing.
+    expect(tool.hover(X + 450, Z).kind).toBe("none");
+    expect(tool.hover(X + 300, Z + 400).kind).toBe("none");
+  });
+
+  it("a crossing at too sharp an angle carries the generator's reason, and a click opens no draft", () => {
+    const { tool, ui } = setUp(crossingCity(40));
+    tool.toggle();
+    const hover = tool.hover(X, Z);
+    expect(hover).toEqual({ kind: "refused", reason: expect.stringContaining("less than 60 degrees") });
+    tool.click(X, Z);
+    expect(ui().interchangeDraft).toBe(null);
+    expect(ui().interchangeNote).toContain("less than 60 degrees");
+  });
+
+  it("a click opens the draft at the crossing, with the Plan switch on, and nothing is sent", () => {
+    const { tool, ui, sent } = setUp(crossingCity());
+    tool.toggle();
+    tool.click(X + 8, Z + 3);
+    expect(ui().interchangeDraft).toEqual({ x: X, z: Z, template: "diamond", leave: null, land: null, drop: [] });
+    expect(ui().planOn).toBe(true);
+    expect(sent).toEqual([]);
+    const result = tool.current();
+    expect(result?.ok && result.items.length).toBe(4);
+    expect(tool.fits()).toEqual(["diamond"]);
+    // With a draft open the hover shows nothing of its own.
+    expect(tool.hover(X, Z).kind).toBe("none");
+  });
+
+  it("each adjustment works the items out again from the generator", () => {
+    const state = crossingCity();
+    const { tool, ui } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    const first = tool.current();
+    if (!first?.ok) expect.fail("no draft");
+
+    tool.setLength("land", 300);
+    const landed = tool.current();
+    if (!landed?.ok) expect.fail("no draft");
+    expect(landed.items).toEqual((draftInterchange(state, X, Z, { template: "diamond", land: 300 }) as { items: unknown }).items);
+    expect(landed.items).not.toEqual(first.items);
+
+    tool.setLength("leave", 400);
+    expect(optionsOf(ui().interchangeDraft as NonNullable<Ui["interchangeDraft"]>)).toEqual({ template: "diamond", leave: 400, land: 300 });
+    const left = tool.current();
+    if (!left?.ok) expect.fail("no draft");
+    expect(left.items).toEqual((draftInterchange(state, X, Z, { template: "diamond", leave: 400, land: 300 }) as { items: unknown }).items);
+
+    tool.toggleRamp("entry1");
+    tool.toggleRamp("exit2");
+    const half = tool.current();
+    if (!half?.ok) expect.fail("no draft");
+    expect(half.names).toEqual(["exit1", "entry2"]);
+    tool.toggleRamp("exit2");
+    expect((tool.current() as { names: string[] }).names).toEqual(["exit1", "entry2", "exit2"]);
+
+    // Every ramp left out: the generator's reason, and the handles stay where they were.
+    for (const r of ["exit1", "entry2", "exit2"]) tool.toggleRamp(r);
+    expect(tool.current()).toEqual({ ok: false, reason: "A diamond needs at least one ramp" });
+    expect(tool.handles().length).toBe(2);
+  });
+
+  it("the handles sit where the first ramp kept leaves the highway and lands on the road, and a drag along them sets the lengths", () => {
+    const { tool, ui } = setUp(crossingCity());
+    tool.toggle();
+    tool.click(X, Z);
+    const d = INTERCHANGE_BALANCE.diamond;
+    const handles = tool.handles();
+    const leave = handles.find((h) => h.which === "leave");
+    const land = handles.find((h) => h.which === "land");
+    if (!leave || !land) expect.fail("no handles");
+    expect(leave.value).toBe(d.leave);
+    expect(land.value).toBe(d.land);
+    expect(Math.abs(leave.z - Z)).toBeLessThan(1);
+    expect(Math.abs(Math.abs(leave.x - X) - d.leave)).toBeLessThan(1);
+    expect(Math.abs(land.x - X)).toBeLessThan(1);
+    expect(Math.abs(Math.abs(land.z - Z) - d.land)).toBeLessThan(1);
+    expect(tool.handleAt(land.x + 3, land.z - 2, 10)).toEqual(land);
+    expect(tool.handleAt(land.x + 30, land.z, 10)).toBe(null);
+
+    tool.dragStart("land");
+    tool.dragMove(land.x + 7, Z + Math.sign(land.z - Z) * 351.4);
+    tool.dragEnd();
+    expect(ui().interchangeDraft?.land).toBe(351);
+    // Past the end of its range a handle stops there.
+    tool.dragStart("leave");
+    tool.dragMove(X + Math.sign(leave.x - X) * 5000, Z);
+    tool.dragEnd();
+    expect(ui().interchangeDraft?.leave).toBe(d.max);
+    expect(lengthAt(leave, leave.x, leave.z)).toBe(d.leave);
+    // So far along, the highway is not straight and level for the ramps: the generator's reason.
+    expect(tool.current()).toMatchObject({ ok: false });
+    tool.setLength("leave", d.leave);
+    // A half diamond on the other side: the handles move to its ramps.
+    tool.toggleRamp("exit1");
+    tool.toggleRamp("entry2");
+    const other = tool.handles().find((h) => h.which === "leave");
+    expect(Math.sign((other?.x ?? X) - X)).toBe(-Math.sign(leave.x - X));
+  });
+
+  it("a trumpet's handles are on the ending highway and where a slip ramp leaves the through highway", () => {
+    const state = createState(2026);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    run(state, "BuildRoad", { from: { x: X - 900, z: Z }, to: { x: X + 900, z: Z }, type: "highway" });
+    run(state, "BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 900 }, type: "highway" });
+    const draft = draftInterchange(state, X, Z);
+    if (!draft.ok) expect.fail(draft.reason);
+    expect(draft.template).toBe("trumpet");
+    const handles = handlesOf(draft, null, null);
+    const land = handles.find((h) => h.which === "land");
+    const leave = handles.find((h) => h.which === "leave");
+    expect(land?.value).toBe(INTERCHANGE_BALANCE.trumpet.land);
+    expect(land && Math.round(land.z - Z)).toBe(INTERCHANGE_BALANCE.trumpet.land);
+    expect(leave && Math.abs(leave.z - Z)).toBeLessThan(1);
+    // The slip ramp's own end: the generator's item.
+    const slip = draft.items[draft.names.indexOf("nearExit")] as PlanRoadInput;
+    expect(leave && { x: leave.x, z: leave.z }).toEqual(slip.from);
+  });
+
+  it("a handle dragged while the draft is refused measures from where the last draft that fitted put it, so it does not run away", () => {
+    const { tool, ui } = setUp(crossingCity());
+    tool.toggle();
+    tool.click(X, Z);
+    const leave = tool.handles().find((h) => h.which === "leave");
+    if (!leave) expect.fail("no handle");
+    const side = Math.sign(leave.x - X);
+    tool.dragStart("leave");
+    tool.dragMove(X + side * 5000, Z);
+    expect(tool.current()).toMatchObject({ ok: false });
+    // The pointer held still: the length stays put.
+    for (let k = 0; k < 5; k++) tool.dragMove(X + side * 5000, Z);
+    expect(ui().interchangeDraft?.leave).toBe(INTERCHANGE_BALANCE.diamond.max);
+    // Back to where the first draft left the highway: its length again.
+    tool.dragMove(leave.x, leave.z);
+    tool.dragEnd();
+    expect(ui().interchangeDraft?.leave).toBe(INTERCHANGE_BALANCE.diamond.leave);
+    expect(tool.current()?.ok).toBe(true);
+  });
+
+  it("turning the Plan switch off keeps the draft as a plan, and nothing can change or drop it while it is stored", async () => {
+    const state = crossingCity();
+    const { tool, ui, sent } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    tool.planToggled(false);
+    // Stored at once: the store is busy until the sim answers.
+    expect(ui().interchangeBusy).toBe(true);
+    tool.setLength("land", 300);
+    expect(tool.escape()).toBe(true);
+    expect(ui().interchangeDraft?.land).toBe(null);
+    expect(ui().interchangeDraft).not.toBe(null);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent.map((s) => s.type)).toEqual(["CreatePlan"]);
+    expect(ui().interchangeDraft).toBe(null);
+  });
+
+  it("Keep as plan stores the draft as one CreatePlan carrying its items, named after the template, and chooses it", async () => {
+    const state = crossingCity();
+    const { tool, ui, sent } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    tool.toggleRamp("exit2");
+    const items = (tool.current() as { items: unknown[] }).items;
+    const kept = await tool.keep();
+    expect(sent).toEqual([{ type: "CreatePlan", payload: { name: "Diamond interchange 1", items } }]);
+    expect(typeof kept).toBe("number");
+    expect(ui().interchangeDraft).toBe(null);
+    expect(ui().planChosen).toBe(kept);
+    expect(planName(state.plans, kept as number)).toBe("Diamond interchange 1");
+    expect(planItems(state.plans, kept as number)).toHaveLength(3);
+    expect(draftPlanName(state.plans, "diamond")).toBe("Diamond interchange 2");
+  });
+
+  it("leaving the tool keeps a draft open as a plan; Escape drops it", async () => {
+    const state = crossingCity();
+    const { tool, ui, sent } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    expect(tool.escape()).toBe(true);
+    expect(ui().interchangeDraft).toBe(null);
+    expect(ui().tool).toBe("interchange");
+    expect(sent).toEqual([]);
+    tool.click(X, Z);
+    tool.toggle();
+    await Promise.resolve();
+    expect(ui().tool).toBe(null);
+    expect(sent.map((s) => s.type)).toEqual(["CreatePlan"]);
+    expect(planIds(state.plans)).toHaveLength(1);
+    // A second Escape with no draft leaves the tool.
+    tool.toggle();
+    expect(tool.escape()).toBe(true);
+    expect(ui().tool).toBe(null);
+  });
+
+  it("Build stores the draft and builds all of it through the plan's own build", async () => {
+    const state = crossingCity();
+    const { tool, ui, sent } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    const before = state.budget.treasury;
+    const result = await tool.build();
+    expect(result).toEqual({ ok: true });
+    expect(sent.map((s) => s.type)).toEqual(["CreatePlan", "BuildPlan"]);
+    expect(state.budget.treasury).toBeLessThan(before);
+    expect(ui().interchangeDraft).toBe(null);
+    expect(ui().interchangeBusy).toBe(false);
+    // The crossing has its diamond now: the generator finds the ramps in the way of another.
+    expect(draftInterchange(state, X, Z).ok).toBe(false);
+  });
+});

@@ -105,6 +105,7 @@
     "guides.spec.ts": 62,
     "highway-ramps.spec.ts": 98,
     "highways.spec.ts": 52,
+    "interchange-tool.spec.ts": 68,
     "land-value-order.spec.ts": 37,
     "land-value-scale.spec.ts": 215,
     "land-value.spec.ts": 51,

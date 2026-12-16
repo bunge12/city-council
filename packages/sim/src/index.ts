@@ -457,7 +457,7 @@ export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad,
 export type { Box, Quad, QuadNearest } from "./roads/curve";
 export type { BuildPoint, BuildRoadPayload, PlanStop, RampPlan, RoadPlan, RoadPlanResult } from "./roads/build";
 export { gridLines, planRoadGrid } from "./roads/grid";
-export { DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, readCrossing, readJunction } from "./roads/interchanges";
+export { DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, interchangePartWords, nowhereForInterchange, readCrossing, readJunction } from "./roads/interchanges";
 export type { DiamondRamp, InterchangeBalance, InterchangeCrossing, InterchangeDraft, InterchangeJunction, InterchangeOptions, InterchangeResult, InterchangeTemplate, TrumpetRamp } from "./roads/interchanges";
 export type { BuildRoadGridPayload, GridPlan, GridPlanResult, GridProblem, GridStreet } from "./roads/grid";
 export {

@@ -86,12 +86,16 @@ export function BuildBar() {
   const active = tool === "road";
   const gridding = tool === "grid";
   const editing = tool === "upgrade";
-  const roadMenu = active || editing || gridding;
+  const interchanging = tool === "interchange";
+  const roadMenu = active || editing || gridding || interchanging;
 
   const anyPending =
     pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + drafting > 0;
+  const interchangeNote = useUi((s) => s.interchangeNote);
   const shownNote = placing
     ? landmarkNote
+    : interchanging
+    ? interchangeNote
     : editing
     ? editNote
     : bulldozing

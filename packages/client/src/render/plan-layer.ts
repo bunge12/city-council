@@ -38,7 +38,8 @@ function geometryOf(a: PreviewArrays): BufferGeometry {
   return geometry;
 }
 
-export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer {
+/** `name` names the layer's group: the interchange tool draws its draft with a layer of its own (M5.6-13). */
+export function createPlanLayer(scene: Scene, terrain: () => Terrain, name = "plans"): PlanLayer {
   const material = (opacity: number) => {
     const m = new MeshBasicNodeMaterial({ vertexColors: true, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
     hazeLess(m);
@@ -47,7 +48,7 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain): PlanLayer
   const lineMaterial = material(PLAN_OUTLINES.lineOpacity);
   const fillMaterial = material(PLAN_OUTLINES.fillOpacity);
   const group = new Group();
-  group.name = "plans";
+  group.name = name;
   scene.add(group);
   const chunks = new Map<number, ChunkMeshes>();
   /** The list shown last: the page hands the same one back while nothing under it changed. */

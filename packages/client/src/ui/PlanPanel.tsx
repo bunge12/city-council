@@ -12,7 +12,20 @@
 // `BuildPlan`, and are disabled with the reason the sim would refuse with.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
-import { PLAN_RESERVED, ROAD_PLANS, formatMoneyFull, formatMoneyShort, planIds, planItemCount, planName, planPlayer, type PlanPreview } from "@city-council/sim";
+import {
+  PLAN_RESERVED,
+  ROAD_PLANS,
+  formatMoneyFull,
+  formatMoneyShort,
+  interchangePartWords,
+  planIds,
+  planItemCount,
+  planName,
+  planPlayer,
+  type InterchangeTemplate,
+  type PlanPreview,
+} from "@city-council/sim";
+import { rampsOf, templateName } from "../tools/interchange-tool";
 import { useServices } from "./hooks";
 import { ITEM_WORDS, buildRefusal, flaggedItems, noUndoWarning, planLines, type PlanLine } from "./plan-lines";
 import { useUi } from "./store";
@@ -266,6 +279,120 @@ function BuildButtons({ plan, whole, part, picked }: { plan: number; whole: Show
   );
 }
 
+/** A sentence's first letter in capitals. */
+function capital(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * The interchange tool's draft (M5.6-13), at the top of the panel while one
+ * is open: its template among those that fit, how far along each road the
+ * ramps leave and land (the handles on the map move them too), the ramps
+ * kept, and its cost, priced by the sim from items that are not stored.
+ * "Build" and "Keep as plan" store it as one plan.
+ */
+function InterchangeDraftSection({ version }: { version: number }) {
+  const { mirror, interchangeTool } = useServices();
+  const draft = useUi((s) => s.interchangeDraft);
+  const busy = useUi((s) => s.interchangeBusy);
+  const note = useUi((s) => s.interchangeNote);
+  if (!draft) return null;
+  void version;
+  const result = interchangeTool.current();
+  const shown = result?.ok ? mirror.draftPreview(result.items) : null;
+  const preview = shown?.preview.ok ? shown.preview : null;
+  const fits = interchangeTool.fits();
+  const handles = interchangeTool.handles();
+  const columns: Column[] = [{ id: "draft", heading: `${templateName(draft.template)} draft`, shown }];
+  const names = result?.ok ? result.names : [];
+  const flagged = preview ? flaggedItems(preview) : [];
+  const pricing = !result?.ok ? null : !shown ? "Pricing the draft…" : !shown.current ? "Pricing the draft again for the city as it is now…" : null;
+  const why = !result ? "There is no draft open" : !result.ok ? result.reason : (pricing ?? (shown ? buildRefusal(shown.preview) : null));
+  const warn = shown?.current && preview ? noUndoWarning(preview) : null;
+  return (
+    <div
+      className="interchange-draft"
+      id="interchange-draft"
+      data-template={draft.template}
+      data-ok={String(result?.ok ?? false)}
+      data-items={String(names.length)}
+      data-net={preview ? String(preview.netCost) : ""}
+      data-taken={preview ? String(preview.eminentDomain.buildings.length) : ""}
+      data-current={String(shown?.current ?? false)}
+    >
+      <h3>Interchange draft</h3>
+      <div className="actions" role="group" aria-label="Template">
+        {fits.map((t: InterchangeTemplate) => (
+          <button key={t} type="button" className="interchange-template" data-template={t} aria-pressed={draft.template === t} onClick={() => interchangeTool.setTemplate(t)}>
+            {templateName(t)}
+          </button>
+        ))}
+      </div>
+      {handles.map((h) => {
+        const value = h.value;
+        const label = h.which === "leave" ? (draft.template === "trumpet" ? "Slip ramps leave" : "Ramps leave the highway") : draft.template === "trumpet" ? "Ramps meet the ending highway" : "Ramps land on the road";
+        return (
+          <label key={h.which} className="interchange-length" data-which={h.which} data-value={String(value)}>
+            <span>
+              {label}, {value} m
+            </span>
+            <input type="range" id={`interchange-${h.which}`} min={h.min} max={h.max} step={10} value={value} onChange={(e) => interchangeTool.setLength(h.which, Number(e.target.value))} />
+          </label>
+        );
+      })}
+      <fieldset className="interchange-ramps" id="interchange-ramps">
+        <legend>Ramps</legend>
+        {rampsOf(draft.template).map((r) => (
+          <label key={r} data-ramp={r}>
+            <input type="checkbox" checked={!draft.drop.includes(r)} onChange={() => interchangeTool.toggleRamp(r)} /> {capital(interchangePartWords(r))}
+          </label>
+        ))}
+      </fieldset>
+      {result && !result.ok && (
+        <p className="hint bad" id="interchange-refused" role="status">
+          {result.reason}
+        </p>
+      )}
+      {result?.ok && <CostTable columns={columns} />}
+      {flagged.length > 0 && (
+        <ul className="plan-flagged" id="interchange-flagged">
+          {flagged.map((f) => (
+            <li key={f.id} data-item={f.id} data-kind={f.kind}>
+              <strong>{capital(interchangePartWords(names[f.id] ?? ""))}</strong>: {f.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" id="interchange-build" disabled={busy || why !== null} title={why ?? warn ?? "Store the draft as a plan, then build all of it with the plan's build. Undo takes back the build and leaves the plan."} onClick={() => void interchangeTool.build()}>
+          Build
+        </button>
+        <button type="button" id="interchange-keep" disabled={busy || !result?.ok} title="Store the draft as a plan, to build later or edit with the plan tools" onClick={() => void interchangeTool.keep()}>
+          Keep as plan
+        </button>
+        <button type="button" id="interchange-discard" disabled={busy} title="Drop the draft (Esc)" onClick={() => interchangeTool.discard()}>
+          Discard
+        </button>
+      </div>
+      {why !== null && result?.ok && (
+        <p className="hint bad" id="interchange-why">
+          {why}
+        </p>
+      )}
+      {warn && (
+        <p className="hint no-undo" id="interchange-no-undo">
+          {warn}
+        </p>
+      )}
+      {note && (
+        <p className="hint bad" id="interchange-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Puts tool `tool` away as its own button would. */
 function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   if (tool === "road") s.roadTool.toggle();
@@ -274,6 +401,7 @@ function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   else if (tool === "upgrade") s.editTool.toggle("upgrade");
   else if (tool === "zone") s.zoneTool.toggle();
   else if (tool === "landmark") s.landmarkTool.toggle();
+  else if (tool === "interchange") s.interchangeTool.toggle();
   else if (tool === "route") s.routeTool.toggle();
   if (useUi.getState().tool !== null) useUi.setState({ tool: null });
 }
@@ -315,6 +443,7 @@ function OpenPlanPanel() {
   return (
     <section className="panel plan-panel" id="plan-panel" aria-label="Plans" data-version={version} data-plan={target ?? ""} data-selected={picked.join(",")}>
       <h2>Plans</h2>
+      <InterchangeDraftSection version={version} />
       {/* Which plan the next click with a road tool draws into (M5-04), here since the panel opens with the switch. */}
       <p className="plan-target" id="plan-target">
         Drawing into{" "}
