@@ -1987,9 +1987,13 @@ describe("snapshots with a road network", () => {
     const beforeInterchanges = { ...withTypes, balance: "10530af1787e76fc" } as SimState;
     expect(digest(serialize(beforeInterchanges))).toBe("27568:c166317f7c5b0a5d");
     expect(digest(serializeDetached(beforeInterchanges))).toBe("27544:73e76fe79592b9ab");
+    // #823's trumpet numbers moved it again: with part 1's stamp put back, the bytes are main's.
+    const beforeTrumpet = { ...withTypes, balance: "8f2e57a171832e77" } as SimState;
+    expect(digest(serialize(beforeTrumpet))).toBe("27568:640dc27460c49481");
+    expect(digest(serializeDetached(beforeTrumpet))).toBe("27544:833477d0ba38ad13");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("27568:640dc27460c49481");
-    expect(digest(serializeDetached(withTypes))).toBe("27544:833477d0ba38ad13");
+    expect(digest(serialize(withTypes))).toBe("27568:cb06e77dc2e05b36");
+    expect(digest(serializeDetached(withTypes))).toBe("27544:e739d9238432af3e");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
