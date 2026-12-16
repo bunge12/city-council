@@ -52,6 +52,7 @@ import {
   NODE_ALIVE,
   NONE,
   ROAD_TYPES,
+  ROAD_WIDTH_CLASSES,
   roadTypeOf as simRoadTypeOf,
   SEG_ALIVE,
   bridgeDeckHeight,
@@ -70,8 +71,8 @@ import {
   type Terrain,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { ROADS, ROAD_LOOK } from "./config";
-import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, slotPaint, surfaceBands, type PaintRole } from "./road-strips";
+import { ROADS, ROAD_LOOK, STREET_PROPS } from "./config";
+import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, parkingRows, roadside, slotPaint, surfaceBands, type PaintRole } from "./road-strips";
 import { normalAt } from "./terrain-chunks";
 
 /** The road graph as the client holds it. */
@@ -857,9 +858,15 @@ function kerbRun(ring: number[], a: Arm, from: number, to: number, side: number)
 /** Metres between points the junction polygon takes along a curved kerb. */
 const KERB_RUN_STEP = 2;
 
+/** The city band's line colour, as hex, for a road of `type`, by its kind and class (`ROADS.cityLines`); undefined for a road it draws no line for. */
+export function cityLineColour(type: RoadType): number | undefined {
+  if (type.kind !== "road") return ROADS.cityLines.colours.highway;
+  return type.class === "small" ? undefined : ROADS.cityLines.colours.avenue;
+}
+
 /** The kerb radius of a corner on a road of `type`, metres. */
 function cornerRadius(type: RoadType): number {
-  return ROADS.corners.radius[type.id] ?? ROADS.corners.radiusDefault;
+  return ROADS.corners.radius[type.class] ?? ROADS.corners.radiusDefault;
 }
 
 /**
@@ -2251,12 +2258,12 @@ export function buildRoadChunk(
       const p = f.point(mid);
       return chunkAt(p.x, p.z) === chunk;
     };
-    const lineColour = ROADS.cityLines.colours[f.type.id];
+    const lineColour = cityLineColour(f.type);
     const lineRgb = lineColour === undefined ? null : linearRgb(lineColour);
     const rgb = surfaceColour(f.type);
     const asphaltHex = ROADS.surface[f.type.id] ?? ROADS.surfaceDefault;
     // The surface across the road from its row of slots (M5.6-03): asphalt, a concrete median, a grass verge.
-    // Off the ground a verge is the deck's concrete edge, not grass, until bridges carry their own row (#814's second part).
+    // A deck carries the same row, but no grass: off the ground a verge is a strip of the deck's concrete.
     const bands = surfaceBands(f.type).map((b) => {
       const surface = bridge && b.surface === "verge" ? "median" : b.surface;
       return { ...b, rgb: surface === "asphalt" ? rgb : linearRgb(bandHex(surface, asphaltHex)) };
@@ -2384,6 +2391,7 @@ export function buildRoadChunk(
           paintPiece(markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
         }
         if (allForward(f.type)) arrows(markings, f, piece, paintFrom, paintTo);
+        bayMarks(markings, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
         // No railings where a road dips below the ground on its way into a tunnel: the portal stands there instead.
         if (bridge && !(below && Math.min(deckAt(s0) - groundUnder(s0), deckAt(s1) - groundUnder(s1)) < ROADS.bridges.deckDepth)) bridgeSides(surface, f, s0, s1, deckAt, (side) => opensAt(openings, side, mid));
@@ -2425,11 +2433,11 @@ export function buildRoadChunk(
     const j = junctions(node);
     if (j) markings.wear = paintWear(node * 2 + 1, j.type.id);
     // City line caps: fill the corner where two lines meet.
-    const lineArms = roadSegmentsAt(net, node).filter((s) => ROADS.cityLines.colours[roadTypeOf(net, s).id] !== undefined);
+    const lineArms = roadSegmentsAt(net, node).filter((s) => cityLineColour(roadTypeOf(net, s)) !== undefined);
     if (lineArms.length > 0) {
       let widest = roadTypeOf(net, lineArms[0] ?? 0);
       for (const s of lineArms) if (roadTypeOf(net, s).width > widest.width) widest = roadTypeOf(net, s);
-      const lineRgb = linearRgb(ROADS.cityLines.colours[widest.id] ?? 0);
+      const lineRgb = linearRgb(cityLineColour(widest) ?? 0);
       const x = net.nodeX[node] ?? 0;
       const z = net.nodeZ[node] ?? 0;
       const y = heightAt(terrain, x, z) + nodeLift(net, node);
@@ -2790,8 +2798,7 @@ export function buildStreetChunk(
       if (chunkAt(c.x, c.z) !== chunk) continue;
       // None in the mouth of a gore, where a ramp leaves.
       if (openings.some((o) => o.side === lamp.side && lamp.t > o.from - ROADS.lamps.clear && lamp.t < o.to + ROADS.lamps.clear)) continue;
-      // Onto the sidewalk from the kerb; with none, off the edge on the ground and just inside it on a deck.
-      const o = w > 0 ? carriageHalf(f.type) + ROADS.lamps.inset : bridge ? f.half - ROADS.lamps.inset : f.half + ROADS.lamps.shoulder;
+      const o = lampOffset(f.type, lamp.side, bridge);
       const x = c.x + c.nx * o * lamp.side;
       const z = c.z + c.nz * o * lamp.side;
       // The arm, +x in the light's own frame, reaches back over the road toward its centre line.
@@ -2839,11 +2846,13 @@ export function buildStreetChunk(
  * checks only `from`, and on the second half only `to`, so what one end's
  * junction does moves no light on the other end's half.
  */
-export function lampStations(f: SegPath, from: number, to: number): { t: number; side: number }[] {
-  const spacing = ROADS.lamps.spacing[f.type.id];
+export function lampStations(f: SegPath, from: number, to: number): { t: number; side: -1 | 1 }[] {
+  const L = ROADS.lamps;
+  const type = f.type;
+  const spacing = L.spacing[type.kind === "road" ? type.class : "highway"];
   if (spacing === undefined || spacing <= 0) return [];
-  const both = ROADS.lamps.bothSides.includes(f.type.id);
-  const out: { t: number; side: number }[] = [];
+  const both = type.kind === "highway" || (type.kind === "road" && L.bothSides.includes(type.class));
+  const out: { t: number; side: -1 | 1 }[] = [];
   for (let k = 0, t = spacing / 2; t < f.length; k++, t += spacing) {
     if (t <= f.length / 2 ? t < from : t > to) continue;
     if (both) out.push({ t, side: -1 }, { t, side: 1 });
@@ -2871,10 +2880,29 @@ export interface KerbRun {
 }
 
 /**
- * The sidewalks of the segments in `segs` that reach chunk `chunk`, each
- * side its own run: only roads on the ground with sidewalks, none on a
- * bridge or a raised road and none in a tunnel. Props past `chunk` are left
- * to its neighbours (street-props.ts).
+ * How far out from the centre line a street light stands on the left (-1) or right (+1) of a road of `type`, read
+ * from its row (M5.6-03): onto the sidewalk from its kerb; with none, in a verge beyond the shoulder's edge, or else
+ * just past that edge on the ground and just inside it on a deck.
+ */
+export function lampOffset(type: RoadType, side: -1 | 1, bridge: boolean): number {
+  const r = roadside(type, side);
+  if (r.sidewalk > 0) return r.kerb + ROADS.lamps.inset;
+  if (r.verge && r.verge.middle > r.kerb) return r.verge.middle;
+  return bridge ? r.kerb - ROADS.lamps.inset : r.kerb + ROADS.lamps.shoulder;
+}
+
+/** Whether the left (-1) or right (+1) side of a road of `type` has anywhere for street props: a sidewalk, parking, or a verge a whole slot wide (road-strips.ts, `roadside`). */
+export function holdsProps(type: RoadType, side: -1 | 1): boolean {
+  const r = roadside(type, side);
+  return r.sidewalk > 0 || r.parking.length > 0 || (r.verge !== null && r.verge.width >= ROAD_WIDTH_CLASSES.slotWidth - 1e-9);
+}
+
+/**
+ * The roadsides of the segments in `segs` that reach chunk `chunk`, each
+ * side its own run: only roads on the ground, only sides with a sidewalk,
+ * parking or a whole verge (`holdsProps`), none on a bridge or a raised
+ * road and none in a tunnel. Props past `chunk` are left to its neighbours
+ * (street-props.ts).
  */
 export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>, junctions: (node: number) => Junction | null = (node) => junctionAt(net, node)): KerbRun[] {
   const deck = bridgeDeckLevel(terrain.waterLevel);
@@ -2883,12 +2911,13 @@ export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>,
     if (!liveRoadSegment(net, seg)) continue;
     if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
     const { f, t0, t1, bridge, cross, openings } = segmentDraw(net, terrain, seg, deck, junctions);
-    if (bridge || sidewalkWidth(f.type) <= 0 || t1 - t0 <= 1e-3) continue;
+    const sides = ([1, -1] as const).filter((side) => holdsProps(f.type, side));
+    if (bridge || sides.length === 0 || t1 - t0 <= 1e-3) continue;
     const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
     const from = (cross.a ? cross.a[1] : t0) + mouthClear(net.segA[seg] ?? NONE);
     const to = (cross.b ? cross.b[0] : t1) - mouthClear(net.segB[seg] ?? NONE);
     const lamps = lampStations(f, from + ROADS.lamps.clear, to - ROADS.lamps.clear);
-    for (const side of [1, -1] as const) {
+    for (const side of sides) {
       out.push({
         seg,
         f,
@@ -3128,7 +3157,8 @@ function props(
     const dz = a.fromA ? fr.dz : -fr.dz;
     // Incoming traffic runs toward the node, along (-dx, -dz). Its right,
     // forward cross up in this right-handed frame with y up, is (dz, -dx).
-    const out = carriageHalf(a.f.type) + P.kerbGap;
+    // On the sidewalk, or with none, at the shoulder's edge (M5.6-03): in a verge beyond it, or on the ground just past it.
+    const out = roadside(a.f.type, a.fromA ? -1 : 1).kerb + P.kerbGap;
     const x = fr.x + dz * out;
     const z = fr.z - dx * out;
     const clear = arms.every((b, k) => {
@@ -3512,6 +3542,64 @@ function inGoreOpening(net: RoadNet, j: Junction, x: number, z: number, from = 0
  * it, and the through road's solid lines carried across, each from one
  * half's cut to the other's, meeting where they would run on to.
  */
+type XZ = { x: number; z: number };
+
+/** Twice the signed area of `poly` in x and z. */
+function area2(poly: readonly XZ[]): number {
+  let a = 0;
+  for (let k = 0; k < poly.length; k++) {
+    const p = poly[k] as XZ;
+    const q = poly[(k + 1) % poly.length] as XZ;
+    a += p.x * q.z - q.x * p.z;
+  }
+  return a;
+}
+
+/** `poly` turned, if need be, to wind the way `like` does. */
+function windLike(poly: readonly XZ[], like: readonly XZ[]): XZ[] {
+  return area2(poly) * area2(like) < 0 ? [...poly].reverse() : [...poly];
+}
+
+/** The part of convex `poly` on the side of the line from `a` to `b` that `sign` names: 1 its left, -1 its right (Sutherland and Hodgman). */
+function clipSide(poly: readonly XZ[], a: XZ, b: XZ, sign: number): XZ[] {
+  const side = (p: XZ) => sign * ((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x));
+  const out: XZ[] = [];
+  for (let k = 0; k < poly.length; k++) {
+    const p = poly[k] as XZ;
+    const q = poly[(k + 1) % poly.length] as XZ;
+    const sp = side(p);
+    const sq = side(q);
+    if (sp >= 0) out.push(p);
+    if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
+      const u = sp / (sp - sq);
+      out.push({ x: p.x + (q.x - p.x) * u, z: p.z + (q.z - p.z) * u });
+    }
+  }
+  return out;
+}
+
+/** The parts of convex `poly` outside convex `hole`, as convex pieces that keep `poly`'s winding; slivers left out. */
+export function outsideConvex(poly: readonly XZ[], hole: readonly XZ[]): XZ[][] {
+  // A mitre on the inside of a bend can meet a corner it shares: drop the repeated points, whose edges have no side.
+  const kept = hole.filter((p, k) => {
+    const q = hole[(k + 1) % hole.length] as XZ;
+    return Math.hypot(q.x - p.x, q.z - p.z) > 1e-6;
+  });
+  if (kept.length < 3) return [[...poly]];
+  const h = area2(kept) > 0 ? kept : [...kept].reverse();
+  if (Math.abs(area2(h)) < 1e-9) return [[...poly]];
+  const out: XZ[][] = [];
+  let rest: XZ[] = [...poly];
+  for (let k = 0; k < h.length && rest.length >= 3; k++) {
+    const a = h[k] as XZ;
+    const b = h[(k + 1) % h.length] as XZ;
+    const outside = clipSide(rest, a, b, -1);
+    if (outside.length >= 3 && Math.abs(area2(outside)) > 1e-6) out.push(outside);
+    rest = clipSide(rest, a, b, 1);
+  }
+  return out;
+}
+
 function drawBend(
   surface: Mesh,
   markings: Mesh,
@@ -3533,11 +3621,6 @@ function drawBend(
     surface.normals.push(0, 1, 0);
     return v;
   };
-  const centre = at(j.x, j.z);
-  const ring: number[] = [];
-  for (let k = 0; k + 1 < b.ring.length; k += 2) ring.push(at(b.ring[k] ?? 0, b.ring[k + 1] ?? 0));
-  for (let k = 0; k < ring.length; k++) surface.triangle(centre, ring[k] ?? 0, ring[(k + 1) % ring.length] ?? 0);
-
   if (lift > 0) {
     const r = ROADS.bridges;
     for (let k = 0; k + 3 < b.outer.length; k += 2) {
@@ -3609,6 +3692,52 @@ function drawBend(
     }
     return { pa, pb, m };
   };
+  // The median and verges run on across the wedge (M5.6-03): each band that is not asphalt, where the other half has
+  // the same band, as a mitred strip in the colours the halves draw it in. The wedge's asphalt is cut around them.
+  const asphaltHex = ROADS.surface[ea.f.type.id] ?? ROADS.surfaceDefault;
+  const bandsB = surfaceBands(eb.f.type);
+  const patches: { poly: XZ[]; rgb: readonly number[] }[] = [];
+  for (const band of surfaceBands(ea.f.type)) {
+    if (band.surface === "asphalt") continue;
+    const o0 = Math.min(band.from * ea.sign, band.to * ea.sign);
+    const o1 = Math.max(band.from * ea.sign, band.to * ea.sign);
+    const matches = bandsB.some((q) => {
+      const q0 = Math.min(q.from * eb.sign, q.to * eb.sign);
+      const q1 = Math.max(q.from * eb.sign, q.to * eb.sign);
+      return q.surface === band.surface && Math.abs(q0 + o1) < 1e-6 && Math.abs(q1 + o0) < 1e-6;
+    });
+    if (!matches) continue;
+    const kind = lift > 0 && band.surface === "verge" ? "median" : band.surface;
+    const rgb = linearRgb(bandHex(kind, asphaltHex));
+    const lo = mitre(o0);
+    const hi = mitre(o1);
+    patches.push({ poly: [lo.pa, lo.m, hi.m, hi.pa], rgb }, { poly: [lo.m, lo.pb, hi.pb, hi.m], rgb });
+  }
+  const fan = (poly: readonly XZ[], colour: readonly number[]) => {
+    const vs = poly.map((q) => {
+      if (lift === 0) return ground(surface, q.x, q.z, colour);
+      const v = surface.vertex(q.x, deckY(q.x, q.z), q.z, colour);
+      surface.normals.push(0, 1, 0);
+      return v;
+    });
+    for (let k = 1; k + 1 < vs.length; k++) surface.triangle(vs[0] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
+  };
+  const ringPts: XZ[] = [];
+  for (let k = 0; k + 1 < b.ring.length; k += 2) ringPts.push({ x: b.ring[k] ?? 0, z: b.ring[k + 1] ?? 0 });
+  if (patches.length === 0) {
+    const centre = at(j.x, j.z);
+    const ring = ringPts.map((q) => at(q.x, q.z));
+    for (let k = 0; k < ring.length; k++) surface.triangle(centre, ring[k] ?? 0, ring[(k + 1) % ring.length] ?? 0);
+  } else {
+    // The wedge's fan, less the patches, in convex pieces that keep its triangles' winding.
+    const middle = { x: j.x, z: j.z };
+    for (let k = 0; k < ringPts.length; k++) {
+      let pieces: XZ[][] = [[middle, ringPts[k] as XZ, ringPts[(k + 1) % ringPts.length] as XZ]];
+      for (const patch of patches) pieces = pieces.flatMap((piece) => outsideConvex(piece, patch.poly));
+      for (const piece of pieces) fan(piece, rgb);
+    }
+    for (const patch of patches) fan(windLike(patch.poly, ringPts), patch.rgb);
+  }
   for (const paint of paintFor(ea.f.type)) {
     if (paint.dashed) continue;
     const o = paint.offset * ea.sign;
@@ -4052,6 +4181,24 @@ function paintPiece(mesh: Mesh, f: SegPath, p: Piece, paint: Paint, width: numbe
     const ta = Math.max(lo, start);
     const tb = Math.min(hi, start + ROADS.markings.dash);
     if (tb - ta > 1e-3) paintQuad(mesh, f, p, ta, tb, o0, o1, paint.rgb);
+  }
+}
+
+/**
+ * The bay marks across each row of parking (M5.6-03, road-strips.ts `parkingRows`): a white line across the row
+ * every `STREET_PROPS.parked.kerbSlot` metres from node A, so each car parked along the kerb (street-props.ts) stands
+ * between two. Only between `from` and `to`, as the lane lines.
+ */
+function bayMarks(mesh: Mesh, f: SegPath, p: Piece, from: number, to: number): void {
+  const rows = parkingRows(f.type);
+  if (rows.length === 0) return;
+  const slot = STREET_PROPS.parked.kerbSlot;
+  const w = ROADS.markings.width;
+  const white = linearRgb(ROADS.markings.white);
+  const lo = Math.max(p.t0, from);
+  const hi = Math.min(p.t1, to);
+  for (let t = Math.ceil((lo + w / 2) / slot) * slot; t + w / 2 <= hi; t += slot) {
+    for (const row of rows) paintQuad(mesh, f, p, t - w / 2, t + w / 2, row.from, row.to, white);
   }
 }
 

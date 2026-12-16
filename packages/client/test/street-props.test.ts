@@ -3,11 +3,12 @@
 // props every time they are placed, and a lot parks the same cars.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, generateTerrain, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
+import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, generateTerrain, heightAt, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
 import { CARS, STREET_PROPS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { DECOR_STRIDE } from "../src/render/decor";
-import { PROP_STRIDE, RoadChunks, crossingsOf, junctionAt, kerbRuns, segPath, sidewalkWidth, type DeckLine, type RoadNet } from "../src/render/road-geometry";
-import { LOT_CAR_STRIDE, MOUTH_STRIDE, PARKED_STRIDE, inFrontOfDrive, kerbRoom, lotCars, parksAlongKerb, placeStreetProps, underDeck, type Density, type StreetProps } from "../src/render/street-props";
+import { PROP_STRIDE, RoadChunks, crossingsOf, holdsProps, junctionAt, kerbRuns, segPath, sidewalkWidth, type DeckLine, type RoadNet } from "../src/render/road-geometry";
+import { roadside } from "../src/render/road-strips";
+import { LOT_CAR_STRIDE, MOUTH_STRIDE, PARKED_STRIDE, inFrontOfDrive, lotCars, placeStreetProps, underDeck, type Density, type StreetProps } from "../src/render/street-props";
 import { BAY_ROW_STRIDE, CAR_SPOT_STRIDE, FACADE, baysAlong, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
 
@@ -19,8 +20,20 @@ beforeAll(() => {
 });
 
 let seq = 0;
+/** Rows of slots for custom road types (M5.6-06): `custom:1` parks on both sides, `custom:2` has a verge each side, `custom:3` parks on its right only. */
+const ROWS = [
+  { name: "Boulevard", class: "medium", slots: ["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"] },
+  { name: "Parkway", class: "medium", slots: ["sidewalk", "verge", "lane-backward", "lane-forward", "verge", "sidewalk"] },
+  { name: "Kerbside", class: "medium", slots: ["sidewalk", "lane-backward", "lane-backward", "lane-forward", "parking", "sidewalk"] },
+];
+
 function city(roads: [from: [number, number], to: [number, number], type?: string][]): RoadNetwork {
   const state: SimState = createBareState(SEED);
+  for (const row of ROWS) {
+    const result = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: row });
+    if (!result.ok) throw new Error(`type refused: ${result.reason}`);
+    step(state);
+  }
   for (const [from, to, type] of roads) {
     const result = submit(state, { seq: ++seq, playerId: "p1", type: "BuildRoad", payload: { from: { x: from[0], z: from[1] }, to: { x: to[0], z: to[1] }, type: type ?? "street" } });
     if (!result.ok) throw new Error(`road refused: ${result.reason}`);
@@ -32,14 +45,14 @@ function city(roads: [from: [number, number], to: [number, number], type?: strin
 const PAINTS = theme.carPaints.length;
 
 /** Every chunk's props, placed from scratch, each chunk from the runs of the segments reaching it. */
-function allProps(net: RoadNet, density: Density = "balanced", mouths: Float32Array | null = null, parks?: () => boolean, decks: DeckLine[] = []): StreetProps[] {
+function allProps(net: RoadNet, density: Density = "balanced", mouths: Float32Array | null = null, decks: DeckLine[] = []): StreetProps[] {
   const index = new RoadChunks();
   index.reset(net);
   const out: StreetProps[] = [];
   for (let c = 0; c < CHUNKS_PER_SIDE * CHUNKS_PER_SIDE; c++) {
     const segs = index.chunkSegs[c];
     if (!segs || segs.size === 0) continue;
-    out.push(placeStreetProps(SEED, terrain, c, kerbRuns(net, terrain, segs), mouths, density, PAINTS, parks, decks));
+    out.push(placeStreetProps(SEED, terrain, c, kerbRuns(net, terrain, segs), mouths, density, PAINTS, decks));
   }
   return out;
 }
@@ -147,7 +160,7 @@ describe("street props along a road", () => {
     const net = city([[[4150, 4450], [4650, 4450]]]);
     const deck: DeckLine = { points: Float32Array.of(4400, 4350, 4400, 4550), half: 5 };
     const before = points(allProps(net, "high"), "trees");
-    const after = points(allProps(net, "high", null, undefined, [deck]), "trees");
+    const after = points(allProps(net, "high", null, [deck]), "trees");
     expect(before.some((t) => underDeck([deck], t.x, t.z, 3.5))).toBe(true);
     for (const t of after) expect(Math.abs(t.x - 4400), `tree at ${t.x.toFixed(1)}`).toBeGreaterThanOrEqual(8.5);
     // The rest stand where they did.
@@ -156,10 +169,30 @@ describe("street props along a road", () => {
 
   it("stand only along the types with sidewalks: none on a highway or its ramps", () => {
     for (const t of ROAD_TYPES) {
-      const walk = sidewalkWidth(t);
-      expect(STREET_PROPS.trees.spacing.balanced[t.id] !== undefined, t.id).toBe(walk > 0);
-      expect(STREET_PROPS.hydrants.spacing[t.id] !== undefined, t.id).toBe(walk > 0);
+      expect(holdsProps(t, 1) || holdsProps(t, -1), t.id).toBe(sidewalkWidth(t) > 0);
+      // Spacing is by width class, so a type of any row finds one.
+      expect(STREET_PROPS.trees.spacing.balanced[t.class], t.id).toBeGreaterThan(0);
     }
+  });
+
+  it("plant street trees in the middle of a whole verge, on the grass, and hydrants on the sidewalk only", () => {
+    const z = 4450;
+    const net = city([[[4150, z], [4450, z], "custom:2"]]);
+    const all = allProps(net, "high");
+    const trees = points(all, "trees");
+    expect(trees.length).toBeGreaterThan(10);
+    // Parkway, 18 m: sidewalk 3, verge 3, two lanes of 3 each side of the line: the verges' middles 4.5 m out.
+    for (const t of trees) expect(Math.abs(t.z - z), `tree at ${t.x.toFixed(1)}`).toBeCloseTo(4.5, 3);
+    expect(trees.some((t) => t.z > z) && trees.some((t) => t.z < z)).toBe(true);
+    // Standing on the ground, not on a sidewalk's kerb height.
+    for (const p of all) for (let o = 0; o + DECOR_STRIDE <= p.trees.data.length; o += DECOR_STRIDE) {
+      const x = p.trees.data[o] ?? 0;
+      const tz = p.trees.data[o + 2] ?? 0;
+      expect(p.trees.data[o + 1]).toBeCloseTo(heightAt(terrain, x, tz) - 0.1, 4);
+    }
+    const hydrants = points(all, "hydrants");
+    expect(hydrants.length).toBeGreaterThan(0);
+    for (const h of hydrants) expect(Math.abs(h.z - z)).toBeCloseTo(6 + STREET_PROPS.hydrants.inset, 3);
   });
 
   it("keep clear of a drive's mouth, and stand there again without it", () => {
@@ -177,7 +210,7 @@ describe("street props along a road", () => {
     // The other trees stand where they did.
     const key = (t: { x: number; z: number }) => `${t.x.toFixed(3)},${t.z.toFixed(3)}`;
     const kept = new Set(after.map(key));
-    for (const t of before) if (Math.abs(t.x - tree.x) > (STREET_PROPS.trees.spacing.high["street"] ?? 0)) expect(kept.has(key(t))).toBe(true);
+    for (const t of before) if (Math.abs(t.x - tree.x) > (STREET_PROPS.trees.spacing.high["small"] ?? 0)) expect(kept.has(key(t))).toBe(true);
   });
 
   it("finds a point in front of a drive exactly where the test along and across each mouth does", () => {
@@ -233,33 +266,46 @@ describe("street props along a road", () => {
   });
 });
 
+/** Every car parked along a kerb in `all`, as its `PARKED_STRIDE` floats. */
+function kerbCarsOf(all: StreetProps[]): number[][] {
+  return all.flatMap((p) => Array.from({ length: p.kerbCars.length / PARKED_STRIDE }, (_, k) => Array.from(p.kerbCars.subarray(k * PARKED_STRIDE, (k + 1) * PARKED_STRIDE))));
+}
+
 describe("cars parked along the kerb", () => {
-  it("park on no road type today: each leaves no room beside its outer lane's traffic", () => {
-    for (const t of ROAD_TYPES) expect(parksAlongKerb(t), `${t.id} leaves ${kerbRoom(t).toFixed(2)} m`).toBe(false);
+  it("park on no built-in type: none has a parking slot", () => {
+    for (const t of ROAD_TYPES) for (const side of [-1, 1] as const) expect(roadside(t, side).parking, t.id).toEqual([]);
+    const net = city([
+      [[4150, 4450], [4450, 4450]],
+      [[4150, 4550], [4450, 4550], "avenue"],
+    ]);
+    expect(kerbCarsOf(allProps(net, "high")).length).toBe(0);
   });
 
-  it("where a road had room, stand along the kerb with the traffic, clear of junctions and drives", () => {
+  it("stand in the middle of a parking slot, one to a bay, with the traffic, clear of junctions and drives", () => {
     const x = 4400;
     const z = 4500;
     const net = city([
-      [[x - 200, z], [x + 200, z]],
-      [[x, z], [x, z + 150]],
+      [[x - 200, z], [x + 200, z], "custom:1"],
+      [[x, z], [x, z + 150], "custom:1"],
     ]);
-    const all = allProps(net, "high", null, () => true);
-    const cars = all.flatMap((p) => Array.from({ length: p.kerbCars.length / PARKED_STRIDE }, (_, k) => Array.from(p.kerbCars.subarray(k * PARKED_STRIDE, (k + 1) * PARKED_STRIDE))));
+    const all = allProps(net, "high");
+    const cars = kerbCarsOf(all);
     expect(cars.length).toBeGreaterThan(5);
     const slot = STREET_PROPS.parked.kerbSlot;
     for (const [cx = 0, , cz = 0, heading = 0, model = 0, paint = 0] of cars) {
       expect(Number.isInteger(model) && model < CARS.models.length).toBe(true);
       expect(Number.isInteger(paint) && paint < PAINTS).toBe(true);
       const onStem = Math.abs(cx - x) < 8;
-      // In the carriageway beside the kerb, nose along the road with the traffic on its side.
+      // Boulevard, 18 m: sidewalk 3, then the parking slot, its middle 4.5 m out. Nose along the road with the traffic.
       if (onStem) {
+        expect(Math.abs(cx - x)).toBeCloseTo(4.5, 3);
         expect(Math.abs(Math.cos(heading))).toBeLessThan(1e-6);
         expect(cz - z).toBeGreaterThan(slot / 2 + STREET_PROPS.clear);
+        // Between two bay marks, which stand every slot from node A.
+        expect(((cz - z) / slot) % 1).toBeCloseTo(0.5, 3);
       } else {
+        expect(Math.abs(cz - z)).toBeCloseTo(4.5, 3);
         expect(Math.abs(Math.sin(heading))).toBeLessThan(1e-6);
-        // Right-hand traffic: east on the +z side's... whichever side, the car points the way its side drives.
         expect(Math.abs(cx - x)).toBeGreaterThan(slot / 2 + STREET_PROPS.clear);
       }
     }
@@ -267,10 +313,21 @@ describe("cars parked along the kerb", () => {
     const car = cars.find(([cx = 0]) => Math.abs(cx - x) > 60);
     if (!car) throw new Error("no car");
     const [cx = 0, , cz = 0] = car;
-    const edge = cz > z ? z + 5 : z - 5;
+    const edge = cz > z ? z + 9 : z - 9;
     const mouths = Float32Array.of(cx - 1.5, edge, cx + 1.5, edge);
-    const clear = allProps(net, "high", mouths, () => true).flatMap((p) => Array.from({ length: p.kerbCars.length / PARKED_STRIDE }, (_, k) => [p.kerbCars[k * PARKED_STRIDE] ?? 0, p.kerbCars[k * PARKED_STRIDE + 2] ?? 0]));
-    for (const [px = 0, pz = 0] of clear) expect(inFrontOfDrive(mouths, px, pz, slot / 2), `car at ${px}, ${pz}`).toBe(false);
+    const clear = kerbCarsOf(allProps(net, "high", mouths));
+    for (const [px = 0, , pz = 0] of clear) expect(inFrontOfDrive(mouths, px, pz, slot / 2), `car at ${px}, ${pz}`).toBe(false);
+  });
+
+  it("park only on the side with a parking slot", () => {
+    const z = 4450;
+    const net = city([[[4150, z], [4450, z], "custom:3"]]);
+    const cars = kerbCarsOf(allProps(net, "high"));
+    expect(cars.length).toBeGreaterThan(3);
+    // The row runs left to right from A, west to east: its right, where the parking is, is the frame normal's side.
+    const sides = new Set(cars.map(([, , cz = 0]) => Math.sign(cz - z)));
+    expect(sides.size).toBe(1);
+    for (const [, , cz = 0] of cars) expect(Math.abs(cz - z)).toBeCloseTo(4.5, 3);
   });
 });
 

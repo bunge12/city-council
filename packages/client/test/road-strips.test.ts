@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 import { ROAD_TYPES, parseSlot, type RoadType, type Slot } from "@city-council/sim";
-import { allForward, drivingOffsets, edgeSidewalk, laneCentres, slotPaint, stripsOf, surfaceBands } from "../src/render/road-strips";
+import { allForward, drivingOffsets, edgeSidewalk, laneCentres, parkedFacing, parkingRows, roadside, slotPaint, stripsOf, surfaceBands } from "../src/render/road-strips";
+import { cityLineColour, holdsProps, lampOffset, outsideConvex } from "../src/render/road-geometry";
 import { ROADS } from "../src/render/config";
 
 function builtIn(id: string): RoadType {
@@ -153,5 +154,97 @@ describe("where cars drive", () => {
     const t = withRow(["sidewalk", "parking", "lane-backward", "lane-forward", "lane-forward", "sidewalk"]);
     expect(drivingOffsets(t, true)).toEqual([1.5, 4.5]);
     expect(drivingOffsets(t, false)).toEqual([1.5]);
+  });
+});
+
+describe("what stands along each side", () => {
+  it("reads the kerb, the sidewalk, a verge and the parking rows from the row, each side apart", () => {
+    const t = withRow(["sidewalk", "verge", "lane-backward", "lane-forward", "parking", "parking", "sidewalk"]);
+    // 21 m: the left edge at -10.5.
+    expect(roadside(t, -1)).toEqual({ kerb: 7.5, sidewalk: 3, verge: { middle: 6, width: 3 }, parking: [] });
+    expect(roadside(t, 1)).toEqual({ kerb: 7.5, sidewalk: 3, verge: null, parking: [6, 3] });
+    expect(parkingRows(t)).toEqual([
+      { from: 1.5, to: 4.5 },
+      { from: 4.5, to: 7.5 },
+    ]);
+  });
+
+  it("puts a road with no sidewalk's edge at its shoulder, with any verge beyond it", () => {
+    const highway = roadside(builtIn("highway"), 1);
+    expect(highway).toEqual({ kerb: 12, sidewalk: 0, verge: null, parking: [] });
+    const ramp = roadside(builtIn("highwayRamp"), -1);
+    expect(ramp).toEqual({ kerb: 4.5, sidewalk: 0, verge: { middle: 5.25, width: 1.5 }, parking: [] });
+    for (const id of ["street", "avenue", "oneWay"]) {
+      const r = roadside(builtIn(id), 1);
+      expect(r.kerb, id).toBe(builtIn(id).width / 2 - 3);
+      expect(r.parking, id).toEqual([]);
+    }
+  });
+
+  it("stands street lights on the sidewalk, in a verge past the shoulder, or just off the shoulder's edge", () => {
+    const L = ROADS.lamps;
+    expect(lampOffset(builtIn("street"), 1, false)).toBeCloseTo(3 + L.inset, 9);
+    expect(lampOffset(builtIn("highway"), -1, false)).toBeCloseTo(12 + L.shoulder, 9);
+    expect(lampOffset(builtIn("highway"), -1, true)).toBeCloseTo(12 - L.inset, 9);
+    // A ramp's lights stand in its half verge, on the ground and on a deck: no longer past the road's edge.
+    expect(lampOffset(builtIn("highwayRamp"), 1, false)).toBeCloseTo(5.25, 9);
+    expect(lampOffset(builtIn("highwayRamp"), 1, true)).toBeCloseTo(5.25, 9);
+  });
+
+  it("finds room for props only beside a sidewalk, a parking lane or a whole verge", () => {
+    expect(holdsProps(builtIn("street"), 1)).toBe(true);
+    expect(holdsProps(builtIn("highway"), 1)).toBe(false);
+    expect(holdsProps(builtIn("highwayRamp"), 1)).toBe(false);
+    const t = withRow(["verge", "lane-backward", "lane-forward", "shoulder"]);
+    expect(holdsProps(t, -1)).toBe(true);
+    expect(holdsProps(t, 1)).toBe(false);
+  });
+
+  it("draws the city band's line by kind and class, not by row", () => {
+    expect(cityLineColour(builtIn("street"))).toBeUndefined();
+    expect(cityLineColour(builtIn("oneWay"))).toBeUndefined();
+    expect(cityLineColour(builtIn("avenue"))).toBe(ROADS.cityLines.colours.avenue);
+    expect(cityLineColour(builtIn("highway"))).toBe(ROADS.cityLines.colours.highway);
+    expect(cityLineColour(builtIn("highwayRamp"))).toBe(ROADS.cityLines.colours.highway);
+    // A custom medium road of any row is an avenue line.
+    expect(cityLineColour(withRow(["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"]))).toBe(ROADS.cityLines.colours.avenue);
+  });
+});
+
+describe("cutting a bend's wedge around its median", () => {
+  it("leaves nothing of a triangle inside a hole that repeats a corner, as a mitre on the inside of a bend does", () => {
+    const tri = [
+      { x: 0.2, z: 0.2 },
+      { x: 0.8, z: 0.2 },
+      { x: 0.5, z: 0.7 },
+    ];
+    const hole = [
+      { x: 0, z: 0 },
+      { x: 0, z: 0 },
+      { x: 1, z: 0 },
+      { x: 1, z: 1 },
+      { x: 0, z: 1 },
+    ];
+    expect(outsideConvex(tri, hole)).toEqual([]);
+    // Half outside: what is left is the part past x = 1.
+    const across = outsideConvex(
+      [
+        { x: 0.5, z: 0.2 },
+        { x: 1.5, z: 0.2 },
+        { x: 1.5, z: 0.8 },
+      ],
+      hole,
+    );
+    expect(across.flat().every((p) => p.x >= 1 - 1e-9)).toBe(true);
+    expect(across.length).toBeGreaterThan(0);
+  });
+});
+
+describe("which way a parked car faces", () => {
+  it("faces with the lane beside it, on a two-way road and on both sides of a one-way", () => {
+    const two = withRow(["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"]);
+    expect([parkedFacing(two, -1), parkedFacing(two, 1)]).toEqual([-1, 1]);
+    const one = withRow(["sidewalk", "parking", "lane-forward", "lane-forward", "parking", "sidewalk"]);
+    expect([parkedFacing(one, -1), parkedFacing(one, 1)]).toEqual([1, 1]);
   });
 });

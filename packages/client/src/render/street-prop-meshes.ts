@@ -151,7 +151,7 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
           }
         }
       }
-      p = placeStreetProps(seed, terrain, chunk, runs, mouths, look.density, paints.length, undefined, decks);
+      p = placeStreetProps(seed, terrain, chunk, runs, mouths, look.density, paints.length, decks);
       placed.set(chunk, p);
     }
     return p;

@@ -166,3 +166,83 @@ export function slotPaint(type: RoadType): SlotPaint[] {
   }
   return out;
 }
+
+/** What stands along one side of a road (M5.6-03, street-props.ts): distances from its centre line out along that side. */
+export interface Roadside {
+  /** Where the sidewalk meets the road; on a side with no sidewalk, the outer edge of its outermost shoulder, or of its lanes. */
+  kerb: number;
+  /** The sidewalk's width at this edge, 0 for none. */
+  sidewalk: number;
+  /** The outermost verge on this side: its middle and its width. Null for none. */
+  verge: { middle: number; width: number } | null;
+  /** The middle of each row of parking on this side, a whole slot each, outermost first. */
+  parking: number[];
+}
+
+/** The strips wholly on the left (-1) or right (+1) of the centre line, outermost first. */
+function sideStrips(type: RoadType, side: -1 | 1): Strip[] {
+  const on = stripsOf(type).filter((s) => (side > 0 ? s.from >= -1e-9 : s.to <= 1e-9));
+  return side > 0 ? on.reverse() : on;
+}
+
+const sides = new WeakMap<RoadType, readonly [Roadside, Roadside]>();
+
+/** What stands along the left (-1) or right (+1) side of a road of `type`, read from its row. */
+export function roadside(type: RoadType, side: -1 | 1): Roadside {
+  let both = sides.get(type);
+  if (!both) {
+    both = [readSide(type, -1), readSide(type, 1)];
+    sides.set(type, both);
+  }
+  return both[side < 0 ? 0 : 1];
+}
+
+function readSide(type: RoadType, side: -1 | 1): Roadside {
+  const slot = ROAD_WIDTH_CLASSES.slotWidth;
+  const out = sideStrips(type, side);
+  const far = (s: Strip) => (side > 0 ? s.to : -s.from);
+  const near = (s: Strip) => (side > 0 ? s.from : -s.to);
+  // The sidewalk as it is drawn: both sides at the narrower one's width (road-geometry.ts, `sidewalkWidth`).
+  const sidewalk = Math.min(edgeSidewalk(type, -1), edgeSidewalk(type, 1));
+  // With no sidewalk, the road's own edge is the first strip in from the edge that is not a verge.
+  const edge = out.find((s) => s.kind !== "verge" && s.kind !== "sidewalk");
+  const kerb = sidewalk > 0 ? type.width / 2 - sidewalk : edge ? far(edge) : 0;
+  // A verge between the lanes and the edge: not one parting two lanes on this side, which is a median's place.
+  const lanesFrom = Math.max(0, ...out.filter(isLaneStrip).map(far));
+  const v = out.find((s) => s.kind === "verge" && near(s) >= lanesFrom - 1e-9);
+  const verge = v ? { middle: (near(v) + far(v)) / 2, width: v.to - v.from } : null;
+  const parking: number[] = [];
+  for (const s of out.filter((s) => s.kind === "parking")) {
+    const rows = Math.max(1, Math.round((s.to - s.from) / slot));
+    for (let k = 0; k < rows; k++) parking.push(far(s) - (k + 0.5) * ((s.to - s.from) / rows));
+  }
+  return { kerb, sidewalk, verge, parking };
+}
+
+/** The rows of parking across a road of `type`, each as the offsets of its two edges, left to right: where its bay marks are painted. */
+export function parkingRows(type: RoadType): readonly { from: number; to: number }[] {
+  const hit = rowsCache.get(type);
+  if (hit) return hit;
+  const slot = ROAD_WIDTH_CLASSES.slotWidth;
+  const out: { from: number; to: number }[] = [];
+  for (const s of stripsOf(type)) {
+    // Only a row wholly on one side of the centre line, as `roadside` parks cars in.
+    if (s.kind !== "parking" || (s.from < -1e-9 && s.to > 1e-9)) continue;
+    const rows = Math.max(1, Math.round((s.to - s.from) / slot));
+    const w = (s.to - s.from) / rows;
+    for (let k = 0; k < rows; k++) out.push({ from: s.from + k * w, to: s.from + (k + 1) * w });
+  }
+  rowsCache.set(type, out);
+  return out;
+}
+
+const rowsCache = new WeakMap<RoadType, readonly { from: number; to: number }[]>();
+
+/** Which way a car parked on the left (-1) or right (+1) of a road of `type` faces: with the lane nearest it, 1 for A to B. */
+export function parkedFacing(type: RoadType, side: -1 | 1): 1 | -1 {
+  const lanes = sideStrips(type, side).filter(isLaneStrip);
+  const lane = lanes[0] ?? stripsOf(type).find(isLaneStrip);
+  if (!lane) return side;
+  return lane.direction === "forward" ? 1 : -1;
+}
+
