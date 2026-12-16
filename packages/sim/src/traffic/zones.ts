@@ -7,7 +7,7 @@
 // zones. A point off the map is in the nearest edge square.
 //
 // A zone joins the road graph at its joining nodes. Only a node of a ground
-// street, avenue or one-way can join (`zones.joinRoadTypes`): a node with
+// road of kind road can join (`joinsZones`, M5.6-02): a node with
 // at least one such segment that is on the ground at both ends. A node
 // only on a highway, a bridge, an elevated road, a tunnel or a ramp, and an
 // outside connection's fixed nodes, never join, so no trip starts on a
@@ -80,7 +80,7 @@ export const NO_ZONE = -1;
 export const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
 
 /** By road type index, whether its nodes may join a zone. */
-const JOINS: readonly boolean[] = ROAD_TYPES.map((t) => TRAFFIC_BALANCE.zones.joinRoadTypes.includes(t.id));
+const JOINS: readonly boolean[] = ROAD_TYPES.map((t) => t.joinsZones);
 
 /** The zone's row or column for a coordinate, off-map ones held to the edge. */
 function zoneIndex(v: number): number {

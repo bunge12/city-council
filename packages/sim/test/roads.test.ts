@@ -291,20 +291,19 @@ describe("road balance", () => {
     const esc = { ...ROAD_BALANCE.escalation, toYear: 2026, annualFactor: 1.5 };
     expect(escalate({ amount: 100, sourceYear: 2024, source: "x" }, esc)).toBe(225);
     expect(escalate({ amount: 100, sourceYear: 2026, source: "x" }, esc)).toBe(100);
-    // The avenue starts from Phoenix's 2023 arterial figure.
-    const avenue = ROAD_BALANCE.types[1];
-    expect(avenue?.buildCostPerMetre.sourceYear).toBe(2023);
-    expect(ROAD_TYPES[1]?.buildCostPerMetre).toBeGreaterThan(avenue?.buildCostPerMetre.amount ?? 0);
+    // The road lane starts from Phoenix's 2023 arterial figure.
+    expect(ROAD_BALANCE.slotPrices.lane.whole.sourceYear).toBe(2023);
+    expect(ROAD_TYPES[1]?.buildCostPerMetre).toBeGreaterThan(4 * ROAD_BALANCE.slotPrices.lane.whole.amount);
   });
 
-  it("marks the street price as a placeholder", () => {
-    expect(ROAD_BALANCE.types[0]?.buildCostPerMetre.placeholder).toBe(true);
+  it("marks the slots with no source as placeholders", () => {
+    for (const kind of ["sidewalk", "shoulder", "median", "parking", "verge"] as const) {
+      expect(ROAD_BALANCE.slotPrices[kind].whole.placeholder, kind).toBe(true);
+    }
   });
 
   it("fails when a road type is missing a field", () => {
-    const fields = Object.keys(ROAD_BALANCE.types[0] ?? {});
-    expect(fields.length).toBeGreaterThan(10);
-    for (const field of fields) {
+    for (const field of ["id", "name", "class", "slots"]) {
       const copy = copyBalance() as unknown as { types: Record<string, unknown>[] };
       delete copy.types[2]?.[field];
       expect(checkRoadBalance(copy).join(), field).toContain(`types[2].${field}`);
@@ -312,24 +311,34 @@ describe("road balance", () => {
     }
   });
 
+  it("fails when a type carries a number of its own, since its numbers come from its slots", () => {
+    const copy = copyBalance() as unknown as { types: Record<string, unknown>[] };
+    (copy.types[0] as Record<string, unknown>)["speedKmh"] = 50;
+    expect(checkRoadBalance(copy).join()).toContain("types[0].speedKmh: a type is a name, a class and a row of slots");
+  });
+
   it("fails when a price has no source year or no source", () => {
-    for (const price of ["buildCostPerMetre", "demolitionCostPerMetre"] as const) {
-      for (const field of ["sourceYear", "source", "amount"]) {
-        const copy = copyBalance() as unknown as { types: Record<string, Record<string, unknown>>[] };
-        delete copy.types[1]?.[price]?.[field];
-        expect(checkRoadBalance(copy).join()).toContain(`types[1].${price}.${field}`);
-      }
+    for (const field of ["sourceYear", "source", "amount"]) {
+      const copy = copyBalance() as unknown as { slotPrices: Record<string, Record<string, Record<string, unknown>>> };
+      Reflect.deleteProperty(copy.slotPrices["lane"]?.["whole"] ?? {}, field);
+      expect(checkRoadBalance(copy).join()).toContain(`slotPrices.lane.whole.${field}`);
+      const half = copyBalance() as unknown as { slotPrices: Record<string, Record<string, Record<string, unknown>>> };
+      Reflect.deleteProperty(half.slotPrices["sidewalk"]?.["half"] ?? {}, field);
+      expect(checkRoadBalance(half).join()).toContain(`slotPrices.sidewalk.half.${field}`);
+      const demolition = copyBalance() as unknown as { demolition: { perSquareMetre: Record<string, unknown> } };
+      Reflect.deleteProperty(demolition.demolition.perSquareMetre, field);
+      expect(checkRoadBalance(demolition).join()).toContain(`demolition.perSquareMetre.${field}`);
     }
     for (const field of ["sourceYear", "source", "share"]) {
-      const copy = copyBalance() as unknown as { types: Record<string, Record<string, unknown>>[] };
-      delete copy.types[1]?.["upkeepShare"]?.[field];
-      expect(checkRoadBalance(copy).join()).toContain(`types[1].upkeepShare.${field}`);
+      const copy = copyBalance() as unknown as { upkeepShare: Record<string, unknown> };
+      Reflect.deleteProperty(copy.upkeepShare, field);
+      expect(checkRoadBalance(copy).join()).toContain(`upkeepShare.${field}`);
     }
-    const whole = copyBalance() as unknown as { types: { upkeepShare: { share: number } }[] };
-    (whole.types[0] as { upkeepShare: { share: number } }).upkeepShare.share = 1.5;
-    expect(checkRoadBalance(whole).join()).toContain("types[0].upkeepShare.share must be a number from 0 to 1");
+    const whole = copyBalance();
+    whole.upkeepShare.share = 1.5;
+    expect(checkRoadBalance(whole).join()).toContain("upkeepShare.share must be a number from 0 to 1");
     const fractional = copyBalance();
-    (fractional.types[0] as { buildCostPerMetre: { amount: number } }).buildCostPerMetre.amount = 1.5;
+    fractional.slotPrices.lane.whole.amount = 1.5;
     expect(checkRoadBalance(fractional).join()).toMatch(/whole number of dollars/);
     const noEscalation = copyBalance() as unknown as Record<string, unknown>;
     delete noEscalation["escalation"];

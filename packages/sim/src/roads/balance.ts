@@ -2,7 +2,7 @@
 // with every price brought to 2026 dollars.
 
 import balance from "../../balance/roads.json" with { type: "json" };
-import { checkSlotRow, parseSlot, type Slot, type WidthClass, type WidthClassBalance } from "./slots";
+import { EDGE_KINDS, HALF_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, type LaneKind, type Slot, type SlotKind, type WidthClassBalance } from "./slots";
 
 /** A price as written in the balance file: whole dollars in its source year. */
 export interface BalancePrice {
@@ -36,49 +36,61 @@ export interface BalanceSource {
   note?: string;
 }
 
-/** One road type as written in the balance file. */
+/** One road type as written in the balance file: a name, a width class and a row of slots (M5.6-02). */
 export interface RoadTypeBalance {
   id: string;
   name: string;
-  /** Lanes across the whole road, both directions. */
-  lanes: number;
-  oneWay: boolean;
+  /** The id of its width class in `widthClasses` (M5.6-01), which sets its width. */
+  class: string;
+  /** Its row of slots, left to right looking forward, as `parseSlot` reads them. */
+  slots: string[];
+}
+
+/** A road's kind, from the kind of its lanes (M5.6-02). */
+export type RoadKind = "road" | "highway" | "highwayRamp";
+
+/** The kind each lane kind makes. */
+export const KIND_OF_LANE: Readonly<Record<LaneKind, RoadKind>> = { lane: "road", highwayLane: "highway", rampLane: "highwayRamp" };
+
+/** What a kind and class set, as written in `kinds`. */
+export interface KindNumbers {
   speedKmh: number;
   /** Vehicles per hour per lane. */
   capacityPerLane: number;
   /** Where `capacityPerLane` comes from (M5-10). */
   capacitySource: BalanceSource;
-  /** The id of its width class in `widthClasses` (M5.6-01), which sets its width. */
-  class: string;
-  /** Its row of slots, left to right looking forward, as `parseSlot` reads them. */
-  slots: string[];
-  zonable: boolean;
-  /** Whether a player can build it. Highway is in the data before it is buildable. */
-  buildable: boolean;
   /** Steepest grade allowed, rise over run. */
   maxSlope: number;
   /** Tightest curve allowed, metres. */
   minCurveRadius: number;
-  buildCostPerMetre: BalancePrice;
-  /** What keeping this road costs a year, as a share of its build cost (M4-04). */
-  upkeepShare: BalanceShare;
-  /** Taking a metre of this road out. A bridge costs `bridge.costMultiplier` times this. */
-  demolitionCostPerMetre: BalancePrice;
-  /** What happens where this type crosses water. */
-  bridge: BridgeBalance;
 }
 
-/** A road type's bridges. */
-export interface BridgeBalance {
+/** Each kind's numbers by the classes it exists in. */
+export type KindsBalance = { [K in RoadKind]: Record<string, KindNumbers> };
+
+/** A slot kind's price a metre: a whole slot's, and a half's for the kinds that come in halves. */
+export interface SlotPriceBalance {
+  whole: BalancePrice;
+  half?: BalancePrice;
+}
+
+/** Bridges, for every type (M5.6-02). */
+export interface BridgesBalance {
+  /** Longest bridge, metres, ramps included. */
+  maxLength: number;
+  maxLengthSource: string;
+  /** A square metre of deck. */
+  deckPerSquareMetre: BalancePrice;
+  /** Metres a deck is wider than its road, for its barriers. */
+  extraDeckWidth: number;
+}
+
+/** A road type's bridges, as the sim reads them. */
+export interface RoadBridge {
   /** Longest bridge, metres, ramps included. */
   maxLength: number;
   /** A metre of bridge costs this many times a metre of the road on the ground. */
   costMultiplier: number;
-  sourceYear: number;
-  source: string;
-  sourceUrl?: string;
-  placeholder?: boolean;
-  note?: string;
 }
 
 /** How the sim checks a road before it builds one. */
@@ -189,25 +201,65 @@ export interface RoadBalance {
   levels: RoadLevelBalance;
   levelCosts: RoadLevelCostBalance;
   widthClasses: WidthClassBalance;
+  kinds: KindsBalance;
+  slotPrices: Record<SlotKind, SlotPriceBalance>;
+  /** What keeping a road costs a year, as a share of its build cost (M4-04). */
+  upkeepShare: BalanceShare;
+  demolition: { perSquareMetre: BalancePrice };
+  bridges: BridgesBalance;
   types: RoadTypeBalance[];
 }
 
-/** A road type with its prices in whole 2026 dollars. */
-export interface RoadType extends Omit<RoadTypeBalance, "buildCostPerMetre" | "upkeepShare" | "demolitionCostPerMetre" | "slots"> {
-  /** Index in the balance file. This is what segments store. */
-  index: number;
+/**
+ * What the sim reads from a road type, worked out from its class and its
+ * row of slots (M5.6-02), prices in whole 2026 dollars.
+ */
+export interface RoadNumbers extends KindNumbers {
+  /** The id of its width class. */
+  class: string;
   /** Its row of slots, left to right looking forward. */
   slots: readonly Slot[];
   /** Metres, kerb to kerb: its class's slots times the slot width (M5.6-01). */
   width: number;
+  /** Road, highway or highway ramp, from its lanes. */
+  kind: RoadKind;
+  /** Lanes across the whole road, both directions. */
+  lanes: number;
+  /** True when every lane runs forward. */
+  oneWay: boolean;
+  /** Whether its left side, looking forward, can be zoned: a road whose leftmost slot is a sidewalk. */
+  zoneLeft: boolean;
+  /** Whether its right side can be zoned. */
+  zoneRight: boolean;
+  /** Whether either side can be zoned. */
+  zonable: boolean;
+  /** Whether a player can build it. Every type can; the highway kinds stay locked by `highways` in progression.json. */
+  buildable: boolean;
+  /** A junction with a road of this type on the ground has signals. */
+  signals: boolean;
+  /** A junction of only such roads, on the ground, has yield signs. */
+  priority: boolean;
+  /** A junction of only such roads, on any level, is a merge. */
+  merge: boolean;
+  /** Its nodes on the ground join a traffic zone, so trips can start on it. */
+  joinsZones: boolean;
+  /** The sum of its slots' prices, a metre. */
   buildCostPerMetre: number;
   /** The share of a segment's build cost, the bridge multiplier included on a bridge, that it costs a year to keep. */
   upkeepShare: number;
+  /** Taking a metre of it out: the demolition price over its width. */
   demolitionCostPerMetre: number;
+  bridge: RoadBridge;
 }
 
-const NUMBER_FIELDS = ["lanes", "speedKmh", "capacityPerLane", "maxSlope", "minCurveRadius"] as const;
-const BOOLEAN_FIELDS = ["oneWay", "zonable", "buildable"] as const;
+/** A road type: its name and its numbers. */
+export interface RoadType extends RoadNumbers {
+  id: string;
+  name: string;
+  /** Index in the balance file. This is what segments store. */
+  index: number;
+}
+
 const BUILD_FIELDS = [
   "gridStep",
   "mergeDistance",
@@ -216,9 +268,17 @@ const BUILD_FIELDS = [
   "groundSampleStep",
   "bridgeClearance",
 ] as const;
-const PRICE_FIELDS = ["buildCostPerMetre", "demolitionCostPerMetre"] as const;
 /** Segments store the type in a Uint8Array. */
 const MAX_TYPES = 256;
+/** The kinds, in the order `kinds` lists them. */
+const ROAD_KINDS: readonly RoadKind[] = ["road", "highway", "highwayRamp"];
+/** How a kind is named in a reason. */
+const KIND_NAMES: Readonly<Record<RoadKind, string>> = { road: "road", highway: "highway", highwayRamp: "highway ramp" };
+const KIND_FIELDS = ["speedKmh", "capacityPerLane", "maxSlope", "minCurveRadius"] as const;
+/** The only keys a type has. */
+const TYPE_KEYS = ["id", "name", "class", "slots"];
+/** The class whose roads of fewer than three lanes yield rather than signal. */
+const SMALL_CLASS = "small";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -284,18 +344,6 @@ function checkSource(source: unknown, where: string, toYear: number, errors: str
   if (source["placeholder"] !== undefined && typeof source["placeholder"] !== "boolean") {
     errors.push(`${where}.placeholder must be true or false`);
   }
-}
-
-function checkBridge(bridge: unknown, where: string, toYear: number, errors: string[]): void {
-  if (!isRecord(bridge)) {
-    errors.push(`${where} is missing`);
-    return;
-  }
-  if (!isPositive(bridge["maxLength"])) errors.push(`${where}.maxLength must be a positive number`);
-  if (!isPositive(bridge["costMultiplier"])) errors.push(`${where}.costMultiplier must be a positive number`);
-  if (!isYear(bridge["sourceYear"])) errors.push(`${where}.sourceYear is missing`);
-  else if ((bridge["sourceYear"] as number) > toYear) errors.push(`${where}.sourceYear is after ${toYear}`);
-  if (typeof bridge["source"] !== "string" || bridge["source"].trim() === "") errors.push(`${where}.source is missing`);
 }
 
 /** Adds every problem with the level heights to `errors`. */
@@ -378,24 +426,87 @@ function checkWidthClasses(widthClasses: unknown, errors: string[]): Map<string,
   return slots;
 }
 
-/** Adds every problem with a type's class and row of slots to `errors`. */
-function checkTypeSlots(type: Record<string, unknown>, where: string, classes: ReadonlyMap<string, number>, errors: string[]): void {
-  const id = type["class"];
-  const classSlots = typeof id === "string" ? classes.get(id) : undefined;
-  if (classSlots === undefined) errors.push(`${where}.class must name one of widthClasses.classes`);
-  const spellings = type["slots"];
-  if (!Array.isArray(spellings)) {
-    errors.push(`${where}.slots must be a list`);
+/** Adds every problem with the kinds' numbers to `errors`. */
+function checkKinds(kinds: unknown, classes: ReadonlyMap<string, number>, toYear: number, errors: string[]): void {
+  if (!isRecord(kinds)) {
+    errors.push("kinds is missing");
     return;
   }
-  const row: Slot[] = [];
-  spellings.forEach((spelling: unknown, i) => {
-    const slot = typeof spelling === "string" ? parseSlot(spelling) : undefined;
-    if (slot === undefined) errors.push(`${where}.slots[${i}] names no slot: ${JSON.stringify(spelling)}`);
-    else row.push(slot);
-  });
-  if (classSlots === undefined || row.length !== spellings.length) return;
-  for (const problem of checkSlotRow(row, classSlots)) errors.push(`${where}.slots: ${problem}`);
+  for (const kind of ROAD_KINDS) {
+    const byClass = kinds[kind];
+    if (!isRecord(byClass) || Object.keys(byClass).filter((k) => !k.startsWith("_")).length === 0) {
+      errors.push(`kinds.${kind} must give its numbers for at least one class`);
+      continue;
+    }
+    for (const [classId, numbers] of Object.entries(byClass)) {
+      if (classId.startsWith("_")) continue;
+      const where = `kinds.${kind}.${classId}`;
+      if (!classes.has(classId)) errors.push(`${where} names no width class`);
+      if (!isRecord(numbers)) {
+        errors.push(`${where} is not an object`);
+        continue;
+      }
+      for (const field of KIND_FIELDS) if (!isPositive(numbers[field])) errors.push(`${where}.${field} must be a positive number`);
+      checkSource(numbers["capacitySource"], `${where}.capacitySource`, toYear, errors);
+    }
+  }
+}
+
+/** Adds every problem with the slot prices to `errors`. */
+function checkSlotPrices(prices: unknown, toYear: number, errors: string[]): void {
+  if (!isRecord(prices)) {
+    errors.push("slotPrices is missing");
+    return;
+  }
+  for (const kind of [...LANE_KINDS, ...EDGE_KINDS]) {
+    const entry = prices[kind];
+    if (!isRecord(entry)) {
+      errors.push(`slotPrices.${kind} is missing`);
+      continue;
+    }
+    checkPrice(entry["whole"], `slotPrices.${kind}.whole`, toYear, errors);
+    if (HALF_KINDS.has(kind)) checkPrice(entry["half"], `slotPrices.${kind}.half`, toYear, errors);
+    else if (entry["half"] !== undefined) errors.push(`slotPrices.${kind}.half: a ${kind} has no half`);
+  }
+}
+
+/** Adds every problem with demolition and bridges to `errors`. */
+function checkWidthPrices(data: Record<string, unknown>, toYear: number, errors: string[]): void {
+  const demolition = data["demolition"];
+  if (!isRecord(demolition)) errors.push("demolition is missing");
+  else checkPrice(demolition["perSquareMetre"], "demolition.perSquareMetre", toYear, errors);
+  const bridges = data["bridges"];
+  if (!isRecord(bridges)) {
+    errors.push("bridges is missing");
+    return;
+  }
+  if (!isPositive(bridges["maxLength"])) errors.push("bridges.maxLength must be a positive number");
+  if (typeof bridges["maxLengthSource"] !== "string" || bridges["maxLengthSource"] === "") errors.push("bridges.maxLengthSource is missing");
+  checkPrice(bridges["deckPerSquareMetre"], "bridges.deckPerSquareMetre", toYear, errors);
+  const extra = bridges["extraDeckWidth"];
+  if (typeof extra !== "number" || !Number.isFinite(extra) || extra < 0) errors.push("bridges.extraDeckWidth must be a number of at least 0");
+}
+
+/**
+ * Every problem with a type of class `classId` and row `row`, or none: the
+ * row's own (`checkSlotRow`), a class with no such class, a kind that does not
+ * come in the class (a highway ramp outside the small class), and lanes that
+ * all run backward. Run on the built-in types when the balance loads, and by
+ * the road builder on a row the player made.
+ */
+export function roadRowProblems(classId: string, row: readonly Slot[], balance: Pick<RoadBalance, "widthClasses" | "kinds"> = ROAD_BALANCE): string[] {
+  const found = balance.widthClasses.classes.find((c) => c.id === classId);
+  if (found === undefined) return [`there is no width class "${classId}"`];
+  const errors = checkSlotRow(row, found.slots);
+  if (errors.length > 0) return errors;
+  const lanes = row.filter(isLane);
+  const kind = KIND_OF_LANE[(lanes[0] as Slot & { kind: LaneKind }).kind];
+  if (!isRecord(balance.kinds[kind]) || balance.kinds[kind][classId] === undefined) {
+    const classesOf = Object.keys(balance.kinds[kind] ?? {}).filter((k) => !k.startsWith("_"));
+    errors.push(`a ${KIND_NAMES[kind]} comes in the ${classesOf.join(" and ")} class${classesOf.length === 1 ? "" : "es"} only`);
+  }
+  if (lanes.every((l) => l.direction === "backward")) errors.push("a one-way's lanes run forward, the way the road is drawn");
+  return errors;
 }
 
 /**
@@ -449,10 +560,16 @@ export function checkRoadBalance(data: unknown): string[] {
   checkLevelCosts(data["levelCosts"], toYear, errors);
   checkPlanLimits(data["plans"], errors);
   const classes = checkWidthClasses(data["widthClasses"], errors);
+  checkKinds(data["kinds"], classes, toYear, errors);
+  checkSlotPrices(data["slotPrices"], toYear, errors);
+  checkShare(data["upkeepShare"], "upkeepShare", toYear, errors);
+  checkWidthPrices(data, toYear, errors);
   const types = data["types"];
   if (!Array.isArray(types) || types.length === 0) return [...errors, "types must be a non-empty list"];
   if (types.length > MAX_TYPES) errors.push(`there are more than ${MAX_TYPES} road types`);
   const ids = new Set<string>();
+  // A type's row is read against the rest only when the rest is sound.
+  const sound = errors.length === 0;
   types.forEach((type: unknown, i) => {
     const where = `types[${i}]`;
     if (!isRecord(type)) {
@@ -464,18 +581,22 @@ export function checkRoadBalance(data: unknown): string[] {
     else if (ids.has(id)) errors.push(`${where}.id "${id}" appears twice`);
     else ids.add(id);
     if (typeof type["name"] !== "string" || type["name"] === "") errors.push(`${where}.name is missing`);
-    for (const field of NUMBER_FIELDS) {
-      if (!isPositive(type[field])) errors.push(`${where}.${field} must be a positive number`);
+    for (const key of Object.keys(type)) if (!TYPE_KEYS.includes(key)) errors.push(`${where}.${key}: a type is a name, a class and a row of slots, and its numbers come from them`);
+    const classId = type["class"];
+    if (typeof classId !== "string" || !classes.has(classId)) errors.push(`${where}.class must name one of widthClasses.classes`);
+    const spellings = type["slots"];
+    if (!Array.isArray(spellings)) {
+      errors.push(`${where}.slots must be a list`);
+      return;
     }
-    if (!Number.isInteger(type["lanes"])) errors.push(`${where}.lanes must be a whole number`);
-    for (const field of BOOLEAN_FIELDS) {
-      if (typeof type[field] !== "boolean") errors.push(`${where}.${field} must be true or false`);
-    }
-    for (const field of PRICE_FIELDS) checkPrice(type[field], `${where}.${field}`, toYear, errors);
-    checkShare(type["upkeepShare"], `${where}.upkeepShare`, toYear, errors);
-    checkSource(type["capacitySource"], `${where}.capacitySource`, toYear, errors);
-    checkBridge(type["bridge"], `${where}.bridge`, toYear, errors);
-    checkTypeSlots(type, where, classes, errors);
+    const row: Slot[] = [];
+    spellings.forEach((spelling: unknown, j) => {
+      const slot = typeof spelling === "string" ? parseSlot(spelling) : undefined;
+      if (slot === undefined) errors.push(`${where}.slots[${j}] names no slot: ${JSON.stringify(spelling)}`);
+      else row.push(slot);
+    });
+    if (!sound || typeof classId !== "string" || !classes.has(classId) || row.length !== spellings.length) return;
+    for (const problem of roadRowProblems(classId, row, data as unknown as RoadBalance)) errors.push(`${where}.slots: ${problem}`);
   });
   return errors;
 }
@@ -491,19 +612,84 @@ export function escalate(price: BalancePrice, escalation: RoadBalance["escalatio
   return Math.round(amount);
 }
 
-/** Checks a road balance and resolves its prices. Throws listing every problem. */
+/** Sums the escalated prices of a row's slots. */
+function rowPrice(row: readonly Slot[], balance: RoadBalance): number {
+  let total = 0;
+  for (const slot of row) {
+    const entry = balance.slotPrices[slot.kind];
+    total += escalate(slot.half ? (entry.half as BalancePrice) : entry.whole, balance.escalation);
+  }
+  return total;
+}
+
+/**
+ * Everything the sim reads from a road type of class `classId` and row `row`
+ * (M5.6-02; PRD, "What the sim reads from a road type"). Lanes and direction
+ * come from the lane slots, the kind from the kind of lane, speed, capacity,
+ * grade and radius from the kind and class, the price a metre from the
+ * slots, and demolition and bridges from the class's width. A side can be
+ * zoned when the road is of kind road and that side's outermost slot is a
+ * sidewalk. The junction rule: a highway is a merge type only; a highway
+ * ramp is a merge type and a priority type; a small road with fewer than
+ * three lanes is a priority type, and every other road a signals type.
+ * Trips start on roads, never on a highway or a ramp. Throws listing the
+ * row's problems (`roadRowProblems`).
+ */
+export function deriveRoadType(classId: string, row: readonly Slot[], balance: RoadBalance = ROAD_BALANCE): RoadNumbers {
+  const problems = roadRowProblems(classId, row, balance);
+  if (problems.length > 0) throw new RangeError(`a ${classId} road of ${row.length} slots: ${problems.join("; ")}`);
+  const cls = balance.widthClasses.classes.find((c) => c.id === classId) as { slots: number };
+  const width = cls.slots * balance.widthClasses.slotWidth;
+  const lanes = row.filter(isLane);
+  const kind = KIND_OF_LANE[(lanes[0] as Slot & { kind: LaneKind }).kind];
+  const numbers = balance.kinds[kind][classId] as KindNumbers;
+  const road = kind === "road";
+  const zoneLeft = road && row[0]?.kind === "sidewalk";
+  const zoneRight = road && row[row.length - 1]?.kind === "sidewalk";
+  const small = classId === SMALL_CLASS;
+  const buildCostPerMetre = rowPrice(row, balance);
+  const deck = escalate(balance.bridges.deckPerSquareMetre, balance.escalation) * (width + balance.bridges.extraDeckWidth);
+  return {
+    speedKmh: numbers.speedKmh,
+    capacityPerLane: numbers.capacityPerLane,
+    capacitySource: numbers.capacitySource,
+    maxSlope: numbers.maxSlope,
+    minCurveRadius: numbers.minCurveRadius,
+    class: classId,
+    slots: row,
+    width,
+    kind,
+    lanes: lanes.length,
+    oneWay: lanes.every((l) => l.direction === "forward"),
+    zoneLeft,
+    zoneRight,
+    zonable: zoneLeft || zoneRight,
+    buildable: true,
+    signals: road && !(small && lanes.length < 3),
+    priority: kind === "highwayRamp" || (road && small && lanes.length < 3),
+    merge: !road,
+    joinsZones: road,
+    buildCostPerMetre,
+    upkeepShare: balance.upkeepShare.share,
+    demolitionCostPerMetre: escalate({ ...balance.demolition.perSquareMetre, amount: balance.demolition.perSquareMetre.amount * width }, balance.escalation),
+    bridge: { maxLength: balance.bridges.maxLength, costMultiplier: deck / buildCostPerMetre },
+  };
+}
+
+/** Checks a road balance and works out its types. Throws listing every problem. */
 export function resolveRoadTypes(data: unknown): RoadType[] {
   const errors = checkRoadBalance(data);
   if (errors.length > 0) throw new TypeError(`balance/roads.json: ${errors.join("; ")}`);
-  const { escalation, types, widthClasses } = data as RoadBalance;
-  return types.map((type, index) => ({
-    ...type,
+  const balance = data as RoadBalance;
+  return balance.types.map((type, index) => ({
+    id: type.id,
+    name: type.name,
     index,
-    slots: type.slots.map((spelling) => parseSlot(spelling) as Slot),
-    width: (widthClasses.classes.find((c) => c.id === type.class) as WidthClass).slots * widthClasses.slotWidth,
-    buildCostPerMetre: escalate(type.buildCostPerMetre, escalation),
-    upkeepShare: type.upkeepShare.share,
-    demolitionCostPerMetre: escalate(type.demolitionCostPerMetre, escalation),
+    ...deriveRoadType(
+      type.class,
+      type.slots.map((spelling) => parseSlot(spelling) as Slot),
+      balance,
+    ),
   }));
 }
 

@@ -22,7 +22,7 @@ import {
   type Terrain,
 } from "../src/index";
 import { buildRoad } from "../src/roads/build";
-import { checkRoadBalance, ROAD_BALANCE } from "../src/roads/balance";
+import { checkRoadBalance, escalate, ROAD_BALANCE } from "../src/roads/balance";
 import { createRoadNetwork, isSegment, segmentCount, type RoadNetwork } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
 import fixtureJson from "./fixtures/replay/bridges.json";
@@ -295,15 +295,20 @@ describe("a bridge in a save and a replay", () => {
 });
 
 describe("the bridge balance", () => {
-  it("needs a bridge entry on every type", () => {
-    const copy = JSON.parse(JSON.stringify(ROAD_BALANCE)) as unknown as { types: Record<string, unknown>[]; build: Record<string, unknown> };
-    delete nth(copy.types, 0)["bridge"];
+  it("needs the bridges' limit and deck price, which every type reads (M5.6-02)", () => {
+    const copy = JSON.parse(JSON.stringify(ROAD_BALANCE)) as unknown as { bridges: Record<string, unknown>; build: Record<string, unknown> };
+    delete copy.bridges["deckPerSquareMetre"];
     copy.build["bridgeClearance"] = 0;
-    expect(checkRoadBalance(copy)).toEqual(["build.bridgeClearance must be a positive number", "types[0].bridge is missing"]);
-    const bad = JSON.parse(JSON.stringify(ROAD_BALANCE)) as unknown as { types: { bridge: Record<string, unknown> }[] };
-    nth(bad.types, 1).bridge["costMultiplier"] = -1;
-    delete nth(bad.types, 1).bridge["source"];
-    expect(checkRoadBalance(bad)).toEqual(["types[1].bridge.costMultiplier must be a positive number", "types[1].bridge.source is missing"]);
+    expect(checkRoadBalance(copy)).toEqual(["build.bridgeClearance must be a positive number", "bridges.deckPerSquareMetre is missing"]);
+    const bad = JSON.parse(JSON.stringify(ROAD_BALANCE)) as unknown as { bridges: Record<string, unknown> };
+    bad.bridges["maxLength"] = -1;
+    bad.bridges["extraDeckWidth"] = -2;
+    expect(checkRoadBalance(bad)).toEqual(["bridges.maxLength must be a positive number", "bridges.extraDeckWidth must be a number of at least 0"]);
+  });
+
+  it("prices a metre of bridge as its deck, the road's width and 2 m more, over the road's own price", () => {
+    const deck = escalate(ROAD_BALANCE.bridges.deckPerSquareMetre, ROAD_BALANCE.escalation);
+    for (const type of ROAD_TYPES) expect(type.bridge.costMultiplier * type.buildCostPerMetre, type.id).toBeCloseTo(deck * (type.width + 2), 6);
   });
 
   it("lets every type bridge further than the map is wide, since issue 47", () => {

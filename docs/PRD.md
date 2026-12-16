@@ -1622,7 +1622,7 @@ Decided in M5-26 (#527):
 
 - **A road type for ramps.** Until M5-26 a ramp off a highway had to be a highway, so each ramp of an interchange was a 30 m, six-lane, two-way road at the highway's price. `highwayRamp`, "Highway ramp", is the fifth type in `roads.json`, appended so the other ids stay: one lane, one way, 8 m wide (12 m since M5.6's widths, #812), 60 km/h, not zonable. Its capacity, 1,800 vehicles an hour, is the Highway Capacity Manual's 2,000 passenger cars an hour for a single-lane ramp at a free-flow speed of 30 to 40 mph, less heavy vehicles as the highway's figure is worked out and rounded down for merges. Its price is the highway's per lane, $3,000 a metre. It takes the street's grade and curve radius, 0.16 and 12 m, since design standards let a ramp be steeper and tighter than the road it serves, so its ramp to elevated level 1 is 47 m. It opens with the highway. A ramp is still any road whose ends differ in level, of whatever type: the new type is the one drawn for on- and off-ramps, raised or on the ground.
 - **The highway rule counts ramps apart.** A junction where two or more highway segments meet may hold highway ramps and no other road, in `BuildRoad`, `UpgradeRoad` and `Undo` alike. Two ramps and a street may share a node, so `diamondInterchange` now lands both ramps on one side of the highway at one junction on the street, each ramp one way in the direction its traffic goes.
-- **Junctions.** The highway ramp is in `mergeTypes` and `priorityTypes`: a merge where it meets a highway, yield signs where it lands on a street or one-way, signals on an avenue.
+- **Junctions.** The highway ramp is in `mergeTypes` and `priorityTypes`: a merge where it meets a highway, yield signs where it lands on a street or one-way, signals on an avenue. Since M5.6 (#813) the lists are gone and the same junctions come from the ramp's kind.
 - **No ramp across a highway at grade.** A highway ramp that would pass through a junction a highway passes through, or a highway that would pass through a ramp's length, is refused with "A highway ramp may not cross a highway at grade". Otherwise one ground-level ramp drawn across a highway would split it at a node the junction rule calls a merge, a cheaper crossing than any junction on the ground. The review of #527 found it. A ramp raised or lowered over the highway crosses with no node, as any road does.
 - **Crossing through a ramp node.** Until M5-32 the routing graph had one node where a ramp meets a highway, with no carriageways, so a car off an on-ramp could take the highway either way, across the opposite lanes, and an on-ramp and an off-ramp ending at one node let a car pass from one to the other. M5-32 stops both. See "Carriageways at a merge" below.
 
@@ -1950,7 +1950,7 @@ Decided on 9 December 2026 (#703). A player had nothing between a 4-lane avenue 
 - **Large avenue.** The avenue's speed, capacity a lane, grade and curve radius. 24 m wide, the large class: a sidewalk, six 3 m lanes and a sidewalk (see "Road widths and the road builder"). In the city band it draws as an avenue line.
 - **3-lane one-way.** The one-way's speed, capacity a lane, grade and curve radius, 12 m wide, the small class, with its 1.5 m sidewalks. It is the weakest of the three, half again the 2-lane one-way's capacity and nothing more. It stays because a pair of them is the usual downtown grid.
 - **One-way highway.** The highway's speed, capacity a lane, grade and curve radius, 12 m wide, the small class: two 3 m lanes between shoulders, with no sidewalk. It unlocks with `highways`. It counts as a highway for every highway rule: a junction of highway segments may hold one-way highways and highway ramps, and nothing else joins one along its length. A 6-lane highway can split into two of them at a merge. The interchange templates may use it for two-lane directional ramps.
-- **Traffic.** The two zonable types join `signalTypes` and `joinRoadTypes`. The one-way highway joins `mergeTypes` and stays out of `joinRoadTypes`, so no trip starts on it. Capacity stays lanes times capacity a lane.
+- **Traffic.** The junction rule and `joinsZones` come from the slots since #813 (see "What the sim reads from a road type"): the two zonable types get signals and take trips, and the one-way highway merges and takes none. Capacity stays lanes times capacity a lane.
 - **Upgrades.** Any type upgrades to any other. A two-way road made one-way runs from A to B. An avenue upgraded to a large avenue widens it, so it takes the lots beside it under "Widening takes the lots beside it".
 - **Keys.** Shift+X, Shift+C and Shift+J, beside the avenue, one-way and highway. The build bar groups types by width class (see "Road widths and the road builder") rather than adding keys.
 
@@ -2056,6 +2056,23 @@ The sim has no lanes to simulate, so a type comes down to a few numbers.
 - A kind is road, highway or highway ramp, and comes from the kind of lane the type has. Kind and class set speed, capacity a lane, grade, curve radius and junction rule. These are the numbers each type holds in `roads.json` today.
 - A side can be zoned when the kind is road and the outermost slot on that side is a sidewalk (decided on 15 December 2026, #830). A highway and a ramp are never zoned.
 - Price and upkeep a metre are the sum of the slots' prices, kept in `roads.json` per slot kind. The built-in types must come out close to today's prices.
+
+As built in #813: a type in `roads.json` is now only an id, a name, a class and a row of slots, and `deriveRoadType` works out the rest. Any other key on a type fails the balance check.
+
+- `kinds` holds speed, capacity a lane (with its source), grade and curve radius per kind and class. A road takes the street's numbers in the small class and the avenue's in the medium and large; a highway takes the highway's in every class; a highway ramp comes in the small class only, with the ramp's numbers. A one-way's lanes must all run forward, the way the road is drawn.
+- `slotPrices` holds one price a metre per slot kind, whole and half. A lane is $700 (2023), a highway lane and a ramp lane $3,000 (2026). Sidewalk, shoulder and median are $40 whole and $20 half, parking $500 and verge $10 and $5: placeholders, marked so in the file, until someone finds a source. Upkeep is one global share of the build price, 5%.
+- Demolition is priced by area, $30 a square metre (placeholder), so it follows width. A bridge deck is $3,655 a square metre (2023) over the road's width plus 2 m, and the type's bridge multiplier is that deck over its build price. Bridge length stays 384 m.
+- The junction rule replaces the three lists in `traffic.json`. A road of kind road has signals unless it is small with fewer than three lanes; such a small road and a ramp give way. A junction of highways and ramps only is a merge. Off the ground only a merge stands. A trip starts only on a road of kind road (`joinsZones`), which replaces `joinRoadTypes`.
+- A cell on a side that cannot be zoned has its own status, `CELL_NO_SIDEWALK`, so the zone tool, the grower and `BuildRoadGrid` all leave it alone. No built-in type is zoned on one side only yet.
+- Lanes, speeds, capacities, grades, radii, zoning and junctions of the five built-in types are unchanged. Prices moved by the slots that were never priced before:
+
+| Type | Build a metre | Demolition a metre | Bridge a metre |
+| --- | --- | --- | --- |
+| Street | $1,907 to $2,014 | $300 to $360 | $59,117 to $69,692 |
+| Avenue | $3,814 to $3,920 | $540 to $540 | $99,164 to $99,560 |
+| One-way | $1,907 to $2,014 | $240 to $360 | $49,582 to $69,692 |
+| Highway | $18,000 to $18,108 | $900 to $720 | $162,000 to $129,428 |
+| Highway ramp | $3,000 to $3,122 | $240 to $360 | $51,000 to $69,692 |
 
 **The builder**
 

@@ -110,7 +110,7 @@ describe("the traffic balance", () => {
   it("fails on a power other than 4, a zone size that does not divide the map, and a road type nothing fronts", () => {
     expect(checkTrafficBalance(edit(copy(), "congestion.beta", 3)).join()).toContain("congestion.beta must be 4");
     expect(checkTrafficBalance(edit(copy(), "zones.sizeMetres.value", 700)).join()).toContain("zones.sizeMetres must divide the map");
-    expect(checkTrafficBalance(edit(copy(), "zones.joinRoadTypes", ["street", "highway"])).join()).toContain('zones.joinRoadTypes[1] "highway" cannot be zoned');
+    expect(checkTrafficBalance(edit(copy(), "zones.joinRoadTypes", ["street"])).join()).toContain('zones has an unknown field "joinRoadTypes"');
     const bikes = { value: 1, source: "x", sourceYear: 2026 };
     expect(checkTrafficBalance(edit(copy(), "trips.bikesPerHousehold", bikes)).join()).toContain('trips has an unknown field "bikesPerHousehold"');
   });
@@ -126,9 +126,9 @@ describe("the traffic balance", () => {
       expect(type.capacitySource.sourceYear, type.id).toBeGreaterThanOrEqual(1900);
     }
     for (const field of ["source", "sourceYear"]) {
-      const bad = JSON.parse(JSON.stringify(roadsJson)) as { types: { capacitySource: Record<string, unknown> }[] };
-      Reflect.deleteProperty(bad.types[1]?.capacitySource ?? {}, field);
-      expect(checkRoadBalance(bad).join()).toContain(`types[1].capacitySource.${field} is missing`);
+      const bad = JSON.parse(JSON.stringify(roadsJson)) as { kinds: { road: { medium: { capacitySource: Record<string, unknown> } } } };
+      Reflect.deleteProperty(bad.kinds.road.medium.capacitySource, field);
+      expect(checkRoadBalance(bad).join()).toContain(`kinds.road.medium.capacitySource.${field} is missing`);
     }
   });
 });

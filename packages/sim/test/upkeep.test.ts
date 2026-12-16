@@ -88,11 +88,10 @@ function town(state = createBareState(SEED)): SimState {
 
 describe("the upkeep balance", () => {
   it("is a yearly share of build cost per type, in place of a price per metre", () => {
-    for (const type of ROAD_BALANCE.types) {
-      expect(type).not.toHaveProperty("upkeepPerMetrePerYear");
-      expect(type.upkeepShare.source.length, type.id).toBeGreaterThan(0);
-      expect(type.upkeepShare.sourceYear, type.id).toBeLessThanOrEqual(ROAD_BALANCE.escalation.toYear);
-    }
+    for (const type of ROAD_BALANCE.types) expect(type).not.toHaveProperty("upkeepPerMetrePerYear");
+    // One share for every type since M5.6-02, as it was the same for each before.
+    expect(ROAD_BALANCE.upkeepShare.source.length).toBeGreaterThan(0);
+    expect(ROAD_BALANCE.upkeepShare.sourceYear).toBeLessThanOrEqual(ROAD_BALANCE.escalation.toYear);
     expect(checkRoadBalance(ROAD_BALANCE)).toEqual([]);
   });
 });

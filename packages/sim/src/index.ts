@@ -143,6 +143,7 @@ export { CELL_LEFT, CELL_RIGHT, DENSITY_NONE, ZONE_NONE, cellCountOf, cellSlot, 
 export type { CellRef, CellState } from "./zoning/cells";
 export {
   CELL_BEND,
+  CELL_NO_SIDEWALK,
   CELL_CUT,
   CELL_OFF_MAP,
   CELL_OPEN,
@@ -440,10 +441,10 @@ export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from ".
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";
 export type { BuildingDelta } from "./buildings/delta";
 export type { ZoneCellsPayload, ZonePlan, ZonePlanResult, ZonePoint, ZoneRect } from "./zoning/zone";
-export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, ROAD_WIDTH_CLASSES, classSlots, classWidth, roadTypeIndex } from "./roads/balance";
+export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, ROAD_WIDTH_CLASSES, classSlots, classWidth, deriveRoadType, roadRowProblems, roadTypeIndex } from "./roads/balance";
 export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
-export type { BalancePrice, BridgeBalance, RoadBalance, RoadBuildBalance, RoadType, RoadTypeBalance } from "./roads/balance";
+export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";
 export { HIGHWAY_SIDE, RAMP_ACROSS, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
@@ -556,7 +557,7 @@ export {
   sameRoutingGraph,
 } from "./roads/routing";
 export type { EdgeCost, PointRoute, PointRouteOptions, Route, RouteEnd, RouteResult, RoutingBalance, RoutingGraph } from "./roads/routing";
-export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
+export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionOfTypes, junctionTypeOf } from "./roads/junctions";
 export {
   CONNECTION_BALANCE,
   SIDE_EAST,

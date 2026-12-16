@@ -122,6 +122,8 @@ export const CELL_BEND = 5;
 export const CELL_TAKEN = 6;
 /** The cell in front of it, nearer the road in its column, is not open, so it is cut off from its road (#341). */
 export const CELL_CUT = 7;
+/** Its road has no sidewalk on its side, so that side cannot be zoned (M5.6-02). */
+export const CELL_NO_SIDEWALK = 8;
 /** Not yet walked. Never left behind by a walk. */
 const UNSET = 255;
 
@@ -812,6 +814,8 @@ function walkCell(index: CellIndex, seg: number, s: SegShape, local: number): nu
   const minZ = box[1] ?? 0;
   const maxX = box[2] ?? 0;
   const maxZ = box[3] ?? 0;
+  // A side whose outermost slot is not a sidewalk is never zoned, whatever the ground.
+  if (!(Math.floor(local / DEPTH) % 2 === 0 ? ROAD_TYPES[s.type]?.zoneLeft : ROAD_TYPES[s.type]?.zoneRight)) return CELL_NO_SIDEWALK;
   const ground = groundStatus(index.terrain, q, box);
   if (ground !== CELL_OPEN) return ground;
   if (covered(index, seg, s, q, box)) return CELL_ROAD;
@@ -865,7 +869,7 @@ function setStatus(index: CellIndex, seg: number, s: SegShape, local: number, no
 /** Cell statuses as bits, for picking which cells to look at again. */
 const BIT_OPEN = 1 << CELL_OPEN;
 /** The bit an UNSET cell counts as in the masks below. */
-const UNSET_BIT = 8;
+const UNSET_BIT = 9;
 /** Cells a new surface can block: ones it does not already find blocked by ground, a fold or a road. */
 const NOT_UNDER_ROAD = BIT_OPEN | (1 << CELL_TAKEN) | (1 << CELL_CUT) | (1 << UNSET_BIT);
 /** Cells a removed surface can free: ones blocked by a road. */
