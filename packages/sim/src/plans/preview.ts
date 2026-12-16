@@ -31,6 +31,8 @@
 
 import {
   bulldozeClearIds,
+  upgradeCapReason,
+  upgradeClearIds,
   filledOf,
   gridClearsReason,
   inTheWay,
@@ -409,6 +411,13 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
     const planned = planBulldoze(net, stretchPayload(net, e.row));
     if (planned.ok) removalClears.set(e.id, bulldozeClearIds(state, planned.plan));
   }
+  // And the buildings beside each stretch an upgrade changes the width of, as `UpgradeRoad` finds them now (M5.6-05).
+  const upgradeClears = new Map<number, number[]>();
+  for (const e of entries) {
+    if (at(e.row, 1) !== ITEM_UPGRADE) continue;
+    const planned = planUpgrade(net, terrain, upgradePayload(net, e.row));
+    if (planned.ok) upgradeClears.set(e.id, upgradeClearIds(state, planned.plan));
+  }
   const buildingsOn = buildingsOnCellsBefore(state);
   // The grid tool asks on every move and needs neither the upkeep nor the chunks, and a build needs neither.
   const extras = !whole && !keep;
@@ -447,9 +456,17 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
       else {
         ({ cost, length } = stepped);
         if (kind === ITEM_UPGRADE) {
-          for (const op of journalSince(net, mark)) {
-            const o = op.op === "restyle" ? (net.segOrder[op.id] ?? -1) : -1;
-            if (o >= 0 && !owner.has(o)) owner.set(o, e.id);
+          // Planned the same before the rehearsal, as a removal is, and held to the same cap as the upgrade tool.
+          mine = upgradeClears.get(e.id) ?? [];
+          // Flagged over it, its change stays in the rehearsal, as a later item's stretch was cut by it, and a build stops at it.
+          reason = upgradeCapReason(mine.length);
+          if (reason !== null) mine = [];
+          else {
+            for (const id of mine) taken.add(id);
+            for (const op of journalSince(net, mark)) {
+              const o = op.op === "restyle" ? (net.segOrder[op.id] ?? -1) : -1;
+              if (o >= 0 && !owner.has(o)) owner.set(o, e.id);
+            }
           }
         } else if (kind === ITEM_REMOVE_ROAD) {
           // Planned the same before the rehearsal: an earlier item that changed its stretch would have it refused here.
@@ -509,7 +526,8 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
           const ids = segs.length > 0 ? buildingsOn(openCellsUnder(index, net, segs), CELL_KEY_STRIDE) : [];
           for (const id of ids) found.add(id);
           const made = checks.get(item);
-          if (item !== GRID && made) made.buildings = ids;
+          // An upgrade's own: the buildings beside a stretch it changes the width of, and those under its wider surface.
+          if (item !== GRID && made) made.buildings = [...new Set([...made.buildings, ...ids])].sort((p, q) => p - q);
         }
         covered = [...found];
       }

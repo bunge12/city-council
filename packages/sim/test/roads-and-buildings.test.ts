@@ -18,6 +18,8 @@ import {
   gridClearsReason,
   previewBuildRoadGrid,
   previewBulldozeRoad,
+  previewUpgradeRoad,
+  segmentTypeId,
   readBuilding,
   serialize,
   step,
@@ -325,15 +327,50 @@ function lotAt(state: SimState, x: number, z: number): Lot {
 }
 
 describe("an upgrade", () => {
-  it("keeps the buildings on the road, moved out with its edge", () => {
+  it("to another width takes every building on both sides at the eminent domain price, on its tick, and keeps the zoning (M5.6-05)", () => {
     const { state, ids } = housesBothSides();
     const seg = cellAt(state, 4300, 4591)?.segment as number;
-    const before = rows(state);
-    ok(state, command("UpgradeRoad", { segments: [seg], type: "avenue" }));
-    expect(live(state)).toEqual(ids);
-    expect(rows(state)).toEqual(before);
-    const north = buildingInfo(state, ids[0] as number)?.corners as number[];
+    const zoned = () => Array.from(state.cells.zone).filter((z) => z !== 0).length;
+    const zones = zoned();
+    const payload = { segments: [seg], type: "avenue" };
+    const preview = previewUpgradeRoad(state, withEnds(state.roads, payload));
+    if (!preview.ok) expect.fail(preview.reason);
+    expect(preview.clears.ids).toEqual(ids);
+    expect(preview.clears.compensation.total).toBeGreaterThan(0);
+    const before = state.budget.treasury;
+    ok(state, command("UpgradeRoad", payload));
+    expect(live(state)).toEqual([]);
+    expect(before - state.budget.treasury).toBe(preview.price);
+    while (!cellsSettled(state)) step(state);
+    // The cells are relaid at the new edge with their zones, for the grower to build again.
+    expect(zoned()).toBe(zones);
+    expect(fill(state).length).toBeGreaterThan(0);
+    const north = (buildingInfo(state, live(state).find((id) => (buildingInfo(state, id)?.corners?.[1] ?? 0) < 4600) as number)?.corners ?? []) as number[];
     expect(north[1]).toBeCloseTo(4600 - halfWidth("avenue"));
+    expectSound(state);
+  });
+
+  it("to a narrower width takes them too; inside one width class it takes none and moves none", () => {
+    const state = credited(createState(SEED));
+    ok(state, road([4200, 4600], [4392, 4600], "avenue"));
+    zone(state, "residential", 1, 0, 24, 4, "both");
+    const ids = fill(state);
+    expect(ids.length).toBeGreaterThan(10);
+    const seg = cellAt(state, 4300, 4591)?.segment as number;
+    const narrow = previewUpgradeRoad(state, withEnds(state.roads, { segments: [seg], type: "street" }));
+    expect(narrow.ok && narrow.clears.ids).toEqual([...ids].sort((a, b) => a - b));
+    ok(state, command("UpgradeRoad", { segments: [seg], type: "street" }));
+    expect(live(state)).toEqual([]);
+    while (!cellsSettled(state)) step(state);
+    const again = fill(state);
+    expect(again.length).toBeGreaterThan(10);
+    // A street and a one-way are one class wide: nothing moves and nothing is taken.
+    const before = rows(state);
+    const same = previewUpgradeRoad(state, withEnds(state.roads, { segments: [seg], type: "oneWay" }));
+    expect(same.ok && same.clears.ids).toEqual([]);
+    ok(state, command("UpgradeRoad", { segments: [seg], type: "oneWay" }));
+    expect(live(state)).toEqual([...again].sort((a, b) => a - b));
+    expect(rows(state)).toEqual(before);
     expectSound(state);
   });
 
@@ -626,6 +663,161 @@ describe("the building index across changes of roads", () => {
       for (let i = 0; i < 1 + nextInt(rng, DAY); i++) step(state);
       expectSound(state);
     }
+  });
+});
+
+describe("a change of width takes the buildings beside it (M5.6-05)", () => {
+  holdEach();
+
+  /** The buildings standing now, each as its id and the tick it was built: an id the command frees can be built again on its tick. */
+  const standing = (state: SimState) => live(state).map((id) => `${id}@${state.buildings.builtAt[id]}`);
+  /** The ids of the buildings that stood in `before` and are gone now. */
+  const lostSince = (state: SimState, before: readonly string[]) => {
+    const now = new Set(standing(state));
+    return before.filter((key) => !now.has(key)).map((key) => Number(key.split("@")[0]));
+  };
+
+  /** Steps until the cells settle and the step on their tick has run, so upkeep has removed anything it would. */
+  const settle = (state: SimState) => {
+    while (!cellsSettled(state) || state.tick <= state.cellsReadyAt) step(state);
+  };
+
+  /**
+   * Previews `payload`, applies it, and checks that the buildings removed on
+   * the command's tick are the preview's, and that settling the cells after
+   * removes no other. Returns the preview's ids.
+   */
+  function upgradeAndCheck(state: SimState, payload: { segments: number[]; type: string; sections?: [number, number][] }, paused = false): number[] | null {
+    settle(state);
+    // A tick on, so whatever grows on the command's tick has a later built tick than all that stood before it.
+    step(state);
+    const seen = withEnds(state.roads, payload);
+    const preview = previewUpgradeRoad(state, seen);
+    if (!preview.ok) return null;
+    const before = standing(state);
+    const treasury = state.budget.treasury;
+    state.speed = paused ? 0 : 1;
+    expect(submit(state, command("UpgradeRoad", seen))).toEqual({ ok: true });
+    step(state);
+    while (state.pending.length > 0) step(state);
+    expect(lostSince(state, before), "taken on the command's tick").toEqual(preview.clears.ids);
+    // Paused, nothing else moves money or people on the command's tick, so it costs what the preview said.
+    if (paused) expect(treasury - state.budget.treasury).toBe(preview.price);
+    state.speed = 1;
+    settle(state);
+    expect(lostSince(state, before), "nothing else lost once the cells settle").toEqual(preview.clears.ids);
+    expectSound(state);
+    return preview.clears.ids;
+  }
+
+  /** Builds on every free front cell of every segment, both sides: the largest lot each has. */
+  function fillAll(state: SimState): number[] {
+    const ids: number[] = [];
+    for (let seg = 0; seg < segmentIdLimit(state.roads); seg++) {
+      if (!isSegment(state.roads, seg)) continue;
+      for (const side of [0, 1]) {
+        for (let place = 0; place < 64; place++) {
+          const result = findLot(state, { segment: seg, side, place, depth: 0 });
+          if (result.ok) ids.push(build(state, result.lot));
+        }
+      }
+    }
+    return ids;
+  }
+
+  it("counts the buildings on a cross street whose ground the widened road's cells claim back", () => {
+    const state = credited(createState(SEED));
+    ok(state, road([4200, 4600], [4392, 4600]));
+    ok(state, road([4300, 4450], [4300, 4750]));
+    settle(state);
+    ok(state, command("ZoneCells", { zone: "residential", density: 1, rects: [{ from: { x: 4202, z: 4600 }, to: { x: 4390, z: 4600 }, width: 190 }] }));
+    settle(state);
+    expect(fillAll(state).length).toBeGreaterThan(10);
+    const west = cellAt(state, 4250, 4591)?.segment as number;
+    const taken = upgradeAndCheck(state, { segments: [west], type: "largeAvenue" }, true);
+    if (!taken) expect.fail("the widening was refused");
+    // Some of what it takes stands on the cross street, not on the road widened.
+    expect(taken.some((id) => state.buildings.firstSeg[id] !== west)).toBe(true);
+  });
+
+  it("counts a lot that runs across the end of a short widened stretch, and takes it on the tick", () => {
+    const state = street();
+    zone(state, "residential", 2, 0, 24, 4, "both");
+    expect(fillAll(state).length).toBeGreaterThan(4);
+    const seg = cellAt(state, 4300, 4591)?.segment as number;
+    // About 20 m of the 192 m street.
+    const taken = upgradeAndCheck(state, { segments: [seg], type: "avenue", sections: [[0.45, 0.55]] });
+    if (!taken) expect.fail("the widening was refused");
+    expect(taken.length).toBeGreaterThan(0);
+    // At least one lot reaches past the stretch's ends, at x 4286.4 and 4305.6.
+    expect(taken.some((id) => state.buildings.firstPlace[id] !== undefined)).toBe(true);
+  });
+
+  it("counts the buildings on a shore whose relaid cells would land on water, and takes them on the tick", () => {
+    // Seed 2026's shore: north of this street is water (cells.test.ts).
+    const state = credited(createState(SEED));
+    ok(state, road([3620, 7220], [3780, 7220]));
+    settle(state);
+    ok(state, command("ZoneCells", { zone: "residential", density: 1, rects: [{ from: { x: 3622, z: 7220 }, to: { x: 3778, z: 7220 }, width: 120 }] }));
+    settle(state);
+    const ids = fillAll(state);
+    const seg = cellAt(state, 3700, 7229)?.segment as number;
+    const north = ids.filter((id) => state.buildings.firstSide[id] === 0);
+    expect(north.length).toBeGreaterThan(0);
+    const taken = upgradeAndCheck(state, { segments: [seg], type: "largeAvenue" }, true);
+    if (!taken) expect.fail("the widening was refused");
+    expect(taken).toEqual([...ids].sort((p, q) => p - q));
+  });
+
+  it("refuses over the cap, in the preview and the command, with the count", () => {
+    const state = street();
+    zone(state, "residential", 1, 0, 24, 4, "both");
+    const ids = fillAll(state);
+    const seg = cellAt(state, 4300, 4591)?.segment as number;
+    const was = BUILDINGS_BALANCE.bulldozeMaxBuildings;
+    (BUILDINGS_BALANCE as { bulldozeMaxBuildings: number }).bulldozeMaxBuildings = ids.length - 1;
+    try {
+      const seen = withEnds(state.roads, { segments: [seg], type: "avenue" });
+      const reason = `This would take ${ids.length} buildings, and one change can take ${ids.length - 1}. Change a shorter stretch`;
+      expect(previewUpgradeRoad(state, seen)).toEqual({ ok: false, reason });
+      expect(submit(state, command("UpgradeRoad", seen))).toEqual({ ok: false, reason });
+    } finally {
+      (BUILDINGS_BALANCE as { bulldozeMaxBuildings: number }).bulldozeMaxBuildings = was;
+    }
+  });
+
+  it("the preview's buildings are the ones the command removes, through random upgrades over a grown town, paused and running", () => {
+    const state = credited(createState(SEED));
+    for (const z of [4500, 4600, 4700]) ok(state, road([4150, z], [4650, z]));
+    for (const x of [4200, 4400, 4600]) ok(state, road([x, 4450], [x, 4750]));
+    settle(state);
+    const zones = ["residential", "commercial", "office", "mixed"];
+    const rng = seedRng(816);
+    for (let i = 0; i < 6; i++) {
+      const x = 4150 + nextInt(rng, 400);
+      const z = 4450 + nextInt(rng, 250);
+      ok(state, command("ZoneCells", { zone: zones[nextInt(rng, zones.length)], density: 1 + nextInt(rng, 3), rects: [{ from: { x, z }, to: { x: x + 200, z }, width: 120 }] }));
+    }
+    settle(state);
+    fillAll(state);
+    const types = ["street", "avenue", "largeAvenue", "oneWay", "oneWay3"];
+    let applied = 0;
+    let took = 0;
+    for (let round = 0; round < 24; round++) {
+      const segs = Array.from({ length: segmentIdLimit(state.roads) }, (_, s) => s).filter((s) => isSegment(state.roads, s));
+      const seg = segs[nextInt(rng, segs.length)] as number;
+      const from = nextInt(rng, 3) === 0 ? null : nextInt(rng, 60) / 100;
+      const payload = { segments: [seg], type: types[nextInt(rng, types.length)] as string, ...(from === null ? {} : { sections: [[from, from + 0.1 + nextInt(rng, 30) / 100] as [number, number]] }) };
+      const taken = upgradeAndCheck(state, payload, round % 2 === 0);
+      if (taken) {
+        applied++;
+        took += taken.length;
+      }
+      // The grower builds again on the relaid cells.
+      for (let i = 0; i < nextInt(rng, DAY); i++) step(state);
+    }
+    expect(applied).toBeGreaterThan(10);
+    expect(took).toBeGreaterThan(0);
   });
 });
 
@@ -932,19 +1124,23 @@ describe("undo of a road buildings stand on (#369)", () => {
     expectSound(state);
   });
 
-  it("goes through for an upgrade of a built road: narrowing it back keeps its buildings", () => {
+  it("is refused for a widening that took buildings, and goes through for one that took none (M5.6-05)", () => {
     const state = street();
     zone(state, "residential", 1, 0, 24, 3, "north");
-    const ids = fill(state);
-    expect(ids.length).toBeGreaterThan(0);
+    expect(fill(state).length).toBeGreaterThan(0);
     const seg = cellAt(state, 4300, 4591)?.segment as number;
     ok(state, command("UpgradeRoad", withEnds(state.roads, { segments: [seg], type: "avenue" })));
+    expect(live(state)).toEqual([]);
     while (!cellsSettled(state)) step(state);
-    const kept = live(state);
-    // Taking back the widening narrows the road in place: its buildings follow their ground.
+    expect(submit(state, command("Undo", {}))).toMatchObject({ ok: false, reason: expect.stringContaining("buildings never come back") });
+    // A bare street widened and taken back.
+    ok(state, road([4200, 4800], [4392, 4800]));
+    const bare = cellAt(state, 4300, 4791)?.segment as number;
+    ok(state, command("UpgradeRoad", withEnds(state.roads, { segments: [bare], type: "avenue" })));
+    while (!cellsSettled(state)) step(state);
     ok(state, command("Undo", {}));
     while (!cellsSettled(state)) step(state);
-    expect(live(state)).toEqual(kept);
+    expect(segmentTypeId(state.roads, bare)).toBe("street");
     expectSound(state);
   });
 
@@ -955,11 +1151,10 @@ describe("undo of a road buildings stand on (#369)", () => {
     expect(fill(state).length).toBeGreaterThan(0);
     for (const type of ["UpgradeRoad", "BulldozeRoad"]) {
       const seg = cellAt(state, 4300, 4591)?.segment as number;
-      const payload = type === "UpgradeRoad" ? { segments: [seg], type: "avenue", sections: [[0.4, 0.6]] } : { segments: [seg], sections: [[0.9, 1]] };
-      if (type === "BulldozeRoad") {
-        const preview = previewBulldozeRoad(state, withEnds(state.roads, payload));
-        expect(preview.ok && preview.clears.ids).toEqual([]);
-      }
+      // Past the houses: a widening takes every building beside its stretch (M5.6-05), and one that took any could not be undone.
+      const payload = type === "UpgradeRoad" ? { segments: [seg], type: "avenue", sections: [[0.85, 1]] } : { segments: [seg], sections: [[0.9, 1]] };
+      const preview = type === "BulldozeRoad" ? previewBulldozeRoad(state, withEnds(state.roads, payload)) : previewUpgradeRoad(state, withEnds(state.roads, payload));
+      expect(preview.ok && preview.clears.ids).toEqual([]);
       ok(state, command(type, withEnds(state.roads, payload)));
       while (!cellsSettled(state)) step(state);
       const kept = live(state);

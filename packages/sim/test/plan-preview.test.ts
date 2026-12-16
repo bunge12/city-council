@@ -5,6 +5,8 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  BUILDINGS_BALANCE,
+  upgradeCapReason,
   COST_SHARING,
   CONNECTION_BALANCE,
   ECONOMY,
@@ -236,6 +238,52 @@ describe("previewPlan", () => {
     ok(built, "BuildRoad", { from: { x: 4300, z: 4600 }, to: { x: 4500, z: 4600 }, type: "avenue" });
     expect(p.upkeepChange).toBe(roadUpkeepPerYear(built.roads) - roadUpkeepPerYear(state.roads));
     expect(p.upkeepChange).toBeGreaterThan(0);
+  });
+
+  it("lists the buildings an upgrade to another width takes, and their compensation, as the upgrade tool does (M5.6-05)", () => {
+    const { state, s } = fresh();
+    const seen = { segments: [s.seg], ends: [segmentEnds(state.roads, s.seg)], types: ["street"], sections: [[0.2, 0.6]] as [number, number][] };
+    for (const [type, takes] of [
+      ["avenue", true],
+      ["oneWay", false],
+    ] as const) {
+      const id = plan(state, [upgradeOf(state, s.seg, type, [0.2, 0.6])], type);
+      const tool = previewUpgradeRoad(state, { ...seen, type });
+      if (!tool.ok) throw new Error(tool.reason);
+      const p = preview(state, id);
+      expect(tool.clears.ids.length > 0, type).toBe(takes);
+      expect(p.items[0]?.buildings).toEqual(tool.clears.ids);
+      expect(p.eminentDomain.buildings.map((b) => b.id)).toEqual(tool.clears.ids);
+      expect(p.eminentDomain.compensation).toEqual(tool.clears.compensation);
+      expect(p.netCost).toBe(tool.price);
+    }
+    // Built, the plan takes them on its tick, and its undo is refused as the upgrade's would be.
+    const id = plan(state, [upgradeOf(state, s.seg, "avenue", [0.2, 0.6])], "Build it");
+    const p = preview(state, id);
+    const treasury = state.budget.treasury;
+    ok(state, "BuildPlan", { plan: id });
+    for (const b of p.eminentDomain.buildings) expect(isBuilding(state.buildings, b.id)).toBe(false);
+    expect(treasury - state.budget.treasury).toBe(p.netCost);
+    expect(submit(state, command("Undo", {})).ok).toBe(false);
+  });
+
+  it("flags an upgrade item that would take more buildings than one change may, as the upgrade tool refuses it (M5.6-05)", () => {
+    const { state, s } = fresh();
+    const tool = previewUpgradeRoad(state, { segments: [s.seg], ends: [segmentEnds(state.roads, s.seg)], types: ["street"], type: "avenue" });
+    if (!tool.ok) throw new Error(tool.reason);
+    const n = tool.clears.ids.length;
+    expect(n).toBeGreaterThan(1);
+    const was = BUILDINGS_BALANCE.bulldozeMaxBuildings;
+    (BUILDINGS_BALANCE as { bulldozeMaxBuildings: number }).bulldozeMaxBuildings = n - 1;
+    try {
+      const id = plan(state, [upgradeOf(state, s.seg, "avenue")]);
+      const p = preview(state, id);
+      expect(p.items[0]).toMatchObject({ reason: upgradeCapReason(n), buildings: [] });
+      expect(p.eminentDomain.buildings).toEqual([]);
+      expect(submit(state, command("BuildPlan", { plan: id })).ok).toBe(false);
+    } finally {
+      (BUILDINGS_BALANCE as { bulldozeMaxBuildings: number }).bulldozeMaxBuildings = was;
+    }
   });
 
   it("prices an upgrade and a removal as their own tools do", () => {

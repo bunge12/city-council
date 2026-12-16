@@ -24,11 +24,13 @@ import { grantFor, payloadTypeLock } from "../progression/milestones";
 import { planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
 import { buildRoad, planRoad, type RoadPlan } from "../roads/build";
 import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } from "../roads/grid";
-import { endJournal, reverseOps, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
+import { endJournal, journalMark, journalOpen, journalSince, readSegment, reverseOps, rewindJournal, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
+import type { RoadType } from "../roads/balance";
+import { roadTypeOf } from "../roads/types";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
-import { newCellsOf, openCellsUnder, syncCells, type CellIndex } from "../zoning/cell-index";
+import { newCellsOf, openCellsTakenBy, openCellsUnder, syncCells, type CellIndex, type ReturningSegment } from "../zoning/cell-index";
 import { BUILDINGS_BALANCE } from "./balance";
 import { popIndexOf } from "../pops/where";
 import { isBuilding, removeBuildings, type BuildingState } from "./buildings";
@@ -181,17 +183,32 @@ export function bulldozeClearIds(state: SimState, plan: BulldozePlan): number[] 
  * Builds on `net` with its journal open, hands `read` the segments the
  * build added, ascending, with the cell index as it was before the build,
  * and takes the build back. `read` must not sync the index, so once the
- * network is as it was the index has never seen the change.
+ * network is as it was the index has never seen the change. Inside a
+ * journal a caller opened, as `BuildPlan`'s rehearsal is, it writes into
+ * that one and rewinds it to where it found it. That journal must hold
+ * nothing yet: the index is synced first, and must not see a change the
+ * caller may still take back.
  */
-function rehearse<T>(state: SimState, build: (net: RoadNetwork) => boolean, read: (index: CellIndex, added: number[]) => T, none: T): T {
+function rehearse<T>(state: SimState, build: (net: RoadNetwork) => boolean, read: (index: CellIndex, added: number[], ops: readonly NetworkOp[]) => T, none: T): T {
   const index = syncCells(state);
   const net = state.roads;
+  if (journalOpen(net)) {
+    const mark = journalMark(net);
+    if (mark !== 0) throw new Error("rehearse: the open journal already holds changes");
+    try {
+      if (!build(net)) return none;
+      const ops = journalSince(net, mark);
+      return read(index, segmentsAdded(ops), ops);
+    } finally {
+      rewindJournal(net, mark);
+    }
+  }
   startJournal(net);
   let ops: NetworkOp[] | null = null;
   try {
     if (!build(net)) return none;
     ops = endJournal(net);
-    return read(index, segmentsAdded(ops));
+    return read(index, segmentsAdded(ops), ops);
   } finally {
     reverseOps(net, ops ?? endJournal(net));
   }
@@ -305,17 +322,72 @@ export function gridRehearsal(state: SimState, plan: GridPlan, people: PeopleIn 
 }
 
 /**
- * The buildings an upgrade would clear: the ones with a cell under the
- * wider surface of a segment it restyles, or of a piece it cuts, as a new
- * road's (PRD, "Eminent domain": widening a road into a lot counts).
+ * Whether upgrading segment `seg` of `net` to `type` changes its width: the
+ * two types' width classes differ, wider or narrower (M5.6-05). The road's
+ * edge then moves and its cells are relaid at it. The same class, and a
+ * one-way reversed, keep every cell where it is.
+ */
+export function changesWidth(net: RoadNetwork, seg: number, type: Pick<RoadType, "class">): boolean {
+  const now = roadTypeOf(net, net.segType[seg] ?? 0);
+  return now !== undefined && now.class !== type.class;
+}
+
+/**
+ * The buildings an upgrade would clear (PRD, "Widening takes the lots
+ * beside it", M5.6-05): the ones with a cell under the wider surface of a
+ * segment it restyles, or of a piece it cuts, as a new road's; and, where
+ * it changes a stretch's width, every building with a cell on that
+ * stretch, on either side, and every building on another road whose ground
+ * the stretch's relaid cells would claim once they settle. A building is
+ * never moved, so the city buys each of them.
  */
 export function upgradeClears(state: SimState, plan: UpgradePlan, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): BuildingsInTheWay {
+  return inTheWay(state, upgradeClearIds(state, plan), people, filled);
+}
+
+/** The ids of the buildings `upgradeClears` finds, ascending, without their price. */
+export function upgradeClearIds(state: SimState, plan: UpgradePlan): number[] {
+  const net = state.roads;
   const terrain = terrainOf(state.seed);
-  const keys = cellsCoveredBy(state, (net) => {
-    upgradeRoad(net, terrain, plan);
-    return true;
+  const ids = new Set<number>();
+  // The segments whose width changes, as they are before the upgrade: their cells, or the cut stretch's, are relaid.
+  const changing = new Set<number>();
+  plan.segments.forEach((seg, i) => {
+    if (!changesWidth(net, seg, plan.type)) return;
+    changing.add(seg);
+    const section = plan.sections[i];
+    for (const id of section ? buildingsOnStretch(state, section.seg, section.from, section.to) : buildingsOnSegments(state, [seg])) ids.add(id);
   });
-  return inTheWay(state, buildingsOnCells(state, keys, CELL_KEY_STRIDE), people, filled);
+  const keys = rehearse(
+    state,
+    (n) => {
+      upgradeRoad(n, terrain, plan);
+      return true;
+    },
+    (index, added, ops) => {
+      const covered = openCellsUnder(index, state.roads, added);
+      if (changing.size === 0) return covered;
+      // The relaid segments, as the upgrade leaves them: their cells claim ground in their own build order, so they can win it from a newer road's.
+      const relaid: ReturningSegment[] = [];
+      for (const op of ops) {
+        if (op.op !== "restyle") continue;
+        const was = roadTypeOf(state.roads, op.from);
+        if (was === undefined || was.class === plan.type.class) continue;
+        const row = readSegment(state.roads, op.id);
+        relaid.push({ id: op.id, row, ax: state.roads.nodeX[row.a] ?? 0, az: state.roads.nodeZ[row.a] ?? 0, bx: state.roads.nodeX[row.b] ?? 0, bz: state.roads.nodeZ[row.b] ?? 0 });
+      }
+      return [...covered, ...openCellsTakenBy(index, relaid, changing)];
+    },
+    [] as number[],
+  );
+  for (const id of buildingsOnCells(state, keys, CELL_KEY_STRIDE)) ids.add(id);
+  return [...ids].sort((p, q) => p - q);
+}
+
+/** Why an upgrade that would take `count` buildings is refused, when that is over the cap (M5.6-05), or null. */
+export function upgradeCapReason(count: number): string | null {
+  const most = BUILDINGS_BALANCE.bulldozeMaxBuildings;
+  return count > most ? `This would take ${count} buildings, and one change can take ${most}. Change a shorter stretch` : null;
 }
 
 /** Why the treasury of `state` cannot pay a plan's cost, or null: what the command would be refused with. */
@@ -420,5 +492,8 @@ export function previewUpgradeRoad(state: SimState, payload: unknown, people: Pe
   if (lock !== null) return { ok: false, reason: lock };
   const result = planUpgrade(state.roads, terrainOf(state.seed), payload);
   if (!result.ok) return result;
-  return priced(state, result.plan, upgradeClears(state, result.plan, people, filled), result.plan.type.index);
+  const clears = upgradeClears(state, result.plan, people, filled);
+  const cap = upgradeCapReason(clears.ids.length);
+  if (cap !== null) return { ok: false, reason: cap };
+  return priced(state, result.plan, clears, result.plan.type.index);
 }

@@ -429,6 +429,7 @@ export {
   previewBuildRoad,
   previewBulldozeRoad,
   previewUpgradeRoad,
+  upgradeCapReason,
   roadEffects,
   roadClears,
   roadPrice,

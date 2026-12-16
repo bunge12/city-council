@@ -470,6 +470,11 @@ export function heldByOps(ops: readonly NetworkOp[]): HeldIds {
   return { nodes: removed(nodes), segs: removed(segs) };
 }
 
+/** Whether a journal is open on `net`. */
+export function journalOpen(net: RoadNetwork): boolean {
+  return journals.has(net);
+}
+
 /**
  * Where the journal open on `net` has got to: how many changes it holds.
  * For a rehearsal that builds several things under one journal and needs
