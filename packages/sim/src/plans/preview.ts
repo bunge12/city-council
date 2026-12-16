@@ -73,7 +73,8 @@ import {
 } from "../roads/network";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
-import type { Terrain } from "../terrain/terrain";
+import { mapSize, type Terrain } from "../terrain/terrain";
+import { readItemInput, type PlanItemInput } from "./commands";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { openCellsUnder, syncCells } from "../zoning/cell-index";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
@@ -919,6 +920,28 @@ export function previewPlan(
 ): PlanPreview | { ok: false; reason: string } {
   const rehearsal = rehearsePlan(state, plan, items);
   return rehearsal.ok ? pricePlan(state, rehearsal, people, filled) : rehearsal;
+}
+
+/**
+ * Whether plan items `inputs`, as AddPlanItems carries them, would each be
+ * accepted on `state` as it is now, built in order: null when they would,
+ * or the first that would not and why. For the interchange generator
+ * (M5.6-12), which never returns a plan the sim then refuses. Changes nothing.
+ */
+export function rehearseItemInputs(state: SimState, inputs: readonly PlanItemInput[]): { item: number; reason: string } | null {
+  const size = mapSize(terrainOf(state.seed));
+  const entries: Entry[] = [];
+  for (let i = 0; i < inputs.length; i++) {
+    const row = readItemInput(state.roads, -1, inputs[i], size);
+    if (typeof row === "string") return { item: i, reason: row };
+    entries.push({ id: i, row });
+  }
+  const found = rehearseEntries(state, entries, false);
+  for (const e of entries) {
+    const reason = found.checks.get(e.id)?.reason ?? null;
+    if (reason !== null) return { item: e.id, reason };
+  }
+  return null;
 }
 
 // ---- The grid tool's preview, as a small plan ----

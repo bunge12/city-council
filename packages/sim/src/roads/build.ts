@@ -519,6 +519,12 @@ function samePlace(ax: number, az: number, bx: number, bz: number): boolean {
 /** Meetings this close to a node or a split point are at it. */
 const AT_POINT = 1e-3;
 
+/** Whether a meeting at (ax, az) is at the end (bx, bz) of a road that joins the road met there, rounded to the build grid. */
+function nearEnd(ax: number, az: number, bx: number, bz: number): boolean {
+  const step = ROAD_BUILD.gridStep;
+  return (ax - bx) * (ax - bx) + (az - bz) * (az - bz) <= 2 * step * step;
+}
+
 /**
  * Takes a meeting near an end of the new road into that end, or returns
  * the stop for it. A meeting within the minimum length of an end joins that
@@ -1107,7 +1113,10 @@ function levelProblem(
       }
       for (const m of met.at) {
         const at = quadPoint(other, m.u);
-        if (shared.some((e) => samePlace(at.x, at.z, e.x, e.z))) continue;
+        // An end that joins this road was put on the build grid, up to a
+        // grid step off its line, so the road can cross the line that close
+        // to the end: that meeting is the join (#823).
+        if (shared.some((e) => nearEnd(at.x, at.z, e.x, e.z))) continue;
         mine ??= isRamp ? plannedShape(net, terrain, type, s, ramp.levelA, ramp.levelB) : plannedShape(net, terrain, type, s, pieceLevel, pieceLevel);
         const gap = heightAlong(terrain, mine, m.t) - heightAlong(terrain, segmentShape(net, seg), m.u);
         if ((gap < 0 ? -gap : gap) >= clearance) continue;
