@@ -358,6 +358,21 @@ export function isHighwayType(net: HasRoadTypes, type: number): boolean {
  */
 export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
 
+/** The same for a one-way highway, which joins one carriageway at a merge as a ramp does (M5.6-04). */
+export const ONE_WAY_HIGHWAY_ACROSS = "A one-way highway may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
+
+/** Whether type number `type` joins one carriageway at a merge: a highway ramp, or a one-way highway (M5.6-04). */
+function joinsOneCarriageway(net: HasRoadTypes, type: number): boolean {
+  const t = roadTypeOf(net, type);
+  return t?.kind === "highwayRamp" || (t?.kind === "highway" && t.oneWay);
+}
+
+/** Whether type number `type` is a two-way highway, the kind that keeps two carriageways at a merge. */
+function twoWayHighway(net: HasRoadTypes, type: number): boolean {
+  const t = roadTypeOf(net, type);
+  return t?.kind === "highway" && !t.oneWay;
+}
+
 /** Whether road type number `type` in `net` is a highway ramp, which the highway rule lets join a highway anywhere (M5-26): of the ramp kind, built-in or custom (M5.6-06). */
 export function isHighwayRampType(net: HasRoadTypes, type: number): boolean {
   return roadTypeOf(net, type)?.kind === "highwayRamp";
@@ -374,9 +389,11 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     const stop = stops[i] as PlanStop;
     let highways = 0;
     let others = 0;
+    let twoWay = 0;
     const count = (t: number, n: number) => {
       if (isHighwayType(net, t)) highways += n;
       else if (!isHighwayRampType(net, t)) others += n;
+      if (twoWayHighway(net, t)) twoWay += n;
     };
     if (stop.node !== NONE) {
       for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {
@@ -387,8 +404,12 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     for (const seg of stop.splits) count(net.segType[seg] ?? 0, 2);
     count(type.index, through ? 2 : 1);
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
-    // A crossing at grade between a ramp and a highway, each passing through (M5-26).
-    if (highways >= 2 && ((type.kind === "highwayRamp" && through) || stop.splits.some((seg) => isHighwayRampType(net, net.segType[seg] ?? 0)))) return RAMP_ACROSS;
+    // A crossing at grade between a ramp and a highway, each passing through (M5-26), or a one-way highway and a two-way one (M5.6-04).
+    // Left alone, the carriageway split would read it as a merge, and nothing could drive straight across.
+    if (twoWay >= 2) {
+      const across = through && joinsOneCarriageway(net, type.index) ? type.index : stop.splits.map((seg) => net.segType[seg] ?? 0).find((t) => joinsOneCarriageway(net, t));
+      if (across !== undefined) return isHighwayRampType(net, across) ? RAMP_ACROSS : ONE_WAY_HIGHWAY_ACROSS;
+    }
   }
   return null;
 }

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   HIGHWAY_SIDE,
   LEVEL_ELEVATED_1,
+  ONE_WAY_HIGHWAY_ACROSS,
   MILESTONES,
   ROAD_LEVEL_COSTS,
   ROAD_TYPES,
@@ -197,6 +198,17 @@ describe("a one-way highway and the highway rule", () => {
     }
     // Along a one-way highway's length too.
     for (const type of ["street", "largeAvenue"]) expect(refused(state, "BuildRoad", road([4450, 4200], [4450, 4500], type)), type).toBe(HIGHWAY_SIDE);
+  });
+
+  it("refuses a one-way highway across a highway at grade, and a highway across a one-way highway's length, but lets one cross raised", () => {
+    const state = city();
+    ok(state, "BuildRoad", road([4000, 4500], [4600, 4500], "highway"));
+    // Through a highway node it would read as a merge on both sides, and nothing could drive straight across.
+    expect(refused(state, "BuildRoad", road([4300, 4200], [4300, 4800], "highwayOneWay"))).toBe(ONE_WAY_HIGHWAY_ACROSS);
+    ok(state, "BuildRoad", road([3800, 4200], [3800, 4800], "highwayOneWay"));
+    expect(refused(state, "BuildRoad", road([3600, 4500], [3900, 4500], "highway"))).toBe(ONE_WAY_HIGHWAY_ACROSS);
+    ok(state, "BuildRoad", road([4300, 4200], [4300, 4800], "highwayOneWay", "elevated1"));
+    expect(segmentsOfType(state, "highway")).toHaveLength(1);
   });
 
   it("refuses an upgrade of a one-way highway at the merge to a street, and allows one to a highway", () => {
