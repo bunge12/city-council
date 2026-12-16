@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { canvasShot, openCity, settle } from "./helpers";
-import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, differingPixels, query } from "./look-lab";
+import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, carsStand, differingPixels, query } from "./look-lab";
 import { labCityFile } from "./look-lab-city";
 import { labCityScenes, type Vec3 } from "./look-lab-scenes";
 
@@ -11,7 +11,10 @@ import { labCityScenes, type Vec3 } from "./look-lab-scenes";
 // too. With the clock frozen by the test switch (LOOK_LAB_STATE), two frames
 // a second apart are the same picture; with the clock moved on through the
 // test hook, the street has moved. The clock is moved by the hook, not by
-// waiting, so what moves does not hang on the runner's speed. Low draws
+// waiting, so what moves does not hang on the runner's speed. As in the
+// look lab, the pictures wait for the view's cars to fill from the seed and
+// hold: a car that filled in after `settle` was the one thing that moved
+// between the two frozen pictures (#843). Low draws
 // none of it: the feature list's test holds that (packages/client/test/life.test.ts).
 // In the evidence project, headed, as the look lab: a headless page's
 // screenshots leave out a WebGPU canvas.
@@ -20,6 +23,7 @@ declare const window: {
   cityCouncil: {
     view: Promise<{ smoke(): { sources: number; puffs: number } | null }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
+    resetCars(): void;
     freezeClock(at?: number): void;
     motionClock(): { seconds: number; frozen: boolean } | null;
   };
@@ -65,7 +69,16 @@ for (const backend of BACKENDS) {
 
         for (const [name, shot] of [["houses", houses], ["factories", factories]] as const) {
           await page.evaluate(() => window.cityCouncil.freezeClock(0));
-          await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [shot.position, shot.target] as const);
+          await page.evaluate(
+            async ([p, t]) => {
+              (await window.cityCouncil.camera).rig.setPose(p, t);
+              // The cars of this view come from the seed, whatever view came before it.
+              window.cityCouncil.resetCars();
+            },
+            [shot.position, shot.target] as const,
+          );
+          await settle(page);
+          await carsStand(page);
           await settle(page);
           if (name === "factories") {
             const smoke = await page.evaluate(async () => (await window.cityCouncil.view).smoke());

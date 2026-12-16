@@ -189,7 +189,7 @@ async function usePreset(page: Page, preset: string): Promise<void> {
  * their tries spent, or above the height cars are drawn to), then checks they hold over a few frames of the loop.
  * Counted in frames, not seconds: a WebGPU frame in software can take longer than a second.
  */
-async function carsStand(page: Page): Promise<number> {
+export async function carsStand(page: Page): Promise<number> {
   await page.waitForFunction(() => window.cityCouncil.cars().filled, null, { timeout: CARS_FILL_MS });
   return page.evaluate(async () => {
     const read = () => JSON.stringify(window.cityCouncil.cars().cars.map((c) => [c.id, c.x, c.z]));
