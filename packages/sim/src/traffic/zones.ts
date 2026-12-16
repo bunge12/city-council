@@ -80,7 +80,6 @@ export const NO_ZONE = -1;
 /** Seconds a metre takes at street speed: 3.6 over its km/h. */
 export const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
 
-/** By road type index, whether its nodes may join a zone. */
 
 /** The zone's row or column for a coordinate, off-map ones held to the edge. */
 function zoneIndex(v: number): number {

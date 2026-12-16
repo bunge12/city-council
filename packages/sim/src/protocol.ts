@@ -201,13 +201,13 @@ export interface DeltaMessage {
   log: LogEntry[];
   /** The whole dollars each entry of `log` took from the treasury, one per entry, as `SimState.logSpent` holds them (M4-03). */
   logSpent: number[];
-  /** Road rows added, changed or removed. Left out when no road changed. */
   /**
    * The whole road type table (built-in types are not in it, only the
    * player's custom ones). Sent when a CreateRoadType or DeleteRoadType
    * replaced it. Applied before `roads`, so new segments find their type.
    */
   roadTypes?: RoadTypeTable;
+  /** Road rows added, changed or removed. Left out when no road changed. */
   roads?: RoadDelta;
   /**
    * Zoning cells painted, and the cells of segments a road change laid out

@@ -1,4 +1,5 @@
-import { ROAD_TYPES } from "@city-council/sim";
+import { CUSTOM_TYPE_BASE } from "@city-council/sim";
+import { shownRoadType } from "../protocol/road-types-shown";
 import { TRAFFIC_SCALE } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
 import { formatDuration } from "../tools/route-tool";
@@ -25,7 +26,10 @@ export function formatShare(ratio: number): string {
 
 /** A road type's name as the readouts give it: "Avenue", "One-way road". */
 function roadName(type: number): string {
-  const id = ROAD_TYPES[type]?.id ?? "road";
+  const shown = shownRoadType(type);
+  // A custom type (#817) goes by the name its player gave it.
+  if (shown && shown.index >= CUSTOM_TYPE_BASE) return shown.name;
+  const id = shown?.id ?? "road";
   const names: Record<string, string> = { street: "Street", avenue: "Avenue", oneWay: "One-way road", highway: "Highway", highwayRamp: "Highway ramp" };
   return names[id] ?? id;
 }

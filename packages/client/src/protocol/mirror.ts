@@ -113,6 +113,7 @@ import { budgetByte } from "../render/cell-geometry";
 import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
+import { noteShownRoadTypes } from "./road-types-shown";
 
 /** Deeply read-only view of sim state. The client never writes it. */
 export type ReadonlyDeep<T> = T extends (infer E)[]
@@ -923,6 +924,7 @@ export class SimMirror {
         this.settleFromSnapshot(message.state);
         this.skipSeqs(message.state);
         this.current = message.state;
+        noteShownRoadTypes(message.state.roads.types);
         this.roadsSeen++;
         this.roomTally = countRoom(message.state.buildings);
         this.occupancy = countOccupancy(message.state);
@@ -1030,6 +1032,7 @@ export class SimMirror {
       return;
     }
     // The table goes in before the roads, so new segments find their type.
+    const typesBefore = state.roads.types;
     if (delta.roadTypes) state.roads.types = delta.roadTypes;
     // Roads first: a delta whose rows do not fit the copy changes nothing.
     let roadChunks: readonly number[] = [];
@@ -1039,6 +1042,7 @@ export class SimMirror {
       this.roadsSeen++;
       const applied = applyRoadDelta(state.roads, delta.roads);
       if (typeof applied === "string") {
+        state.roads.types = typesBefore;
         this.outOfStep();
         return;
       }
@@ -1046,6 +1050,7 @@ export class SimMirror {
       roadNodes = [...delta.roads.nodeIds];
       roadSegs = [...delta.roads.segIds];
     }
+    if (delta.roadTypes) noteShownRoadTypes(delta.roadTypes);
     // Then the cells, laid out for the roads as they now are.
     let cellChunks: readonly number[] = [];
     if (delta.roads || delta.cells) {

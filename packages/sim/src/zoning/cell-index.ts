@@ -65,9 +65,6 @@
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
 import type { RoadType } from "../roads/balance";
 import { roadTypesOf } from "../roads/types";
-
-/** Road types by number, as `roadTypesOf` gives them. */
-type RoadTypes = readonly (RoadType | undefined)[];
 import {
   LEVEL_TUNNEL,
   NONE,
@@ -109,6 +106,9 @@ import {
   surfaceInto,
 } from "./shape";
 import { DerivedCache } from "../derived-cache";
+
+/** Road types by number, as `roadTypesOf` gives them. */
+type RoadTypes = readonly (RoadType | undefined)[];
 
 /** Why a cell can or cannot be zoned. The values are not saved. */
 export const CELL_OPEN = 0;

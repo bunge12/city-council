@@ -83,7 +83,7 @@ export const CreateRoadType: CommandDef = {
 /** Whether undo record `record` would rebuild, restyle to, or put back a plan item of type number `index`. */
 function recordNamesType(record: UndoRecord, index: number): boolean {
   for (const op of record.ops) {
-    if ((op.op === "addSeg" || op.op === "removeSeg") && op.row.type === index) return true;
+    if ((op.op === "addSeg" || op.op === "removeSeg") && op.row.network === NETWORK_ROAD && op.row.type === index) return true;
     if (op.op === "restyle" && (op.from === index || op.to === index)) return true;
   }
   const rowsName = (rows: Float64Array) => {
