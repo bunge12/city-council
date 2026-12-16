@@ -38,12 +38,8 @@
 // Derived data, built from the arrays, never saved. Only add, subtract,
 // multiply, divide and Math.sqrt (CLAUDE.md rule 6).
 
-import { ROAD_TYPES } from "./balance";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, type RoadNetwork } from "./network";
-
-const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
-const RAMP = ROAD_TYPES.findIndex((t) => t.id === "highwayRamp");
-const RAMP_ONE_WAY = ROAD_TYPES[RAMP]?.oneWay ?? false;
+import { SPLIT_HIGHWAY, SPLIT_NONE } from "./types";
 
 /**
  * How far a ramp's direction of travel must point along a highway, as the
@@ -52,7 +48,12 @@ const RAMP_ONE_WAY = ROAD_TYPES[RAMP]?.oneWay ?? false;
  */
 export const SQUARE = 0.25;
 
-/** The fields the rule reads. A network has them, and so does the assignment job's copy. */
+/**
+ * The fields the rule reads. A network has them, and so does the assignment
+ * job's copy. Each function also takes `split`, by type number,
+ * `roadTypeFlags(net).split`: which types are highways and one-way ramps,
+ * by kind (M5.6-06).
+ */
 export type CarriagewayRoads = Pick<RoadNetwork, "nodeX" | "nodeZ" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags">;
 
 /** The fields to walk one node's segments. */
@@ -68,10 +69,9 @@ export interface NodeCarriageways {
 }
 
 /** Whether segment `seg` is a live road of a type a split node may have. */
-function mergeRoad(roads: CarriagewayRoads, seg: number): boolean {
+function mergeRoad(roads: CarriagewayRoads, split: Uint8Array, seg: number): boolean {
   if (((roads.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || roads.segNetwork[seg] !== NETWORK_ROAD) return false;
-  const type = roads.segType[seg] ?? 0;
-  return type === HIGHWAY || (type === RAMP && RAMP_ONE_WAY);
+  return (split[roads.segType[seg] ?? 0] ?? SPLIT_NONE) !== SPLIT_NONE;
 }
 
 /** Whether segment `seg` is a live road. */
@@ -91,12 +91,12 @@ function away(roads: CarriagewayRoads, seg: number, node: number): [number, numb
  * The carriageways at `node`, whose live road segments are `segments` in
  * ascending id, or null where the node is not split.
  */
-function classify(roads: CarriagewayRoads, node: number, segments: readonly number[]): NodeCarriageways | null {
+function classify(roads: CarriagewayRoads, split: Uint8Array, node: number, segments: readonly number[]): NodeCarriageways | null {
   const highways: number[] = [];
   let ramps = 0;
   for (const seg of segments) {
-    if (!mergeRoad(roads, seg) || roads.segA[seg] === roads.segB[seg]) return null;
-    if (roads.segType[seg] === HIGHWAY) highways.push(seg);
+    if (!mergeRoad(roads, split, seg) || roads.segA[seg] === roads.segB[seg]) return null;
+    if (split[roads.segType[seg] ?? 0] === SPLIT_HIGHWAY) highways.push(seg);
     else ramps++;
   }
   if (highways.length === 0 || highways.length > 2 || (ramps === 0 && highways.length === 1)) return null;
@@ -148,12 +148,12 @@ function classify(roads: CarriagewayRoads, node: number, segments: readonly numb
 }
 
 /** The carriageways at `node` of a network, or null where it is not split. Walks its segments once. */
-export function carriagewaysAt(roads: CarriagewayNodeRoads, node: number): NodeCarriageways | null {
+export function carriagewaysAt(roads: CarriagewayNodeRoads, split: Uint8Array, node: number): NodeCarriageways | null {
   // A first walk with no array: most nodes have a street, and a highway's dead end has one segment.
   let roadsAt = 0;
   for (let seg = roads.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = roads.segA[seg] === node ? (roads.segNextA[seg] ?? NONE) : (roads.segNextB[seg] ?? NONE)) {
     if (!liveRoad(roads, seg)) continue;
-    if (!mergeRoad(roads, seg)) return null;
+    if (!mergeRoad(roads, split, seg)) return null;
     roadsAt++;
   }
   if (roadsAt < 2) return null;
@@ -162,7 +162,7 @@ export function carriagewaysAt(roads: CarriagewayNodeRoads, node: number): NodeC
     if (liveRoad(roads, seg)) segments.push(seg);
   }
   segments.sort((a, b) => a - b);
-  return classify(roads, node, segments);
+  return classify(roads, split, node, segments);
 }
 
 /** Every split node of a set of roads, and the carriageway of each segment end there. */
@@ -173,41 +173,38 @@ export interface Carriageways {
    * By segment end at a split node, `2 * seg` at its node A and `2 * seg + 1`
    * at its node B: the carriageway, 0 or 1, a way over the segment arrives
    * on at that end, and the one a way over it leaves from. Only a segment of
-   * a type `maySplit` allows has an end here.
+   * a type `split` names has an end here: a caller tests `split` before a lookup.
    */
   arrive: Map<number, number>;
   leave: Map<number, number>;
 }
-
-/** By road type: 1 for the types a split node holds, whose ends are the only ones `Carriageways` lists. A caller tests this before a lookup. */
-export const MAY_SPLIT = Uint8Array.from(ROAD_TYPES, (_, i) => (i === HIGHWAY || (i === RAMP && RAMP_ONE_WAY) ? 1 : 0));
 
 /**
  * The carriageways of every node of `roads`: one pass over the segments'
  * types, then a walk of the segments at each end of a highway segment. Its
  * size and work follow the highways, not the network.
  */
-export function carriagewaysOf(roads: CarriagewayNodeRoads): Carriageways {
+export function carriagewaysOf(roads: CarriagewayNodeRoads, split: Uint8Array): Carriageways {
   const segs = roads.segFlags.length;
   const tried = new Set<number>();
   const found: [number, NodeCarriageways][] = [];
   for (let seg = 0; seg < segs; seg++) {
-    if (roads.segType[seg] !== HIGHWAY || !liveRoad(roads, seg)) continue;
+    if (split[roads.segType[seg] ?? 0] !== SPLIT_HIGHWAY || !liveRoad(roads, seg)) continue;
     for (const node of [roads.segA[seg] ?? NONE, roads.segB[seg] ?? NONE]) {
       if (tried.has(node)) continue;
       tried.add(node);
-      const split = carriagewaysAt(roads, node);
-      if (split) found.push([node, split]);
+      const at = carriagewaysAt(roads, split, node);
+      if (at) found.push([node, at]);
     }
   }
   found.sort((a, b) => a[0] - b[0]);
   const arrive = new Map<number, number>();
   const leave = new Map<number, number>();
-  for (const [node, split] of found) {
-    split.segments.forEach((seg, k) => {
+  for (const [node, at] of found) {
+    at.segments.forEach((seg, k) => {
       const end = roads.segA[seg] === node ? 2 * seg : 2 * seg + 1;
-      arrive.set(end, split.arrive[k] ?? 0);
-      leave.set(end, split.leave[k] ?? 0);
+      arrive.set(end, at.arrive[k] ?? 0);
+      leave.set(end, at.leave[k] ?? 0);
     });
   }
   return { nodes: Int32Array.from(found, (f) => f[0]), arrive, leave };

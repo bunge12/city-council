@@ -194,10 +194,21 @@ export interface RoadPlanBalance {
   maxNameLength: number;
 }
 
+/** Road types a city's players make (M5.6-06). */
+export interface CustomTypesBalance {
+  /** The type number of the first custom type, above every built-in one. Never moves once a city has saved one. */
+  base: number;
+  /** Most custom types a city may hold. */
+  max: number;
+  /** Longest name a custom type may have, in characters. */
+  maxNameLength: number;
+}
+
 export interface RoadBalance {
   escalation: { toYear: number; annualFactor: number; source: string; sourceUrl?: string; sourceYear: number };
   build: RoadBuildBalance;
   plans: RoadPlanBalance;
+  customTypes: CustomTypesBalance;
   levels: RoadLevelBalance;
   levelCosts: RoadLevelCostBalance;
   widthClasses: WidthClassBalance;
@@ -390,6 +401,23 @@ function checkLevelCosts(costs: unknown, toYear: number, errors: string[]): void
 }
 
 /** Adds every problem with plan mode's limits to `errors`. */
+/** Checks `customTypes`: a base above every built-in type, and base plus max within a segment's one byte of type. */
+function checkCustomTypes(custom: unknown, builtIn: number, errors: string[]): void {
+  if (!isRecord(custom)) {
+    errors.push("customTypes is missing");
+    return;
+  }
+  for (const field of ["base", "max", "maxNameLength"] as const) {
+    const value = custom[field];
+    if (!Number.isSafeInteger(value) || (value as number) < 1) errors.push(`customTypes.${field} must be a whole number of at least 1`);
+  }
+  const { base, max } = custom as Partial<CustomTypesBalance>;
+  if (Number.isSafeInteger(base) && (base as number) < builtIn) errors.push(`customTypes.base must be at least the ${builtIn} built-in types`);
+  if (Number.isSafeInteger(base) && Number.isSafeInteger(max) && (base as number) + (max as number) > MAX_TYPES) errors.push(`customTypes.base plus customTypes.max must be at most ${MAX_TYPES}`);
+  const extra = Object.keys(custom).find((k) => !["_about", "base", "max", "maxNameLength"].includes(k));
+  if (extra !== undefined) errors.push(`customTypes has an unknown field "${extra}"`);
+}
+
 function checkPlanLimits(plans: unknown, errors: string[]): void {
   if (!isRecord(plans)) {
     errors.push("plans is missing");
@@ -563,6 +591,7 @@ export function checkRoadBalance(data: unknown): string[] {
   checkLevels(data["levels"], errors);
   checkLevelCosts(data["levelCosts"], toYear, errors);
   checkPlanLimits(data["plans"], errors);
+  checkCustomTypes(data["customTypes"], Array.isArray(data["types"]) ? data["types"].length : 0, errors);
   const classes = checkWidthClasses(data["widthClasses"], errors);
   checkKinds(data["kinds"], classes, toYear, errors);
   checkSlotPrices(data["slotPrices"], toYear, errors);
@@ -729,6 +758,9 @@ export function roadTypeIndex(id: string): number {
 
 /** How the sim checks a road before it builds one. Checked with the types above. */
 export const ROAD_BUILD: RoadBuildBalance = ROAD_BALANCE.build;
+
+/** Custom road types' limits (M5.6-06). Checked with the types above. */
+export const ROAD_CUSTOM_TYPES: CustomTypesBalance = ROAD_BALANCE.customTypes;
 
 /** Plan mode's limits (M5-01). Checked with the types above. */
 export const ROAD_PLANS: RoadPlanBalance = ROAD_BALANCE.plans;

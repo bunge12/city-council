@@ -21,7 +21,8 @@
 // Everything else about a cell is derived (cell-index.ts): where it is and
 // whether it is blocked. That keeps a save to two bytes a cell.
 
-import { ROAD_TYPES } from "../roads/balance";
+import type { RoadType } from "../roads/balance";
+import { roadTypesOf } from "../roads/types";
 import { LEVEL_GROUND, NETWORK_ROAD, isSegment, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { ZONING_BALANCE } from "./balance";
 import { anchorSpan, measureCurve } from "./shape";
@@ -69,8 +70,8 @@ export function cellsPerPlace(): number {
  * both ends, of a zonable type. Bridges, tunnels, elevated roads, ramps,
  * rail, paths and highways have none.
  */
-export function zonableFields(network: number, type: number, levelA: number, levelB: number): boolean {
-  return network === NETWORK_ROAD && levelA === LEVEL_GROUND && levelB === LEVEL_GROUND && ROAD_TYPES[type]?.zonable === true;
+export function zonableFields(types: readonly (RoadType | undefined)[], network: number, type: number, levelA: number, levelB: number): boolean {
+  return network === NETWORK_ROAD && levelA === LEVEL_GROUND && levelB === LEVEL_GROUND && types[type]?.zonable === true;
 }
 
 /**
@@ -79,7 +80,7 @@ export function zonableFields(network: number, type: number, levelA: number, lev
  */
 export function placesAlong(net: RoadNetwork, seg: number): number {
   if (!isSegment(net, seg)) return 0;
-  if (!zonableFields(net.segNetwork[seg] ?? 0, net.segType[seg] ?? 0, net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0)) return 0;
+  if (!zonableFields(roadTypesOf(net), net.segNetwork[seg] ?? 0, net.segType[seg] ?? 0, net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0)) return 0;
   const anchor = measureCurve(
     net.segAnchorAX[seg] ?? 0,
     net.segAnchorAZ[seg] ?? 0,

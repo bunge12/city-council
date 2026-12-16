@@ -62,6 +62,7 @@ import {
   type JobData,
   type JobsState,
   type JobWorkerStatus,
+  type RoadTypeTable,
 } from "@city-council/sim";
 import { HostJobs } from "./jobs";
 import type { HostTransport } from "./transport";
@@ -165,6 +166,8 @@ export class SimHost {
   private sentMilestones: Int32Array;
   /** The plans the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M5-01). */
   private sentPlans: SimState["plans"];
+  /** The custom road types the last delta or snapshot reflected, the network's own: the sim replaces the table on every change (M5.6-06). */
+  private sentRoadTypes: RoadTypeTable;
   private stepsSinceDelta = 0;
   /**
    * What an autosave copies the city into and writes it out to, kept from
@@ -265,6 +268,7 @@ export class SimHost {
     this.sentExpropriations = state.expropriations;
     this.sentMilestones = state.milestones.slice();
     this.sentPlans = state.plans;
+    this.sentRoadTypes = state.roads.types;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
     this.jobs = jobs ?? new HostJobs(null, now);
@@ -779,6 +783,8 @@ export class SimHost {
     const expropriations = this.state.expropriations !== this.sentExpropriations ? expropriationDelta(this.sentExpropriations, this.state.expropriations) : undefined;
     // A copy, so the worker can move its buffers.
     const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
+    // The same for the custom road types, which the network replaces whenever they change.
+    const roadTypes = this.state.roads.types !== this.sentRoadTypes ? structuredClone(this.state.roads.types) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
     const jobs = this.state.jobs !== this.sentJobs ? hashableJobs(this.state.jobs) : undefined;
     // The stamps commands changed, and the figures an assignment, or the parts of one, landed (#592).
@@ -790,6 +796,7 @@ export class SimHost {
     const jobWorker = workerChanged || this.jobReportsOwed ? this.jobs.workerStatus : undefined;
     const changed =
       plans !== undefined ||
+      roadTypes !== undefined ||
       jobs !== undefined ||
       traffic !== undefined ||
       reportsChanged ||
@@ -831,6 +838,7 @@ export class SimHost {
       logFrom: this.sentLogFrom,
       log,
       logSpent: this.unsentSpent,
+      ...(roadTypes ? { roadTypes } : {}),
       ...(roads ? { roads } : {}),
       ...(cells ? { cells } : {}),
       ...(buildings ? { buildings } : {}),
@@ -871,6 +879,7 @@ export class SimHost {
     this.sentExpropriations = this.state.expropriations;
     if (milestones) this.sentMilestones = milestones.slice();
     this.sentPlans = this.state.plans;
+    this.sentRoadTypes = this.state.roads.types;
     this.sentJobs = this.state.jobs;
     this.sentTraffic = this.state.traffic;
     this.sentJobReports = this.jobs.reportVersion;

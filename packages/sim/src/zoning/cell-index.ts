@@ -63,7 +63,11 @@
 // same cells to the same answer (CLAUDE.md rule 6).
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
-import { ROAD_TYPES } from "../roads/balance";
+import type { RoadType } from "../roads/balance";
+import { roadTypesOf } from "../roads/types";
+
+/** Road types by number, as `roadTypesOf` gives them. */
+type RoadTypes = readonly (RoadType | undefined)[];
 import {
   LEVEL_TUNNEL,
   NONE,
@@ -157,6 +161,9 @@ interface SegShape {
   length: number;
   /** Half the road's width, metres. */
   half: number;
+  /** Whether its left and its right side, looking from A to B, can be zoned (M5.6-02). */
+  zoneLeft: boolean;
+  zoneRight: boolean;
   straight: boolean;
   /** Places along, when it has cells; 0 otherwise. */
   places: number;
@@ -437,6 +444,7 @@ function shapeOf(net: RoadNetwork, id: number): SegShape | null {
   const a = net.segA[id] ?? 0;
   const b = net.segB[id] ?? 0;
   return shapeOfRow(
+    roadTypesOf(net),
     {
       a,
       b,
@@ -461,13 +469,14 @@ function shapeOf(net: RoadNetwork, id: number): SegShape | null {
 }
 
 /** The shape of a segment with row `row` between nodes at (ax, az) and (bx, bz), whether or not the network holds it now. */
-function shapeOfRow(row: SegmentRow, ax: number, az: number, bx: number, bz: number): SegShape {
+function shapeOfRow(types: RoadTypes, row: SegmentRow, ax: number, az: number, bx: number, bz: number): SegShape {
   const { a, b, cx, cz, type, network, levelA, levelB, length, anchor } = row;
+  const roadType = types[type];
   let places = 0;
   let from = 0;
   let reversed = false;
   let anchorRoad: MeasuredCurve | null = null;
-  if (zonableFields(network, type, levelA, levelB)) {
+  if (zonableFields(types, network, type, levelA, levelB)) {
     anchorRoad = measureCurve(anchor.ax, anchor.az, anchor.cx, anchor.cz, anchor.bx, anchor.bz);
     const span = anchorSpan(anchorRoad, anchor.tA, anchor.tB, CELL);
     places = span.to - span.from;
@@ -488,7 +497,7 @@ function shapeOfRow(row: SegmentRow, ax: number, az: number, bx: number, bz: num
   const straight = cx === (ax + bx) / 2 && cz === (az + bz) / 2;
   // Rail and paths have no width table yet, so they read the road type
   // with their index, as their segments do until they get their own.
-  const half = (ROAD_TYPES[type]?.width ?? 0) / 2;
+  const half = (roadType?.width ?? 0) / 2;
   // Everything the shape keeps in one buffer, with a view for each part: a
   // big city has tens of thousands of shapes, and the garbage collector
   // pays for every buffer it tracks.
@@ -525,6 +534,8 @@ function shapeOfRow(row: SegmentRow, ax: number, az: number, bx: number, bz: num
     order: row.order,
     length,
     half,
+    zoneLeft: roadType?.zoneLeft === true,
+    zoneRight: roadType?.zoneRight === true,
     straight,
     places,
     anchorAX: anchor.ax,
@@ -804,13 +815,12 @@ function groundStatus(t: Terrain, q: Float64Array, box: Float64Array): number {
   return CELL_OPEN;
 }
 
-/** The CELL_ value of cell `local` of segment `seg`, given the cells that claim before it. */
 /** Whether the side of shape `s` that its cell `local` is on can be zoned: its outermost slot is a sidewalk (M5.6-02). */
 function sideZoned(s: SegShape, local: number): boolean {
-  const type = ROAD_TYPES[s.type];
-  return Boolean(Math.floor(local / DEPTH) % 2 === 0 ? type?.zoneLeft : type?.zoneRight);
+  return Math.floor(local / DEPTH) % 2 === 0 ? s.zoneLeft : s.zoneRight;
 }
 
+/** The CELL_ value of cell `local` of segment `seg`, given the cells that claim before it. */
 function walkCell(index: CellIndex, seg: number, s: SegShape, local: number): number {
   const q = quadW;
   const box = boxW;
@@ -2449,7 +2459,7 @@ export function openCellsUnder(index: CellIndex, net: RoadNetwork, segs: readonl
  * surface covers no cells, as a tunnel's or a raised road's does not. For
  * a plan's reserved corridor (plans/reserve.ts, M5-03).
  */
-export function plannedSurface(ax: number, az: number, cx: number, cz: number, bx: number, bz: number, type: number, levelA: number, levelB: number): Float64Array {
+export function plannedSurface(types: RoadTypes, ax: number, az: number, cx: number, cz: number, bx: number, bz: number, type: number, levelA: number, levelB: number): Float64Array {
   const row: SegmentRow = {
     a: 0,
     b: 1,
@@ -2466,7 +2476,7 @@ export function plannedSurface(ax: number, az: number, cx: number, cz: number, b
     tierL: NO_TIER,
     tierR: NO_TIER,
   };
-  const shape = shapeOfRow(row, ax, az, bx, bz);
+  const shape = shapeOfRow(types, row, ax, az, bx, bz);
   if (!shape.data || shape.pieces === 0) return new Float64Array(0);
   return shape.data.slice(shape.surfaceAt, shape.surfaceAt + shape.pieces * 8);
 }
@@ -2537,8 +2547,9 @@ const takenBox = new Float64Array(4);
  */
 export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegment[], skip: ReadonlySet<number>): number[] {
   const out = new Set<number>();
+  const types = roadTypesOf(index.net);
   for (const seg of segs) {
-    const shape = shapeOfRow(seg.row, seg.ax, seg.az, seg.bx, seg.bz);
+    const shape = shapeOfRow(types, seg.row, seg.ax, seg.az, seg.bx, seg.bz);
     const anchor = anchorKeyOf(shape);
     const leaveOut = (key: number, other: number) =>
       out.has(key) || skip.has(other) || (index.segs[other] ? anchorKeyOf(index.segs[other] as SegShape) === anchor : true);

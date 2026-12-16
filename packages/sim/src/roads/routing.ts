@@ -33,7 +33,7 @@
 // (CLAUDE.md rule 6).
 
 import routingBalance from "../../balance/routing.json" with { type: "json" };
-import { ROAD_TYPES } from "./balance";
+import { roadTypeFlags, roadTypeOf, type RoadTypeFlags } from "./types";
 import { carriagewaysAt, type NodeCarriageways } from "./carriageways";
 import { quadPoint, segmentQuad, subControl } from "./curve";
 import {
@@ -114,7 +114,7 @@ export function freeFlowSpeedKmh(net: RoadNetwork, seg: number): number {
   const network = net.segNetwork[seg] ?? NETWORK_ROAD;
   if (network === NETWORK_RAIL) return ROUTING_BALANCE.networkSpeedKmh.rail.speedKmh;
   if (network === NETWORK_PATH) return ROUTING_BALANCE.networkSpeedKmh.path.speedKmh;
-  const type = ROAD_TYPES[net.segType[seg] ?? 0];
+  const type = roadTypeOf(net, net.segType[seg] ?? 0);
   if (!type) throw new RangeError(`segment ${seg} has unknown road type ${net.segType[seg]}`);
   return type.speedKmh;
 }
@@ -125,7 +125,7 @@ export const freeFlowTime: EdgeCost = (net, seg) => ((net.segLength[seg] ?? 0) *
 /** Whether segment `seg` can be travelled from B back to A. A one-way cannot. */
 function allowsBackward(net: RoadNetwork, seg: number): boolean {
   if (net.segNetwork[seg] !== NETWORK_ROAD) return true;
-  return !(ROAD_TYPES[net.segType[seg] ?? 0]?.oneWay ?? false);
+  return !(roadTypeOf(net, net.segType[seg] ?? 0)?.oneWay ?? false);
 }
 
 /** The routing graph of one network. Derived data: not state. */
@@ -309,18 +309,19 @@ function before(t1: number, n1: number, t2: number, n2: number): boolean {
 }
 
 /** Road types a split node may hold: a way over any other cannot reach one. */
-const MERGE_TYPES = new Set(["highway", "highwayRamp"].map((id) => ROAD_TYPES.findIndex((t) => t.id === id)));
-
 class Search {
   private size = 0;
   /** The node id limit: a place at or past it is a node's second carriageway. */
   readonly limit: number;
+  /** By type number: the types a split node may hold (highways and ramps), and which are highways and one-way ramps. */
+  private readonly flags: RoadTypeFlags;
   constructor(
     private readonly graph: RoutingGraph,
     private readonly s: SearchScratch,
   ) {
     const nodes = nodeIdLimit(graph.net);
     this.limit = nodes;
+    this.flags = roadTypeFlags(graph.net);
     if (s.time.length < 2 * nodes) {
       const cap = Math.max(16, nodes * 4);
       s.time = new Float64Array(cap);
@@ -343,12 +344,12 @@ class Search {
 
   /** The carriageways at `node`, or null where it is not split. */
   sidesAt(node: number): NodeCarriageways | null {
-    return carriagewaysAt(this.graph.net, node);
+    return carriagewaysAt(this.graph.net, this.flags.split, node);
   }
 
   /** The place a way over segment `seg` arrives at, entering `node`. */
   arrival(node: number, seg: number): number {
-    if (!MERGE_TYPES.has(this.graph.net.segType[seg] ?? 0)) return node;
+    if (this.flags.merge[this.graph.net.segType[seg] ?? 0] !== 1) return node;
     const sides = this.sidesAt(node);
     if (!sides) return node;
     return sides.arrive[sides.segments.indexOf(seg)] === 1 ? node + this.limit : node;

@@ -24,6 +24,7 @@ import { gridProblemReason, planRoadGrid } from "./roads/grid";
 import { spendingRefusal } from "./economy/spend";
 import { grantFor, payloadTypeLock } from "./progression/milestones";
 import { bulldozeRoad, upgradeRoad } from "./roads/edit";
+import { CreateRoadType, DeleteRoadType } from "./roads/type-commands";
 import { endJournal, startJournal, type NetworkOp } from "./roads/network";
 import { endTrafficWatch, startTrafficWatch } from "./traffic/traffic";
 import { SPEEDS, type SimState, type Speed } from "./state";
@@ -467,6 +468,8 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   SetPlanReserved,
   BuildPlan,
   RunTestJob,
+  CreateRoadType,
+  DeleteRoadType,
 });
 
 /** Checks a command against the current state without changing anything. */

@@ -336,7 +336,7 @@ export {
   type PlanPreview,
   type PlanRehearsal,
 } from "./plans/preview";
-export { ROAD_PLANS, type RoadPlanBalance } from "./roads/balance";
+export { ROAD_CUSTOM_TYPES, ROAD_PLANS, type RoadPlanBalance } from "./roads/balance";
 export { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, ROAD_TYPE_UNLOCKS, UNLOCKS, checkProgressionBalance, unlockMilestone, type CostSharing, type Milestone, type Unlock } from "./progression/balance";
 export {
   CREDITED,
@@ -442,6 +442,10 @@ export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from ".
 export type { BuildingDelta } from "./buildings/delta";
 export type { ZoneCellsPayload, ZonePlan, ZonePlanResult, ZonePoint, ZoneRect } from "./zoning/zone";
 export { ROAD_BALANCE, ROAD_BUILD, ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, ROAD_WIDTH_CLASSES, classSlots, classWidth, deriveRoadType, roadRowProblems, roadTypeIndex } from "./roads/balance";
+export { CUSTOM_TYPE_BASE, CUSTOM_TYPE_MAX, CUSTOM_TYPE_PREFIX, ROW_SLOTS, SLOT_CODES, checkRoadTypeTable, copyRoadTypeRows, createRoadTypeTable, customTypeCount, customTypeId, customTypeRow, customTypeRows, isCustomTypeIndex, isTypeNumber, roadTypeAt, roadTypeById, roadTypeFlags, roadTypeIndexOf, roadTypeOf, roadTypesOf } from "./roads/types";
+export type { HasRoadTypes, RoadTypeFlags, RoadTypeRows, RoadTypeTable } from "./roads/types";
+export { roadTypeUses } from "./roads/type-commands";
+export { ROAD_KIND_UNLOCKS } from "./progression/balance";
 export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";

@@ -17,6 +17,7 @@ import type { PopDelta } from "./pops/delta";
 import type { HomeCommute } from "./pops/where";
 import type { StatsDelta } from "./stats/stats";
 import type { RoadDelta } from "./roads/delta";
+import type { RoadTypeTable } from "./roads/types";
 import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
@@ -25,7 +26,7 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 44;
+export const PROTOCOL_VERSION = 45;
 
 // ---- Client to sim ----
 
@@ -201,6 +202,12 @@ export interface DeltaMessage {
   /** The whole dollars each entry of `log` took from the treasury, one per entry, as `SimState.logSpent` holds them (M4-03). */
   logSpent: number[];
   /** Road rows added, changed or removed. Left out when no road changed. */
+  /**
+   * The whole road type table (built-in types are not in it, only the
+   * player's custom ones). Sent when a CreateRoadType or DeleteRoadType
+   * replaced it. Applied before `roads`, so new segments find their type.
+   */
+  roadTypes?: RoadTypeTable;
   roads?: RoadDelta;
   /**
    * Zoning cells painted, and the cells of segments a road change laid out

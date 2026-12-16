@@ -31,7 +31,7 @@ import {
   LEVELS_GROUND,
   NETWORKS_ROAD,
   ROAD_BUILD,
-  ROAD_TYPES,
+  roadTypeOf,
   ZONE_NONE,
   ZONING_BALANCE,
   cellCorners,
@@ -275,7 +275,7 @@ function onRoadSurface(ctx: SnapContext, roads: readonly number[], x: number, z:
     const n = nearestOnQuad(segmentQuad(net, seg), x, z);
     const d = Math.sqrt(n.d2);
     if (d <= ROAD_BUILD.mergeDistance) continue;
-    if (d < (ROAD_TYPES[net.segType[seg] ?? 0]?.width ?? 0) / 2 + half - OVERLAP) return true;
+    if (d < (roadTypeOf(net as RoadNetwork, net.segType[seg] ?? 0)?.width ?? 0) / 2 + half - OVERLAP) return true;
   }
   return false;
 }

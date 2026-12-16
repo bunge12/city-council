@@ -47,6 +47,7 @@
 import { NO_BUILDING, buildingChunk, forPlacedBuildings, lotCentres } from "../buildings/where";
 import { BUILDING_ALIVE } from "../buildings/buildings";
 import { roadTypeIndex, ROAD_TYPES } from "../roads/balance";
+import { roadTypeFlags, type HasRoadTypes } from "../roads/types";
 import {
   LEVEL_GROUND,
   NETWORK_ROAD,
@@ -80,7 +81,6 @@ export const NO_ZONE = -1;
 export const STREET_SECONDS_PER_METRE = 3.6 / (ROAD_TYPES[roadTypeIndex("street")] as { speedKmh: number }).speedKmh;
 
 /** By road type index, whether its nodes may join a zone. */
-const JOINS: readonly boolean[] = ROAD_TYPES.map((t) => t.joinsZones);
 
 /** The zone's row or column for a coordinate, off-map ones held to the edge. */
 function zoneIndex(v: number): number {
@@ -100,9 +100,10 @@ export function trafficZoneAt(x: number, z: number): number {
  */
 export function canJoinTrafficZone(net: RoadNetwork, node: number): boolean {
   if (!isNode(net, node) || ((net.nodeFlags[node] ?? 0) & NODE_FIXED) !== 0) return false;
+  const joins = roadTypeFlags(net).ownStreet;
   for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
     if (net.segNetwork[seg] !== NETWORK_ROAD || ((net.segFlags[seg] ?? 0) & SEG_FIXED) !== 0) continue;
-    if (JOINS[net.segType[seg] ?? 0] !== true) continue;
+    if (joins[net.segType[seg] ?? 0] !== 1) continue;
     if (segmentAtLevel(net, seg, LEVEL_GROUND)) return true;
   }
   return false;
@@ -170,7 +171,7 @@ export interface FiledJoinNodes {
  * The road arrays the zones are built from: the network's own, or the copy
  * a job took of them on its start tick (trips.ts).
  */
-export type ZoneRoads = Pick<RoadNetwork, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segLevelA" | "segLevelB" | "segFlags">;
+export type ZoneRoads = Pick<RoadNetwork, "nodeX" | "nodeZ" | "nodeFlags" | "segA" | "segB" | "segType" | "segNetwork" | "segLevelA" | "segLevelB" | "segFlags"> & HasRoadTypes;
 
 /**
  * The buildings the zones are built from, by building id: 1 in `placed` for
@@ -205,9 +206,10 @@ export function fileJoinNodes(net: ZoneRoads): FiledJoinNodes {
   // one pass over the segments marks them, rather than a walk of every node's list.
   const joins = new Uint8Array(limit);
   const segs = net.segFlags.length;
+  const ownStreet = roadTypeFlags(net).ownStreet;
   for (let seg = 0; seg < segs; seg++) {
     if (((net.segFlags[seg] ?? 0) & (SEG_ALIVE | SEG_FIXED)) !== SEG_ALIVE || net.segNetwork[seg] !== NETWORK_ROAD) continue;
-    if (JOINS[net.segType[seg] ?? 0] !== true || net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND) continue;
+    if (ownStreet[net.segType[seg] ?? 0] !== 1 || net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND) continue;
     joins[net.segA[seg] ?? 0] = 1;
     joins[net.segB[seg] ?? 0] = 1;
   }

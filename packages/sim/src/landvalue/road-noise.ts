@@ -31,7 +31,7 @@
 // rule 6). A curve is measured as a chain of straight pieces, the same
 // chain for stamping on and off.
 
-import { ROAD_TYPES } from "../roads/balance";
+import { roadAccessId, type HasRoadTypes } from "../roads/types";
 import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
@@ -46,8 +46,14 @@ const STRIDE = 9;
 /** The longest straight piece a curve is measured in, metres. */
 const PIECE = 16;
 
-/** By road type: its noise, from the balance. */
-const NOISE = ROAD_TYPES.map((t) => LAND_VALUE_BALANCE.noise.byType[t.id] ?? { points: 0, radius: 1, fullVolume: 1 });
+/** A road that makes no noise. */
+const QUIET = { points: 0, radius: 1, fullVolume: 1 };
+
+/** The noise of road type number `type` in `net`, from the balance: a custom type's is that of the built-in type it is like (`builtInLike`). */
+function noiseOfType(net: HasRoadTypes, type: number): { points: number; radius: number; fullVolume: number } {
+  const id = roadAccessId(net, type);
+  return (id === undefined ? undefined : LAND_VALUE_BALANCE.noise.byType[id]) ?? QUIET;
+}
 /** The morning peak's length in hours: a volume over it is cars an hour. */
 const PEAK_HOURS = TRAFFIC_BALANCE.periods.hours[PERIODS[MORNING_PEAK] ?? "morningPeak"];
 
@@ -109,9 +115,8 @@ const BAND = 5;
 const BAND_MARGIN = 1e-9;
 
 /** The morning volume both ways together, in cars, within which a segment of type `type` keeps noise strength `s` before tunnels: [lo, hi), narrowed. */
-function noiseBand(type: number, s: number): [number, number] {
-  const n = NOISE[type];
-  if (!n || n.points <= 0) return [-Infinity, Infinity];
+function noiseBand(n: { points: number; fullVolume: number }, s: number): [number, number] {
+  if (n.points <= 0) return [-Infinity, Infinity];
   // strength = floor(points x sqrt(min(1, v / hours / fullVolume))): s holds for v from full x (s / points)^2 up to full x ((s + 1) / points)^2.
   const full = n.fullVolume * PEAK_HOURS;
   const lo = s <= 0 ? -Infinity : full * (s / n.points) * (s / n.points) * (1 + BAND_MARGIN) + BAND_MARGIN;
@@ -137,10 +142,10 @@ export function congestionPoints(load: number): number {
   return Math.floor((c.points * (load - c.from)) / (c.full - c.from));
 }
 
-/** The noise strength of a segment of type `type` with `perHour` cars an hour: `points` times the square root of its share of `fullVolume`. */
-export function noiseStrength(type: number, perHour: number): number {
-  const n = NOISE[type];
-  if (!n || perHour <= 0) return 0;
+/** The noise strength of a segment of type number `type` in `net` with `perHour` cars an hour: `points` times the square root of its share of `fullVolume`. */
+export function noiseStrength(net: HasRoadTypes, type: number, perHour: number): number {
+  const n = noiseOfType(net, type);
+  if (perHour <= 0) return 0;
   return Math.floor(n.points * Math.sqrt(Math.min(1, perHour / n.fullVolume)));
 }
 
@@ -157,14 +162,14 @@ function isElevated(level: number): boolean {
 function noiseOf(state: SimState, seg: number, volume: number, out: Float64Array, o: number): number {
   const net = state.roads;
   const type = net.segType[seg] ?? 0;
-  const strength = noiseStrength(type, volume / PEAK_HOURS);
+  const strength = noiseStrength(net, type, volume / PEAK_HOURS);
   if (strength <= 0) return 0;
   const la = net.segLevelA[seg] ?? 0;
   const lb = net.segLevelB[seg] ?? 0;
   const tunnelA = la === LEVEL_TUNNEL;
   const tunnelB = lb === LEVEL_TUNNEL;
   if (tunnelA && tunnelB) return 0;
-  const radius = (NOISE[type] as { radius: number }).radius;
+  const radius = noiseOfType(net, type).radius;
   let t0 = 0;
   let t1 = 1;
   let reach = radius;
@@ -515,7 +520,7 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
     c = congestionPoints(l0 > l1 ? l0 : l1);
     // The bands this segment's figures may move in before its noise or congestion does (#569).
     const type = net.segType[seg] ?? 0;
-    const [nlo, nhi] = noiseBand(type, noiseStrength(type, (v0 + v1) / PEAK_HOURS));
+    const [nlo, nhi] = noiseBand(noiseOfType(net, type), noiseStrength(net, type, (v0 + v1) / PEAK_HOURS));
     const [clo, chi] = congestionBand(c);
     band[b] = nlo;
     band[b + 1] = nhi;

@@ -1,0 +1,119 @@
+{
+  "description": "Custom road types on seed 2026 (M5.6-06, #817). p1 makes a narrow one-way and p2 a boulevard, each from a width class and a row of slots. p1 builds a street, p2 a boulevard off its middle, which splits it, and p1 upgrades both halves of the street to the boulevard. Then p1 deletes the one-way, which no road uses. Credited with every milestone.",
+  "seed": 2026,
+  "untilTick": 60,
+  "credited": true,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "CreateRoadType",
+      "payload": {
+        "name": "Narrow one-way",
+        "class": "small",
+        "slots": [
+          "sidewalk-half",
+          "lane-forward",
+          "lane-forward",
+          "parking",
+          "sidewalk-half"
+        ]
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 2,
+      "playerId": "p2",
+      "type": "CreateRoadType",
+      "payload": {
+        "name": "Boulevard",
+        "class": "medium",
+        "slots": [
+          "sidewalk",
+          "parking",
+          "lane-backward",
+          "lane-forward",
+          "parking",
+          "sidewalk"
+        ]
+      }
+    },
+    {
+      "tick": 5,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4200,
+          "z": 4500
+        },
+        "to": {
+          "x": 4500,
+          "z": 4500
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 4,
+      "playerId": "p2",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4350,
+          "z": 4500
+        },
+        "to": {
+          "x": 4350,
+          "z": 4800
+        },
+        "type": "custom:2"
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "UpgradeRoad",
+      "payload": {
+        "segments": [
+          2,
+          3
+        ],
+        "type": "custom:2",
+        "ends": [
+          [
+            4200,
+            4500,
+            4350,
+            4500
+          ],
+          [
+            4350,
+            4500,
+            4500,
+            4500
+          ]
+        ],
+        "types": [
+          "street",
+          "street"
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "DeleteRoadType",
+      "payload": {
+        "type": "custom:1"
+      }
+    }
+  ],
+  "balance": "10530af1787e76fc",
+  "hash": "bea3406027b696c5"
+}

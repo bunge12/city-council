@@ -43,6 +43,7 @@
 
 import { NETWORK_ROAD, isSegment, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { ROAD_TYPES } from "../roads/balance";
+import { roadTypeOf } from "../roads/types";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import type { JobsState } from "../jobs/jobs";
@@ -271,7 +272,10 @@ export function loadOf(net: Readonly<RoadNetwork>, seg: number, period: number, 
     return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
   });
   periodHours ??= PERIODS.map((p) => TRAFFIC_BALANCE.periods.hours[p]);
-  const capacity = (capacityPerHour[2 * (net.segType[seg] ?? 0) + dir] ?? 0) * (periodHours[period] ?? 1);
+  const type = net.segType[seg] ?? 0;
+  // A custom type's lanes are worked out from its row; the built-in ones' are kept.
+  const perHour = type < ROAD_TYPES.length ? (capacityPerHour[2 * type + dir] ?? 0) : directionCapacity(net, type, dir);
+  const capacity = perHour * (periodHours[period] ?? 1);
   return capacity > 0 ? volume / capacity : 0;
 }
 
@@ -299,9 +303,15 @@ export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period
  */
 export function trafficCapacity(net: Readonly<RoadNetwork>, seg: number, period: number, dir: number): number {
   // Read from the balance on each call, as the assignment reads it, so a test that changes a capacity sees it here too.
-  const type = ROAD_TYPES[net.segType[seg] ?? 0];
+  const type = roadTypeOf(net, net.segType[seg] ?? 0);
   const name = PERIODS[period];
   return type && name ? directionLanes(type, dir) * type.capacityPerLane * TRAFFIC_BALANCE.periods.hours[name] : 0;
+}
+
+/** Vehicles an hour type number `type` of `net` carries in direction `dir`: its lanes that way times `capacityPerLane`. */
+function directionCapacity(net: Readonly<RoadNetwork>, type: number, dir: number): number {
+  const t = roadTypeOf(net, type);
+  return t ? directionLanes(t, dir) * t.capacityPerLane : 0;
 }
 
 /** An assignment landing in parts (assign.ts, #592): its job's start and land tick, and the parts it lands in, one a tick from the land tick. */

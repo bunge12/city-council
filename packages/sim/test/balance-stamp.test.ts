@@ -81,7 +81,8 @@ describe("the balance stamp", () => {
     // #812 moved it again: roads.json gained the width classes and each type's class and row of slots.
     // #812 moved it again: each type's width now comes from its class, so `width` left roads.json.
     // #813 moved it again: a road type's numbers now come from its slots, roads.json gained kinds, slot prices and width-priced demolition and bridges, and traffic.json lost its lists of road types.
-    expect(BALANCE_STAMP).toBe("177c1be771ca00db");
+    // #817 moved it again: roads.json gained the custom type numbers (base, most and name length).
+    expect(BALANCE_STAMP).toBe("10530af1787e76fc");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

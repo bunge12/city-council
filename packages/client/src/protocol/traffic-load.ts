@@ -5,7 +5,7 @@
 // each, for the road shaders (road-meshes.ts). The sim's assignment wrote
 // the figures; nothing here changes them.
 
-import { BACKWARD, FORWARD, ROAD_TYPES, TRAFFIC_DIRECTIONS, isRoadSegment, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, isRoadSegment, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
 import type { TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
 
@@ -21,7 +21,7 @@ export interface SegmentLoad {
 
 /** Whether segment `seg` of `state` is a one-way road, which is driven only from A to B. */
 export function isOneWay(state: Readonly<SimState>, seg: number): boolean {
-  return ROAD_TYPES[state.roads.segType[seg] ?? 0]?.oneWay ?? false;
+  return roadTypeOf(state.roads, state.roads.segType[seg] ?? 0)?.oneWay ?? false;
 }
 
 /** Segment `seg`'s load in `period` in direction `dir`, or null when it is not a road, has no figures yet (no assignment landed, or changed since), or is not driven that way. */

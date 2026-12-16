@@ -23,6 +23,7 @@ import {
   type RoadNetwork,
 } from "../src/roads/network";
 import { ROAD_BALANCE, ROAD_TYPES, checkRoadBalance, escalate, resolveRoadTypes, roadTypeIndex } from "../src/roads/balance";
+import { checkRoadTypeTable } from "../src/roads/types";
 
 /** Three nodes in an L, joined by two segments. */
 function lShape(): { net: RoadNetwork; a: number; b: number; c: number; ab: number; bc: number } {
@@ -226,10 +227,11 @@ describe("road network array growth", () => {
 });
 
 describe("road network shape", () => {
-  it("holds only typed arrays and the build order counter", () => {
+  it("holds only typed arrays, the build order counter and the custom type table", () => {
     const { net } = lShape();
     for (const [key, value] of Object.entries(net)) {
       if (key === "segOrderNext") expect(Number.isSafeInteger(value)).toBe(true);
+      else if (key === "types") expect(checkRoadTypeTable(value)).toBeNull();
       else expect(ArrayBuffer.isView(value), key).toBe(true);
     }
     expect(() => hashState(net)).not.toThrow();

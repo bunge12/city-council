@@ -1024,12 +1024,13 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   mirror.subscribe((update) => {
     if (update.kind === "snapshot" || update.roadSegs.length > 0 || update.cellChunks.length > 0) reservedWorld++;
     const plans = mirror.state?.plans;
-    if (!plans || update.kind === "snapshot") {
-      reservedPiecesShown = plans ? reservedPieces(plans) : new Float64Array(0);
+    const roads = mirror.state?.roads;
+    if (!plans || !roads || update.kind === "snapshot") {
+      reservedPiecesShown = plans && roads ? reservedPieces(roads, plans) : new Float64Array(0);
       return;
     }
     // A reservation switched on or off, or a reserved plan's roads changed: the chunks under the old and new ground are drawn again.
-    const pieces = reservedPieces(plans);
+    const pieces = reservedPieces(roads, plans);
     if (pieces === reservedPiecesShown) return;
     const same = pieces.length === reservedPiecesShown.length && pieces.every((v, i) => v === reservedPiecesShown[i]);
     const before = reservedPiecesShown;

@@ -32,6 +32,7 @@ import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { quadBoxInto } from "../zoning/shape";
 import { ITEM_GEOM, ITEM_ROAD, PLAN_ALIVE, PLAN_RESERVED, type PlanView } from "./plans";
 import { DerivedCache } from "../derived-cache";
+import { roadTypesOf, type HasRoadTypes } from "../roads/types";
 
 /** The side of the squares the pieces are filed in, metres. */
 const BUCKET = 64;
@@ -63,7 +64,7 @@ function itemKey(plans: PlanView, id: number): string {
 }
 
 /** The reserved ground of `plans`, worked out once per `PlanState`. */
-function reservedOf(plans: PlanView): Reserved {
+function reservedOf(net: HasRoadTypes, plans: PlanView): Reserved {
   const found = known.get(plans);
   if (found) return found;
   const reserved = (plan: number) => ((plans.planFlags[plan] ?? 0) & (PLAN_ALIVE | PLAN_RESERVED)) === (PLAN_ALIVE | PLAN_RESERVED);
@@ -77,7 +78,7 @@ function reservedOf(plans: PlanView): Reserved {
     if (items.has(key)) continue;
     const g = id * ITEM_GEOM;
     const at = (k: number) => plans.itemGeom[g + k] ?? 0;
-    const surface = plannedSurface(at(0), at(1), at(2), at(3), at(4), at(5), plans.itemType[id] ?? 0, plans.itemLevelA[id] ?? 0, plans.itemLevelB[id] ?? 0);
+    const surface = plannedSurface(roadTypesOf(net), at(0), at(1), at(2), at(3), at(4), at(5), plans.itemType[id] ?? 0, plans.itemLevelA[id] ?? 0, plans.itemLevelB[id] ?? 0);
     const n = surface.length / 8;
     items.set(key, [count, count + n]);
     parts.push(surface);
@@ -116,13 +117,13 @@ function reservedOf(plans: PlanView): Reserved {
 }
 
 /** Whether `plans` reserve any ground. */
-export function hasReserved(plans: PlanView): boolean {
-  return reservedOf(plans).pieces.length > 0;
+export function hasReserved(net: HasRoadTypes, plans: PlanView): boolean {
+  return reservedOf(net, plans).pieces.length > 0;
 }
 
 /** The surface pieces of every reserved road item of `plans`, eight floats each. For the client's overlay and for tests. */
-export function reservedPieces(plans: PlanView): Float64Array {
-  return reservedOf(plans).pieces;
+export function reservedPieces(net: HasRoadTypes, plans: PlanView): Float64Array {
+  return reservedOf(net, plans).pieces;
 }
 
 // Scratch for `cellReserved`, one call at a time. Not state.
@@ -134,7 +135,7 @@ const box = new Float64Array(4);
  * ground `plans` reserve. False at once when nothing is reserved.
  */
 export function cellReserved(index: CellIndex, plans: PlanView, seg: number, local: number): boolean {
-  const r = reservedOf(plans);
+  const r = reservedOf(index.net, plans);
   if (r.pieces.length === 0) return false;
   if (!cellQuadInto(index, seg, local, quad)) return false;
   quadBoxInto(quad, box);
@@ -164,7 +165,7 @@ export function cellReserved(index: CellIndex, plans: PlanView, seg: number, loc
  * cells. For tests and the client's overlay.
  */
 export function reservedCells(state: SimState): number[] {
-  const pieces = reservedPieces(state.plans);
+  const pieces = reservedPieces(state.roads, state.plans);
   return pieces.length === 0 ? [] : openCellsUnderPieces(syncCells(state), pieces);
 }
 
@@ -198,9 +199,9 @@ export function releaseReserved(state: SimState): void {
   if (before === now) return;
   lastSeen.set(state.buildings, now);
   if (before === undefined) return;
-  const was = reservedOf(before);
+  const was = reservedOf(state.roads, before);
   if (was.items.size === 0) return;
-  const is = reservedOf(now);
+  const is = reservedOf(state.roads, now);
   const freed: number[] = [];
   for (const [key, [from, to]] of was.items) {
     if (is.items.has(key)) continue;

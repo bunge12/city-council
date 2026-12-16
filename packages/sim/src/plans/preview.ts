@@ -50,7 +50,8 @@ import { creditLeft } from "../economy/loans";
 import { available, spendingRefusal } from "../economy/spend";
 import { roadUpkeepPerYear } from "../economy/upkeep";
 import { grantFor, payloadTypeLock, programFor, roadTypeLock } from "../progression/milestones";
-import { ROAD_BUILD, ROAD_TYPES } from "../roads/balance";
+import { ROAD_BUILD, ROAD_TYPES, ROAD_WIDTH_CLASSES, classWidth } from "../roads/balance";
+import { roadTypeOf, type HasRoadTypes } from "../roads/types";
 import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
 import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planSection, planUpgrade, segmentEnds, upgradeRoad, type BulldozeRoadPayload, type SectionCut, type UpgradeRoadPayload } from "../roads/edit";
 import { segmentQuad, type Quad } from "../roads/curve";
@@ -235,11 +236,11 @@ function levelKey(level: number): string | null {
 }
 
 /** The `BuildRoad` payload a road item stands for. */
-function roadPayload(row: Row): BuildRoadPayload {
+function roadPayload(net: HasRoadTypes, row: Row): BuildRoadPayload {
   const payload: BuildRoadPayload = {
     from: { x: at(row, GEOM), z: at(row, GEOM + 1) },
     to: { x: at(row, GEOM + 4), z: at(row, GEOM + 5) },
-    type: ROAD_TYPES[at(row, 4)]?.id ?? "",
+    type: roadTypeOf(net, at(row, 4))?.id ?? "",
   };
   if ((at(row, 2) & ITEM_CURVED) !== 0) payload.control = { x: at(row, GEOM + 2), z: at(row, GEOM + 3) };
   const level = at(row, 6);
@@ -251,20 +252,20 @@ function roadPayload(row: Row): BuildRoadPayload {
 }
 
 /** The `BulldozeRoad` payload a road removal stands for, or what an upgrade names besides its new type. */
-function stretchPayload(row: Row): BulldozeRoadPayload {
+function stretchPayload(net: HasRoadTypes, row: Row): BulldozeRoadPayload {
   const from = at(row, GEOM + 4);
   const to = at(row, GEOM + 5);
   const payload: BulldozeRoadPayload = {
     segments: [at(row, REF)],
     ends: [[at(row, GEOM), at(row, GEOM + 1), at(row, GEOM + 2), at(row, GEOM + 3)]],
-    types: [ROAD_TYPES[at(row, 5)]?.id ?? ""],
+    types: [roadTypeOf(net, at(row, 5))?.id ?? ""],
   };
   if (from !== 0 || to !== 1) payload.sections = [[from, to]];
   return payload;
 }
 
-function upgradePayload(row: Row): UpgradeRoadPayload {
-  return { ...stretchPayload(row), type: ROAD_TYPES[at(row, 4)]?.id ?? "" };
+function upgradePayload(net: HasRoadTypes, row: Row): UpgradeRoadPayload {
+  return { ...stretchPayload(net, row), type: roadTypeOf(net, at(row, 4))?.id ?? "" };
 }
 
 /** A refusal of an upgrade or removal as a plan item reads it: the stretch it names is gone or changed. */
@@ -293,7 +294,7 @@ function buildingStands(state: SimState, row: Row): boolean {
  * the shortest road a junction must leave, and a lot's depth, since a
  * building whose cells the road covers can stand that far back.
  */
-const READ_MARGIN = Math.max(...ROAD_TYPES.map((t) => t.width)) + ROAD_BUILD.mergeDistance + ROAD_BUILD.minLength + ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize;
+const READ_MARGIN = Math.max(...ROAD_WIDTH_CLASSES.classes.map((c) => classWidth(c.id))) + ROAD_BUILD.mergeDistance + ROAD_BUILD.minLength + ZONING_BALANCE.zoneDepthCells * ZONING_BALANCE.cellSize;
 
 function addBox(chunks: Set<number>, xs: readonly number[], zs: readonly number[], margin: number): void {
   const cell = (v: number) => Math.min(CHUNKS_PER_SIDE - 1, Math.max(0, Math.floor(v / CHUNK_SIZE)));
@@ -404,7 +405,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
   const removalClears = new Map<number, number[]>();
   for (const e of entries) {
     if (at(e.row, 1) !== ITEM_REMOVE_ROAD) continue;
-    const planned = planBulldoze(net, stretchPayload(e.row));
+    const planned = planBulldoze(net, stretchPayload(net, e.row));
     if (planned.ok) removalClears.set(e.id, bulldozeClearIds(state, planned.plan));
   }
   const buildingsOn = buildingsOnCellsBefore(state);
@@ -655,10 +656,10 @@ function stepItem(net: RoadNetwork, terrain: Terrain, given: Row, gridAge: { ord
     // A ramp's line is its dearer end's, as a new road's is.
     const levelA = isSegment(net, seg) ? (net.segLevelA[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
     const levelB = isSegment(net, seg) ? (net.segLevelB[seg] ?? LEVEL_GROUND) : LEVEL_GROUND;
-    const segType = ROAD_TYPES[net.segType[seg] ?? 0] ?? ROAD_TYPES[0];
+    const segType = roadTypeOf(net, net.segType[seg] ?? 0) ?? ROAD_TYPES[0];
     const level = segType && levelCostMultiplier(levelB, segType) > levelCostMultiplier(levelA, segType) ? levelB : levelA;
     if (kind === ITEM_UPGRADE) {
-      const planned = planUpgrade(net, terrain, upgradePayload(row));
+      const planned = planUpgrade(net, terrain, upgradePayload(net, row));
       if (!planned.ok) return { reason: stretchReason(planned.reason) };
       // A type locked until its milestone (M5-06).
       const locked = lock(planned.plan.type.id);
@@ -667,7 +668,7 @@ function stepItem(net: RoadNetwork, terrain: Terrain, given: Row, gridAge: { ord
       noteCut();
       return { reason: null, kind: "upgrade", type: planned.plan.type.index, level, cost: planned.plan.cost, length: planned.plan.length };
     }
-    const planned = planBulldoze(net, stretchPayload(row));
+    const planned = planBulldoze(net, stretchPayload(net, row));
     if (!planned.ok) return { reason: stretchReason(planned.reason) };
     bulldozeRoad(net, terrain, planned.plan);
     noteCut();
@@ -675,7 +676,7 @@ function stepItem(net: RoadNetwork, terrain: Terrain, given: Row, gridAge: { ord
   }
   const row = given;
   const grid = (at(row, 2) & ITEM_GRID) !== 0;
-  const planned = planRoad(net, terrain, roadPayload(row));
+  const planned = planRoad(net, terrain, roadPayload(net, row));
   if (!planned.ok) return { reason: planned.reason };
   const locked = lock(planned.plan.type.id);
   if (locked !== null) return { reason: locked };

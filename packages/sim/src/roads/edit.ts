@@ -50,7 +50,8 @@
 // Checks feed command validation, so only exact arithmetic (CLAUDE.md
 // rule 6). Lint enforces it in this folder.
 
-import { ROAD_BUILD, ROAD_TYPES, type RoadType } from "./balance";
+import { ROAD_BUILD, type RoadType } from "./balance";
+import { roadTypeAt, roadTypeById, roadTypeOf, type RoadTypeTable } from "./types";
 import { bridgeDeckLevel } from "./bridge";
 import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
@@ -137,7 +138,7 @@ export function segmentEnds(net: SegmentEndsNetwork, seg: number): SegmentEnds {
 
 /** Segment `seg`'s road type id now. */
 export function segmentTypeId(net: SegmentEndsNetwork, seg: number): string {
-  return ROAD_TYPES[net.segType[seg] ?? 0]?.id ?? "";
+  return roadTypeOf(net, net.segType[seg] ?? 0)?.id ?? "";
 }
 
 /** The rows `segmentEnds` and `segmentTypeId` read, so a read-only copy of the network can be passed. */
@@ -147,6 +148,7 @@ export interface SegmentEndsNetwork {
   readonly segB: ArrayLike<number>;
   readonly nodeX: ArrayLike<number>;
   readonly nodeZ: ArrayLike<number>;
+  readonly types: RoadTypeTable;
 }
 
 /** A bulldoze that passed every check, ready to apply. */
@@ -269,7 +271,7 @@ function asSeen(net: RoadNetwork, seg: number, ends: SegmentEnds, type: string):
 
 /** The road type at segment `seg`, which must be a road. */
 function typeAt(net: RoadNetwork, seg: number): RoadType {
-  return ROAD_TYPES[net.segType[seg] ?? 0] as RoadType;
+  return roadTypeAt(net, net.segType[seg] ?? 0);
 }
 
 /** `price` per metre of segment `seg` as type `type`: times its level's cost multiplier off the ground (`segmentCostMultiplier`). */
@@ -588,7 +590,7 @@ export function planUpgrade(net: RoadNetwork, terrain: Terrain, payload: unknown
   if (typeof types === "string") return { ok: false, reason: types };
   if (typeof payload["type"] !== "string") return { ok: false, reason: "UpgradeRoad needs a road type" };
   const id = payload["type"];
-  const type = ROAD_TYPES.find((t) => t.id === id);
+  const type = roadTypeById(net, id);
   if (!type) return { ok: false, reason: `There is no road type "${id}"` };
   if (!type.buildable) return { ok: false, reason: `${type.name}s cannot be built yet` };
   if (payload["level"] !== undefined) return { ok: false, reason: UPGRADE_KEEPS_LEVEL };
@@ -669,7 +671,7 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
   });
   const touched = new Set<number>();
   for (const ends of reaches.values()) for (const node of ends) touched.add(node);
-  const counted = (t: number) => isHighwayType(t) || isHighwayRampType(t);
+  const counted = (t: number) => isHighwayType(net, t) || isHighwayRampType(net, t);
   if (!counted(type.index) && ![...reaches.keys()].some((seg) => counted(net.segType[seg] ?? 0))) {
     // Neither to nor from a highway or a highway ramp: the counts the rule reads do not change.
     return false;
@@ -680,8 +682,8 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
     for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
       if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
       const t = reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0);
-      if (isHighwayType(t)) highways++;
-      else if (!isHighwayRampType(t)) others++;
+      if (isHighwayType(net, t)) highways++;
+      else if (!isHighwayRampType(net, t)) others++;
     }
     if (highwayJunctionBroken(highways, others)) return true;
   }

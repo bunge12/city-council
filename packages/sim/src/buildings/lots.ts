@@ -47,7 +47,7 @@ import { CELL_OPEN, cellSlotIn, columnStatus, nextColumn, nextColumnInto, syncCe
 import { CELL_RIGHT, ZONE_NONE, fromLocal, localIndex, type CellRef, type CellState } from "../zoning/cells";
 import { blockIndexOf, blockOnSide } from "../roads/blocks";
 import { NONE, type RoadNetwork } from "../roads/network";
-import { ROAD_TYPES } from "../roads/balance";
+import { ROAD_WIDTH_CLASSES, classWidth } from "../roads/balance";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { lotCorners, openCellsNear } from "../zoning/cell-index";
 import { BUILDINGS_BALANCE, WIDEST_LOT, typesFor, type BuildingType } from "./balance";
@@ -350,7 +350,7 @@ export function findLot(state: SimState, ref: CellRef): LotResult {
  * road's whole width and the zoning depth with two cells to spare is more
  * than enough. A geometric bound, not a balance number.
  */
-export const CELL_SLACK = Math.max(...ROAD_TYPES.map((t) => t.width)) + (ZONING_BALANCE.zoneDepthCells + 2) * ZONING_BALANCE.cellSize;
+export const CELL_SLACK = Math.max(...ROAD_WIDTH_CLASSES.classes.map((c) => classWidth(c.id))) + (ZONING_BALANCE.zoneDepthCells + 2) * ZONING_BALANCE.cellSize;
 
 /** Widens `reads`'s box to take in the box from (x0, z0) to (x1, z1). */
 export function readBox(reads: LotReads, x0: number, z0: number, x1: number, z1: number): void {

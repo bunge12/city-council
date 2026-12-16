@@ -16,7 +16,8 @@ import { moveMoney } from "../economy/budget";
 import type { SimState } from "../state";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { ROAD_TYPES } from "../roads/balance";
-import { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, ROAD_TYPE_UNLOCKS, unlockMilestone, type CostSharing, type Unlock } from "./balance";
+import { roadTypeById, type HasRoadTypes } from "../roads/types";
+import { COST_SHARING, DENSITY_UNLOCKS, MILESTONES, ROAD_KIND_UNLOCKS, unlockMilestone, type CostSharing, type Unlock } from "./balance";
 
 /**
  * The tick an entry of `SimState.milestones` holds for a milestone credited
@@ -168,8 +169,9 @@ export function checkMilestones(value: unknown, tick: number): string | null {
  * city milestone, at 10,000 residents". Every command that builds or
  * upgrades to a type checks this, beside the network checks in roads/.
  */
-export function roadTypeLock(state: Pick<SimState, "milestones">, typeId: string): string | null {
-  const unlock = ROAD_TYPE_UNLOCKS[typeId];
+export function roadTypeLock(state: Pick<SimState, "milestones"> & { readonly roads: HasRoadTypes }, typeId: string): string | null {
+  const type = roadTypeById(state.roads, typeId);
+  const unlock = type === undefined ? undefined : ROAD_KIND_UNLOCKS[type.kind];
   return unlock === undefined ? null : lockNote(state, unlock);
 }
 
@@ -204,7 +206,7 @@ export function grantFor(state: Pick<SimState, "milestones">, type: number, cost
  * it names none or an open one. The previews check it before the ground, so
  * a locked type is refused for its lock first.
  */
-export function payloadTypeLock(state: Pick<SimState, "milestones">, payload: unknown): string | null {
+export function payloadTypeLock(state: Pick<SimState, "milestones"> & { readonly roads: HasRoadTypes }, payload: unknown): string | null {
   if (typeof payload !== "object" || payload === null) return null;
   const type = (payload as Record<string, unknown>)["type"];
   return typeof type === "string" ? roadTypeLock(state, type) : null;

@@ -43,6 +43,7 @@ import {
   planItems,
   readItem,
   hasReserved,
+  checkRoadTypeTable,
   reservedSlots,
   prepareWaterMap,
   terrainOf,
@@ -510,7 +511,7 @@ export class SimMirror {
    * the copy. Empty until the first snapshot and while nothing is reserved.
    */
   reservedSlots(): number[] {
-    return this.current && hasReserved(this.current.plans) ? reservedSlots(this.current) : [];
+    return this.current && hasReserved(this.current.roads, this.current.plans) ? reservedSlots(this.current) : [];
   }
 
   /**
@@ -1023,6 +1024,13 @@ export class SimMirror {
       this.outOfStep();
       return;
     }
+    // And the road type table, when a custom type came or went (M5.6-06).
+    if (delta.roadTypes && checkRoadTypeTable(delta.roadTypes) !== null) {
+      this.outOfStep();
+      return;
+    }
+    // The table goes in before the roads, so new segments find their type.
+    if (delta.roadTypes) state.roads.types = delta.roadTypes;
     // Roads first: a delta whose rows do not fit the copy changes nothing.
     let roadChunks: readonly number[] = [];
     let roadNodes: readonly number[] = [];
