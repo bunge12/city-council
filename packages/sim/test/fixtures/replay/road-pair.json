@@ -1,0 +1,74 @@
+{
+  "description": "Pairs of roads on seed 2026 (M5.6-09, #820). p1 builds a one-way pair 2 m apart, p2 a curved avenue pair 6 m apart, and p1 a street pair 6 cells apart across the first pair, which it then undoes in one step.",
+  "seed": 2026,
+  "untilTick": 40,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoadPair",
+      "payload": {
+        "from": {
+          "x": 4200,
+          "z": 4500
+        },
+        "to": {
+          "x": 4600,
+          "z": 4500
+        },
+        "type": "oneWay",
+        "gap": 2
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 2,
+      "playerId": "p2",
+      "type": "BuildRoadPair",
+      "payload": {
+        "from": {
+          "x": 4200,
+          "z": 4800
+        },
+        "control": {
+          "x": 4500,
+          "z": 4800
+        },
+        "to": {
+          "x": 4500,
+          "z": 4600
+        },
+        "type": "avenue",
+        "gap": 6
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoadPair",
+      "payload": {
+        "from": {
+          "x": 4250,
+          "z": 4450
+        },
+        "to": {
+          "x": 4250,
+          "z": 4650
+        },
+        "type": "street",
+        "gap": 48
+      }
+    },
+    {
+      "tick": 25,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "Undo",
+      "payload": {}
+    }
+  ],
+  "balance": "48cea7329798bd7a",
+  "hash": "d2c5e2e90a0beed9"
+}

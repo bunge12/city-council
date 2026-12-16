@@ -142,6 +142,12 @@ export interface RoadBuildBalance {
    * this share of the asked-for block, it joins its neighbour instead.
    */
   gridMinBlockShare: number;
+  /**
+   * Narrowest gap between the edges of two roads built as a pair, metres
+   * (`BuildRoadPair`, M5.6-09). Wider where a road crossing the pair would
+   * leave a piece shorter than `minLength` between its two junctions.
+   */
+  pairMinGap: number;
 }
 
 /**
@@ -282,6 +288,7 @@ const BUILD_FIELDS = [
   "minAngleDegrees",
   "groundSampleStep",
   "bridgeClearance",
+  "pairMinGap",
 ] as const;
 /** Segments store the type in a Uint8Array. */
 const MAX_TYPES = 256;

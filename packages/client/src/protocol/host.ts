@@ -27,6 +27,7 @@ import {
   serializeSteps,
   step,
   submit,
+  rehearseDraft,
   rehearsePlan,
   segmentTrips,
   homeCommute,
@@ -525,7 +526,7 @@ export class SimHost {
         const before = drainRoadChanges(this.state.roads);
         if (before !== null) this.tripsKept.clear();
         this.unsentRoads = mergeRoadChanges(this.unsentRoads, before);
-        const result = rehearsePlan(this.state, message.plan, message.items);
+        const result = "draft" in message ? rehearseDraft(this.state, message.draft) : rehearsePlan(this.state, message.plan, message.items);
         drainRoadChanges(this.state.roads);
         this.send({ v: PROTOCOL_VERSION, type: "planRehearsal", id: message.id, tick: this.state.tick, result });
         return;

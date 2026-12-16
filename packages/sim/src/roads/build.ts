@@ -243,14 +243,14 @@ export function cosDegrees(degrees: number): number {
 
 const MIN_ANGLE_COS = cosDegrees(ROAD_BUILD.minAngleDegrees);
 
-function isPoint(value: unknown): value is BuildPoint {
+export function isPoint(value: unknown): value is BuildPoint {
   if (typeof value !== "object" || value === null) return false;
   const p = value as Record<string, unknown>;
   return Number.isFinite(p["x"]) && Number.isFinite(p["z"]);
 }
 
 /** The level a payload names, `fallback` when it names none, or the reason it cannot be read. */
-function readLevel(level: unknown, fallback: number): number | string {
+export function readLevel(level: unknown, fallback: number): number | string {
   if (level === undefined) return fallback;
   if (typeof level !== "string" || !Object.hasOwn(BUILD_LEVELS, level)) {
     return `A road's level must be one of ${Object.keys(BUILD_LEVELS).join(", ")}`;
@@ -418,7 +418,7 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
  * Whether a segment is on the layer the new road is built on, `level` at both
  * ends, and so can split or be split.
  */
-function onNewLayer(net: RoadNetwork, seg: number, level: number): boolean {
+export function onNewLayer(net: RoadNetwork, seg: number, level: number): boolean {
   return net.segNetwork[seg] === NEW_NETWORK && segmentAtLevel(net, seg, level);
 }
 
@@ -427,7 +427,7 @@ function onNewLayer(net: RoadNetwork, seg: number, level: number): boolean {
  * segment at that level there. A bridge's bank nodes sit on the ground, so a
  * ground road joins them too.
  */
-function nodeLevels(level: number): number {
+export function nodeLevels(level: number): number {
   return level === LEVEL_GROUND ? LEVELS_SURFACE : 1 << level;
 }
 

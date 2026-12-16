@@ -106,6 +106,8 @@ import {
   planPlaceLandmark,
   type LandmarkPlanResult,
   type PlaceLandmarkPayload,
+  type PlanItemInput,
+  type RehearsePlanMessage,
 } from "@city-council/sim";
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
@@ -759,9 +761,30 @@ export class SimMirror {
    * `subscribePlans` hear when an answer comes.
    */
   planPreview(plan: number, items?: readonly number[]): { preview: PlanPreview | { ok: false; reason: string }; current: boolean } | null {
+    return this.keptPreview(`${plan}:${items === undefined ? "all" : items.join(",")}`, plan, (id) => ({
+      v: PROTOCOL_VERSION,
+      type: "rehearsePlan",
+      id,
+      plan,
+      ...(items === undefined ? {} : { items: [...items] }),
+    }));
+  }
+
+  /**
+   * What a tool's draft, items that are not stored (M5.6-13), would cost
+   * against the copy, and which of them can be built, as `planPreview`
+   * gives a stored plan's: asked of the sim's `rehearseDraft` and kept by
+   * the items, so a draft regenerated to items it had before is answered at
+   * once. The answer's plan is -1 and each item's id its place in `draft`.
+   */
+  draftPreview(draft: readonly PlanItemInput[]): { preview: PlanPreview | { ok: false; reason: string }; current: boolean } | null {
+    const items = draft.map((item) => ({ ...item }));
+    return this.keptPreview(`draft:${JSON.stringify(items)}`, -1, (id) => ({ v: PROTOCOL_VERSION, type: "rehearsePlan", id, draft: items }));
+  }
+
+  private keptPreview(key: string, plan: number, ask: (id: number) => RehearsePlanMessage): { preview: PlanPreview | { ok: false; reason: string }; current: boolean } | null {
     const state = this.current;
     if (!state) return null;
-    const key = `${plan}:${items === undefined ? "all" : items.join(",")}`;
     let kept = this.rehearsals.get(key);
     if (kept) {
       // Newest used last, so the least used goes first.
@@ -780,7 +803,7 @@ export class SimMirror {
       const id = this.nextRehearsal++;
       kept.asked = id;
       this.asked.set(id, key);
-      this.transport.send({ v: PROTOCOL_VERSION, type: "rehearsePlan", id, plan, ...(items === undefined ? {} : { items: [...items] }) });
+      this.transport.send(ask(id));
     }
     const rehearsal = kept.rehearsal;
     if (rehearsal === null) return null;
@@ -879,6 +902,11 @@ export class SimMirror {
     for (const kept of this.rehearsals.values()) {
       const r = kept.rehearsal;
       if (!kept.current || !r) continue;
+      // A draft's refusal read no chunks it could name, and where its ends join depends on the roads: any road change may lift it.
+      if (kept.plan < 0 && !r.ok && roadChunks.length > 0) {
+        kept.current = false;
+        continue;
+      }
       if ((plans && rowsOf(kept.plan) !== kept.rows) || (r.ok && (r.chunks.some((c) => chunks.has(c)) || (this.current !== null && buildingsMatter(this.current, r, buildingIds))))) kept.current = false;
     }
   }
