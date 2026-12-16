@@ -197,10 +197,12 @@ export const STREET_PROPS = {
    * `species`' weights, `height` metres tall, by its dice.
    */
   trees: {
+    /** Metres between trees by the road's width class (M5.6-03). */
     spacing: {
-      balanced: { street: 15, avenue: 12, oneWay: 15 } as Readonly<Record<string, number>>,
-      high: { street: 10, avenue: 8, oneWay: 10 } as Readonly<Record<string, number>>,
+      balanced: { small: 15, medium: 12, large: 12 } as Readonly<Record<string, number>>,
+      high: { small: 10, medium: 8, large: 8 } as Readonly<Record<string, number>>,
     },
+    /** In a verge a whole slot wide, a tree stands in its middle; with none, `inset` onto the sidewalk. */
     inset: 0.8,
     fromLamp: 3,
     species: { locust: 0.6, plane: 0.4 },
@@ -213,7 +215,8 @@ export const STREET_PROPS = {
   },
   /** Fire hydrants, `inset` metres onto the sidewalk from the kerb, at least `fromLamp` along the road from a street light. */
   hydrants: {
-    spacing: { street: 76, avenue: 76, oneWay: 76 } as Readonly<Record<string, number>>,
+    /** Metres between hydrants, on any road with a sidewalk, and only on a sidewalk. */
+    spacing: 76,
     /** Where the first stands from node A, a share of the spacing, so they do not line up with the lights. */
     phase: 0.6,
     inset: 0.35,
@@ -225,10 +228,9 @@ export const STREET_PROPS = {
   },
   /**
    * Parked cars, a share of the spaces at each preset: on a drive or a pad (`drive`), in a car park's bay (`bay`),
-   * and along the kerb (`kerb`), every `kerbSlot` metres, `kerbGap` off the kerb. A road parks along its kerb only
-   * where its carriageway leaves room for a car beside the widest car in its outer lane (`kerbRoom`); today's road
-   * types leave none, so none does. Each is a model of `CARS.models` by its share and a paint of the theme's
-   * `cars.paints`.
+   * and along the kerb (`kerb`), in a bay `kerbSlot` metres long in the middle of a road's parking slot. A road
+   * with no parking slot parks no car along its kerb (M5.6-03), and no built-in type has one. Each is a model of
+   * `CARS.models` by its share and a paint of the theme's `cars.paints`.
    */
   parked: {
     share: {
@@ -236,7 +238,6 @@ export const STREET_PROPS = {
       high: { drive: 0.7, bay: 0.55, kerb: 0.45 },
     },
     kerbSlot: 6.5,
-    kerbGap: 0.25,
   },
   /** Built in chunks within `buildWithin` of the camera, and drawn within `drawWithin`, in the street band only. */
   buildWithin: 650,
@@ -409,7 +410,11 @@ export const ROADS = {
    * camera; a line is never thinner than the road.
    */
   cityLines: {
-    colours: { avenue: 0x5c5e63, highway: 0xe0563a, highwayRamp: 0xe0563a } as Readonly<Record<string, number>>,
+    /**
+     * By kind and class, not by slots (M5.6-03, `cityLineColour`): a highway or a ramp draws as a highway line, any
+     * other road of the medium or large class as an avenue line, and a small road draws none.
+     */
+    colours: { avenue: 0x5c5e63, highway: 0xe0563a },
     perMetre: 0.0013,
     /**
      * Most metres between two points along a line. Coarser than the surface:
@@ -492,7 +497,8 @@ export const ROADS = {
    * The arc is drawn as `steps` straight pieces.
    */
   corners: {
-    radius: { street: 6, avenue: 9, oneWay: 6, highway: 12, highwayRamp: 9 } as Readonly<Record<string, number>>,
+    /** By width class (M5.6-03): a wider road turns its corner on a wider kerb. */
+    radius: { small: 6, medium: 9, large: 12 } as Readonly<Record<string, number>>,
     radiusDefault: 6,
     maxCut: 14,
     steps: 6,
@@ -600,8 +606,12 @@ export const ROADS = {
    * lit.
    */
   lamps: {
-    spacing: { street: 34, avenue: 30, oneWay: 34, highway: 50, highwayRamp: 50 } as Readonly<Record<string, number>>,
-    bothSides: ["avenue", "highway"] as readonly string[],
+    /**
+     * Metres between lights by class, and on a highway or a ramp (M5.6-03, `lampStations`). They stand on both
+     * sides of a road of a class in `bothSides` and of a highway, and on alternate sides of a small road and a ramp.
+     */
+    spacing: { small: 34, medium: 30, large: 30, highway: 50 } as Readonly<Record<string, number>>,
+    bothSides: ["medium", "large"] as readonly string[],
     inset: 0.45,
     shoulder: 1.2,
     clear: 5,

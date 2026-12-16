@@ -31,7 +31,7 @@ import {
   type SimState,
   type Terrain,
 } from "@city-council/sim";
-import { ROADS } from "../src/render/config";
+import { ROADS, STREET_PROPS } from "../src/render/config";
 import { withoutDropped } from "../src/render/decor";
 import {
   MASK_GRASS,
@@ -405,7 +405,7 @@ describe("junctions", () => {
     // A street is 12 m wide, so the kerbs meet 6 m out, and each road gives
     // up a street's corner radius more for the rounded kerb. At 90 degrees
     // the arc's tangent length is its radius.
-    for (const t of j?.trims ?? []) expect(t).toBeCloseTo(6 + (ROADS.corners.radius["street"] ?? 0), 9);
+    for (const t of j?.trims ?? []) expect(t).toBeCloseTo(6 + (ROADS.corners.radius["small"] ?? 0), 9);
     const end = [0, 1, 2, 3].find((n) => net.nodeX[n] === 4250 && net.nodeZ[n] === 4550) ?? -1;
     expect(junctionAt(net, end)).toBeNull();
   });
@@ -650,7 +650,7 @@ describe("corners and tapers (issue 87)", () => {
       [[x - 100, z], [x + 100, z]],
       [[x, z - 100], [x, z + 100]],
     ]);
-    const r = ROADS.corners.radius["street"] ?? 0;
+    const r = ROADS.corners.radius["small"] ?? 0;
     // The sharp corner, 6 m out each way, is road now, and so is a point inside the arc.
     // (Points off the diagonal: the fan's triangles share an edge along it.)
     expect(covers(net, x + 6.3, z + 6.2)).toBe(1);
@@ -810,7 +810,7 @@ describe("corners and tapers (issue 87)", () => {
     const node = [0, 1, 2, 3, 4].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     const ring = junctionAt(net, node)?.ring ?? [];
     // On the arc, inside the junction but more than half a metre plus a mask cell from both strips.
-    const r = ROADS.corners.radius["street"] ?? 0;
+    const r = ROADS.corners.radius["small"] ?? 0;
     const px = x + 5 + r * 0.25;
     const pz = z + 5 + r * 0.25;
     expect(ringDistance(ring, px, pz)).toBe(0);
@@ -1073,7 +1073,7 @@ describe("sidewalks and street lights (issue 151)", () => {
     const street = city([[[4150, z], [4400, z], "street"]]);
     const s = lampsOf(street);
     const st = roadType("street");
-    const spacing = ROADS.lamps.spacing["street"] ?? 0;
+    const spacing = ROADS.lamps.spacing["small"] ?? 0;
     expect(s.length).toBe(Math.floor((250 - spacing / 2) / spacing) + 1);
     for (const l of s) {
       expect(Math.abs(Math.abs(l.z - z) - (carriageHalf(st) + ROADS.lamps.inset))).toBeLessThan(1e-3);
@@ -1946,6 +1946,38 @@ describe("a ramp leaving a highway along its length", () => {
     expect(verges).toBeGreaterThan(0);
   });
 
+  it("paints bay marks across a parking lane every kerb slot from node A, and none on a road with no parking", () => {
+    const state = createBareState(SEED);
+    const made = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: { name: "Boulevard", class: "medium", slots: ["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"] } });
+    if (!made.ok) throw new Error(made.reason);
+    step(state);
+    build(state, [x - 100, z], [x + 100, z], "custom:1");
+    build(state, [x - 100, z + 60], [x + 100, z + 60], "street");
+    const { positions: p, colors, indices } = buildRoadChunk(state.roads, terrain, chunkAt(x, z), [0, 1], []).markings;
+    const white = linearRgb(ROADS.markings.white);
+    const slot = STREET_PROPS.parked.kerbSlot;
+    /** Painted quads short along the road and as wide as a parking row, by the x of their middle and the z of each edge. */
+    const marks: { x: number; z0: number; z1: number }[] = [];
+    for (let k = 0; k + 5 < indices.length; k += 6) {
+      const vs = [0, 1, 2, 3, 4, 5].map((v) => indices[k + v] ?? 0);
+      if (!vs.every((v) => white.every((c, i) => Math.abs((colors[v * 3 + i] ?? 0) - c) < 1e-6))) continue;
+      const xs = vs.map((v) => p[v * 3] ?? 0);
+      const zs = vs.map((v) => p[v * 3 + 2] ?? 0);
+      const along = Math.max(...xs) - Math.min(...xs);
+      const across = Math.max(...zs) - Math.min(...zs);
+      if (along < 0.5 && Math.abs(across - 3) < 1e-3) marks.push({ x: (Math.max(...xs) + Math.min(...xs)) / 2, z0: Math.min(...zs), z1: Math.max(...zs) });
+    }
+    expect(marks.length).toBeGreaterThan(10);
+    for (const m of marks) {
+      // Across the boulevard's parking rows, 3 to 6 m either side of its centre line; none on the street.
+      expect(Math.abs(Math.abs((m.z0 + m.z1) / 2 - z) - 4.5)).toBeLessThan(1e-3);
+      // Each is centred a whole number of slots from node A.
+      const t = m.x - (x - 100);
+      expect(Math.abs(t / slot - Math.round(t / slot))).toBeLessThan(1e-3);
+    }
+    expect(new Set(marks.map((m) => Math.sign((m.z0 + m.z1) / 2 - z))).size).toBe(2);
+  });
+
   it("paints a highway ramp's yellow edge line on the left of its traffic and the white one on its right", () => {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
@@ -2046,6 +2078,37 @@ describe("a ramp leaving a highway along its length", () => {
       ] as const) {
         // From where the line meets the other half's to 8 metres along this one, the line is painted throughout.
         for (let u = from; u < 8; u += 0.25) {
+          const px = x + h.dx * u - h.dz * o;
+          const pz = z + h.dz * u + h.dx * o;
+          if (!tris.some((t) => inside(t, px, pz))) missed++;
+        }
+      }
+    }
+    expect(missed).toBe(0);
+  });
+
+  it("carries the concrete median across a bend in a highway, unbroken by the wedge's asphalt", () => {
+    const { net, node } = bent(44, "ground", false);
+    const median = linearRgb(ROADS.strips.median);
+    const tris: number[][] = [];
+    for (const chunk of new Set([chunkAt(x - 5, z + 5), chunkAt(x + 5, z - 5)])) {
+      const { positions: p, colors, indices } = buildRoadChunk(net, terrain, chunk, roadSegmentsAt(net, node), [node]).surface;
+      const is = (i: number) => median.every((v, k) => Math.abs((colors[i * 3 + k] ?? 0) - v) < 1e-6);
+      for (let k = 0; k < indices.length; k += 3) {
+        const vs = [0, 1, 2].map((v) => indices[k + v] ?? 0);
+        if (vs.every(is)) tris.push(vs.flatMap((v) => [p[v * 3] ?? 0, p[v * 3 + 2] ?? 0]));
+      }
+    }
+    const len = Math.hypot(250, 44);
+    const halves = [
+      { dx: -1, dz: 0 },
+      { dx: 250 / len, dz: -44 / len },
+    ];
+    let missed = 0;
+    // Across the median, short of its edges, from the node to 6 metres along each half.
+    for (const h of halves) {
+      for (const o of [-1.2, 0, 1.2]) {
+        for (let u = 0.05; u < 6; u += 0.25) {
           const px = x + h.dx * u - h.dz * o;
           const pz = z + h.dz * u + h.dx * o;
           if (!tris.some((t) => inside(t, px, pz))) missed++;
