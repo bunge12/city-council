@@ -22,7 +22,8 @@ import { frames, openCity } from "./helpers";
 type Vec3 = readonly [number, number, number];
 declare const window: {
   cityCouncil: {
-    mirror: { state: { tick: number; buildings: { flags: Uint8Array; builtAt: Float64Array }; log: { type: string }[] } | null };
+    mirror: { state: { tick: number; buildings: { flags: Uint8Array; builtAt: Float64Array }; budget: { treasury: number }; log: { type: string }[] } | null };
+    sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
     view: Promise<{ cellStats(): { marked: number; pending: number; visible: boolean } | null }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void };
@@ -169,6 +170,47 @@ test("a road through a row of houses marks and counts them before the click, and
   await page.mouse.move(640, 20);
   await frames(page, 6);
   await attach(page, testInfo, "after the click the houses are gone");
+});
+
+test("widening a street of houses to an avenue marks and counts them, prices them, and takes them on the click (M5.6-05)", async ({ page }, testInfo) => {
+  const { state, houses } = houseCity();
+  await openCity(page, state, { name: "Houses" });
+  await look(page, 4300, 4560, 260);
+  expect(await live(page)).toHaveLength(houses);
+  // Paused, so nothing else moves money or builds while the upgrade is checked.
+  expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
+
+  // V turns on the upgrade tool, X picks the avenue, and Shift takes the whole street.
+  await page.keyboard.press("KeyV");
+  await page.keyboard.press("KeyX");
+  await expect(page.locator("#upgrade-tool")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.down("Shift");
+  await moveTo(page, 4300, 4600);
+  const readout = page.locator("#edit-readout");
+  await expect(readout).toHaveAttribute("data-kind", "upgrade");
+  await expect(readout).toHaveAttribute("data-ok", "true");
+  // Another width class: every house beside the street goes, each with its two residents.
+  await expect(readout).toHaveAttribute("data-clears", String(houses));
+  await expect(page.locator("#edit-clears")).toHaveText(`Clears ${houses} buildings, ${houses * 2} residents`);
+  expect(await page.evaluate(() => document.body.dataset["buildingsToClear"])).toBe(String(houses));
+  const price = Number(await readout.getAttribute("data-price"));
+  const compensation = Number(await readout.getAttribute("data-compensation"));
+  expect(compensation).toBeGreaterThan(0);
+  await expect(page.locator("#edit-split")).toContainText("compensation");
+  await attach(page, testInfo, "the upgrade's preview marks the houses beside the street and prices them");
+  if (process.env["UPGRADE_LOTS_EVIDENCE_DIR"]) writeFileSync(`${process.env["UPGRADE_LOTS_EVIDENCE_DIR"]}/1-hover.png`, await page.screenshot());
+
+  const treasury = await page.evaluate(() => window.cityCouncil.mirror.state?.budget.treasury ?? 0);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(async () => (await live(page)).length, { timeout: 30_000 }).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.cityCouncil.mirror.state?.budget.treasury ?? 0)).toBe(treasury - price);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(640, 20);
+  await frames(page, 6);
+  await attach(page, testInfo, "after the click the houses are gone and the street is an avenue");
+  if (process.env["UPGRADE_LOTS_EVIDENCE_DIR"]) writeFileSync(`${process.env["UPGRADE_LOTS_EVIDENCE_DIR"]}/2-after.png`, await page.screenshot());
 });
 
 test("the grid tool refuses a rectangle whose streets would clear buildings, and builds nothing", async ({ page }, testInfo) => {

@@ -60,6 +60,7 @@ import {
   type CommandResult,
   type SegmentEnds,
   type UpgradePlan,
+  upgradeCapReason,
   type RoadNetwork,
   type RoadType,
   type Quad,
@@ -218,6 +219,9 @@ export function previewEdit(
   if (!result.ok) return { ...base, ...none, ok: false, reason: result.reason };
   const { length, cost } = result.plan;
   const clears = money ? money.clears(result.plan) : null;
+  // One change takes at most as many buildings as one bulldoze, and the sim refuses it with the count (M5.6-05).
+  const cap = clears ? upgradeCapReason(clears.ids.length) : null;
+  if (cap !== null) return { ...base, ...none, ok: false, reason: cap };
   const { price, refusal } = money ? money.price(cost, clears, result.plan.type.index) : { price: cost, refusal: null };
   return { ...base, ok: true, reason: null, length, cost, demolition: 0, refund: 0, price, refusal, clears };
 }

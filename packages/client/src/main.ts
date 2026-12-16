@@ -2465,9 +2465,12 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // The buildings the road or the grid would clear, those of roads and grids in flight, and the building under the pointer.
     const liveClears = live?.ok ? live : null;
     const gridClearsNow = gridNow?.ok ? gridNow : null;
+    // An upgrade to another width takes the buildings beside it (M5.6-05): marked as a road's are, and kept as sent.
+    const upgradeClearsNow = editNow?.ok && editNow.kind === "upgrade" ? editNow : null;
     const sent = [
       ...useUi.getState().roadPending.filter((p) => !p.plan).map((p) => p.preview),
       ...useUi.getState().gridPending.filter((p) => !p.plan).map((p) => p.preview),
+      ...useUi.getState().editPending.filter((p) => p.preview.kind === "upgrade").map((p) => p.preview),
       ...razePending.filter((p) => !p.plan).map((p) => bulldozeClearsOf(p.preview)),
     ];
     const razeShown = razeNow?.ok ? razeNow : null;
@@ -2533,15 +2536,15 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const underShown = planShown ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
-    document.body.dataset["buildingsToClear"] = String((liveClears?.clears?.ids.length ?? 0) + (gridClearsNow?.clears?.ids.length ?? 0));
+    document.body.dataset["buildingsToClear"] = String((liveClears?.clears?.ids.length ?? 0) + (gridClearsNow?.clears?.ids.length ?? 0) + (upgradeClearsNow?.clears?.ids.length ?? 0));
     buildingMarks.show(
       () => ({
-        clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? []), ...takes.ids]),
+        clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? []), ...(upgradeClearsNow?.clears?.ids ?? []), ...takes.ids]),
         pending: sent.flatMap(lotsWhenSent),
         hover: under?.corners ?? null,
         bulldoze: lotsOf(razeShown?.buildings ?? []),
       }),
-      `${previewId(liveClears)},${previewId(gridClearsNow)}|${sent.map(previewId).join(",")}|${under?.id ?? "-"}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
+      `${previewId(liveClears)},${previewId(gridClearsNow)},${previewId(upgradeClearsNow)}|${sent.map(previewId).join(",")}|${under?.id ?? "-"}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
     );
     // The debug route tool's route, under nothing else the tools draw.
     const route = useUi.getState().routeResult;
