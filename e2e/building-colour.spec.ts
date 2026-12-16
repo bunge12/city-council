@@ -42,11 +42,17 @@ const SAMPLES = 12;
  * blocks' median was 140, every block in its zone's colour. The boxes cannot keep a tower's parapets and crowns, and
  * a block keeps neither the shadows nor the occlusion the boxes give each other, so a few buildings move further:
  * the worst is reported, not held.
+ *
+ * The box-flat median is 35, not 25, since #812 (#838) widened streets to 12 m: downtown regrew on narrower blocks,
+ * 43 buildings where there were 64, and a different building stands on most lots. Its median went from 18.5 to 25.7
+ * at High with no change to how a box or a block is drawn (#843). The figure is the same on every runner, and a
+ * building's own move ranges from 2 to 118, so a median over 43 of them shifts with which buildings grow where. 35
+ * still holds a block to its building's colour, far under the zones' 140.
  */
 const LIMITS: Record<string, { median: number; p90: number }> = {
   "full-simple": { median: 8, p90: 15 },
   "simple-box": { median: 10, p90: 20 },
-  "box-flat": { median: 25, p90: 80 },
+  "box-flat": { median: 35, p90: 80 },
 };
 
 const midZ = (DOWNTOWN.z0 + DOWNTOWN.z1) / 2;

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { canvasShot, openCity, settle } from "./helpers";
-import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, differingPixels, query } from "./look-lab";
+import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, carsStand, differingPixels, query } from "./look-lab";
 import { labCityFile } from "./look-lab-city";
 import { labCityScenes, type Vec3 } from "./look-lab-scenes";
 
@@ -13,7 +13,9 @@ import { labCityScenes, type Vec3 } from "./look-lab-scenes";
 // With the clock frozen by the test switch (LOOK_LAB_STATE), two frames a
 // second apart are the same picture; with the clock a second on, the water
 // has moved. The clock is moved through the test hook, not by waiting, so
-// what moves does not hang on the runner's speed. In the evidence project,
+// what moves does not hang on the runner's speed. As in the look lab, the
+// pictures wait for the view's cars to fill and hold, so a car that fills in
+// late is not taken for the water moving (#843). In the evidence project,
 // headed, as the look lab: a headless page's screenshots leave out a WebGPU
 // canvas.
 
@@ -25,6 +27,7 @@ declare const window: {
       scene: { getObjectByName(name: string): { visible: boolean; children: unknown[] } | undefined };
     }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
+    resetCars(): void;
     freezeClock(at?: number): void;
     motionClock(): { seconds: number; frozen: boolean } | null;
   };
@@ -74,7 +77,15 @@ for (const backend of BACKENDS) {
         const opened = await openCity(page, bytes, { query: query(backend, c.preset), name: "Water", timeout: 180_000 });
         expect(opened).toBe(backend.name);
         await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 300_000 });
-        await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [shore.position, shore.target] as const);
+        await page.evaluate(
+          async ([p, t]) => {
+            (await window.cityCouncil.camera).rig.setPose(p, t);
+            window.cityCouncil.resetCars();
+          },
+          [shore.position, shore.target] as const,
+        );
+        await settle(page);
+        await carsStand(page);
         await settle(page);
 
         const now = await drawn(page);
