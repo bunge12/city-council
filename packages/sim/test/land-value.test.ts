@@ -418,7 +418,7 @@ describe("land value over time", () => {
     const live = town(30);
     while (live.tick < 31 * DAY - 2) step(live);
     // A grid of streets big enough to settle over several ticks, past the month's first tick, on open ground south of the town: a grid never demolishes (M4-09).
-    ok(live, command("BuildRoadGrid", { origin: { x: 4100, z: 4720 }, along: { x: 4100 + 6 * 96, z: 4720 }, across: { x: 4100, z: 4720 + 2 * 96 }, depth: 86, width: 86, type: "street" }));
+    ok(live, command("BuildRoadGrid", { origin: { x: 4100, z: 4720 }, along: { x: 4100 + 6 * 96, z: 4720 }, across: { x: 4100, z: 4720 + 2 * 96 }, depth: 84, width: 84, type: "street" }));
     expect(live.cellsReadyAt).toBeGreaterThan(31 * DAY + 1);
     while (live.tick < 31 * DAY) step(live);
     expect(live.centre.due).toBe(31 * DAY);

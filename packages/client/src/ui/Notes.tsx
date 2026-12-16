@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { FILE_NOTE_MS } from "./config";
 import { useSaveStatus } from "./hooks";
 import { useGraphics, useUi } from "./store";
@@ -37,6 +37,9 @@ export function Notes() {
 
   const saveProblem = status ? [status.problem, status.saveError].filter(Boolean).join(" ") || null : null;
   const elsewhere = status?.openElsewhere ?? false;
+  // The notice stays until the player closes it: it says what happened to their city once.
+  const [closedNotice, setClosedNotice] = useState<string | null>(null);
+  const notice = status?.notice && status.notice !== closedNotice ? status.notice : null;
 
   return (
     <section className="notes" aria-label="Notes">
@@ -53,6 +56,12 @@ export function Notes() {
         </div>
       </div>
       <Note id="save-problem" text={saveProblem} problem />
+      <div className="note dismissible" hidden={notice === null}>
+        <p id="open-notice" role="status">{notice}</p>
+        <button type="button" className="close" aria-label="Close the note" title="Close" onClick={() => setClosedNotice(notice)}>
+          ×
+        </button>
+      </div>
       <Note id="storage-note" text={storageNote} />
       <Note id="file-problem" text={fileProblem} problem />
       <div className="note dismissible" hidden={fileNote === null}>

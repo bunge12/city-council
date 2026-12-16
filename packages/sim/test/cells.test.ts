@@ -141,9 +141,9 @@ describe("cells along a road", () => {
     const cells = cellsOf(state, seg);
     expect(cells).toHaveLength(24 * 2 * DEPTH);
     expect(cells.every((c) => c.status === CELL_OPEN)).toBe(true);
-    // Running east, the left is north. A street is 10 m wide.
-    expect(cellCorners(state, { segment: seg, side: CELL_LEFT, place: 0, depth: 0 })).toEqual([4200, 4595, 4208, 4595, 4208, 4587, 4200, 4587]);
-    expect(cellCorners(state, { segment: seg, side: CELL_RIGHT, place: 23, depth: 5 })).toEqual([4384, 4645, 4392, 4645, 4392, 4653, 4384, 4653]);
+    // Running east, the left is north. A street is 12 m wide (M5.6-01).
+    expect(cellCorners(state, { segment: seg, side: CELL_LEFT, place: 0, depth: 0 })).toEqual([4200, 4594, 4208, 4594, 4208, 4586, 4200, 4586]);
+    expect(cellCorners(state, { segment: seg, side: CELL_RIGHT, place: 23, depth: 5 })).toEqual([4384, 4646, 4392, 4646, 4392, 4654, 4384, 4654]);
     expect(cellCorners(state, { segment: seg, side: CELL_RIGHT, place: 24, depth: 0 })).toBeNull();
     // State holds an unzoned zone and density for each.
     expect(cells.every((c) => state.cells.zone[c.slot] === 0 && state.cells.density[c.slot] === 0)).toBe(true);
@@ -275,14 +275,14 @@ describe("cells along a road", () => {
 });
 
 describe("roads competing for ground", () => {
-  /** Two parallel streets, edges 32 m (four cells) apart: the north one at z 4600, the south one at 4642. */
+  /** Two parallel streets, edges 32 m (four cells) apart: the north one at z 4600, the south one at 4644. */
   const NORTH: [[number, number], [number, number]] = [
     [4200, 4600],
     [4392, 4600],
   ];
   const SOUTH: [[number, number], [number, number]] = [
-    [4200, 4642],
-    [4392, 4642],
+    [4200, 4644],
+    [4392, 4644],
   ];
 
   function check(state: SimState, older: number, younger: number, olderFacing: number, youngerFacing: number): void {
@@ -350,8 +350,8 @@ describe("roads competing for ground", () => {
         origin: { x: 4200, z: 4500 },
         along: { x: 4200 + 3 * 96, z: 4500 },
         across: { x: 4200, z: 4500 + 3 * 96 },
-        depth: 86,
-        width: 86,
+        depth: 84,
+        width: 84,
         type: "street",
       }),
     );
@@ -506,7 +506,7 @@ describe("keeping cells current", () => {
     expect(placesAlong(state.roads, west)).toBe(12);
     expect(placesAlong(state.roads, east)).toBe(12);
     const straddling = { segment: east, side: CELL_LEFT, place: 0, depth: 0 };
-    expect(cellCorners(state, straddling)).toEqual([4296, 4595, 4304, 4595, 4304, 4587, 4296, 4587]);
+    expect(cellCorners(state, straddling)).toEqual([4296, 4594, 4304, 4594, 4304, 4586, 4296, 4586]);
     expect(cellsOf(state, east).filter((c) => c.place === 0).every((c) => c.status === CELL_ROAD)).toBe(true);
     expect(rebuilt(state)).toEqual(cellStatuses(state));
     // Undo puts the road back whole, every zone with it.
@@ -568,8 +568,8 @@ describe("keeping cells current", () => {
         origin: { x: 4450, z: 4650 },
         along: { x: 4450 + 2 * 96, z: 4650 },
         across: { x: 4450, z: 4650 + 2 * 96 },
-        depth: 86,
-        width: 86,
+        depth: 84,
+        width: 84,
         type: "street",
       }),
     );
@@ -635,7 +635,7 @@ describe("keeping cells current", () => {
         const ox = R(4150, 4400, 8);
         const oz = R(4450, 4700, 8);
         const k = 1 + Math.floor(rnd() * 3);
-        c = command("BuildRoadGrid", { origin: { x: ox, z: oz }, along: { x: ox + k * 96, z: oz }, across: { x: ox, z: oz + k * 96 }, depth: 86, width: 86, type: "street" });
+        c = command("BuildRoadGrid", { origin: { x: ox, z: oz }, along: { x: ox + k * 96, z: oz }, across: { x: ox, z: oz + k * 96 }, depth: 84, width: 84, type: "street" });
       } else if (r < 0.75) c = bulldoze([segs[Math.floor(rnd() * segs.length)] ?? 0]);
       else if (r < 0.87) c = upgrade(["street", "avenue", "oneWay"][Math.floor(rnd() * 3)] ?? "street", [segs[Math.floor(rnd() * segs.length)] ?? 0]);
       else c = undo();
@@ -711,8 +711,8 @@ describe("settling a big change over a few ticks", () => {
       origin: { x: 4200, z: 4500 },
       along: { x: 4200 + 4 * 96, z: 4500 },
       across: { x: 4200, z: 4500 + 4 * 96 },
-      depth: 86,
-      width: 86,
+      depth: 84,
+      width: 84,
       type: "street",
     });
 
@@ -811,8 +811,8 @@ describe("settling a big change over a few ticks", () => {
         origin: { x: 4248, z: 4548 },
         along: { x: 4248 + 3 * 96, z: 4548 },
         across: { x: 4248, z: 4548 + 3 * 96 },
-        depth: 86,
-        width: 86,
+        depth: 84,
+        width: 84,
         type: "street",
       }),
     );

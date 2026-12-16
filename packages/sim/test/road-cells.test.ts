@@ -132,7 +132,7 @@ describe("the cells a new grid would open", () => {
   it("are the open cells of its streets once built, across a street already there", () => {
     const state = createState(SEED);
     ok(state, command("BuildRoad", roadPayload([4200, 4600], [4392, 4600])));
-    const payload = { origin: { x: 4248, z: 4520 }, along: { x: 4344, z: 4520 }, across: { x: 4248, z: 4680 }, depth: 70, width: 86, type: "street" };
+    const payload = { origin: { x: 4248, z: 4520 }, along: { x: 4344, z: 4520 }, across: { x: 4248, z: 4680 }, depth: 68, width: 84, type: "street" };
     const plan = planRoadGrid(state.roads, terrainOf(state.seed), payload);
     if (!plan.ok) throw new Error(plan.reason);
     const hash = hashState(state);

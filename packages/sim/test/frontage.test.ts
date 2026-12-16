@@ -10,10 +10,10 @@ import { submit } from "./seen-ends";
 // between roads of one age.
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000)
-// (build-road.test.ts). A street is 10 m wide.
+// (build-road.test.ts). A street is 12 m wide (M5.6-01).
 const SEED = 2026;
 const CELL = ZONING_BALANCE.cellSize;
-const ROAD = 10;
+const ROAD = 12;
 const OX = 4104;
 const OZ = 4408;
 const WIDTH_M = (cells: number) => cells * CELL;

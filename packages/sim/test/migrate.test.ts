@@ -356,7 +356,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(50);
+    expect(SNAPSHOT_VERSION).toBe(51);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1296,7 +1296,7 @@ describe("migrateState", () => {
     const { period, ...rest } = output;
     const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
     // Version 50 (#605) adds the rebuild's start, -1, and no dirty rebuild.
-    expect(migrated).toEqual({ ...v47, version: 50, travelStart: -1, travelDirty: false, travelGraph: null, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
+    expect(migrated).toEqual({ ...v47, version: 51, travelStart: -1, travelDirty: false, travelGraph: null, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
     expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
     // Nothing lands before that tick, and the whole of it lands on it.
     while (migrated.tick < land) step(migrated);
@@ -1319,7 +1319,7 @@ describe("migrateState", () => {
     // Saved by a build before #605 while a rebuild ran.
     const v49 = { ...rest, version: 49, travelReadyAt: state.tick + 50 };
     const migrated = migrateState(v49);
-    expect(migrated).toEqual({ ...v49, version: 50, travelStart: -1, travelDirty: false, travelGraph: null });
+    expect(migrated).toEqual({ ...v49, version: 51, travelStart: -1, travelDirty: false, travelGraph: null });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
     // A road a few ticks on, past any start steps, marks it dirty: the ready tick holds.
     for (let k = 0; k < 4; k++) step(migrated);

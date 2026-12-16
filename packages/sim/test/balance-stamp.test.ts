@@ -79,7 +79,8 @@ describe("the balance stamp", () => {
     // #486 moved it again: demand.json's commute neutral figure went from 300 to 600 seconds and its scale from 600 to 1,200.
     // #646 moved it again: buildings.json's bulldozeMaxBuildings went from 1,000 to 500.
     // #812 moved it again: roads.json gained the width classes and each type's class and row of slots.
-    expect(BALANCE_STAMP).toBe("15085de355837443");
+    // #812 moved it again: each type's width now comes from its class, so `width` left roads.json.
+    expect(BALANCE_STAMP).toBe("9c99519626e7cb59");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

@@ -40,6 +40,8 @@ export interface SaverOptions {
   logPagesStored?: number;
   loadedFrom: LoadedFrom;
   problem: string | null;
+  /** Something the player should know about the city that opened, such as buildings an old save lost to the wider roads (#812). */
+  notice?: string | null;
   /** Wall clock, for the last-saved time. */
   wallClock: () => number;
   /** Makes the id of an imported city. */
@@ -72,7 +74,7 @@ export class Saver {
     this.options = options;
     this.logPagesStored = options.logPagesStored ?? 0;
     this.cityName = options.city.name;
-    const { host, city, loadedFrom, problem, elsewhere } = options;
+    const { host, city, loadedFrom, problem, notice = null, elsewhere } = options;
     this.status = {
       city: { ...city, seed: host?.seed ?? elsewhere?.seed ?? 0 },
       openElsewhere: host === null,
@@ -80,6 +82,7 @@ export class Saver {
       loadedTick: host?.tick ?? elsewhere?.tick ?? 0,
       lastSave: null,
       problem,
+      notice,
       saveError: null,
       cities: [],
     };

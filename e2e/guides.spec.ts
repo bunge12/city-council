@@ -45,7 +45,7 @@ test.use({ viewport: { width: 1280, height: 800 } });
 test.setTimeout(120_000);
 
 const terrain = generateTerrain(SEED);
-const STREET_WIDTH = 10;
+const STREET_WIDTH = 12;
 
 /** A city with one street west to east, from (4220, 4600) to (4524, 4600), as a city file. */
 function streetCity(): Buffer {

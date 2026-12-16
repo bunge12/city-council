@@ -100,8 +100,8 @@ function grid(state: SimState, z0: number): void {
     origin: { x: X0, z: z0 },
     along: { x: X0 + COLS * SPACING, z: z0 },
     across: { x: X0, z: z0 + ROWS * SPACING },
-    depth: SPACING - 10,
-    width: SPACING - 10,
+    depth: SPACING - 12,
+    width: SPACING - 12,
     type: "street",
   });
 }
@@ -137,7 +137,7 @@ export function walkthroughCity(): SimState {
     for (const x of [OVER_X, FAR_X]) send(state, "BuildRoad", { from: { x, z: CROSS_STREET.north }, to: { x, z: CROSS_STREET.south }, type: "street" });
     zoneDistrict(state, OFFICES_Z, "office");
     zoneDistrict(state, TOWERS_Z, "residential");
-    const half = 5 + (HOUSE_DEPTH * 8) / 2;
+    const half = 6 + (HOUSE_DEPTH * 8) / 2;
     // In two halves along the street: a zone stroke is at most 256 m a side.
     const middle = (HOUSE_STREET.x0 + HOUSE_STREET.x1) / 2;
     for (const side of [-1, 1]) {

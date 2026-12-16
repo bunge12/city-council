@@ -75,15 +75,15 @@ describe("tool settings from zoning.json", () => {
       guides: { ...tools.DEFAULT_GUIDES, lines: false, offset, cells: false },
       free: false,
       gridStep: terrain.spacing,
-      roadWidth: 10,
+      roadWidth: 12,
     });
-    // One strip of 4 cells of 10 m between the road edges: 40 m, plus half of each road.
-    const one = 4 * 10 + 5 + 5;
+    // One strip of 4 cells of 10 m between the road edges: 40 m, plus half of each 12 m road.
+    const one = 4 * 10 + 6 + 6;
     const s = tools.snapPoint(4400, 4600 + one + 3, ctx(null, true));
     expect(s.kind).toBe("offset");
     expect(s.z).toBeCloseTo(4600 + one, 6);
     // Two strips: 80 m between the edges.
-    expect(tools.snapPoint(4400, 4600 + 2 * 40 + 10 - 4, ctx(null, true)).z).toBeCloseTo(4690, 6);
+    expect(tools.snapPoint(4400, 4600 + 2 * 40 + 12 - 4, ctx(null, true)).z).toBeCloseTo(4692, 6);
     // Straight on from the road's end, the length rounds to whole 10 m cells.
     const l = tools.snapPoint(4600 + 63, 4600, ctx({ x: 4600, z: 4600 }, false));
     expect(l.lengthSnapped).toBe(true);

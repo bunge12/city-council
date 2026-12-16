@@ -44,7 +44,7 @@ const FACTORIES = { x: 4200, z: 4600, places: 24 };
 /** The centre of the cell `k` deep at place `p` along an east-running street from (x0, z0), north of it or south. */
 const cellCentre = (x0: number, z0: number, p: number, k: number, north: boolean): [number, number] => [
   x0 + CELL * p + CELL / 2,
-  north ? z0 - 5 - CELL * k - CELL / 2 : z0 + 5 + CELL * k + CELL / 2,
+  north ? z0 - 6 - CELL * k - CELL / 2 : z0 + 6 + CELL * k + CELL / 2,
 ];
 
 /** Zones the open cells `DEPTH` deep along one side of a street, straight into state. Returns how many. */

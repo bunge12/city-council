@@ -55,8 +55,8 @@ function scriptedTick(state: SimState, grids: readonly { x: number; z: number }[
           origin: { x: g.x + 24, z: g.z + 24 },
           along: { x: g.x + 24 + 3 * 96, z: g.z + 24 },
           across: { x: g.x + 24, z: g.z + 24 + 3 * 96 },
-          depth: 86,
-          width: 86,
+          depth: 84,
+          width: 84,
           type: "street",
         });
     }

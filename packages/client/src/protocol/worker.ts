@@ -116,6 +116,7 @@ async function start(): Promise<void> {
     logPagesStored: city.logPagesStored,
     loadedFrom: city.from,
     problem: city.problem,
+    notice: city.notice ?? null,
     wallClock: () => Date.now(),
   });
   // Before the pump starts, so a hold sent as the page started is in place for the first step.

@@ -51,7 +51,7 @@ const CELL = 8;
 /** Screenshots also land here, for the pull request's evidence page. */
 const EVIDENCE = process.env["PLAN_MODE_EVIDENCE_DIR"];
 
-const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4595 - CELL * k - CELL / 2];
+const cellCentre = (p: number, k: number): [number, number] => [4200 + CELL * p + CELL / 2, 4594 - CELL * k - CELL / 2];
 
 /** The street with houses two cells wide and four deep along its north side, and an empty street behind them. */
 function houseCity(): SimState {

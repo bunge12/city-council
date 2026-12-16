@@ -172,21 +172,21 @@ describe("parallel offset", () => {
 
   it("gives the main offset the longer reach, and lets it win when both reach", () => {
     // 10 m off the main line is outside the light reach, inside the main one.
-    expect(snapPoint(4400, 4706 - 10, ctx(one, null)).kind).toBe("offset");
-    expect(snapPoint(4400, 4658 + 10, ctx(one, null)).kind).toBe("none");
+    expect(snapPoint(4400, 4708 - 10, ctx(one, null)).kind).toBe("offset");
+    expect(snapPoint(4400, 4660 + 10, ctx(one, null)).kind).toBe("none");
     // At 4 m a pixel both reach a point between them, and the main one wins.
-    const both = snapPoint(4400, 4682, ctx(one, null, { metresPerPixel: 4 }));
+    const both = snapPoint(4400, 4684, ctx(one, null, { metresPerPixel: 4 }));
     expect(offsetCells(both)).toBe(12);
   });
 
   it("only beside a road, not far past its ends, and not from a curve", () => {
-    expect(snapPoint(4800, 4706, ctx(one, null)).kind).toBe("none");
-    expect(snapPoint(4620, 4706, ctx(one, null)).kind).toBe("offset");
+    expect(snapPoint(4800, 4708, ctx(one, null)).kind).toBe("none");
+    expect(snapPoint(4620, 4708, ctx(one, null)).kind).toBe("offset");
   });
 
   it("builds a road whose edge sits 96 m from the first", () => {
-    const from = snapPoint(4250, 4709, ctx(one, null));
-    const to = snapPoint(4550, 4703, ctx(one, from));
+    const from = snapPoint(4250, 4711, ctx(one, null));
+    const to = snapPoint(4550, 4705, ctx(one, from));
     // The end catches the offset, or its crossing with the line square to the street's end.
     expect(["offset", "crossing"]).toContain(to.kind);
     const preview = previewRoad(one.roads, terrain, from, to, "street");
@@ -194,8 +194,8 @@ describe("parallel offset", () => {
     const after = build([A, [from, to]]);
     const zs = new Set<number>();
     for (let n = 0; n < after.roads.nodeFlags.length; n++) if (((after.roads.nodeFlags[n] ?? 0) & 1) !== 0) zs.add(after.roads.nodeZ[n] ?? 0);
-    expect([...zs].sort()).toEqual([4600, 4706]);
-    expect(4706 - 4600 - STREET).toBe(96);
+    expect([...zs].sort()).toEqual([4600, 4708]);
+    expect(4708 - 4600 - STREET).toBe(96);
   });
 });
 
@@ -205,8 +205,8 @@ describe("guide priority", () => {
     // Near the street's end, which also lies on a guide line from the west end: the node wins.
     expect(snapPoint(4603, 4602, ctx(one, { x: 4300, z: 4800 })).kind).toBe("node");
     // A second street on the 12 cell offset: near it, the segment wins over the offset.
-    const two = build([A, [{ x: 4200, z: 4706 }, { x: 4600, z: 4706 }]]);
-    expect(snapPoint(4400, 4708, ctx(two, null)).kind).toBe("segment");
+    const two = build([A, [{ x: 4200, z: 4708 }, { x: 4600, z: 4708 }]]);
+    expect(snapPoint(4400, 4710, ctx(two, null)).kind).toBe("segment");
   });
 
   it("puts the angle guide before a guide line or an offset on its own", () => {
@@ -224,9 +224,9 @@ describe("guide priority", () => {
   it("puts the crossing of an angle ray and a guide before the angle alone", () => {
     // From END, square off the street, toward the 12 cell offset of the street itself: the road ends on it.
     const one = build([A]);
-    const s = snapPoint(4602, 4703, ctx(one, END));
+    const s = snapPoint(4602, 4705, ctx(one, END));
     expect(s.kind).toBe("crossing");
-    expect([s.x, s.z]).toEqual([4600, 4706]);
+    expect([s.x, s.z]).toEqual([4600, 4708]);
     expect(s.guides?.map((g) => g.kind).sort()).toEqual(["angle", "offset"]);
     expect(s.square).toBe(true);
     // A line from a node far east: z = 4900 through (4800, 4900). The 90 degree ray crosses it at (4600, 4900).
@@ -251,16 +251,16 @@ describe("turning the guides off", () => {
   it("with both toggles off, neither guide snaps", () => {
     const off = { guides: { lines: false, offset: false } };
     expect(snapPoint(4603, 4760, ctx(one, start, off)).kind).toBe("none");
-    expect(snapPoint(4400, 4709, ctx(one, null, off)).kind).toBe("none");
-    expect(snapPoint(4602, 4703, ctx(one, END, { guides: { lines: false, offset: false, length: false } })).kind).toBe("angle");
+    expect(snapPoint(4400, 4711, ctx(one, null, off)).kind).toBe("none");
+    expect(snapPoint(4602, 4705, ctx(one, END, { guides: { lines: false, offset: false, length: false } })).kind).toBe("angle");
     // Each toggle on its own.
     expect(snapPoint(4603, 4760, ctx(one, start, { guides: { lines: false } })).kind).toBe("none");
-    expect(snapPoint(4400, 4709, ctx(one, null, { guides: { offset: false } })).kind).toBe("none");
+    expect(snapPoint(4400, 4711, ctx(one, null, { guides: { offset: false } })).kind).toBe("none");
   });
 
   it("the free-hand key suspends both", () => {
     expect(snapPoint(4603, 4760, ctx(one, start, { free: true })).kind).toBe("none");
-    expect(snapPoint(4400, 4709, ctx(one, null, { free: true })).kind).toBe("none");
+    expect(snapPoint(4400, 4711, ctx(one, null, { free: true })).kind).toBe("none");
   });
 
   it("the tool's toggles reach the snap", () => {
@@ -274,12 +274,12 @@ describe("turning the guides off", () => {
       send: () => Promise.resolve({ ok: true }),
     });
     const view = { metresPerPixel: 1, free: false };
-    expect(tool.snap({ x: 4400, z: 4709 }, view)?.kind).toBe("offset");
+    expect(tool.snap({ x: 4400, z: 4711 }, view)?.kind).toBe("offset");
     // An avenue sits further out.
     tool.pickType("avenue");
-    expect(tool.snap({ x: 4400, z: 4709 }, view)?.z).toBeCloseTo(4600 + 96 + (STREET + AVENUE) / 2, 9);
+    expect(tool.snap({ x: 4400, z: 4711 }, view)?.z).toBeCloseTo(4600 + 96 + (STREET + AVENUE) / 2, 9);
     tool.toggleGuide("offset");
-    expect(tool.snap({ x: 4400, z: 4709 }, view)?.kind).toBe("none");
+    expect(tool.snap({ x: 4400, z: 4711 }, view)?.kind).toBe("none");
   });
 });
 
@@ -290,7 +290,7 @@ describe("guide markers", () => {
     const start = { x: 4300, z: 4800 };
     const line = snapPoint(4603, 4760, ctx(one, start));
     expect(snapMarks(line, start, 1).map((m) => [m.shape, m.look])).toEqual([["line", "line"]]);
-    const offset = snapPoint(4400, 4709, ctx(one, null));
+    const offset = snapPoint(4400, 4711, ctx(one, null));
     const marks = snapMarks(offset, null, 1);
     expect(marks.map((m) => [m.shape, m.look])).toEqual([
       ["line", "offset"],
@@ -301,7 +301,7 @@ describe("guide markers", () => {
     if (gap?.shape !== "line") throw new Error("no gap line");
     expect(gap.bz).toBeCloseTo(4600, 9);
     expect(formatOffset(12)).toBe("12 cells beside the road, edge to edge");
-    const crossing = snapPoint(4602, 4703, ctx(one, END));
+    const crossing = snapPoint(4602, 4705, ctx(one, END));
     expect(snapMarks(crossing, END, 1).map((m) => m.shape)).toEqual(["line", "line", "line", "cross", "square"]);
     const tris = buildSnapMarks(terrain, snapMarks(crossing, END, 1), 1);
     expect(tris.indices.length % 3).toBe(0);

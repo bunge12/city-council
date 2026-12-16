@@ -58,7 +58,7 @@ export const ZONE_UNDER_PLAN_TWO = { from: { x: EMPTY.x0 + 2, z: MAIN.z + 29 }, 
 export const ZONE_BESIDE = { from: { x: BACK.x0 + 2, z: BACK.z + 29 }, to: { x: BACK.x1 - 2, z: BACK.z + 29 }, width: 44 };
 
 /** The centre of cell `k` back from main street's north side, `p` cells east of its start. */
-const northCell = (p: number, k: number): [number, number] => [MAIN.x0 + CELL * p + CELL / 2, MAIN.z - 5 - CELL * k - CELL / 2];
+const northCell = (p: number, k: number): [number, number] => [MAIN.x0 + CELL * p + CELL / 2, MAIN.z - 6 - CELL * k - CELL / 2];
 
 /** The town, as a state to read and as the bytes of its city file. */
 export function planTown(): { state: SimState; bytes: Uint8Array } {

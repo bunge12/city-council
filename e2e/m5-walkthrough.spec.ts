@@ -700,7 +700,7 @@ for (const variant of [
       // No cell beside the highway can be zoned, where the street beside it has cells: none on open ground, and the street's under the deck covered by it.
       let covered = 0;
       for (const x of [STUB.x + 60, STUB.x + 120, OVER_X + 40]) {
-        for (const dz of [-14, 14]) {
+        for (const dz of [-10, 10]) {
           const cell = await page.evaluate(([x, z]) => window.cityCouncil.mirror.cellAt(x, z), [x, HIGHWAY_Z + dz] as const);
           expect(cell?.status ?? CELL_ROAD, `a cell beside the highway at ${x}`).toBe(CELL_ROAD);
           if (cell) covered++;

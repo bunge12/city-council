@@ -50,12 +50,12 @@ import { withValue } from "./with-value";
 // M2-14: through-lots for large commercial and industrial buildings.
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000)
-// (build-road.test.ts). A street is 10 m wide.
+// (build-road.test.ts). A street is 12 m wide (M5.6-01).
 const SEED = 2026;
 const CELL = ZONING_BALANCE.cellSize;
 const DEPTH = ZONING_BALANCE.zoneDepthCells;
 const DAY = TIME_BALANCE.ticksPerDay;
-const HALF = 5;
+const HALF = 6;
 const typeId = (index: number) => BUILDING_TYPES[index]?.id;
 
 let seq = 0;
@@ -522,14 +522,13 @@ describe("a through-lot and its roads", () => {
     expectSound(state);
   });
 
-  it("stands when the back road is upgraded to a narrower type and then reversed, its back lot following both", () => {
+  it("stands when the back road is upgraded to a one-way and then reversed, its back lot following both", () => {
     const { state, south, id } = withMall();
     const seg = () => cellAt(state, 4300, south - HALF - 6)?.segment as number;
     const b = state.buildings;
     const before = { side: b.backSide[id], dir: b.backDir[id] };
-    // A one-way is 8 m wide, so the south strip moves a metre south with
-    // its road's edge and the strips no longer quite meet. The building
-    // keeps its ground.
+    // A one-way is 12 m wide, as a street is (M5.6-01), so the south strip
+    // stays where it is. The building keeps its ground.
     ok(state, command("UpgradeRoad", withEnds(state.roads, { segments: [seg()], type: "oneWay" })));
     expect(isBuilding(b, id)).toBe(true);
     // Making it one-way again reverses it: its cells change side and the
@@ -538,7 +537,7 @@ describe("a through-lot and its roads", () => {
     expect(isBuilding(b, id)).toBe(true);
     expect({ side: b.backSide[id], dir: b.backDir[id] }).not.toEqual(before);
     const zs = (buildingInfo(state, id)?.corners as number[]).filter((_, i) => i % 2 === 1);
-    expect(Math.max(...zs)).toBeCloseTo(south - 4, 6);
+    expect(Math.max(...zs)).toBeCloseTo(south - HALF, 6);
     expectSound(state);
   });
 
@@ -724,6 +723,7 @@ const fixture = fixtureJson as ReplayFixture;
 const HELD = FULL_DEMAND;
 
 describe("replay fixture through-lots", () => {
+
   it("is recorded with every bar held at 100", () => {
     expect(fixture.heldDemand).toBe(100);
   });

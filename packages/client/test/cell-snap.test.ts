@@ -225,7 +225,7 @@ describe("a road drawn with the cell snap", () => {
     expect([from.x, to.x, to.z]).toEqual([line, line, Z]);
     expect(submit(state, { seq: 99, playerId: "test", type: "BuildRoad", payload: { from, to, type: "street" } })).toEqual({ ok: true });
     for (let i = 0; i < 5; i++) step(state);
-    // The line runs between places 7 and 8; a street 10 m wide covers part of each.
+    // The line runs between places 7 and 8; a street 12 m wide covers part of each.
     for (const c of run(state)) expect(c.open, `place ${c.place}`).toBe(c.place !== 7 && c.place !== 8);
   });
 });
@@ -311,10 +311,19 @@ describe("lines offered where cells do not line up", () => {
     return hits;
   }
 
-  /** Each offered point clear of the zoned cells by half a street, unless it lies on a cell line or on a road's centre line. */
+  /**
+   * Each offered point clear of the zoned cells by half a street, unless it
+   * lies on a cell line or on a road's centre line. A line is checked every
+   * 2 m: each point between its ends a half street from every cell, and the
+   * band a road on it covers clear of the cells, its ends square as a road's
+   * end is drawn. With 12 m streets a line's end can come a little closer
+   * than a half street to a cell's corner, diagonally, where the road's
+   * square end still clears it (the wedge at a bend).
+   */
   function expectClear(state: SimState, minX: number, minZ: number, maxX: number, maxZ: number): number {
     const quads = zonedQuads(state, minX - 60, minZ - 60, maxX + 60, maxZ + 60);
     const hits = offered(state, minX, minZ, maxX, maxZ);
+    const half = STREET / 2 - 0.02;
     let outside = 0;
     for (const h of hits) {
       if (h.kind === "corner" && h.segment !== undefined) continue;
@@ -323,10 +332,32 @@ describe("lines offered where cells do not line up", () => {
       if (onCellLine) continue;
       outside++;
       const l = h.kind === "edge" ? h.edgeLine : undefined;
-      const points = l ? [0, 0.25, 0.5, 0.75, 1].map((t) => ({ x: l.ax + (l.bx - l.ax) * t, z: l.az + (l.bz - l.az) * t })) : [h];
-      for (const p of points) {
-        const d = Math.min(...quads.map((q) => toQuad(q, p.x, p.z)));
-        expect(d, `${h.kind} at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(STREET / 2 - 0.02);
+      if (!l) {
+        const d = Math.min(...quads.map((q) => toQuad(q, h.x, h.z)));
+        expect(d, `${h.kind} at (${h.x.toFixed(2)}, ${h.z.toFixed(2)})`).toBeGreaterThan(half);
+        continue;
+      }
+      const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+      const nx = -(l.bz - l.az) / len;
+      const nz = (l.bx - l.ax) / len;
+      // A sample every 2 m or closer, so no cell falls between two.
+      const steps = Math.max(4, Math.ceil(len / 2));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const cx = l.ax + (l.bx - l.ax) * t;
+        const cz = l.az + (l.bz - l.az) * t;
+        // Along the line, a full half street from every cell, as before.
+        if (i > 0 && i < steps) {
+          const d = Math.min(...quads.map((q) => toQuad(q, cx, cz)));
+          expect(d, `the edge from (${l.ax.toFixed(2)}, ${l.az.toFixed(2)}) at (${cx.toFixed(2)}, ${cz.toFixed(2)})`).toBeGreaterThan(half);
+        }
+        // Across it, the band a road on it covers, square at the ends.
+        for (const across of [-1, -0.5, 0, 0.5, 1]) {
+          const x = cx + nx * half * across;
+          const z = cz + nz * half * across;
+          const inside = quads.some((q) => toQuad(q, x, z) === 0);
+          expect(inside, `the band of the edge from (${l.ax.toFixed(2)}, ${l.az.toFixed(2)}) at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBe(false);
+        }
       }
     }
     return outside;
@@ -334,7 +365,7 @@ describe("lines offered where cells do not line up", () => {
 
   it("between two strips back to back whose cells are offset along the road", () => {
     // Twelve cells edge to edge, the second street starting 3 m further east.
-    const north = 4494;
+    const north = 4492;
     const state = layout(
       [
         [{ x: 4200, z: Z }, { x: 4392, z: Z }],

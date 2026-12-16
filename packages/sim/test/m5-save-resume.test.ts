@@ -89,8 +89,8 @@ function script(): Map<number, { type: string; payload: unknown } | ((state: Sim
       origin: { x: QX, z: GATE.z },
       along: { x: QX + 4 * SPACING, z: GATE.z },
       across: { x: QX, z: GATE.z + 4 * SPACING },
-      depth: SPACING - 10,
-      width: SPACING - 10,
+      depth: SPACING - 12,
+      width: SPACING - 12,
       type: "street",
     },
   });

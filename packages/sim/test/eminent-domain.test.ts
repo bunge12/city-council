@@ -326,7 +326,7 @@ describe("the commands that clear buildings charge what their plan says", () => 
     const { state, s } = fresh();
     const x = s.x + 130;
     const z = s.z - 60;
-    const over = { origin: { x, z }, along: { x: x + 96, z }, across: { x, z: z + 96 }, depth: 86, width: 86, type: "street" };
+    const over = { origin: { x, z }, along: { x: x + 96, z }, across: { x, z: z + 96 }, depth: 84, width: 84, type: "street" };
     const preview = previewBuildRoadGrid(state, over);
     if (!preview.ok) throw new Error(preview.reason);
     expect(preview.problem).toBeNull();
@@ -343,7 +343,7 @@ describe("the commands that clear buildings charge what their plan says", () => 
     state.speed = 1;
     expect(hashState({ ...state, speed: 1 })).toBe(hash);
     // South of the town, on open ground, joining nothing built: charged its cost, on the construction line.
-    const open = { origin: { x: s.x + 40, z: s.z + 140 }, along: { x: s.x + 40 + 2 * 96, z: s.z + 140 }, across: { x: s.x + 40, z: s.z + 140 + 96 }, depth: 86, width: 86, type: "street" };
+    const open = { origin: { x: s.x + 40, z: s.z + 140 }, along: { x: s.x + 40 + 2 * 96, z: s.z + 140 }, across: { x: s.x + 40, z: s.z + 140 + 96 }, depth: 84, width: 84, type: "street" };
     const fine = previewBuildRoadGrid(state, open);
     if (!fine.ok) throw new Error(fine.reason);
     expect(fine.refusal).toBeNull();

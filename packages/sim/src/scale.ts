@@ -67,9 +67,9 @@ export function createScaleState(seed = SCALE_SEED): SimState {
   return state;
 }
 
-/** Street grids: blocks 86 m between road edges put grid lines 96 m apart. */
-const BLOCK = 86;
+/** Street grids: grid lines 96 m apart, so blocks 84 m between the 12 m streets' edges. */
 const LINE = 96;
+const BLOCK = LINE - (ROAD_TYPES[roadTypeIndex("street")] as RoadType).width;
 /** Lines per side of one grid at the cap of 14 streets. */
 const PER_SIDE = 7;
 const GRID_SPAN = (PER_SIDE - 1) * LINE;

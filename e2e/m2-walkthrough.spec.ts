@@ -138,8 +138,8 @@ const typeIndex = (id: string): number => BUILDING_TYPES.findIndex((t) => t.id =
 /** The grid: three streets west to east and five north to south, 135 m apart. */
 const ROWS = [4450, 4570, 4690] as const;
 const COLS = [4130, 4265, 4400, 4535, 4670] as const;
-/** The block the player closes in step 7: streets along z = 4800 and, drawn in the step, z = 4906, 12 cells apart between their edges. */
-const BLOCK = { x0: 4130, x1: 4400, z0: 4800, z1: 4906 };
+/** The block the player closes in step 7: streets along z = 4800 and, drawn in the step, z = 4908, 12 cells apart between their edges. */
+const BLOCK = { x0: 4130, x1: 4400, z0: 4800, z1: 4908 };
 /** The short street for step 10, and the street along the inlet and the one up the slope for step 1. */
 const SHORT = { x0: 4480, x1: 4660, z: 4800 };
 const SHORE = { x0: 3420, x1: 3680, z: 6560 };

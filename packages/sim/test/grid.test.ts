@@ -39,8 +39,8 @@ const INLET = { x0: 3300, z0: 6400, x1: 3800, z1: 6800 };
 /** Dry ground, steep in patches, from (1800, 1150) to (2088, 1438). */
 const HILL = { x0: 1800, z0: 1150, x1: 2088, z1: 1438 };
 
-/** Street blocks 86 m between edges put street centre lines 96 m apart. */
-const BLOCK = 86;
+/** Street blocks 84 m between the 12 m streets' edges put street centre lines 96 m apart. */
+const BLOCK = 84;
 const SPACING = 96;
 
 const seqs = new Map<string, number>();
@@ -349,7 +349,7 @@ describe("BuildRoadGrid", () => {
     // 11 by 11 lines 40 m apart over the flat square: 220 sections. Each
     // street west to east between two of its lines is met by all 11 lines
     // across, and each meeting counts as six sections.
-    const dense = gridPayload([4150, 4450], [4550, 4450], [4150, 4850], 30, 30);
+    const dense = gridPayload([4150, 4450], [4550, 4450], [4150, 4850], 28, 28);
     const meeting = ROAD_BUILD.gridMeetingSections;
     const plan = (): GridPlan => {
       const result = planRoadGrid(state.roads, terrainOf(SEED), dense);

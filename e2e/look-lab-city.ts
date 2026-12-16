@@ -97,8 +97,8 @@ function downtown(state: SimState): void {
     origin: { x: X0, z: DOWNTOWN.z0 },
     along: { x: X1, z: DOWNTOWN.z0 },
     across: { x: X0, z: DOWNTOWN.z1 },
-    depth: SPACING - 10,
-    width: SPACING - 10,
+    depth: SPACING - 12,
+    width: SPACING - 12,
     type: "street",
   });
   for (let row = 0; row < ROWS; row++) {

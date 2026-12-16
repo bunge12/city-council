@@ -3,6 +3,7 @@
 // opened is never written over.
 
 import {
+  ROAD_TYPES,
   LOG_PAGE_SIZE,
   SnapshotError,
   createState,
@@ -26,6 +27,27 @@ export interface OpenedCity {
   from: LoadedFrom;
   /** A message for the player when loading did not go to plan. */
   problem: string | null;
+  /**
+   * Something the player should know about a city that opened as it should:
+   * the buildings a save from before M5.6 lost to the wider roads (#812).
+   */
+  notice?: string | null;
+}
+
+/**
+ * What the player is told when a save from before M5.6's road widths
+ * (#812) lost buildings as it opened, or null when it lost none.
+ */
+export function widthsNotice(removed: number): string | null {
+  if (removed <= 0) return null;
+  const one = removed === 1;
+  const width = (id: string): number =>
+    ROAD_TYPES.find((t) => t.id === id)?.width ?? 0;
+  return (
+    `Roads are wider now: streets, one-ways and ramps are ${width("street")} m, avenues ${width("avenue")} m and highways ${width("highway")} m. ` +
+    `This city was saved before, and ${one ? "1 building no longer fits" : `${removed.toLocaleString("en-US")} buildings no longer fit`} beside the wider roads, so ${one ? "it was" : "they were"} cleared at no cost. ` +
+    `Anyone who lived there is looking for a new home.`
+  );
 }
 
 function reason(error: unknown): string {
@@ -44,7 +66,11 @@ const randomId = (): string => crypto.randomUUID();
 export type OpeningSeed = (seed: number, saved: boolean) => void;
 
 /** A new city under a fresh id, with a message saying why if there is one. */
-export function newCityFallback(problem: string | null, makeId: () => string = randomId, opening: OpeningSeed = () => undefined): OpenedCity {
+export function newCityFallback(
+  problem: string | null,
+  makeId: () => string = randomId,
+  opening: OpeningSeed = () => undefined,
+): OpenedCity {
   opening(NEW_CITY_SEED, false);
   return {
     id: makeId(),
@@ -75,10 +101,14 @@ export async function openLatestCity(
   opening: OpeningSeed = () => undefined,
 ): Promise<OpenedCity> {
   const cities = await store.list();
-  const preferred = preferredId === null ? undefined : cities.find((c) => c.id === preferredId);
+  const preferred =
+    preferredId === null ? undefined : cities.find((c) => c.id === preferredId);
   if (preferred) return openCity(store, preferred, makeId, opening);
   // Ties go to the most recently saved, which `list` puts first.
-  const meta = cities.reduce<CityMeta | undefined>((best, c) => (!best || lastOpened(c) > lastOpened(best) ? c : best), undefined);
+  const meta = cities.reduce<CityMeta | undefined>(
+    (best, c) => (!best || lastOpened(c) > lastOpened(best) ? c : best),
+    undefined,
+  );
   if (!meta) return newCityFallback(null, makeId, opening);
   return openCity(store, meta, makeId, opening);
 }
@@ -98,17 +128,37 @@ export async function openLoadedFile(
   opening: OpeningSeed = () => undefined,
 ): Promise<OpenedCity> {
   const stored = file.bytes
-    ? await storeCityFile(store, undefined, file.fileName, new Uint8Array(file.bytes), now, makeId)
-    : { ok: false as const, error: `Could not open "${file.fileName}". ${file.error ?? "It could not be fetched."}` };
-  const city = await openLatestCity(store, makeId, stored.ok ? stored.city.id : preferredId, opening);
+    ? await storeCityFile(
+        store,
+        undefined,
+        file.fileName,
+        new Uint8Array(file.bytes),
+        now,
+        makeId,
+      )
+    : {
+        ok: false as const,
+        error: `Could not open "${file.fileName}". ${file.error ?? "It could not be fetched."}`,
+      };
+  const city = await openLatestCity(
+    store,
+    makeId,
+    stored.ok ? stored.city.id : preferredId,
+    opening,
+  );
   if (stored.ok) return city;
-  return { ...city, problem: city.problem ? `${stored.error} ${city.problem}` : stored.error };
+  return {
+    ...city,
+    problem: city.problem ? `${stored.error} ${city.problem}` : stored.error,
+  };
 }
 
 interface Decoded {
   state: SimState;
   pagedLog: LogEntry[];
   logPagesStored: number;
+  /** Buildings the save lost to M5.6's wider roads as it was read (#812). */
+  removedForWidths: number;
 }
 
 /**
@@ -116,43 +166,88 @@ interface Decoded {
  * its paged log, reads those entries from the city's log pages. A snapshot
  * whose pages are missing or malformed is refused like any damaged save.
  */
-async function decode(store: CityStore, id: string, bytes: Uint8Array): Promise<Decoded> {
+async function decode(
+  store: CityStore,
+  id: string,
+  bytes: Uint8Array,
+): Promise<Decoded> {
   const snapshot = deserialize(bytes);
-  if (!snapshot.logDetached) return { state: snapshot.state, pagedLog: snapshot.pagedLog, logPagesStored: 0 };
+  const { removedForWidths } = snapshot;
+  if (!snapshot.logDetached)
+    return {
+      state: snapshot.state,
+      pagedLog: snapshot.pagedLog,
+      logPagesStored: 0,
+      removedForWidths,
+    };
   const { logOffset } = snapshot.state;
-  const damaged = (what: string) => new SnapshotError("corrupt", `This save is damaged: ${what}.`);
-  if (logOffset % LOG_PAGE_SIZE !== 0) throw damaged("its log offset is not a whole number of pages");
+  const damaged = (what: string) =>
+    new SnapshotError("corrupt", `This save is damaged: ${what}.`);
+  if (logOffset % LOG_PAGE_SIZE !== 0)
+    throw damaged("its log offset is not a whole number of pages");
   const count = logOffset / LOG_PAGE_SIZE;
   const pages = await store.readLogPages(id, count);
   if (!pages) throw damaged("part of its activity log is missing");
   const pagedLog: LogEntry[] = [];
   for (const page of pages) {
-    if (!Array.isArray(page.entries) || page.entries.length !== LOG_PAGE_SIZE || !page.entries.every(isLogEntry)) {
+    if (
+      !Array.isArray(page.entries) ||
+      page.entries.length !== LOG_PAGE_SIZE ||
+      !page.entries.every(isLogEntry)
+    ) {
       throw damaged(`page ${page.index} of its activity log is malformed`);
     }
     for (const entry of page.entries) pagedLog.push(entry);
   }
-  return { state: snapshot.state, pagedLog, logPagesStored: count };
+  return {
+    state: snapshot.state,
+    pagedLog,
+    logPagesStored: count,
+    removedForWidths,
+  };
 }
 
-async function openCity(store: CityStore, meta: CityMeta, makeId: () => string, opening: OpeningSeed): Promise<OpenedCity> {
+async function openCity(
+  store: CityStore,
+  meta: CityMeta,
+  makeId: () => string,
+  opening: OpeningSeed,
+): Promise<OpenedCity> {
   // The host generates the terrain once the save is decoded (prepareDerived).
   opening(meta.seed, true);
   const left = `"${meta.name}" was left as it is, and a new city was started.`;
   const snapshots = await store.read(meta.id);
-  if (!snapshots) return newCityFallback(`The save of "${meta.name}" is missing. ${left}`, makeId, opening);
-  const opened = (snapshot: Decoded, from: LoadedFrom, problem: string | null) => ({
+  if (!snapshots)
+    return newCityFallback(
+      `The save of "${meta.name}" is missing. ${left}`,
+      makeId,
+      opening,
+    );
+  const opened = (
+    { removedForWidths, ...snapshot }: Decoded,
+    from: LoadedFrom,
+    problem: string | null,
+  ): OpenedCity => ({
     id: meta.id,
     name: meta.name,
     ...snapshot,
     from,
     problem,
+    notice: widthsNotice(removedForWidths),
   });
   try {
-    return opened(await decode(store, meta.id, snapshots.latest), "latest save", null);
+    return opened(
+      await decode(store, meta.id, snapshots.latest),
+      "latest save",
+      null,
+    );
   } catch (error) {
     if (error instanceof SnapshotError && error.code === "newer-version") {
-      return newCityFallback(`Could not open "${meta.name}". ${error.message} ${left}`, makeId, opening);
+      return newCityFallback(
+        `Could not open "${meta.name}". ${error.message} ${left}`,
+        makeId,
+        opening,
+      );
     }
     const latestProblem = reason(error);
     if (snapshots.previous) {
@@ -173,6 +268,10 @@ async function openCity(store: CityStore, meta: CityMeta, makeId: () => string, 
         );
       }
     }
-    return newCityFallback(`Could not open "${meta.name}". ${latestProblem} ${left}`, makeId, opening);
+    return newCityFallback(
+      `Could not open "${meta.name}". ${latestProblem} ${left}`,
+      makeId,
+      opening,
+    );
   }
 }

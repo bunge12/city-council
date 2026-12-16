@@ -108,8 +108,8 @@ function payloadOf(size: { along: number; across: number }) {
     origin: { x: START, z: START },
     along: { x: START + (size.along - 1) * STEP, z: START },
     across: { x: START, z: START + (size.across - 1) * STEP },
-    depth: 86,
-    width: 86,
+    depth: 84,
+    width: 84,
     type: "street",
   };
 }
