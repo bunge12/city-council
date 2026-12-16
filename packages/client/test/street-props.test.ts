@@ -4,9 +4,9 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, generateTerrain, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
-import { CARS, ROADS, STREET_PROPS, VISUAL_FEATURES, featureOn } from "../src/render/config";
+import { CARS, STREET_PROPS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { DECOR_STRIDE } from "../src/render/decor";
-import { PROP_STRIDE, RoadChunks, crossingsOf, junctionAt, kerbRuns, segPath, type DeckLine, type RoadNet } from "../src/render/road-geometry";
+import { PROP_STRIDE, RoadChunks, crossingsOf, junctionAt, kerbRuns, segPath, sidewalkWidth, type DeckLine, type RoadNet } from "../src/render/road-geometry";
 import { LOT_CAR_STRIDE, MOUTH_STRIDE, PARKED_STRIDE, inFrontOfDrive, kerbRoom, lotCars, parksAlongKerb, placeStreetProps, underDeck, type Density, type StreetProps } from "../src/render/street-props";
 import { BAY_ROW_STRIDE, CAR_SPOT_STRIDE, FACADE, baysAlong, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN as theme } from "../src/theme/north-american";
@@ -69,7 +69,7 @@ describe("street props along a road", () => {
     if (!street) throw new Error("no street type");
     for (const t of trees) {
       const off = Math.abs(t.z - 4450);
-      expect(off).toBeGreaterThan(street.width / 2 - (ROADS.sidewalks.width.street ?? 0));
+      expect(off).toBeGreaterThan(street.width / 2 - sidewalkWidth(street));
       expect(off).toBeLessThan(street.width / 2);
     }
     expect(points(all, "kerbCars")).toEqual([]);
@@ -156,7 +156,7 @@ describe("street props along a road", () => {
 
   it("stand only along the types with sidewalks: none on a highway or its ramps", () => {
     for (const t of ROAD_TYPES) {
-      const walk = ROADS.sidewalks.width[t.id] ?? 0;
+      const walk = sidewalkWidth(t);
       expect(STREET_PROPS.trees.spacing.balanced[t.id] !== undefined, t.id).toBe(walk > 0);
       expect(STREET_PROPS.hydrants.spacing[t.id] !== undefined, t.id).toBe(walk > 0);
     }

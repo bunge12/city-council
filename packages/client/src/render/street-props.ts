@@ -17,7 +17,7 @@
 
 import { heightAt, type RoadType, type Terrain } from "@city-council/sim";
 import { CARS, ROADS, STREET_PROPS } from "./config";
-import { laneOffset } from "./car-path";
+import { drivingOffsets } from "./road-strips";
 import { DECOR_STRIDE, cellHash, type DecorInstances } from "./decor";
 import { PROP_STRIDE, carriageHalf, chunkAt, sidewalkWidth, type DeckLine, type KerbRun } from "./road-geometry";
 
@@ -73,12 +73,11 @@ const WIDEST = Math.max(...CARS.models.map((m) => m.width));
 
 /**
  * Metres a road of `type` leaves between its kerb and the far side of the
- * widest car in its outer lane (car-path.ts, `laneOffset`): what a car parked
+ * widest car in its outer lane (road-strips.ts, `drivingOffsets`): what a car parked
  * along the kerb would have to fit in without standing in the traffic.
  */
 export function kerbRoom(type: RoadType): number {
-  const lanes = Math.max(1, type.lanes);
-  const outer = type.oneWay ? Math.abs(laneOffset(lanes, true, lanes - 1)) : laneOffset(lanes, false, Math.max(1, Math.floor(lanes / 2)) - 1);
+  const outer = Math.max(0, ...drivingOffsets(type, true).map(Math.abs));
   return carriageHalf(type) - outer - WIDEST / 2;
 }
 

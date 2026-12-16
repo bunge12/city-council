@@ -70,6 +70,7 @@ import {
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { ROADS, ROAD_LOOK } from "./config";
+import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, slotPaint, surfaceBands, type PaintRole } from "./road-strips";
 import { normalAt } from "./terrain-chunks";
 
 /** The road graph as the client holds it. */
@@ -1941,9 +1942,13 @@ export function crossingsOf(
 
 const surfaceColour = (type: RoadType) => linearRgb(ROADS.surface[type.id] ?? ROADS.surfaceDefault);
 
-/** Metres of a road of `type`'s width each sidewalk takes, 0 for none. */
+/**
+ * Metres of a road of `type`'s width each sidewalk takes, 0 for none: the sidewalk slot at its edges (M5.6-03).
+ * Every built-in row has the same sidewalk both sides or none; a row with a sidewalk on one side only, which the
+ * road builder (#818) will allow, draws none until the sidewalks are drawn a side at a time.
+ */
 export function sidewalkWidth(type: RoadType): number {
-  return ROADS.sidewalks.width[type.id] ?? 0;
+  return Math.min(edgeSidewalk(type, -1), edgeSidewalk(type, 1));
 }
 
 /** Half the width of a road of `type`'s carriageway, between its kerbs: its width less the sidewalks. */
@@ -1951,46 +1956,30 @@ export function carriageHalf(type: RoadType): number {
   return type.width / 2 - sidewalkWidth(type);
 }
 
-/** A painted line along a road: offset from the centre along the frame normal (-dz, dx), which is to the right of A to B, colour, dashed or solid. */
+/** A painted line along a road: offset from the centre along the frame normal (-dz, dx), which is to the right of A to B, colour, dashed or solid, and what it marks. */
 interface Paint {
   offset: number;
   rgb: readonly number[];
   dashed: boolean;
+  role: PaintRole;
 }
 
-/** The lines painted on a road of `type`. */
+/** The lines painted on a road of `type`, from its row of slots (`slotPaint`, M5.6-03). */
 export function paintFor(type: RoadType): Paint[] {
-  const m = ROADS.markings;
-  const white = linearRgb(m.white);
-  const yellow = linearRgb(m.yellow);
-  const half = carriageHalf(type);
-  const lanes = Math.max(1, type.lanes);
-  const lane = (2 * half) / lanes;
-  const out: Paint[] = [];
-  if (type.oneWay) {
-    const shoulder = m.shoulders[type.id];
-    if (shoulder !== undefined) {
-      const edge = half - shoulder;
-      const lane = (2 * edge) / lanes;
-      for (let k = 1; k < lanes; k++) out.push({ offset: -edge + k * lane, rgb: white, dashed: true });
-      // A strip's +offset side lies along its frame normal, to the right of A to B, the way a one-way runs.
-      out.push({ offset: -edge, rgb: yellow, dashed: false }, { offset: edge, rgb: white, dashed: false });
-      return out;
-    }
-    for (let k = 1; k < lanes; k++) out.push({ offset: -half + k * lane, rgb: white, dashed: true });
-  } else {
-    if (lanes >= 4) {
-      const o = m.doubleGap / 2 + m.width / 2;
-      out.push({ offset: -o, rgb: yellow, dashed: false }, { offset: o, rgb: yellow, dashed: false });
-    } else {
-      out.push({ offset: 0, rgb: white, dashed: true });
-    }
-    for (let k = 1; k < lanes / 2; k++) out.push({ offset: -k * lane, rgb: white, dashed: true }, { offset: k * lane, rgb: white, dashed: true });
+  const white = linearRgb(ROADS.markings.white);
+  const yellow = linearRgb(ROADS.markings.yellow);
+  return slotPaint(type).map((p) => ({ offset: p.offset, rgb: p.colour === "white" ? white : yellow, dashed: p.dashed, role: p.role }));
+}
+
+/** How far in from the kerb of a road of `type` its white edge line is, or undefined for a road with none: where a gore's channelizing line starts. */
+function edgeLineInset(type: RoadType): number | undefined {
+  let inset: number | undefined;
+  for (const p of slotPaint(type)) {
+    if (p.role !== "edge" || p.dashed || p.colour !== "white") continue;
+    const d = type.width / 2 - Math.abs(p.offset);
+    inset = inset === undefined ? d : Math.min(inset, d);
   }
-  if (lanes >= 4) {
-    out.push({ offset: -half + m.edgeInset, rgb: white, dashed: false }, { offset: half - m.edgeInset, rgb: white, dashed: false });
-  }
-  return out;
+  return inset;
 }
 
 /**
@@ -2040,16 +2029,16 @@ function drawTaper(
   if (!t.path.type.oneWay && !j.type.oneWay) taperMarkings(markings, t, j.type, y);
 }
 
-/** The lines of a two-way road, from the centre out: the centre line's paints, the lane lines' offsets on one side, and the edge line's, if any. */
+/** The lines of a two-way road, from the centre out: the centre line's paints, the lane lines' offsets on one side, and the outermost edge line's, if any. */
 function lineRoles(type: RoadType): { centre: Paint[]; lanes: number[]; edge: number | null } {
   const centre: Paint[] = [];
   const lanes: number[] = [];
   let edge: number | null = null;
   for (const p of paintFor(type)) {
-    if (Math.abs(p.offset) < 0.5) centre.push(p);
+    if (p.role === "centre") centre.push(p);
     else if (p.offset < 0) continue;
-    else if (p.dashed) lanes.push(p.offset);
-    else edge = p.offset;
+    else if (p.role === "lane") lanes.push(p.offset);
+    else edge = Math.max(edge ?? p.offset, p.offset);
   }
   lanes.sort((a, b) => a - b);
   return { centre, lanes, edge };
@@ -2156,7 +2145,8 @@ function mergeArrows(mesh: Mesh, net: RoadNet, terrain: Terrain, j: Junction): v
   const keep = Math.max(1, Math.floor(narrowType.lanes / 2));
   const lanes = Math.floor(path.type.lanes / 2);
   if (lanes <= keep) return;
-  const lane = carriageHalf(path.type) / lanes;
+  // Lane centres from the centre line out, as the row of slots lays them (M5.6-03).
+  const centres = drivingOffsets(path.type, true);
   // Along the lane toward the taper, then turned toward the centre line.
   const tx = Math.cos(a.turn);
   const tz = Math.sin(a.turn);
@@ -2166,7 +2156,7 @@ function mergeArrows(mesh: Mesh, net: RoadNet, terrain: Terrain, j: Junction): v
   const lift = ROADS.markingLift;
   for (let k = keep; k < lanes; k++) {
     // Traffic driving toward the node keeps to the negative side of the road's normal there.
-    const centre = (k + 0.5) * lane;
+    const centre = centres[k] ?? 0;
     /** A point `along` metres from the tail toward the taper and `inward` toward the centre line, on the strip's surface. */
     const at = (along: number, inward: number): number => {
       const s = tail - along;
@@ -2263,6 +2253,9 @@ export function buildRoadChunk(
     const lineColour = ROADS.cityLines.colours[f.type.id];
     const lineRgb = lineColour === undefined ? null : linearRgb(lineColour);
     const rgb = surfaceColour(f.type);
+    const asphaltHex = ROADS.surface[f.type.id] ?? ROADS.surfaceDefault;
+    // The surface across the road from its row of slots (M5.6-03): asphalt, a concrete median, a grass verge.
+    const bands = surfaceBands(f.type).map((b) => ({ ...b, rgb: b.surface === "asphalt" ? rgb : linearRgb(bandHex(b.surface, asphaltHex)) }));
     const paints = paintFor(f.type);
     markings.wear = paintWear(seg * 2, f.type.id);
     // Lane lines and arrows stop short of a crossing.
@@ -2312,7 +2305,18 @@ export function buildRoadChunk(
     // Surface and paint between the cuts.
     if (t1 - t0 > 1e-3) {
       const body = [t0, ...st.filter((t) => t > t0 + 1e-6 && t < t1 - 1e-6), t1];
-      let prev: { r: number; l: number; hr: number; hl: number } | null = null;
+      type Across = { v: number[]; hr: number; hl: number };
+      let prev: Across | null = null;
+      /** A vertex of a band of the surface at height `y`: facing the ground's way on the ground, straight up on a deck. */
+      const bandVertex = (x: number, y: number, z: number, c: readonly number[]): number => {
+        const v = surface.vertex(x, y, z, c);
+        if (bridge) surface.normals.push(0, 1, 0);
+        else {
+          normalAt(terrain, x, z, normal, 0);
+          surface.normals.push(normal[0] ?? 0, normal[1] ?? 1, normal[2] ?? 0);
+        }
+        return v;
+      };
       for (let k = 0; k + 1 < body.length; k++) {
         const s0 = body[k] ?? 0;
         const s1 = body[k + 1] ?? 0;
@@ -2321,25 +2325,45 @@ export function buildRoadChunk(
           prev = null;
           continue;
         }
-        const edge = (t: number) => {
+        const edge = (t: number): Across => {
           const { x: cx, z: cz, nx, nz } = f.frame(t);
-          // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
-          // As far across as the edge is, so the asphalt finds its wheel tracks (M5.5-07); the traffic colour reads only the sign.
-          surface.side = -f.half;
-          const r = onRoad(cx - nx * f.half, cz - nz * f.half, t);
-          surface.side = f.half;
-          const l = onRoad(cx + nx * f.half, cz + nz * f.half, t);
+          if (bands.length === 1) {
+            // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
+            // As far across as the edge is, so the asphalt finds its wheel tracks (M5.5-07); the traffic colour reads only the sign.
+            surface.seg = seg;
+            surface.side = -f.half;
+            const r = onRoad(cx - nx * f.half, cz - nz * f.half, t);
+            surface.side = f.half;
+            const l = onRoad(cx + nx * f.half, cz + nz * f.half, t);
+            surface.side = 0;
+            surface.seg = -1;
+            const p = surface.positions;
+            return { v: [r, l], hr: p[r * 3 + 1] ?? 0, hl: p[l * 3 + 1] ?? 0 };
+          }
+          // Several bands across, from the row of slots (M5.6-03): the outer edges stand on the ground or the deck,
+          // and the edges between lie on the plane across them, so the paint's plane (`pieceHeight`) stays on top.
+          const hr = bridge ? deckAt(t) : heightAt(terrain, cx - nx * f.half, cz - nz * f.half);
+          const hl = bridge ? deckAt(t) : heightAt(terrain, cx + nx * f.half, cz + nz * f.half);
+          const v: number[] = [];
+          for (const band of bands) {
+            // Only the asphalt takes the segment's traffic colour; a median or a verge keeps its own.
+            surface.seg = band.surface === "asphalt" ? seg : -1;
+            for (const o of [band.from, band.to]) {
+              // A band's edge on the centre line leans into the band, so the traffic colour's sign there is the band's.
+              surface.side = o !== 0 ? o : band.from + band.to > 0 ? 1e-3 : -1e-3;
+              const y = hr + ((hl - hr) * (o + f.half)) / (2 * f.half);
+              v.push(bandVertex(cx + nx * o, y, cz + nz * o, band.rgb));
+            }
+          }
           surface.side = 0;
-          const p = surface.positions;
-
-          return { r, l, hr: p[r * 3 + 1] ?? 0, hl: p[l * 3 + 1] ?? 0 };
+          surface.seg = -1;
+          return { v, hr, hl };
         };
-        // The deck's top takes the segment's traffic colour; railings and piers keep their own.
-        surface.seg = seg;
         const start = prev ?? edge(s0);
         const end = edge(s1);
-        surface.seg = -1;
-        surface.quad(start.r, end.r, end.l, start.l);
+        for (let b = 0; b * 2 + 1 < start.v.length; b++) {
+          surface.quad(start.v[b * 2] ?? 0, end.v[b * 2] ?? 0, end.v[b * 2 + 1] ?? 0, start.v[b * 2 + 1] ?? 0);
+        }
         prev = end;
         drew = true;
         const piece: Piece = { t0: s0, t1: s1, r0: start.hr, l0: start.hl, r1: end.hr, l1: end.hl };
@@ -2348,7 +2372,7 @@ export function buildRoadChunk(
           const merge = !paint.dashed && Math.abs(paint.offset) > carriageHalf(f.type) / 2 && opensAt(openings, paint.offset > 0 ? 1 : -1, mid);
           paintPiece(markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
         }
-        if (f.type.oneWay) arrows(markings, f, piece, paintFrom, paintTo);
+        if (allForward(f.type)) arrows(markings, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
         // No railings where a road dips below the ground on its way into a tunnel: the portal stands there instead.
         if (bridge && !(below && Math.min(deckAt(s0) - groundUnder(s0), deckAt(s1) - groundUnder(s1)) < ROADS.bridges.deckDepth)) bridgeSides(surface, f, s0, s1, deckAt, (side) => opensAt(openings, side, mid));
@@ -3314,7 +3338,7 @@ function drawGore(
   const p = pts[0] as { x: number; z: number };
   const c2 = pts[n - 1] as { x: number; z: number };
   const rgb = surfaceColour(bd.f.type);
-  const shoulder = ROADS.markings.shoulders[bd.f.type.id];
+  const shoulder = edgeLineInset(bd.f.type);
   // Along a curved through road, its kerb from the tip to the cut's far corner.
   const kerb: { x: number; z: number }[] = [];
   for (let k = 0; k + 1 < g.kerb.length; k += 2) kerb.push({ x: g.kerb[k] ?? 0, z: g.kerb[k + 1] ?? 0 });
@@ -4046,9 +4070,7 @@ function arrows(mesh: Mesh, f: SegPath, p: Piece, t0: number, t1: number): void 
   const usable = t1 - t0 - length;
   if (usable < 2) return;
   const white = linearRgb(m.white);
-  const lanes = Math.max(1, f.type.lanes);
-  const half = carriageHalf(f.type);
-  const lane = (2 * half) / lanes;
+  const lanes = laneCentres(f.type);
   const lift = ROADS.markingLift;
   // Arrows sit at fixed places along the usable stretch, centred in it when only one fits.
   const count = Math.max(1, Math.floor(usable / m.arrowSpacing) + 1);
@@ -4056,8 +4078,7 @@ function arrows(mesh: Mesh, f: SegPath, p: Piece, t0: number, t1: number): void 
   for (let n = 0; n < count; n++) {
     const tail = first + n * m.arrowSpacing;
     if (tail < p.t0 || tail >= p.t1) continue;
-    for (let k = 0; k < lanes; k++) {
-      const o = -half + (k + 0.5) * lane;
+    for (const { offset: o } of lanes) {
       const neck = tail + m.arrowShaft.length;
       const tip = neck + m.arrowHead.length;
       const sw = m.arrowShaft.width / 2;

@@ -194,6 +194,15 @@ function concrete(base: V3, fp: Footprint): V4 {
   return vec4(colour, float(k.roughness).sub(joints.mul(0.1)));
 }
 
+/** A verge's mown grass round `base`, as colour and roughness: mottled in patches and blades, never shiny (M5.6-03). */
+function grassVerge(base: V3): V4 {
+  const xz = positionWorld.xz;
+  const patches = tableNoise(xz.mul(0.35).add(53)).x;
+  const blades = tableNoise(xz.mul(6.1).add(9)).y;
+  const colour = base.mul(float(0.82).add(patches.mul(0.26))).mul(float(0.93).add(blades.mul(0.14)));
+  return vec4(colour, float(0.95));
+}
+
 /** A road surface's look: its colour, and how rough and how metal it is. */
 export interface RoadLook {
   colour: V3;
@@ -210,18 +219,24 @@ export interface RoadLook {
 export function roadSurfaceLook(own: V3, lateral: F): RoadLook {
   const b = ROADS.bridges;
   const railing = isColour(own, b.railing);
-  const structure = max(max(railing, isColour(own, b.underside)), isColour(own, b.pier));
+  // A median a whole slot wide is concrete, like the structures (M5.6-03).
+  const structure = max(max(max(railing, isColour(own, b.underside)), isColour(own, b.pier)), isColour(own, ROADS.strips.median));
+  const verge = isColour(own, ROADS.strips.verge);
   const rail = railing.mul(step(0.5, normalWorld.y));
   const look = Fn(() => {
     const fp = footprint();
     const out = vec4(own, MATERIALS.roadSurface.roughness).toVar();
     If(surfacesOn.greaterThan(0.5), () => {
-      If(structure.lessThan(0.5), () => {
-        out.assign(asphalt(own, lateral, fp));
-      }).Else(() => {
-        const c = concrete(own, fp);
-        out.assign(mix(c, vec4(lin(ROAD_LOOK.rail.colour), ROAD_LOOK.rail.roughness), rail));
-      });
+      If(verge.greaterThan(0.5), () => {
+        out.assign(grassVerge(own));
+      })
+        .ElseIf(structure.lessThan(0.5), () => {
+          out.assign(asphalt(own, lateral, fp));
+        })
+        .Else(() => {
+          const c = concrete(own, fp);
+          out.assign(mix(c, vec4(lin(ROAD_LOOK.rail.colour), ROAD_LOOK.rail.roughness), rail));
+        });
     });
     return out;
   })();

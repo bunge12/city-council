@@ -1,0 +1,168 @@
+// A road's cross-section as the renderer draws it, from its row of slots
+// (M5.6-03). The sim keeps each road type's row of 3 m slots, left to right
+// looking along the road from its first node to its last (M5.6-01). Here the
+// row becomes strips across the road, offsets from its centre line along the
+// frame normal, which points right of A to B; the surfaces under them; and
+// the lines painted between them. Any valid row draws with no code of its
+// own, a row no built-in type has included.
+
+import { ROAD_WIDTH_CLASSES, isLane, type LaneDirection, type RoadType, type SlotKind } from "@city-council/sim";
+import { ROADS } from "./config";
+
+/** One run of the row: a slot, or two halves of one kind side by side. `from` and `to` are offsets from the centre line, `from` the smaller. */
+export interface Strip {
+  kind: SlotKind;
+  from: number;
+  to: number;
+  /** A lane's direction: forward runs A to B. */
+  direction?: LaneDirection;
+}
+
+/** What a stretch of the road surface is drawn as: asphalt under lanes, shoulders, parking and sidewalks (the sidewalk stands on it), concrete for a median a whole slot wide, grass for a verge. */
+export type StripSurface = "asphalt" | "median" | "verge";
+
+/** A stretch of surface across the road, neighbouring strips of one surface merged. */
+export interface SurfaceBand {
+  surface: StripSurface;
+  from: number;
+  to: number;
+}
+
+/** What a painted line marks: where the two directions meet, between lanes of one direction, or the edge of the lanes. */
+export type PaintRole = "centre" | "lane" | "edge";
+
+/** A painted line along a road: offset from the centre along the frame normal, which is to the right of A to B, paint, dashed or solid. */
+export interface SlotPaint {
+  offset: number;
+  colour: "white" | "yellow";
+  dashed: boolean;
+  role: PaintRole;
+}
+
+const cache = new WeakMap<RoadType, Strip[]>();
+
+/** The strips of a road of `type`, left to right looking from A to B. Neighbouring half slots of one kind make one strip, as they make one slot. */
+export function stripsOf(type: RoadType): readonly Strip[] {
+  const hit = cache.get(type);
+  if (hit) return hit;
+  const slot = ROAD_WIDTH_CLASSES.slotWidth;
+  const total = type.slots.reduce((sum, s) => sum + (s.half ? slot / 2 : slot), 0);
+  const out: Strip[] = [];
+  let at = -total / 2;
+  for (const s of type.slots) {
+    const w = s.half ? slot / 2 : slot;
+    const last = out[out.length - 1];
+    if (isLane(s)) out.push({ kind: s.kind, from: at, to: at + w, direction: s.direction });
+    else if (last && last.kind === s.kind && last.direction === undefined) last.to = at + w;
+    else out.push({ kind: s.kind, from: at, to: at + w });
+    at += w;
+  }
+  cache.set(type, out);
+  return out;
+}
+
+function isLaneStrip(s: Strip | undefined): s is Strip & { direction: LaneDirection } {
+  return s?.direction !== undefined;
+}
+
+/** What a strip's surface is drawn as. A median as wide as a whole slot is a kerbed strip of concrete; a half median is painted asphalt. */
+export function stripSurface(s: Strip): StripSurface {
+  if (s.kind === "verge") return "verge";
+  if (s.kind === "median" && s.to - s.from >= ROAD_WIDTH_CLASSES.slotWidth - 1e-9) return "median";
+  return "asphalt";
+}
+
+/** The road's surface across it, as bands of one surface each, left to right. */
+export function surfaceBands(type: RoadType): SurfaceBand[] {
+  const out: SurfaceBand[] = [];
+  for (const s of stripsOf(type)) {
+    const surface = stripSurface(s);
+    const last = out[out.length - 1];
+    if (last && last.surface === surface) last.to = s.to;
+    else out.push({ surface, from: s.from, to: s.to });
+  }
+  return out;
+}
+
+/** The colour, as hex, a band of `surface` takes on a road whose asphalt is `asphalt`. */
+export function bandHex(surface: StripSurface, asphalt: number): number {
+  if (surface === "verge") return ROADS.strips.verge;
+  if (surface === "median") return ROADS.strips.median;
+  return asphalt;
+}
+
+/** Metres of sidewalk at the left (-1) or right (+1) edge of a road of `type`: its outermost strip when that is a sidewalk, 0 otherwise. */
+export function edgeSidewalk(type: RoadType, side: -1 | 1): number {
+  const strips = stripsOf(type);
+  const s = side < 0 ? strips[0] : strips[strips.length - 1];
+  return s && s.kind === "sidewalk" ? s.to - s.from : 0;
+}
+
+/**
+ * The lanes a car driving the way `forward` says may take, as offsets right of the centre line facing that way,
+ * nearest the centre line first. On a one-way that is left to right. A road with no lane that way, a one-way
+ * driven against its lanes, gives its lanes as they lie facing that way.
+ */
+export function drivingOffsets(type: RoadType, forward: boolean): number[] {
+  const lanes = stripsOf(type).filter(isLaneStrip);
+  const want: LaneDirection = forward ? "forward" : "backward";
+  const own = lanes.filter((s) => s.direction === want);
+  const pick = own.length > 0 ? own : lanes;
+  const sign = forward ? 1 : -1;
+  return pick.map((s) => (sign * (s.from + s.to)) / 2).sort((a, b) => a - b);
+}
+
+/** The centre of each lane on a road of `type`, as offsets, left to right, with its direction. */
+export function laneCentres(type: RoadType): { offset: number; direction: LaneDirection }[] {
+  return stripsOf(type)
+    .filter(isLaneStrip)
+    .map((s) => ({ offset: (s.from + s.to) / 2, direction: s.direction }));
+}
+
+/** Whether every lane of a road of `type` runs one way, A to B. */
+export function allForward(type: RoadType): boolean {
+  return stripsOf(type).every((s) => s.direction !== "backward");
+}
+
+/**
+ * The lines painted on a road of `type`, read from its row:
+ * - between two lanes of one direction, a dashed white lane line;
+ * - where the two directions meet lane to lane, the centre line: a double yellow on a road of four lanes or more,
+ *   a dashed white one on a narrower road;
+ * - beside a shoulder or a median, an edge line on that side of the lanes, yellow where it is on the traffic's left
+ *   and white on its right (MUTCD 3B.06), on the shoulder or median just outside the lane;
+ * - beside a parking lane, a solid white line on the parking lane's edge.
+ * A lane against a sidewalk's kerb or a verge gets no line there.
+ */
+export function slotPaint(type: RoadType): SlotPaint[] {
+  const m = ROADS.markings;
+  const strips = stripsOf(type);
+  const lanes = strips.filter(isLaneStrip).length;
+  const out: SlotPaint[] = [];
+  const w = m.width / 2;
+  for (let k = 0; k + 1 < strips.length; k++) {
+    const a = strips[k] as Strip;
+    const b = strips[k + 1] as Strip;
+    const x = a.to;
+    if (isLaneStrip(a) && isLaneStrip(b)) {
+      if (a.direction === b.direction) out.push({ offset: x, colour: "white", dashed: true, role: "lane" });
+      else if (lanes >= 4) {
+        const o = m.doubleGap / 2 + w;
+        out.push({ offset: x - o, colour: "yellow", dashed: false, role: "centre" }, { offset: x + o, colour: "yellow", dashed: false, role: "centre" });
+      } else out.push({ offset: x, colour: "white", dashed: true, role: "centre" });
+      continue;
+    }
+    const lane = isLaneStrip(a) ? a : isLaneStrip(b) ? b : null;
+    if (!lane) continue;
+    const other = lane === a ? b : a;
+    // Which way across the other strip lies from the lane, and whether that is the traffic's left.
+    const outward = lane === a ? 1 : -1;
+    const onLeft = outward < 0 === (lane.direction === "forward");
+    if (other.kind === "shoulder" || other.kind === "median") {
+      out.push({ offset: x + outward * w, colour: onLeft ? "yellow" : "white", dashed: false, role: "edge" });
+    } else if (other.kind === "parking") {
+      out.push({ offset: x + outward * w, colour: "white", dashed: false, role: "edge" });
+    }
+  }
+  return out;
+}
