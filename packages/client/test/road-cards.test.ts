@@ -8,7 +8,10 @@ describe("the road tray's cards (#669)", () => {
     const listed = ROAD_SIZES.flatMap((size) => typesOf(size));
     expect([...listed].sort()).toEqual([...TOOL_ROAD_TYPES].sort());
     for (const size of ROAD_SIZES) expect(typesOf(size).length).toBeGreaterThan(0);
-    expect(typesOf("small")).toEqual(["street", "oneWay"]);
+    expect(typesOf("small")).toEqual(["street", "oneWay", "oneWay3"]);
+    expect(typesOf("medium")).toEqual(["avenue", "largeAvenue"]);
+    expect(typesOf("large")).toEqual(["highway", "highwayOneWay", "highwayRamp"]);
+    for (const size of ROAD_SIZES) expect(typesOf(size).length).toBeLessThanOrEqual(3);
     expect(sizeOf("avenue")).toBe("medium");
     expect(sizeOf("highwayRamp")).toBe("large");
   });

@@ -31,7 +31,8 @@ function roadName(type: number): string {
   if (shown && shown.index >= CUSTOM_TYPE_BASE) return shown.name;
   const id = shown?.id ?? "road";
   const names: Record<string, string> = { street: "Street", avenue: "Avenue", oneWay: "One-way road", highway: "Highway", highwayRamp: "Highway ramp" };
-  return names[id] ?? id;
+  // The types added in M5.6-04 read as their balance data names them.
+  return names[id] ?? shown?.name ?? id;
 }
 
 /** The scale's steps with the range of volume over capacity each covers, as the legend lists them. */

@@ -321,7 +321,7 @@ describe("a diamond drafted on the roads the player drew", () => {
 
   it("refuses a one-way highway, whose other direction the ramps would serve", () => {
     const state = city();
-    expect(run(state, command("CreateRoadType", { name: "One-way highway", class: "medium", slots: ["shoulder", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder"] }))).toEqual({ ok: true });
+    expect(run(state, command("CreateRoadType", { name: "Wide one-way highway", class: "medium", slots: ["shoulder", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder"] }))).toEqual({ ok: true });
     const result = draftInterchange(crossing({ angle: 90, highwayType: "custom:1" }, state), X, Z);
     expect(result.ok ? "" : result.reason).toMatch(/two-way highway/);
   });
@@ -545,7 +545,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
 
   it("refuses a one-way highway, and a cut-back too close for the ramps across to climb", () => {
     const state = city();
-    expect(run(state, command("CreateRoadType", { name: "One-way highway", class: "medium", slots: ["shoulder", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder"] }))).toEqual({ ok: true });
+    expect(run(state, command("CreateRoadType", { name: "Wide one-way highway", class: "medium", slots: ["shoulder", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder"] }))).toEqual({ ok: true });
     ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
     ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "custom:1" }));
     expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "A trumpet needs two-way highways: its ramps serve both directions" });

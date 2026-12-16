@@ -363,6 +363,9 @@ export const ROADS = {
     oneWay: 0x657284,
     highway: 0x45474b,
     highwayRamp: 0x4a4c50,
+    largeAvenue: 0x4f5156,
+    oneWay3: 0x657284,
+    highwayOneWay: 0x45474b,
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
@@ -542,7 +545,7 @@ export const ROADS = {
     bar: 0.5,
     space: 0.55,
     margin: 0.5,
-    types: ["street", "avenue", "oneWay"] as readonly string[],
+    types: ["street", "avenue", "oneWay", "largeAvenue", "oneWay3"] as readonly string[],
   },
   /**
    * Signals and signs at junctions (issue 87). Drawn in the street band

@@ -1332,7 +1332,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 236px;
+  width: 256px;
 }
 
 .road-tray .road-sizes {

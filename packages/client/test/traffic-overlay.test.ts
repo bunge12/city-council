@@ -98,7 +98,7 @@ describe("the traffic overlay among the others", () => {
     const entry = OVERLAYS.find((o) => o.id === "traffic");
     expect(entry?.colouring).toBe(null);
     expect(entry?.code).toBe("Digit7");
-    const codes = SHORTCUTS.flatMap((s) => s.codes);
+    const codes = SHORTCUTS.flatMap((s) => s.codes.map((c) => (s.shift === true ? `Shift ${c}` : c)));
     expect(codes.filter((c) => c === "Digit7").length).toBe(1);
     expect(new Set(codes).size).toBe(codes.length);
     expect(showsCells("traffic")).toBe(false);

@@ -14,6 +14,9 @@ export const TYPE_KEYS: Record<string, string> = {
   oneWay: "C",
   highway: "J",
   highwayRamp: "I",
+  largeAvenue: "Shift X",
+  oneWay3: "Shift C",
+  highwayOneWay: "Shift J",
 };
 
 const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
@@ -67,7 +70,7 @@ function OptionRow({ label, id, children }: { label: string; id: string; childre
 function RoadPicture({ id }: { id: string }) {
   const w = Math.min(28, roadWidth(id) * 0.9);
   const x = (32 - w) / 2;
-  const oneWay = id === "oneWay" || id === "highwayRamp";
+  const oneWay = ROAD_TYPES.find((t) => t.id === id)?.oneWay === true;
   return (
     <svg className="road-picture" viewBox="0 0 32 40" aria-hidden="true" focusable="false">
       <rect x={x} y={0} width={w} height={40} className="asphalt" />
@@ -97,7 +100,7 @@ function RoadCard({ id, picked, ready, onPick }: { id: ToolRoadType; picked: boo
     >
       <RoadPicture id={id} />
       <span className="road-card-name">
-        <span className="label">{typeName(id)}</span> <kbd>{TYPE_KEYS[id]}</kbd>
+        <span className="label">{typeName(id)}</span> <kbd>{TYPE_KEYS[id]?.replace("Shift ", "⇧")}</kbd>
         {!locked && <span className="road-card-price">{roadPrice(id)}</span>}
       </span>
       <span className="road-card-spec">{roadSpec(id)}</span>

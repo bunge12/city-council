@@ -24,10 +24,10 @@ export const DENSITY_UNLOCKS: Readonly<Record<number, Unlock>> = Object.freeze({
 /**
  * The unlock each road type waits for, by road type id (M5-06). A type not
  * named here is open from the start. The highway ramp opens with the
- * highway (M5-26). The road tools refuse a locked type
+ * highway (M5-26), and so does the one-way highway (M5.6-04). The road tools refuse a locked type
  * (`roadTypeLock`), and the tool shows it locked.
  */
-export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways", highwayRamp: "highways" });
+export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways", highwayRamp: "highways", highwayOneWay: "highways" });
 
 /**
  * The unlock each kind of road waits for (M5.6-06): a custom type of the
