@@ -121,8 +121,9 @@ const MISS: [number, number][] = [
 /** Opens the one-street city from above, with the road tool on and a street picked. */
 async function overStreet(page: Page): Promise<void> {
   await openCity(page, streetCity(), { name: "Guides" });
-  const g = groundAt(4372, 4730);
-  await setPose(page, [4372, g + 470, 4730 + 150], [4372, g, 4730]);
+  // Centred a little south of the streets, so the third street's clicks stay above the road tray, which holds three cards a tab since M5.6-04.
+  const g = groundAt(4372, 4770);
+  await setPose(page, [4372, g + 470, 4770 + 150], [4372, g, 4770]);
   await page.keyboard.press("KeyR");
   await page.keyboard.press("KeyZ");
   for (const id of ["lines", "offset"]) await expect(page.locator(`#guide-${id}`)).toHaveAttribute("aria-pressed", "true");

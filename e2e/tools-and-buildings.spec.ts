@@ -174,7 +174,8 @@ test("a road through a row of houses marks and counts them before the click, and
 test("the grid tool refuses a rectangle whose streets would clear buildings, and builds nothing", async ({ page }, testInfo) => {
   const { state } = houseCity();
   await openCity(page, state, { name: "Houses" });
-  await look(page, 4300, 4590, 300);
+  // Centred south of the houses, so the near edge stays above the road tray, which holds three cards a tab since M5.6-04.
+  await look(page, 4300, 4680, 300);
   const before = await live(page);
   const beforeTick = await tickNow(page);
 
