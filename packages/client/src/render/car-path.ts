@@ -4,7 +4,9 @@
 //
 // No three.js here, so this can be tested in Node.
 
+import type { RoadType } from "@city-council/sim";
 import { CARS } from "./config";
+import { drivingOffsets } from "./road-strips";
 import { roadTypeOf, segPath, trimAt, type Junction, type RoadNet, type SegPath } from "./road-geometry";
 
 /**
@@ -64,25 +66,20 @@ export function pieceSpeed(metres: number, seconds: number, scale: number = CARS
 
 /**
  * How far right of a road's centre line, in metres and facing the way it is
- * driven, a car in lane `lane` drives: on a two-way road half the lanes go
- * each way and lane 0 is the one next to the centre line; a one-way road's
- * lanes span it, lane 0 on the left.
+ * driven, a car in lane `lane` drives: the middle of that lane in the road's
+ * row of slots (M5.6-03). On a two-way road lane 0 is the one nearest the
+ * centre line; a one-way road's lanes span it, lane 0 on the left. A lane
+ * past the last is the last.
  */
-export function laneOffset(lanes: number, oneWay: boolean, lane: number, laneWidth: number = CARS.laneWidth): number {
-  if (oneWay) {
-    const n = Math.max(1, lanes);
-    const k = Math.min(n - 1, Math.max(0, lane));
-    return -(n * laneWidth) / 2 + (k + 0.5) * laneWidth;
-  }
-  const each = Math.max(1, Math.floor(lanes / 2));
-  const k = Math.min(each - 1, Math.max(0, lane));
-  return (k + 0.5) * laneWidth;
+export function laneOffset(type: RoadType, forward: boolean, lane: number): number {
+  const offsets = drivingOffsets(type, forward);
+  return offsets[Math.min(offsets.length - 1, Math.max(0, lane))] ?? 0;
 }
 
 /** How many lanes a car on segment `seg` may pick from, the way it is driven. */
 export function lanesOneWay(net: RoadNet, seg: number): number {
-  const type = roadTypeOf(net, seg);
-  return type.oneWay ? Math.max(1, type.lanes) : Math.max(1, Math.floor(type.lanes / 2));
+  // Counted from the row of slots (M5.6-03): a one-way's lanes all run forward.
+  return Math.max(1, drivingOffsets(roadTypeOf(net, seg), true).length);
 }
 
 /** How a car's path is laid out, past its pieces and lane. */
@@ -156,7 +153,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       forward,
       start: Math.max(0, Math.min(f.length, piece.from)),
       end: Math.max(0, Math.min(f.length, piece.to)),
-      offset: laneOffset(type.lanes, type.oneWay, Math.floor(share * lanes)),
+      offset: laneOffset(type, forward, Math.floor(share * lanes)),
       speed: piece.speed > 0 ? piece.speed : Infinity,
       height: heightOf(f),
     };

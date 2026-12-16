@@ -2,13 +2,13 @@
 // building's tint and place, and the instanced layer that draws them.
 import { describe, expect, it } from "vitest";
 import { InstancedMesh, Scene } from "three/webgpu";
-import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
+import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, CHUNK_SIZE, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { createBuildingLayer, type BuildingSource } from "../src/render/building-meshes";
 import { ABANDONED, IN_USE, VACANT, splitFacadeUse } from "../src/render/building-lod";
 import { placeLot } from "../src/render/building-place";
 import { SHADOW_UNFADED } from "../src/render/shadow-cascades";
 import { hashId, tintFor } from "../src/render/building-tint";
-import { MASK_GRASS, MASK_SIDE, MASK_TREES } from "../src/render/road-geometry";
+import { MASK_GRASS, MASK_SIDE, MASK_TREES, sidewalkWidth } from "../src/render/road-geometry";
 import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "../src/render/config";
 import { FACADE, ModelBuilder, SHOP_CODES, SURFACE, baseSurface, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
@@ -19,7 +19,7 @@ const theme = NORTH_AMERICAN;
 /** A shop's awning and sign (M5.5-11), which reach out over the sidewalk. */
 const SHOPS: readonly number[] = [SHOP_CODES.awning, SHOP_CODES.sign];
 /** How far past its lot's front a shopfront may reach: never past the narrowest sidewalk, over the road. */
-const SIDEWALK_REACH = Math.min(...Object.values(ROADS.sidewalks.width));
+const SIDEWALK_REACH = Math.min(...ROAD_TYPES.map(sidewalkWidth).filter((w) => w > 0));
 
 describe("the North American theme", () => {
   it("has three or more models for every type, and so for every zone and density", () => {

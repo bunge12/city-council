@@ -365,6 +365,12 @@ export const ROADS = {
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
+  /**
+   * Surfaces drawn from a road's slots that are not asphalt (road-strips.ts,
+   * M5.6-03): a median a whole slot wide in concrete, and a verge in grass.
+   * The road surfaces at Balanced and High know them by these colours.
+   */
+  strips: { median: 0xa9a59b, verge: 0x5f7a3e },
   markings: {
     white: 0xe4e4dc,
     yellow: 0xe0b83c,
@@ -378,16 +384,12 @@ export const ROADS = {
     /** How far a solid edge line sits in from the kerb, metres. */
     edgeInset: 0.4,
     /**
-     * One-way types with a shoulder each side, metres from the kerb to the
-     * edge line: a yellow line on the left and a white one on the right, as
-     * on a US ramp (MUTCD 3B.06). A highway ramp is 8 m for a 3.6 m lane
-     * and its shoulders (M5-26); even shoulders keep the arrows centred.
-     * Where it leaves or joins a highway across a gore, a white
-     * channelizing line `channel` times a line's width runs from the
-     * ramp's edge line along the gore's outer edge to its tip (MUTCD
-     * figure 3B-8).
+     * Which lines a road gets comes from its row of slots (road-strips.ts,
+     * M5.6-03). Where a road with an edge line beside a shoulder, such as a
+     * highway ramp, leaves or joins a highway across a gore, a white
+     * channelizing line `channel` times a line's width runs from the ramp's
+     * edge line along the gore's outer edge to its tip (MUTCD figure 3B-8).
      */
-    shoulders: { highwayRamp: 1.6 } as Readonly<Record<string, number>>,
     channel: 2,
     /** One-way arrows: metres between arrows, and the arrow's shaft and head. */
     arrowSpacing: 36,
@@ -551,10 +553,11 @@ export const ROADS = {
     yield: { poleHeight: 2.1, size: 0.9, pole: 0x8d9198, red: 0xc8262b, white: 0xf2f2ee, back: 0x9da1a6 },
   },
   /**
-   * Sidewalks (issue 151), on every type in `width` and none on the others,
-   * so highways have none. A road's width is its whole right of way, so a
-   * sidewalk takes `width` metres of it on each side and the carriageway,
-   * its lanes and its crossings get what is left. The sidewalk stands
+   * Sidewalks (issue 151), on every type whose row of slots has a sidewalk
+   * at its edges (road-strips.ts, M5.6-03), so highways and ramps have none.
+   * A road's width is its whole right of way, so a sidewalk takes its slot
+   * of it on each side and the carriageway, its lanes and its crossings get
+   * what is left. The sidewalk stands
    * `kerbHeight` metres over the carriageway, follows the kerb round every
    * corner of a junction, and narrows from one road's width to the next's
    * round a corner between two types. Drawn in the street band, and the
@@ -573,7 +576,6 @@ export const ROADS = {
    * or two.
    */
   sidewalks: {
-    width: { street: 1.8, avenue: 2.5, oneWay: 1.5 } as Readonly<Record<string, number>>,
     buildWithin: 650,
     keepWithin: 800,
     drawWithin: 600,
@@ -622,13 +624,13 @@ export const ROADS = {
  */
 export const ROAD_LOOK = {
   /**
-   * Wear along the wheel tracks: lanes `lane` metres wide laid out from the
-   * centre line, each with two tracks `track` metres either side of its
+   * Wear along the wheel tracks: lanes `lane` metres wide, a slot (M5.6-03),
+   * laid out from the centre line, or from a median's edge, each with two tracks `track` metres either side of its
    * middle, `trackWidth` wide, darkened by `trackDarken` and smoothed to
    * `trackRoughness`, and an oil stain `oilWidth` wide down its middle,
    * darkened by `oilDarken`.
    */
-  wheels: { lane: 3.5, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
+  wheels: { lane: 3, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
   /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
   tint: 0.3,
   /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */
@@ -1246,8 +1248,6 @@ export const CARS = {
   mostSecondsPerFrame: 0.25,
   /** Seconds to wait for the sim's answer to a question before asking about the view again. */
   answerSeconds: 30,
-  /** Width of a lane, metres: a car drives this far right of the road's centre line per lane out, half a lane in. */
-  laneWidth: 3.5,
   /** How far, in metres, a car's path may be from a lot's front to start or end there. */
   attachRadius: 120,
   /** Height of a car's body above the road, metres, so it does not sink into it. */

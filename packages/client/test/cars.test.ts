@@ -6,7 +6,7 @@
 // speeding up and braking, a lane of each road, and a gap behind the car
 // ahead.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, freshJunctionFields, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
@@ -16,6 +16,9 @@ import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { trafficTown } from "./traffic-town";
+
+/** A built-in road type by id. */
+const roadType = (id: string) => ROAD_TYPES.find((t) => t.id === id) ?? (ROAD_TYPES[0] as (typeof ROAD_TYPES)[number]);
 
 describe("picking pairs by their cars", () => {
   it("falls on each index in proportion to its weight", () => {
@@ -88,12 +91,19 @@ describe("a car's place along its path", () => {
     expect(pieceSpeed(760, 0, 2)).toBe(0);
   });
 
-  it("keeps to the right of the way it drives", () => {
-    expect(laneOffset(2, false, 0, 3.5)).toBe(1.75);
-    expect(laneOffset(4, false, 1, 3.5)).toBe(5.25);
-    expect(laneOffset(4, false, 5, 3.5)).toBe(5.25);
-    expect(laneOffset(2, true, 0, 3.5)).toBe(-1.75);
-    expect(laneOffset(2, true, 1, 3.5)).toBe(1.75);
+  it("keeps to the right of the way it drives, in the middle of a lane of the road's row of slots", () => {
+    // 3 m lanes (M5.6-03): a street's one lane each way, an avenue's two, a one-way's two across it.
+    expect(laneOffset(roadType("street"), true, 0)).toBe(1.5);
+    expect(laneOffset(roadType("street"), false, 0)).toBe(1.5);
+    expect(laneOffset(roadType("avenue"), true, 1)).toBe(4.5);
+    expect(laneOffset(roadType("avenue"), false, 5)).toBe(4.5);
+    expect(laneOffset(roadType("oneWay"), true, 0)).toBe(-1.5);
+    expect(laneOffset(roadType("oneWay"), true, 1)).toBe(1.5);
+    // A highway's lanes start past its median.
+    expect(laneOffset(roadType("highway"), true, 0)).toBe(3);
+    expect(laneOffset(roadType("highway"), false, 2)).toBe(9);
+    // A ramp's one lane, between its shoulders, on the centre line.
+    expect(laneOffset(roadType("highwayRamp"), true, 0)).toBe(0);
   });
 
   it("is where its speed and the seconds since it set out put it", () => {
@@ -111,7 +121,7 @@ describe("a car's place along its path", () => {
     placeAt(path, 10, at);
     const on = f.frame(10 * speed);
     // A lane's width right of the centre line, facing the way it drives.
-    const offset = laneOffset(2, false, 0);
+    const offset = laneOffset(roadType("street"), true, 0);
     expect(Math.hypot(at.x - (on.x + on.nx * offset), at.z - (on.z + on.nz * offset))).toBeLessThan(1e-6);
     // Right of the way it drives: forward cross up, with y up, is (-dz, dx).
     expect((at.x - on.x) * -f.dz + (at.z - on.z) * f.dx).toBeGreaterThan(0);
@@ -139,7 +149,7 @@ describe("a car's place along its path", () => {
       { accel: Infinity },
     );
     // The turn moves the car across the road between lanes on a curve, a few metres more.
-    const across = 2 * laneOffset(2, false, 0);
+    const across = 2 * laneOffset(roadType("street"), true, 0);
     expect(path.length).toBeGreaterThan(600 + across);
     expect(path.length).toBeLessThan(600 + 3 * across);
     expect(distanceAt(path, 19)).toBeCloseTo(380, 6);
@@ -293,13 +303,13 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const path = carPath(net, pieces, flat, 0.75, { junction: (n) => junctionAt(net, n) });
     const side = (i: number) => rightOf(north.x, north.z, corner.x, corner.z, path.x[i] ?? 0, path.z[i] ?? 0);
     // The avenue's outer lane going its way, then the street's lane.
-    expect(side(5)).toBeCloseTo(laneOffset(4, false, 1), 6);
-    expect(side(path.x.length - 3)).toBeCloseTo(laneOffset(2, false, 0), 6);
+    expect(side(5)).toBeCloseTo(laneOffset(roadType("avenue"), true, 1), 6);
+    expect(side(path.x.length - 3)).toBeCloseTo(laneOffset(roadType("street"), true, 0), 6);
     // No step sideways of more than a metre between points.
     for (let i = 1; i < path.x.length; i++) expect(Math.abs(side(i) - side(i - 1))).toBeLessThan(1);
     // The inner lane of the avenue for a share under a half.
     const inner = carPath(net, pieces, flat, 0.25, { junction: (n) => junctionAt(net, n) });
-    expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(4, false, 0), 6);
+    expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(roadType("avenue"), true, 0), 6);
   });
 
   it("slows behind the car ahead in its lane, stops short of a stopped one, and goes at its own pace with the road clear", () => {

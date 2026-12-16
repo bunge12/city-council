@@ -854,7 +854,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     // Where it comes into view: anywhere in it while the view fills, then at its edge.
     const r2 = radius * radius;
     const inside: number[] = [];
-    for (let i = 0; i < path.x.length; i++) {
+    // Not its last point: a car set there has arrived, and would leave the view on the next frame for another to
+    // take its place, after a still view was filled.
+    for (let i = 0; i + 1 < path.x.length; i++) {
       const dx = (path.x[i] ?? 0) - x;
       const dz = (path.z[i] ?? 0) - z;
       if (dx * dx + dz * dz <= r2) inside.push(path.dist[i] ?? 0);

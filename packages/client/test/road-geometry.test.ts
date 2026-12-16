@@ -8,6 +8,7 @@ import {
   LEVEL_ELEVATED_1,
   ROAD_LEVELS,
   ROAD_TYPES,
+  ROAD_WIDTH_CLASSES,
   bridgeDeckLevel,
   creditMilestones,
   fundCity,
@@ -58,7 +59,6 @@ import {
   roadMask,
   roadSegmentsAt,
   taperPoint,
-  taperShape,
   trimAt,
   segPath,
   tileMesh,
@@ -75,6 +75,11 @@ function roadType(id: string): (typeof ROAD_TYPES)[number] {
   const t = ROAD_TYPES.find((r) => r.id === id);
   if (!t) throw new Error(`no road type ${id}`);
   return t;
+}
+
+/** How far from the centre line a highway's white edge lines are, by its shoulders (M5.6-03). */
+function highwayEdge(): number {
+  return Math.max(...paintFor(roadType("highway")).filter((p) => p.role === "edge").map((p) => p.offset));
 }
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000),
@@ -760,15 +765,25 @@ describe("corners and tapers (issue 87)", () => {
       }
     }
     const painted = (px: number, pz: number) => marks.some((t) => inside(t, px, pz));
-    const length = 4 * ROADS.taper.ratio;
+    const length = (carriageHalf(roadType("avenue")) - carriageHalf(roadType("street"))) * ROADS.taper.ratio;
     const m = ROADS.markings;
-    // The avenue's edge line starts where the street's would be and widens out with the kerbs.
-    const from = 5 - (ROADS.sidewalks.width["street"] ?? 0) - m.edgeInset;
-    const to = 9 - (ROADS.sidewalks.width["avenue"] ?? 0) - m.edgeInset;
-    const mid = from + (to - from) * taperShape(0.5);
-    expect(painted(x + length / 2, z + mid)).toBe(true);
-    expect(painted(x + length / 2, z - mid)).toBe(true);
-    expect(painted(x + length / 2, z + mid + 0.3)).toBe(false);
+    // Neither road has an edge line beside its sidewalks (M5.6-03). The avenue's outer lane line, which the street
+    // has no lane for, runs from the avenue's into the taper toward where the street's edge would be, and stops a
+    // third of the way along, as the merge starts.
+    const from = carriageHalf(roadType("street")) - m.edgeInset;
+    const to = carriageHalf(roadType("avenue")) - ROAD_WIDTH_CLASSES.slotWidth;
+    const band = (px: number, side: number) => {
+      for (let o = Math.min(from, to) - 0.2; o <= Math.max(from, to) + 0.2; o += 0.05) if (painted(px, z + side * o)) return true;
+      return false;
+    };
+    // Dashes: somewhere in the first third, and nowhere past it.
+    const lineIn = (x0: number, x1: number, side: number) => {
+      for (let px = x0; px < x1; px += 0.25) if (band(px, side)) return true;
+      return false;
+    };
+    expect(lineIn(x, x + length / 3, 1)).toBe(true);
+    expect(lineIn(x, x + length / 3, -1)).toBe(true);
+    expect(lineIn(x + length / 3 + 0.5, x + length, 1)).toBe(false);
     // The avenue's double yellow line runs on over the half of the taper by the avenue.
     const yellow = m.doubleGap / 2 + m.width / 2;
     expect(painted(x + length / 4, z + yellow)).toBe(true);
@@ -777,7 +792,7 @@ describe("corners and tapers (issue 87)", () => {
     // A merge arrow in the avenue lane that ends, on the right of traffic driving toward the street, and none in the other.
     const a = m.mergeArrow;
     const tail = a.before + a.straight + (a.bend + m.arrowHead.length) * Math.cos(a.turn);
-    const lane = (9 - (ROADS.sidewalks.width["avenue"] ?? 0)) / 2;
+    const lane = ROAD_WIDTH_CLASSES.slotWidth;
     expect(painted(x - tail + a.straight / 2, z + 1.5 * lane)).toBe(true);
     expect(painted(x - tail + a.straight / 2, z - 1.5 * lane)).toBe(false);
     expect(painted(x - tail + a.straight / 2, z + 0.5 * lane)).toBe(false);
@@ -1118,13 +1133,26 @@ describe("paint and lines", () => {
     const street = paintFor(type("street"));
     const avenue = paintFor(type("avenue"));
     const oneWay = paintFor(type("oneWay"));
+    const highway = paintFor(type("highway"));
+    const ramp = paintFor(type("highwayRamp"));
     expect(street).toHaveLength(1);
     expect(street[0]?.dashed).toBe(true);
-    // Double centre line, a lane line each side and two edge lines.
-    expect(avenue).toHaveLength(6);
-    expect(avenue.filter((p) => !p.dashed)).toHaveLength(4);
+    expect(street[0]?.offset).toBe(0);
+    // Double centre line and a lane line each side, 3 m out (M5.6-03). No edge line beside a sidewalk.
+    expect(avenue).toHaveLength(4);
+    expect(avenue.filter((p) => !p.dashed)).toHaveLength(2);
+    expect(avenue.filter((p) => p.role === "lane").map((p) => p.offset)).toEqual([-3, 3]);
     // A one-way's two lanes run the same way: one dashed line between them, and arrows (below).
     expect(oneWay).toHaveLength(1);
+    // A highway: two lane lines each way, a yellow edge line each side of the median and a white one by each shoulder.
+    expect(highway.filter((p) => p.role === "lane").map((p) => p.offset)).toEqual([-7.5, -4.5, 4.5, 7.5]);
+    const yellow = linearRgb(ROADS.markings.yellow);
+    const edges = highway.filter((p) => p.role === "edge");
+    const w = ROADS.markings.width / 2;
+    expect(edges.map((p) => p.offset).sort((a, b) => a - b)).toEqual([-10.5 - w, -1.5 + w, 1.5 - w, 10.5 + w]);
+    for (const p of edges) expect(p.rgb === yellow || p.rgb.every((c, k) => c === yellow[k])).toBe(Math.abs(p.offset) < 5);
+    // A ramp's one lane, 3 m wide between its shoulders: a yellow line on its left, a white one on its right.
+    expect(ramp.map((p) => p.offset).sort((a, b) => a - b)).toEqual([-1.5 - w, 1.5 + w]);
   });
 
   it("draws arrows on a one-way, and city lines only for avenues", () => {
@@ -1435,7 +1463,7 @@ describe("a ramp leaving a highway along its length", () => {
     const { positions: p, indices } = chunk.markings;
     const tris: number[][] = [];
     for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
-    const edge = carriageHalf(roadType("highway")) - ROADS.markings.edgeInset;
+    const edge = highwayEdge();
     /** How many of the points along the opening, on the line `edge` metres to `side`, are painted, out of how many. */
     const painted = (side: number): [number, number] => {
       let on = 0;
@@ -1885,6 +1913,39 @@ describe("a ramp leaving a highway along its length", () => {
     expect(junctionAt(net, node)?.gores).toBeUndefined();
   });
 
+  it("draws a highway's median in concrete and a ramp's verges in grass, from their rows of slots, and colours only the asphalt for traffic", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    // Both run east, so +z is right of A to B.
+    build(state, [x - 100, z], [x + 100, z], "highway");
+    build(state, [x - 100, z + 60], [x + 100, z + 60], "highwayRamp");
+    const { positions: p, colors, segs } = buildRoadChunk(state.roads, terrain, chunkAt(x, z), [0, 1], []).surface;
+    const median = linearRgb(ROADS.strips.median);
+    const verge = linearRgb(ROADS.strips.verge);
+    const is = (i: number, c: readonly number[]) => c.every((v, k) => Math.abs((colors[i * 3 + k] ?? 0) - v) < 1e-6);
+    const across = (i: number, z0: number) => (p[i * 3 + 2] ?? 0) - z0;
+    let medians = 0;
+    let verges = 0;
+    for (let i = 0; i < p.length / 3; i++) {
+      const onHighway = Math.abs(across(i, z)) <= 12 + 1e-3;
+      if (is(i, median)) {
+        medians++;
+        // The median's slot, 3 m on the centre line, and no traffic colour.
+        expect(onHighway && Math.abs(Math.abs(across(i, z)) - 1.5) < 1e-3).toBe(true);
+        expect(segs[i]).toBe(-1);
+      } else if (is(i, verge)) {
+        verges++;
+        // A half slot of grass at each edge of the 12 m ramp.
+        const o = Math.abs(across(i, z + 60));
+        expect(Math.abs(o - 4.5) < 1e-3 || Math.abs(o - 6) < 1e-3).toBe(true);
+        expect(segs[i]).toBe(-1);
+      } else expect(segs[i]).toBeGreaterThanOrEqual(0);
+    }
+    expect(medians).toBeGreaterThan(0);
+    expect(verges).toBeGreaterThan(0);
+  });
+
   it("paints a highway ramp's yellow edge line on the left of its traffic and the white one on its right", () => {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
@@ -1892,7 +1953,8 @@ describe("a ramp leaving a highway along its length", () => {
     // Drawn eastward, so it runs east: its left is north (-z), its right south (+z).
     build(state, [x - 100, z], [x + 100, z], "highwayRamp");
     const { positions: p, colors } = buildRoadChunk(state.roads, terrain, chunkAt(x, z), [0], []).markings;
-    const edge = roadType("highwayRamp").width / 2 - (ROADS.markings.shoulders["highwayRamp"] ?? 0);
+    // The ramp's lane is 3 m wide between its shoulders (M5.6-03).
+    const edge = ROAD_WIDTH_CLASSES.slotWidth / 2 + ROADS.markings.width / 2;
     const yellow = linearRgb(ROADS.markings.yellow);
     const colourNear = (pz: number) => {
       for (let i = 0; i < p.length / 3; i++) if (Math.abs((p[i * 3 + 2] ?? 0) - pz) < 0.2 && Math.abs((p[i * 3] ?? 0) - x) < 30) return [colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]];
@@ -1965,9 +2027,9 @@ describe("a ramp leaving a highway along its length", () => {
       const { positions: p, indices } = buildRoadChunk(net, terrain, chunk, roadSegmentsAt(net, node), [node]).markings;
       for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
     }
-    const m = ROADS.markings;
-    const yellow = m.doubleGap / 2 + m.width / 2;
-    const edge = carriageHalf(roadType("highway")) - m.edgeInset;
+    // The yellow lines either side of the median, and the white ones by the shoulders (M5.6-03).
+    const yellow = ROAD_WIDTH_CLASSES.slotWidth / 2 - ROADS.markings.width / 2;
+    const edge = highwayEdge();
     const len = Math.hypot(250, 44);
     // Away from the node along each half, and its normal.
     const halves = [
