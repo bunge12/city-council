@@ -227,6 +227,10 @@ export interface RoadNumbers extends KindNumbers {
   lanes: number;
   /** True when every lane runs forward. */
   oneWay: boolean;
+  /** Lanes running forward, from A to B. */
+  lanesForward: number;
+  /** Lanes running backward, from B to A. */
+  lanesBackward: number;
   /** Whether its left side, looking forward, can be zoned: a road whose leftmost slot is a sidewalk. */
   zoneLeft: boolean;
   /** Whether its right side can be zoned. */
@@ -661,6 +665,8 @@ export function deriveRoadType(classId: string, row: readonly Slot[], balance: R
     kind,
     lanes: lanes.length,
     oneWay: lanes.every((l) => l.direction === "forward"),
+    lanesForward: lanes.filter((l) => l.direction === "forward").length,
+    lanesBackward: lanes.filter((l) => l.direction === "backward").length,
     zoneLeft,
     zoneRight,
     zonable: zoneLeft || zoneRight,

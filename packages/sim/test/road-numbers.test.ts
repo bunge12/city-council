@@ -9,11 +9,14 @@ import {
   ZONING_BALANCE,
   buildingIdLimit,
   cellAt,
+  cellStatuses,
   createState,
   deriveRoadType,
   isBuilding,
   junctionOfTypes,
   parseSlot,
+  planRoad,
+  roadEffects,
   roadRowProblems,
   roadTypeIndex,
   step,
@@ -24,6 +27,9 @@ import {
   type Slot,
 } from "../src/index";
 import { checkRoadBalance, escalate, type BalancePrice } from "../src/roads/balance";
+import { CELL_OPEN } from "../src/zoning/cell-index";
+import { directionLanes } from "../src/traffic/traffic";
+import { terrainOf } from "../src/terrain/cache";
 import { submit } from "./seen-ends";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
 
@@ -219,6 +225,18 @@ function withOneSidedStreet<T>(body: () => T): T {
   }
 }
 
+describe("lanes each way", () => {
+  it("come from the lane slots, also on a road with more lanes one way", () => {
+    const uneven = deriveRoadType("small", row("sidewalk-half", "lane-backward", "lane-forward", "lane-forward", "sidewalk-half"));
+    expect([uneven.lanesForward, uneven.lanesBackward, uneven.oneWay]).toEqual([2, 1, false]);
+    expect([directionLanes(uneven, 0), directionLanes(uneven, 1)]).toEqual([2, 1]);
+    const street = typeOf("street");
+    expect([directionLanes(street, 0), directionLanes(street, 1)]).toEqual([1, 1]);
+    const oneWay = typeOf("oneWay");
+    expect([directionLanes(oneWay, 0), directionLanes(oneWay, 1)]).toEqual([2, 0]);
+  });
+});
+
 describe("a road zoned on one side only", () => {
   it("has open cells on its sidewalk's side and none on the other, and the zone tool and the grower hold", () => {
     withOneSidedStreet(() =>
@@ -244,6 +262,23 @@ describe("a road zoned on one side only", () => {
         expect(zoneAt(state, 4300, 4600 + 6 + 4)).toBe(0);
       }),
     );
+  });
+
+  it("shows the road tool the cells of its sidewalk's side only", () => {
+    const payload = { from: { x: 4200, z: 4600 }, to: { x: 4500, z: 4600 }, type: "street" };
+    const preview = (): number => {
+      const state = createState(SEED);
+      const plan = planRoad(state.roads, terrainOf(state.seed), payload);
+      if (!plan.ok) throw new Error(plan.reason);
+      return roadEffects(state, plan.plan).cells.length / 8;
+    };
+    const both = preview();
+    withOneSidedStreet(() => {
+      expect(preview()).toBe(both / 2);
+      const state = createState(SEED);
+      send(state, "BuildRoad", payload);
+      expect(cellStatuses(state).filter((s) => s === CELL_OPEN).length).toBe(both / 2);
+    });
   });
 
   it("can be laid as a grid, whose streets have cells on their sidewalk's side only", () => {

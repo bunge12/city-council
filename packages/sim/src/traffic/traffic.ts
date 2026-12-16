@@ -87,12 +87,12 @@ export function trafficIndex(seg: number, period: number, dir: number): number {
 export const MORNING_PEAK = PERIODS.indexOf("morningPeak");
 
 /**
- * Lanes a road of type `type` has in direction `dir` (#568): half of a
- * two-way road's each way, and all of a one-way's from A to B, none back.
+ * Lanes a road of type `type` has in direction `dir` (#568): its lane
+ * slots that run that way (M5.6-02), so all of a one-way's from A to B and
+ * none back.
  */
-export function directionLanes(type: Readonly<{ lanes: number; oneWay: boolean }>, dir: number): number {
-  if (type.oneWay) return dir === FORWARD ? type.lanes : 0;
-  return type.lanes / 2;
+export function directionLanes(type: Readonly<{ lanesForward: number; lanesBackward: number }>, dir: number): number {
+  return dir === FORWARD ? type.lanesForward : type.lanesBackward;
 }
 
 /** The traffic part of state. */

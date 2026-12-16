@@ -805,6 +805,12 @@ function groundStatus(t: Terrain, q: Float64Array, box: Float64Array): number {
 }
 
 /** The CELL_ value of cell `local` of segment `seg`, given the cells that claim before it. */
+/** Whether the side of shape `s` that its cell `local` is on can be zoned: its outermost slot is a sidewalk (M5.6-02). */
+function sideZoned(s: SegShape, local: number): boolean {
+  const type = ROAD_TYPES[s.type];
+  return Boolean(Math.floor(local / DEPTH) % 2 === 0 ? type?.zoneLeft : type?.zoneRight);
+}
+
 function walkCell(index: CellIndex, seg: number, s: SegShape, local: number): number {
   const q = quadW;
   const box = boxW;
@@ -815,7 +821,7 @@ function walkCell(index: CellIndex, seg: number, s: SegShape, local: number): nu
   const maxX = box[2] ?? 0;
   const maxZ = box[3] ?? 0;
   // A side whose outermost slot is not a sidewalk is never zoned, whatever the ground.
-  if (!(Math.floor(local / DEPTH) % 2 === 0 ? ROAD_TYPES[s.type]?.zoneLeft : ROAD_TYPES[s.type]?.zoneRight)) return CELL_NO_SIDEWALK;
+  if (!sideZoned(s, local)) return CELL_NO_SIDEWALK;
   const ground = groundStatus(index.terrain, q, box);
   if (ground !== CELL_OPEN) return ground;
   if (covered(index, seg, s, q, box)) return CELL_ROAD;
@@ -2741,6 +2747,7 @@ export function newCellsOf(index: CellIndex, net: RoadNetwork, segs: readonly nu
     const { id, s } = shapes[c.n] as { id: number; s: SegShape };
     // Cut off unless the cell in front opened: it claims first, so it has been looked at.
     if (c.local % DEPTH > 0 && !openedCells.has(keyOfCell(c) - 1)) continue;
+    if (!sideZoned(s, c.local)) continue;
     cellQuad(s, c.local, q);
     quadBoxInto(q, box);
     if (groundStatus(index.terrain, q, box) !== CELL_OPEN) continue;
