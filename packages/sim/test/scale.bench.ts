@@ -27,6 +27,8 @@ import {
   planZoneCells,
   pricePlan,
   prepareDerived,
+  parallelPair,
+  previewBuildRoadPair,
   previewPlan,
   rehearsePlan,
   segmentEnds,
@@ -490,6 +492,114 @@ test("draftInterchange on the 30,000 segment city", async ({ bench, annotate }) 
   meanMs[fitsTrumpet] = await time(fitsTrumpet, () => void draftInterchange(city, tee, centre, { cross: "over" }));
   await annotate(JSON.stringify({ centre, tee, refusal: taken.reason, meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])) }, null, 2), "M5.6-12 interchange draft");
   for (const [name, mean] of Object.entries(meanMs)) hold("interchange.draft", name, { mean });
+}, 600_000);
+
+/**
+ * The parallel road tool's command (M5.6-09) on the city: a one-way pair
+ * 2 m apart halfway between two streets of a grid, from west of the grid to
+ * the gap past it, so both roads cross every street of the grid on their
+ * way, and the same pair as far east as `BuildRoadPair` accepts it, tile
+ * by tile, which crosses the map. Its right-hand road alone, as a
+ * `BuildRoad`, is timed beside it: neither command caps how many roads it
+ * meets, and the pair costs about two of its roads alone. The step that
+ * applies a pair rehearses both roads, builds both and keeps the derived
+ * data current, held to the tick. Each run's undo takes it back, untimed.
+ * A copy of the city, since each run charges and refunds the treasury.
+ */
+test("BuildRoadPair on the 30,000 segment city", async ({
+  bench,
+  annotate,
+}) => {
+  const city = loadScaleCity().state;
+  prepareDerived(city);
+  const blocks = blockIndexOf(city.roads);
+  const g = grids[0];
+  if (!g) throw new Error("the scale city has no grid");
+  // Halfway between two streets of the grid, which run every half line.
+  const z = g.z + 2 * LINE + 24;
+  const payloadTo = (x: number) => ({
+    from: { x: g.x - 24, z },
+    to: { x, z },
+    type: "oneWay",
+    gap: 2,
+  });
+  // Each end in the middle of the gap between two tiles.
+  const oneGrid = payloadTo(g.x + SPAN + LINE);
+  let longest: ReturnType<typeof payloadTo> | null = null;
+  for (let x = oneGrid.to.x; ; x += SPAN + 2 * LINE) {
+    const p = previewBuildRoadPair(city, payloadTo(x));
+    if (!p.ok || p.refusal !== null) break;
+    longest = payloadTo(x);
+  }
+  if (!longest) throw new Error("no pair fits across the scale city's grid");
+  const splitsOf = (payload: unknown): number => {
+    const preview = previewBuildRoadPair(city, payload);
+    if (!preview.ok) throw new Error(preview.reason);
+    return preview.plan.first.stops.reduce((n, s) => n + s.splits.length, 0);
+  };
+  const segments = segmentCount(city.roads);
+  const send = (type: string, body: unknown) => {
+    const reason = COMMANDS[type]?.applyIfValid?.(city, {
+      seq: 0,
+      playerId: "bench",
+      type,
+      payload: body,
+    });
+    if (reason !== null) throw new Error(`${type}: ${String(reason)}`);
+  };
+  // The step that applies the command is timed on its own, with the derived data brought up to date; the undo after it is not.
+  const time = async (
+    name: string,
+    type: string,
+    payload: unknown,
+  ): Promise<number> => {
+    collect();
+    const result = await bench(
+      name,
+      {
+        writeResult: `bench-results/scale-${name.replace(/[^a-z0-9]+/gi, "-")}.json`,
+        async: false,
+        afterEach: () => {
+          send("Undo", {});
+          blockById(blocks, 0);
+          stepCells(city);
+        },
+      },
+      () => {
+        send(type, payload);
+        blockById(blocks, 0);
+        stepCells(city);
+      },
+    ).run({ iterations: 10, time: 0, warmupIterations: 1, warmupTime: 0 });
+    expect(segmentCount(city.roads)).toBe(segments);
+    return result.latency.mean;
+  };
+  const meanMs: Record<string, number> = {};
+  const grid = "the step that applies a BuildRoadPair across a grid";
+  meanMs[grid] = await time(grid, "BuildRoadPair", oneGrid);
+  const pairAcross =
+    "the step that applies the longest BuildRoadPair, across the map, for comparison";
+  meanMs[pairAcross] = await time(pairAcross, "BuildRoadPair", longest);
+  const roadAcross =
+    "the step that applies that pair's right-hand road alone as a BuildRoad, for comparison";
+  const right = parallelPair(city.roads, longest);
+  if (!right.ok) throw new Error(right.reason);
+  meanMs[roadAcross] = await time(roadAcross, "BuildRoad", right.pair.roads[0]);
+  const report = {
+    acrossAGrid: {
+      metres: oneGrid.to.x - oneGrid.from.x,
+      splitsEachRoad: splitsOf(oneGrid),
+    },
+    longest: {
+      metres: longest.to.x - longest.from.x,
+      splitsEachRoad: splitsOf(longest),
+    },
+    meanMs: Object.fromEntries(
+      Object.entries(meanMs).map(([k, v]) => [k, round(v)]),
+    ),
+  };
+  await annotate(JSON.stringify(report, null, 2), "M5.6-09 BuildRoadPair");
+  hold("scale.step", grid, { mean: meanMs[grid] });
 }, 600_000);
 
 test("previewPlan on a plan of 200 items", async ({ bench, annotate }) => {

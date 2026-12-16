@@ -22,7 +22,9 @@ import { chargeCompensation, compensationFor, type Compensation } from "../econo
 import { spendingRefusal } from "../economy/spend";
 import { grantFor, payloadTypeLock } from "../progression/milestones";
 import { planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
-import { buildRoad, planRoad, type RoadPlan } from "../roads/build";
+import { buildRoad, planRoad, type BuildRoadPayload, type RoadPlan } from "../roads/build";
+import { PAIR_SIDES, parallelPair } from "../roads/pair";
+import type { RoadType } from "../roads/balance";
 import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } from "../roads/grid";
 import { endJournal, reverseOps, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
 import type { SimState } from "../state";
@@ -366,6 +368,68 @@ export function previewBuildRoad(state: SimState, payload: unknown, people: Peop
   const result = planRoad(state.roads, terrainOf(state.seed), payload);
   if (!result.ok) return result;
   return priced(state, result.plan, roadClears(state, result.plan, people, filled), result.plan.type.index);
+}
+
+/**
+ * What a `BuildRoadPair` builds: the right-hand road's plan on the network
+ * as it is, then the left-hand road's payload, planned once the first
+ * stands, so it splits and joins the first as a second `BuildRoad` would.
+ */
+export interface PairPlan {
+  type: RoadType;
+  /** Whole dollars: both roads. */
+  cost: number;
+  first: RoadPlan;
+  second: BuildRoadPayload;
+}
+
+/** The left-hand road of a pair planned on `net`, where the right-hand one already stands, or why it is refused. */
+function planSecond(net: RoadNetwork, terrain: ReturnType<typeof terrainOf>, payload: BuildRoadPayload): RoadPlan | string {
+  const result = planRoad(net, terrain, payload);
+  return result.ok ? result.plan : `The ${PAIR_SIDES[1]} road: ${result.reason}`;
+}
+
+/**
+ * Builds a pair's two roads on `net`, as `previewBuildRoadPair` rehearsed
+ * them. Its second road was buildable in the rehearsal on this same
+ * network, so a refusal now is a bug, not a player's mistake.
+ */
+export function buildRoadPair(net: RoadNetwork, terrain: ReturnType<typeof terrainOf>, plan: PairPlan): void {
+  buildRoad(net, terrain, plan.first);
+  const second = planSecond(net, terrain, plan.second);
+  if (typeof second === "string") throw new Error(`A pair's second road was buildable in the rehearsal and is refused now: ${second}`);
+  buildRoad(net, terrain, second);
+}
+
+/**
+ * `parallelPair`'s two roads on `state`, each as `BuildRoad` would plan it,
+ * the second after the first: their cost together, the buildings both
+ * clear and their compensation, the price, and why the treasury cannot pay
+ * it, or null. Refused whole when either road is. For the parallel road
+ * tool's preview, and what `BuildRoadPair` checks and charges (M5.6-09).
+ */
+export function previewBuildRoadPair(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<PairPlan> | { ok: false; reason: string } {
+  const lock = payloadTypeLock(state, payload);
+  if (lock !== null) return { ok: false, reason: lock };
+  const pair = parallelPair(state.roads, payload);
+  if (!pair.ok) return pair;
+  const terrain = terrainOf(state.seed);
+  const [right, left] = pair.pair.roads;
+  const first = planRoad(state.roads, terrain, right);
+  if (!first.ok) return { ok: false, reason: `The ${PAIR_SIDES[0]} road: ${first.reason}` };
+  let second: RoadPlan | string = "";
+  const keys = cellsCoveredBy(state, (net) => {
+    buildRoad(net, terrain, first.plan);
+    second = planSecond(net, terrain, left);
+    if (typeof second === "string") return false;
+    buildRoad(net, terrain, second);
+    return true;
+  });
+  // Assigned in the rehearsal; read through a cast, as TypeScript cannot see the callback ran.
+  const found = second as RoadPlan | string;
+  if (typeof found === "string") return { ok: false, reason: found };
+  const plan: PairPlan = { type: first.plan.type, cost: first.plan.cost + found.cost, first: first.plan, second: left };
+  return priced(state, plan, inTheWay(state, buildingsOnCells(state, keys, CELL_KEY_STRIDE), people, filled), plan.type.index);
 }
 
 /**
