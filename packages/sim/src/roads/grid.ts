@@ -37,7 +37,8 @@
 // Checks feed command validation, so only exact arithmetic (CLAUDE.md
 // rule 6). Lint enforces it in this folder.
 
-import { ROAD_BUILD, ROAD_TYPES, type RoadType } from "./balance";
+import { ROAD_BUILD, type RoadType } from "./balance";
+import { roadTypeById } from "./types";
 import { buildRoad, cosDegrees, groundProblem, planRoad, snapToGrid, type BuildPoint } from "./build";
 import { isStraight, nearestOnQuad, orient, quadMeetings, segmentQuad, segmentsMeet, straightQuad, type Quad } from "./curve";
 import { assignTiers } from "./frontage";
@@ -409,7 +410,7 @@ const same = (p: BuildPoint, q: BuildPoint): boolean => p.x === q.x && p.z === q
 export function planRoadGrid(net: RoadNetwork, terrain: Terrain, payload: unknown): GridPlanResult {
   const input = readPayload(payload);
   if (typeof input === "string") return { ok: false, reason: input };
-  const type = ROAD_TYPES.find((t) => t.id === input.type);
+  const type = roadTypeById(net, input.type);
   if (!type) return { ok: false, reason: `There is no road type "${input.type}"` };
   if (!type.buildable) return { ok: false, reason: `${type.name}s cannot be built yet` };
   if (input.depth < ROAD_BUILD.minLength || input.width < ROAD_BUILD.minLength) {

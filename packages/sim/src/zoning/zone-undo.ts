@@ -35,7 +35,7 @@
 import { Fnv64 } from "../hash";
 import type { NetworkOp, RoadNetwork, SegmentAnchor } from "../roads/network";
 import { isSegment, readAnchor } from "../roads/network";
-import { ROAD_TYPES } from "../roads/balance";
+import { roadTypeOf } from "../roads/types";
 import { ZONING_BALANCE } from "./balance";
 import { DENSITY_NONE, ZONE_NONE, localIndex, type CellState } from "./cells";
 
@@ -287,7 +287,7 @@ export function journalLostZones(net: RoadNetwork, cells: CellState, ops: readon
     // Only the first change to an id is to the segment there before.
     if (seen.has(op.id)) continue;
     seen.add(op.id);
-    if (op.op === "restyle" && !(ROAD_TYPES[op.from]?.zonable === true && ROAD_TYPES[op.to]?.zonable !== true)) continue;
+    if (op.op === "restyle" && !(roadTypeOf(net, op.from)?.zonable === true && roadTypeOf(net, op.to)?.zonable !== true)) continue;
     const run = isZoned(op.id);
     if (!run) continue;
     if (op.op === "removeSeg") lost.push({ seg: op.id, anchor: op.row.anchor, order: op.row.order, ...run });
@@ -314,7 +314,7 @@ export function journalLostZones(net: RoadNetwork, cells: CellState, ops: readon
   }
   const spans = new Map<string, [number, number][]>();
   for (const [id, a] of added) {
-    if (!isSegment(net, id) || ROAD_TYPES[net.segType[id] ?? 0]?.zonable !== true) continue;
+    if (!isSegment(net, id) || roadTypeOf(net, net.segType[id] ?? 0)?.zonable !== true) continue;
     let list = spans.get(a.key);
     if (!list) spans.set(a.key, (list = []));
     list.push(a.tA < a.tB ? [a.tA, a.tB] : [a.tB, a.tA]);

@@ -14,6 +14,7 @@ import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
 import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
+import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
 import { unzonedCells } from "./zoning/cells";
 
@@ -302,6 +303,9 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // removed once the save is read (`removeBuildingsOffTheirLots`, called
   // by `deserialize` for a save from before this version).
   50: (old) => ({ ...old, version: 51 }),
+  // Version 52 (M5.6-06, #817) adds the city's custom road types, a table
+  // on the road network, empty in every older city.
+  51: (old) => ({ ...old, version: 52, roads: { ...(old["roads"] as Record<string, unknown>), types: createRoadTypeTable() } }),
 };
 
 /** The first snapshot version with M5.6's road widths (#812). A save from before it loses the buildings whose lots no longer fit. */

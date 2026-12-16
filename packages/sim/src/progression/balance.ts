@@ -5,7 +5,7 @@
 import balance from "../../balance/progression.json" with { type: "json" };
 import { isRecord, isShare, unknownKeys } from "../balance-fields";
 import { ECONOMY, PRICE_YEAR, priceNow, priceProblems, type EconomyPrice } from "../economy/balance";
-import { ROAD_TYPES } from "../roads/balance";
+import { ROAD_TYPES, type RoadKind } from "../roads/balance";
 
 /**
  * Every unlock the sim knows: a thing a player cannot use until a milestone
@@ -28,6 +28,13 @@ export const DENSITY_UNLOCKS: Readonly<Record<number, Unlock>> = Object.freeze({
  * (`roadTypeLock`), and the tool shows it locked.
  */
 export const ROAD_TYPE_UNLOCKS: Readonly<Record<string, Unlock>> = Object.freeze({ highway: "highways", highwayRamp: "highways" });
+
+/**
+ * The unlock each kind of road waits for (M5.6-06): a custom type of the
+ * highway or highway ramp kind is locked as the built-in ones are. Every
+ * built-in type's entry in `ROAD_TYPE_UNLOCKS` agrees with its kind's.
+ */
+export const ROAD_KIND_UNLOCKS: Readonly<Partial<Record<RoadKind, Unlock>>> = Object.freeze({ highway: "highways", highwayRamp: "highways" });
 
 /** One milestone as progression.json writes it. */
 export interface MilestoneFile {

@@ -30,7 +30,7 @@ import { TIME_BALANCE, gameDate } from "../calendar";
 import { isBuilding } from "../buildings/buildings";
 import { jobAndHomeMiddles, landGrids, lotCentres } from "../buildings/where";
 import type { Terrain } from "../terrain/terrain";
-import { ROAD_TYPES } from "../roads/balance";
+import { builtInLike, roadAccessId, roadTypesOf } from "../roads/types";
 import type { SimState } from "../state";
 import type { System } from "../step";
 import { terrainOf } from "../terrain/cache";
@@ -115,7 +115,7 @@ export function landValueAtPoint(state: SimState, x: number, z: number, roadType
 /** `landValueAtPoint` with the terrain and the grids looked up already, for a pass over many points. */
 function valueWith(state: SimState, terrain: Terrain, grids: LandGrids, x: number, z: number, roadType: number, seg: number): LandValue {
   const lv = LAND_VALUE_BALANCE;
-  const id = ROAD_TYPES[roadType]?.id;
+  const id = roadAccessId(state.roads, roadType);
   const road = id === undefined ? 0 : (lv.roadAccess[id] ?? 0);
   const water = falloff(lv.water, waterDistanceAt(terrain, x, z));
   const c = state.centre;
@@ -169,7 +169,7 @@ export function buildingValues(state: SimState, ids: readonly number[], into?: F
   const { x, z, water: waterPoints, value: kept, valueCentre, valueChunk, valueEpoch, chunkEpoch } = lotCentres(state);
   const b = state.buildings;
   const segType = state.roads.segType;
-  const road = ROAD_TYPES.map((t) => lv.roadAccess[t.id] ?? 0);
+  const road = roadTypesOf(state.roads).map((t) => (t ? (lv.roadAccess[builtInLike(t).id] ?? 0) : 0));
   const c = state.centre;
   // The values kept are for one centre: a move, once a game month, means working each out again.
   if (valueCentre.weight !== c.weight || valueCentre.x !== c.x || valueCentre.z !== c.z) {

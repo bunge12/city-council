@@ -7,7 +7,7 @@
 // and no grievance against the city.
 
 import { describe, expect, it } from "vitest";
-import { buildingIdLimit, buildingInfo, cellAt, createState, deserialize, isBuilding, popCount, ROAD_TYPES, serialize, step, submit, type SimState } from "../src/index";
+import { buildingIdLimit, buildingInfo, cellAt, createState, deserialize, isBuilding, popCount, ROAD_TYPES, SNAPSHOT_VERSION, serialize, step, submit, type SimState } from "../src/index";
 import { buildingSlots, lotStands } from "../src/buildings/where";
 import { isLandmark } from "../src/buildings/buildings";
 import { LANDMARKS } from "../src/buildings/landmarks";
@@ -88,9 +88,9 @@ describe("opening a version 50 save at the new road widths (#812)", () => {
   const snapshot = deserialize(old.bytes);
   const { state } = snapshot;
 
-  it("migrates it to version 51, with its streets 12 m wide", () => {
+  it("migrates it to the current version, with its streets 12 m wide", () => {
     expect(snapshot.header.stateVersion).toBe(50);
-    expect(state.version).toBe(51);
+    expect(state.version).toBe(SNAPSHOT_VERSION);
     expect(ROAD_TYPES.find((t) => t.id === "street")?.width).toBe(12);
     // The street in runs south along x = 5592. Its cells started 5 m from
     // its centre line and now start 6 m out: 5.5 m off is road now.

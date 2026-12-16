@@ -22,7 +22,8 @@
 //
 // Only add and compare (CLAUDE.md rule 6).
 
-import { ROAD_TYPES, type RoadNumbers } from "./balance";
+import type { RoadNumbers } from "./balance";
+import { roadTypeFlags } from "./types";
 import { LEVEL_GROUND, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
 import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
 import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
@@ -31,10 +32,6 @@ import { DerivedCache } from "../derived-cache";
 /** Fewest road segments at a node that make it a junction. Two make a bend or a joint. */
 export const JUNCTION_MIN_ROADS = 3;
 
-/** For each road type by index, which junction rule it falls under (M5.6-02, `deriveRoadType`). */
-const SIGNAL = ROAD_TYPES.map((t) => t.signals);
-const PRIORITY = ROAD_TYPES.map((t) => t.priority);
-const MERGE = ROAD_TYPES.map((t) => t.merge);
 
 /**
  * What kind of junction node `node` is, from the road segments there:
@@ -57,13 +54,15 @@ export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
   let ground = true;
   let anySignal = false;
   let allPriority = true;
+  // Which junction rule each type falls under (M5.6-02, `deriveRoadType`), custom types included.
+  const { signals, priority, merge } = roadTypeFlags(net);
   for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
     if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
     roads++;
     const type = net.segType[seg] ?? 0;
-    allMerge &&= MERGE[type] ?? false;
-    anySignal ||= SIGNAL[type] ?? false;
-    allPriority &&= PRIORITY[type] ?? false;
+    allMerge &&= merge[type] === 1;
+    anySignal ||= signals[type] === 1;
+    allPriority &&= priority[type] === 1;
     const level = net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg];
     ground &&= level === LEVEL_GROUND;
   }
@@ -83,7 +82,7 @@ function junctionOf(roads: number, allMerge: boolean, ground: boolean, anySignal
 /**
  * The junction roads of types `types` would make at a node, all on the
  * ground there when `ground`: `junctionTypeOf` without a network, for a
- * type that is not in `ROAD_TYPES` yet, such as one the road builder is
+ * type that no network holds yet, such as one the road builder is
  * making (M5.6-02).
  */
 export function junctionOfTypes(types: readonly Pick<RoadNumbers, "signals" | "priority" | "merge">[], ground = true): JunctionType {

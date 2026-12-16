@@ -17,7 +17,8 @@
 //
 // Feeds command validation, so only exact arithmetic (CLAUDE.md rule 6).
 
-import { ROAD_LEVELS, ROAD_LEVEL_COSTS, ROAD_TYPES, type RoadType } from "./balance";
+import { ROAD_LEVELS, ROAD_LEVEL_COSTS, type RoadType } from "./balance";
+import { roadTypeOf } from "./types";
 import { bridgeDeckHeight, bridgeDeckLevel } from "./bridge";
 import { isStraight, segmentQuad, subQuad, type Quad } from "./curve";
 import {
@@ -176,8 +177,8 @@ export interface LevelledShape {
   hB: number;
   /** Plan length, metres, measured as `addSegment` measures it. */
   length: number;
-  /** Index into ROAD_TYPES, for a bridge's ramp grade. */
-  type: number;
+  /** The road type's steepest grade (`maxSlope`), for a bridge's ramps. */
+  grade: number;
 }
 
 /** The levelled shape of existing segment `seg`. */
@@ -189,7 +190,7 @@ export function segmentShape(net: RoadNetwork, seg: number): LevelledShape {
     hA: net.nodeHeight[net.segA[seg] ?? NONE] ?? 0,
     hB: net.nodeHeight[net.segB[seg] ?? NONE] ?? 0,
     length: net.segLength[seg] ?? 0,
-    type: net.segType[seg] ?? 0,
+    grade: roadTypeOf(net, net.segType[seg] ?? 0)?.maxSlope ?? 1,
   };
 }
 
@@ -210,7 +211,7 @@ export function heightAlong(terrain: Terrain, shape: LevelledShape, u: number): 
     s = curveLength(part.ax, part.az, part.cx, part.cz, part.bx, part.bz);
   }
   if (bridge) {
-    const grade = ROAD_TYPES[shape.type]?.maxSlope ?? 1;
+    const grade = shape.grade;
     return bridgeDeckHeight(shape.hA, shape.hB, shape.length, s, bridgeDeckLevel(terrain.waterLevel), grade);
   }
   const v = 1 - u;

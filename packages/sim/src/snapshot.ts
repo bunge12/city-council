@@ -51,7 +51,8 @@ import { checkPops } from "./pops/pops";
 import { checkStats, recountTotals } from "./stats/stats";
 import { checkBudget } from "./economy/budget";
 import { checkExpropriations } from "./economy/compensation";
-import { checkPlans } from "./plans/plans";
+import { ITEM_FIELDS, checkPlans, isItem, type PlanState } from "./plans/plans";
+import { roadTypeOf } from "./roads/types";
 import { checkMilestones } from "./progression/milestones";
 import { checkBackgroundJobs, type JobsState } from "./jobs/jobs";
 import { checkTraffic } from "./traffic/traffic";
@@ -63,7 +64,7 @@ import { migrateState, WIDTHS_VERSION } from "./migrate";
 import { removeBuildingsOffTheirLots } from "./buildings/upkeep";
 import { RNG_WORDS } from "./rng";
 import { checkConnections } from "./roads/connections";
-import { checkRoadNetwork, type RoadNetwork } from "./roads/network";
+import { NETWORK_ROAD, checkRoadNetwork, type RoadNetwork } from "./roads/network";
 import { SNAPSHOT_VERSION, SPEEDS, type SimState } from "./state";
 import { checkTravelBasis, checkTravelLast, checkTravelRebuild } from "./travel-times";
 import { checkUndoHistory, heldIds, type UndoRecord } from "./undo";
@@ -760,6 +761,31 @@ function isCentre(value: unknown): boolean {
   return Object.keys(value).length === 4 && finite(x) && finite(z) && finite(weight) && (weight as number) >= 0 && Number.isSafeInteger(due) && (due as number) >= 0;
 }
 
+/**
+ * What names a road type `roads` does not hold, or null: a plan item, or an
+ * undo record's segment rows, restyles or plan rows. A custom type is only
+ * deleted when nothing names it (M5.6-06), so a sound save has none.
+ */
+function missingRoadType(roads: RoadNetwork, plans: PlanState, undo: readonly UndoRecord[]): string | null {
+  const missing = (t: number) => roadTypeOf(roads, t) === undefined;
+  for (let id = 0; id < plans.itemPlan.length; id++) {
+    if (isItem(plans, id) && (missing(plans.itemType[id] ?? 0) || missing(plans.itemSeen[id] ?? 0))) return `plan item ${id}`;
+  }
+  const rowsMiss = (rows: Float64Array) => {
+    for (let k = 0; k < rows.length; k += ITEM_FIELDS) if ((rows[k] ?? -1) >= 0 && (missing(rows[k + 4] ?? 0) || missing(rows[k + 5] ?? 0))) return true;
+    return false;
+  };
+  for (const [i, record] of undo.entries()) {
+    for (const op of record.ops) {
+      if ((op.op === "addSeg" || op.op === "removeSeg") && op.row.network === NETWORK_ROAD && missing(op.row.type)) return `undo record ${i}`;
+      if (op.op === "restyle" && (missing(op.from) || missing(op.to))) return `undo record ${i}`;
+    }
+    if (record.plan && (rowsMiss(record.plan.before) || rowsMiss(record.plan.after))) return `undo record ${i}`;
+    if (record.built && rowsMiss(record.built.rows)) return `undo record ${i}`;
+  }
+  return null;
+}
+
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
   const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph } = state;
@@ -812,6 +838,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (milestoneProblem !== null) throw corrupt(`its milestones reached are malformed: ${milestoneProblem}`);
   const planProblem = checkPlans(plans);
   if (planProblem !== null) throw corrupt(`its plans are malformed: ${planProblem}`);
+  const missing = missingRoadType(roads as RoadNetwork, plans as PlanState, undo as UndoRecord[]);
+  if (missing !== null) throw corrupt(`${missing} names a road type the city does not have`);
   const jobProblem = checkBackgroundJobs(jobs, tick as number);
   if (jobProblem !== null) throw corrupt(`its background jobs are malformed: ${jobProblem}`);
   // Figures from no job only while an assignment is part way through landing: a step on its land tick has landed its first part (#592).

@@ -16,7 +16,8 @@
 
 import type { Command, CommandDef } from "../commands";
 import { logLength } from "../log";
-import { ROAD_BUILD, ROAD_PLANS, ROAD_TYPES } from "../roads/balance";
+import { ROAD_BUILD, ROAD_PLANS } from "../roads/balance";
+import { roadTypeIndexOf, type HasRoadTypes } from "../roads/types";
 import { snapToGrid, type BuildPoint } from "../roads/build";
 import type { Section, SegmentEnds } from "../roads/edit";
 import { BUILD_LEVELS, LEVELS_SURFACE } from "../roads/levels";
@@ -227,7 +228,7 @@ function addItemsEdit(state: SimState, command: Command): PlanEdit | { reason: s
   const size = mapSize(terrainOf(state.seed));
   const rows: number[][] = [];
   for (let i = 0; i < list.length; i++) {
-    const row = readItemInput(plan, list[i], size);
+    const row = readItemInput(state.roads, plan, list[i], size);
     if (typeof row === "string") return { reason: list.length === 1 ? row : `Item ${i + 1}: ${row}` };
     rows.push(row);
   }
@@ -245,9 +246,9 @@ function addItemsEdit(state: SimState, command: Command): PlanEdit | { reason: s
 const KINDS = "road, upgrade, removeRoad or removeBuilding";
 
 /** The road type index of type id `id`, or null. */
-function typeIndex(id: unknown): number | null {
+function typeIndex(net: HasRoadTypes, id: unknown): number | null {
   if (typeof id !== "string") return null;
-  const index = ROAD_TYPES.findIndex((t) => t.id === id);
+  const index = roadTypeIndexOf(net, id);
   return index < 0 ? null : index;
 }
 
@@ -256,7 +257,7 @@ function readEnds(value: unknown): SegmentEnds | null {
 }
 
 /** An item row for payload item `value` of plan `plan`, or why it is not one. */
-function readItemInput(plan: number, value: unknown, size: number): number[] | string {
+function readItemInput(net: HasRoadTypes, plan: number, value: unknown, size: number): number[] | string {
   if (!isRecord(value)) return `each item needs a kind, one of ${KINDS}`;
   const network = value["network"];
   if (network !== undefined && network !== "road") return "Plans hold roads only, until rail joins plan mode";
@@ -265,10 +266,10 @@ function readItemInput(plan: number, value: unknown, size: number): number[] | s
   row[3] = NETWORK_ROAD;
   switch (value["kind"]) {
     case "road":
-      return readRoad(value, row, size);
+      return readRoad(net, value, row, size);
     case "upgrade":
     case "removeRoad":
-      return readStretch(value, row);
+      return readStretch(net, value, row);
     case "removeBuilding":
       return readBuilding(value, row);
     default:
@@ -279,7 +280,7 @@ function readItemInput(plan: number, value: unknown, size: number): number[] | s
 const GEOM = 8;
 const REF = 8 + ITEM_GEOM;
 
-function readRoad(value: Record<string, unknown>, row: number[], size: number): number[] | string {
+function readRoad(net: HasRoadTypes, value: Record<string, unknown>, row: number[], size: number): number[] | string {
   const { from, to, control, type, levels, grid } = value;
   if (!isPoint(from) || !isPoint(to)) return "A planned road needs a start and an end, each with a finite x and z";
   if (control !== undefined && !isPoint(control)) return "A curved road's control point needs a finite x and z";
@@ -288,7 +289,7 @@ function readRoad(value: Record<string, unknown>, row: number[], size: number): 
   // A control point within a map width of the map, as BuildRoad takes one (M5 review, #652).
   const curve = control === undefined ? null : { x: snapToGrid(control.x), z: snapToGrid(control.z) };
   if (curve && !(curve.x >= -size && curve.x <= 2 * size && curve.z >= -size && curve.z <= 2 * size)) return "A planned curve's control point is too far off the map";
-  const index = typeIndex(type);
+  const index = typeIndex(net, type);
   if (index === null) return `There is no road type "${String(type)}"`;
   let levelA = LEVEL_GROUND;
   let levelB = LEVEL_GROUND;
@@ -318,14 +319,14 @@ function readRoad(value: Record<string, unknown>, row: number[], size: number): 
   return row;
 }
 
-function readStretch(value: Record<string, unknown>, row: number[]): number[] | string {
+function readStretch(net: HasRoadTypes, value: Record<string, unknown>, row: number[]): number[] | string {
   const upgrade = value["kind"] === "upgrade";
   const what = upgrade ? "A planned upgrade" : "A planned removal";
   const { segment, seen, section } = value;
   const ends = readEnds(value["ends"]);
   if (!isWhole(segment) || segment > INT32_MAX) return `${what} needs the id of the segment it takes`;
   if (ends === null) return `${what} needs the ends of its segment, as [ax, az, bx, bz]`;
-  const seenIndex = typeIndex(seen);
+  const seenIndex = typeIndex(net, seen);
   if (seenIndex === null) return `${what} needs the road type its segment had when it was picked`;
   let from = 0;
   let to = 1;
@@ -339,7 +340,7 @@ function readStretch(value: Record<string, unknown>, row: number[]): number[] | 
   }
   row[1] = upgrade ? ITEM_UPGRADE : ITEM_REMOVE_ROAD;
   if (upgrade) {
-    const index = typeIndex(value["type"]);
+    const index = typeIndex(net, value["type"]);
     if (index === null) return `There is no road type "${String(value["type"])}"`;
     row[4] = index;
   }

@@ -52,6 +52,7 @@ import {
   NODE_ALIVE,
   NONE,
   ROAD_TYPES,
+  roadTypeOf as simRoadTypeOf,
   SEG_ALIVE,
   bridgeDeckHeight,
   bridgeDeckLevel,
@@ -148,7 +149,7 @@ export function roadSegmentsAt(net: RoadNet, node: number): number[] {
 }
 
 export function roadTypeOf(net: RoadNet, seg: number): RoadType {
-  return ROAD_TYPES[net.segType[seg] ?? 0] ?? (ROAD_TYPES[0] as RoadType);
+  return simRoadTypeOf(net as RoadNetwork, net.segType[seg] ?? 0) ?? (ROAD_TYPES[0] as RoadType);
 }
 
 /** Chunk index `cj * CHUNKS_PER_SIDE + ci` holding (x, z), with off-map points in the nearest edge chunk. */

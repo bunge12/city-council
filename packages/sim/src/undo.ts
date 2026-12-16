@@ -63,7 +63,8 @@ import {
   readJournals,
   type ZoneValue,
 } from "./zoning/zone-undo";
-import { ROAD_BUILD, ROAD_TYPES } from "./roads/balance";
+import { ROAD_BUILD } from "./roads/balance";
+import { isTypeNumber } from "./roads/types";
 import { highwayJunctionBroken, isHighwayRampType, isHighwayType } from "./roads/build";
 import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
@@ -669,8 +670,8 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
         const r = segAt(id);
         if (seen.has(id) || r === null || (r.a !== node && r.b !== node) || r.network !== NETWORK_ROAD) return;
         seen.add(id);
-        if (isHighwayType(r.type)) highways++;
-        else if (!isHighwayRampType(r.type)) others++;
+        if (isHighwayType(net, r.type)) highways++;
+        else if (!isHighwayRampType(net, r.type)) others++;
       };
       // The network's own list only for a node that stands now: a node this undo puts back has none, and its
       // stale first link could lead into another node's list. Its roads are all in `segs`.
@@ -726,7 +727,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const isId = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const isNumber = (v: unknown) => typeof v === "number";
 
-const isRoadType = (v: unknown) => isId(v) && (v as number) < ROAD_TYPES.length;
+// A type number in range; that the type exists is checked against the network once both are read (snapshot.ts).
+const isRoadType = (v: unknown) => isTypeNumber(v);
 
 function isRow(value: unknown): boolean {
   if (!isRecord(value)) return false;

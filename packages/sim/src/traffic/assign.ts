@@ -64,10 +64,10 @@
 // from one job to the next but state. Exact arithmetic only (CLAUDE.md
 // rule 6).
 
-import { ROAD_TYPES } from "../roads/balance";
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
 import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
-import { MAY_SPLIT, carriagewaysOf } from "../roads/carriageways";
+import { carriagewaysOf } from "../roads/carriageways";
+import { SPLIT_NONE, roadTypeFlags, roadTypesOf, type HasRoadTypes } from "../roads/types";
 import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
@@ -141,7 +141,7 @@ export interface AssignmentInput extends AssignmentRoads {
  */
 export type RouteGraph = Pick<
   AssignmentInput,
-  "nodeX" | "nodeZ" | "nodeFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags" | "connections"
+  "nodeX" | "nodeZ" | "nodeFlags" | "nodeFirstSeg" | "segNextA" | "segNextB" | "segA" | "segB" | "segCX" | "segCZ" | "segType" | "segNetwork" | "segFlags" | "connections" | "typeClass" | "typeSlots" | "typeNumber"
 >;
 
 /**
@@ -284,15 +284,18 @@ export function routedFigures(input: AssignmentInput | RoutedInput): RoutedInput
 
 // ---- Rules read from the balance ----
 
-/** By road type and direction, `2 * type + dir`: vehicles an hour over the lanes that way, read from the balance on each pass, so a test may change one (#568). */
-const capacityPerHour = (): Float64Array => Float64Array.from({ length: 2 * ROAD_TYPES.length }, (_, k) => {
-  const t = ROAD_TYPES[k >> 1];
-  return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
-});
-/** By road type: whether it runs one way, A to B. */
-const ONE_WAY = Uint8Array.from(ROAD_TYPES, (t) => (t.oneWay ? 1 : 0));
-/** By road type: whether its ground segments are a zone's own streets. */
-const OWN_STREET = Uint8Array.from(ROAD_TYPES, (t) => (t.joinsZones ? 1 : 0));
+/**
+ * By road type number and direction, `2 * type + dir`: vehicles an hour
+ * over the lanes that way, the city's custom types included, read from the
+ * balance on each pass, so a test may change one (#568).
+ */
+const capacityPerHour = (roads: HasRoadTypes): Float64Array => {
+  const types = roadTypesOf(roads);
+  return Float64Array.from({ length: 2 * types.length }, (_, k) => {
+    const t = types[k >> 1];
+    return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
+  });
+};
 /** Edges are priced to whole steps of this many seconds: 1 over a power of two, so sums of them are exact. */
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
 const STEPS_PER_SECOND = 1 / ROUTE_STEP;
@@ -442,7 +445,7 @@ function ownStreet(input: RoutedInput, seg: number): boolean {
     (flags & SEG_ALIVE) !== 0 &&
     (flags & SEG_FIXED) === 0 &&
     input.segNetwork[seg] === NETWORK_ROAD &&
-    OWN_STREET[input.segType[seg] ?? 0] === 1 &&
+    roadTypeFlags(input).ownStreet[input.segType[seg] ?? 0] === 1 &&
     input.segLevelA[seg] === LEVEL_GROUND &&
     input.segLevelB[seg] === LEVEL_GROUND
   );
@@ -725,7 +728,7 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
         const seg = work.ownSeg[j] ?? 0;
         const share = work.ownShare[j] ?? 0;
         // Half each way on a two-way street, all of it A to B on a one-way (#568): a halving is exact.
-        if (ONE_WAY[work.input.segType[seg] ?? 0] === 1) {
+        if (roadTypeFlags(work.input).oneWay[work.input.segType[seg] ?? 0] === 1) {
           pass[2 * seg] = (pass[2 * seg] ?? 0) + cars * share;
           passFreight[2 * seg] = (passFreight[2 * seg] ?? 0) + freight * share;
         } else {
@@ -764,7 +767,7 @@ export function blendPeriod(work: AssignmentWork, k: number, pass: Float64Array,
   const share = TRAFFIC_BALANCE.assignment.blendShare.value;
   const alpha = TRAFFIC_BALANCE.congestion.alpha;
   const hours = HOURS[input.periods[k] ?? 0] ?? 0;
-  const capacity = capacityPerHour();
+  const capacity = capacityPerHour(input);
   const net = input as unknown as RoadNetwork;
   for (let seg = 0; seg < segs; seg++) {
     if (((input.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || input.segNetwork[seg] !== NETWORK_ROAD) continue;
@@ -1266,7 +1269,8 @@ export interface RouteRows {
 export function routeRowsOf(input: RouteGraph): RouteRows {
   const nodes = input.nodeFlags.length;
   const segs = input.segFlags.length;
-  const sides = carriagewaysOf(input);
+  const { split, oneWay } = roadTypeFlags(input);
+  const sides = carriagewaysOf(input, split);
   const total = nodes + sides.nodes.length;
   const real = new Int32Array(total);
   for (let n = 0; n < nodes; n++) real[n] = n;
@@ -1279,16 +1283,16 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
   // Only a segment of a type a split node holds has an end at one.
   const splits = sides.nodes.length > 0;
   const from = (node: number, end: number): number =>
-    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.leave.get(end) === 1 ? (second[node] ?? node) : node;
+    splits && split[input.segType[end >> 1] ?? 0] !== SPLIT_NONE && sides.leave.get(end) === 1 ? (second[node] ?? node) : node;
   const into = (node: number, end: number): number =>
-    splits && MAY_SPLIT[input.segType[end >> 1] ?? 0] === 1 && sides.arrive.get(end) === 1 ? (second[node] ?? node) : node;
+    splits && split[input.segType[end >> 1] ?? 0] !== SPLIT_NONE && sides.arrive.get(end) === 1 ? (second[node] ?? node) : node;
   const first = new Int32Array(total + 1);
   const drivable = (seg: number): boolean => ((input.segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && input.segNetwork[seg] === NETWORK_ROAD;
   for (let seg = 0; seg < segs; seg++) {
     if (!drivable(seg)) continue;
     const a = from(input.segA[seg] ?? 0, 2 * seg) + 1;
     first[a] = (first[a] ?? 0) + 1;
-    if (ONE_WAY[input.segType[seg] ?? 0] === 1) continue;
+    if (oneWay[input.segType[seg] ?? 0] === 1) continue;
     const b = from(input.segB[seg] ?? 0, 2 * seg + 1) + 1;
     first[b] = (first[b] ?? 0) + 1;
   }
@@ -1308,7 +1312,7 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
     to[w] = into(b, 2 * s + 1);
     seg[w] = s;
     edge[w] = 2 * s;
-    if (ONE_WAY[input.segType[s] ?? 0] === 1) continue;
+    if (oneWay[input.segType[s] ?? 0] === 1) continue;
     const fromB = from(b, 2 * s + 1);
     w = fill[fromB] ?? 0;
     fill[fromB] = w + 1;

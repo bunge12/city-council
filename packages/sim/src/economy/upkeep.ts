@@ -22,7 +22,7 @@
 // Rail and paths have no prices yet and cost nothing either.
 
 import { TIME_BALANCE, yearDays } from "../calendar";
-import { ROAD_TYPES, type RoadType } from "../roads/balance";
+import { roadTypeAt } from "../roads/types";
 import { segmentCostMultiplier } from "../roads/levels";
 import { NETWORK_ROAD, SEG_ALIVE, SEG_FIXED, observeNetwork, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import type { SimState } from "../state";
@@ -45,7 +45,7 @@ import { DerivedCache } from "../derived-cache";
 export function segmentUpkeepPerYear(net: RoadNetwork, seg: number): number {
   const flags = net.segFlags[seg] ?? 0;
   if ((flags & SEG_ALIVE) === 0 || (flags & SEG_FIXED) !== 0 || net.segNetwork[seg] !== NETWORK_ROAD) return 0;
-  const type = ROAD_TYPES[net.segType[seg] ?? 0] as RoadType;
+  const type = roadTypeAt(net, net.segType[seg] ?? 0);
   const perMetre = type.buildCostPerMetre * segmentCostMultiplier(net.segLevelA[seg] ?? 0, net.segLevelB[seg] ?? 0, type);
   return Math.round((net.segLength[seg] ?? 0) * perMetre * type.upkeepShare);
 }

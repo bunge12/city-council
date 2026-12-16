@@ -136,9 +136,9 @@ describe("the congestion and noise balance", () => {
     const avenue = typeIndex("avenue");
     const full = LV.noise.byType["avenue"]?.fullVolume ?? 0;
     const points = LV.noise.byType["avenue"]?.points ?? 0;
-    expect(noiseStrength(avenue, 0)).toBe(0);
-    expect(noiseStrength(avenue, full / 4)).toBe(Math.floor(points / 2));
-    expect(noiseStrength(avenue, full * 3)).toBe(points);
+    expect(noiseStrength(createState(1).roads, avenue, 0)).toBe(0);
+    expect(noiseStrength(createState(1).roads, avenue, full / 4)).toBe(Math.floor(points / 2));
+    expect(noiseStrength(createState(1).roads, avenue, full * 3)).toBe(points);
   });
 });
 

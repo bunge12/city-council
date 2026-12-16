@@ -19,6 +19,7 @@ import {
   ROUTING_BALANCE,
   SCALE_TREASURY,
   createBareState,
+  roadTypeById,
   fundCity,
   createState,
   STAT_TOTALS,
@@ -388,6 +389,41 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(mirror.state?.milestones.length).toBe(1);
     for (let i = 0; i < 10; i++) pump();
     expect(deltas().slice(before).filter((d) => d.milestones !== undefined)).toHaveLength(1);
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
+  });
+
+  it("sends the custom road type table in the next delta when a type is made or deleted, and only then (#817)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    const received: FromSimMessage[] = [];
+    client.onMessage((m) => received.push(m));
+    let now = 0;
+    const state = createBareState(7);
+    const host = new SimHost(state, hostEnd, () => now);
+    const mirror = new SimMirror(client, "p1");
+    const pump = () => {
+      now += PUMP_INTERVAL_MS;
+      host.pump();
+    };
+    for (let i = 0; i < 5; i++) pump();
+    const deltas = () => received.filter((m): m is Extract<FromSimMessage, { type: "delta" }> => m.type === "delta");
+    expect(deltas().every((d) => d.roadTypes === undefined)).toBe(true);
+    const before = deltas().length;
+    await mirror.sendCommand("CreateRoadType", { name: "Boulevard", class: "medium", slots: ["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"] });
+    for (let i = 0; i < 20 && mirror.state && !roadTypeById(mirror.state.roads, "custom:1"); i++) pump();
+    expect(mirror.state && roadTypeById(mirror.state.roads, "custom:1")?.name).toBe("Boulevard");
+    expect(mirror.state?.roads.types).toEqual(state.roads.types);
+    // A copy: the host's own table stays with the sim.
+    expect(mirror.state?.roads.types).not.toBe(state.roads.types);
+    await mirror.sendCommand("BuildRoad", { from: { x: 100, z: 100 }, to: { x: 300, z: 100 }, type: "custom:1" });
+    for (let i = 0; i < 10; i++) pump();
+    expect(deltas().slice(before).filter((d) => d.roadTypes !== undefined)).toHaveLength(1);
+    expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
+    await mirror.sendCommand("CreateRoadType", { name: "Spare", class: "small", slots: ["sidewalk", "lane-backward", "lane-forward", "sidewalk"] });
+    for (let i = 0; i < 20 && mirror.state && !roadTypeById(mirror.state.roads, "custom:2"); i++) pump();
+    await mirror.sendCommand("DeleteRoadType", { type: "custom:2" });
+    for (let i = 0; i < 20; i++) pump();
+    expect(mirror.state && roadTypeById(mirror.state.roads, "custom:2")).toBeUndefined();
+    expect(mirror.state?.roads.types).toEqual(state.roads.types);
     expect(mirror.state && hashMirrored(mirror.state)).toBe(hashMirrored(state));
   });
 
@@ -1249,8 +1285,11 @@ describe("a host resumed from its own save", () => {
 describe("snapshot transfer", () => {
   it("lists the state's typed array buffers so a worker can move them", () => {
     const state = createBareState(3);
-    // Every road field but the build order counter, which is a number.
-    const roadBuffers = Object.values(state.roads).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : []));
+    // Every road field but the build order counter, which is a number, and
+    // the custom road type table's three arrays where the table sits (#817).
+    const { types } = state.roads;
+    const typeBuffers = [types.typeClass.buffer, types.typeSlots.buffer, types.typeNumber.buffer];
+    const roadBuffers = Object.values(state.roads).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : value === types ? typeBuffers : []));
     const cellBuffers = [state.cells.offset.buffer, state.cells.zone.buffer, state.cells.density.buffer];
     const buildingBuffers = Object.values(state.buildings).map((value) => value.buffer);
     // Every pop field but the sweep's limit, which is a number.

@@ -62,7 +62,7 @@
 // 470,000 there were 300 to 450 of them, and the grower spent 10 to 22 ms
 // a tick trying them all again a few ticks after each road command.
 
-import { ROAD_TYPES } from "../roads/balance";
+import { roadAccessId } from "../roads/types";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
 import { TERRAIN_BALANCE, mapSize } from "../terrain/terrain";
@@ -216,7 +216,7 @@ export function dropSegment(order: LotOrder, seg: number): void {
 /** The road and water points of land at (x, z) fronting a road of type `roadType`. */
 function staticPoints(state: SimState, x: number, z: number, roadType: number): number {
   const lv = LAND_VALUE_BALANCE;
-  const id = ROAD_TYPES[roadType]?.id;
+  const id = roadAccessId(state.roads, roadType);
   const road = id === undefined ? 0 : (lv.roadAccess[id] ?? 0);
   return lv.base + road + falloff(lv.water, waterDistanceAt(terrainOf(state.seed), x, z));
 }

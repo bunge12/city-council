@@ -50,7 +50,7 @@ import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
-import { ROAD_TYPES } from "../roads/balance";
+import { roadTypeOf } from "../roads/types";
 import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
@@ -136,6 +136,9 @@ export class AssignedRoutes {
       segNetwork: net.segNetwork,
       segFlags: net.segFlags,
       connections: state.connections,
+      typeClass: net.types.typeClass,
+      typeSlots: net.types.typeSlots,
+      typeNumber: net.types.typeNumber,
     };
     this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
     this.time = routedTimes(state, net.segFlags.length);
@@ -231,7 +234,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
     freight.push(f / CAR_UNITS);
     dirs.push(dir);
   };
-  const oneWay = ROAD_TYPES[input.segType[segment] ?? 0]?.oneWay === true;
+  const oneWay = roadTypeOf(input, input.segType[segment] ?? 0)?.oneWay === true;
   // By search: which of the nodes it settled have a route that crosses the segment.
   const crossing = new Map<ZoneSearch, Uint8Array>();
   const marks = (search: ZoneSearch): Uint8Array => {

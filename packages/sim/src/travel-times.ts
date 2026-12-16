@@ -62,7 +62,8 @@
 
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "./chunks";
 import { NO_BUILDING, buildingChunk } from "./buildings/where";
-import { MAY_SPLIT, carriagewaysOf } from "./roads/carriageways";
+import { carriagewaysOf } from "./roads/carriageways";
+import { SPLIT_NONE, roadTypeFlags } from "./roads/types";
 import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
@@ -451,7 +452,8 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   // A node where a highway ramp meets a highway, or two highway segments
   // meet, is two, one for each carriageway (roads/carriageways.ts): its
   // second after every node.
-  const sides = carriagewaysOf(net);
+  const typeSplit = roadTypeFlags(net).split;
+  const sides = carriagewaysOf(net, typeSplit);
   const split = sides.nodes;
   const second = new Map<number, number>();
   for (const node of split) if (mark[node] !== 0) second.set(node, n++);
@@ -477,11 +479,11 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   for (let seg = 0; seg < segFlags.length; seg++) {
     if (((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
     if ((edgeTime[2 * seg] ?? noEdge) !== noEdge) {
-      const i = (splits && MAY_SPLIT[segType[seg] ?? 0] === 1 ? from(segA[seg] ?? 0, 2 * seg) : (index[segA[seg] ?? 0] ?? 0)) + 1;
+      const i = (splits && typeSplit[segType[seg] ?? 0] !== SPLIT_NONE ? from(segA[seg] ?? 0, 2 * seg) : (index[segA[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
     if ((edgeTime[2 * seg + 1] ?? noEdge) !== noEdge) {
-      const i = (splits && MAY_SPLIT[segType[seg] ?? 0] === 1 ? from(segB[seg] ?? 0, 2 * seg + 1) : (index[segB[seg] ?? 0] ?? 0)) + 1;
+      const i = (splits && typeSplit[segType[seg] ?? 0] !== SPLIT_NONE ? from(segB[seg] ?? 0, 2 * seg + 1) : (index[segB[seg] ?? 0] ?? 0)) + 1;
       first[i] = (first[i] ?? 0) + 1;
     }
   }
@@ -501,7 +503,7 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
     const a = index[nodeA] ?? 0;
     const b = index[nodeB] ?? 0;
     // Where each way leaves and arrives: the node, or at a split node its carriageway.
-    const sided = splits && MAY_SPLIT[segType[seg] ?? 0] === 1;
+    const sided = splits && typeSplit[segType[seg] ?? 0] !== SPLIT_NONE;
     const outA = sided ? from(nodeA, 2 * seg) : a;
     const outB = sided ? from(nodeB, 2 * seg + 1) : b;
     const inA = sided ? into(nodeA, 2 * seg) : a;

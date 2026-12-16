@@ -17,7 +17,8 @@
 // `SimState.plans` is replaced, never changed in place, so a host can tell
 // it changed by comparing references, as it does the undo history.
 
-import { ROAD_PLANS, ROAD_TYPES } from "../roads/balance";
+import { ROAD_PLANS } from "../roads/balance";
+import { isTypeNumber } from "../roads/types";
 import { LEVEL_BRIDGE, LEVEL_COUNT, NETWORK_ROAD } from "../roads/network";
 
 /** A live plan row. */
@@ -78,7 +79,7 @@ export interface PlanState {
   itemFlags: Uint8Array;
   /** By item id: the network, NETWORK_ROAD until rail joins plan mode in M7. */
   itemNetwork: Uint8Array;
-  /** By item id: the road type a road is or an upgrade makes, an index into ROAD_TYPES. 0 for a removal. */
+  /** By item id: the road type a road is or an upgrade makes, its number (roads/types.ts). 0 for a removal. */
   itemType: Uint8Array;
   /** By item id: the road type an upgrade or road removal saw on its segment. 0 for the rest. */
   itemSeen: Uint8Array;
@@ -416,7 +417,7 @@ function itemProblem(p: PlanState, id: number): string | null {
   const levelA = p.itemLevelA[id] ?? 0;
   const levelB = p.itemLevelB[id] ?? 0;
   if (kind === ITEM_ROAD) {
-    if (type >= ROAD_TYPES.length || seen !== 0) return "has a road type there is not";
+    if (!isTypeNumber(type) || seen !== 0) return "has a road type there is not";
     if (levelA >= LEVEL_COUNT || levelB >= LEVEL_COUNT || levelA === LEVEL_BRIDGE || levelB === LEVEL_BRIDGE) return "is at a level a road cannot be drawn at";
     if (ref.some((v) => v !== 0)) return "refers to something a road does not";
     if (geom[0] === geom[4] && geom[1] === geom[5]) return "starts where it ends";
@@ -428,7 +429,7 @@ function itemProblem(p: PlanState, id: number): string | null {
     if (ref.some((v) => v < 0) || ((ref[2] ?? 0) !== 0 && (ref[2] ?? 0) !== 1)) return "does not name a building";
     return null;
   }
-  if (type >= ROAD_TYPES.length || seen >= ROAD_TYPES.length) return "has a road type there is not";
+  if (!isTypeNumber(type) || !isTypeNumber(seen)) return "has a road type there is not";
   if (kind === ITEM_REMOVE_ROAD && type !== 0) return "has a new road type";
   const from = geom[4] ?? 0;
   const to = geom[5] ?? 0;

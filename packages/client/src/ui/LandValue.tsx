@@ -1,4 +1,5 @@
-import { LAND_VALUE_MAX, ROAD_TYPES } from "@city-council/sim";
+import { LAND_VALUE_MAX } from "@city-council/sim";
+import { shownRoadType } from "../protocol/road-types-shown";
 import { landValueColour } from "../render/cell-geometry";
 import { LAND_VALUE_SCALE } from "../render/config";
 import { landValueLines } from "./land-value-text";
@@ -59,7 +60,7 @@ export function LandValueReadout() {
       role="status"
       data-value={String(v.value)}
       data-road={String(v.road)}
-      data-road-type={ROAD_TYPES[hover.roadType]?.id ?? ""}
+      data-road-type={shownRoadType(hover.roadType)?.id ?? ""}
       data-water={String(v.water)}
       data-centre={String(v.centre)}
       data-pollution={String(v.pollution)}

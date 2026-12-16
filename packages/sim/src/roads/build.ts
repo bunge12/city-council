@@ -56,7 +56,8 @@
 // Checks feed command validation, so only exact arithmetic (CLAUDE.md
 // rule 6). Lint enforces it in this folder.
 
-import { ROAD_BUILD, ROAD_LEVELS, ROAD_TYPES, type RoadType } from "./balance";
+import { ROAD_BUILD, ROAD_LEVELS, type RoadType } from "./balance";
+import { roadTypeById, roadTypeOf, type HasRoadTypes } from "./types";
 import { bridgeDeckLevel } from "./bridge";
 import {
   BUILD_LEVELS,
@@ -326,11 +327,6 @@ const SHARP = `The angle with the road it joins is too sharp: it must be at leas
 const SHALLOW = `The road crosses another road at too shallow an angle: it must be at least ${ROAD_BUILD.minAngleDegrees} degrees`;
 const TANGLED = "The road passes too close to another junction to join it cleanly";
 
-/** The index of the highway type, or -1 in a balance with none. */
-const HIGHWAY = ROAD_TYPES.findIndex((t) => t.id === "highway");
-/** The index of the highway ramp type, or -1 in a balance with none (M5-26). */
-const HIGHWAY_RAMP = ROAD_TYPES.findIndex((t) => t.id === "highwayRamp");
-
 /**
  * Why a road may not join a highway where it would (M5-06, M5.md "Where a
  * highway may meet another road"): a junction where a highway passes
@@ -350,9 +346,9 @@ export function highwayJunctionBroken(highways: number, others: number): boolean
   return highways >= 2 && others > 0;
 }
 
-/** Whether road type index `type` is the highway. */
-export function isHighwayType(type: number): boolean {
-  return type === HIGHWAY;
+/** Whether road type number `type` in `net` is a highway: of the highway kind, built-in or custom (M5.6-06). */
+export function isHighwayType(net: HasRoadTypes, type: number): boolean {
+  return roadTypeOf(net, type)?.kind === "highway";
 }
 
 /**
@@ -362,9 +358,9 @@ export function isHighwayType(type: number): boolean {
  */
 export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
 
-/** Whether road type index `type` is the highway ramp, which the highway rule lets join a highway anywhere (M5-26). */
-export function isHighwayRampType(type: number): boolean {
-  return type === HIGHWAY_RAMP;
+/** Whether road type number `type` in `net` is a highway ramp, which the highway rule lets join a highway anywhere (M5-26): of the ramp kind, built-in or custom (M5.6-06). */
+export function isHighwayRampType(net: HasRoadTypes, type: number): boolean {
+  return roadTypeOf(net, type)?.kind === "highwayRamp";
 }
 
 /**
@@ -374,14 +370,13 @@ export function isHighwayRampType(type: number): boolean {
  * splits, and one piece of the new road at an end or two between.
  */
 function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[]): string | null {
-  if (HIGHWAY < 0) return null;
   for (let i = 0; i < stops.length; i++) {
     const stop = stops[i] as PlanStop;
     let highways = 0;
     let others = 0;
     const count = (t: number, n: number) => {
-      if (t === HIGHWAY) highways += n;
-      else if (t !== HIGHWAY_RAMP) others += n;
+      if (isHighwayType(net, t)) highways += n;
+      else if (!isHighwayRampType(net, t)) others += n;
     };
     if (stop.node !== NONE) {
       for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {
@@ -393,7 +388,7 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     count(type.index, through ? 2 : 1);
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
     // A crossing at grade between a ramp and a highway, each passing through (M5-26).
-    if (highways >= 2 && ((type.index === HIGHWAY_RAMP && through) || stop.splits.some((seg) => net.segType[seg] === HIGHWAY_RAMP))) return RAMP_ACROSS;
+    if (highways >= 2 && ((type.kind === "highwayRamp" && through) || stop.splits.some((seg) => isHighwayRampType(net, net.segType[seg] ?? 0)))) return RAMP_ACROSS;
   }
   return null;
 }
@@ -1134,7 +1129,7 @@ function isRampSegment(net: RoadNetwork, seg: number): boolean {
 function plannedShape(net: RoadNetwork, terrain: Terrain, type: RoadType, s: PlannedSegment, levelA: number, levelB: number): LevelledShape {
   const q = plannedQuad(s);
   const h = (e: PlannedEnd): number => (e.node !== NONE ? (net.nodeHeight[e.node] ?? 0) : heightAt(terrain, e.x, e.z));
-  return { q, levelA, levelB, hA: h(s.a), hB: h(s.b), length: quadLength(q), type: type.index };
+  return { q, levelA, levelB, hA: h(s.a), hB: h(s.b), length: quadLength(q), grade: type.maxSlope };
 }
 
 function tooSteep(type: RoadType, steepest: number): string | null {
@@ -1239,7 +1234,7 @@ function pieceControl(stops: PlanStop[], control: BuildPoint | null, i: number):
 export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): RoadPlanResult {
   const input = readPayload(payload);
   if (typeof input === "string") return { ok: false, reason: input };
-  const type = ROAD_TYPES.find((t) => t.id === input.type);
+  const type = roadTypeById(net, input.type);
   if (!type) return { ok: false, reason: `There is no road type "${input.type}"` };
   if (!type.buildable) return { ok: false, reason: `${type.name}s cannot be built yet` };
 
@@ -1295,7 +1290,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   // A highway ramp drawn off a highway keeps the highway's level until it
   // has left it, and changes level at its far end (see `placeRamp`). Off
   // the ramp the road runs at the level it does not change to.
-  const rampAtEnd = level !== levelTo && isHighwayRampType(type.index) && onHighwayAt(net, start, level);
+  const rampAtEnd = level !== levelTo && type.kind === "highwayRamp" && onHighwayAt(net, start, level);
   const flat = rampAtEnd ? level : levelTo;
   let bridged: { stops: PlanStop[]; levels: number[] } | string;
   if (level === levelTo) {
@@ -1525,11 +1520,11 @@ function onHighwayAt(net: RoadNetwork, stop: PlanStop, level: number): boolean {
     let steps = 0;
     for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE && steps <= net.segFlags.length; steps++) {
       const here = net.segA[seg] === stop.node ? net.segLevelA[seg] : net.segLevelB[seg];
-      if (net.segType[seg] === HIGHWAY && net.segNetwork[seg] === NETWORK_ROAD && here === level) return true;
+      if (isHighwayType(net, net.segType[seg] ?? 0) && net.segNetwork[seg] === NETWORK_ROAD && here === level) return true;
       seg = (net.segA[seg] === stop.node ? net.segNextA[seg] : net.segNextB[seg]) ?? NONE;
     }
   }
-  return stop.splits.some((seg) => net.segType[seg] === HIGHWAY && net.segLevelA[seg] === level);
+  return stop.splits.some((seg) => isHighwayType(net, net.segType[seg] ?? 0) && net.segLevelA[seg] === level);
 }
 
 /**

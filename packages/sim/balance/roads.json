@@ -30,6 +30,12 @@
     "maxCityItems": 20000,
     "maxNameLength": 60
   },
+  "customTypes": {
+    "_about": "Road types a city's players make (M5.6-06). A city holds at most `max` of them. Their type numbers start at `base`, above every built-in type and room for those a later milestone adds, so a built-in type appended later never takes the number of a custom type in a saved city: a segment stores its type as one byte, so `base` plus `max` stays under 256. `maxNameLength` is the longest name one may have, in characters. A custom type holds no numbers of its own, only a class and a row of slots, and works out its speed, capacity and prices from this file as the built-in types do. Starting values to tune, except `base`, which must never move once a city has saved a custom type.",
+    "base": 64,
+    "max": 32,
+    "maxNameLength": 40
+  },
   "levels": {
     "_about": "Heights of a segment's levels, in metres above the ground under it: a tunnel below, two elevated levels above. A bridge is not here: its deck height comes from the water (`build.bridgeClearance`). `clearance` is the least height, road surface to road surface, at which two roads cross without a junction; closer than that but not level, the road is refused. It is the 16 ft (4.9 m) vertical clearance FHWA sets for Interstates plus 1.6 m of deck structure, which is a placeholder. The heights are placeholders chosen so each level clears the one below it.",
     "tunnel": -10,

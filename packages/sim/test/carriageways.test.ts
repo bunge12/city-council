@@ -10,6 +10,7 @@ import { findRoute, findRouteBetween, routingGraphOf } from "../src/roads/routin
 import { buildCongestedGraph, congestedGraphOf } from "../src/roads/junctions";
 import { NONE } from "../src/roads/network";
 import { rebuildTravelTimesNow, travelZoneSources, zoneTravelTime } from "../src/travel-times";
+import { copyRoadTypeRows, roadTypeFlags } from "../src/roads/types";
 import { ASSIGNMENT_PARTS, assignmentInput, routeRowsOf, routerOf, runAssignment, type RouteGraph } from "../src/traffic/assign";
 import { dealParts, type JobData } from "../src/jobs/jobs";
 import { buildTrafficZones } from "../src/traffic/zones";
@@ -88,7 +89,7 @@ describe("carriageways at a merge", () => {
   it("put an on-ramp and an off-ramp on the carriageways their arrows point along", () => {
     const state = merge();
     const node = nodeAt(state, MERGE[0], MERGE[1]);
-    const sides = carriagewaysAt(state.roads, node);
+    const sides = carriagewaysAt(state.roads, roadTypeFlags(state.roads).split, node);
     expect(sides).not.toBeNull();
     const at = (seg: number) => (sides?.segments ?? []).indexOf(seg);
     const west = segmentBetween(state, WEST, MERGE, HIGHWAY);
@@ -103,7 +104,7 @@ describe("carriageways at a merge", () => {
     expect(sides?.arrive[at(east)]).toBe(1 - (eastbound ?? 0));
     expect(sides?.leave[at(off)]).toBe(1 - (eastbound ?? 0));
     // The whole network's table agrees with the node's.
-    const all = carriagewaysOf(state.roads);
+    const all = carriagewaysOf(state.roads, roadTypeFlags(state.roads).split);
     expect(Array.from(all.nodes)).toEqual([node]);
     for (const seg of [west, east, on, off]) {
       const end = state.roads.segA[seg] === node ? 2 * seg : 2 * seg + 1;
@@ -189,7 +190,7 @@ describe("carriageways at a merge", () => {
     ok(state, road(JOINT, EAST, "highway"));
     ok(state, road(MERGE, OFF_TO, "highwayRamp"));
     const joint = nodeAt(state, JOINT[0], JOINT[1]);
-    const sides = carriagewaysAt(state.roads, joint);
+    const sides = carriagewaysAt(state.roads, roadTypeFlags(state.roads).split, joint);
     expect(sides).not.toBeNull();
     for (const graph of [routingGraphOf(state.roads), buildCongestedGraph(state.roads)]) {
       // Eastbound passes the off-ramp, which leaves the westbound side: it drives on to the end and comes back.
@@ -205,19 +206,19 @@ describe("carriageways at a merge", () => {
   it("leave a node with a street at it, or three highways, as one", () => {
     const state = merge();
     // The ramp's foot holds no highway.
-    expect(carriagewaysAt(state.roads, nodeAt(state, ON_FROM[0], ON_FROM[1]))).toBeNull();
+    expect(carriagewaysAt(state.roads, roadTypeFlags(state.roads).split, nodeAt(state, ON_FROM[0], ON_FROM[1]))).toBeNull();
     const plain = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
     ok(plain, road(WEST, EAST, "highway"));
     ok(plain, road(MERGE, [4300, 4200], "highway"));
-    expect(carriagewaysAt(plain.roads, nodeAt(plain, MERGE[0], MERGE[1]))).toBeNull();
-    expect(carriagewaysOf(plain.roads).nodes).toHaveLength(0);
+    expect(carriagewaysAt(plain.roads, roadTypeFlags(plain.roads).split, nodeAt(plain, MERGE[0], MERGE[1]))).toBeNull();
+    expect(carriagewaysOf(plain.roads, roadTypeFlags(plain.roads).split).nodes).toHaveLength(0);
   });
 });
 
 describe("the assignment's roads", () => {
   function routeGraph(state: SimState): RouteGraph {
     const net = state.roads;
-    return { ...net, connections: state.connections };
+    return { ...net, ...copyRoadTypeRows(net), connections: state.connections };
   }
 
   it("give a split node a second node, and leave the on-ramp only toward the way it points", () => {

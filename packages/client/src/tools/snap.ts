@@ -57,7 +57,9 @@ import {
   NETWORKS_ROAD,
   NONE,
   ROAD_BUILD,
-  ROAD_TYPES,
+  ROAD_WIDTH_CLASSES,
+  classWidth,
+  roadTypeOf,
   isStraight,
   nearestOnQuad,
   roadIndexOf,
@@ -529,7 +531,8 @@ function nodesWithin(net: RoadNet, segs: readonly number[], x: number, z: number
 }
 
 /** The widest road type, for how far the offset looks. */
-const WIDEST_ROAD = Math.max(...ROAD_TYPES.map((t) => t.width));
+// The widest class, so a custom type of it is covered too (M5.6-06).
+const WIDEST_ROAD = Math.max(...ROAD_WIDTH_CLASSES.classes.map((c) => classWidth(c.id)));
 
 /**
  * Parallel offsets beside straight roads near the cursor: lines along each
@@ -559,7 +562,7 @@ export function offsetLinesNear(x: number, z: number, ctx: SnapContext): NearGui
     const side = (x - q.ax) * -uz + (z - q.az) * ux;
     if (Math.abs(side) < 1e-9) continue;
     const sign = side > 0 ? 1 : -1;
-    const half = (ROAD_TYPES[ctx.net.segType[seg] ?? 0]?.width ?? 0) / 2;
+    const half = (roadTypeOf(ctx.net as RoadNetwork, ctx.net.segType[seg] ?? 0)?.width ?? 0) / 2;
     PARALLEL_GAP_CELLS.forEach((cells, rank) => {
       const centre = cells * SNAP.cellSize + half + ctx.roadWidth / 2;
       const d = Math.abs(Math.abs(side) - centre);

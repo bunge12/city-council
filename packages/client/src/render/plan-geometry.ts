@@ -16,6 +16,7 @@ import {
   ITEM_ROAD,
   ITEM_UPGRADE,
   ROAD_TYPES,
+  roadTypeOf,
   heightAt,
   isItem,
   levelOffset,
@@ -69,8 +70,8 @@ function chunkAt(x: number, z: number): number {
   return clamp(z) * CHUNKS_PER_SIDE + clamp(x);
 }
 
-function widthOf(type: number): number {
-  return ROAD_TYPES[type]?.width ?? ROAD_TYPES[0]?.width ?? 10;
+function widthOf(net: RoadNet, type: number): number {
+  return roadTypeOf(net as unknown as RoadNetwork, type)?.width ?? ROAD_TYPES[0]?.width ?? 10;
 }
 
 /**
@@ -104,7 +105,7 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
         look,
         chunk: chunkAt(mid.x, mid.z),
         quad,
-        width: widthOf(plans.itemType[id] ?? 0),
+        width: widthOf(net, plans.itemType[id] ?? 0),
         raise: { a: levelOffset(plans.itemLevelA[id] ?? 0), b: levelOffset(plans.itemLevelB[id] ?? 0) },
         corners: null,
       });
@@ -141,7 +142,7 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
       look,
       chunk: chunkAt(mid.x, mid.z),
       quad,
-      width: widthOf(kind === "upgrade" ? (plans.itemType[id] ?? 0) : (plans.itemSeen[id] ?? 0)),
+      width: widthOf(net, kind === "upgrade" ? (plans.itemType[id] ?? 0) : (plans.itemSeen[id] ?? 0)),
       raise: raised ? { a: levelOffset(net.segLevelA[seg] ?? 0), b: levelOffset(net.segLevelB[seg] ?? 0) } : { a: 0, b: 0 },
       corners: null,
     });

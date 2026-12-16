@@ -16,7 +16,6 @@ import {
   LEVEL_ELEVATED_1,
   LEVEL_ELEVATED_2,
   LEVEL_TUNNEL,
-  ROAD_TYPES,
   isItem,
   nothingToBuild,
   planBuildRefusal,
@@ -26,6 +25,7 @@ import {
   type PlanPreview,
   type PlanView,
 } from "@city-council/sim";
+import { shownRoadType } from "../protocol/road-types-shown";
 
 /** One line of the panel: what it is, and its whole dollars. */
 export interface PlanLine {
@@ -52,7 +52,7 @@ const LEVEL_WORDS: Readonly<Record<number, string>> = {
 };
 
 function typeName(type: number): string {
-  return ROAD_TYPES[type]?.name ?? "Road";
+  return shownRoadType(type)?.name ?? "Road";
 }
 
 /** A construction line's label: "Avenue, 320 m", "Upgrade to avenue, 120 m", "Remove street, tunnel, 60 m". */

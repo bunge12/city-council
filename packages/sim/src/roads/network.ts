@@ -24,7 +24,7 @@
 //
 // Only exact arithmetic here (rule 6): two machines must agree on lengths.
 
-import { ROAD_TYPES } from "./balance";
+import { checkRoadTypeTable, createRoadTypeTable, roadTypeOf, type RoadTypeTable } from "./types";
 import { CURVE_STEPS, curvePolyline } from "./curve";
 import { DerivedCache } from "../derived-cache";
 
@@ -99,7 +99,7 @@ export interface RoadNetwork {
   segNextA: Int32Array;
   /** Next segment in node B's list, or NONE. */
   segNextB: Int32Array;
-  /** Index into ROAD_TYPES for road; rail and path get their own tables later. */
+  /** The road type's number (roads/types.ts): a built-in type, or a custom one in `types`. Rail and path get their own tables later. */
   segType: Uint8Array;
   /** NETWORK_ROAD, NETWORK_RAIL or NETWORK_PATH. */
   segNetwork: Uint8Array;
@@ -159,6 +159,12 @@ export interface RoadNetwork {
   segFree: Int32Array;
   /** The build order number the next new segment takes. Above every live segment's. */
   segOrderNext: number;
+  /**
+   * The custom road types the city's players made (M5.6-06, roads/types.ts).
+   * Replaced, never changed in place, by `CreateRoadType` and
+   * `DeleteRoadType`. Not journaled: undo never touches it.
+   */
+  types: RoadTypeTable;
 }
 
 export type AnyTypedArray = Float64Array | Int32Array | Uint8Array;
@@ -223,6 +229,7 @@ export function createRoadNetwork(): RoadNetwork {
     segTierR: new Int32Array(0),
     segFree: new Int32Array(0),
     segOrderNext: 0,
+    types: createRoadTypeTable(),
   };
 }
 
@@ -660,7 +667,7 @@ export function removeNode(net: RoadNetwork, id: number): void {
 
 /** What a new segment is, besides its two nodes. */
 export interface SegmentSpec {
-  /** Index into ROAD_TYPES. */
+  /** The road type's number (roads/types.ts). */
   type: number;
   network?: number;
   /** The level at both ends, or at node A when `levelB` is given. Ground if left out. */
@@ -716,7 +723,7 @@ export function addSegment(net: RoadNetwork, a: number, b: number, spec: Segment
   if (!isLevel(level)) throw new RangeError(`bad level ${level}`);
   if (!isLevel(levelB)) throw new RangeError(`bad level ${levelB}`);
   if ((level === LEVEL_BRIDGE) !== (levelB === LEVEL_BRIDGE)) throw new RangeError("a bridge is a bridge at both ends");
-  if (network === NETWORK_ROAD && spec.type >= ROAD_TYPES.length) throw new RangeError(`no road type ${spec.type}`);
+  if (network === NETWORK_ROAD && roadTypeOf(net, spec.type) === undefined) throw new RangeError(`no road type ${spec.type}`);
   if ((spec.cx === undefined) !== (spec.cz === undefined)) throw new RangeError("give both cx and cz, or neither");
   const ax = net.nodeX[a] ?? 0;
   const az = net.nodeZ[a] ?? 0;
@@ -928,7 +935,7 @@ export function restoreSegment(net: RoadNetwork, id: number, row: SegmentRow, at
 export function restyleSegment(net: RoadNetwork, id: number, type: number, reverse: boolean): void {
   if (!isSegment(net, id)) throw new RangeError(`segment ${id} does not exist`);
   if (!Number.isInteger(type) || type < 0 || type > 255) throw new RangeError(`bad segment type ${type}`);
-  if (net.segNetwork[id] === NETWORK_ROAD && type >= ROAD_TYPES.length) throw new RangeError(`no road type ${type}`);
+  if (net.segNetwork[id] === NETWORK_ROAD && roadTypeOf(net, type) === undefined) throw new RangeError(`no road type ${type}`);
   journal(net, { op: "restyle", id, from: net.segType[id] ?? 0, to: type, reverse, a: net.segA[id] ?? NONE, b: net.segB[id] ?? NONE });
   for (const observer of observers.get(net) ?? []) observer.segmentRemoving(id);
   net.segType[id] = type;
@@ -997,7 +1004,7 @@ export function otherEnd(net: RoadNetwork, seg: number, node: number): number {
   return (net.segA[seg] === node ? net.segB[seg] : net.segA[seg]) ?? NONE;
 }
 
-const ARRAY_TYPES: Readonly<Record<Exclude<keyof RoadNetwork, "segOrderNext">, new (n: number) => AnyTypedArray>> = {
+const ARRAY_TYPES: Readonly<Record<Exclude<keyof RoadNetwork, "segOrderNext" | "types">, new (n: number) => AnyTypedArray>> = {
   nodeX: Float64Array,
   nodeZ: Float64Array,
   nodeHeight: Float64Array,
@@ -1047,8 +1054,10 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
   for (const [key, Type] of Object.entries(ARRAY_TYPES)) {
     if (!(net[key] instanceof Type)) return `${key} is not a ${Type.name}`;
   }
-  const extra = Object.keys(net).find((key) => !(key in ARRAY_TYPES) && key !== "segOrderNext");
+  const extra = Object.keys(net).find((key) => !(key in ARRAY_TYPES) && key !== "segOrderNext" && key !== "types");
   if (extra !== undefined) return `it has an unknown field "${extra}"`;
+  const typesProblem = checkRoadTypeTable(net["types"]);
+  if (typesProblem !== null) return `its custom road types are malformed: ${typesProblem}`;
   const orderNext = net["segOrderNext"];
   if (!Number.isSafeInteger(orderNext) || (orderNext as number) < 0) return "segOrderNext is not a whole number";
   const n = net as unknown as RoadNetwork;
@@ -1101,7 +1110,7 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
       return `segment ${seg} has a bad network or level`;
     }
     if ((levelA === LEVEL_BRIDGE) !== (levelB === LEVEL_BRIDGE)) return `segment ${seg} is a bridge at one end only`;
-    if (n.segNetwork[seg] === NETWORK_ROAD && (n.segType[seg] ?? 0) >= ROAD_TYPES.length) {
+    if (n.segNetwork[seg] === NETWORK_ROAD && roadTypeOf(n, n.segType[seg] ?? 0) === undefined) {
       return `segment ${seg} has an unknown road type`;
     }
     const order = n.segOrder[seg] ?? 0;

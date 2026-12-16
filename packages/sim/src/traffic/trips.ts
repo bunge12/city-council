@@ -71,6 +71,7 @@
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products, division and
 // `Math.floor`.
 
+import { copyRoadTypeRows } from "../roads/types";
 import { BUILDING_TYPES } from "../buildings/balance";
 import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
@@ -106,6 +107,10 @@ export interface TripsInput extends JobData {
   segLevelA: Uint8Array;
   segLevelB: Uint8Array;
   segFlags: Uint8Array;
+  /** The rows of the city's custom road types (roads/types.ts, M5.6-06), so the job works out a custom type's numbers as the sim does. */
+  typeClass: Uint8Array;
+  typeSlots: Uint8Array;
+  typeNumber: Int32Array;
   /** By building id: 1 for a live building whose lot is there. */
   lotPlaced: Uint8Array;
   lotX: Float64Array;
@@ -169,6 +174,7 @@ export function tripsInput(state: SimState): TripsInput {
     segLevelA: net.segLevelA.slice(0, segs),
     segLevelB: net.segLevelB.slice(0, segs),
     segFlags: net.segFlags.slice(0, segs),
+    ...copyRoadTypeRows(net),
     lotPlaced: lots.placed,
     lotX: lots.x,
     lotZ: lots.z,
