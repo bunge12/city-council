@@ -227,10 +227,11 @@ for (const preset of ["low", "high"] as const) {
     // One terrain for every point: `groundAt` generates the map afresh each call.
     const terrain = generateTerrain(SEED);
     const centres = cells.map((c) => [c.x, heightAt(terrain, c.x, c.z), c.z] as Vec3);
-    // Points in one lane of the grid's streets, clear of the dashed centre line, between junctions.
+    // Points down the middle of one lane of the grid's streets, 3 m wide from the centre line (M5.6-03), clear of
+    // the dashed centre line and of the kerb, between junctions.
     const road: Vec3[] = [];
     for (const x of [4150, 4250, 4350]) {
-      for (let z = 4470; z <= 4730; z += 10) if ((z - 4450) % 100 > 15 && (z - 4450) % 100 < 85) road.push([x + 2.5, heightAt(terrain, x + 2.5, z), z]);
+      for (let z = 4470; z <= 4730; z += 10) if ((z - 4450) % 100 > 15 && (z - 4450) % 100 < 85) road.push([x + 1.5, heightAt(terrain, x + 1.5, z), z]);
     }
     const results: string[] = [];
     for (const height of [3500, 1500, 600, 250, 120]) {
