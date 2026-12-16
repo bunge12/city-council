@@ -21,7 +21,7 @@ export type EdgeKind = (typeof EDGE_KINDS)[number];
 export type SlotKind = LaneKind | EdgeKind;
 
 /** The kinds that also come as a 1.5 m half. A lane of any kind and a parking lane are always a whole slot. */
-const HALF_KINDS: ReadonlySet<SlotKind> = new Set<SlotKind>(["sidewalk", "shoulder", "median", "verge"]);
+export const HALF_KINDS: ReadonlySet<SlotKind> = new Set<SlotKind>(["sidewalk", "shoulder", "median", "verge"]);
 
 export type LaneDirection = "forward" | "backward";
 

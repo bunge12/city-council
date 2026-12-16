@@ -31,6 +31,7 @@ import {
   type SimState,
 } from "../src/index";
 import { submit } from "./seen-ends";
+import { funded } from "./funds";
 import { cloneState } from "../src/state";
 import { noteFrontCells } from "../src/buildings/candidates";
 import { isSegment, segmentIdLimit, type RoadNetwork } from "../src/roads/network";
@@ -246,7 +247,8 @@ describe("cells along a road", () => {
   });
 
   it("gives bridges, tunnels, elevated roads and the outside connections' highways no cells", () => {
-    const state = createState(SEED);
+    // Funded: a bridge priced by its deck since M5.6-02 costs more than the starting grant.
+    const state = funded(createState(SEED));
     expect(state.cells.zone).toHaveLength(0);
     ok(state, road([3400, 6600], [3700, 6600]));
     ok(state, road([4200, 4500], [4600, 4500], { level: "tunnel" }));

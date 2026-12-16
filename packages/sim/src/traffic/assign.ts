@@ -292,7 +292,7 @@ const capacityPerHour = (): Float64Array => Float64Array.from({ length: 2 * ROAD
 /** By road type: whether it runs one way, A to B. */
 const ONE_WAY = Uint8Array.from(ROAD_TYPES, (t) => (t.oneWay ? 1 : 0));
 /** By road type: whether its ground segments are a zone's own streets. */
-const OWN_STREET = Uint8Array.from(ROAD_TYPES, (t) => (TRAFFIC_BALANCE.zones.joinRoadTypes.includes(t.id) ? 1 : 0));
+const OWN_STREET = Uint8Array.from(ROAD_TYPES, (t) => (t.joinsZones ? 1 : 0));
 /** Edges are priced to whole steps of this many seconds: 1 over a power of two, so sums of them are exact. */
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
 const STEPS_PER_SECOND = 1 / ROUTE_STEP;

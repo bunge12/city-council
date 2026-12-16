@@ -25,6 +25,7 @@ import {
   type RoadType,
   type SimState,
 } from "../src/index";
+import { ROAD_BALANCE } from "../src/roads/balance";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { findRoute, routingGraphOf } from "../src/roads/routing";
 import { credited } from "./credited";
@@ -96,7 +97,11 @@ function withHighway(level?: string): SimState {
 describe("the highway ramp type", () => {
   it("is one lane, one way and 12 m wide, priced per lane as the highway is, with the street's grade", () => {
     expect(RAMP_TYPE).toMatchObject({ id: "highwayRamp", name: "Highway ramp", lanes: 1, oneWay: true, width: 12, zonable: false, speedKmh: 60, maxSlope: 0.16 });
-    expect(RAMP_TYPE.buildCostPerMetre / RAMP_TYPE.lanes).toBe(HIGHWAY_TYPE.buildCostPerMetre / HIGHWAY_TYPE.lanes);
+    // Its one lane is priced as a highway lane, and its verges and shoulders
+    // add a little (M5.6-02), so it stays within a tenth of a highway lane-metre.
+    expect(ROAD_BALANCE.slotPrices.rampLane.whole.amount).toBe(ROAD_BALANCE.slotPrices.highwayLane.whole.amount);
+    expect(RAMP_TYPE.buildCostPerMetre / 3000).toBeGreaterThanOrEqual(1);
+    expect(RAMP_TYPE.buildCostPerMetre / 3000).toBeLessThan(1.1);
     // A ramp to elevated level 1 is 47 m, against the highway's 58.
     expect(Math.round(rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, RAMP_TYPE))).toBe(47);
     expect(Math.round(rampLength(LEVEL_GROUND, LEVEL_ELEVATED_1, HIGHWAY_TYPE))).toBe(58);
@@ -240,13 +245,13 @@ describe("a ramp off a highway at another level", () => {
 });
 
 describe("what a ramp costs", () => {
-  it("is the highway's price per lane-metre on the ground, and the elevated multiple raised", () => {
+  it("is its slots' price a metre on the ground, and the elevated multiple raised", () => {
     const state = withHighway();
     const ground = planRoad(state.roads, terrainOf(SEED), road([4300, 4200], [4300, 3900], "highwayRamp"));
     if (!ground.ok) throw new Error(ground.reason);
-    expect(ground.plan.cost).toBe(Math.round(ground.plan.length * 3000));
+    expect(ground.plan.cost).toBe(Math.round(ground.plan.length * RAMP_TYPE.buildCostPerMetre));
     const raised = planRoad(state.roads, terrainOf(SEED), road([4300, 4200], [4300, 3900], "highwayRamp", "elevated1"));
     if (!raised.ok) throw new Error(raised.reason);
-    expect(raised.plan.cost).toBe(Math.round(raised.plan.length * 3000 * ROAD_LEVEL_COSTS.elevated.multiplier));
+    expect(raised.plan.cost).toBe(Math.round(raised.plan.length * RAMP_TYPE.buildCostPerMetre * ROAD_LEVEL_COSTS.elevated.multiplier));
   });
 });
