@@ -27,7 +27,6 @@ import { PAIR_SIDES, parallelPair } from "../roads/pair";
 import type { RoadType } from "../roads/balance";
 import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } from "../roads/grid";
 import { endJournal, journalMark, journalOpen, journalSince, readSegment, reverseOps, rewindJournal, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
-import type { RoadType } from "../roads/balance";
 import { roadTypeOf } from "../roads/types";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
