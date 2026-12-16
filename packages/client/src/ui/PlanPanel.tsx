@@ -307,7 +307,13 @@ function InterchangeDraftSection({ version }: { version: number }) {
   const names = result?.ok ? result.names : [];
   const flagged = preview ? flaggedItems(preview) : [];
   const pricing = !result?.ok ? null : !shown ? "Pricing the draft…" : !shown.current ? "Pricing the draft again for the city as it is now…" : null;
-  const why = !result ? "There is no draft open" : !result.ok ? result.reason : (pricing ?? (shown ? buildRefusal(shown.preview) : null));
+  // A draft's items are named by their part, not by their place in the list the sim numbers them by.
+  const first = flagged[0];
+  const why = !result
+    ? "There is no draft open"
+    : !result.ok
+      ? result.reason
+      : (pricing ?? (first ? `The ${interchangePartWords(names[first.id] ?? "")} cannot be built: ${first.reason}` : shown ? buildRefusal(shown.preview) : null));
   const warn = shown?.current && preview ? noUndoWarning(preview) : null;
   return (
     <div
