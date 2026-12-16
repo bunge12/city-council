@@ -624,13 +624,13 @@ export const ROADS = {
  */
 export const ROAD_LOOK = {
   /**
-   * Wear along the wheel tracks: lanes `lane` metres wide laid out from the
-   * centre line, each with two tracks `track` metres either side of its
+   * Wear along the wheel tracks: lanes `lane` metres wide, a slot (M5.6-03),
+   * laid out from the centre line, or from a median's edge, each with two tracks `track` metres either side of its
    * middle, `trackWidth` wide, darkened by `trackDarken` and smoothed to
    * `trackRoughness`, and an oil stain `oilWidth` wide down its middle,
    * darkened by `oilDarken`.
    */
-  wheels: { lane: 3.5, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
+  wheels: { lane: 3, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
   /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
   tint: 0.3,
   /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */

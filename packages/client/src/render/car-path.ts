@@ -78,8 +78,8 @@ export function laneOffset(type: RoadType, forward: boolean, lane: number): numb
 
 /** How many lanes a car on segment `seg` may pick from, the way it is driven. */
 export function lanesOneWay(net: RoadNet, seg: number): number {
-  const type = roadTypeOf(net, seg);
-  return type.oneWay ? Math.max(1, type.lanes) : Math.max(1, Math.floor(type.lanes / 2));
+  // Counted from the row of slots (M5.6-03): a one-way's lanes all run forward.
+  return Math.max(1, drivingOffsets(roadTypeOf(net, seg), true).length);
 }
 
 /** How a car's path is laid out, past its pieces and lane. */

@@ -2255,8 +2255,14 @@ export function buildRoadChunk(
     const rgb = surfaceColour(f.type);
     const asphaltHex = ROADS.surface[f.type.id] ?? ROADS.surfaceDefault;
     // The surface across the road from its row of slots (M5.6-03): asphalt, a concrete median, a grass verge.
-    const bands = surfaceBands(f.type).map((b) => ({ ...b, rgb: b.surface === "asphalt" ? rgb : linearRgb(bandHex(b.surface, asphaltHex)) }));
+    // Off the ground a verge is the deck's concrete edge, not grass, until bridges carry their own row (#814's second part).
+    const bands = surfaceBands(f.type).map((b) => {
+      const surface = bridge && b.surface === "verge" ? "median" : b.surface;
+      return { ...b, rgb: surface === "asphalt" ? rgb : linearRgb(bandHex(surface, asphaltHex)) };
+    });
     const paints = paintFor(f.type);
+    // The edge lines that give way where a road leaves or joins across a gore: the outermost on each side.
+    const outerEdge = Math.max(0, ...paints.filter((p) => p.role === "edge").map((p) => Math.abs(p.offset)));
     markings.wear = paintWear(seg * 2, f.type.id);
     // Lane lines and arrows stop short of a crossing.
     const paintFrom = cross.a ? cross.a[1] + m.width + ROADS.crossings.gap : t0;
@@ -2348,9 +2354,13 @@ export function buildRoadChunk(
           for (const band of bands) {
             // Only the asphalt takes the segment's traffic colour; a median or a verge keeps its own.
             surface.seg = band.surface === "asphalt" ? seg : -1;
+            // A band on one side of the centre line, beside a median, lays its wheel tracks out from its inner edge.
+            const inner = band.from >= 0 ? band.from : band.to <= 0 ? -band.to : 0;
+            const sign = band.from + band.to > 0 ? 1 : -1;
             for (const o of [band.from, band.to]) {
-              // A band's edge on the centre line leans into the band, so the traffic colour's sign there is the band's.
-              surface.side = o !== 0 ? o : band.from + band.to > 0 ? 1e-3 : -1e-3;
+              // The traffic colour reads the sign, and the asphalt's wheel tracks the size; at the inner edge it leans into the band.
+              const lateral = Math.abs(o) - inner;
+              surface.side = inner > 0 || o === 0 ? sign * Math.max(lateral, 1e-3) : o;
               const y = hr + ((hl - hr) * (o + f.half)) / (2 * f.half);
               v.push(bandVertex(cx + nx * o, y, cz + nz * o, band.rgb));
             }
@@ -2369,7 +2379,7 @@ export function buildRoadChunk(
         const piece: Piece = { t0: s0, t1: s1, r0: start.hr, l0: start.hl, r1: end.hr, l1: end.hl };
         for (const paint of paints) {
           // Where a ramp leaves or joins across a gore, the edge line on its side is dashed: traffic crosses it.
-          const merge = !paint.dashed && Math.abs(paint.offset) > carriageHalf(f.type) / 2 && opensAt(openings, paint.offset > 0 ? 1 : -1, mid);
+          const merge = !paint.dashed && paint.role === "edge" && Math.abs(paint.offset) >= outerEdge - 1e-6 && opensAt(openings, paint.offset > 0 ? 1 : -1, mid);
           paintPiece(markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
         }
         if (allForward(f.type)) arrows(markings, f, piece, paintFrom, paintTo);
@@ -3607,7 +3617,8 @@ function drawBend(
     const lo = mitre(o - width / 2);
     const hi = mitre(o + width / 2);
     // Only the edge line by a gore gives way to it, as along the halves; the centre lines run on.
-    const kerbward = carriageHalf(ea.f.type) / 2;
+    const edges = paintFor(ea.f.type).filter((q) => q.role === "edge").map((q) => Math.abs(q.offset));
+    const kerbward = edges.length > 0 ? Math.max(...edges) - 0.5 : carriageHalf(ea.f.type) / 2;
     if (inGoreOpening(net, j, lo.m.x, lo.m.z, kerbward) || inGoreOpening(net, j, hi.m.x, hi.m.z, kerbward)) continue;
     const v = (q: { x: number; z: number }) => markings.vertex(q.x, y(q.x, q.z) + markLift, q.z, paint.rgb);
     markings.quad(v(lo.pa), v(lo.m), v(hi.m), v(hi.pa));
