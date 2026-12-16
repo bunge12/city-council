@@ -96,14 +96,14 @@ describe("previewRoad", () => {
       expect(preview.to).toEqual({ x: 4433.25, z: 4655.5 });
       expect(preview.length).toBeCloseTo(Math.hypot(233.25, 55.5), 9);
     }
-    // The price is the file's, brought to the escalation year.
-    const street = ROAD_BALANCE.types.find((t) => t.id === "street");
-    if (!street) throw new Error("no street in the balance file");
-    let price = street.buildCostPerMetre.amount;
-    for (let y = street.buildCostPerMetre.sourceYear; y < ROAD_BALANCE.escalation.toYear; y++) {
-      price *= ROAD_BALANCE.escalation.annualFactor;
-    }
-    expect(ROAD_TYPES.find((t) => t.id === "street")?.buildCostPerMetre).toBe(Math.round(price));
+    // The price is the sum of its slots' prices in the file, each brought to the escalation year (M5.6-02).
+    const slotPrice = (p: { amount: number; sourceYear: number }): number => {
+      let price = p.amount;
+      for (let y = p.sourceYear; y < ROAD_BALANCE.escalation.toYear; y++) price *= ROAD_BALANCE.escalation.annualFactor;
+      return Math.round(price);
+    };
+    const { lane, sidewalk } = ROAD_BALANCE.slotPrices;
+    expect(ROAD_TYPES.find((t) => t.id === "street")?.buildCostPerMetre).toBe(2 * slotPrice(lane.whole) + 2 * slotPrice(sidewalk.whole));
   });
 
   it("gives the sim's reason for a road it would refuse", () => {

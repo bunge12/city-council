@@ -101,17 +101,9 @@ export interface TrafficBalance {
   };
   zones: {
     sizeMetres: SourcedValue;
-    /** Ids of the road types whose ground nodes join a zone. */
-    joinRoadTypes: string[];
   };
   /** Junction types and their delay (#488). */
   junctions: {
-    /** Ids of the road types that make a ground junction signals when one of its roads is of one. */
-    signalTypes: string[];
-    /** Ids of the road types that make a ground junction priority when every road is of one. */
-    priorityTypes: string[];
-    /** Ids of the road types that make a junction a merge when every road is of one. */
-    mergeTypes: string[];
     /** Seconds a car loses entering a junction of each type. */
     delaySeconds: Record<DelayedJunction, SourcedValue>;
   };
@@ -291,57 +283,30 @@ function zoneProblems(z: Record<string, unknown>, width: number): string[] {
   const errors = valueProblems(z["sizeMetres"], { min: 1, whole: true }, "zones.sizeMetres");
   const size = (z["sizeMetres"] as { value?: unknown } | undefined)?.value;
   if (errors.length === 0 && width % (size as number) !== 0) errors.push(`zones.sizeMetres must divide the map's ${width} m`);
-  const types = z["joinRoadTypes"];
   // Start times are worked out at street speed.
   if (!ROAD_TYPES.some((t) => t.id === "street")) errors.push('zones need a road type "street" for the drive to a joining node');
-  if (!Array.isArray(types) || types.length === 0) errors.push("zones.joinRoadTypes must list at least one road type");
-  else {
-    types.forEach((id: unknown, i) => {
-      const type = ROAD_TYPES.find((t) => t.id === id);
-      if (!type) errors.push(`zones.joinRoadTypes[${i}] is not a road type`);
-      else if (!type.zonable) errors.push(`zones.joinRoadTypes[${i}] "${type.id}" cannot be zoned, so nothing fronts it`);
-    });
-  }
-  errors.push(...unknownKeys(z, ["sizeMetres", "joinRoadTypes"], "zones"));
+  errors.push(...unknownKeys(z, ["sizeMetres"], "zones"));
   return errors;
 }
 
-const JUNCTION_LISTS = ["signalTypes", "priorityTypes", "mergeTypes"] as const;
-
 function junctionProblems(j: Record<string, unknown>): string[] {
   const errors: string[] = [];
-  // A type is in at most one of the ground lists, signals and priority. The
-  // merge list is read first (`junctionTypeOf`), so a type may be in it as
-  // well: a highway ramp merges onto a highway and yields at a street (M5-26).
-  const listed = new Map<string, string>();
-  for (const key of JUNCTION_LISTS) {
-    if (key === "mergeTypes") listed.clear();
-    const types = j[key];
-    if (!Array.isArray(types)) {
-      errors.push(`junctions.${key} must be a list of road types`);
-      continue;
-    }
-    types.forEach((id: unknown, i) => {
-      if (!ROAD_TYPES.some((t) => t.id === id)) errors.push(`junctions.${key}[${i}] is not a road type`);
-      else if (listed.has(id as string)) errors.push(`junctions.${key}[${i}] "${id as string}" is already in junctions.${listed.get(id as string)}`);
-      else listed.set(id as string, key);
-    });
-  }
   const delays = j["delaySeconds"];
   if (!isRecord(delays)) errors.push("junctions.delaySeconds is missing");
   else {
     for (const type of DELAYED_JUNCTIONS) errors.push(...valueProblems(delays[type], RATE, `junctions.delaySeconds.${type}`));
     errors.push(...unknownKeys(delays, DELAYED_JUNCTIONS, "junctions.delaySeconds"));
   }
-  errors.push(...unknownKeys(j, [...JUNCTION_LISTS, "delaySeconds"], "junctions"));
+  errors.push(...unknownKeys(j, ["delaySeconds"], "junctions"));
   return errors;
 }
 
 /**
  * Every problem with a traffic balance file, or none: a missing field or
  * source, a period's shares that do not add to 1, hours that do not add to
- * 24, a negative rate, a zone size that does not divide the map, a junction
- * list naming a type that is not a road type or is in another list.
+ * 24, a negative rate, or a zone size that does not divide the map. Which
+ * road types make which junction, and which join a zone, is a rule of the
+ * road types (M5.6-02, `deriveRoadType`), not a list here.
  */
 export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRAIN_BALANCE), ticksPerDay: number = time.ticksPerDay): string[] {
   if (!isRecord(data)) return ["the traffic balance is not an object"];

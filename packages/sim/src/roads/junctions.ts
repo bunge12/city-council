@@ -22,7 +22,7 @@
 //
 // Only add and compare (CLAUDE.md rule 6).
 
-import { ROAD_TYPES } from "./balance";
+import { ROAD_TYPES, type RoadNumbers } from "./balance";
 import { LEVEL_GROUND, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
 import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
 import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
@@ -31,22 +31,20 @@ import { DerivedCache } from "../derived-cache";
 /** Fewest road segments at a node that make it a junction. Two make a bend or a joint. */
 export const JUNCTION_MIN_ROADS = 3;
 
-/** For each road type by index, whether it is in each junction list. */
-const inList = (key: "signalTypes" | "priorityTypes" | "mergeTypes"): boolean[] =>
-  ROAD_TYPES.map((t) => TRAFFIC_BALANCE.junctions[key].includes(t.id));
-const SIGNAL = inList("signalTypes");
-const PRIORITY = inList("priorityTypes");
-const MERGE = inList("mergeTypes");
+/** For each road type by index, which junction rule it falls under (M5.6-02, `deriveRoadType`). */
+const SIGNAL = ROAD_TYPES.map((t) => t.signals);
+const PRIORITY = ROAD_TYPES.map((t) => t.priority);
+const MERGE = ROAD_TYPES.map((t) => t.merge);
 
 /**
  * What kind of junction node `node` is, from the road segments there:
  *
  * - fewer than three: none. A bend, a curve joint, a grid's split or a
  *   road's end has no junction;
- * - every one of a `mergeTypes` type: merge, on any level;
+ * - every one of a merge type (a highway or a ramp): merge, on any level;
  * - any not on the ground at this node: none;
- * - any of a `signalTypes` type: signals;
- * - every one of a `priorityTypes` type: priority;
+ * - any of a signals type (a road of three lanes or more, or wider than small): signals;
+ * - every one of a priority type (a small road of one or two lanes, or a ramp): priority;
  * - otherwise none.
  *
  * Rail and path segments are not roads and do not count. A node that does
@@ -69,12 +67,33 @@ export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
     const level = net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg];
     ground &&= level === LEVEL_GROUND;
   }
+  return junctionOf(roads, allMerge, ground, anySignal, allPriority);
+}
+
+/** The junction rule itself, from what the roads at a node add up to. */
+function junctionOf(roads: number, allMerge: boolean, ground: boolean, anySignal: boolean, allPriority: boolean): JunctionType {
   if (roads < JUNCTION_MIN_ROADS) return "none";
   if (allMerge) return "merge";
   if (!ground) return "none";
   if (anySignal) return "signals";
   if (allPriority) return "priority";
   return "none";
+}
+
+/**
+ * The junction roads of types `types` would make at a node, all on the
+ * ground there when `ground`: `junctionTypeOf` without a network, for a
+ * type that is not in `ROAD_TYPES` yet, such as one the road builder is
+ * making (M5.6-02).
+ */
+export function junctionOfTypes(types: readonly Pick<RoadNumbers, "signals" | "priority" | "merge">[], ground = true): JunctionType {
+  return junctionOf(
+    types.length,
+    types.every((t) => t.merge),
+    ground,
+    types.some((t) => t.signals),
+    types.every((t) => t.priority),
+  );
 }
 
 /** Seconds a car loses entering a junction of type `type`. None costs nothing. */

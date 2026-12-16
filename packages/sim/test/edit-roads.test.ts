@@ -4,6 +4,7 @@ import {
   LEVEL_BRIDGE,
   ROAD_BUILD,
   ROAD_TYPES,
+  roadTypeIndex,
   SEG_FIXED,
   createBareState,
   deserialize,
@@ -332,7 +333,12 @@ describe("UpgradeRoad", () => {
     const state = createBareState(SEED);
     ok(state, road([4200, 4500], [4500, 4500], "avenue"));
     const plan = planUpgrade(state.roads, terrainOf(SEED), withEnds(state.roads, { segments: [0], type: "street" }));
-    expect(plan.ok && plan.plan.cost).toBe(0);
+    // Since M5.6-02 a street's sidewalks cost a little more than half an
+    // avenue's lanes, so the downgrade costs a few dollars a metre, never less than nothing.
+    const street = ROAD_TYPES[roadTypeIndex("street")] as RoadType;
+    const avenue = ROAD_TYPES[roadTypeIndex("avenue")] as RoadType;
+    const perMetre = Math.max(0, street.buildCostPerMetre - avenue.buildCostPerMetre * ROAD_BUILD.upgradeCredit);
+    expect(plan.ok && plan.plan.cost).toBe(Math.round(300 * perMetre));
   });
 
   it("refuses a type whose slope limit the road breaks", () => {

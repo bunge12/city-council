@@ -165,18 +165,9 @@ describe("junctions in the traffic balance (#488)", () => {
     expect(checkTrafficBalance(balance)).toEqual([]);
   });
 
-  it("refuse a list naming no road type, a type in two lists, and a missing or negative delay", () => {
+  it("refuse a list of road types, now a rule of the types (M5.6-02), and a missing or negative delay", () => {
     const j = balance.junctions;
-    expect(checkTrafficBalance(withJunctions({ ...j, signalTypes: ["boulevard"] }))).toEqual(["junctions.signalTypes[0] is not a road type"]);
-    expect(checkTrafficBalance(withJunctions({ ...j, priorityTypes: ["street", "avenue"] }))).toEqual([
-      'junctions.priorityTypes[1] "avenue" is already in junctions.signalTypes',
-    ]);
-    expect(checkTrafficBalance(withJunctions({ ...j, mergeTypes: ["highway", "highway"] }))).toEqual([
-      'junctions.mergeTypes[1] "highway" is already in junctions.mergeTypes',
-    ]);
-    // The merge list is read first, so a type may be in it and in a ground list (M5-26).
-    expect(checkTrafficBalance(withJunctions({ ...j, mergeTypes: ["highway", "street"] }))).toEqual([]);
-    expect(checkTrafficBalance(withJunctions({ ...j, priorityTypes: "street" }))).toEqual(["junctions.priorityTypes must be a list of road types"]);
+    expect(checkTrafficBalance(withJunctions({ ...j, signalTypes: ["avenue"] }))).toEqual(['junctions has an unknown field "signalTypes"']);
     const noMerge: Partial<typeof j.delaySeconds> = { ...j.delaySeconds };
     delete noMerge.merge;
     expect(checkTrafficBalance(withJunctions({ ...j, delaySeconds: noMerge }))).toEqual(["junctions.delaySeconds.merge is missing"]);

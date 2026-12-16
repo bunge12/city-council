@@ -71,7 +71,7 @@ function landTraffic(state: SimState, perHour: (seg: number) => number): void {
   for (let seg = 0; seg < n; seg++) {
     if (!isRoadSegment(state.roads, seg)) continue;
     // Shared between the directions by their lanes (#568), so each is as full as the road.
-    const t = ROAD_TYPES[state.roads.segType[seg] ?? 0] as { lanes: number; oneWay: boolean };
+    const t = ROAD_TYPES[state.roads.segType[seg] ?? 0] as { lanes: number; lanesForward: number; lanesBackward: number };
     for (let dir = 0; dir < 2; dir++) volume[trafficIndex(seg, MORNING_PEAK, dir)] = (perHour(seg) * PEAK_HOURS * directionLanes(t, dir)) / t.lanes;
   }
   const empty = () => new Float64Array(n * TRAFFIC_FIGURES);
