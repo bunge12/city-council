@@ -438,7 +438,7 @@ function bigPlan(): PlanItemInput[] {
  * street and highway of the scale cities' interchanges (#478) at a gap
  * crossing, with no ramps. It times the draft there, where a diamond
  * fits, then builds that diamond and times the draft again, which its own
- * ramps now refuse.
+ * ramps now refuse. Then a trumpet, on a raised highway ending on another.
  */
 test("draftInterchange on the 30,000 segment city", async ({ bench, annotate }) => {
   const city = loadScaleCity().state;
@@ -475,7 +475,20 @@ test("draftInterchange on the 30,000 segment city", async ({ bench, annotate }) 
   if (taken.ok) throw new Error("a second diamond drafted over the first");
   const refused = "draftInterchange at a diamond already built, refused";
   meanMs[refused] = await time(refused, () => void draftInterchange(city, centre, centre));
-  await annotate(JSON.stringify({ centre, refusal: taken.reason, meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])) }, null, 2), "M5.6-12 interchange draft");
+  // A trumpet four tiles east on the same gap row: a raised highway along the row with a raised highway ending on it down
+  // the gap column, each coming down to the ground short of the next avenue across. Its ramps cross over, at elevated level 2,
+  // since the grid's streets are on the ground below.
+  const tee = LINE + 12 * (SPAN + 2 * LINE) + SPAN + LINE;
+  send("BuildRoad", { from: { x: tee - 700, z: centre }, to: { x: tee - 600, z: centre }, type: "highway", level: "ground", toLevel: "elevated1" });
+  send("BuildRoad", { from: { x: tee - 600, z: centre }, to: { x: tee + 600, z: centre }, type: "highway", level: "elevated1", toLevel: "elevated1" });
+  send("BuildRoad", { from: { x: tee + 700, z: centre }, to: { x: tee + 600, z: centre }, type: "highway", level: "ground", toLevel: "elevated1" });
+  send("BuildRoad", { from: { x: tee, z: centre }, to: { x: tee, z: centre + 600 }, type: "highway", level: "elevated1", toLevel: "elevated1" });
+  send("BuildRoad", { from: { x: tee, z: centre + 700 }, to: { x: tee, z: centre + 600 }, type: "highway", level: "ground", toLevel: "elevated1" });
+  const trumpet = draftInterchange(city, tee, centre, { cross: "over" });
+  if (!trumpet.ok) throw new Error(`no trumpet fits on the scale city's highways: ${trumpet.reason}`);
+  const fitsTrumpet = "draftInterchange where a trumpet fits";
+  meanMs[fitsTrumpet] = await time(fitsTrumpet, () => void draftInterchange(city, tee, centre, { cross: "over" }));
+  await annotate(JSON.stringify({ centre, tee, refusal: taken.reason, meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])) }, null, 2), "M5.6-12 interchange draft");
   for (const [name, mean] of Object.entries(meanMs)) hold("interchange.draft", name, { mean });
 }, 600_000);
 
