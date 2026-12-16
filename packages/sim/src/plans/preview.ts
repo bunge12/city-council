@@ -50,7 +50,7 @@ import { creditLeft } from "../economy/loans";
 import { available, spendingRefusal } from "../economy/spend";
 import { roadUpkeepPerYear } from "../economy/upkeep";
 import { grantFor, payloadTypeLock, programFor, roadTypeLock } from "../progression/milestones";
-import { ROAD_BUILD, ROAD_TYPES, ROAD_WIDTH_CLASSES, classWidth } from "../roads/balance";
+import { ROAD_BUILD, ROAD_PLANS, ROAD_TYPES, ROAD_WIDTH_CLASSES, classWidth } from "../roads/balance";
 import { roadTypeOf, type HasRoadTypes } from "../roads/types";
 import { buildRoad, planRoad, type BuildRoadPayload } from "../roads/build";
 import { SEGMENT_CHANGED, bulldozeRoad, planBulldoze, planSection, planUpgrade, segmentEnds, upgradeRoad, type BulldozeRoadPayload, type SectionCut, type UpgradeRoadPayload } from "../roads/edit";
@@ -74,7 +74,7 @@ import {
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
 import { mapSize, type Terrain } from "../terrain/terrain";
-import { readItemInput, type PlanItemInput } from "./commands";
+import { draftItemRows, readItemInput, type PlanItemInput } from "./commands";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { openCellsUnder, syncCells } from "../zoning/cell-index";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE } from "../chunks";
@@ -834,6 +834,38 @@ function rehearsal(state: SimState, plan: number, items: readonly number[] | und
 }
 
 /**
+ * `rehearsePlan` for items that are not stored: a tool's draft (M5.6-13).
+ * The items, as `AddPlanItems` carries them, are read and their ends joined
+ * as a `CreatePlan` carrying them would store them, so the price and the
+ * buildings are the ones the stored plan gives. `plan` is -1, and each
+ * item's id is its place in `inputs`. Changes nothing.
+ */
+export function rehearseDraft(state: SimState, inputs: readonly unknown[]): PlanRehearsal | { ok: false; reason: string } {
+  if (inputs.length === 0) return { ok: false, reason: "A draft needs one or more items" };
+  if (inputs.length > ROAD_PLANS.maxItems) return { ok: false, reason: `A plan can hold at most ${ROAD_PLANS.maxItems} items, and this one would hold ${inputs.length}` };
+  const rows = draftItemRows(state, inputs);
+  if (typeof rows === "string") return { ok: false, reason: rows };
+  const entries = rows.map((row, id) => ({ id, row }));
+  const found = rehearseEntries(state, entries, false);
+  return {
+    ok: true,
+    plan: -1,
+    items: entries.map((e) => found.checks.get(e.id) as PlanItemCheck),
+    construction: found.construction,
+    buildings: found.buildings,
+    upkeepChange: found.upkeepChange,
+    chunks: found.chunks,
+    boxes: found.boxes,
+  };
+}
+
+/** `rehearseDraft`, priced as `previewPlan` prices a stored plan. */
+export function previewDraft(state: SimState, inputs: readonly unknown[], people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): PlanPreview | { ok: false; reason: string } {
+  const rehearsal = rehearseDraft(state, inputs);
+  return rehearsal.ok ? pricePlan(state, rehearsal, people, filled) : rehearsal;
+}
+
+/**
  * A rehearsal priced against the treasury, the credit and the cost-sharing
  * programs of `state` as they are now: each building in the way with its
  * compensation, the grants, the net cost, and whether the treasury down to
@@ -929,13 +961,15 @@ export function previewPlan(
  * (M5.6-12), which never returns a plan the sim then refuses. Changes nothing.
  */
 export function rehearseItemInputs(state: SimState, inputs: readonly PlanItemInput[]): { item: number; reason: string } | null {
+  // Read and joined as a CreatePlan carrying them stores them (M5.6-13), so what passes here is what the stored plan builds.
   const size = mapSize(terrainOf(state.seed));
-  const entries: Entry[] = [];
   for (let i = 0; i < inputs.length; i++) {
     const row = readItemInput(state.roads, -1, inputs[i], size);
     if (typeof row === "string") return { item: i, reason: row };
-    entries.push({ id: i, row });
   }
+  const rows = draftItemRows(state, inputs);
+  if (typeof rows === "string") return { item: 0, reason: rows };
+  const entries: Entry[] = rows.map((row, id) => ({ id, row }));
   const found = rehearseEntries(state, entries, false);
   for (const e of entries) {
     const reason = found.checks.get(e.id)?.reason ?? null;

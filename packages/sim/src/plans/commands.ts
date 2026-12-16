@@ -152,8 +152,53 @@ function createEdit(state: SimState, command: Command): PlanEdit | { reason: str
   let live = 0;
   for (let id = 0; id < plans.planFlags.length; id++) if (isPlan(plans, id)) live++;
   if (live >= ROAD_PLANS.maxPlans) return { reason: `A city can hold at most ${ROAD_PLANS.maxPlans} plans` };
-  const [id] = freeIds(plans.planFlags.length, (i) => isPlan(plans, i), 1);
-  return { plans: new Map([[id ?? 0, { flags: PLAN_ALIVE, name, player: command.playerId }]]), items: new Map() };
+  const [plan = 0] = freeIds(plans.planFlags.length, (i) => isPlan(plans, i), 1);
+  const items = new Map<number, readonly number[]>();
+  // A draft from a tool (M5.6-13) comes with its items, so it is stored in one log entry and taken back by one undo.
+  const list = payload["items"];
+  if (list !== undefined) {
+    if (!Array.isArray(list) || list.length === 0) return { reason: "CreatePlan's items must be a list of one or more items" };
+    const room = roomFor(plans, 0, list.length);
+    if (room !== null) return { reason: room };
+    const ids = freeIds(plans.itemPlan.length, (id) => isItem(plans, id), list.length);
+    const rows = itemRows(state, plan, list, ids);
+    if (typeof rows === "string") return { reason: rows };
+    ids.forEach((id, i) => items.set(id, rows[i] ?? FREE_ITEM));
+  }
+  return { plans: new Map([[plan, { flags: PLAN_ALIVE, name, player: command.playerId }]]), items };
+}
+
+/** Why a plan holding `count` items cannot take `adding` more, by the plan's cap and the city's, or null. */
+function roomFor(plans: PlanState, count: number, adding: number): string | null {
+  if (count + adding > ROAD_PLANS.maxItems) return `A plan can hold at most ${ROAD_PLANS.maxItems} items, and this one would hold ${count + adding}`;
+  const total = itemCount(plans);
+  if (total + adding > ROAD_PLANS.maxCityItems) return `The city's plans can hold at most ${ROAD_PLANS.maxCityItems} items between them, and they would hold ${total + adding}`;
+  return null;
+}
+
+/**
+ * The rows items `list`, as `AddPlanItems` carries them, are stored as in
+ * plan `plan` under ids `ids`, their ends joined to the plan's roads and
+ * the network (`joinEnds`), or why one cannot be.
+ */
+function itemRows(state: SimState, plan: number, list: readonly unknown[], ids: readonly number[]): number[][] | string {
+  const size = mapSize(terrainOf(state.seed));
+  const rows: number[][] = [];
+  for (let i = 0; i < list.length; i++) {
+    const row = readItemInput(state.roads, plan, list[i], size);
+    if (typeof row === "string") return list.length === 1 ? row : `Item ${i + 1}: ${row}`;
+    rows.push(row);
+  }
+  return joinEnds(state, plan, ids, rows) ?? rows;
+}
+
+/**
+ * The rows draft items `inputs` would be stored as in a new plan, in
+ * order, as a `CreatePlan` that carries them stores them, or why one
+ * cannot be. For pricing a draft that is not stored (`rehearseDraft`).
+ */
+export function draftItemRows(state: SimState, inputs: readonly unknown[]): number[][] | string {
+  return itemRows(state, -1, inputs, inputs.map((_, i) => i));
 }
 
 function renameEdit(state: SimState, command: Command): PlanEdit | { reason: string } {
@@ -217,24 +262,11 @@ function addItemsEdit(state: SimState, command: Command): PlanEdit | { reason: s
   if (typeof plan !== "number") return plan;
   const list = payload["items"];
   if (!Array.isArray(list) || list.length === 0) return { reason: "AddPlanItems needs a list of one or more items" };
-  const count = planItemCount(plans, plan);
-  if (count + list.length > ROAD_PLANS.maxItems) {
-    return { reason: `A plan can hold at most ${ROAD_PLANS.maxItems} items, and this one would hold ${count + list.length}` };
-  }
-  const total = itemCount(plans);
-  if (total + list.length > ROAD_PLANS.maxCityItems) {
-    return { reason: `The city's plans can hold at most ${ROAD_PLANS.maxCityItems} items between them, and they would hold ${total + list.length}` };
-  }
-  const size = mapSize(terrainOf(state.seed));
-  const rows: number[][] = [];
-  for (let i = 0; i < list.length; i++) {
-    const row = readItemInput(state.roads, plan, list[i], size);
-    if (typeof row === "string") return { reason: list.length === 1 ? row : `Item ${i + 1}: ${row}` };
-    rows.push(row);
-  }
-  const ids = freeIds(plans.itemPlan.length, (id) => isItem(plans, id), rows.length);
-  const joined = joinEnds(state, plan, ids, rows);
-  if (joined !== null) return { reason: joined };
+  const room = roomFor(plans, planItemCount(plans, plan), list.length);
+  if (room !== null) return { reason: room };
+  const ids = freeIds(plans.itemPlan.length, (id) => isItem(plans, id), list.length);
+  const rows = itemRows(state, plan, list, ids);
+  if (typeof rows === "string") return { reason: rows };
   const items = new Map<number, readonly number[]>();
   ids.forEach((id, i) => items.set(id, rows[i] ?? FREE_ITEM));
   return { plans: new Map(), items };
@@ -495,7 +527,12 @@ function planCommand(edit: EditOf): CommandDef {
   };
 }
 
-/** A new plan named `payload.name`, made by the sender, with no items and its corridor not reserved. */
+/**
+ * A new plan named `payload.name`, made by the sender, its corridor not
+ * reserved. With no items, or with `payload.items`, a list as `AddPlanItems`
+ * carries, stored in the same log entry and undo record (M5.6-13): how a
+ * tool's draft enters state.
+ */
 export const CreatePlan = planCommand(createEdit);
 /** Renames plan `payload.plan` to `payload.name`. */
 export const RenamePlan = planCommand(renameEdit);

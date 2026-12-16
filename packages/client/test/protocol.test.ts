@@ -40,6 +40,7 @@ import {
   type SimState,
   segmentEnds,
   segmentTypeId,
+  type PlanItemInput,
 } from "@city-council/sim";
 import { MAX_CATCH_UP_STEPS, MAX_DELTAS_OUT, PUMP_INTERVAL_MS, SimHost, typedArrayBuffers } from "../src/protocol/host";
 import { SimMirror, type MirrorUpdate } from "../src/protocol/mirror";
@@ -606,6 +607,55 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(mirror.planPreview(0)?.current).toBe(true);
     expect(questions).toBe(0);
     stop();
+  });
+
+  it("prices a draft that is not stored from the sim's rehearsal, kept by its items, and asks again once a road near it changes (M5.6-13)", async () => {
+    const { client, host: hostEnd } = memoryTransportPair();
+    let now = 0;
+    let questions = 0;
+    const counted: ClientTransport = {
+      send: (m) => {
+        if (m.type === "rehearsePlan") questions++;
+        client.send(m);
+      },
+      onMessage: (h) => client.onMessage(h),
+    };
+    const state = createBareState(2026);
+    const host = new SimHost(state, hostEnd, () => now);
+    const mirror = new SimMirror(counted, "p1");
+    const pump = (times = 1) => {
+      for (let i = 0; i < times; i++) {
+        now += PUMP_INTERVAL_MS;
+        host.pump();
+      }
+    };
+    pump(5);
+    expect(await mirror.sendCommand("SetSpeed", { speed: 0 })).toEqual({ ok: true });
+    const draft: PlanItemInput[] = [{ kind: "road", from: { x: 4200, z: 4300 }, to: { x: 4400, z: 4300 }, type: "avenue" }];
+    // This transport answers at once.
+    const first = mirror.draftPreview(draft);
+    expect(first?.current).toBe(true);
+    if (!first?.preview.ok) throw new Error("the draft should rehearse");
+    expect(first.preview.plan).toBe(-1);
+    expect(first.preview.netCost).toBeGreaterThan(0);
+    // Regenerated to the same items: answered from what is kept.
+    expect(mirror.draftPreview(draft.map((i) => ({ ...i })))?.current).toBe(true);
+    expect(questions).toBe(1);
+    // A road built across it makes the answer stale.
+    expect(await mirror.sendCommand("BuildRoad", { from: { x: 4300, z: 4200 }, to: { x: 4300, z: 4400 }, type: "street" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && (mirror.state?.roads.segFlags.length ?? 0) < 3; i++) pump();
+    pump(3);
+    const refused: PlanItemInput[] = [{ kind: "road", from: { x: 4100, z: 4300 }, to: { x: 4100, z: 4300 }, type: "avenue" }];
+    expect(mirror.draftPreview(refused)?.preview.ok).toBe(false);
+    const again = mirror.draftPreview(draft);
+    expect(questions).toBe(3);
+    expect(again?.current).toBe(true);
+    // A refusal names no chunk, so any road change asks it again: where a draft's ends join depends on the roads.
+    expect(await mirror.sendCommand("BuildRoad", { from: { x: 6000, z: 6000 }, to: { x: 6100, z: 6000 }, type: "street" })).toEqual({ ok: true });
+    for (let i = 0; i < 20 && (mirror.state?.roads.segFlags.length ?? 0) < 4; i++) pump();
+    pump(3);
+    mirror.draftPreview(refused);
+    expect(questions).toBe(4);
   });
 
   it("keeps the host's full log after live state pages entries out", () => {

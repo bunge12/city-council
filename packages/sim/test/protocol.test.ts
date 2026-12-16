@@ -42,6 +42,13 @@ describe("parseToSimMessage", () => {
     }
   });
 
+  it("takes a rehearsePlan of a draft, items that are not stored, in place of a plan (M5.6-13)", () => {
+    const draft = [{ kind: "road", from: { x: 0, z: 0 }, to: { x: 50, z: 0 }, type: "street" }];
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 2, draft })).toEqual({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 2, draft });
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: 2, draft: "x" })).toMatch(/draft/);
+    expect(parseToSimMessage({ v: PROTOCOL_VERSION, type: "rehearsePlan", id: -1, draft })).toMatch(/id/);
+  });
+
   it("takes a question about many pairs with its pairs, and refuses a malformed one (#541)", () => {
     const ask = { v: PROTOCOL_VERSION, type: "askTripPopsMany", id: 3, pairs: [[5, 9], [2, 2]], period: 1, count: 20 };
     expect(parseToSimMessage({ ...ask, extra: 1 })).toEqual(ask);

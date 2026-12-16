@@ -1913,6 +1913,8 @@ The tool works on a point where a highway crosses or ends on another road. It of
 
 Not yet in the generator: a road that is not built yet as its input. The road tool's "Make interchange" offer (M5.6-14) is the first to need it, so it lands with that issue.
 
+**How a draft reaches the sim (M5.6-13, part 1).** A draft stays in the client while the player adjusts it, so dragging a handle writes no log entry and no undo record. `rehearseDraft(state, items)` rehearses items that are not stored, as `AddPlanItems` carries them, reading them and joining their ends as a `CreatePlan` carrying them would store them, so the price and the buildings are the ones the stored plan gives; `previewDraft` prices it. The client asks the sim through the same `rehearsePlan` message, with `draft` in place of `plan` (protocol version 46), and `SimMirror.draftPreview` keeps each answer by its items, asked again when a delta touches a chunk it read, as for a stored plan. The answer's plan is -1 and each item's id its place in the list. `CreatePlan` takes an optional `items` list, stored in the same log entry and undo record, so "Keep as plan" and "Build" put a draft in state with one command. The snapshot version stays.
+
 #### Roundabout tool
 
 A roundabout is a real ring of one-way road, not a setting on a junction. The player hovers a ground junction of three to five roads, none of them a highway. The draft removes the junction, lays the ring and joins each road to it, with a handle for the ring's radius.
