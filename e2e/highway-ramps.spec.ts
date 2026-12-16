@@ -133,7 +133,9 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     const cost = Number(await readout.getAttribute("data-cost"));
     // The pointer lands on the grid near each end, so the length is read back rather than assumed.
     expect(cost).toBe(Math.round(length * PER_METRE));
-    expect(PER_METRE).toBe(3000);
+    // A ramp lane's $3,000 a metre, plus the shoulders beside it since #813: within a tenth of the lane alone.
+    expect(PER_METRE).toBeGreaterThanOrEqual(3000);
+    expect(PER_METRE).toBeLessThan(3300);
     await attach(page, testInfo, "a highway ramp from the highway's side to the street, priced per lane-metre");
     await page.mouse.click(b.x, b.y);
     await frames(page, 2);
