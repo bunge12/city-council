@@ -131,8 +131,9 @@ test("a second bridge across the first, and a road that ends in the water, are r
   const state = createState(SEED);
   buildRoads(state, [[[RIVER.x0, RIVER.z], [RIVER.x1, RIVER.z], "street"]]);
   await openCity(page, state, { name: "Bridges" });
-  // Higher and a little south, so the south-east bank sits above the road tray and clear of the treasury card (#669).
-  await look(page, RIVER.mid, RIVER.z + 30, 360);
+  // Higher and a little south, so the south-east bank sits above the road tray and clear of the treasury card (#669),
+  // and further south since the tray holds three cards a tab (M5.6-04).
+  await look(page, RIVER.mid, RIVER.z + 60, 360);
   await page.keyboard.press("KeyR");
   const readout = page.locator("#road-readout");
 

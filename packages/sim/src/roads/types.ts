@@ -302,9 +302,9 @@ export function rowKind(slots: readonly Slot[]): string | undefined {
 
 /** `RoadTypeFlags.split`: a type whose segments never make a split node. */
 export const SPLIT_NONE = 0;
-/** `RoadTypeFlags.split`: a one-way highway ramp, which joins one carriageway of a split node. */
+/** `RoadTypeFlags.split`: a one-way highway ramp, or a one-way highway (M5.6-04), which joins one carriageway of a split node. */
 export const SPLIT_RAMP = 1;
-/** `RoadTypeFlags.split`: a highway, whose two carriageways a split node keeps apart. */
+/** `RoadTypeFlags.split`: a two-way highway, whose two carriageways a split node keeps apart. */
 export const SPLIT_HIGHWAY = 2;
 
 /** What the hot loops read of each type, by type number, one byte a type. */
@@ -343,8 +343,8 @@ export function roadTypeFlags(net: HasRoadTypes): RoadTypeFlags {
   };
   const split = new Uint8Array(TYPE_NUMBERS);
   types.forEach((t, i) => {
-    if (t?.kind === "highway") split[i] = SPLIT_HIGHWAY;
-    else if (t?.kind === "highwayRamp" && t.oneWay) split[i] = SPLIT_RAMP;
+    if (t?.kind === "highway" && !t.oneWay) split[i] = SPLIT_HIGHWAY;
+    else if ((t?.kind === "highwayRamp" || t?.kind === "highway") && t.oneWay) split[i] = SPLIT_RAMP;
   });
   const flags: RoadTypeFlags = {
     split,

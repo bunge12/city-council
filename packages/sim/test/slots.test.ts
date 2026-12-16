@@ -14,7 +14,7 @@ function row(...spellings: string[]): Slot[] {
 }
 
 /** Which lane kind each built-in type's lanes must be. */
-const LANE_KIND_OF: Record<string, string> = { highway: "highwayLane", highwayRamp: "rampLane" };
+const LANE_KIND_OF: Record<string, string> = { highway: "highwayLane", highwayRamp: "rampLane", highwayOneWay: "highwayLane" };
 
 describe("width classes", () => {
   it("are small 12 m with 4 slots, medium 18 m with 6 and large 24 m with 8", () => {
@@ -26,7 +26,7 @@ describe("width classes", () => {
 
   it("put each built-in type in the class the PRD gives it", () => {
     const classOf = Object.fromEntries(ROAD_TYPES.map((t) => [t.id, t.class]));
-    expect(classOf).toEqual({ street: "small", avenue: "medium", oneWay: "small", highway: "large", highwayRamp: "small" });
+    expect(classOf).toEqual({ street: "small", avenue: "medium", oneWay: "small", highway: "large", highwayRamp: "small", largeAvenue: "large", oneWay3: "small", highwayOneWay: "small" });
   });
 });
 

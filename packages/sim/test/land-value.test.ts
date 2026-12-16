@@ -133,8 +133,8 @@ describe("the land value balance", () => {
     expect(checkLandValueBalance({ ...copy(), water: { points: 25, near: 400, far: 48 } })).toEqual(["water.far must be more than water.near"]);
     expect(checkLandValueBalance({ ...copy(), water: { points: 25, near: 0, far: 1600 } })).toEqual(["water.far must be a number at least 0 and at most 1000"]);
     expect(checkLandValueBalance({ ...copy(), centre: { points: 30, near: 0 } })).toEqual(["centre.far is missing"]);
-    expect(checkLandValueBalance({ ...copy(), roadAccess: { street: 10, avenue: 15 } })).toEqual(["roadAccess.oneWay is missing"]);
-    expect(checkLandValueBalance({ ...copy(), roadAccess: { street: 10, avenue: 15, oneWay: 12, highway: 1 } })).toEqual(['roadAccess has an unknown field "highway"']);
+    expect(checkLandValueBalance({ ...copy(), roadAccess: { street: 10, avenue: 15, largeAvenue: 16, oneWay3: 12 } })).toEqual(["roadAccess.oneWay is missing"]);
+    expect(checkLandValueBalance({ ...copy(), roadAccess: { street: 10, avenue: 15, oneWay: 12, largeAvenue: 16, oneWay3: 12, highway: 1 } })).toEqual(['roadAccess has an unknown field "highway"']);
     expect(checkLandValueBalance({ ...copy(), industry: [{ strength: 10, radius: 100 }] })).toEqual(["industry must list one entry for each density, 1 to 3"]);
     const industry = [{ strength: 10, radius: 0 }, ...LV.industry.slice(1)];
     expect(checkLandValueBalance({ ...copy(), industry })).toEqual(["industry[0].radius must be a number above 0 and at most 2000"]);

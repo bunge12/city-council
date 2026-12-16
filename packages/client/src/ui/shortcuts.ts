@@ -32,6 +32,8 @@ export type ShortcutAction =
 export interface Shortcut {
   /** `KeyboardEvent.code` values that trigger it. */
   codes: readonly string[];
+  /** Only with Shift held. A key without it answers with or without Shift, unless a Shift entry takes the key (M5.6-04). */
+  shift?: boolean;
   /** How the key is written in the list. */
   label: string;
   description: string;
@@ -62,6 +64,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyX"], label: "X", description: "draw avenues, or upgrade to one", action: { kind: "roadType", type: "avenue" } },
   { codes: ["KeyC"], label: "C", description: "draw one-way roads, or upgrade to one", action: { kind: "roadType", type: "oneWay" } },
   { codes: ["KeyJ"], label: "J", description: "draw highways, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highway" } },
+  { codes: ["KeyX"], shift: true, label: "Shift X", description: "draw large avenues, six lanes, or upgrade to one", action: { kind: "roadType", type: "largeAvenue" } },
+  { codes: ["KeyC"], shift: true, label: "Shift C", description: "draw 3-lane one-way roads, or upgrade to one", action: { kind: "roadType", type: "oneWay3" } },
+  { codes: ["KeyJ"], shift: true, label: "Shift J", description: "draw one-way highways, two lanes one way, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayOneWay" } },
   { codes: ["KeyI"], label: "I", description: "draw highway ramps, the one-lane, one-way roads on and off a highway, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayRamp" } },
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
@@ -133,7 +138,8 @@ export function shortcutFor(press: KeyPress): ShortcutAction | null {
   // Enter on a button presses the button.
   if ((press.code === "Enter" || press.code === "NumpadEnter") && (tag === "BUTTON" || tag === "SUMMARY" || tag === "A")) return null;
   if (press.code === "Space" && (tag === "BUTTON" || tag === "SUMMARY" || tag === "A" || tag === "LABEL")) return null;
-  return SHORTCUTS.find((s) => s.codes.includes(press.code))?.action ?? null;
+  const shifted = press.shiftKey === true ? SHORTCUTS.find((s) => s.shift === true && s.codes.includes(press.code)) : undefined;
+  return (shifted ?? SHORTCUTS.find((s) => s.shift !== true && s.codes.includes(press.code)))?.action ?? null;
 }
 
 /**

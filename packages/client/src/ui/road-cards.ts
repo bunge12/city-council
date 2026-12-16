@@ -10,12 +10,15 @@ export type RoadSize = (typeof ROAD_SIZES)[number];
 
 export const SIZE_LABELS: Record<RoadSize, string> = { small: "Small", medium: "Medium", large: "Large" };
 
-/** The tab each type sits under: two-lane roads, then the avenue, then the highway and its ramp. */
+/** The tab each type sits under: the narrow roads, then the avenues, then the highways and the ramp. The large avenue sits with the avenue so no tab holds more than three cards and the tray keeps its height (M5.6-04). */
 const SIZE_OF: Record<ToolRoadType, RoadSize> = {
   street: "small",
   oneWay: "small",
+  oneWay3: "small",
   avenue: "medium",
+  largeAvenue: "medium",
   highway: "large",
+  highwayOneWay: "large",
   highwayRamp: "large",
 };
 

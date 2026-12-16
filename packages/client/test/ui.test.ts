@@ -119,7 +119,19 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("KeyL", { targetTag: "INPUT" }))).toBeNull();
     // Every type the tool offers has a key.
     const types = SHORTCUTS.flatMap((s) => (s.action.kind === "roadType" ? [s.action.type] : []));
-    expect(types).toEqual([...TOOL_ROAD_TYPES]);
+    expect([...types].sort()).toEqual([...TOOL_ROAD_TYPES].sort());
+  });
+
+  it("maps Shift X, Shift C and Shift J to the large avenue, the 3-lane one-way and the one-way highway, and leaves other keys as they were with Shift (M5.6-04)", () => {
+    expect(shortcutFor(press("KeyX", { shiftKey: true }))).toEqual({ kind: "roadType", type: "largeAvenue" });
+    expect(shortcutFor(press("KeyC", { shiftKey: true }))).toEqual({ kind: "roadType", type: "oneWay3" });
+    expect(shortcutFor(press("KeyJ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "highwayOneWay" });
+    expect(shortcutFor(press("KeyX", { shiftKey: false }))).toEqual({ kind: "roadType", type: "avenue" });
+    expect(shortcutFor(press("KeyZ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "street" });
+    expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "roadTool" });
+    // The list names each key once.
+    const labels = SHORTCUTS.map((s) => s.label);
+    expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("maps 4 and 5 to lowering and raising the road being drawn, keys no other shortcut or camera key takes (M5-08)", () => {
@@ -162,7 +174,7 @@ describe("shortcuts", () => {
   });
 
   it("gives every key one action", () => {
-    const codes = SHORTCUTS.flatMap((s) => s.codes);
+    const codes = SHORTCUTS.flatMap((s) => s.codes.map((c) => (s.shift === true ? `Shift ${c}` : c)));
     expect(new Set(codes).size).toBe(codes.length);
   });
 

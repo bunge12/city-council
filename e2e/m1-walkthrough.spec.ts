@@ -785,7 +785,8 @@ for (const variant of [
     await test.step("13. draw a grid's first side along a street, set its reach, and confirm: one log entry, joined, stopped at water, one undo removes it", async () => {
       // Not shifted for the road menu: the first side snaps to the street at
       // this exact view, and the work area here sits clear of the menu anyway.
-      await look(page, 3640, 6770, 560, 0.75, 0);
+      // Centred 40 m further south since the road tray holds three cards a tab (M5.6-04).
+      await look(page, 3640, 6810, 560, 0.75, 0);
       await roadTool(page);
       await click(page, GRID_STREET.x, GRID_STREET.z0);
       await click(page, GRID_STREET.x, GRID_STREET.z1);

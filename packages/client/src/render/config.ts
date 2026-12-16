@@ -363,6 +363,9 @@ export const ROADS = {
     oneWay: 0x657284,
     highway: 0x45474b,
     highwayRamp: 0x4a4c50,
+    largeAvenue: 0x4f5156,
+    oneWay3: 0x657284,
+    highwayOneWay: 0x45474b,
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
@@ -542,7 +545,7 @@ export const ROADS = {
     bar: 0.5,
     space: 0.55,
     margin: 0.5,
-    types: ["street", "avenue", "oneWay"] as readonly string[],
+    types: ["street", "avenue", "oneWay", "largeAvenue", "oneWay3"] as readonly string[],
   },
   /**
    * Signals and signs at junctions (issue 87). Drawn in the street band
@@ -659,6 +662,9 @@ export const ROAD_LOOK = {
     oneWay: { least: 0.15, most: 0.65 },
     highway: { least: 0.05, most: 0.3 },
     highwayRamp: { least: 0.05, most: 0.35 },
+    largeAvenue: { least: 0.2, most: 0.6 },
+    oneWay3: { least: 0.15, most: 0.65 },
+    highwayOneWay: { least: 0.05, most: 0.3 },
   } as Readonly<Record<string, { least: number; most: number }>>,
   paintWearDefault: { least: 0.15, most: 0.6 },
   paint: { fadeTo: 0x5b5d60, roughness: 0.6 },

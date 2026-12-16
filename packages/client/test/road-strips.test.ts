@@ -205,6 +205,10 @@ describe("what stands along each side", () => {
     expect(cityLineColour(builtIn("oneWay"))).toBeUndefined();
     expect(cityLineColour(builtIn("avenue"))).toBe(ROADS.cityLines.colours.avenue);
     expect(cityLineColour(builtIn("highway"))).toBe(ROADS.cityLines.colours.highway);
+    // M5.6-04: the large avenue draws as an avenue line, the one-way highway as a highway line, the 3-lane one-way not at all.
+    expect(cityLineColour(builtIn("largeAvenue"))).toBe(ROADS.cityLines.colours.avenue);
+    expect(cityLineColour(builtIn("highwayOneWay"))).toBe(ROADS.cityLines.colours.highway);
+    expect(cityLineColour(builtIn("oneWay3"))).toBeUndefined();
     expect(cityLineColour(builtIn("highwayRamp"))).toBe(ROADS.cityLines.colours.highway);
     // A custom medium road of any row is an avenue line.
     expect(cityLineColour(withRow(["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"]))).toBe(ROADS.cityLines.colours.avenue);
