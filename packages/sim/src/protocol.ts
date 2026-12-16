@@ -12,6 +12,7 @@ import type { ExpropriationDelta } from "./economy/compensation";
 import type { JobsState } from "./jobs/jobs";
 import type { LogEntry } from "./log";
 import type { PlanState } from "./plans/plans";
+import type { PlanItemInput } from "./plans/commands";
 import type { PlanRehearsal } from "./plans/preview";
 import type { PopDelta } from "./pops/delta";
 import type { HomeCommute } from "./pops/where";
@@ -26,7 +27,7 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 45;
+export const PROTOCOL_VERSION = 46;
 
 // ---- Client to sim ----
 
@@ -60,15 +61,14 @@ export interface DeltaAckMessage {
  * own state (M5-02, `rehearsePlan`). A big plan takes longer to rehearse
  * than a frame, so the client asks the sim rather than rehearse its copy on
  * the main thread, and prices the answer itself with `pricePlan`. `id` is
- * the client's own, echoed in the answer.
+ * the client's own, echoed in the answer. With `draft` instead of `plan`,
+ * it rehearses items that are not stored, as `AddPlanItems` carries them: a
+ * tool's draft (M5.6-13, `rehearseDraft`, protocol version 46). The answer's
+ * plan is then -1.
  */
-export interface RehearsePlanMessage {
-  v: typeof PROTOCOL_VERSION;
-  type: "rehearsePlan";
-  id: number;
-  plan: number;
-  items?: number[];
-}
+export type RehearsePlanMessage =
+  | { v: typeof PROTOCOL_VERSION; type: "rehearsePlan"; id: number; plan: number; items?: number[] }
+  | { v: typeof PROTOCOL_VERSION; type: "rehearsePlan"; id: number; draft: PlanItemInput[] };
 
 /**
  * Asks which pairs of zones the last assignment routed over road segment
@@ -449,6 +449,11 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       return { v: PROTOCOL_VERSION, type: "deltaAck", seq: raw.seq };
     case "rehearsePlan": {
       const whole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+      if (whole(raw.id) && raw.plan === undefined && raw.draft !== undefined) {
+        // What each item holds is the sim's to say, in its answer.
+        if (!Array.isArray(raw.draft)) return "rehearsePlan's draft must be a list of plan items";
+        return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, draft: raw.draft as PlanItemInput[] };
+      }
       if (!whole(raw.id) || !whole(raw.plan)) return "rehearsePlan must carry its id and a plan id";
       if (raw.items === undefined) return { v: PROTOCOL_VERSION, type: "rehearsePlan", id: raw.id, plan: raw.plan };
       if (!Array.isArray(raw.items) || !raw.items.every(whole)) return "rehearsePlan's items must be a list of item ids";

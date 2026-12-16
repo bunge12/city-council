@@ -3,7 +3,9 @@ import {
   bulldozeBuildings,
   chargeClears,
   planBulldozeBuildings,
+  buildRoadPair,
   previewBuildRoad,
+  previewBuildRoadPair,
   previewBulldozeRoad,
   previewUpgradeRoad,
   type RoadPreview,
@@ -211,6 +213,18 @@ function roadCommand<P extends { cost: number }>(preview: PreviewOf<P>, build: (
  * treasury cannot pay both (`previewBuildRoad`, economy/spend.ts).
  */
 const BuildRoad = roadCommand(previewBuildRoad, (state, plan) => buildRoad(state.roads, terrainOf(state.seed), plan));
+
+/**
+ * Two parallel roads from one centre line, `payload.gap` metres apart
+ * between their edges, of road type `payload.type` (M5.6-09, roads/pair.ts).
+ * On a one-way type they run opposite ways, the right-hand one forward
+ * unless `payload.swap`. Each is built as a `BuildRoad`, the second after
+ * the first, so splits, joins, bridges, levels and the buildings a road
+ * takes work as for one road. One validation, one log entry and one undo
+ * record, and refused whole when either road is or the treasury cannot pay
+ * for both (`previewBuildRoadPair`).
+ */
+const BuildRoadPair = roadCommand(previewBuildRoadPair, (state, plan) => buildRoadPair(state.roads, terrainOf(state.seed), plan));
 
 /**
  * A whole street grid: the rectangle from `payload.origin` along to
@@ -450,6 +464,7 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   SetSpeed,
   BuildRoad,
   BuildRoadGrid,
+  BuildRoadPair,
   BulldozeRoad,
   UpgradeRoad,
   Undo,
