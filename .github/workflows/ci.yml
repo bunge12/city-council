@@ -250,12 +250,13 @@ jobs:
     if: needs.changes.outputs.measure == 'true'
     runs-on: ubuntu-latest
     # The bench runs once on the change, and that is the job when no case
-    # misses its budget (issue #790). After a miss it runs on the code
-    # before the change and on the change again, so a job can take three
-    # times one bench and still pass. One bench, the sim's and the client's,
-    # takes about 9.5 minutes, and up to 13 on the slowest runners (#478,
-    # measured on the runs of #533). The limit is three of those and two
-    # minutes to install; it stops a hang and holds no speed.
+    # misses its budget (issue #790). After a miss only the files that
+    # missed run again, on the code before the change and on the change
+    # (issue #877): the whole bench three times, at 15 minutes each on an
+    # Intel Xeon 8573C, ran past this limit. One bench, the sim's and the
+    # client's, takes about 9.5 minutes, and up to 15 on the slowest runners
+    # (#478, #877). The limit is three of those and two minutes to install,
+    # so even a miss in every file fits; it stops a hang and holds no speed.
     timeout-minutes: 41
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -288,7 +289,8 @@ jobs:
         run: |
           verdict="$RUNNER_TEMP/bench-verdict.txt"
           : > "$verdict"
-          if BUDGET_NO_RETRY=1 BUDGET_VERDICT="$verdict" env -u GITHUB_STEP_SUMMARY pnpm bench; then
+          : > "$RUNNER_TEMP/bench-missed.txt"
+          if BUDGET_NO_RETRY=1 BUDGET_VERDICT="$verdict" BUDGET_MISSED="$RUNNER_TEMP/bench-missed.txt" env -u GITHUB_STEP_SUMMARY pnpm bench; then
             echo "No case missed its budget: the code before the change is not benched."
             echo "missed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -298,7 +300,8 @@ jobs:
             echo "The bench failed on more than a missed budget."
             exit 1
           fi
-          echo "A case missed its budget: benching the code before the change to judge it."
+          echo "A case missed its budget: benching these files on the code before the change to judge it."
+          cat "$RUNNER_TEMP/bench-missed.txt"
           echo "missed=true" >> "$GITHUB_OUTPUT"
       # After a miss, the same bench on the code before the change, on this
       # runner (issue #319). Runners differ by a factor of two, so a figure
@@ -316,18 +319,22 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
           cd "$RUNNER_TEMP/base"
           pnpm install --frozen-lockfile
+          # Only the files that missed (issue #877), so the change's
+          # budget-retry, which knows BUDGET_FILES, stands in for the base's.
+          cp "$GITHUB_WORKSPACE/scripts/budget-retry.mjs" scripts/budget-retry.mjs
           # Its own misses are its own: only its figures are wanted, from
           # one attempt, and nothing of it in this job's summary.
-          BUDGET_NO_RETRY=1 env -u GITHUB_STEP_SUMMARY pnpm bench || echo "The base's bench did not pass."
+          BUDGET_FILES="$RUNNER_TEMP/bench-missed.txt" env -u GITHUB_STEP_SUMMARY pnpm bench || echo "The base's bench did not pass."
           cat packages/*/budget-rows/attempt-*.jsonl > "$RUNNER_TEMP/base-rows.jsonl"
           echo "$(wc -l < "$RUNNER_TEMP/base-rows.jsonl") base figures from $(git rev-parse HEAD)"
       # The change again, judged against the base, as the second of its two
       # attempts: a miss fails the job when it happens twice and the second
       # is no inherited one, as before #790, when a missed file ran once
-      # more (issue #231). So this run is not retried again.
+      # more (issue #231). So this run is not retried again. Only the files
+      # that missed run, as attempt 2 beside the first step's rows.
       - name: Bench the change against the code before it
         if: steps.first.outputs.missed == 'true'
-        run: BUDGET_NO_RETRY=1 BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
+        run: BUDGET_FILES="$RUNNER_TEMP/bench-missed.txt" BUDGET_BASE="$RUNNER_TEMP/base-rows.jsonl" pnpm bench
       # As in the soak job: every held figure and its headroom (issue #232).
       - if: always()
         env:
