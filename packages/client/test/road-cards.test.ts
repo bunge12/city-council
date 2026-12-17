@@ -11,6 +11,9 @@ describe("the road tray's cards (#669)", () => {
     expect(typesOf("small")).toEqual(["street", "oneWay", "oneWay3"]);
     expect(typesOf("medium")).toEqual(["avenue", "largeAvenue"]);
     expect(typesOf("large")).toEqual(["highway", "highwayOneWay", "highwayRamp"]);
+    // A roundabout's rings have a tab of their own (M5.6-11).
+    expect(typesOf("ring")).toEqual(["roundabout1", "roundabout2", "roundabout3"]);
+    expect(roadSpec("roundabout2")).toBe("2 lanes one way · 30 km/h");
     for (const size of ROAD_SIZES) expect(typesOf(size).length).toBeLessThanOrEqual(3);
     expect(sizeOf("avenue")).toBe("medium");
     expect(sizeOf("highwayRamp")).toBe("large");

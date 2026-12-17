@@ -5,12 +5,12 @@
 import { ROAD_TYPES, type RoadType } from "@city-council/sim";
 import { TOOL_ROAD_TYPES, type ToolRoadType } from "../tools/road-tool";
 
-export const ROAD_SIZES = ["small", "medium", "large"] as const;
+export const ROAD_SIZES = ["small", "medium", "large", "ring"] as const;
 export type RoadSize = (typeof ROAD_SIZES)[number];
 
-export const SIZE_LABELS: Record<RoadSize, string> = { small: "Small", medium: "Medium", large: "Large" };
+export const SIZE_LABELS: Record<RoadSize, string> = { small: "Small", medium: "Medium", large: "Large", ring: "Ring" };
 
-/** The tab each type sits under: the narrow roads, then the avenues, then the highways and the ramp. The large avenue sits with the avenue so no tab holds more than three cards and the tray keeps its height (M5.6-04). */
+/** The tab each type sits under: the narrow roads, then the avenues, then the highways and the ramp, then the roundabout rings. The large avenue sits with the avenue so no tab holds more than three cards and the tray keeps its height (M5.6-04). */
 const SIZE_OF: Record<ToolRoadType, RoadSize> = {
   street: "small",
   oneWay: "small",
@@ -20,6 +20,10 @@ const SIZE_OF: Record<ToolRoadType, RoadSize> = {
   highway: "large",
   highwayOneWay: "large",
   highwayRamp: "large",
+  // A roundabout's three rings under a tab of their own, the small one being full (M5.6-11).
+  roundabout1: "ring",
+  roundabout2: "ring",
+  roundabout3: "ring",
 };
 
 export function sizeOf(type: ToolRoadType): RoadSize {
