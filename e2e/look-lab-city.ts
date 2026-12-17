@@ -16,6 +16,8 @@
 //   tunnel, with highway ramps from its elevated stretch down to the street.
 // - Far south, `BRIDGE`: a street across seed 2026's inlet, on low banks
 //   that slope down to the water.
+// - South-west, `ROUNDABOUT`: four streets into a ring from the
+//   roundabout generator, wide enough for trees on its island (M5.6-17).
 //
 // The bars are held full while the city grows, with the daily assignment
 // on, so every period has traffic. The last few days run on held bars too,
@@ -26,8 +28,10 @@ import {
   createState,
   deserialize,
   creditMilestones,
+  draftRoundabout,
   fundCity,
   placeCityHallNear,
+  planItems,
   serialize,
   step,
   submit,
@@ -69,6 +73,8 @@ export const SITE_STREET = { x: X0, z0: DOWNTOWN.z1, z1: DOWNTOWN.z1 + 140 };
 const SITE_TICKS = 40;
 /** Seed 2026's inlet: water from x = 3488 to 3600 along z = 6600, low banks either side (bridges.spec.ts). */
 export const BRIDGE = { x0: 3400, x1: 3700, z: 6600 };
+/** Seed 2026's dry, nearly flat square from (4100, 4400) to (4700, 5000), as the sim's roundabout tests have it: a roundabout of radius `radius` where four streets met at its middle. */
+export const ROUNDABOUT = { x: 4400, z: 4700, arm: 200, radius: 24 };
 
 let seq = 0;
 function send(state: SimState, type: string, payload: unknown): void {
@@ -134,6 +140,18 @@ function zoneSides(state: SimState, kind: string, density: number, from: { x: nu
   }
 }
 
+/** Four streets meeting at `ROUNDABOUT`, then the roundabout the generator drafts there, built as a plan. */
+function roundabout(state: SimState): void {
+  const r = ROUNDABOUT;
+  for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]] as const) road(state, { x: r.x, z: r.z }, { x: r.x + dx * r.arm, z: r.z + dz * r.arm }, "street");
+  const draft = draftRoundabout(state, r.x, r.z, { radius: r.radius });
+  if (!draft.ok) throw new Error(`no roundabout at the lab city's: ${draft.reason}`);
+  send(state, "CreatePlan", { name: "Roundabout" });
+  const plan = state.plans.planFlags.length - 1;
+  send(state, "AddPlanItems", { plan, items: draft.items });
+  send(state, "BuildPlan", { plan, items: planItems(state.plans, plan) });
+}
+
 /**
  * The state the lab city's commands start from: seed 2026, its milestones credited and its funds put in, which are
  * not commands. The M5.5 walkthrough replays the city's whole log from it (step 14).
@@ -179,6 +197,8 @@ export function labCity(): SimState {
     road(state, { x: BRIDGE.x0, z: BRIDGE.z }, { x: BRIDGE.x1, z: BRIDGE.z }, "street");
     placeCityHallNear(state, GATE.x, DOWNTOWN.z1 + 40);
     while (state.tick < GROWN_DAYS * DAY) step(state);
+    // Built once the city has grown (M5.6-17), so the rest of it grows as it did before.
+    roundabout(state);
     // The building site: a street zoned last, stepped until its first building is a third of the way up.
     road(state, { x: SITE_STREET.x, z: SITE_STREET.z0 }, { x: SITE_STREET.x, z: SITE_STREET.z1 }, "street");
     const zonedAt = state.tick;

@@ -30,6 +30,7 @@ import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSo
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
 import { createDecorLayer, type DecorLayer, type DecorLook } from "./decor-meshes";
+import { joinInstances } from "./decor";
 import { createStreetPropLayer, type StreetPropLayer, type StreetPropLook } from "./street-prop-meshes";
 import { createBuildingPartLayer, type BuildingPartLayer, type PartLook } from "./building-part-meshes";
 import { setRoofs } from "./roofs";
@@ -523,7 +524,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       (chunk) => joinMasks(roads.decorMask(chunk), buildingsLayer?.lotMask(chunk) ?? null),
       decorLook(lighting.preset()),
       (chunk) => buildingsLayer?.yardSpots(chunk) ?? null,
-      (chunk) => props.trees(chunk),
+      (chunk) => {
+        const street = props.trees(chunk);
+        const island = featureOn("ringIslands", lighting.preset(), backend) ? roads.islandTrees(chunk) : null;
+        return street && island ? joinInstances(street, island) : (street ?? island);
+      },
     );
     decor.setBand(band);
     const cells = cellSource ? createCellLayer(scene, cellSource, (x, z) => heightAt(terrain, x, z)) : null;

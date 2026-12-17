@@ -72,6 +72,8 @@ import { litMaterial, setSurface, type LitMaterial } from "./materials";
 import { paintLook, portalLook, roadSurfaceLook, roadSurfacesNode, sidewalkLook } from "./road-materials";
 import { hazeLess } from "./sky";
 import { SHADOW_THICKNESS } from "./shadow-cascades";
+import { islandTrees, ringIslandsAmong } from "./ring-islands";
+import { joinInstances, type DecorInstances } from "./decor";
 import {
   PROP_STRIDE,
   RoadChunks,
@@ -79,6 +81,7 @@ import {
   buildOutlineChunk,
   buildRoadChunk,
   buildStreetChunk,
+  chunkAt,
   isBelow,
   deckLines,
   kerbRuns,
@@ -145,6 +148,8 @@ export interface RoadLayer {
   kerbSides(chunk: number): { runs: KerbRun[]; decks: DeckLine[] };
   /** Where decoration must not stand in `chunk`, or null if no road is near. See `roadMask`. */
   decorMask(chunk: number): Uint8Array | null;
+  /** The trees on the islands of the rings whose centre is in `chunk` (ring-islands.ts, M5.6-17), or null if none. */
+  islandTrees(chunk: number): DecorInstances | null;
   /**
    * Each segment's traffic colours (issue #482): two texels a segment id, the direction from A to B first (#568), four floats each,
    * linear RGB and how much it covers the road's own colour, for the first
@@ -1048,6 +1053,18 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       }
       return { runs, decks };
     },
+    islandTrees(chunk) {
+      if (!net) return null;
+      const near = new Set<number>();
+      for (const c of neighbourhood(chunk)) for (const s of index.chunkSegs[c] ?? []) near.add(s);
+      let trees: DecorInstances | null = null;
+      for (const island of ringIslandsAmong(net, near)) {
+        if (chunkAt(island.x, island.z) !== chunk) continue;
+        const t = islandTrees(terrain.seed, terrain, island);
+        trees = trees ? joinInstances(trees, t) : t;
+      }
+      return trees;
+    },
     decorMask(chunk) {
       if (!net) return null;
       const near = new Set<number>();
@@ -1061,6 +1078,8 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
           if (j?.bend) rings.push(j.bend.ring);
         }
       }
+      // Nothing wild grows on a ring's island: its own trees are planted (`islandTrees`).
+      for (const island of ringIslandsAmong(net, near)) rings.push(island.edge);
       return near.size === 0 ? null : roadMask(net, chunk, near, rings);
     },
     setTraffic(colours, segments) {

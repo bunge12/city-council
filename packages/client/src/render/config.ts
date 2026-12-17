@@ -378,6 +378,21 @@ export const ROADS = {
    * The road surfaces at Balanced and High know them by these colours.
    */
   strips: { median: 0xa9a59b, verge: 0x5f7a3e },
+  /**
+   * The island in a closed ring of roundabout road (ring-islands.ts, M5.6-17): grass, in the verge's colour, behind a
+   * kerb `sidewalks.kerbHeight` high, over any verge on the ring's inner side. The outline is the inner edge of the
+   * ring's paving sampled every `sampleStep` metres (10 m from the middle on the smallest ring); a ring
+   * whose inner edge comes nearer its centre than `leastRadius` gets none. An island at least `trees.leastRadius`
+   * across to its kerb gets trees: one in the middle and rings of them `trees.spacing` apart, `trees.inset` in from
+   * the kerb, as street trees are drawn.
+   */
+  islands: {
+    sampleStep: 2,
+    leastRadius: 1.5,
+    /** No island in a ring whose centre line runs further than this from its middle: the generator's largest ring is 40 m. */
+    mostRadius: 45,
+    trees: { leastRadius: 12, inset: 3, spacing: 7, height: { least: 5, most: 9 } },
+  },
   markings: {
     white: 0xe4e4dc,
     yellow: 0xe0b83c,
@@ -398,6 +413,11 @@ export const ROADS = {
      * edge line along the gore's outer edge to its tip (MUTCD figure 3B-8).
      */
     channel: 2,
+    /**
+     * Yield teeth where a road joins a ring (MUTCD 3B.16, #828): white triangles `base` wide and `depth` long, `gap`
+     * apart, across each lane `laneWidth` wide that brings traffic in, their points toward that traffic.
+     */
+    yieldTeeth: { base: 0.6, depth: 0.9, gap: 0.3, laneWidth: 2.8 },
     /** One-way arrows: metres between arrows, and the arrow's shaft and head. */
     arrowSpacing: 36,
     arrowShaft: { length: 3, width: 0.35 },
@@ -920,6 +940,12 @@ export const VISUAL_FEATURES = {
    * model, clear of junctions, crossings, drives and the street lights, by a hash of the seed and the segment.
    */
   streetTrees: "balanced",
+  /**
+   * The island in a closed ring of roundabout road (`ROADS.islands`, M5.6-17) in the grass look of a verge, with trees
+   * on a large one, by a hash of the seed and the ring: the road surfaces' and the street trees' switches. Low draws
+   * the island as flat grass behind its kerb, with no trees.
+   */
+  ringIslands: "balanced",
   /** Fire hydrants on the sidewalks (`STREET_PROPS.hydrants`, M5.5-10), in the street band. */
   hydrants: "balanced",
   /**
