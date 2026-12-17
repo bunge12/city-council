@@ -24,7 +24,7 @@ async function attach(page: Page, testInfo: TestInfo, name: string): Promise<voi
 }
 
 /** The road tray's groups, which show whichever of the road, upgrade and grid tools is on (#669). */
-const ALL_GROUPS = ["Action", "Level", "Shape", "Snapping", "Road type"];
+const ALL_GROUPS = ["Action", "Level", "Shape", "Road tools", "Snapping", "Road type"];
 
 /** Group labels of the menu, top to bottom. */
 async function groups(page: Page, menu: string): Promise<string[]> {
@@ -68,7 +68,7 @@ test("the dock shows only the road button until a road tool is on, and opens the
   await expect(page.locator("#road-size-small")).toHaveAttribute("aria-selected", "true");
   const menu = await page.locator("#road-menu").boundingBox();
   const button = await page.locator("#road-tool").boundingBox();
-  const dock = await page.getByRole("group", { name: "Tools" }).boundingBox();
+  const dock = await page.getByRole("group", { name: "Tools", exact: true }).boundingBox();
   if (!menu || !button || !dock) throw new Error("menu, button or dock not laid out");
   expect(menu.y + menu.height).toBeLessThanOrEqual(button.y);
   expect(menu.x).toBeLessThanOrEqual(button.x);
@@ -96,7 +96,7 @@ test("the dock shows only the road button until a road tool is on, and opens the
   await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#upgrade-tool")).toHaveAttribute("aria-pressed", "false");
 
-  // The grid is a shape: the tray stays, with the grid's sizes.
+  // The grid is a road tool: the tray stays, with the grid's sizes.
   await page.keyboard.press("KeyG");
   await expect(page.locator("#grid-tool")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#draw-mode-straight")).toHaveAttribute("aria-pressed", "false");

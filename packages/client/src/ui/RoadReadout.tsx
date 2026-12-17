@@ -124,8 +124,8 @@ export function RoadReadout() {
         {preview.ok && <> · <span id="road-cost">{formatMoneyShort(preview.price)}</span></>}
       </div>
       {preview.pair && (
-        <div className="pair" id="road-pair-readout">
-          A pair, {formatGap(preview.pair.gap)} apart{preview.type.oneWay ? (preview.pair.swap ? ", left-hand road forward" : ", keeping right") : ""}
+        <div className="pair" id="road-parallel-readout">
+          Parallel roads, {formatGap(preview.pair.gap)} apart{preview.type.oneWay ? (preview.pair.swap ? ", left-hand road forward" : ", keeping right") : ""}
         </div>
       )}
       {(level !== "ground" || preview.level !== preview.levelTo) && height}

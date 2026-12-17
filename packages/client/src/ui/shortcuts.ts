@@ -76,9 +76,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
-  { codes: ["Digit8"], label: "8", description: "Pair on or off: one line draws two parallel roads, in straight or curved mode", action: { kind: "roadPair" } },
+  { codes: ["Digit8"], label: "8", description: "Parallel on or off: one line draws two parallel roads, in straight or curved mode", action: { kind: "roadPair" } },
   { codes: ["Digit9"], label: "9", description: "step the gap between a pair's roads: 2 m median, 6 m median, 6 cells, 12 cells", action: { kind: "roadPairGap" } },
-  { codes: ["Digit0"], label: "0", description: "swap which road of a pair runs forward", action: { kind: "roadPairSwap" } },
+  { codes: ["Digit0"], label: "0", description: "swap which of two parallel roads runs forward", action: { kind: "roadPairSwap" } },
   // Beside the speed keys, in reach of the left hand while the right drags; Page Up and Page Down tilt the camera (M5-08).
   { codes: ["Digit4"], label: "4", description: "road tool: lower the road being drawn a level, down to a tunnel, which opens the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: -1 } },
   { codes: ["Digit5"], label: "5", description: "road tool: raise the road being drawn a level, up to elevated level 2. Out of a tunnel it closes the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: 1 } },

@@ -596,7 +596,7 @@ export const INITIAL_ROAD_TOOL: RoadToolState = {
 const IDLE = { roadStart: null, roadControl: null, roadChain: 0 } as const;
 
 /** Why the Pair switch does nothing in continuous mode (M5.6-10), for the switch's title. */
-export const PAIR_NOT_CONTINUOUS = "Pairs are drawn in straight or curved mode: two straight pairs meeting at a kink would need mitred joints";
+export const PAIR_NOT_CONTINUOUS = "Parallel roads are drawn in straight or curved mode: two straight pairs meeting at a kink would need mitred joints";
 
 /** Whether the road being drawn is a pair: the switch on, in straight or curved mode. */
 export function pairing(s: Pick<RoadToolState, "roadPair" | "roadMode">): boolean {

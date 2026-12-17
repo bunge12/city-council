@@ -127,9 +127,9 @@ async function gap(page: Page, metres: number): Promise<void> {
   await expect(page.locator("#road-readout")).toHaveAttribute("data-pair-gap", String(metres));
 }
 
-/** Turns the Pair switch on or off, whichever it is now. */
+/** Turns the Parallel switch on or off, whichever it is now. */
 async function pair(page: Page, on: boolean): Promise<void> {
-  const button = page.locator("#road-pair");
+  const button = page.locator("#road-parallel");
   if ((await button.getAttribute("aria-pressed")) !== String(on)) await page.keyboard.press("Digit8");
   await expect(button).toHaveAttribute("aria-pressed", String(on));
 }
@@ -154,14 +154,14 @@ test("a straight one-way pair 12 cells apart, a curved pair with a 6 m median an
   await page.keyboard.press("KeyR");
   await page.keyboard.press("KeyC");
   await page.keyboard.press("KeyT");
-  await expect(page.locator("#road-pair")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#road-parallel")).toHaveAttribute("aria-pressed", "false");
 
-  await test.step("the Pair switch is disabled in continuous mode, with the reason", async () => {
+  await test.step("the Parallel switch is disabled in continuous mode, with the reason", async () => {
     await page.keyboard.press("KeyU");
-    await expect(page.locator("#road-pair")).toBeDisabled();
-    await expect(page.locator("#road-pair")).toHaveAttribute("title", /straight or curved/);
+    await expect(page.locator("#road-parallel")).toBeDisabled();
+    await expect(page.locator("#road-parallel")).toHaveAttribute("title", /straight or curved/);
     await page.keyboard.press("KeyT");
-    await expect(page.locator("#road-pair")).toBeEnabled();
+    await expect(page.locator("#road-parallel")).toBeEnabled();
   });
 
   await test.step("a straight pair of one-ways 12 cells apart, previewed with arrows, built by one click", async () => {
@@ -171,7 +171,8 @@ test("a straight one-way pair 12 cells apart, a curved pair with a 6 m median an
     await gap(page, TWELVE_CELLS);
     const readout = page.locator("#road-readout");
     await expect(readout).toHaveAttribute("data-ok", "true");
-    await expect(page.locator("#road-pair-readout")).toContainText("12 cells");
+    await expect(page.locator("#road-parallel-readout")).toContainText("12 cells");
+    await expect(page.locator("#road-menu .road-tools")).toBeVisible();
     // One combined length: two roads of the drawn length.
     expect(Number(await readout.getAttribute("data-length"))).toBeGreaterThan(900);
     await attach(page, testInfo, "the preview of a straight one-way pair 12 cells apart, arrows opposite ways");
