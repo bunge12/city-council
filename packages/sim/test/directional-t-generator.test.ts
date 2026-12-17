@@ -264,6 +264,21 @@ describe("a directional T drafted where a highway ends on another", () => {
     checkTurns(state, 90, "elevated2");
   });
 
+  it("passes under a T on elevated level 1, on the ground and in a tunnel", () => {
+    const state = tee({ angle: 90, level: "elevated1" });
+    const d = draft(state);
+    expect(new Set((d.items as PlanRoadInput[]).flatMap((p) => p.levels ?? []))).toEqual(new Set(["elevated1", "ground", "tunnel"]));
+    buildDraft(state, d);
+    checkTurns(state, 90, "elevated1");
+  });
+
+  it("refuses a cut back so long the sweeping ramps meet it too close together, with its reason", () => {
+    expect(draftInterchange(tee({ angle: 90 }), X, Z, { template: "directionalT", land: 600 })).toEqual({
+      ok: false,
+      reason: "A directional T's ramps must meet the ending highway nearer the through highway, for its sweeping ramps to meet it apart",
+    });
+  });
+
   it("refuses where three levels do not exist, with its reason", () => {
     expect(draftInterchange(tee({ angle: 90 }), X, Z, { template: "directionalT", cross: "under" })).toEqual({
       ok: false,
@@ -276,7 +291,7 @@ describe("a directional T drafted where a highway ends on another", () => {
   });
 
   it("refuses a crossing at 45 degrees with its reason", () => {
-    expect(draftInterchange(tee({ angle: 45 }), X, Z, { template: "directionalT" })).toEqual({ ok: false, reason: "The highways meet at less than 60 degrees: a directional t needs them to meet at 60 to 120" });
+    expect(draftInterchange(tee({ angle: 45 }), X, Z, { template: "directionalT" })).toEqual({ ok: false, reason: "The highways meet at less than 60 degrees: a directional T needs them to meet at 60 to 120" });
   });
 });
 
@@ -289,6 +304,7 @@ describe("a directional T's options", () => {
     expect(slipEnd(moved)).toBeLessThan(slipEnd(base));
     buildDraft(state, moved);
     checkTurns(state, 90);
+    for (const c of crossings(state)) expect(c.gap).toBeGreaterThanOrEqual(6.5 - 1e-6);
   });
 
   it("cuts the ending highway further back", () => {
@@ -304,6 +320,7 @@ describe("a directional T's options", () => {
     expect(d.items).not.toEqual(draft(state).items);
     buildDraft(state, d);
     checkTurns(state, 90);
+    for (const c of crossings(state)) expect(c.gap).toBeGreaterThanOrEqual(6.5 - 1e-6);
   });
 
   it("drops a sweeping ramp", () => {
@@ -330,6 +347,12 @@ describe("the directional T generator", () => {
     expect(draft(deserialize(serialize(state)).state)).toEqual(a);
   });
 
+  it.each([74, 106])("keeps a sweeping ramp's climb where its end moves onto the junction's node, at %d degrees", (angle) => {
+    const state = tee({ angle });
+    buildDraft(state, draft(state));
+    checkTurns(state, angle);
+  });
+
   it("builds every plan it returns, over angles, cut backs and slip ramps drawn by the state's generator", () => {
     const rng = city().rng;
     let built = 0;
@@ -339,12 +362,13 @@ describe("the directional T generator", () => {
       const state = tee({ angle });
       const result = draftInterchange(state, X, Z, { template: "directionalT", land });
       if (!result.ok) {
-        // Refusals inside the fit rules come only from the cut back's reach: say which.
-        expect(result.reason, `angle ${angle}, land ${land}`).toMatch(/cut back further|cannot be built/);
+        // Refusals inside the fit rules come only from the cut back's reach, as the generator's own reason.
+        expect(result.reason, `angle ${angle}, land ${land}`).toMatch(/^A directional T's (ending highway must be cut back further|ramps must meet the ending highway nearer)/);
         continue;
       }
       buildDraft(state, result);
       checkTurns(state, angle);
+      for (const c of crossings(state)) expect(c.gap, `angle ${angle}, land ${land}`).toBeGreaterThanOrEqual(6.5 - 1e-6);
       built++;
     }
     expect(built).toBeGreaterThan(3);

@@ -534,6 +534,7 @@ function crossLevel(level: number, cross: "over" | "under"): string | null {
 function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOptions, template: TTemplate = "trumpet"): { items: PlanItemInput[]; names: string[] } | string {
   const net = state.roads;
   const what = template === "trumpet" ? "A trumpet" : "A directional T";
+  const noun = template === "trumpet" ? "a trumpet" : "a directional T";
   const t = INTERCHANGE_BALANCE.trumpet;
   const { maxCosine, margin } = INTERCHANGE_BALANCE.fit;
   const leave = options.leave;
@@ -542,7 +543,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   if (leave !== undefined && !(leave > 0 && Number.isFinite(leave))) return `${what}'s slip ramps leave the through highway a distance from the ending highway, in metres`;
   for (const s of [...j.through, j.ending]) if (roadTypeOf(net, net.segType[s] ?? 0)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
   const cos = j.hx * j.bx + j.hz * j.bz;
-  if (cos > maxCosine + COSINE_SLACK || cos < -maxCosine - COSINE_SLACK) return `The highways meet at less than 60 degrees: ${what.toLowerCase()} needs them to meet at 60 to 120`;
+  if (cos > maxCosine + COSINE_SLACK || cos < -maxCosine - COSINE_SLACK) return `The highways meet at less than 60 degrees: ${noun} needs them to meet at 60 to 120`;
   const flat = LEVEL_NAMES[j.level];
   const cross = options.cross ?? (flat === "ground" ? "over" : "under");
   const across = crossLevel(j.level, cross);
@@ -591,11 +592,11 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     travelled += length;
     node = other;
     const next = isNode(net, node) ? segmentsAt(net, node).filter((s) => s !== seg) : [];
-    if (next.length === 0) return `The ending highway is too short for ${what.toLowerCase()}: it needs ${Math.ceil(land + ROAD_BUILD.minLength)} m`;
+    if (next.length === 0) return `The ending highway is too short for ${noun}: it needs ${Math.ceil(land + ROAD_BUILD.minLength)} m`;
     if (next.length > 1 || kindOf(net, next[0] ?? 0) !== "highway") return `The ending highway has a junction ${Math.round(travelled)} m from the end, inside the ${template === "trumpet" ? "trumpet" : "directional T"}`;
     seg = next[0] ?? 0;
   }
-  if (end === null) return `The ending highway is too short for ${what.toLowerCase()}`;
+  if (end === null) return `The ending highway is too short for ${noun}`;
   const P = { x: (end.x - j.x) * e.x + (end.z - j.z) * e.z, z: (end.x - j.x) * n.x + (end.z - j.z) * n.z };
   const bWorld = norm(end.x - j.x, end.z - j.z);
 
@@ -835,7 +836,8 @@ function directionalFrame(P: Pt, leave: number | undefined, flat: string, a1: st
   const need1 = climb(flat, a1) * dt.climbMargin;
   const need2 = climb(flat, a2) * dt.climbMargin;
   // Where the legs cross each other, d beyond the through highway: far enough along each 45 degree leg for the far entry's climb.
-  const d = Math.ceil(need2 * r2);
+  // Past the climb by half the ramp's width, so the lower ramp's whole width passes under the higher one's top level.
+  const d = Math.ceil((need2 + RAMP.width / 2) * r2);
   const g = d + dt.gap;
   // How far each leg runs along the through highway (and out from it) before it turns, so that it crosses the highway at g.
   const run = 2 * d + dt.gap - R * (1 + r2);
@@ -888,10 +890,14 @@ function directionalFrame(P: Pt, leave: number | undefined, flat: string, a1: st
   const fan = (k: number) => norm(-k, -1);
   const exit = slip(P, fan(t.slipFan), -1, leave);
   const entry = slip(P, fan(-t.slipFan), 1, leave);
-  // At P each slip ramp comes in beside a sweeping ramp; the junction needs them the smallest angle apart.
+  // At P each slip ramp comes in beside a sweeping ramp, and the two sweeping ramps beside each other; the junction needs each pair the smallest angle apart.
   const sweepIn = norm(g, P.z - top);
-  if (sweepIn.x * norm(t.slipFan, 1).x + sweepIn.z * norm(t.slipFan, 1).z > cosDegrees(ROAD_BUILD.minAngleDegrees))
+  const apartCos = cosDegrees(ROAD_BUILD.minAngleDegrees);
+  if (sweepIn.x * norm(t.slipFan, 1).x + sweepIn.z * norm(t.slipFan, 1).z > apartCos)
     return "A directional T's ending highway must be cut back further from the through highway, for its ramps to meet it apart";
+  // The two sweeping ramps, at (-g, h) and (g, h) from P: the cosine between them is (h² - g²) / (h² + g²).
+  const h = P.z - top;
+  if ((h * h - g * g) / (h * h + g * g) > apartCos) return "A directional T's ramps must meet the ending highway nearer the through highway, for its sweeping ramps to meet it apart";
   if (Array.isArray(exit) || Array.isArray(entry)) {
     const lo = Math.max(Array.isArray(exit) ? exit[0] : 0, Array.isArray(entry) ? entry[0] : 0);
     const hi = Math.min(Array.isArray(exit) ? exit[1] : Infinity, Array.isArray(entry) ? entry[1] : Infinity);
@@ -907,10 +913,17 @@ function directionalFrame(P: Pt, leave: number | undefined, flat: string, a1: st
     nodes.push(x);
     return x;
   };
+  // A sweeping ramp's end moved onto a node keeps its climb: its top moves with it, along the leg's 45 degrees.
   const first = farExit[0] as Piece;
-  first.from = { x: share(first.from.x), z: 0 };
+  const exitAt = share(first.from.x);
+  first.from = { x: exitAt, z: 0 };
+  first.to = { x: exitAt - need1 * r2, z: -need1 * r2 };
+  (farExit[1] as Piece).from = first.to;
   const last = farEntry[farEntry.length - 1] as Piece;
-  last.to = { x: share(last.to.x), z: 0 };
+  const entryAt = share(last.to.x);
+  last.to = { x: entryAt, z: 0 };
+  last.from = { x: entryAt + need2 * r2, z: -need2 * r2 };
+  (farEntry[farEntry.length - 2] as Piece).to = last.from;
   const nearExit: Piece = { from: { x: share(exit.s), z: 0 }, to: P, control: exit.k, levels: [flat, flat] };
   const nearEntry: Piece = { from: P, to: { x: share(entry.s), z: 0 }, control: entry.k, levels: [flat, flat] };
   return { nearExit: [nearExit], nearEntry: [nearEntry], farExit, farEntry };
@@ -1129,7 +1142,11 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
     const other: TTemplate = first === "trumpet" ? "directionalT" : "trumpet";
     const drafted = draftTrumpet(state, junction, options, first);
     if (drafted.ok) {
-      if (draftTrumpet(state, junction, options, other).ok) drafted.fits = ["trumpet", "directionalT"];
+      // Whether the other fits as the generator would lay it out, not with this draft's lengths: a length dragged far does not take its button away.
+      const plain: InterchangeOptions = {};
+      if (options.cross !== undefined) plain.cross = options.cross;
+      if (options.loop !== undefined) plain.loop = options.loop;
+      if (draftTrumpet(state, junction, plain, other).ok) drafted.fits = ["trumpet", "directionalT"];
       return drafted;
     }
     if (forT) return drafted;
