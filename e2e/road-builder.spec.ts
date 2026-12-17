@@ -333,4 +333,14 @@ test("two custom types that differ by one slot are told apart in the road picker
   await page.mouse.move(10, 10);
   await look(page, 4350, 4700, 40, 1.2);
   await attach(page, testInfo, "upgraded to the parking avenue from the same picker", true);
+
+  // A built-in type's preview draws its lanes too: a street's centre line.
+  await page.locator("#road-build").click();
+  await page.keyboard.press("KeyZ");
+  await look(page, 4350, 4600, 260, 0.6);
+  await clickGround(page, 4280, 4600);
+  await hoverGround(page, 4420, 4600);
+  await expect(readout).toHaveAttribute("data-type", "street");
+  await expect(readout).toHaveAttribute("data-lane-lines", "0");
+  await attach(page, testInfo, "a street's preview with its centre line");
 });

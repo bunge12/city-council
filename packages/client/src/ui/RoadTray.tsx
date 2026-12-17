@@ -176,7 +176,7 @@ export function RoadTray() {
   const typeLocked = useLockNote(pickedType ? ROAD_KIND_UNLOCKS[pickedType.kind] : undefined) !== null;
   const typeGone = ready && pickedType === undefined;
   useEffect(() => {
-    if (typeLocked || typeGone) roadTool.dropLockedType();
+    if (typeLocked || typeGone) roadTool.dropLockedType(typeGone);
   }, [typeLocked, typeGone, roadTool]);
 
   // Build goes back to drawing roads in the shape picked; Upgrade and Grid go back to drawing roads when clicked again.

@@ -682,12 +682,17 @@ export class RoadToolController {
     this.host.set({ tool, roadType: type, roadNote: null, roadTypePicks: this.host.get().roadTypePicks + 1 });
   }
 
-  /** Goes back to streets when the type picked is locked, in a new or loaded city that has not reached its milestone, or is a custom type the city no longer has (M5.6-07). */
-  dropLockedType(): void {
+  /**
+   * Goes back to streets when the type picked is locked, in a new or loaded
+   * city that has not reached its milestone, or is a custom type the city no
+   * longer has (M5.6-07): `gone` when the caller has seen it go, else as the
+   * tool's own copy of the roads says.
+   */
+  dropLockedType(gone = false): void {
     const id = this.host.get().roadType;
     const net = this.host.world()?.net ?? null;
-    const gone = net !== null && roadTypeNamed(net, id).id !== id;
-    if (gone || this.host.lock?.(id)) this.host.set({ roadType: "street" });
+    const missing = gone || (net !== null && roadTypeNamed(net, id).id !== id);
+    if (missing || this.host.lock?.(id)) this.host.set({ roadType: "street" });
   }
 
   /**
