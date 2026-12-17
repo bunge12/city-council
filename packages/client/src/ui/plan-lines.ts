@@ -157,6 +157,8 @@ export interface PlanItemReadout {
   cost: number | null;
   /** The buildings it takes. */
   buildings: number;
+  /** An upgrade to a type of the width class its road already has (M5.6-08): it takes no lots. */
+  keepsEdge: boolean;
   /** Why it cannot be built now, or null. */
   reason: string | null;
   /** Whether the answer it was read from is current. */
@@ -169,6 +171,13 @@ const KIND_OF: Readonly<Record<number, PlanItemReadout["kind"]>> = {
   [ITEM_REMOVE_ROAD]: "removeRoad",
   [ITEM_REMOVE_BUILDING]: "removeBuilding",
 };
+
+/** Whether road types `a` and `b`, by number, are of one width class. */
+function sameClass(a: number, b: number): boolean {
+  const x = shownRoadType(a);
+  const y = shownRoadType(b);
+  return x !== undefined && y !== undefined && x.class === y.class;
+}
 
 /** The readout's first line for item `item`. */
 function itemTitle(plans: PlanView, item: number, kind: PlanItemReadout["kind"]): string {
@@ -202,6 +211,7 @@ export function planItemReadout(plans: PlanView, item: number, shown: ShownPrevi
     length: 0,
     cost: null,
     buildings: 0,
+    keepsEdge: kind === "upgrade" && sameClass(plans.itemSeen[item] ?? 0, plans.itemType[item] ?? 0),
     reason: null,
     current: shown?.current ?? false,
   };

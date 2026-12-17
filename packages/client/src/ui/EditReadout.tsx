@@ -51,6 +51,7 @@ export function EditReadout() {
       data-refusal={preview.refusal ?? ""}
       data-clears={String(preview.clears?.ids.length ?? 0)}
       data-compensation={String(compensation ?? 0)}
+      data-keeps-edge={String(preview.ok && preview.keepsEdge)}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
@@ -61,6 +62,11 @@ export function EditReadout() {
           </>
         )}
       </div>
+      {preview.ok && preview.keepsEdge && clears === null && (
+        <div className="keeps-edge" id="edit-no-lots">
+          Takes no lots: the road keeps its edge
+        </div>
+      )}
       {clears !== null && (
         <div className="clears" id="edit-clears">
           {clears}

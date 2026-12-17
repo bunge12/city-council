@@ -111,6 +111,12 @@ export interface EditPreview {
   refusal: string | null;
   /** The buildings an upgrade would take, or null when not looked for. */
   clears: BuildingsInTheWay | null;
+  /**
+   * An upgrade whose every segment is of the type's width class already
+   * (M5.6-08): it keeps the road's edge, so it takes no lots. False for
+   * anything else.
+   */
+  keepsEdge: boolean;
   /** A segment in it is fixed, such as an outside connection's: it cannot be removed or changed. */
   fixed: boolean;
   /** The command that does it, with the segments' ends as the preview saw them. */
@@ -201,7 +207,8 @@ export function previewEdit(
     const plan = planSection(asNetwork(net), segments[i] ?? NONE, section);
     return typeof plan === "string" ? section : [plan.from, plan.to];
   });
-  const base = { kind, segments: [...segments], sections, type, fixed, command };
+  const keepsEdge = kind === "upgrade" && type !== null && segments.length > 0 && segments.every((seg) => roadTypeOf(net, seg).class === type.class);
+  const base = { kind, segments: [...segments], sections, type, fixed, command, keepsEdge };
   const none = { length: 0, cost: 0, demolition: 0, refund: 0, price: 0, refusal: null, clears: null };
   if (fixed) {
     // The sim refuses this too, naming the segment by id. A player does not know ids.
