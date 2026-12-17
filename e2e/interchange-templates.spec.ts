@@ -147,15 +147,16 @@ test("a cloverleaf drafted where two highways cross, one loop dropped, built at 
   await attach(page, testInfo, "the cloverleaf draft at street zoom");
 
   await page.locator('#interchange-ramps label[data-ramp="loop1"] input').uncheck();
-  // A loop is six pieces: its leg up, four round and its leg back.
-  await expect(draft).toHaveAttribute("data-items", String(all - 6));
+  // A loop is five or six pieces: its leg off, three or four round (the first two as one where the first alone is too short to climb) and its leg on.
+  await expect.poll(async () => all - Number(await draft.getAttribute("data-items"))).toBeGreaterThanOrEqual(5);
+  expect(all - Number(await draft.getAttribute("data-items"))).toBeLessThanOrEqual(6);
   await expect(draft).toHaveAttribute("data-current", "true");
   await frames(page, 3);
   await attach(page, testInfo, "the first quadrant's loop dropped");
 
   const built = await buildAtCost(page, 0);
-  // Seven ramps: three loops and four outer ramps, each at least one piece, the loops six.
-  expect(built).toBeGreaterThanOrEqual(3 * 6 + 4);
+  // Seven ramps: three loops of five pieces at least and four outer ramps of four.
+  expect(built).toBeGreaterThanOrEqual(3 * 5 + 4 * 4);
   await look(page, X, Z, 1100);
   await frames(page, 6);
   await attach(page, testInfo, "the cloverleaf built without its first loop, at district zoom");
@@ -201,5 +202,5 @@ test("a T's draft switched from the trumpet to the directional T, and built", as
   await attach(page, testInfo, "the directional T built, at district zoom");
   await look(page, X, Z, 450);
   await frames(page, 6);
-  await attach(page, testInfo, "the directional T built, at street zoom: three levels");
+  await attach(page, testInfo, "the directional T built, at street zoom: a hook over the highway each side");
 });

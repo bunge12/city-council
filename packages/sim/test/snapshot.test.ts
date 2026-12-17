@@ -2007,9 +2007,13 @@ describe("snapshots with a road network", () => {
     const beforeDirectionalT = { ...withTypes, balance: "6321ae6575ee0f23" } as SimState;
     expect(digest(serialize(beforeDirectionalT))).toBe("27568:51552250776708ef");
     expect(digest(serializeDetached(beforeDirectionalT))).toBe("27544:5cefce28a3ab8a6e");
+    // The leaf-shaped cloverleaf and the two-level directional T moved it again.
+    const beforeLeaves = { ...withTypes, balance: "8803f75c197b7f11" } as SimState;
+    expect(digest(serialize(beforeLeaves))).toBe("27568:b4157b86d7b551f3");
+    expect(digest(serializeDetached(beforeLeaves))).toBe("27544:573601b1b5e72619");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("27568:b4157b86d7b551f3");
-    expect(digest(serializeDetached(withTypes))).toBe("27544:573601b1b5e72619");
+    expect(digest(serialize(withTypes))).toBe("27568:75a4d11bb7c931df");
+    expect(digest(serializeDetached(withTypes))).toBe("27544:66e4c7787c5b3085");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

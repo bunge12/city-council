@@ -11,6 +11,6 @@
     { "tick": 12, "seq": 4, "playerId": "p1", "type": "NoOp", "payload": {} },
     { "tick": 12, "seq": 3, "playerId": "p2", "type": "SetSpeed", "payload": { "speed": 1 } }
   ],
-  "balance": "8803f75c197b7f11",
-  "hash": "725635191368a78d"
+  "balance": "cedb8f1d2628978d",
+  "hash": "6a018938c32fc0b6"
 }
