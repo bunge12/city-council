@@ -117,9 +117,9 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("Escape", { targetTag: "INPUT" }))).toEqual({ kind: "escape" });
     expect(shortcutFor(press("Escape", { targetTag: "SELECT" }))).toEqual({ kind: "escape" });
     expect(shortcutFor(press("KeyL", { targetTag: "INPUT" }))).toBeNull();
-    // Every type the tool offers has a key.
+    // Every type the tool offers has a key, but the three roundabout rings, which are picked on the Ring tab (M5.6-11).
     const types = SHORTCUTS.flatMap((s) => (s.action.kind === "roadType" ? [s.action.type] : []));
-    expect([...types].sort()).toEqual([...TOOL_ROAD_TYPES].sort());
+    expect([...types].sort()).toEqual(TOOL_ROAD_TYPES.filter((t) => !t.startsWith("roundabout")).sort());
   });
 
   it("maps Shift X, Shift C and Shift J to the large avenue, the 3-lane one-way and the one-way highway, and leaves other keys as they were with Shift (M5.6-04)", () => {
