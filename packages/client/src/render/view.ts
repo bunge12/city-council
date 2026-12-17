@@ -22,7 +22,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
-import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, MAX_PIXEL_RATIO, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -51,7 +51,7 @@ import { createWater, waterTime, type Water, type WaterLook } from "./water";
 import { cloudsShown, motionTime } from "./clouds";
 import { createSmoke, type Smoke, type SmokeStats } from "./smoke";
 import { swayCentre, swayShown } from "./trees";
-import type { Preset } from "./presets";
+import { framePixelRatio, type Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
 import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
@@ -292,9 +292,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const useWebGL = forceWebGL || !("gpu" in navigator);
   // trackTimestamp times each pass on the GPU where the browser offers it (gpu-timer.ts).
   const renderer = new WebGPURenderer({ canvas, antialias: !cheapFrames, forceWebGL: useWebGL, trackTimestamp: true });
-  const pixelRatio = () => (cheapFrames ? 1 : Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
-  renderer.setPixelRatio(pixelRatio());
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
+  let shownPreset: Preset = "low";
+  let density = window.devicePixelRatio;
+  const pixelRatio = () => (cheapFrames ? 1 : framePixelRatio(shownPreset, window.innerWidth, window.innerHeight, density));
+  // Set both together so a resize never allocates the new size at the old ratio.
+  renderer.setDrawingBufferSize(window.innerWidth, window.innerHeight, pixelRatio());
   await renderer.init();
   const backendObj = renderer.backend as { isWebGPUBackend?: boolean };
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
@@ -370,8 +373,6 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const partLook = (preset: Preset): PartLook => ({ kits: featureOn("roofKits", preset, backend), facade: featureOn("facadeParts", preset, backend) });
   /** Counts preset switches, so a switch that ends after a later one does not land. */
   let presetRequest = 0;
-  /** The preset on screen, once its switch has landed, for what a new map draws (the water, M5.5-06). */
-  let shownPreset: Preset = "low";
   /** The motion clock's seconds the water was last drawn at, so under cheap frames a step of the clock draws a frame. */
   let waterDrawnAt = clock.now();
 
@@ -596,10 +597,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   }
 
   function resize(): void {
+    density = window.devicePixelRatio;
     // A resize clears the canvas.
     dirty = true;
-    renderer.setPixelRatio(pixelRatio());
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.setDrawingBufferSize(window.innerWidth, window.innerHeight, pixelRatio());
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
   }
@@ -731,6 +732,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   }
 
   renderer.setAnimationLoop((time: number) => {
+    // A display change can leave the CSS viewport untouched and send no resize event.
+    if (!cheapFrames && density !== window.devicePixelRatio) {
+      density = window.devicePixelRatio;
+      if (renderer.getPixelRatio() !== pixelRatio()) resize();
+    }
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
     const moved = clock.frame(seconds);
     // The water's waves and wakes move with the clock (M5.5-06); a step by a test moves them too.
@@ -924,6 +930,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       if (ready && mine === presetRequest) {
         lighting.land(preset);
         shownPreset = preset;
+        if (renderer.getPixelRatio() !== pixelRatio()) resize();
         terrainRoot?.water.show(preset);
         terrainRoot?.roads.setWakes(featureOn("waterMaterial", preset, backend));
         // The ground's cover is a uniform; the decoration builds each chunk again in the new look.

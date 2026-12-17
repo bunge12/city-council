@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { NO_PRESET_STATE } from "./browser-state";
-import { openSettings, ready } from "./helpers";
+import { MEASURE_STATE, NO_PRESET_STATE } from "./browser-state";
+import { openPage, openSettings, ready } from "./helpers";
 
 // Issue M2-02: graphics presets. The first-run benchmark, which runs once
 // per browser, and the settings that change the preset and keep the choice.
@@ -21,7 +21,10 @@ declare const window: {
   cityCouncil: { view: Promise<{ lighting(): { preset: string } }> };
   localStorage: { getItem(key: string): string | null };
 };
-declare const document: { body: { dataset: Record<string, string | undefined> } };
+declare const document: {
+  body: { dataset: Record<string, string | undefined> };
+  querySelector(selector: "#view"): { width: number; height: number; clientWidth: number; clientHeight: number } | null;
+};
 
 test.use({ viewport: { width: 1280, height: 800 } });
 // Page loads of the whole map, drawn in software on a CI runner.
@@ -97,5 +100,26 @@ test.describe("a browser with no preset kept", () => {
     expect(await page.evaluate(() => document.body.dataset["benchmarkRan"])).toBe("false");
     expect((await lighting(page)).preset).toBe("high");
     await expect(page.locator("#graphics-preset")).toHaveValue("high");
+  });
+});
+
+test.describe("3D resolution", () => {
+  test.use({ storageState: MEASURE_STATE, viewport: { width: 640, height: 360 } });
+
+  test("follows a density-only change and caps the buffer without shrinking the CSS canvas", async ({ page }) => {
+    await openPage(page, "/?webgl&preset=low");
+    const session = await page.context().newCDPSession(page);
+    for (const [width, deviceScaleFactor, pixels] of [[640, 1.5, 960], [640, 1, 640], [1440, 1.5, 1920]] as const) {
+      const height = width * 9 / 16;
+      await session.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+      await page.waitForFunction(
+        ({ width, height, pixels }) => {
+          const canvas = document.querySelector("#view");
+          return canvas?.width === pixels && canvas.height === pixels * 9 / 16 && canvas.clientWidth === width && canvas.clientHeight === height;
+        },
+        { width, height, pixels },
+        { timeout: 0 },
+      );
+    }
   });
 });

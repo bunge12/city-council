@@ -3,9 +3,14 @@
 // this browser's local storage, never in sim state or a city file, so two
 // players on different presets see the same city.
 
-import { DEFAULT_PRESET, PRESETS, PRESET_BENCHMARK, SHADOWS, featureOn, type Backend, type Preset } from "./config";
+import { DEFAULT_PRESET, MAX_FRAME_PIXELS, MAX_PIXEL_RATIO, PRESETS, PRESET_BENCHMARK, SHADOWS, featureOn, type Backend, type Preset } from "./config";
 
 export type { Preset } from "./config";
+
+/** One scale for both axes. Three.js floors each dimension to a whole pixel. */
+export function framePixelRatio(preset: Preset, width: number, height: number, deviceRatio: number): number {
+  return Math.min(deviceRatio, MAX_PIXEL_RATIO, Math.sqrt(MAX_FRAME_PIXELS[preset] / (width * height)));
+}
 
 /** Where the preset in use came from. */
 export type PresetSource =
