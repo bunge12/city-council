@@ -68,8 +68,10 @@ try {
     return current || null;
   }
   async function load(name) {
-    await page.goto(`${url}?flush&preset=low&${gpu ? "" : "webgl&"}load=${name}.city`);
-    await page.waitForFunction(() => document.body.dataset.renderReady === "true" && document.body.dataset.presetSettled === "true", null, { timeout: 180000 });
+    // Switching saves includes tearing down the previous graphics device. Share one deadline across navigation and startup.
+    const deadline = elapsed() + 180000;
+    await page.goto(`${url}?flush&preset=low&${gpu ? "" : "webgl&"}load=${name}.city`, { waitUntil: "commit", timeout: deadline - elapsed() });
+    await page.waitForFunction(() => document.body?.dataset.renderReady === "true" && document.body.dataset.presetSettled === "true", null, { timeout: Math.max(1, deadline - elapsed()) });
     return page.evaluate(expected => {
       const city = window.cityCouncil.saves.status.city;
       if (city.name !== expected) throw Error("Wrong save: " + city.name);
