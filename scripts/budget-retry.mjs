@@ -20,8 +20,17 @@
 // `BUDGET_VERDICT=<file>` as well, a failed attempt appends `budget <package>`
 // there when every failure was a missed budget, and `other <package>` if not.
 //
+// With `BUDGET_MISSED=<file>` as well, a failed attempt whose failures were
+// all missed budgets appends `<package> <test file>` there for each file
+// that missed. With `BUDGET_FILES=<file>`, a list in that form, only the
+// package's files on it are run, in one attempt, and a package with none on
+// it runs nothing and passes. CI's bench job benches the code before a
+// change and the change again on those files alone (issue #877): the whole
+// bench three times took more than the job's limit on a slow runner.
+//
 // The child also sees `BUDGET_ROWS`, the package's `budget-rows/`, emptied
-// before the first attempt. Each held figure appends its row there, one
+// before the first attempt (with `BUDGET_FILES`, kept, and the attempts
+// numbered on from the last one there). Each held figure appends its row there, one
 // file an attempt, for the headroom table (scripts/budget-table.mjs, issue
 // #232).
 
@@ -49,7 +58,39 @@ for (let i = 0; i < split; i++) {
 const vitestArgs = argv.slice(split + 1);
 const outDir = mkdtempSync(join(tmpdir(), "budget-retry-"));
 const rowsDir = join(process.cwd(), "budget-rows");
-rmSync(rowsDir, { recursive: true, force: true });
+const pkg = basename(process.cwd());
+
+/** The package's files in a `BUDGET_FILES` list, or null to run them all. */
+function listedFiles() {
+  const list = process.env["BUDGET_FILES"];
+  if (!list) return null;
+  const text = existsSync(list) ? readFileSync(list, "utf8") : "";
+  const files = [];
+  for (const line of text.split("\n")) {
+    const [owner, path] = line.trim().split(/\s+/);
+    if (owner === pkg && path && !files.includes(path)) files.push(path);
+  }
+  return files;
+}
+
+/** The highest attempt already in `budget-rows/`, 0 for none. */
+function lastAttempt() {
+  if (!existsSync(rowsDir)) return 0;
+  let last = 0;
+  for (const name of readdirSync(rowsDir)) {
+    const n = Number(/^attempt-(\d+)\.jsonl$/.exec(name)?.[1]);
+    if (Number.isInteger(n) && n > last) last = n;
+  }
+  return last;
+}
+
+const only = listedFiles();
+if (only !== null && only.length === 0) {
+  console.log(`budget-retry: no file of ${pkg} is in ${process.env["BUDGET_FILES"]}, so nothing is run`);
+  process.exit(0);
+}
+if (only === null) rmSync(rowsDir, { recursive: true, force: true });
+const startAt = only === null ? 1 : lastAttempt() + 1;
 
 /** One Vitest run, with a JSON report beside the reporters asked for. */
 function attempt(n, files) {
@@ -111,6 +152,13 @@ function keepAside() {
   }
 }
 
+if (only !== null) {
+  // A later run of files an earlier one measured: that run's reports stay.
+  if (startAt > 1) keepAside();
+  const run = attempt(startAt, only);
+  process.exit(run.status);
+}
+
 const first = attempt(1, []);
 if (first.status === 0) process.exit(0);
 // CI's bench of the commit before a change wants its figures and not its
@@ -125,7 +173,9 @@ if (process.env["BUDGET_NO_RETRY"] === "1") {
     const failedFiles = first.report ? failures(first.report) : [];
     const outside = !first.report || first.report.success === true || first.report.numFailedTests === 0;
     const budgetOnly = failedFiles.length > 0 && !outside && failedFiles.every((f) => f.budgetOnly && f.fileMessage.length === 0);
-    appendFileSync(verdictFile, `${budgetOnly ? "budget" : "other"} ${basename(process.cwd())}\n`);
+    appendFileSync(verdictFile, `${budgetOnly ? "budget" : "other"} ${pkg}\n`);
+    const missedFile = process.env["BUDGET_MISSED"];
+    if (missedFile && budgetOnly) for (const f of failedFiles) appendFileSync(missedFile, `${pkg} ${f.path}\n`);
   }
   process.exit(first.status);
 }

@@ -1,6 +1,6 @@
 import { levelOffset } from "@city-council/sim";
 import { SNAP } from "../tools/config";
-import { LEVEL_LABELS, levelValue } from "../tools/road-tool";
+import { LEVEL_LABELS, laneLines, levelValue } from "../tools/road-tool";
 import type { Snap } from "../tools/snap";
 import { formatClears, formatMoneyShort } from "./format";
 import { useRoadHover } from "./store";
@@ -10,6 +10,12 @@ export function formatCells(metres: number): string {
   const cells = Math.round((metres / SNAP.cellSize) * 10) / 10;
   const text = Number.isInteger(cells) ? String(cells) : cells.toFixed(1);
   return cells === 1 ? "1 cell" : `${text} cells`;
+}
+
+/** A pair's gap: in cells when it is whole cells of at least one, otherwise in metres (M5.6-10). */
+export function formatGap(metres: number): string {
+  const cells = metres / SNAP.cellSize;
+  return cells >= 1 && Number.isInteger(cells) ? formatCells(metres) : `${Number.isInteger(metres) ? metres : metres.toFixed(1)} m`;
 }
 
 /** The gap a parallel offset snap holds between the road edges, in cells, or null for any other snap. */
@@ -98,6 +104,8 @@ export function RoadReadout() {
       data-refusal={preview.refusal ?? ""}
       data-bridge={String(preview.bridgeLength)}
       data-type={preview.type.id}
+      data-width={String(preview.type.width)}
+      data-lane-lines={laneLines(preview.type).join(",")}
       data-cells={String(preview.length / SNAP.cellSize)}
       data-angle={angle === null ? "" : String(angle)}
       data-snap={snap?.kind ?? "none"}
@@ -109,12 +117,19 @@ export function RoadReadout() {
       data-level-to={String(preview.levelTo)}
       data-ramp-length={ramp ? String(ramp.length) : ""}
       data-ramp-grade={ramp ? String(ramp.grade) : ""}
+      data-pair-gap={preview.pair ? String(preview.pair.gap) : ""}
+      data-pair-swap={preview.pair ? String(preview.pair.swap) : ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
         {preview.type.name}, {length} · <span id="road-cells">{formatCells(preview.length)}</span>
         {preview.ok && <> · <span id="road-cost">{formatMoneyShort(preview.price)}</span></>}
       </div>
+      {preview.pair && (
+        <div className="pair" id="road-parallel-readout">
+          Parallel roads, {formatGap(preview.pair.gap)} apart{preview.type.oneWay ? (preview.pair.swap ? ", left-hand road forward" : ", keeping right") : ""}
+        </div>
+      )}
       {(level !== "ground" || preview.level !== preview.levelTo) && height}
       {ramp && (
         <div className="ramp" id="road-ramp">

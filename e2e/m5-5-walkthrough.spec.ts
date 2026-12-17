@@ -462,8 +462,16 @@ async function lifeAndBands(w: Walk): Promise<void> {
       await page.evaluate((s) => window.cityCouncil.freezeClock(s), MOVED);
       await settle(page, { timeout: 300_000 });
       await frames(page, 2);
-      const moved = await shot(page, info, dir, `09-${name}-high-${MOVED}-seconds-on`);
-      const across = await differingPixels(page, first, moved);
+      // A software WebGPU canvas can hand the screenshot the frame before the clock moved for a while after the new one is
+      // drawn (#792), so the picture is read again until it shows the move, for up to a minute.
+      let across: number;
+      const end = Date.now() + 60_000;
+      do {
+        across = await differingPixels(page, first, await canvasShot(page));
+        if (across > 5 * noise + 500) break;
+        await frames(page, 2);
+      } while (Date.now() < end);
+      await shot(page, info, dir, `09-${name}-high-${MOVED}-seconds-on`);
       expect(across, `the ${name} ${MOVED} seconds on are not the ${name} before`).toBeGreaterThan(5 * noise + 500);
       info.annotations.push({ type: "step 9", description: `${name}: ${across} pixels moved in ${MOVED} s of the clock, ${still} differed in a frozen second` });
     }

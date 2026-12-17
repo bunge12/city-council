@@ -605,9 +605,18 @@ const roadTool = new RoadToolController({
   set: (patch) => useUi.setState(patch),
   world: () =>
     mirror.state && shownTerrain
-      ? { net: mirror.state.roads, terrain: shownTerrain, cells: zonedCellLookup(mirror.state), clears: (plan) => mirror.roadClears(plan), newCells: (plan) => mirror.roadCells(plan), price: (cost, clears, type) => mirror.price(cost, clears, type) }
+      ? {
+          net: mirror.state.roads,
+          terrain: shownTerrain,
+          cells: zonedCellLookup(mirror.state),
+          clears: (plan) => mirror.roadClears(plan),
+          newCells: (plan) => mirror.roadCells(plan),
+          price: (cost, clears, type) => mirror.price(cost, clears, type),
+          pair: (payload) => mirror.pairCheck(payload),
+        }
       : null,
   send: (payload) => sendCommand("BuildRoad", payload),
+  sendPair: (payload) => sendCommand("BuildRoadPair", payload),
   lock: (type) => (mirror.state ? roadTypeLock(mirror.state, type) : null),
   plan: planMode,
   planEnds: targetPlanEnds,
@@ -1659,7 +1668,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const end = cursor ? { x: snapToGrid(cursor.x), z: snapToGrid(cursor.z) } : null;
     const key =
       ui.tool === "road" && start && end
-        ? `${start.x},${start.z},${control ? `${control.x},${control.z}` : "-"},${end.x},${end.z},${ui.roadType},${ui.roadMode},${ui.roadStartLevel},${ui.roadLevel},${worldVersion},${occupancyVersion}`
+        ? `${start.x},${start.z},${control ? `${control.x},${control.z}` : "-"},${end.x},${end.z},${ui.roadType},${ui.roadMode},${ui.roadStartLevel},${ui.roadLevel},${ui.roadPair ? `pair:${ui.roadPairGap}:${ui.roadPairSwap}` : "-"},${worldVersion},${occupancyVersion}`
         : "";
     if (key !== previewKey) {
       previewKey = key;

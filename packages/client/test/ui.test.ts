@@ -117,9 +117,9 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("Escape", { targetTag: "INPUT" }))).toEqual({ kind: "escape" });
     expect(shortcutFor(press("Escape", { targetTag: "SELECT" }))).toEqual({ kind: "escape" });
     expect(shortcutFor(press("KeyL", { targetTag: "INPUT" }))).toBeNull();
-    // Every type the tool offers has a key.
+    // Every type the tool offers has a key, but the three roundabout rings, which are picked on the Ring tab (M5.6-11).
     const types = SHORTCUTS.flatMap((s) => (s.action.kind === "roadType" ? [s.action.type] : []));
-    expect([...types].sort()).toEqual([...TOOL_ROAD_TYPES].sort());
+    expect([...types].sort()).toEqual(TOOL_ROAD_TYPES.filter((t) => !t.startsWith("roundabout")).sort());
   });
 
   it("maps Shift X, Shift C and Shift J to the large avenue, the 3-lane one-way and the one-way highway, and leaves other keys as they were with Shift (M5.6-04)", () => {
@@ -128,7 +128,10 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("KeyJ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "highwayOneWay" });
     expect(shortcutFor(press("KeyX", { shiftKey: false }))).toEqual({ kind: "roadType", type: "avenue" });
     expect(shortcutFor(press("KeyZ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "street" });
-    expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "roadTool" });
+    expect(shortcutFor(press("KeyT", { shiftKey: true }))).toEqual({ kind: "drawMode", mode: "straight" });
+    // Shift R is the road builder's (M5.6-07); R alone is still the road tool.
+    expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "toggleBuilder" });
+    expect(shortcutFor(press("KeyR"))).toEqual({ kind: "roadTool" });
     // The list names each key once.
     const labels = SHORTCUTS.map((s) => s.label);
     expect(new Set(labels).size).toBe(labels.length);

@@ -12,6 +12,7 @@ export type ShortcutAction =
   | { kind: "toggleLog" }
   | { kind: "toggleStats" }
   | { kind: "toggleBudget" }
+  | { kind: "toggleBuilder" }
   | { kind: "roadTool" }
   | { kind: "gridTool" }
   | { kind: "confirm" }
@@ -25,6 +26,9 @@ export type ShortcutAction =
   | { kind: "overlay"; id: OverlayEntry["id"] }
   | { kind: "roadType"; type: ToolRoadType }
   | { kind: "drawMode"; mode: DrawMode }
+  | { kind: "roadPair" }
+  | { kind: "roadPairGap" }
+  | { kind: "roadPairSwap" }
   | { kind: "roadLevel"; by: number }
   | { kind: "underground" }
   | { kind: "escape" }
@@ -50,6 +54,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyL"], label: "L", description: "show or hide the activity log", action: { kind: "toggleLog" } },
   { codes: ["KeyP"], label: "P", description: "show or hide the statistics panel: population and the city's numbers over time", action: { kind: "toggleStats" } },
   { codes: ["KeyM"], label: "M", description: "show or hide the budget panel: income, expenses, tax rates, development charges and loans", action: { kind: "toggleBudget" } },
+  { codes: ["KeyR"], shift: true, label: "Shift R", description: "open or close the road builder: make a road type of your own from a row of slots", action: { kind: "toggleBuilder" } },
   { codes: ["KeyR"], label: "R", description: "road tool on or off", action: { kind: "roadTool" } },
   { codes: ["KeyB"], label: "B", description: "bulldozer on or off: remove roads and buildings", action: { kind: "bulldozeTool" } },
   { codes: ["KeyG"], label: "G", description: "grid tool on or off", action: { kind: "gridTool" } },
@@ -73,6 +78,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
+  { codes: ["Digit8"], label: "8", description: "Parallel on or off: one line draws two parallel roads, in straight or curved mode", action: { kind: "roadPair" } },
+  { codes: ["Digit9"], label: "9", description: "step the gap between a pair's roads: 2 m median, 6 m median, 6 cells, 12 cells", action: { kind: "roadPairGap" } },
+  { codes: ["Digit0"], label: "0", description: "swap which of two parallel roads runs forward", action: { kind: "roadPairSwap" } },
   // Beside the speed keys, in reach of the left hand while the right drags; Page Up and Page Down tilt the camera (M5-08).
   { codes: ["Digit4"], label: "4", description: "road tool: lower the road being drawn a level, down to a tunnel, which opens the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: -1 } },
   { codes: ["Digit5"], label: "5", description: "road tool: raise the road being drawn a level, up to elevated level 2. Out of a tunnel it closes the underground view. Part way through a road it makes a ramp", action: { kind: "roadLevel", by: 1 } },

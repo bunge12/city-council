@@ -1328,11 +1328,13 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* At least 256 px; wider only when a Custom tab joins the four size tabs (M5.6-07). */
 .road-tray .tray-roads {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 256px;
+  min-width: 256px;
+  width: max-content;
 }
 
 .road-tray .road-sizes {
@@ -1356,9 +1358,25 @@ kbd {
   font-weight: var(--weight-strong);
 }
 
+/* The road builder's button (M5.6-07): as narrow as its sign, so the tabs keep their room. */
+#ui .road-tray .road-sizes .road-builder-open {
+  flex: 0 0 auto;
+  min-width: 26px;
+  font-weight: var(--weight-strong);
+}
+
+#ui .road-tray .road-sizes .road-builder-open[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
 .road-tray .road-sizes .count {
   opacity: 0.7;
   font-weight: var(--weight-regular);
+}
+
+/* With the Custom tab beside the four size tabs the counts give way, so the tray stays near its width (M5.6-07). */
+.road-tray .road-sizes[data-tabs="5"] .count {
+  display: none;
 }
 
 .road-tray .road-types {
@@ -1367,12 +1385,18 @@ kbd {
   gap: 2px;
 }
 
+/* The city's own types may be more than three: their tab scrolls, so the tray keeps its height (M5.6-07). */
+.road-tray .road-types[data-size="custom"] {
+  max-height: 112px;
+  overflow-y: auto;
+}
+
 /* A road type's card: a plan view beside its name, key and price, then its lanes and speed. */
 #ui .road-tray .road-card {
   box-sizing: border-box;
   width: 100%;
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
   padding: 1px 8px 1px 4px;
@@ -1398,24 +1422,56 @@ kbd {
 .road-card .road-picture {
   grid-row: 1 / span 3;
   display: block;
-  width: 24px;
+  width: 30px;
   height: 30px;
   border-radius: 4px;
-  background: #5f7a40;
+  background: rgb(0 0 0 / 0.28);
 }
 
-.road-card .road-picture .asphalt {
-  fill: #4b5056;
+/* The picture is drawn from the type's row (M5.6-07), a stripe a slot, in the builder's colours. */
+.road-card .road-picture .slot-lane,
+.road-card .road-picture .slot-ringLane {
+  fill: #4a5561;
+}
+
+.road-card .road-picture .slot-highwayLane {
+  fill: #3d4a5c;
+}
+
+.road-card .road-picture .slot-rampLane {
+  fill: #50596a;
+}
+
+.road-card .road-picture .slot-parking {
+  fill: #66707b;
+}
+
+.road-card .road-picture .slot-sidewalk {
+  fill: #b9b3a6;
+}
+
+.road-card .road-picture .slot-shoulder {
+  fill: #7d8590;
+}
+
+.road-card .road-picture .slot-median,
+.road-card .road-picture .slot-verge {
+  fill: #5f8a4a;
 }
 
 .road-card .road-picture .marking {
   fill: none;
   stroke: #e9d27a;
-  stroke-width: 2;
+  stroke-width: 0.8;
 }
 
 .road-card .road-picture .marking.dashed {
-  stroke-dasharray: 5 4;
+  stroke: #f2f2f2;
+  stroke-dasharray: 3 3;
+}
+
+.road-card .road-picture .arrow {
+  fill: #f2f2f2;
 }
 
 .road-card .road-card-name {
@@ -2502,4 +2558,141 @@ kbd {
 .traffic-panel li .cars {
   color: var(--ink-soft);
   white-space: nowrap;
+}
+
+/* The road builder (M5.6-07): a road's cross-section from its slots, in the panel's own colours. */
+.road-builder .rb-section {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 6px 0 2px;
+}
+
+.road-builder .rb-piece rect {
+  stroke: var(--panel-bg);
+  stroke-width: 1;
+}
+
+.road-builder .rb-piece {
+  cursor: pointer;
+}
+
+.road-builder .rb-empty rect {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-dasharray: 3 3;
+}
+
+.road-builder .rb-lane rect,
+.road-builder .rb-highwayLane rect,
+.road-builder .rb-rampLane rect,
+.road-builder .rb-ringLane rect {
+  fill: #4a5561;
+}
+
+.road-builder .rb-highwayLane rect {
+  fill: #3d4a5c;
+}
+
+.road-builder .rb-rampLane rect {
+  fill: #50596a;
+}
+
+.road-builder .rb-parking rect {
+  fill: #66707b;
+}
+
+.road-builder .rb-sidewalk rect {
+  fill: #b9b3a6;
+}
+
+.road-builder .rb-shoulder rect {
+  fill: #7d8590;
+}
+
+.road-builder .rb-median rect,
+.road-builder .rb-verge rect {
+  fill: #5f8a4a;
+}
+
+.road-builder .rb-arrow {
+  fill: var(--ink);
+}
+
+.road-builder .rb-on rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.road-builder .rb-classes,
+.road-builder .rb-slots,
+.road-builder .rb-fill,
+.road-builder .rb-cell-actions,
+.road-builder .rb-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.road-builder .rb-slots .rb-slot {
+  flex: 2 1 0;
+  min-width: 0;
+  padding-inline: 0;
+  font-size: var(--text-xs);
+}
+
+.road-builder .rb-slots .rb-half {
+  flex: 1 1 0;
+}
+
+.road-builder .rb-slots {
+  flex-wrap: nowrap;
+}
+
+.road-builder button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.road-builder .rb-save input {
+  flex: 1;
+  min-width: 0;
+}
+
+.road-builder .rb-problems {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--bad);
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-reason {
+  margin: 4px 0;
+  color: var(--bad);
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-types {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.road-builder .rb-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-type-figures {
+  color: var(--ink-soft);
+  flex: 1;
 }

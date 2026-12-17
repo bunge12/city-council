@@ -76,6 +76,10 @@ export interface PreviewShape extends PreviewSpanShape {
   buried?: boolean;
   /** A mark across the road at each end of the shape: where a ramp starts and lands (M5-08). */
   rampMarks?: boolean;
+  /** Arrows along the strip, pointing from its start to its end: the way a one-way of a pair runs (M5.6-10). */
+  arrows?: boolean;
+  /** Lines between the type's lanes, each `offset` metres left of the centre line looking from start to end (M5.6-07). */
+  lanes?: readonly number[];
 }
 
 export interface PreviewArrays {
@@ -90,7 +94,7 @@ export function previewKey(shapes: readonly PreviewShape[]): string {
     .map(
       (s) =>
         `${spanKey(s)},${s.width},${s.look},${s.deck ? `${s.deck.hA},${s.deck.hB},${s.deck.grade}` : "-"},${s.raise ? `${s.raise.a},${s.raise.b}` : "-"},` +
-        `${s.profile ? s.profile.map((p) => `${p.s}:${p.height}`).join(" ") : "-"},${s.pillars ? 1 : 0}${s.buried ? 1 : 0}${s.rampMarks ? 1 : 0};` +
+        `${s.profile ? s.profile.map((p) => `${p.s}:${p.height}`).join(" ") : "-"},${s.pillars ? 1 : 0}${s.buried ? 1 : 0}${s.rampMarks ? 1 : 0}${s.arrows ? 1 : 0},${s.lanes?.join(" ") ?? "-"};` +
         `${s.junctions.map((j) => `${j.x},${j.z}`).join(";")};${s.bridges.map(spanKey).join(";")}`,
     )
     .join("|");
@@ -155,6 +159,8 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
     if (shape.buried) buriedStrip(cut, rgb);
     else fill(cut, rgb, 0);
     if (shape.rampMarks) rampMarksOf(cut, shape.width);
+    if (shape.arrows) arrowsOf(cut, shape.width, length);
+    if (shape.lanes) for (const offset of shape.lanes) laneLineOf(cut, offset);
     // The parts that would be bridges, over the strip in their own colour. Only a road on the ground has them, so they lie on it.
     const bridge = linearRgb(ROAD_PREVIEW.colours.bridge);
     for (const b of shape.bridges) fill(stationsOf(b, shape.width * ROAD_PREVIEW.bridgeScale), bridge, ROAD_PREVIEW.bridgeLift);
@@ -372,6 +378,46 @@ export function buildPreviewGeometry(terrain: Terrain, shapes: readonly PreviewS
       const v2 = point(c.x + kx + ax, y, c.z + kz + az, rgb);
       const v3 = point(c.x - kx + ax, y, c.z - kz + az, rgb);
       indices.push(v0, v1, v2, v1, v3, v2);
+    }
+  }
+
+  /** A line along the strip `offset` metres left of its centre line, between two lanes. */
+  function laneLineOf(cut: readonly Station[], offset: number): void {
+    const rgb = linearRgb(ROAD_PREVIEW.colours.arrow);
+    const { width, lift: up } = ROAD_PREVIEW.laneLine;
+    let previous: [number, number] | null = null;
+    for (const c of cut) {
+      const half = Math.hypot(c.lx, c.lz) || 1;
+      const ux = c.lx / half;
+      const uz = c.lz / half;
+      const left = vertex(c.x + ux * (offset + width / 2), c.z + uz * (offset + width / 2), rgb, up, c.s, c.x, c.z);
+      const right = vertex(c.x + ux * (offset - width / 2), c.z + uz * (offset - width / 2), rgb, up, c.s, c.x, c.z);
+      // Both windings, as the arrows.
+      if (previous) indices.push(previous[0], previous[1], left, previous[1], right, left, previous[0], left, previous[1], previous[1], left, right);
+      previous = [left, right];
+    }
+  }
+
+  /** Arrows along the strip, evenly spaced, each a triangle pointing the way the strip runs. */
+  function arrowsOf(cut: readonly Station[], width: number, length: number): void {
+    const rgb = linearRgb(ROAD_PREVIEW.colours.arrow);
+    const { spacing, length: long, widthShare, lift: up } = ROAD_PREVIEW.arrow;
+    const count = Math.max(1, Math.floor(length / spacing));
+    for (let k = 0; k < count; k++) {
+      const c = stationAt(cut, (length * (k + 0.5)) / count);
+      if (!c) continue;
+      const half = Math.hypot(c.lx, c.lz) || 1;
+      // Forward is (-lz, lx) from the left offset; left is (lx, lz).
+      const fx = (-c.lz / half) * (long / 2);
+      const fz = (c.lx / half) * (long / 2);
+      const kx = (c.lx / half) * (width * widthShare) / 2;
+      const kz = (c.lz / half) * (width * widthShare) / 2;
+      const y = surface(c.x, c.z, c.s) + up;
+      const tip = point(c.x + fx, y, c.z + fz, rgb);
+      const left = point(c.x - fx + kx, y, c.z - fz + kz, rgb);
+      const right = point(c.x - fx - kx, y, c.z - fz - kz, rgb);
+      // Both windings, so the arrow shows whichever way the material culls.
+      indices.push(tip, left, right, tip, right, left);
     }
   }
 

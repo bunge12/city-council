@@ -346,6 +346,8 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
   });
 
   await test.step("R is the road tool, and the shortcuts panel lists R, B and Page Up and Page Down", async () => {
+    // Shift is still held from the whole-road hover, and Shift R opens the road builder (#818).
+    await page.keyboard.up("Shift");
     await page.keyboard.press("KeyR");
     await expect(page.locator("#road-tool")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "false");
