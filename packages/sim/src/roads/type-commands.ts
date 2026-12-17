@@ -57,11 +57,16 @@ function readCreate(state: SimState, command: Command): { name: string; classId:
   if (customTypeCount(table) >= ROAD_CUSTOM_TYPES.max) return `A city can hold at most ${ROAD_CUSTOM_TYPES.max} road types of its own`;
   const lane = slots.find(isLane);
   const kind = lane === undefined ? "road" : KIND_OF_LANE[lane.kind];
+  // The road builder does not offer the ring lane: a roundabout's rings are the three built-in types (M5.6-11).
+  if (kind === "roundabout") return RING_NOT_CUSTOM;
   const unlock = ROAD_KIND_UNLOCKS[kind];
   const lock = unlock === undefined ? null : lockNote(state, unlock);
   if (lock !== null) return lock;
   return { name, classId, slots };
 }
+
+/** Why a road of a player's own may not be a roundabout's ring (M5.6-11). */
+export const RING_NOT_CUSTOM = "A road of your own cannot be a roundabout ring: build one of the three roundabout types";
 
 /**
  * Makes a road type from a name, a width class and a row of slots, which

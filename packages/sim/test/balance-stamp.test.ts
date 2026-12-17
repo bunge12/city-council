@@ -84,7 +84,7 @@ describe("the balance stamp", () => {
     // #817 moved it again: roads.json gained the custom type numbers (base, most and name length).
     // #823 moved it again: interchanges.json, the interchange generator's lengths, joined the stamp.
     // #823's second part moved it again: the trumpet's lengths in interchanges.json.
-    expect(BALANCE_STAMP).toBe("48cea7329798bd7a");
+    expect(BALANCE_STAMP).toBe("d57078fcf7487d40");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

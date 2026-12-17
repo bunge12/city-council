@@ -21,7 +21,10 @@
       "highwayRamp": { "points": 10, "radius": 128, "fullVolume": 1800 },
       "largeAvenue": { "points": 14, "radius": 128, "fullVolume": 5400 },
       "oneWay3": { "points": 6, "radius": 64, "fullVolume": 2400 },
-      "highwayOneWay": { "points": 16, "radius": 200, "fullVolume": 4000 }
+      "highwayOneWay": { "points": 16, "radius": 200, "fullVolume": 4000 },
+      "roundabout1": { "points": 4, "radius": 48, "fullVolume": 1100 },
+      "roundabout2": { "points": 5, "radius": 56, "fullVolume": 2200 },
+      "roundabout3": { "points": 6, "radius": 64, "fullVolume": 3300 }
     },
     "elevatedReach": 1.5,
     "mouthLength": 60

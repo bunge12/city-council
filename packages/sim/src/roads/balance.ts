@@ -47,10 +47,10 @@ export interface RoadTypeBalance {
 }
 
 /** A road's kind, from the kind of its lanes (M5.6-02). */
-export type RoadKind = "road" | "highway" | "highwayRamp";
+export type RoadKind = "road" | "highway" | "highwayRamp" | "roundabout";
 
 /** The kind each lane kind makes. */
-export const KIND_OF_LANE: Readonly<Record<LaneKind, RoadKind>> = { lane: "road", highwayLane: "highway", rampLane: "highwayRamp" };
+export const KIND_OF_LANE: Readonly<Record<LaneKind, RoadKind>> = { lane: "road", highwayLane: "highway", rampLane: "highwayRamp", ringLane: "roundabout" };
 
 /** What a kind and class set, as written in `kinds`. */
 export interface KindNumbers {
@@ -262,6 +262,8 @@ export interface RoadNumbers extends KindNumbers {
   priority: boolean;
   /** A junction of only such roads, on any level, is a merge. */
   merge: boolean;
+  /** A roundabout's ring (M5.6-11): a ground junction with one of its segments is a roundabout junction. */
+  roundabout: boolean;
   /** Its nodes on the ground join a traffic zone, so trips can start on it. */
   joinsZones: boolean;
   /** The sum of its slots' prices, a metre. */
@@ -293,9 +295,9 @@ const BUILD_FIELDS = [
 /** Segments store the type in a Uint8Array. */
 const MAX_TYPES = 256;
 /** The kinds, in the order `kinds` lists them. */
-const ROAD_KINDS: readonly RoadKind[] = ["road", "highway", "highwayRamp"];
+const ROAD_KINDS: readonly RoadKind[] = ["road", "highway", "highwayRamp", "roundabout"];
 /** How a kind is named in a reason. */
-const KIND_NAMES: Readonly<Record<RoadKind, string>> = { road: "road", highway: "highway", highwayRamp: "highway ramp" };
+const KIND_NAMES: Readonly<Record<RoadKind, string>> = { road: "road", highway: "highway", highwayRamp: "highway ramp", roundabout: "roundabout" };
 const KIND_FIELDS = ["speedKmh", "capacityPerLane", "maxSlope", "minCurveRadius"] as const;
 /** The only keys a type has. */
 const TYPE_KEYS = ["id", "name", "class", "slots"];
@@ -709,7 +711,8 @@ export function deriveRoadType(classId: string, row: readonly Slot[], balance: R
     buildable: true,
     signals: road && !(small && lanes.length < 3),
     priority: kind === "highwayRamp" || (road && small && lanes.length < 3),
-    merge: !road,
+    merge: kind === "highway" || kind === "highwayRamp",
+    roundabout: kind === "roundabout",
     joinsZones: road,
     buildCostPerMetre,
     upkeepShare: balance.upkeepShare.share,

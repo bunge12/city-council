@@ -154,7 +154,8 @@ function levelAt(net: RoadNetwork, seg: number, node: number): number {
 }
 
 describe("a ramp's length and height", () => {
-  for (const type of BUILDABLE) {
+  // A roundabout's ring stays on the ground (M5.6-11), so it has no ramp; roundabouts.test.ts refuses one.
+  for (const type of BUILDABLE.filter((t) => t.kind !== "roundabout")) {
     for (const to of [LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL]) {
       it(`a ${type.id} from the ground to ${LEVEL_KEYS[to]} ramps over the length its ${type.maxSlope * 100}% limit needs, then runs at that level`, () => {
         const net = createRoadNetwork();

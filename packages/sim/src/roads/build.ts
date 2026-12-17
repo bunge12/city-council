@@ -361,6 +361,22 @@ export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end
 /** The same for a one-way highway, which joins one carriageway at a merge as a ramp does (M5.6-04). */
 export const ONE_WAY_HIGHWAY_ACROSS = "A one-way highway may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
 
+/** Why a highway, a one-way highway or a highway ramp may not join a roundabout's ring, nor a ring one of them (M5.6-11). */
+export const RING_HIGHWAY = "A highway or a highway ramp may not join a roundabout";
+
+/** Why a roundabout's ring may not leave the ground: raised, lowered or bridged (M5.6-11). */
+export const RING_GROUND = "A roundabout stays on the ground: it cannot be raised, lowered or bridged";
+
+/** Whether road type number `type` in `net` is a roundabout's ring (M5.6-11). */
+export function isRingType(net: HasRoadTypes, type: number): boolean {
+  return roadTypeOf(net, type)?.kind === "roundabout";
+}
+
+/** Whether a junction of `rings` ring segments and `highways` highway or ramp segments breaks the ring rule (M5.6-11). */
+export function ringJunctionBroken(rings: number, highways: number): boolean {
+  return rings > 0 && highways > 0;
+}
+
 /** Whether type number `type` joins one carriageway at a merge: a highway ramp, or a one-way highway (M5.6-04). */
 function joinsOneCarriageway(net: HasRoadTypes, type: number): boolean {
   const t = roadTypeOf(net, type);
@@ -390,10 +406,14 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     let highways = 0;
     let others = 0;
     let twoWay = 0;
+    let rings = 0;
+    let ramps = 0;
     const count = (t: number, n: number) => {
       if (isHighwayType(net, t)) highways += n;
-      else if (!isHighwayRampType(net, t)) others += n;
+      else if (isHighwayRampType(net, t)) ramps += n;
+      else others += n;
       if (twoWayHighway(net, t)) twoWay += n;
+      if (isRingType(net, t)) rings += n;
     };
     if (stop.node !== NONE) {
       for (let seg = net.nodeFirstSeg[stop.node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, stop.node)) {
@@ -403,6 +423,7 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
     const through = i !== 0 && i !== stops.length - 1;
     for (const seg of stop.splits) count(net.segType[seg] ?? 0, 2);
     count(type.index, through ? 2 : 1);
+    if (ringJunctionBroken(rings, highways + ramps)) return RING_HIGHWAY;
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
     // A crossing at grade between a ramp and a highway, each passing through (M5-26), or a one-way highway and a two-way one (M5.6-04).
     // Left alone, the carriageway split would read it as a merge, and nothing could drive straight across.
@@ -1330,6 +1351,8 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   } else bridged = placeRamp(net, terrain, type, start, end, road, control, level, levelTo, rampAtEnd);
   if (typeof bridged === "string") return { ok: false, reason: bridged };
   const { stops, levels } = bridged;
+  // A ring is a ground junction: off the ground its nodes would be no junction and cost nothing (M5.6-11).
+  if (type.kind === "roundabout" && (level !== LEVEL_GROUND || levelTo !== LEVEL_GROUND || levels.some((l) => l !== LEVEL_GROUND))) return { ok: false, reason: RING_GROUND };
   const rampLevels = level === levelTo ? null : { piece: rampAtEnd ? stops.length - 2 : 0, levelA: level, levelB: levelTo };
   // A fixed node or segment, as at an outside connection, never gains a road.
   for (const s of stops) {

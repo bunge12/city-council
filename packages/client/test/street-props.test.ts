@@ -167,9 +167,9 @@ describe("street props along a road", () => {
     expect(after.length).toBe(before.filter((t) => !underDeck([deck], t.x, t.z, 3.5)).length);
   });
 
-  it("stand only along the types with sidewalks: none on a highway or its ramps", () => {
+  it("stand only along the types with sidewalks: none on a highway or its ramps, nor yet on a roundabout's ring", () => {
     for (const t of ROAD_TYPES) {
-      expect(holdsProps(t, 1) || holdsProps(t, -1), t.id).toBe(sidewalkWidth(t) > 0);
+      expect(holdsProps(t, 1) || holdsProps(t, -1), t.id).toBe(sidewalkWidth(t) > 0 && t.kind !== "roundabout");
       // Spacing is by width class, so a type of any row finds one.
       expect(STREET_PROPS.trees.spacing.balanced[t.class], t.id).toBeGreaterThan(0);
     }
