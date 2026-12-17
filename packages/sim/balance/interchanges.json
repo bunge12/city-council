@@ -35,5 +35,11 @@
     },
     "min": 150,
     "max": 600
+  },
+  "roundabout": {
+    "_about": "The roundabout generator (M5.6-16): a ground junction of three to five roads becomes a ring of one-way road with each road joined to it. The ring's centre line radius runs from minRadius, the smallest ring of eight 45 degree pieces M5.6-11 (#822) worked out at the ring's 12 m curve radius, to maxRadius; left to the generator, it is the smallest radius from minRadius up, in steps of radiusStep, whose pieces between the arms each keep to the ring's curve radius and to minLength. maxRadius and radiusStep are starting values to tune.",
+    "minRadius": 13.1,
+    "maxRadius": 40,
+    "radiusStep": 0.1
   }
 }
