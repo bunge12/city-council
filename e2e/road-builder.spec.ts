@@ -123,6 +123,10 @@ test("Save is disabled for each rule a row breaks, a duplicate name is refused, 
   await expect(panel(page)).toBeVisible();
   await expect(page.locator("#road-builder-open")).toHaveAttribute("aria-expanded", "true");
   await attach(page, testInfo, "the road tray's + button opens the builder");
+  // The road tool off, so its tray leaves the panel's lower half in view.
+  await page.locator("#road-tool").click();
+  await expect(page.locator("#road-builder-open")).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
   await page.locator("#rb-name").fill("Test road");
 
   await test.step("an empty class", async () => {
@@ -187,6 +191,7 @@ test("Save is disabled for each rule a row breaks, a duplicate name is refused, 
     await expect(used).toHaveAttribute("data-roads", "1");
     await expect(used.locator(".rb-delete")).toBeDisabled();
     await expect(used.locator(".rb-delete")).toHaveAttribute("title", "Used by 1 road and 0 plan items");
+    await used.scrollIntoViewIfNeeded();
     await attach(page, testInfo, "Delete disabled on the type a road uses");
     await page.locator('#rb-custom li[data-type="custom:2"] .rb-delete').click();
     await expect(page.locator('#rb-custom li[data-type="custom:2"]')).toHaveCount(0);
