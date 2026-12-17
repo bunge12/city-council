@@ -35,6 +35,8 @@ export function EditReadout() {
   const clears = preview.ok ? formatClears(preview.clears) : null;
   // An upgrade to another width buys the buildings beside it (M5.6-05): the price split into the road's part, after the
   // upgrade credit and any grant, and the compensation, so the player sees what the buildings cost.
+  // Same class and no zoned side losing its sidewalk, and the sim's own count agrees: nothing taken.
+  const noLots = preview.ok && preview.keepsEdge && (preview.clears?.ids.length ?? 0) === 0;
   const compensation = preview.ok && preview.kind === "upgrade" && clears !== null ? (preview.clears?.compensation.total ?? 0) : null;
   return (
     <div
@@ -51,6 +53,7 @@ export function EditReadout() {
       data-refusal={preview.refusal ?? ""}
       data-clears={String(preview.clears?.ids.length ?? 0)}
       data-compensation={String(compensation ?? 0)}
+      data-keeps-edge={String(noLots)}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
@@ -61,6 +64,11 @@ export function EditReadout() {
           </>
         )}
       </div>
+      {noLots && (
+        <div className="keeps-edge" id="edit-no-lots">
+          Takes no lots: the road keeps its edge
+        </div>
+      )}
       {clears !== null && (
         <div className="clears" id="edit-clears">
           {clears}

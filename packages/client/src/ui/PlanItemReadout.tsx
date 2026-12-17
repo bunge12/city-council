@@ -33,6 +33,7 @@ export function PlanItemReadout() {
       data-cost={r.cost === null ? "" : String(r.cost)}
       data-reason={r.reason ?? ""}
       data-current={String(r.current)}
+      data-keeps-edge={String(r.keepsEdge)}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">{r.title}</div>
@@ -47,6 +48,7 @@ export function PlanItemReadout() {
             {formatMoneyShort(r.cost)}
           </span>
           {r.buildings > 0 && ` · takes ${plural(r.buildings, "building", "buildings")}`}
+          {r.buildings === 0 && r.keepsEdge && " · takes no lots"}
         </div>
       )}
       {r.reason !== null && (

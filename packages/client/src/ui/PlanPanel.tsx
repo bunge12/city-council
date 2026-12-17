@@ -26,6 +26,7 @@ import {
   type PlanPreview,
 } from "@city-council/sim";
 import { rampsOf, templateName } from "../tools/interchange-tool";
+import { RADIUS_STEP, RING_LANES } from "../tools/roundabout-tool";
 import { useServices } from "./hooks";
 import { ITEM_WORDS, buildRefusal, flaggedItems, noUndoWarning, planLines, type PlanLine } from "./plan-lines";
 import { useUi } from "./store";
@@ -400,6 +401,106 @@ function InterchangeDraftSection({ version }: { version: number }) {
   );
 }
 
+/**
+ * The roundabout tool's draft (M5.6-16), at the top of the panel while one
+ * is open: the ring's radius (the handle on the map moves it too), its
+ * lanes, and its cost with the buildings it takes, priced by the sim from
+ * items that are not stored. "Build" and "Keep as plan" store it as one plan.
+ */
+function RoundaboutDraftSection({ version }: { version: number }) {
+  const { mirror, roundaboutTool } = useServices();
+  const draft = useUi((s) => s.roundaboutDraft);
+  const busy = useUi((s) => s.roundaboutBusy);
+  const note = useUi((s) => s.roundaboutNote);
+  if (!draft) return null;
+  void version;
+  const result = roundaboutTool.current();
+  const ring = roundaboutTool.shown();
+  const shown = result?.ok ? mirror.draftPreview(result.items) : null;
+  const preview = shown?.preview.ok ? shown.preview : null;
+  const columns: Column[] = [{ id: "draft", heading: "Roundabout draft", shown }];
+  const names = result?.ok ? result.names : [];
+  const flagged = preview ? flaggedItems(preview) : [];
+  const pricing = !result?.ok ? null : !shown ? "Pricing the draft…" : !shown.current ? "Pricing the draft again for the city as it is now…" : null;
+  const first = flagged[0];
+  const part = (id: number) => (names[id] === "cut" ? "road cut back to the ring" : "ring");
+  const why = !result ? "There is no draft open" : !result.ok ? result.reason : (pricing ?? (first ? `The ${part(first.id)} cannot be built: ${first.reason}` : shown ? buildRefusal(shown.preview) : null));
+  const warn = shown?.current && preview ? noUndoWarning(preview) : null;
+  const radius = draft.radius ?? ring?.radius ?? 0;
+  const lanes = draft.lanes ?? ring?.lanes ?? 1;
+  return (
+    <div
+      className="interchange-draft roundabout-draft"
+      id="roundabout-draft"
+      data-ok={String(result?.ok ?? false)}
+      data-items={String(names.length)}
+      data-radius={String(radius)}
+      data-lanes={String(lanes)}
+      data-net={preview ? String(preview.netCost) : ""}
+      data-taken={preview ? String(preview.eminentDomain.buildings.length) : ""}
+      data-current={String(shown?.current ?? false)}
+    >
+      <h3>Roundabout draft</h3>
+      {ring && (
+        <label className="interchange-length" data-which="radius" data-value={String(radius)}>
+          <span>
+            Ring radius, {radius} m ({Math.round(radius * 2)} m across)
+          </span>
+          <input type="range" id="roundabout-radius" min={ring.smallest} max={ring.largest} step={RADIUS_STEP} value={radius} onChange={(e) => roundaboutTool.setRadius(Number(e.target.value))} />
+        </label>
+      )}
+      <div className="actions" role="group" aria-label="Lanes">
+        {RING_LANES.map((n) => (
+          <button key={n} type="button" className="roundabout-lanes" data-lanes={n} aria-pressed={lanes === n} onClick={() => roundaboutTool.setLanes(n)}>
+            {n} {n === 1 ? "lane" : "lanes"}
+          </button>
+        ))}
+      </div>
+      {result && !result.ok && (
+        <p className="hint bad" id="roundabout-refused" role="status">
+          {result.reason}
+        </p>
+      )}
+      {result?.ok && <CostTable columns={columns} />}
+      {flagged.length > 0 && (
+        <ul className="plan-flagged" id="roundabout-flagged">
+          {flagged.map((f) => (
+            <li key={f.id} data-item={f.id} data-kind={f.kind}>
+              <strong>{capital(part(f.id))}</strong>: {f.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" id="roundabout-build" disabled={busy || why !== null} title={why ?? warn ?? "Store the draft as a plan, then build all of it with the plan's build. Undo takes back the build and leaves the plan."} onClick={() => void roundaboutTool.build()}>
+          Build
+        </button>
+        <button type="button" id="roundabout-keep" disabled={busy || !result?.ok} title="Store the draft as a plan, to build later or edit with the plan tools" onClick={() => void roundaboutTool.keep()}>
+          Keep as plan
+        </button>
+        <button type="button" id="roundabout-discard" disabled={busy} title="Drop the draft (Esc)" onClick={() => roundaboutTool.discard()}>
+          Discard
+        </button>
+      </div>
+      {why !== null && result?.ok && (
+        <p className="hint bad" id="roundabout-why">
+          {why}
+        </p>
+      )}
+      {warn && (
+        <p className="hint no-undo" id="roundabout-no-undo">
+          {warn}
+        </p>
+      )}
+      {note && (
+        <p className="hint bad" id="roundabout-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Puts tool `tool` away as its own button would. */
 function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   if (tool === "road") s.roadTool.toggle();
@@ -409,6 +510,7 @@ function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   else if (tool === "zone") s.zoneTool.toggle();
   else if (tool === "landmark") s.landmarkTool.toggle();
   else if (tool === "interchange") s.interchangeTool.toggle();
+  else if (tool === "roundabout") s.roundaboutTool.toggle();
   else if (tool === "route") s.routeTool.toggle();
   if (useUi.getState().tool !== null) useUi.setState({ tool: null });
 }
@@ -451,6 +553,7 @@ function OpenPlanPanel() {
     <section className="panel plan-panel" id="plan-panel" aria-label="Plans" data-version={version} data-plan={target ?? ""} data-selected={picked.join(",")}>
       <h2>Plans</h2>
       <InterchangeDraftSection version={version} />
+      <RoundaboutDraftSection version={version} />
       {/* Which plan the next click with a road tool draws into (M5-04), here since the panel opens with the switch. */}
       <p className="plan-target" id="plan-target">
         Drawing into{" "}

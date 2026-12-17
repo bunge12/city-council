@@ -17,6 +17,7 @@ import { INITIAL_BULLDOZE_TOOL, type BulldozePreview, type BulldozeToolState } f
 import { INITIAL_EDIT_TOOL, type EditPreview, type EditToolState } from "../tools/edit-tool";
 import { INITIAL_GRID_TOOL, type GridToolState } from "../tools/grid-tool";
 import { INITIAL_INTERCHANGE_TOOL, type InterchangeHover, type InterchangeToolState } from "../tools/interchange-tool";
+import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState } from "../tools/roundabout-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadPreview, type RoadToolState } from "../tools/road-tool";
@@ -29,7 +30,7 @@ import type { PlanItemReadout } from "./plan-lines";
 import type { TrafficWay } from "../protocol/traffic-load";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, PlanModeState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, RoundaboutToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -122,6 +123,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_ZONE_TOOL,
   ...INITIAL_LANDMARK_TOOL,
   ...INITIAL_INTERCHANGE_TOOL,
+  ...INITIAL_ROUNDABOUT_TOOL,
   ...INITIAL_PLAN_MODE,
 }));
 
@@ -405,6 +407,22 @@ export function setInterchangeHover(hover: InterchangeHoverReadout | null): void
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.hover === hover.hover) return;
   useInterchangeHover.setState({ hover });
+}
+
+/** What the roundabout tool shows by the pointer with no draft open (M5.6-16): the ring that fits there, or why none does. */
+export interface RoundaboutHoverReadout {
+  x: number;
+  y: number;
+  hover: RoundaboutHover;
+}
+
+export const useRoundaboutHover = create<{ hover: RoundaboutHoverReadout | null }>(() => ({ hover: null }));
+
+export function setRoundaboutHover(hover: RoundaboutHoverReadout | null): void {
+  const current = useRoundaboutHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.hover === hover.hover) return;
+  useRoundaboutHover.setState({ hover });
 }
 
 export const useLandmarkHover = create<{ hover: LandmarkHoverReadout | null }>(() => ({ hover: null }));
