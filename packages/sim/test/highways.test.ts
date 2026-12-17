@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONNECTION_BALANCE,
   HIGHWAY_SIDE,
+  SAME_LEVEL_HIGHWAYS,
   LEVEL_ELEVATED_1,
   LEVEL_GROUND,
   LEVEL_TUNNEL,
@@ -140,20 +141,20 @@ describe("the highway", () => {
     expect(state.roads.segLevelA[over[0] ?? -1]).toBe(LEVEL_ELEVATED_1);
   });
 
-  it("may end on a node of any road, and meets another highway anywhere", () => {
+  it("may end on a node of any road, but not on another highway at one level", () => {
     const state = withHighway();
     // A street from the highway's end: the highway ends on a node of the street.
     ok(state, "BuildRoad", road([4600, 4500], [4600, 4300]));
     // A highway ending on a street's side.
     ok(state, "BuildRoad", road([4800, 4300], [4800, 4700]));
     ok(state, "BuildRoad", road([4700, 4700], [4800, 4500], "highway"));
-    // A highway joining the first one's side.
-    ok(state, "BuildRoad", road([4200, 4900], [4200, 4500], "highway"));
-    expect(segmentsOfType(state, HIGHWAY)).toHaveLength(4);
+    // A highway joining the first one's side at one level is refused, and names the interchange tool (M5.6-14).
+    expect(refused(state, "BuildRoad", road([4200, 4900], [4200, 4500], "highway"))).toBe(SAME_LEVEL_HIGHWAYS);
+    expect(segmentsOfType(state, HIGHWAY)).toHaveLength(2);
     // A highway continuing through the node a street already joins would carry that street on its length.
     expect(refused(state, "BuildRoad", road([4600, 4500], [4600, 4900], "highway"))).toBe(HIGHWAY_SIDE);
     // Nor may a highway cross a street at grade.
-    expect(refused(state, "BuildRoad", road([4700, 4600], [5000, 4600], "highway"))).toBe(HIGHWAY_SIDE);
+    expect(refused(state, "BuildRoad", road([4770, 4600], [5000, 4600], "highway"))).toBe(HIGHWAY_SIDE);
   });
 
   it("holds an upgrade to the same rule at the nodes it reaches", () => {

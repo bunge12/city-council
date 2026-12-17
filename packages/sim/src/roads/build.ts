@@ -112,6 +112,7 @@ import {
 import { assignTiers } from "./frontage";
 import { NETWORKS_ROAD, nearestNode, roadIndexOf, segmentsInBox } from "./spatial";
 import { heightAt, mapSize, type Terrain } from "../terrain/terrain";
+import { sameLevelHighwaysBroken, type JunctionArm } from "./same-level";
 
 /** A point in a command: metres east and south. */
 export interface BuildPoint {
@@ -361,6 +362,14 @@ export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end
 /** The same for a one-way highway, which joins one carriageway at a merge as a ramp does (M5.6-04). */
 export const ONE_WAY_HIGHWAY_ACROSS = "A one-way highway may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
 
+/**
+ * Why a new highway may not end on another at one level, nor cross one
+ * there (M5.6-14, the project owner's rule of 15 December 2026): that leaves
+ * a slab of asphalt where ramps belong. A junction that already stands is
+ * left as it is; the interchange tool replaces it with a trumpet.
+ */
+export const SAME_LEVEL_HIGHWAYS = "Two highways may not meet at one level: end the new highway on the other with the interchange tool's Make interchange, which builds the ramps instead";
+
 /** Why a highway, a one-way highway or a highway ramp may not join a roundabout's ring, nor a ring one of them (M5.6-11). */
 export const RING_HIGHWAY = "A highway or a highway ramp may not join a roundabout";
 
@@ -392,6 +401,64 @@ function twoWayHighway(net: HasRoadTypes, type: number): boolean {
 /** Whether road type number `type` in `net` is a highway ramp, which the highway rule lets join a highway anywhere (M5-26): of the ramp kind, built-in or custom (M5.6-06). */
 export function isHighwayRampType(net: HasRoadTypes, type: number): boolean {
   return roadTypeOf(net, type)?.kind === "highwayRamp";
+}
+
+/** A highway's kind for the same-level rule (M5.6-14). */
+function armKind(net: HasRoadTypes, type: number): JunctionArm["kind"] {
+  if (!isHighwayType(net, type)) return "other";
+  return twoWayHighway(net, type) ? "twoWay" : "oneWay";
+}
+
+/** The unit vector from (x, z) toward (tx, tz), or null where they meet. */
+function toward(x: number, z: number, tx: number, tz: number): { x: number; z: number } | null {
+  const dx = tx - x;
+  const dz = tz - z;
+  const len = Math.sqrt(dx * dx + dz * dz);
+  return len > 0 ? { x: dx / len, z: dz / len } : null;
+}
+
+/**
+ * The arms of the roads standing at `node`, each read toward its control
+ * point, which a straight segment has at its middle. `typeOf` gives each
+ * segment's type, so an upgrade can ask about the types it would set.
+ */
+export function standingArms(net: RoadNetwork, node: number, typeOf: (seg: number) => number): JunctionArm[] {
+  const x = net.nodeX[node] ?? 0;
+  const z = net.nodeZ[node] ?? 0;
+  const arms: JunctionArm[] = [];
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const d = toward(x, z, net.segCX[seg] ?? 0, net.segCZ[seg] ?? 0);
+    if (d) arms.push({ kind: armKind(net, typeOf(seg)), ...d });
+  }
+  return arms;
+}
+
+/**
+ * The arms at stop `i` of a new road of type `type` once it is built: the
+ * roads at its node, both pieces of each segment it splits, and the new
+ * road's own one or two pieces, each read toward the stop next to it.
+ */
+function stopArms(net: RoadNetwork, type: number, stops: PlanStop[], i: number): JunctionArm[] {
+  const stop = stops[i] as PlanStop;
+  const arms = stop.node !== NONE ? standingArms(net, stop.node, (seg) => net.segType[seg] ?? 0) : [];
+  for (const seg of stop.splits) {
+    const a = net.segA[seg] ?? NONE;
+    const b = net.segB[seg] ?? NONE;
+    const kind = armKind(net, net.segType[seg] ?? 0);
+    for (const end of [a, b]) {
+      const d = toward(stop.x, stop.z, net.nodeX[end] ?? 0, net.nodeZ[end] ?? 0);
+      if (d) arms.push({ kind, ...d });
+    }
+  }
+  const kind = armKind(net, type);
+  for (const j of [i - 1, i + 1]) {
+    const next = stops[j];
+    if (!next) continue;
+    const d = toward(stop.x, stop.z, next.x, next.z);
+    if (d) arms.push({ kind, ...d });
+  }
+  return arms;
 }
 
 /**
@@ -431,6 +498,9 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
       const across = through && joinsOneCarriageway(net, type.index) ? type.index : stop.splits.map((seg) => net.segType[seg] ?? 0).find((t) => joinsOneCarriageway(net, t));
       if (across !== undefined) return isHighwayRampType(net, across) ? RAMP_ACROSS : ONE_WAY_HIGHWAY_ACROSS;
     }
+    // A new highway may not end on, or cross, another at one level (M5.6-14). Only a stop the new road makes is checked:
+    // the junctions already standing, in saved cities too, are the interchange tool's to replace.
+    if (isHighwayType(net, type.index) && sameLevelHighwaysBroken(stopArms(net, type.index, stops, i))) return SAME_LEVEL_HIGHWAYS;
   }
   return null;
 }

@@ -53,7 +53,8 @@
 import { ROAD_BUILD, type RoadType } from "./balance";
 import { roadTypeAt, roadTypeById, roadTypeOf, type RoadTypeTable } from "./types";
 import { bridgeDeckLevel } from "./bridge";
-import { HIGHWAY_SIDE, RING_GROUND, RING_HIGHWAY, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, rampProblem, ringJunctionBroken, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
+import { HIGHWAY_SIDE, RING_GROUND, RING_HIGHWAY, SAME_LEVEL_HIGHWAYS, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, rampProblem, ringJunctionBroken, sampleGround, snapToGrid, splitSegment, standingArms, type Sample } from "./build";
+import { sameLevelHighwaysBroken } from "./same-level";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
@@ -695,6 +696,10 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
     }
     if (ringJunctionBroken(rings, highways + ramps)) return RING_HIGHWAY;
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
+    // Nor may an upgrade make two highways meet at one level where they did not (M5.6-14): a junction that already broke the rule,
+    // in a city saved before it, keeps its upgrades.
+    const after = standingArms(net, node, (seg) => (reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0)));
+    if (sameLevelHighwaysBroken(after) && !sameLevelHighwaysBroken(standingArms(net, node, (seg) => net.segType[seg] ?? 0))) return SAME_LEVEL_HIGHWAYS;
   }
   return null;
 }

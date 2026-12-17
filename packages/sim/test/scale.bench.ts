@@ -10,7 +10,7 @@
 // also times the zoning cells: generating all of them, and keeping them
 // current through one BuildRoad. Since M2-04, one ZoneCells at the cap.
 
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { collect, hold } from "./budget";
 import { budgetFigure } from "../src/budgets";
 import {
@@ -45,6 +45,7 @@ import {
   type ZoneCellsPayload,
 } from "../src/index";
 import { loadScaleCity } from "./scale-fixture";
+import { beforeTheRule } from "./same-level-rule";
 import { blockById, blockIndexOf, buildBlockIndex, listBlocks } from "../src/roads/blocks";
 import { buildRoad, type RoadPlan } from "../src/roads/build";
 import { buildRoadGrid, checkRoadGrid } from "../src/roads/grid";
@@ -54,6 +55,9 @@ import { diamondInterchange } from "../src/roads/interchange";
 import { ROAD_BUILD } from "../src/roads/balance";
 import { terrainOf } from "../src/terrain/cache";
 import { buildCellIndex, settleCells, stepCells, syncCells } from "../src/zoning/cell-index";
+
+// The trumpet case builds a highway ending on another at one level, as a city saved before M5.6-14 could (#825).
+vi.mock("../src/roads/same-level", async (importOriginal) => (await import("./same-level-rule")).sameLevelRuleMock(await importOriginal()));
 
 const LINE = 96;
 const SPAN = 6 * LINE;
@@ -484,7 +488,8 @@ test("draftInterchange on the 30,000 segment city", async ({ bench, annotate }) 
   send("BuildRoad", { from: { x: tee - 700, z: centre }, to: { x: tee - 600, z: centre }, type: "highway", level: "ground", toLevel: "elevated1" });
   send("BuildRoad", { from: { x: tee - 600, z: centre }, to: { x: tee + 600, z: centre }, type: "highway", level: "elevated1", toLevel: "elevated1" });
   send("BuildRoad", { from: { x: tee + 700, z: centre }, to: { x: tee + 600, z: centre }, type: "highway", level: "ground", toLevel: "elevated1" });
-  send("BuildRoad", { from: { x: tee, z: centre }, to: { x: tee, z: centre + 600 }, type: "highway", level: "elevated1", toLevel: "elevated1" });
+  // A highway ending on another at one level is refused since M5.6-14: built as a city saved before it was.
+  beforeTheRule(() => send("BuildRoad", { from: { x: tee, z: centre }, to: { x: tee, z: centre + 600 }, type: "highway", level: "elevated1", toLevel: "elevated1" }));
   send("BuildRoad", { from: { x: tee, z: centre + 700 }, to: { x: tee, z: centre + 600 }, type: "highway", level: "ground", toLevel: "elevated1" });
   const trumpet = draftInterchange(city, tee, centre, { cross: "over" });
   if (!trumpet.ok) throw new Error(`no trumpet fits on the scale city's highways: ${trumpet.reason}`);

@@ -122,6 +122,7 @@ interface AmbienceReport {
 }
 declare const window: {
   cityCouncil: {
+    sendCommand(type: string, payload?: unknown): Promise<{ ok: boolean; reason?: string }>;
     saves: { status: { city: { id: string }; loadedFrom: string; loadedTick: number } | null };
     downloadCity(): Promise<{ hash: string; tick: number }>;
     holdClock(): Promise<number>;
@@ -407,7 +408,8 @@ async function saveAndReload(page: Page): Promise<void> {
 
 const GAP_MIDDLE = (OFFICES_SOUTH + TOWERS_Z) / 2;
 /** The highway's line, east from the stub's end: where it is raised, where it is lowered again, and where it lands on the far street. */
-const START: [number, number] = [STUB.x, HIGHWAY_Z];
+/** Where the short ramp off the fixture's highway ends, and the player's highway carries on from it (step 6). */
+const START: [number, number] = [STUB.x + 30, HIGHWAY_Z];
 const RAISED: [number, number] = [STUB.x + 200, HIGHWAY_Z];
 const LOWERED: [number, number] = [OVER_X + 80, HIGHWAY_Z];
 const LANDS: [number, number] = [FAR_X, HIGHWAY_Z];
@@ -661,6 +663,9 @@ for (const variant of [
     });
 
     await test.step("6. with the highway milestone credited, a highway in from the outside connection, raised while drawing: the cursor shows its height and the preview its ramp; it passes over a street and comes down on a ramp onto the street beyond, at the price shown; its cells cannot be zoned", async () => {
+      // Since M5.6-14 a highway may not end on another at one level, so a short ramp off the fixture's highway comes first.
+      const ramp = await page.evaluate(([x0, x1, z]) => window.cityCouncil.sendCommand("BuildRoad", { from: { x: x0, z }, to: { x: x1, z }, type: "highwayRamp" }), [STUB.x, START[0], HIGHWAY_Z] as const);
+      expect(ramp.ok, ramp.reason).toBe(true);
       const stubs = highwayLevels((await mirror(page)).roads);
       const readout = page.locator("#road-readout");
       await look(page, RAISED[0], HIGHWAY_Z, 170, 1.5, 0.9);

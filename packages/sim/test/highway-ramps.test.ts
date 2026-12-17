@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   HIGHWAY_SIDE,
+  SAME_LEVEL_HIGHWAYS,
   LEVEL_ELEVATED_1,
   LEVEL_GROUND,
   MILESTONES,
@@ -169,13 +170,15 @@ describe("the highway rule with ramps", () => {
     expect(segmentsOfType(state, HIGHWAY)).toHaveLength(1);
   });
 
-  it("refuses an upgrade of a ramp on a highway's length to a street, and allows one to a highway", () => {
+  it("refuses an upgrade of a ramp on a highway's length to a street or a highway, and allows one to a one-way highway", () => {
     const state = withHighway();
     ok(state, "BuildRoad", road([4300, 4500], [4300, 4200], "highwayRamp"));
     const [ramp] = segmentsOfType(state, RAMP);
     expect(refused(state, "UpgradeRoad", { segments: [ramp], type: "street" })).toBe(HIGHWAY_SIDE);
     expect(refused(state, "UpgradeRoad", { segments: [ramp], type: "oneWay" })).toBe(HIGHWAY_SIDE);
-    ok(state, "UpgradeRoad", { segments: [ramp], type: "highway" });
+    // A highway there would meet the other at one level (M5.6-14); a one-way highway merges as the ramp did.
+    expect(refused(state, "UpgradeRoad", { segments: [ramp], type: "highway" })).toBe(SAME_LEVEL_HIGHWAYS);
+    ok(state, "UpgradeRoad", { segments: [ramp], type: "highwayOneWay" });
     expect(segmentsOfType(state, RAMP)).toHaveLength(0);
   });
 

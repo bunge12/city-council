@@ -453,7 +453,7 @@ export { ROAD_KIND_UNLOCKS } from "./progression/balance";
 export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";
-export { HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, RING_HIGHWAY, isRingType, planRoad, snapToGrid } from "./roads/build";
+export { HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, RING_HIGHWAY, SAME_LEVEL_HIGHWAYS, isRingType, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
 export type { Box, Quad, QuadNearest } from "./roads/curve";
