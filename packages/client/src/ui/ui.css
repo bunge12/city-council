@@ -1610,6 +1610,12 @@ kbd {
   color: var(--bad-ink);
 }
 
+/* Make interchange (M5.6-14): the way through a refusal, so it reads as the next step and not more of the refusal. */
+.road-readout .offer {
+  margin-top: 4px;
+  font-weight: var(--weight-strong);
+}
+
 .road-readout .angle,
 .road-readout .split,
 .road-readout .offset,

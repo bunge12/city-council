@@ -30,13 +30,13 @@ import type { PlanItemInput } from "../plans/commands";
 import { rehearseItemInputs } from "../plans/preview";
 import type { SimState } from "../state";
 import { ROAD_BUILD, ROAD_TYPES } from "./balance";
-import { cosDegrees, snapToGrid } from "./build";
+import { cosDegrees, snapToGrid, type BuildRoadPayload } from "./build";
 import { BUILD_LEVELS, levelOffset } from "./levels";
 import { planSection } from "./edit";
 import { NETWORK_ROAD, curveLength, isNode, isSegment, segmentsAt, type RoadNetwork } from "./network";
-import { minRadius, nearestOnQuad, segmentQuad } from "./curve";
+import { minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import { NETWORKS_ROAD, roadIndexOf, segmentsInBox } from "./spatial";
-import { roadTypeOf } from "./types";
+import { roadTypeById, roadTypeOf } from "./types";
 
 /** The interchange balance file, as the generator reads it. */
 export interface InterchangeBalance {
@@ -116,6 +116,14 @@ export interface InterchangeOptions {
   loop?: "left" | "right";
   /** Whether a trumpet's two ramps across the through highway pass over or under it. Over for a highway on the ground, under for a raised one, if left out. */
   cross?: "over" | "under";
+  /**
+   * A highway not yet built that ends on another at one level, as the road
+   * tool would send it (M5.6-14's "Make interchange"). The generator drafts a
+   * trumpet or a directional T where it ends, as if it stood, and puts it in
+   * the draft as its first item, ending where the ramps meet it, in place of a
+   * cut back: the junction is never built. The point drafted at is ignored.
+   */
+  road?: BuildRoadPayload;
 }
 
 /** Where a highway ends on another at one level, as the generator read it. */
@@ -134,6 +142,8 @@ export interface InterchangeJunction {
   bz: number;
   /** The level both are at. */
   level: number;
+  /** For a highway not yet built (`InterchangeOptions.road`), its type; then `node` and `ending` are -1. */
+  planned?: string;
 }
 
 /** Where a highway crosses a road, as the generator read it. */
@@ -412,6 +422,7 @@ const TRUMPET_WORDS: Readonly<Record<string, string>> = {
   farExit: "ramp off the through highway's far side",
   farEntry: "ramp onto the through highway's far side",
   cut: "cut back of the ending highway",
+  highway: "new highway",
 };
 
 /** The direction of segment `seg` away from node `node`, along its chord, a unit vector. */
@@ -422,6 +433,55 @@ export function awayFrom(net: RoadNetwork, seg: number, node: number): { x: numb
   const dz = fromA ? c.bz - c.az : c.az - c.bz;
   const l = Math.sqrt(dx * dx + dz * dz);
   return { x: dx / l, z: dz / l };
+}
+
+/**
+ * Where highway `road`, not yet built, would end on another at one level,
+ * read as `readJunction` reads one that stands: the through highway is the
+ * one its end lands on, within the build's merge distance, and the ending
+ * highway's direction is the road's own leaving its end. Or why it is not
+ * such a junction.
+ */
+export function readPlannedJunction(net: RoadNetwork, road: BuildRoadPayload): InterchangeJunction | string {
+  const type = roadTypeById(net, road.type);
+  if (!type || type.kind !== "highway") return "Only a highway ends on another in an interchange";
+  const { from, to, control } = road;
+  if (![from.x, from.z, to.x, to.z, control?.x ?? 0, control?.z ?? 0].every(Number.isFinite)) return "The new highway needs points with a finite x and z";
+  const level = BUILD_LEVELS[road.toLevel ?? road.level ?? "ground"];
+  if (level === undefined) return "The new highway ends at no level the game has";
+  const r = ROAD_BUILD.mergeDistance;
+  let best: { seg: number; t: number; x: number; z: number; d2: number } | null = null;
+  for (const seg of segmentsInBox(roadIndexOf(net), to.x - r, to.z - r, to.x + r, to.z + r, NETWORKS_ROAD)) {
+    if (kindOf(net, seg) !== "highway") continue;
+    const near = nearestOnQuad(segmentQuad(net, seg), to.x, to.z);
+    if (near.d2 > r * r || (best !== null && near.d2 >= best.d2)) continue;
+    best = { seg, t: near.t, x: near.x, z: near.z, d2: near.d2 };
+  }
+  if (best === null) return "The new highway does not end on another highway";
+  const { seg } = best;
+  const q = segmentQuad(net, seg);
+  // At a node the through highway is the two highways that meet there; along a segment, that segment both ways.
+  const atEnd = (best.t <= 0 ? net.segA[seg] : best.t >= 1 ? net.segB[seg] : undefined) ?? -1;
+  let through: [number, number] = [seg, seg];
+  let x = best.x;
+  let z = best.z;
+  if (atEnd >= 0) {
+    const at = segmentsAt(net, atEnd).filter((s) => net.segNetwork[s] === NETWORK_ROAD);
+    if (at.length !== 2 || at.some((s) => kindOf(net, s) !== "highway")) return "The new highway does not end on a highway running through";
+    through = [at[0] ?? seg, at[1] ?? seg];
+    x = net.nodeX[atEnd] ?? x;
+    z = net.nodeZ[atEnd] ?? z;
+  }
+  const levelThere = best.t <= 0.5 ? net.segLevelA[seg] : net.segLevelB[seg];
+  if (net.segLevelA[seg] !== net.segLevelB[seg] || levelThere !== level) return "The new highway does not meet the other at its level";
+  // The through highway's direction there, and the new one's leaving the junction.
+  const tx = 2 * (1 - best.t) * (q.cx - q.ax) + 2 * best.t * (q.bx - q.cx);
+  const tz = 2 * (1 - best.t) * (q.cz - q.az) + 2 * best.t * (q.bz - q.cz);
+  const h = norm(tx, tz);
+  const back = control ?? from;
+  const b = norm(back.x - to.x, back.z - to.z);
+  if (!Number.isFinite(h.x) || !Number.isFinite(b.x)) return "The new highway does not end on another highway";
+  return { node: -1, x, z, through, hx: h.x, hz: h.z, ending: -1, bx: b.x, bz: b.z, level, planned: road.type };
 }
 
 /**
@@ -506,6 +566,53 @@ function crossLevel(level: number, cross: "over" | "under"): string | null {
 }
 
 /**
+ * A highway not yet built, `road`, drawn only from its start to `land` back
+ * from its end along it, where a trumpet's ramps meet it: the item and that
+ * point. It must run straight for those last `land` metres, within a metre,
+ * as a standing ending highway must. A reason names "{noun}" for the
+ * template's own name.
+ */
+function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInput; end: Pt } | string {
+  const { from, to } = road;
+  const control = road.control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
+  const q: Quad = { ax: from.x, az: from.z, cx: control.x, cz: control.z, bx: to.x, bz: to.z };
+  // Walked back from its end in steps of about a metre: the parameter `land` along it from there.
+  const total = curveLength(q.ax, q.az, q.cx, q.cz, q.bx, q.bz);
+  if (total < land + ROAD_BUILD.minLength) return `The new highway is too short for {noun}: it needs ${Math.ceil(land + ROAD_BUILD.minLength)} m`;
+  const steps = Math.max(16, Math.ceil(total));
+  let walked = 0;
+  let t = 1;
+  let prev = quadPoint(q, 1);
+  for (let k = steps - 1; k >= 0; k--) {
+    const next = quadPoint(q, k / steps);
+    const d = Math.sqrt((next.x - prev.x) * (next.x - prev.x) + (next.z - prev.z) * (next.z - prev.z));
+    if (walked + d >= land) {
+      t = (k + (1 - (land - walked) / d)) / steps;
+      break;
+    }
+    walked += d;
+    t = k / steps;
+    prev = next;
+  }
+  const at = quadPoint(q, t);
+  const end = { x: snapToGrid(at.x), z: snapToGrid(at.z) };
+  // Straight from there to the junction, within a metre.
+  const dx = to.x - end.x;
+  const dz = to.z - end.z;
+  const length = Math.sqrt(dx * dx + dz * dz);
+  for (let k = 1; k < 16; k++) {
+    const p = quadPoint(q, t + ((1 - t) * k) / 16);
+    if (Math.abs((p.x - end.x) * dz - (p.z - end.z) * dx) / length > 1) return `The new highway must run straight for its last ${land} m to end in {noun}`;
+  }
+  const item: PlanItemInput = { kind: "road", from: point(from.x, from.z), to: point(end.x, end.z), type: road.type, levels: [road.level ?? "ground", road.toLevel ?? road.level ?? "ground"] };
+  if (road.control) {
+    const c = subControl(q, 0, t);
+    item.control = point(c.x, c.z);
+  }
+  return { item, end };
+}
+
+/**
  * The trumpet at junction `j`, or why it does not fit.
  *
  * Laid out in a frame of its own: x along the through highway the way its
@@ -541,7 +648,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const land = options.land ?? t.land;
   if (!Number.isFinite(land) || land < t.min || land > t.max) return `${what}'s ramps meet the ending highway between ${t.min} and ${t.max} m from the junction`;
   if (leave !== undefined && !(leave > 0 && Number.isFinite(leave))) return `${what}'s slip ramps leave the through highway a distance from the ending highway, in metres`;
-  for (const s of [...j.through, j.ending]) if (roadTypeOf(net, net.segType[s] ?? 0)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
+  for (const s of j.ending < 0 ? j.through : [...j.through, j.ending]) if (roadTypeOf(net, net.segType[s] ?? 0)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
   const cos = j.hx * j.bx + j.hz * j.bz;
   if (cos > maxCosine + COSINE_SLACK || cos < -maxCosine - COSINE_SLACK) return `The highways meet at less than 60 degrees: ${noun} needs them to meet at 60 to 120`;
   const flat = LEVEL_NAMES[j.level];
@@ -556,11 +663,21 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const toWorld = (p: Pt): Pt => point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
 
   // Where the ending highway is cut back to: `land` along it, through any joints, cut where the plan's own cut would fall.
+  // A highway not yet built is drawn only as far as that instead.
   const cut: PlanItemInput[] = [];
+  let end: Pt | null = null;
+  if (j.planned !== undefined) {
+    const road = options.road;
+    if (!road) return `${what} for a highway not yet built needs the highway`;
+    if (roadTypeById(net, j.planned)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
+    const drawn = plannedStem(road, land);
+    if (typeof drawn === "string") return drawn.replace("{noun}", noun);
+    cut.push(drawn.item);
+    end = drawn.end;
+  }
   let node = j.node;
   let seg = j.ending;
   let travelled = 0;
-  let end: Pt | null = null;
   for (let guard = 0; guard < 64 && end === null; guard++) {
     const c = chord(net, seg);
     const length = Math.sqrt((c.bx - c.ax) * (c.bx - c.ax) + (c.bz - c.az) * (c.bz - c.az));
@@ -626,7 +743,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const reach = Math.max(-lo, hi);
   const through = straightProblem(net, j, e.x, e.z, lo - margin, hi + margin, reach, "highway", j.level, "through highway");
   if (through) return through;
-  const stem = straightProblem(net, j, bWorld.x, bWorld.z, 0, land + margin, land, "highway", j.level, "ending highway");
+  const stem = j.planned === undefined ? straightProblem(net, j, bWorld.x, bWorld.z, 0, land + margin, land, "highway", j.level, "ending highway") : null;
   if (stem) return stem;
 
   const keep = options.keep ?? TRUMPET_RAMPS;
@@ -634,7 +751,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const kept = TRUMPET_RAMPS.filter((name) => keep.includes(name));
   if (kept.length === 0) return `${what} needs at least one ramp`;
   const items: PlanItemInput[] = [...cut];
-  const names: string[] = cut.map(() => "cut");
+  const names: string[] = cut.map(() => (j.planned === undefined ? "cut" : "highway"));
   for (const name of kept) {
     for (const piece of ramps[name]) {
       const item: PlanItemInput = { kind: "road", from: toWorld(piece.from), to: toWorld(piece.to), type: "highwayRamp", levels: piece.levels };
@@ -1193,8 +1310,17 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
   const template = options.template;
   if (template !== undefined && template !== "diamond" && template !== "trumpet" && template !== "directionalT" && template !== "cloverleaf")
     return refuse(`There is no interchange template "${String(template)}"`);
-  const forT = template === "trumpet" || template === "directionalT";
-  const junction = readJunction(state.roads, x, z);
+  const forT = template === "trumpet" || template === "directionalT" || options.road !== undefined;
+  if (options.road !== undefined && (template === "diamond" || template === "cloverleaf")) return refuse("A highway not yet built ends on another in a trumpet or a directional T");
+  if (options.road !== undefined) {
+    // Drawn from the other highway outward, it is read the other way round: the end on the other is the junction.
+    const road = options.road;
+    if (typeof readPlannedJunction(state.roads, road) === "string") {
+      const back: BuildRoadPayload = { ...road, from: road.to, to: road.from, level: road.toLevel ?? road.level ?? "ground", toLevel: road.level ?? "ground" };
+      if (typeof readPlannedJunction(state.roads, back) !== "string") options = { ...options, road: back };
+    }
+  }
+  const junction = options.road !== undefined ? readPlannedJunction(state.roads, options.road) : readJunction(state.roads, x, z);
   let trumpetRefusal: string | null = null;
   if (typeof junction !== "string" && template !== "diamond" && template !== "cloverleaf") {
     // The trumpet is the default for a T; the directional T where asked for, or where the trumpet does not fit.
@@ -1206,6 +1332,7 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
       const plain: InterchangeOptions = {};
       if (options.cross !== undefined) plain.cross = options.cross;
       if (options.loop !== undefined) plain.loop = options.loop;
+      if (options.road !== undefined) plain.road = options.road;
       if (draftTrumpet(state, junction, plain, other).ok) drafted.fits = ["trumpet", "directionalT"];
       return drafted;
     }

@@ -35,6 +35,7 @@ import {
   type InterchangeOptions,
   type InterchangeResult,
   type InterchangeTemplate,
+  type BuildRoadPayload,
   type PlanRoadInput,
   type PlanView,
   type SimState,
@@ -55,6 +56,11 @@ export interface InterchangeDraftState {
   land: number | null;
   /** The ramps left out, by name (`DIAMOND_RAMPS`, `TRUMPET_RAMPS`). */
   drop: readonly string[];
+  /**
+   * A highway drawn with the road tool to end on another at its level, not
+   * built: Make interchange drafts the T for it, the highway its first item.
+   */
+  road?: BuildRoadPayload;
 }
 
 /** The interchange tool's part of the UI store. */
@@ -108,6 +114,7 @@ export function optionsOf(d: InterchangeDraftState): InterchangeOptions {
   const options: InterchangeOptions = { template: d.template };
   if (d.leave !== null) options.leave = d.leave;
   if (d.land !== null) options.land = d.land;
+  if (d.road !== undefined) options.road = d.road;
   if (d.drop.length > 0) options.keep = rampsOf(d.template).filter((r) => !d.drop.includes(r)) as NonNullable<InterchangeOptions["keep"]>;
   return options;
 }
@@ -349,6 +356,36 @@ export class InterchangeToolController {
     this.lastGoodLengths = { leave: null, land: null };
     // The draft is shown and priced in the plan panel, which opens with the Plan switch.
     this.host.set({ interchangeDraft: { x: at.x, z: at.z, template: hover.draft.template, leave: null, land: null, drop: [] }, interchangeNote: null, planOn: true });
+  }
+
+  /**
+   * Make interchange: the road tool's highway `road`, refused for ending on
+   * another at its level, drafted as a trumpet or a directional T with this
+   * tool, which it turns on with the draft open. Null when it did, or why
+   * no interchange fits there.
+   */
+  makeFor(road: BuildRoadPayload): string | null {
+    const city = this.host.city();
+    if (!city) return "The city has not loaded yet";
+    if (this.lock() !== null) return this.lock();
+    // A draft being stored as the tool was left would land after this one and drop it.
+    if (this.host.get().interchangeBusy) return "The last interchange draft is still being stored";
+    const result = draftInterchange(asState(city), road.to.x, road.to.z, { road });
+    if (!result.ok) return result.reason;
+    const at = anchorOf(result);
+    this.lastGood = result;
+    this.lastGoodLengths = { leave: null, land: null };
+    this.host.set({
+      tool: "interchange",
+      interchangeDraft: { x: at.x, z: at.z, template: result.template, leave: null, land: null, drop: [], road },
+      interchangeNote: null,
+      roadStart: null,
+      roadControl: null,
+      roadChain: 0,
+      roadNote: null,
+      planOn: true,
+    });
+    return null;
   }
 
   /** The generator's answer for the draft open, on the copy as it is now, or null with none open. */

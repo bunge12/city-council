@@ -1,6 +1,6 @@
 import { levelOffset } from "@city-council/sim";
 import { SNAP } from "../tools/config";
-import { LEVEL_LABELS, laneLines, levelValue } from "../tools/road-tool";
+import { LEVEL_LABELS, laneLines, levelValue, offersInterchange } from "../tools/road-tool";
 import type { Snap } from "../tools/snap";
 import { formatClears, formatMoneyShort } from "./format";
 import { useRoadHover } from "./store";
@@ -157,7 +157,17 @@ export function RoadReadout() {
           {clears}
         </div>
       )}
-      {reason !== null && <div className="reason" id="road-reason">{reason}</div>}
+      {reason !== null && (
+        <div className="reason" id="road-reason">
+          {/* The sim's reason names the road tool; drawing with it already, the offer below says the rest. */}
+          {offersInterchange(preview) ? "Two highways may not meet at one level." : reason}
+        </div>
+      )}
+      {offersInterchange(preview) && (
+        <div className="offer" id="road-make-interchange">
+          Click: Make interchange, with ramps in place of the junction
+        </div>
+      )}
     </div>
   );
 }

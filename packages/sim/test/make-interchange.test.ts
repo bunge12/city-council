@@ -1,0 +1,236 @@
+// Make interchange (M5.6-14, #825): a highway drawn to end on another at one
+// level is refused, and the interchange tool drafts a trumpet or a
+// directional T for it instead, the new highway its first item, drawn only
+// as far as where the ramps meet it. These tests draft for a highway not yet
+// built and build the draft as a plan.
+
+import { writeFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  BALANCE_STAMP,
+  creditMilestones,
+  createState,
+  fundCity,
+  hashState,
+  SAME_LEVEL_HIGHWAYS,
+  TRUMPET_RAMPS,
+  createBareState,
+  draftInterchange,
+  planItems,
+  previewPlan,
+  step,
+  type BuildRoadPayload,
+  type Command,
+  type CommandResult,
+  type InterchangeDraft,
+  type InterchangeOptions,
+  type SimState,
+} from "../src/index";
+import { findRoute, routingGraphOf } from "../src/roads/routing";
+import { NONE, isNode, nodeIdLimit, type RoadNetwork } from "../src/roads/network";
+import { credited } from "./credited";
+import { funded } from "./funds";
+import { submit } from "./seen-ends";
+import fixtureJson from "./fixtures/replay/make-interchange.json";
+import { expectReplay, type ReplayFixture } from "./replay-helper";
+
+const [X, Z] = [5500, 1500];
+let seq = 0;
+const command = (type: string, payload: unknown, playerId = "p1"): Command => ({ seq: ++seq, playerId, type, payload });
+
+function run(state: SimState, c: Command): CommandResult {
+  const result = submit(state, c);
+  if (!result.ok) return result;
+  step(state);
+  while (state.pending.length > 0) step(state);
+  return result;
+}
+
+function ok(state: SimState, c: Command, what = c.type): void {
+  expect(run(state, c), what).toEqual({ ok: true });
+}
+
+/** A highway west to east through (X, Z), 1,500 m each side. */
+function through(): SimState {
+  const state = credited(funded(createBareState(2026)));
+  ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
+  return state;
+}
+
+/** A new highway from `length` out at `angle` degrees to the through highway at (X + dx, Z). */
+function drawn(angle: number, length = 1200, dx = 0): BuildRoadPayload {
+  const rad = (angle * Math.PI) / 180;
+  return { from: { x: Math.round(X + dx + length * Math.cos(rad)), z: Math.round(Z + length * Math.sin(rad)) }, to: { x: X + dx, z: Z }, type: "highway" };
+}
+
+function draft(state: SimState, road: BuildRoadPayload, options: InterchangeOptions = {}): InterchangeDraft {
+  const result = draftInterchange(state, road.to.x, road.to.z, { road, ...options });
+  if (!result.ok) expect.fail(result.reason);
+  return result;
+}
+
+function buildDraft(state: SimState, d: InterchangeDraft): void {
+  ok(state, command("CreatePlan", { name: "Interchange" }));
+  const plan = state.plans.planFlags.length - 1;
+  ok(state, command("AddPlanItems", { plan, items: d.items }));
+  const items = planItems(state.plans, plan);
+  const preview = previewPlan(state, plan, items);
+  if (!preview.ok) expect.fail(preview.reason);
+  expect(preview.items.map((i) => i.reason)).toEqual(d.items.map(() => null));
+  ok(state, command("BuildPlan", { plan, items }));
+}
+
+function nodeNear(net: RoadNetwork, x: number, z: number): number {
+  for (let n = 0; n < nodeIdLimit(net); n++) {
+    const dx = (net.nodeX[n] ?? 0) - x;
+    const dz = (net.nodeZ[n] ?? 0) - z;
+    if (isNode(net, n) && dx * dx + dz * dz <= 25) return n;
+  }
+  return NONE;
+}
+
+/** That both ends of the through highway and the new highway's far end reach each other. */
+function routes(state: SimState, far: { x: number; z: number }): void {
+  const net = state.roads;
+  const ends = [nodeNear(net, X - 1500, Z), nodeNear(net, X + 1500, Z), nodeNear(net, far.x, far.z)];
+  for (const n of ends) expect(n).not.toBe(NONE);
+  const graph = routingGraphOf(net);
+  for (const a of ends) for (const b of ends) if (a !== b) expect(findRoute(graph, a, b).ok, `${a} to ${b}`).toBe(true);
+}
+
+describe("Make interchange for a highway not yet built", () => {
+  it("is what BuildRoad's refusal points to", () => {
+    const state = through();
+    expect(run(state, command("BuildRoad", drawn(90)))).toEqual({ ok: false, reason: SAME_LEVEL_HIGHWAYS });
+  });
+
+  it.each([60, 90, 120])("drafts a trumpet at %d degrees, the new highway first, and builds it", (angle) => {
+    const state = through();
+    const road = drawn(angle);
+    const d = draft(state, road);
+    expect(d.template).toBe("trumpet");
+    expect(d.fits).toEqual(["trumpet", "directionalT"]);
+    expect(d.names[0]).toBe("highway");
+    expect(d.names.filter((n) => n === "highway")).toHaveLength(1);
+    expect(d.names).not.toContain("cut");
+    expect(new Set(d.names.slice(1))).toEqual(new Set(TRUMPET_RAMPS));
+    const first = d.items[0];
+    expect(first?.kind === "road" && first.from).toEqual(road.from);
+    expect(first?.kind === "road" && first.type).toBe("highway");
+    buildDraft(state, d);
+    routes(state, road.from);
+  });
+
+  it("drafts a directional T where asked, and builds it", () => {
+    const state = through();
+    const road = drawn(90);
+    const d = draft(state, road, { template: "directionalT" });
+    expect(d.template).toBe("directionalT");
+    expect(d.names[0]).toBe("highway");
+    buildDraft(state, d);
+    routes(state, road.from);
+  });
+
+  it("reads a highway drawn from the other outward the other way round", () => {
+    const state = through();
+    const road = drawn(90);
+    const d = draft(state, { ...road, from: road.to, to: road.from });
+    const first = d.items[0];
+    expect(first?.kind === "road" && first.from).toEqual(road.from);
+    buildDraft(state, d);
+    routes(state, road.from);
+  });
+
+  it("drafts where the new highway ends part way along the other", () => {
+    const state = through();
+    const road = drawn(90, 1200, 237);
+    buildDraft(state, draft(state, road));
+    routes(state, road.from);
+  });
+
+  it("drafts the same items for the same highway, and changes nothing", () => {
+    const state = through();
+    const before = JSON.stringify(state.roads.nodeX.slice(0, 8));
+    const a = draft(state, drawn(75));
+    const b = draft(state, drawn(75));
+    expect(b.items).toEqual(a.items);
+    expect(JSON.stringify(state.roads.nodeX.slice(0, 8))).toBe(before);
+  });
+
+  it("refuses a new highway too short, with its reason", () => {
+    const result = draftInterchange(through(), X, Z, { road: drawn(90, 120) });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toMatch(/new highway is too short/);
+  });
+
+  it("refuses a new highway that curves into its end, with its reason", () => {
+    // Square to the other where it meets it, but bending away well inside the ramps' reach.
+    const curved: BuildRoadPayload = { from: { x: X + 600, z: Z + 1200 }, control: { x: X, z: Z + 300 }, to: { x: X, z: Z }, type: "highway" };
+    const result = draftInterchange(through(), X, Z, { road: curved });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toMatch(/must run straight/);
+  });
+
+  it("refuses a road that is not a highway, a highway ending nowhere, a one-way highway and a cloverleaf", () => {
+    const state = through();
+    const reason = (options: InterchangeOptions) => {
+      const r = draftInterchange(state, X, Z, options);
+      return r.ok ? "drafted" : r.reason;
+    };
+    expect(reason({ road: { ...drawn(90), type: "street" } })).toMatch(/Only a highway/);
+    expect(reason({ road: { from: { x: X, z: Z + 1200 }, to: { x: X, z: Z + 300 }, type: "highway" } })).toMatch(/does not end on another/);
+    expect(reason({ road: drawn(90), template: "cloverleaf" })).toMatch(/trumpet or a directional T/);
+    expect(reason({ road: { ...drawn(90), type: "highwayOneWay" } })).not.toBe("drafted");
+  });
+});
+
+const FIXTURE_TREASURY = 1_000_000_000;
+
+/** The fixture's session: a highway, and a second drawn to end on it, built through Make interchange as the client sends it: one CreatePlan with the items, then its build. */
+function playSession(): SimState {
+  seq = 0;
+  const state = createState(2026);
+  fundCity(state, FIXTURE_TREASURY);
+  creditMilestones(state);
+  const at = (tick: number) => {
+    while (state.tick < tick) step(state);
+  };
+  ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
+  at(10);
+  const d = draft(state, drawn(75));
+  ok(state, command("CreatePlan", { name: "Trumpet interchange 1", items: d.items }));
+  const plan = state.plans.planFlags.length - 1;
+  ok(state, command("BuildPlan", { plan }));
+  at(20);
+  return state;
+}
+
+/** Records the fixture again: `WRITE_MAKE_INTERCHANGE_FIXTURE=1 pnpm exec vitest run test/make-interchange.test.ts -t "replay fixture"`. */
+function writeFixture(): void {
+  const state = playSession();
+  const out: ReplayFixture = {
+    description:
+      "Make interchange on seed 2026 (M5.6-14, #825). p1 builds a highway west to east, draws a second to end on it at 75 degrees, which the road tool turns into a trumpet draft with the new highway in it, and builds that draft as one plan.",
+    seed: 2026,
+    untilTick: state.tick,
+    log: state.log,
+    balance: BALANCE_STAMP,
+    hash: hashState(state),
+    treasury: FIXTURE_TREASURY,
+    credited: true,
+  };
+  writeFileSync(new URL("./fixtures/replay/make-interchange.json", import.meta.url), JSON.stringify(out, null, 2) + "\n");
+}
+
+describe("replay fixture make-interchange", () => {
+  it("replays to its recorded hash", () => {
+    if (process.env["WRITE_MAKE_INTERCHANGE_FIXTURE"]) writeFixture();
+    const state = expectReplay(fixtureJson as ReplayFixture);
+    expect(state.log.map((e) => e.type)).toEqual(["BuildRoad", "CreatePlan", "BuildPlan"]);
+    routes(state, drawn(75).from);
+  });
+
+  it("matches the same commands played live", () => {
+    expect(hashState(playSession())).toBe((fixtureJson as ReplayFixture).hash);
+  });
+});

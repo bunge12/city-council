@@ -15,6 +15,7 @@ import {
   planName,
   step,
   submit,
+  terrainOf,
   unlockMilestone,
   type CommandResult,
   type PlanRoadInput,
@@ -22,7 +23,7 @@ import {
 } from "@city-council/sim";
 import { INITIAL_INTERCHANGE_TOOL, InterchangeToolController, draftPlanName, handlesOf, lengthAt, optionsOf, templateName, type InterchangeToolState } from "../src/tools/interchange-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../src/tools/plan-mode";
-import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
+import { INITIAL_ROAD_TOOL, RoadToolController, offersInterchange, previewRoad, type RoadToolState } from "../src/tools/road-tool";
 import { sameLevelT } from "./same-level-saves";
 
 const [X, Z] = [5500, 1500];
@@ -369,5 +370,94 @@ describe("the interchange tool", () => {
     expect(ui().interchangeBusy).toBe(false);
     // The crossing has its diamond now: the generator finds the ramps in the way of another.
     expect(draftInterchange(state, X, Z).ok).toBe(false);
+  });
+});
+
+/** A funded city past the highway's milestone with a highway west to east through (X, Z) on the ground. */
+function throughCity(): SimState {
+  const state = createState(2026);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  state.speed = 0;
+  const r = run(state, "BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" });
+  if (!r.ok) throw new Error(r.reason);
+  return state;
+}
+
+describe("Make interchange (M5.6-14)", () => {
+  const road = { from: { x: X, z: Z + 1200 }, to: { x: X, z: Z }, type: "highway" };
+
+  it("opens the tool on a trumpet draft with the new highway in it, and Build builds both", async () => {
+    const state = throughCity();
+    const { tool, ui, sent } = setUp(state);
+    expect(tool.makeFor(road)).toBe(null);
+    expect(ui().tool).toBe("interchange");
+    expect(ui().planOn).toBe(true);
+    expect(ui().interchangeDraft).toMatchObject({ x: X, z: Z, template: "trumpet", road });
+    const drafted = tool.current();
+    if (!drafted?.ok) throw new Error("no draft");
+    expect(drafted.names[0]).toBe("highway");
+    expect(tool.fits()).toEqual(["trumpet", "directionalT"]);
+    // The land handle still moves where the ramps meet the new highway.
+    expect(tool.handles().map((h) => h.which)).toEqual(["land", "leave"]);
+    tool.setTemplate("directionalT");
+    expect(tool.current()?.ok).toBe(true);
+    expect(await tool.build()).toEqual({ ok: true });
+    expect(sent.map((s) => s.type)).toEqual(["CreatePlan", "BuildPlan"]);
+    expect(planName(state.plans, planIds(state.plans)[0] ?? -1)).toBe("Directional T interchange 1");
+  });
+
+  it("is offered for a highway ending on the other, drawn either way, and not for one crossing it", () => {
+    const state = throughCity();
+    const terrain = terrainOf(state.seed);
+    const preview = (from: { x: number; z: number }, to: { x: number; z: number }) => previewRoad(state.roads, terrain, from, to, "highway");
+    expect(offersInterchange(preview(road.from, road.to))).toBe(true);
+    expect(offersInterchange(preview(road.to, road.from))).toBe(true);
+    const across = preview({ x: X + 50, z: Z + 400 }, { x: X + 50, z: Z - 400 });
+    expect(across.ok).toBe(false);
+    expect(offersInterchange(across)).toBe(false);
+  });
+
+  it("says why where no interchange fits, and opens nothing", () => {
+    const state = throughCity();
+    const { tool, ui } = setUp(state);
+    expect(tool.makeFor({ ...road, from: { x: X, z: Z + 120 } })).toMatch(/too short/);
+    expect(ui().tool).toBe(null);
+    expect(ui().interchangeDraft).toBe(null);
+  });
+
+  it("is what the road tool's click does with a highway ending on another at its level", () => {
+    const state = throughCity();
+    let ui: RoadToolState = { ...INITIAL_ROAD_TOOL };
+    const made: unknown[] = [];
+    let answer: string | null = null;
+    const sent: unknown[] = [];
+    const roads = new RoadToolController({
+      get: () => ui,
+      set: (patch) => (ui = { ...ui, ...patch }),
+      world: () => ({ net: state.roads, terrain: terrainOf(state.seed) }),
+      send: (payload) => {
+        sent.push(payload);
+        return Promise.resolve({ ok: true });
+      },
+      makeInterchange: (payload) => {
+        made.push(payload);
+        return answer;
+      },
+    });
+    roads.pickType("highway");
+    roads.click(road.from);
+    roads.click(road.to);
+    expect(sent).toEqual([]);
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ from: road.from, to: road.to, type: "highway" });
+    expect(ui.roadStart).toBe(null);
+    expect(ui.roadNote).toBe(null);
+    // Where none fits, the road stays drawn with why.
+    answer = "The new highway is too short";
+    roads.click(road.from);
+    roads.click(road.to);
+    expect(ui.roadStart).not.toBe(null);
+    expect(ui.roadNote).toBe("No interchange fits here: The new highway is too short");
   });
 });
