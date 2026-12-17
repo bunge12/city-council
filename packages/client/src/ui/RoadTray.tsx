@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ROAD_TYPES, ROAD_TYPE_UNLOCKS } from "@city-council/sim";
-import { GUIDES } from "../tools/config";
-import { DRAW_MODES, LEVEL_LABELS, ROAD_LEVELS_ORDER, type DrawMode, type ToolRoadType } from "../tools/road-tool";
+import { GUIDES, PAIR_GAPS } from "../tools/config";
+import { DRAW_MODES, LEVEL_LABELS, PAIR_NOT_CONTINUOUS, ROAD_LEVELS_ORDER, pairGapMetres, type DrawMode, type ToolRoadType } from "../tools/road-tool";
 import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
 import { ROAD_SIZES, SIZE_LABELS, roadPrice, roadSpec, roadWidth, sizeOf, typesOf, type RoadSize } from "./road-cards";
 import { UnlockButton } from "./UnlockButton";
-import { useUi } from "./store";
+import { toggleBuilder, useUi } from "./store";
 
 export const TYPE_KEYS: Record<string, string> = {
   street: "Z",
@@ -37,6 +37,8 @@ const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
   },
 };
 
+const PAIR_TITLE = "Parallel (8): one line draws two parallel roads, the gap between them from the button beside it. One-ways run opposite ways, keeping right; Swap turns them round.";
+const PAIR_NOT_GRID = "Parallel roads are not drawn by the grid tool";
 const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
 const INTERCHANGE_TITLE =
   "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
@@ -59,9 +61,9 @@ function typeName(id: string): string {
 }
 
 /** One labelled row of the tray's options: its label, then its buttons. */
-function OptionRow({ label, id, children }: { label: string; id: string; children: ReactNode }) {
+function OptionRow({ label, id, name, children }: { label: string; id: string; name?: string; children: ReactNode }) {
   return (
-    <div className={`menu-group ${id}`} role="group" aria-label={label}>
+    <div className={`menu-group ${id}`} role="group" aria-label={name ?? label}>
       <span className="group-label">{label}</span>
       <div className="menu-buttons">{children}</div>
     </div>
@@ -130,11 +132,18 @@ export function RoadTray() {
   const curving = useUi((s) => s.roadControl !== null);
   const guides = useUi((s) => s.guides);
   const active = tool === "road";
+  const pair = useUi((s) => s.roadPair);
+  const pairGap = useUi((s) => s.roadPairGap);
+  const pairSwap = useUi((s) => s.roadPairSwap);
   const gridding = tool === "grid";
   const editing = tool === "upgrade";
   const interchanging = tool === "interchange";
+  // The Parallel switch works with straight and curved drawing only, so it is off in continuous mode and in the grid (M5.6-10).
+  const pairBlocked = gridding ? PAIR_NOT_GRID : active && roadMode === "continuous" ? PAIR_NOT_CONTINUOUS : null;
+  const pairOn = pair && pairBlocked === null && active;
 
   // The tab follows the type picked, by key or by card, until the player opens another.
+  const builderOpen = useUi((s) => s.builderOpen);
   const [tab, setTab] = useState<RoadSize | null>(null);
   useEffect(() => setTab(null), [roadType, picks]);
   const shown = tab ?? sizeOf(roadType);
@@ -204,24 +213,50 @@ export function RoadTray() {
             </span>
           </OptionRow>
         </div>
-        <OptionRow label="Shape" id="draw-modes">
-          {DRAW_MODES.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              id={`draw-mode-${mode}`}
-              aria-pressed={active && roadMode === mode}
-              disabled={!ready}
-              title={`${MODES[mode].title} (${MODES[mode].key})`}
-              onClick={() => roadTool.pickMode(mode)}
-            >
-              {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
+        {/* Grid and Parallel draw more than one road from a drag: tools beside the shapes, not shapes (#821). */}
+        <div className="option-line">
+          <OptionRow label="Shape" id="draw-modes">
+            {DRAW_MODES.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                id={`draw-mode-${mode}`}
+                aria-pressed={active && roadMode === mode}
+                disabled={!ready}
+                title={`${MODES[mode].title} (${MODES[mode].key})`}
+                onClick={() => roadTool.pickMode(mode)}
+              >
+                {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
+              </button>
+            ))}
+          </OptionRow>
+          <OptionRow label="Tools" name="Road tools" id="road-tools">
+            <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
+              Grid <kbd>G</kbd>
             </button>
-          ))}
-          <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
-            Grid <kbd>G</kbd>
-          </button>
-        </OptionRow>
+            {/* Parallel (M5.6-10): a switch on straight and curved drawing, not a mode of its own. */}
+            <button
+              type="button"
+              id="road-parallel"
+              aria-pressed={pairOn}
+              disabled={!ready || pairBlocked !== null}
+              title={pairBlocked ?? PAIR_TITLE}
+              onClick={() => roadTool.togglePair()}
+            >
+              Parallel <kbd>8</kbd>
+            </button>
+            {pairOn && (
+              <>
+                <button type="button" id="road-parallel-gap" data-gap={pairGapMetres(pairGap)} title="Gap between the two roads' edges (9): steps through the presets" onClick={() => roadTool.stepPairGap()}>
+                  {PAIR_GAPS[pairGap]?.label} <kbd>9</kbd>
+                </button>
+                <button type="button" id="road-parallel-swap" aria-pressed={pairSwap} title="Swap (0): turns both one-ways round" onClick={() => roadTool.swapPair()}>
+                  Swap <kbd>0</kbd>
+                </button>
+              </>
+            )}
+          </OptionRow>
+        </div>
         <OptionRow label="Snapping" id="guides">
           {GUIDES.map((g) => (
             <button key={g.id} type="button" id={`guide-${g.id}`} aria-pressed={guides[g.id]} title={g.title} onClick={() => roadTool.toggleGuide(g.id)}>
@@ -257,6 +292,9 @@ export function RoadTray() {
               {SIZE_LABELS[size]} <span className="count">{typesOf(size).length}</span>
             </button>
           ))}
+          <button type="button" className="road-builder-open" id="road-builder-open" aria-expanded={builderOpen} aria-controls="road-builder" aria-label="Road builder" title="Road builder: make a road type of your own from a row of slots (Shift R)" onClick={toggleBuilder}>
+            +
+          </button>
         </div>
         <div className="menu-group road-types" id="road-types" role="tabpanel" aria-label="Road type">
           {typesOf(shown).map((id) => (

@@ -366,6 +366,9 @@ export const ROADS = {
     largeAvenue: 0x4f5156,
     oneWay3: 0x657284,
     highwayOneWay: 0x45474b,
+    roundabout1: 0x5d5f63,
+    roundabout2: 0x5d5f63,
+    roundabout3: 0x5d5f63,
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
@@ -665,6 +668,10 @@ export const ROAD_LOOK = {
     largeAvenue: { least: 0.2, most: 0.6 },
     oneWay3: { least: 0.15, most: 0.65 },
     highwayOneWay: { least: 0.05, most: 0.3 },
+    // A ring's lane lines take every car turning in and out, as an avenue's do.
+    roundabout1: { least: 0.2, most: 0.6 },
+    roundabout2: { least: 0.2, most: 0.6 },
+    roundabout3: { least: 0.2, most: 0.6 },
   } as Readonly<Record<string, { least: number; most: number }>>,
   paintWearDefault: { least: 0.15, most: 0.6 },
   paint: { fadeTo: 0x5b5d60, roughness: 0.6 },
@@ -711,6 +718,8 @@ export const ROAD_PREVIEW = {
     ramp: 0x3ee6c4,
     /** A tunnel's mouth, where the road meets the ground (M5-08). */
     mouth: 0xff9a2e,
+    /** The arrows along a one-way of a pair being drawn, the way it runs (M5.6-10). */
+    arrow: 0xffffff,
   },
   /**
    * The pillars under a road drawn above the ground (M5-08), at most a pier
@@ -726,6 +735,8 @@ export const ROAD_PREVIEW = {
    * with posts and lintel `post` metres thick.
    */
   tunnel: { dash: 6, gap: 4, edge: 1.5, mouth: { height: 6, post: 1.2, scale: 1.25 } },
+  /** The arrows along a one-way of a pair being drawn (M5.6-10): one every `spacing` metres, at least one, each `length` metres long and `widthShare` of the road wide, `lift` metres over it. */
+  arrow: { spacing: 30, length: 6, widthShare: 0.5, lift: 0.15 },
   /** The marks across a ramp where it starts and lands (M5-08): `depth` metres along it, `widthScale` times the road's width, `lift` metres over it. */
   rampMark: { depth: 3, widthScale: 1.5, lift: 0.15 },
   /** The bridge strip: width as a share of the road's, and extra height over the strip. */

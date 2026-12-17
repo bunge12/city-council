@@ -57,10 +57,12 @@ import {
   ROAD_BUILD,
   ROAD_TYPES,
   curveLength,
+  parallelPair,
   planRoad,
   snapToGrid,
   subControl,
   type BuildPoint,
+  type BuildRoadPairPayload,
   type BuildRoadPayload,
   type BuildingsInTheWay,
   type CommandResult,
@@ -73,13 +75,13 @@ import {
 } from "@city-council/sim";
 import { liveNode, type RoadNet } from "../render/road-geometry";
 import type { PreviewShape } from "../render/road-preview-geometry";
-import { DEFAULT_GUIDES, type GuideId, type GuideToggles } from "./config";
+import { DEFAULT_GUIDES, PAIR_GAPS, type GuideId, type GuideToggles } from "./config";
 import type { CellLookup } from "./cell-snap";
 import { roadItem, type PlanSink } from "./plan-mode";
 import { roadEnd, snapPoint, startSource, type Snap } from "./snap";
 
 /** The road types the tool offers, in toolbar order. The highways and the ramp open at a milestone (M5-06, M5-26, M5.6-04). */
-export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "oneWay3", "largeAvenue", "highway", "highwayOneWay", "highwayRamp"] as const;
+export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "oneWay3", "largeAvenue", "highway", "highwayOneWay", "highwayRamp", "roundabout1", "roundabout2", "roundabout3"] as const;
 export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 
 /** The drawing modes, in toolbar order. */
@@ -180,7 +182,21 @@ export interface RoadPreview {
    * gave a way to find them.
    */
   newCells: Float64Array | null;
+  /**
+   * Set when the Pair switch drew two roads (M5.6-10). The preview's own
+   * ends, pieces and junctions are the right-hand road's; this holds the
+   * left-hand one. `ok`, `reason`, `length`, `cost`, `price`, `refusal` and
+   * `clears` are the pair's together.
+   */
+  pair?: { second: RoadPreview; gap: number; swap: boolean };
 }
+
+/**
+ * What the sim would make of a `BuildRoadPair` on the mirror: the price of
+ * both roads and the buildings either clears, or why it is refused. The
+ * sim's `previewBuildRoadPair` on the copy.
+ */
+export type PairCheck = (payload: BuildRoadPairPayload) => { ok: true; cost: number; price: number; refusal: string | null; clears: BuildingsInTheWay } | { ok: false; reason: string };
 
 /** Finds the buildings a planned road would clear: the sim's `roadClears` on the mirror. */
 export type RoadClears = (plan: RoadPlan) => BuildingsInTheWay;
@@ -320,6 +336,77 @@ export function previewRoad(
   };
 }
 
+/** Which side of the drawn direction a road of a pair is on, as the sim names it in a refusal. */
+const PAIR_SIDE = ["right-hand", "left-hand"] as const;
+
+/** The `BuildRoadPair` the tool would send for a centre line, with gap preset `gap` and the sides swapped or not. */
+export function pairPayload(from: BuildPoint, to: BuildPoint, type: string, control: BuildPoint | null, level: string, toLevel: string, gap: number, swap: boolean): BuildRoadPairPayload {
+  const payload: BuildRoadPairPayload = { ...roadPayload(from, to, type, control, level, toLevel), gap: pairGapMetres(gap) };
+  if (swap) payload.swap = true;
+  return payload;
+}
+
+/** Metres between a pair's facing edges for preset `index` of `PAIR_GAPS`, the first for one out of range. */
+export function pairGapMetres(index: number): number {
+  return (PAIR_GAPS[index] ?? PAIR_GAPS[0])?.metres ?? 2;
+}
+
+/**
+ * What the sim would do with `BuildRoadPair` for `payload` on the mirror
+ * (M5.6-10): both roads from the sim's `parallelPair`, each previewed as one
+ * road for its shape, and `check`, the sim's own preview of the command, for
+ * whether the pair builds, its price and what it clears. A refused side
+ * makes the whole pair refused, and the reason names the side.
+ */
+export function previewPair(
+  net: RoadNet,
+  terrain: Terrain,
+  payload: BuildRoadPairPayload,
+  check: PairCheck | null = null,
+  cellsOf: RoadCells | null = null,
+): RoadPreview {
+  const level = payload.level ?? "ground";
+  const toLevel = payload.toLevel ?? level;
+  const pair = parallelPair(net as unknown as RoadNetwork, payload);
+  const swap = payload.swap === true;
+  if (!pair.ok) {
+    const centre = previewRoad(net, terrain, payload.from, payload.to, payload.type, payload.control ?? null, level, toLevel);
+    return { ...centre, ok: false, reason: pair.reason, cost: 0, price: 0, refusal: null, clears: null, newCells: null };
+  }
+  const [right, left] = pair.pair.roads.map((r) =>
+    previewRoad(net, terrain, r.from, r.to, r.type, r.control ?? null, r.level ?? "ground", r.toLevel ?? r.level ?? "ground", null, cellsOf),
+  ) as [RoadPreview, RoadPreview];
+  const both = { second: left, gap: payload.gap, swap };
+  const failed = [right, left].findIndex((r) => !r.ok);
+  if (failed >= 0) {
+    const side = [right, left][failed] as RoadPreview;
+    return { ...right, ok: false, reason: `The ${PAIR_SIDE[failed]} road: ${side.reason ?? ""}`, length: right.length + left.length, cost: 0, price: 0, refusal: null, clears: null, newCells: null, pair: both };
+  }
+  const cells = right.newCells && left.newCells ? concat(right.newCells, left.newCells) : null;
+  const checked = check ? check(payload) : null;
+  if (checked && !checked.ok) {
+    return { ...right, ok: false, reason: checked.reason, length: right.length + left.length, cost: 0, price: 0, refusal: null, clears: null, newCells: null, pair: both };
+  }
+  const cost = checked ? checked.cost : right.cost + left.cost;
+  return {
+    ...right,
+    length: right.length + left.length,
+    cost,
+    price: checked ? checked.price : cost,
+    refusal: checked ? checked.refusal : null,
+    clears: checked ? checked.clears : null,
+    newCells: cells,
+    pair: both,
+  };
+}
+
+function concat(a: Float64Array, b: Float64Array): Float64Array {
+  const out = new Float64Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
 /**
  * The shapes the preview of `p` is drawn with (M5-08). A road on the ground
  * is one strip, its bridges on top. Off the ground each piece is drawn at
@@ -329,6 +416,13 @@ export function previewRoad(
  * sits at that piece's height.
  */
 export function previewShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] {
+  if (!p.pair) return roadShapes(p, look);
+  // A pair: both roads, with arrows along a one-way type so the way each runs shows before the click (M5.6-10).
+  const arrows = p.type.oneWay;
+  return [p, p.pair.second].flatMap((road) => roadShapes(road, look).map((shape) => (arrows ? { ...shape, arrows: true } : shape)));
+}
+
+function roadShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] {
   const refused = look === "refused";
   const span = (s: PreviewSpan): Pick<PreviewShape, "ax" | "az" | "bx" | "bz" | "control"> => ({ ax: s.from.x, az: s.from.z, bx: s.to.x, bz: s.to.z, control: s.control });
   const onGround = p.pieces.every((piece) => piece.levelA === piece.levelB && (piece.levelA === LEVEL_GROUND || piece.levelA === LEVEL_BRIDGE));
@@ -428,6 +522,13 @@ export interface PendingRoad {
   status: "queued" | "sending";
   /** Drawn with the Plan switch on: it goes to a plan as `AddPlanItems`, and nothing waits for it to be built (M5-04). */
   plan?: boolean;
+  /**
+   * Set for a pair (M5.6-10): it goes as one `BuildRoadPair`, or with the
+   * Plan switch on as `pairRoads`, the two roads `parallelPair` placed at the
+   * click. `payload` is the centre line. A pair never waits in a chain.
+   */
+  pair?: BuildRoadPairPayload;
+  pairRoads?: BuildRoadPayload[];
 }
 
 /** The tools: the road tool here, the grid tool in grid-tool.ts, bulldoze and upgrade in edit-tool.ts, the zone tool in zone-tool.ts, and the debug route tool in route-tool.ts. */
@@ -465,6 +566,12 @@ export interface RoadToolState {
   roadStartLevel: string;
   /** How many times a road type was picked, by key or card, so the road tray's tab follows a pick of the type already picked (#669). */
   roadTypePicks: number;
+  /** The Pair switch (M5.6-10): one line draws two parallel roads. Works in straight and curved modes; continuous mode ignores it. */
+  roadPair: boolean;
+  /** Which of `PAIR_GAPS` the pair is drawn with. */
+  roadPairGap: number;
+  /** The pair's one-ways turned round: the left-hand road runs forward. */
+  roadPairSwap: boolean;
 }
 
 export const INITIAL_ROAD_TOOL: RoadToolState = {
@@ -480,10 +587,21 @@ export const INITIAL_ROAD_TOOL: RoadToolState = {
   roadLevel: "ground",
   roadStartLevel: "ground",
   roadTypePicks: 0,
+  roadPair: false,
+  roadPairGap: 0,
+  roadPairSwap: false,
 };
 
 /** Nothing being drawn. */
 const IDLE = { roadStart: null, roadControl: null, roadChain: 0 } as const;
+
+/** Why the Pair switch does nothing in continuous mode (M5.6-10), for the switch's title. */
+export const PAIR_NOT_CONTINUOUS = "Parallel roads are drawn in straight or curved mode: two straight pairs meeting at a kink would need mitred joints";
+
+/** Whether the road being drawn is a pair: the switch on, in straight or curved mode. */
+export function pairing(s: Pick<RoadToolState, "roadPair" | "roadMode">): boolean {
+  return s.roadPair && s.roadMode !== "continuous";
+}
 
 /** What the snap needs from the view at the cursor. */
 export interface SnapView {
@@ -502,9 +620,11 @@ export interface RoadToolHost {
    * to find the buildings a road would clear and to price it, or null
    * before the first snapshot.
    */
-  world(): { net: RoadNet; terrain: Terrain; cells?: CellLookup; clears?: RoadClears; newCells?: RoadCells; price?: RoadPricer } | null;
+  world(): { net: RoadNet; terrain: Terrain; cells?: CellLookup; clears?: RoadClears; newCells?: RoadCells; price?: RoadPricer; pair?: PairCheck } | null;
   /** Sends `BuildRoad` and resolves once the sim has built it, or with why it did not. */
   send(payload: BuildRoadPayload): Promise<CommandResult>;
+  /** Sends `BuildRoadPair` (M5.6-10). Left out, the Pair switch draws nothing. */
+  sendPair?(payload: BuildRoadPairPayload): Promise<CommandResult>;
   /**
    * Why road type `type` cannot be built yet, the sim's `roadTypeLock` on
    * the copy (M5-06), or null. Left out, every type is open.
@@ -637,6 +757,32 @@ export class RoadToolController {
   }
 
   /**
+   * Turns the Pair switch on or off (M5.6-10), and the road tool on. A road
+   * being drawn keeps going. In continuous mode and in the grid, where the
+   * switch is disabled, the key does nothing but say why in continuous mode.
+   */
+  togglePair(): void {
+    const s = this.host.get();
+    if (s.tool === "grid") return;
+    if (s.roadMode === "continuous") {
+      if (s.tool === "road") this.host.set({ roadNote: PAIR_NOT_CONTINUOUS });
+      return;
+    }
+    this.host.set({ roadPair: !s.roadPair, roadNote: null, ...(s.tool === "road" ? {} : { tool: "road", ...IDLE }) });
+  }
+
+  /** Steps the pair's gap to the next preset, round to the first after the last. */
+  stepPairGap(): void {
+    const s = this.host.get();
+    this.host.set({ roadPairGap: (s.roadPairGap + 1) % PAIR_GAPS.length, roadNote: null });
+  }
+
+  /** Swaps which road of the pair runs forward. */
+  swapPair(): void {
+    this.host.set({ roadPairSwap: !this.host.get().roadPairSwap, roadNote: null });
+  }
+
+  /**
    * The point the next click's guides measure from: the start, or a curve's
    * control point once it is set. Null before the first click.
    */
@@ -696,6 +842,10 @@ export class RoadToolController {
     const world = this.host.world();
     if (s.tool !== "road" || !s.roadStart || !cursor || !world) return null;
     if (s.roadMode === "curved" && !s.roadControl) return null;
+    if (pairing(s)) {
+      const payload = pairPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel, s.roadPairGap, s.roadPairSwap);
+      return previewPair(world.net, world.terrain, payload, world.pair ?? null, world.newCells ?? null);
+    }
     return previewRoad(
       world.net,
       world.terrain,
@@ -748,15 +898,21 @@ export class RoadToolController {
       return;
     }
     const payload = roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel);
+    const pair = pairing(s) ? pairPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel, s.roadPairGap, s.roadPairSwap) : null;
     // With the Plan switch on the road goes to a plan, which builds nothing,
     // so the next segment of a continuous road has nothing to wait for: the
     // sim joins planned ends by position.
     const plan = this.host.plan?.planning() ?? false;
     // A continuous road's segment, or a road switched out of continuous
     // mode part way, waits for the one before it to be built.
-    const chain = s.roadChain;
+    // A pair is never part of one: it is not drawn in continuous mode.
+    const chain = pair ? 0 : s.roadChain;
     const waits = !plan && chain !== 0 && s.roadPending.some((p) => p.chain === chain && !p.plan);
-    const pending: PendingRoad = { id: this.nextId++, preview, payload, chain, status: waits ? "queued" : "sending", ...(plan ? { plan } : {}) };
+    // A planned pair drafts the two roads the preview showed, placed now, not when the draft goes.
+    const world = pair && plan ? this.host.world() : null;
+    const placed = pair && world ? parallelPair(world.net as unknown as RoadNetwork, pair) : null;
+    const pairRoads = placed?.ok ? { pairRoads: placed.pair.roads } : {};
+    const pending: PendingRoad = { id: this.nextId++, preview, payload, chain, status: waits ? "queued" : "sending", ...(plan ? { plan } : {}), ...(pair ? { pair, ...pairRoads } : {}) };
     // A continuous road carries on from where this segment ends, at the node it joins if it joins one, and at its level.
     const next = continuous ? { roadStart: preview.to, roadStartLevel: s.roadLevel, roadControl: null } : IDLE;
     this.host.set({ ...next, roadNote: null, roadPending: [...s.roadPending, pending] });
@@ -765,8 +921,22 @@ export class RoadToolController {
 
   private sendPending(pending: PendingRoad): void {
     const sink = this.host.plan;
-    const answer = pending.plan && sink ? sink.draft([roadItem(pending.payload)]) : this.host.send(pending.payload);
+    const answer = pending.pair ? this.sendPair(pending) : pending.plan && sink ? sink.draft([roadItem(pending.payload)]) : this.host.send(pending.payload);
     void answer.then((result) => this.answered(pending.id, result));
+  }
+
+  /**
+   * A pair (M5.6-10): one `BuildRoadPair`, or with the Plan switch on its two
+   * roads as two plan items, the right-hand one first, as the sim places them.
+   */
+  private sendPair(pending: PendingRoad): Promise<CommandResult> {
+    const sink = this.host.plan;
+    if (pending.plan && sink) {
+      if (!pending.pairRoads) return Promise.resolve({ ok: false, reason: "The pair could not be placed" });
+      return sink.draft(pending.pairRoads.map(roadItem));
+    }
+    if (!pending.pair) return Promise.resolve({ ok: false, reason: "No pair to build" });
+    return this.host.sendPair ? this.host.sendPair(pending.pair) : Promise.resolve({ ok: false, reason: "Pairs cannot be built here" });
   }
 
   /**

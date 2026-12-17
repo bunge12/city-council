@@ -21,10 +21,11 @@ import { LandValueLegend, LandValueReadout } from "./LandValue";
 import { BudgetLegend, BudgetReadout } from "./Budget";
 import { TrafficLegend, TrafficPanel, TrafficReadout } from "./Traffic";
 import { BudgetPanel } from "./BudgetPanel";
+import { RoadBuilder } from "./RoadBuilder";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeInfoViews, closeOverlay, setPanel, showCar, toggleBudget, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { closeInfoViews, closeOverlay, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -94,6 +95,9 @@ function useShortcuts(): void {
         case "toggleBudget":
           toggleBudget();
           return;
+        case "toggleBuilder":
+          toggleBuilder();
+          return;
         case "roadTool":
           roadTool.toggle();
           return;
@@ -132,6 +136,15 @@ function useShortcuts(): void {
           return;
         case "drawMode":
           roadTool.pickMode(action.mode);
+          return;
+        case "roadPair":
+          roadTool.togglePair();
+          return;
+        case "roadPairGap":
+          roadTool.stepPairGap();
+          return;
+        case "roadPairSwap":
+          roadTool.swapPair();
           return;
         case "roadLevel":
           roadTool.stepLevel(action.by);
@@ -198,6 +211,7 @@ function Shell() {
         <CityMenu />
         <StatsPanel />
         <BudgetPanel />
+        <RoadBuilder />
         <DebugPanel />
         <ActivityLog />
       </div>

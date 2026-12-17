@@ -1356,6 +1356,17 @@ kbd {
   font-weight: var(--weight-strong);
 }
 
+/* The road builder's button (M5.6-07): as narrow as its sign, so the tabs keep their room. */
+#ui .road-tray .road-sizes .road-builder-open {
+  flex: 0 0 auto;
+  min-width: 26px;
+  font-weight: var(--weight-strong);
+}
+
+#ui .road-tray .road-sizes .road-builder-open[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
 .road-tray .road-sizes .count {
   opacity: 0.7;
   font-weight: var(--weight-regular);
@@ -2502,4 +2513,141 @@ kbd {
 .traffic-panel li .cars {
   color: var(--ink-soft);
   white-space: nowrap;
+}
+
+/* The road builder (M5.6-07): a road's cross-section from its slots, in the panel's own colours. */
+.road-builder .rb-section {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 6px 0 2px;
+}
+
+.road-builder .rb-piece rect {
+  stroke: var(--panel-bg);
+  stroke-width: 1;
+}
+
+.road-builder .rb-piece {
+  cursor: pointer;
+}
+
+.road-builder .rb-empty rect {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-dasharray: 3 3;
+}
+
+.road-builder .rb-lane rect,
+.road-builder .rb-highwayLane rect,
+.road-builder .rb-rampLane rect,
+.road-builder .rb-ringLane rect {
+  fill: #4a5561;
+}
+
+.road-builder .rb-highwayLane rect {
+  fill: #3d4a5c;
+}
+
+.road-builder .rb-rampLane rect {
+  fill: #50596a;
+}
+
+.road-builder .rb-parking rect {
+  fill: #66707b;
+}
+
+.road-builder .rb-sidewalk rect {
+  fill: #b9b3a6;
+}
+
+.road-builder .rb-shoulder rect {
+  fill: #7d8590;
+}
+
+.road-builder .rb-median rect,
+.road-builder .rb-verge rect {
+  fill: #5f8a4a;
+}
+
+.road-builder .rb-arrow {
+  fill: var(--ink);
+}
+
+.road-builder .rb-on rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.road-builder .rb-classes,
+.road-builder .rb-slots,
+.road-builder .rb-fill,
+.road-builder .rb-cell-actions,
+.road-builder .rb-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.road-builder .rb-slots .rb-slot {
+  flex: 2 1 0;
+  min-width: 0;
+  padding-inline: 0;
+  font-size: var(--text-xs);
+}
+
+.road-builder .rb-slots .rb-half {
+  flex: 1 1 0;
+}
+
+.road-builder .rb-slots {
+  flex-wrap: nowrap;
+}
+
+.road-builder button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.road-builder .rb-save input {
+  flex: 1;
+  min-width: 0;
+}
+
+.road-builder .rb-problems {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--bad);
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-reason {
+  margin: 4px 0;
+  color: var(--bad);
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-types {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.road-builder .rb-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: var(--text-sm);
+}
+
+.road-builder .rb-type-figures {
+  color: var(--ink-soft);
+  flex: 1;
 }

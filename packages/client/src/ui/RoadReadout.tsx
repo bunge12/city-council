@@ -12,6 +12,12 @@ export function formatCells(metres: number): string {
   return cells === 1 ? "1 cell" : `${text} cells`;
 }
 
+/** A pair's gap: in cells when it is whole cells of at least one, otherwise in metres (M5.6-10). */
+export function formatGap(metres: number): string {
+  const cells = metres / SNAP.cellSize;
+  return cells >= 1 && Number.isInteger(cells) ? formatCells(metres) : `${Number.isInteger(metres) ? metres : metres.toFixed(1)} m`;
+}
+
 /** The gap a parallel offset snap holds between the road edges, in cells, or null for any other snap. */
 export function offsetCells(snap: Snap | null | undefined): number | null {
   return snap?.guides?.find((g) => g.kind === "offset")?.cells ?? null;
@@ -109,12 +115,19 @@ export function RoadReadout() {
       data-level-to={String(preview.levelTo)}
       data-ramp-length={ramp ? String(ramp.length) : ""}
       data-ramp-grade={ramp ? String(ramp.grade) : ""}
+      data-pair-gap={preview.pair ? String(preview.pair.gap) : ""}
+      data-pair-swap={preview.pair ? String(preview.pair.swap) : ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
         {preview.type.name}, {length} · <span id="road-cells">{formatCells(preview.length)}</span>
         {preview.ok && <> · <span id="road-cost">{formatMoneyShort(preview.price)}</span></>}
       </div>
+      {preview.pair && (
+        <div className="pair" id="road-parallel-readout">
+          Parallel roads, {formatGap(preview.pair.gap)} apart{preview.type.oneWay ? (preview.pair.swap ? ", left-hand road forward" : ", keeping right") : ""}
+        </div>
+      )}
       {(level !== "ground" || preview.level !== preview.levelTo) && height}
       {ramp && (
         <div className="ramp" id="road-ramp">
