@@ -191,7 +191,11 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     await look(page, x, z, 25, 1.6);
     await attach(page, testInfo, "a ramp onto a bent elevated highway: the junction meets each deck and has its fascia, railings and pier");
   });
+});
 
+// The gores of ramps on elevated and curved highways: a test of its own, each scene a city of its own, so neither half runs
+// near its time limit on the slowest runners (#885).
+test("ramps leave elevated and curved highways across gores, with railings open only at each gore", async ({ page }, testInfo) => {
   await test.step("ramps close together on short pieces of an elevated highway leave across gores that run on past where the pieces meet", async () => {
     const state = city();
     /** An elevated highway along `z`, split at each of `splits` metres from `x`. */
