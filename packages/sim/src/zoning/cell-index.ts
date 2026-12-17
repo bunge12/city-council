@@ -1255,6 +1255,8 @@ function update(index: CellIndex, cells: CellState): { cells: CellState; work: n
         forSharedRuns(s, o, (sl, ol) => {
           // A strip on another tier claims in another place in the order, so it is walked.
           if (tierAt(s, sl) !== tierAt(o, ol)) return;
+          // A side that gains or loses its sidewalk in a restyle opens or closes its cells, so they are walked (#901).
+          if (sideZoned(s, sl) !== sideZoned(o, ol)) return;
           for (let d = 0; d < DEPTH; d++) {
             const local = sl + d;
             if (got[local] === 1) continue;
@@ -2600,6 +2602,8 @@ export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegme
     }
     const candidates = takenSegBox[0] === Infinity ? 0 : nearOpenCellsWithShapes(index, takenSegBox, leaveOut);
     for (let first = 0; first < count && candidates > 0; first += DEPTH) {
+      // A side with no sidewalk has no open cells to claim with (#901).
+      if (!sideZoned(shape, first)) continue;
       takenRunBox[0] = Infinity;
       takenRunBox[1] = Infinity;
       takenRunBox[2] = -Infinity;

@@ -65,12 +65,17 @@ test("the job worker runs in the page, and the step on a land tick waits for a l
   const land = job?.land ?? -1;
   expect(land).toBeGreaterThan(job?.start ?? Infinity);
   // Any job started later lands later than the test job: the test job's land is 20 ticks after its start, the assignment's first part 96 (its last 99, #592).
-  const first = Math.min(...flight.map((j) => j.land));
+  // A job whose output came back before the hold does not stop the step, so on a slow runner the sim can run past
+  // the first land in flight: it stops on the first land of a job whose output is held, at the test job's at the latest.
+  const lands = new Set(flight.map((j) => j.land));
 
-  // The sim runs up to the first land tick and stops there.
-  await expect.poll(() => tick(page), { timeout: 30_000 }).toBe(first);
+  // The sim runs up to a land tick whose output is held and stops there.
   const waiting = page.locator("#job-list li[data-waiting='true']");
   await expect(waiting).toHaveCount(1, { timeout: 30_000 });
+  // The page's copy catches up with the step that stopped.
+  await expect.poll(async () => lands.has(await tick(page)), { timeout: 30_000 }).toBe(true);
+  const first = await tick(page);
+  expect(first).toBeLessThanOrEqual(land);
   await expect(waiting).toContainText("the step is waiting for it");
   await expect(page.locator("#test-job")).toBeDisabled();
   await attach(page, testInfo, "1 the step on the land tick waits for the held output");
