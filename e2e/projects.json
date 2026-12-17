@@ -111,6 +111,7 @@
     "land-value.spec.ts": 51,
     "levels.spec.ts": 39,
     "more-road-types.spec.ts": 70,
+    "roundabout-types.spec.ts": 45,
     "loading-screen.spec.ts": 33,
     "look-lab-balanced-webgl2.spec.ts": 960,
     "look-lab-balanced-webgpu-1.spec.ts": 2670,

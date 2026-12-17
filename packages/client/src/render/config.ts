@@ -366,6 +366,9 @@ export const ROADS = {
     largeAvenue: 0x4f5156,
     oneWay3: 0x657284,
     highwayOneWay: 0x45474b,
+    roundabout1: 0x5d5f63,
+    roundabout2: 0x5d5f63,
+    roundabout3: 0x5d5f63,
   } as Readonly<Record<string, number>>,
   /** Surface colour of a type not listed above. */
   surfaceDefault: 0x6d6f73,
@@ -665,6 +668,10 @@ export const ROAD_LOOK = {
     largeAvenue: { least: 0.2, most: 0.6 },
     oneWay3: { least: 0.15, most: 0.65 },
     highwayOneWay: { least: 0.05, most: 0.3 },
+    // A ring's lane lines take every car turning in and out, as an avenue's do.
+    roundabout1: { least: 0.2, most: 0.6 },
+    roundabout2: { least: 0.2, most: 0.6 },
+    roundabout3: { least: 0.2, most: 0.6 },
   } as Readonly<Record<string, { least: number; most: number }>>,
   paintWearDefault: { least: 0.15, most: 0.6 },
   paint: { fadeTo: 0x5b5d60, roughness: 0.6 },
