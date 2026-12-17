@@ -46,7 +46,7 @@
 import {
   LEVEL_BRIDGE,
   NONE,
-  ROAD_TYPES,
+  roadTypeById,
   SEG_FIXED,
   levelOffset,
   planBulldoze,
@@ -71,7 +71,7 @@ import { WHOLE, isWhole, joinSections, sectionKey } from "./edit-section";
 import { isRaised, liveRoadSegment, roadTypeOf, type RoadNet } from "../render/road-geometry";
 import type { PreviewLook, PreviewShape } from "../render/road-preview-geometry";
 import { roadEditItems, type PlanSink } from "./plan-mode";
-import type { RoadPricer, RoadToolState, ToolRoadType } from "./road-tool";
+import type { RoadPricer, RoadToolState } from "./road-tool";
 
 /** How the upgrade tool prices an upgrade on the mirror (M4-16): the buildings it takes, and the sim's `roadPrice`. */
 export interface EditMoney {
@@ -193,7 +193,7 @@ export function previewEdit(
   money?: EditMoney,
 ): EditPreview {
   const command = editCommand(net, kind, segments, typeId, seen);
-  const type = kind === "bulldoze" ? null : (ROAD_TYPES.find((t) => t.id === typeId) ?? null);
+  const type = kind === "bulldoze" ? null : (roadTypeById(asNetwork(net), typeId) ?? null);
   const fixed = segments.some((seg) => isFixed(net, seg));
   // As the sim will cut them: a stretch whose ends would leave stubs is the whole segment.
   const sections = (command.payload.sections ?? segments.map(() => WHOLE)).map((section, i): Section => {
@@ -310,7 +310,7 @@ export class EditToolController {
   }
 
   /** The type an upgrade changes to: the one in the road type picker. */
-  private upgradeType(): ToolRoadType {
+  private upgradeType(): string {
     return this.host.get().roadType;
   }
 

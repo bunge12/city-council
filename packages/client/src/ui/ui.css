@@ -1328,11 +1328,13 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* At least 256 px; wider only when a Custom tab joins the four size tabs (M5.6-07). */
 .road-tray .tray-roads {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 256px;
+  min-width: 256px;
+  width: max-content;
 }
 
 .road-tray .road-sizes {
@@ -1372,10 +1374,21 @@ kbd {
   font-weight: var(--weight-regular);
 }
 
+/* With the Custom tab beside the four size tabs the counts give way, so the tray stays near its width (M5.6-07). */
+.road-tray .road-sizes[data-tabs="5"] .count {
+  display: none;
+}
+
 .road-tray .road-types {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* The city's own types may be more than three: their tab scrolls, so the tray keeps its height (M5.6-07). */
+.road-tray .road-types[data-size="custom"] {
+  max-height: 112px;
+  overflow-y: auto;
 }
 
 /* A road type's card: a plan view beside its name, key and price, then its lanes and speed. */
@@ -1383,7 +1396,7 @@ kbd {
   box-sizing: border-box;
   width: 100%;
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
   padding: 1px 8px 1px 4px;
@@ -1409,24 +1422,56 @@ kbd {
 .road-card .road-picture {
   grid-row: 1 / span 3;
   display: block;
-  width: 24px;
+  width: 30px;
   height: 30px;
   border-radius: 4px;
-  background: #5f7a40;
+  background: rgb(0 0 0 / 0.28);
 }
 
-.road-card .road-picture .asphalt {
-  fill: #4b5056;
+/* The picture is drawn from the type's row (M5.6-07), a stripe a slot, in the builder's colours. */
+.road-card .road-picture .slot-lane,
+.road-card .road-picture .slot-ringLane {
+  fill: #4a5561;
+}
+
+.road-card .road-picture .slot-highwayLane {
+  fill: #3d4a5c;
+}
+
+.road-card .road-picture .slot-rampLane {
+  fill: #50596a;
+}
+
+.road-card .road-picture .slot-parking {
+  fill: #66707b;
+}
+
+.road-card .road-picture .slot-sidewalk {
+  fill: #b9b3a6;
+}
+
+.road-card .road-picture .slot-shoulder {
+  fill: #7d8590;
+}
+
+.road-card .road-picture .slot-median,
+.road-card .road-picture .slot-verge {
+  fill: #5f8a4a;
 }
 
 .road-card .road-picture .marking {
   fill: none;
   stroke: #e9d27a;
-  stroke-width: 2;
+  stroke-width: 0.8;
 }
 
 .road-card .road-picture .marking.dashed {
-  stroke-dasharray: 5 4;
+  stroke: #f2f2f2;
+  stroke-dasharray: 3 3;
+}
+
+.road-card .road-picture .arrow {
+  fill: #f2f2f2;
 }
 
 .road-card .road-card-name {

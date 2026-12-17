@@ -32,7 +32,7 @@ import {
   type Terrain,
 } from "@city-council/sim";
 import { PLAN_OUTLINES } from "./config";
-import { isRaised, linearRgb, liveRoadSegment, type RoadNet } from "./road-geometry";
+import { isRaised, linearRgb, liveRoadSegment, roadTypeNamed, type RoadNet } from "./road-geometry";
 import type { PreviewArrays } from "./road-preview-geometry";
 
 /** What a plan item is. */
@@ -162,7 +162,7 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
  */
 export function draftOutlines(items: readonly PlanItemInput[], net: RoadNet, look: PlanOutline["look"] = "road"): PlanOutline[] {
   const out: PlanOutline[] = [];
-  const width = (id: string) => ROAD_TYPES.find((t) => t.id === id)?.width ?? ROAD_TYPES[0]?.width ?? 10;
+  const width = (id: string) => roadTypeNamed(net, id).width;
   const level = (name: string | undefined) => levelOffset(BUILD_LEVELS[name ?? "ground"] ?? 0);
   items.forEach((item, i) => {
     if (item.kind === "road") {
