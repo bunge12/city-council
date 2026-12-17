@@ -54,7 +54,7 @@ import type { Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
 import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
-import { buildChunk, chunkCentre, chunksPerSide, surfaceHeightAt } from "./terrain-chunks";
+import { buildChunk, chunkCentre, chunksPerSide, surfaceHeightAt, type ChunkGeometry } from "./terrain-chunks";
 import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
 
 export type { Backend } from "./config";
@@ -454,6 +454,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const per = chunksPerSide(terrain);
     const lods: LOD[] = [];
     const geometries: BufferGeometry[] = [];
+    // All terrain meshes retire together. Share one immutable index buffer per
+    // resolution for this map, keeping only the vertex data local to a chunk.
+    const grids = new Map<number, { indices: ChunkGeometry["indices"]; attribute: BufferAttribute }>();
     for (let cj = 0; cj < per; cj++) {
       for (let ci = 0; ci < per; ci++) {
         const lod = new LOD();
@@ -461,12 +464,17 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         lod.position.set(c.x, 0, c.z);
         lod.name = `chunk ${ci},${cj}`;
         for (const level of TERRAIN_LODS) {
-          const g = buildChunk(terrain, ci, cj, level.segments);
+          let grid = grids.get(level.segments);
+          const g = buildChunk(terrain, ci, cj, level.segments, grid?.indices);
+          if (!grid) {
+            grid = { indices: g.indices, attribute: new BufferAttribute(g.indices, 1) };
+            grids.set(level.segments, grid);
+          }
           const geometry = new BufferGeometry();
           geometry.setAttribute("position", new BufferAttribute(g.positions, 3));
           geometry.setAttribute("normal", new BufferAttribute(g.normals, 3));
           geometry.setAttribute(SURFACE_HEIGHT_ATTRIBUTE, new BufferAttribute(g.surfaceHeights, 1));
-          geometry.setIndex(new BufferAttribute(g.indices, 1));
+          geometry.setIndex(grid.attribute);
           geometry.computeBoundingSphere();
           geometries.push(geometry);
           const mesh = new Mesh(geometry, material);
