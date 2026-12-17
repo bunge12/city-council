@@ -178,6 +178,21 @@ describe("planLines from the sim's own preview", () => {
 });
 
 describe("planItemReadout (#513)", () => {
+  it("says an upgrade inside the road's width class takes no lots (M5.6-08)", () => {
+    const state: SimState = createState(2026);
+    fundCity(state, 10_000_000);
+    let seq = 0;
+    const run = (type: string, payload: unknown) => {
+      expect(submit(state, { seq: ++seq, playerId: "p1", type, payload })).toEqual({ ok: true });
+      while (state.pending.length > 0 || state.log.at(-1)?.seq !== seq) step(state);
+    };
+    run("BuildRoad", { from: { x: 4200, z: 4450 }, to: { x: 4500, z: 4450 }, type: "street" });
+    const street = state.roads.segFlags.length - 1;
+    run("CreatePlan", { name: "Lanes" });
+    run("AddPlanItems", { plan: 0, items: [{ kind: "upgrade", segment: street, ends: segmentEnds(state.roads, street), seen: "street", type: "oneWay3" }] });
+    expect(planItemReadout(state.plans, 0, null)?.keepsEdge).toBe(true);
+  });
+
   it("names the item, its plan and who drew it, gives its own cost, and once its road is gone its reason", () => {
     const state: SimState = createState(2026);
     fundCity(state, 10_000_000);
@@ -209,6 +224,9 @@ describe("planItemReadout (#513)", () => {
     expect(road).toMatchObject({ state: "ok", reason: null, current: true, cost: p.items[0]?.cost, length: p.items[0]?.length, buildings: 0 });
     expect(road?.cost).toBeGreaterThan(0);
     expect(planItemReadout(state.plans, 1, { preview: p, current: true })).toMatchObject({ title: "Planned upgrade to avenue", kind: "upgrade", state: "ok", cost: p.items[1]?.cost });
+    // A street to an avenue is a wider class: it does not keep the road's edge (M5.6-08). The road item is not an upgrade.
+    expect(planItemReadout(state.plans, 1, { preview: p, current: true })?.keepsEdge).toBe(false);
+    expect(road?.keepsEdge).toBe(false);
     // An item's cost includes the compensation for the buildings it takes: the hand-made preview's item 0 takes building 7.
     expect(planItemReadout(state.plans, 0, { preview: preview(), current: false })).toMatchObject({ state: "ok", cost: 300_000 + 420_000, buildings: 1, current: false });
     // The street the upgrade names is bulldozed: the upgrade is flagged with the sim's reason and costs nothing.

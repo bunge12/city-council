@@ -222,6 +222,13 @@ export interface View {
   /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
   gpuTime(): GpuTimeReport;
   /**
+   * What the GPU reported going wrong since the view was made: a lost device
+   * and uncaptured errors (an out-of-memory among them), oldest first, at
+   * most GPU_TROUBLE_KEPT. Empty when all is well. A lost device draws
+   * nothing more, and the canvas keeps its last picture (#792).
+   */
+  gpuTrouble(): string[];
+  /**
    * The first-run benchmark: draws the current view into an offscreen
    * target as the preset on screen draws it, through the render pipeline
    * above Low, waits for the GPU, and returns the mean milliseconds per draw.
@@ -260,6 +267,9 @@ export function wantsWebGL(search: string): boolean {
   return new URLSearchParams(search).has("webgl");
 }
 
+/** How many GPU troubles `View.gpuTrouble` keeps: the first few say what went wrong, the rest repeat it. */
+const GPU_TROUBLE_KEPT = 10;
+
 /** Rounds of building `View.flush` runs at most before it draws, settled or not. */
 const FLUSH_ROUNDS = 8;
 
@@ -288,6 +298,24 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   await renderer.init();
   const backendObj = renderer.backend as { isWebGPUBackend?: boolean };
   const backend: Backend = backendObj.isWebGPUBackend === true ? "webgpu" : "webgl2";
+
+  // three.js logs these and carries on; kept here so a test can say why the picture stopped changing (#792).
+  const gpuTrouble: string[] = [];
+  const noteTrouble = (line: string) => {
+    if (gpuTrouble.length < GPU_TROUBLE_KEPT) gpuTrouble.push(line);
+  };
+  const deviceLost = renderer.onDeviceLost.bind(renderer);
+  renderer.onDeviceLost = (info) => {
+    noteTrouble(`${info.api} device lost: ${info.message}${info.reason ? ` (${info.reason})` : ""}`);
+    deviceLost(info);
+  };
+  const gpuError = renderer.onError.bind(renderer);
+  // The types say a string; three.js passes { api, type, message }.
+  renderer.onError = (e: unknown) => {
+    const info = e as { api?: string; type?: string; message?: string } | string;
+    noteTrouble(typeof info === "string" ? info : `${info.api ?? "GPU"} ${info.type ?? ""} error: ${info.message ?? ""}`);
+    gpuError(e as string);
+  };
 
   const figures = watchFrameFigures(renderer);
   const gpuTimer = createGpuTimer(renderer);
@@ -930,6 +958,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     water: () => terrainRoot?.water.look() ?? null,
     smoke: () => terrainRoot?.smoke.stats() ?? null,
     gpuTime: () => gpuTimer.report(),
+    gpuTrouble: () => [...gpuTrouble],
     settled,
     ...(options.flush ? { flush } : {}),
     async benchmark() {
