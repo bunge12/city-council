@@ -5,6 +5,8 @@
 // object standing in for the UI store.
 import { describe, expect, it } from "vitest";
 import {
+  BUILDINGS_BALANCE,
+  upgradeCapReason,
   LEVEL_BRIDGE,
   NONE,
   SEG_FIXED,
@@ -140,6 +142,23 @@ describe("previewEdit", () => {
     if (!uplan.ok) throw new Error(uplan.reason);
     expect(upgrade).toMatchObject({ ok: true, kind: "upgrade", cost: uplan.plan.cost });
     expect(upgrade.type?.id).toBe("avenue");
+  });
+
+  it("refuses an upgrade that would take more buildings than one change may, with the count, as the sim does (M5.6-05)", () => {
+    const state = cityWith(CROSSED);
+    const net = state.roads;
+    const seg = segmentNear(net, 4300, 4600);
+    const most = BUILDINGS_BALANCE.bulldozeMaxBuildings;
+    const taking = (n: number) => ({
+      clears: () => ({ ids: Array.from({ length: n }, (_, i) => i), residents: 0, compensation: { total: n, value: 0, relocation: 0, premium: 0, demolition: 0, cityDemolition: 0, refund: 0 } }),
+      price: (cost: number, clears: { compensation: { total: number } } | null) => ({ price: cost + (clears?.compensation.total ?? 0), refusal: null }),
+    });
+    const at = previewEdit(net, terrain, "upgrade", [seg], "avenue", undefined, taking(most) as never);
+    expect(at).toMatchObject({ ok: true, kind: "upgrade" });
+    expect(at.clears?.ids).toHaveLength(most);
+    expect(at.price).toBe(at.cost + most);
+    const over = previewEdit(net, terrain, "upgrade", [seg], "avenue", undefined, taking(most + 1) as never);
+    expect(over).toMatchObject({ ok: false, reason: upgradeCapReason(most + 1), clears: null, price: 0 });
   });
 
   it("says a fixed segment cannot be removed or changed, and prices nothing", () => {

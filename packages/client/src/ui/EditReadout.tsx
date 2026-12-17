@@ -21,7 +21,8 @@ export function editTitle(preview: EditPreview): string {
 /**
  * Next to the cursor while the bulldoze or upgrade tool is over a road:
  * what the click would do, its length and price with the buildings a
- * wider road takes, or the reason the sim would refuse it. When the
+ * change of width takes (M5.6-05), split into construction and
+ * compensation, or the reason the sim would refuse it. When the
  * treasury cannot pay, the price stays, in the warning colour, with the
  * sim's reason (M4-16). The numbers are on data attributes too, in metres and
  * whole dollars, for tests.
@@ -31,7 +32,10 @@ export function EditReadout() {
   if (!hover) return null;
   const { preview } = hover;
   const reason = preview.ok ? preview.refusal : preview.reason;
-  const clears = preview.ok ? formatClears(preview.clears, "Takes") : null;
+  const clears = preview.ok ? formatClears(preview.clears) : null;
+  // An upgrade to another width buys the buildings beside it (M5.6-05): the price split into the road's part, after the
+  // upgrade credit and any grant, and the compensation, so the player sees what the buildings cost.
+  const compensation = preview.ok && preview.kind === "upgrade" && clears !== null ? (preview.clears?.compensation.total ?? 0) : null;
   return (
     <div
       className={reason === null ? "road-readout edit-readout" : "road-readout edit-readout refused"}
@@ -46,6 +50,7 @@ export function EditReadout() {
       data-price={String(preview.price)}
       data-refusal={preview.refusal ?? ""}
       data-clears={String(preview.clears?.ids.length ?? 0)}
+      data-compensation={String(compensation ?? 0)}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
       <div className="what">
@@ -59,6 +64,11 @@ export function EditReadout() {
       {clears !== null && (
         <div className="clears" id="edit-clears">
           {clears}
+        </div>
+      )}
+      {compensation !== null && (
+        <div className="split" id="edit-split">
+          Construction {formatMoneyShort(preview.price - compensation)} · compensation {formatMoneyShort(compensation)} · total {formatMoneyShort(preview.price)}
         </div>
       )}
       {reason !== null && (
