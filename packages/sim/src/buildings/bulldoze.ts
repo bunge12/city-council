@@ -35,7 +35,7 @@ import { newCellsOf, openCellsTakenBy, openCellsUnder, syncCells, type CellIndex
 import { BUILDINGS_BALANCE } from "./balance";
 import { popIndexOf } from "../pops/where";
 import { isBuilding, removeBuildings, type BuildingState } from "./buildings";
-import { buildingsOnCells, buildingsOnCellsBefore, buildingsOnSegments, buildingsOnStretch } from "./where";
+import { buildingsOnCells, buildingsOnCellsBefore, buildingsOnSegments, buildingsOnSides, buildingsOnStretch, sidewalkSidesLost } from "./where";
 
 /** One building a `BulldozeBuilding` names, as the player saw it: its id, its lot's first cell and the tick it was built on. */
 export interface BuildingSeen {
@@ -334,6 +334,26 @@ export function changesWidth(net: RoadNetwork, seg: number, type: Pick<RoadType,
 }
 
 /**
+ * Which sides of segment `seg` of `net`, left then right as it is now, an
+ * upgrade to `type` that keeps its width class leaves without a sidewalk
+ * where it had one (#901). Those sides' cells close (CELL_NO_SIDEWALK), so
+ * the buildings on them are taken. `reverse` swaps the segment's ends, and
+ * with them its sides: its left then has the new type's right edge. A
+ * one-way with a sidewalk on one side only, reversed, so loses that side.
+ */
+export function sidesLosingLots(net: RoadNetwork, seg: number, type: Pick<RoadType, "zonable" | "zoneLeft" | "zoneRight">, reverse: boolean): [boolean, boolean] {
+  const now = roadTypeOf(net, net.segType[seg] ?? 0);
+  return now === undefined ? [false, false] : sidewalkSidesLost(now, type, reverse);
+}
+
+/** Whether a restyle from type `from` to `to` gives a side a sidewalk it did not have, so its cells open and can claim ground. */
+function gainsSidewalk(from: Pick<RoadType, "zonable" | "zoneLeft" | "zoneRight">, to: Pick<RoadType, "zonable" | "zoneLeft" | "zoneRight">, reverse: boolean): boolean {
+  // The sides `to` has that `from` lacks are the sides `from` loses going back, the other way.
+  const [left, right] = sidewalkSidesLost(to, from, reverse);
+  return left || right;
+}
+
+/**
  * The buildings an upgrade would clear (PRD, "Widening takes the lots
  * beside it", M5.6-05): the ones with a cell under the wider surface of a
  * segment it restyles, or of a piece it cuts, as a new road's; and, where
@@ -352,11 +372,21 @@ export function upgradeClearIds(state: SimState, plan: UpgradePlan): number[] {
   const terrain = terrainOf(state.seed);
   const ids = new Set<number>();
   // The segments whose width changes, as they are before the upgrade: their cells, or the cut stretch's, are relaid.
-  const changing = new Set<number>();
+  // And the segments that keep their width but gain a sidewalk: their cells are walked again and may claim ground.
+  const relays = new Set<number>();
   plan.segments.forEach((seg, i) => {
-    if (!changesWidth(net, seg, plan.type)) return;
-    changing.add(seg);
     const section = plan.sections[i];
+    if (!changesWidth(net, seg, plan.type)) {
+      // The same width keeps every cell where it is. A side that gets a sidewalk opens its cells, which can
+      // win ground from a newer road's, and a side that loses its sidewalk loses its lots.
+      const now = roadTypeOf(net, net.segType[seg] ?? 0);
+      if (now !== undefined && gainsSidewalk(now, plan.type, plan.reverse[i] === true)) relays.add(seg);
+      const sides = sidesLosingLots(net, seg, plan.type, plan.reverse[i] === true);
+      if (!sides[0] && !sides[1]) return;
+      for (const id of section ? buildingsOnStretch(state, section.seg, section.from, section.to, sides) : buildingsOnSides(state, seg, sides)) ids.add(id);
+      return;
+    }
+    relays.add(seg);
     for (const id of section ? buildingsOnStretch(state, section.seg, section.from, section.to) : buildingsOnSegments(state, [seg])) ids.add(id);
   });
   const keys = rehearse(
@@ -367,17 +397,17 @@ export function upgradeClearIds(state: SimState, plan: UpgradePlan): number[] {
     },
     (index, added, ops) => {
       const covered = openCellsUnder(index, state.roads, added);
-      if (changing.size === 0) return covered;
+      if (relays.size === 0) return covered;
       // The relaid segments, as the upgrade leaves them: their cells claim ground in their own build order, so they can win it from a newer road's.
       const relaid: ReturningSegment[] = [];
       for (const op of ops) {
         if (op.op !== "restyle") continue;
         const was = roadTypeOf(state.roads, op.from);
-        if (was === undefined || was.class === plan.type.class) continue;
+        if (was === undefined || (was.class === plan.type.class && !gainsSidewalk(was, plan.type, op.reverse))) continue;
         const row = readSegment(state.roads, op.id);
         relaid.push({ id: op.id, row, ax: state.roads.nodeX[row.a] ?? 0, az: state.roads.nodeZ[row.a] ?? 0, bx: state.roads.nodeX[row.b] ?? 0, bz: state.roads.nodeZ[row.b] ?? 0 });
       }
-      return [...covered, ...openCellsTakenBy(index, relaid, changing)];
+      return [...covered, ...openCellsTakenBy(index, relaid, relays)];
     },
     [] as number[],
   );

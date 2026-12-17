@@ -857,6 +857,41 @@ export function buildingIndexSets(state: SimState): { kept: IndexSet; fresh: Ind
   return { kept: set(bi), fresh: set(fresh) };
 }
 
+const BOTH_SIDES = [true, true] as const;
+
+/** What `sidewalkSidesLost` reads of a road type. */
+type Sidewalks = { zonable: boolean; zoneLeft: boolean; zoneRight: boolean };
+
+/**
+ * Which sides of a segment, left then right as it is before the change,
+ * have a sidewalk on type `from` and none on type `to` (#901): their cells
+ * close. `reverse` swaps the segment's ends, so its left gets `to`'s right
+ * edge.
+ */
+export function sidewalkSidesLost(from: Sidewalks, to: Sidewalks, reverse: boolean): [boolean, boolean] {
+  if (!from.zonable) return [false, false];
+  const left = to.zonable && (reverse ? to.zoneRight : to.zoneLeft);
+  const right = to.zonable && (reverse ? to.zoneLeft : to.zoneRight);
+  return [from.zoneLeft && !left, from.zoneRight && !right];
+}
+
+/**
+ * The ids of the buildings filed on segment `seg` with a cell on its left
+ * side (`sides[0]`) or its right (`sides[1]`), ascending.
+ */
+export function buildingsOnSides(state: SimState, seg: number, sides: readonly [boolean, boolean]): number[] {
+  const { bi } = indexOf(state);
+  const cells = bi.segCells[seg];
+  if (!cells) return [];
+  const out = new Set<number>();
+  for (let local = 0; local < cells.length; local++) {
+    if (!sides[Math.floor(local / DEPTH) % 2]) continue;
+    const id = cells[local] ?? NO_BUILDING;
+    if (id !== NO_BUILDING) out.add(id);
+  }
+  return [...out].sort((p, q) => p - q);
+}
+
 /** The ids of the buildings filed on any of `segs`, ascending. */
 export function buildingsOnSegments(state: SimState, segs: Iterable<number>): number[] {
   const { bi } = indexOf(state);
@@ -871,7 +906,7 @@ export function buildingsOnSegments(state: SimState, segs: Iterable<number>): nu
  * cut there would leave on the piece between (roads/edit.ts). Each cell
  * goes to the piece its anchor cell falls in, as when the cut is made.
  */
-export function buildingsOnStretch(state: SimState, seg: number, from: number, to: number): number[] {
+export function buildingsOnStretch(state: SimState, seg: number, from: number, to: number, sides: readonly [boolean, boolean] = BOTH_SIDES): number[] {
   const { bi } = indexOf(state);
   const cells = bi.segCells[seg];
   if (!cells) return [];
@@ -888,6 +923,7 @@ export function buildingsOnStretch(state: SimState, seg: number, from: number, t
     const k = all.reversed ? all.from + places - 1 - place : all.from + place;
     if (k < part.from || k >= part.to) continue;
     for (let side = 0; side < 2; side++) {
+      if (!sides[side]) continue;
       for (let depth = 0; depth < DEPTH; depth++) {
         const id = cells[localIndex(side, place, depth)] ?? NO_BUILDING;
         if (id !== NO_BUILDING) out.add(id);
