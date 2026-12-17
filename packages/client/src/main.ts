@@ -74,7 +74,7 @@ import type { MotionClock } from "./render/motion-clock";
 import { choosePreset, loadPreset, presetForBenchmark, savePreset, type Preset } from "./render/presets";
 import { createRoadPreviewLayer } from "./render/road-preview";
 import { createPlanLayer } from "./render/plan-layer";
-import { planItemAt, planOutlines, type PlanOutline } from "./render/plan-geometry";
+import { draftOutlines, planItemAt, planOutlines, type PlanOutline } from "./render/plan-geometry";
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
@@ -99,6 +99,8 @@ import { RoadToolController, previewShapes, undergroundAfterStep, type RoadPrevi
 import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
+import { InterchangeToolController } from "./tools/interchange-tool";
+import { INTERCHANGE_TOOL } from "./tools/config";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
 import { PlanDrafter } from "./tools/plan-mode";
 import { mountUi } from "./ui/App";
@@ -112,6 +114,7 @@ import {
   setBulldozeHover,
   setEditHover,
   setLandValueHover,
+  setInterchangeHover,
   setLandmarkHover,
   setPanel,
   setPlanItemHover,
@@ -674,6 +677,20 @@ const landmarkTool = new LandmarkToolController({
   plan: (payload) => mirror.planLandmark(payload),
   send: (payload) => sendCommand("PlaceLandmark", payload),
 });
+// The interchange tool (M5.6-13): its draft is priced through the mirror and stored as one CreatePlan.
+const interchangeTool = new InterchangeToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  version: () => lotVersion,
+  player: () => mirror.playerId,
+  send: (type, payload) => sendCommand(type, payload),
+});
+// However the interchange tool is left, a draft open is kept as a plan.
+useUi.subscribe((now, before) => {
+  if (now.tool !== before.tool) interchangeTool.toolChanged(now.tool, before.tool);
+  if (now.planOn !== before.planOn) interchangeTool.planToggled(now.planOn);
+});
 // However the zone tool is left, by its button or by picking another tool, it drops its stroke.
 useUi.subscribe((now, before) => {
   if (now.tool !== before.tool) zoneTool.toolChanged(now.tool, before.tool);
@@ -756,6 +773,7 @@ const services: AppServices = {
   bulldozeTool,
   zoneTool,
   landmarkTool,
+  interchangeTool,
   planMode,
   routeTool,
   blockOverlay,
@@ -1404,6 +1422,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       zoneTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 });
       return;
     }
+    if (interchangeTool.active()) {
+      if (hit) interchangeTool.click(hit.x, hit.z);
+      return;
+    }
     if (landmarkTool.active()) {
       const pointer = controls.pointer();
       landmarkTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
@@ -1481,13 +1503,32 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (!hit || plan === null) return -1;
     return planItemAt(outlinesNow(), plan, hit.x, hit.z, metresPerPixel({ x: hit.x, y: heightAt(hooks.terrain, hit.x, hit.z), z: hit.z, distance: 0 }) * PLAN_OUTLINES.pickPixels);
   };
+  /** The interchange draft's handle under screen point `p`, or null (M5.6-13). */
+  const interchangeHandleAt = (p: { x: number; y: number }) => {
+    if (!interchangeTool.active()) return null;
+    const hit = rig.pickGround(p.x, p.y);
+    return hit ? interchangeTool.handleAt(hit.x, hit.z, metresPerPixel(hit) * INTERCHANGE_TOOL.handlePx) : null;
+  };
+  /** The handle a press with the interchange tool landed on, which the drag after it moves. */
+  let interchangePress: "leave" | "land" | null = null;
+  /** Whether a left press now goes to the interchange tool: on one of its handles. */
+  const interchangeGrab = (): boolean => {
+    const pointer = controls.pointer();
+    interchangePress = pointer ? (interchangeHandleAt(pointer)?.which ?? null) : null;
+    return interchangePress !== null;
+  };
   /** A grid drag has started and its first move, which carries the press point, has not come yet. */
   let gridDragStarting = false;
   controls.setToolDrag({
-    active: () => editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing() || planPicking(),
+    // The interchange tool's grab first, so every press sets or clears the handle it landed on.
+    active: () => interchangeGrab() || editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing() || planPicking(),
     // Shift takes whole roads with these two (issue 86), and ground under buildings with the zone tool (#417), so a Shift drag is theirs; the right drag orbits.
     takesShift: () => editTool.active() !== null || bulldozeTool.active() || zoneTool.active(),
     start: () => {
+      if (interchangePress !== null) {
+        interchangeTool.dragStart(interchangePress);
+        return;
+      }
       if (planPicking()) return;
       if (gridTool.active()) gridDragStarting = true;
       else if (zoneTool.brushing()) zoneTool.dragStart();
@@ -1495,6 +1536,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       else editTool.dragStart();
     },
     move: (from, to) => {
+      if (interchangeTool.draggingHandle()) {
+        const hit = rig.pickGround(to.x, to.y);
+        if (hit) interchangeTool.dragMove(hit.x, hit.z);
+        return;
+      }
       if (planPicking()) {
         // A drag picks every item it passes over, sampled along the path so a fast one skips none.
         for (const p of dragSamples(from, to)) {
@@ -1533,6 +1579,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     },
     end: () => {
       gridDragStarting = false;
+      if (interchangeTool.draggingHandle()) {
+        interchangeTool.dragEnd();
+        interchangePress = null;
+        return;
+      }
       if (planPicking()) return;
       if (gridTool.active()) gridTool.dragEnd();
       else if (zoneTool.active()) zoneTool.dragEnd();
@@ -1541,6 +1592,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     },
     cancel: () => {
       gridDragStarting = false;
+      if (interchangeTool.draggingHandle()) {
+        interchangeTool.dragEnd();
+        interchangePress = null;
+        return;
+      }
       if (planPicking()) return;
       if (gridTool.active()) gridTool.dragCancel();
       else if (zoneTool.active()) zoneTool.dragCancel();
@@ -1573,6 +1629,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const buildingMarks = createBuildingMarkLayer(view.scene, () => hooks.terrain);
   // The plans shown (M5-04), each chunk of them its own meshes.
   const planLayer = createPlanLayer(view.scene, () => hooks.terrain);
+  // The interchange tool's outline under the pointer and its draft (M5.6-13), drawn as plan items are.
+  const interchangeLayer = createPlanLayer(view.scene, () => hooks.terrain, "interchange draft");
+  let interchangeShown: { items: unknown; outlines: PlanOutline[] } = { items: null, outlines: [] };
   /** Metres one CSS pixel covers on the ground at (x, z). */
   const scaleAt = (x: number, z: number): number => metresPerPixel({ x, y: heightAt(hooks.terrain, x, z), z, distance: 0 });
   // The live preview, worked out again only when what it depends on changes.
@@ -2451,6 +2510,16 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     );
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
+    // The interchange tool: the draft open, or the default template's outline under the pointer, and why none fits there.
+    const interchangeHover = interchangeTool.active() && cursor ? interchangeTool.hover(cursor.x, cursor.z) : null;
+    const interchangeDraft = interchangeTool.current();
+    const interchangeItems = interchangeDraft?.ok ? interchangeDraft.items : interchangeHover?.kind === "draft" ? interchangeHover.draft.items : null;
+    if (interchangeItems !== interchangeShown.items) interchangeShown = { items: interchangeItems, outlines: interchangeItems && net ? draftOutlines(interchangeItems, net) : [] };
+    interchangeLayer.show(interchangeShown.outlines);
+    setInterchangeHover(interchangeHover && interchangeHover.kind !== "none" && pointerNow ? { x: pointerNow.x, y: pointerNow.y, hover: interchangeHover } : null);
+    document.body.dataset["interchangeHover"] = interchangeHover?.kind ?? "";
+    const interchangeHandles = interchangeTool.handles();
+    document.body.dataset["interchangeHandles"] = JSON.stringify(interchangeHandles.map((h) => ({ which: h.which, x: h.x, z: h.z })));
     // The road and grid tools: the cells the roads in flight would open, then those of the road drawn.
     const opening = [...(live?.ok ? [live] : []), ...(gridNow?.ok ? [gridNow] : [])];
     // What a click with the Plan switch on sent builds nothing, so it opens no cells and clears no lots.
@@ -2574,6 +2643,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       shown.push({ shape: "line", ax: ui.roadStart.x, az: ui.roadStart.z, bx: c.x, bz: c.z, look: "angle" });
       shown.push({ shape: "line", ax: c.x, az: c.z, bx: snap.x, bz: snap.z, look: "angle" });
     }
+    // The interchange draft's handles, which a drag moves along their roads.
+    for (const h of interchangeHandles) shown.push({ shape: "ring", x: h.x, z: h.z, look: "node" });
     marks.show(shown, scale);
     // The outside connections, marked at every zoom.
     const state = mirror.state;

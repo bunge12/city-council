@@ -7,6 +7,7 @@
 // be tested in Node.
 
 import {
+  BUILD_LEVELS,
   CHUNKS_PER_SIDE,
   CHUNK_SIZE,
   ITEM_GEOM,
@@ -24,6 +25,7 @@ import {
   segmentEnds,
   segmentQuad,
   subQuad,
+  type PlanItemInput,
   type PlanView,
   type Quad,
   type RoadNetwork,
@@ -147,6 +149,50 @@ export function planOutlines(plans: PlanView, net: RoadNet, hidden: readonly num
       corners: null,
     });
   }
+  return out;
+}
+
+/**
+ * Items that are not stored, an interchange draft's (M5.6-13), as they are
+ * drawn: as `planOutlines` draws the same items once a plan holds them.
+ * Each outline's item is its place in `items`, and its plan -1. A road's
+ * centre line is its two ends and its control point, the middle of the
+ * chord when it has none; a stretch to remove or upgrade follows its
+ * segment's curve while the segment is where the item saw it.
+ */
+export function draftOutlines(items: readonly PlanItemInput[], net: RoadNet, look: PlanOutline["look"] = "road"): PlanOutline[] {
+  const out: PlanOutline[] = [];
+  const width = (id: string) => ROAD_TYPES.find((t) => t.id === id)?.width ?? ROAD_TYPES[0]?.width ?? 10;
+  const level = (name: string | undefined) => levelOffset(BUILD_LEVELS[name ?? "ground"] ?? 0);
+  items.forEach((item, i) => {
+    if (item.kind === "road") {
+      const c = item.control ?? { x: (item.from.x + item.to.x) / 2, z: (item.from.z + item.to.z) / 2 };
+      const quad: Quad = { ax: item.from.x, az: item.from.z, cx: c.x, cz: c.z, bx: item.to.x, bz: item.to.z };
+      const mid = quadPoint(quad, 0.5);
+      out.push({ item: i, plan: -1, kind: "road", look, chunk: chunkAt(mid.x, mid.z), quad, width: width(item.type), raise: { a: level(item.levels?.[0]), b: level(item.levels?.[1]) }, corners: null });
+      return;
+    }
+    if (item.kind === "removeBuilding") return;
+    const seg = item.segment;
+    const [ax, az, bx, bz] = item.ends;
+    const live = liveRoadSegment(net, seg) && segmentEnds(net, seg).every((v, k) => v === item.ends[k]);
+    const whole: Quad = live ? segmentQuad(net as unknown as RoadNetwork, seg) : { ax, az, cx: (ax + bx) / 2, cz: (az + bz) / 2, bx, bz };
+    const [from, to] = item.section ?? [0, 1];
+    const quad = from === 0 && to === 1 ? whole : subQuad(whole, from, to);
+    const mid = quadPoint(quad, 0.5);
+    const raised = live && isRaised(net, seg);
+    out.push({
+      item: i,
+      plan: -1,
+      kind: item.kind,
+      look: item.kind === "removeRoad" ? "remove" : look,
+      chunk: chunkAt(mid.x, mid.z),
+      quad,
+      width: width(item.kind === "upgrade" ? item.type : item.seen),
+      raise: raised ? { a: levelOffset(net.segLevelA[seg] ?? 0), b: levelOffset(net.segLevelB[seg] ?? 0) } : { a: 0, b: 0 },
+      corners: null,
+    });
+  });
   return out;
 }
 

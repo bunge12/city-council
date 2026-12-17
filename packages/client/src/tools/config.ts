@@ -178,3 +178,9 @@ export const EDIT_SECTION = {
   /** Points a curve is followed through to measure along it. */
   curveSteps: 64,
 } as const;
+
+/** The interchange tool (M5.6-13). */
+export const INTERCHANGE_TOOL = {
+  /** How near a handle, in CSS pixels, a press grabs it rather than moving the camera: a little wider than the ring drawn. */
+  handlePx: 18,
+} as const;
