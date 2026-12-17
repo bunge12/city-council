@@ -47,6 +47,7 @@ import {
   reservedSlots,
   prepareWaterMap,
   terrainOf,
+  previewBuildRoadPair,
   roadEffects,
   roadIndexOf,
   roadPrice,
@@ -108,6 +109,7 @@ import {
   type PlaceLandmarkPayload,
   type PlanItemInput,
   type RehearsePlanMessage,
+  type BuildRoadPairPayload,
 } from "@city-council/sim";
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
@@ -711,6 +713,18 @@ export class SimMirror {
    * cost-sharing program take its share off (M5-06). With no snapshot yet,
    * the plan's cost and no refusal.
    */
+  /**
+   * What a `BuildRoadPair` with `payload` would do on the copy (M5.6-10):
+   * the sim's `previewBuildRoadPair`, with the people and jobs filled the
+   * copy counts. For the road tool's Pair switch.
+   */
+  pairCheck(payload: BuildRoadPairPayload): { ok: true; cost: number; price: number; refusal: Refusal; clears: BuildingsInTheWay } | { ok: false; reason: string } {
+    if (!this.current) return { ok: false, reason: "No city yet" };
+    const result = previewBuildRoadPair(this.current, payload, this.peopleIn, this.filledIn);
+    if (!result.ok) return result;
+    return { ok: true, cost: result.plan.cost, price: result.price, refusal: result.refusal, clears: result.clears };
+  }
+
   price(cost: number, clears: BuildingsInTheWay | null, type = -1): { price: number; refusal: Refusal } {
     return this.current ? roadPrice(this.current, cost, clears, type) : { price: cost, refusal: null };
   }

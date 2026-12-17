@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ROAD_TYPES, ROAD_TYPE_UNLOCKS } from "@city-council/sim";
-import { GUIDES } from "../tools/config";
-import { DRAW_MODES, LEVEL_LABELS, ROAD_LEVELS_ORDER, type DrawMode, type ToolRoadType } from "../tools/road-tool";
+import { GUIDES, PAIR_GAPS } from "../tools/config";
+import { DRAW_MODES, LEVEL_LABELS, PAIR_NOT_CONTINUOUS, ROAD_LEVELS_ORDER, pairGapMetres, type DrawMode, type ToolRoadType } from "../tools/road-tool";
 import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
 import { ROAD_SIZES, SIZE_LABELS, roadPrice, roadSpec, roadWidth, sizeOf, typesOf, type RoadSize } from "./road-cards";
@@ -37,6 +37,8 @@ const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
   },
 };
 
+const PAIR_TITLE = "Pair (8): one line draws two parallel roads, the gap between them from the button beside it. One-ways run opposite ways, keeping right; Swap turns them round.";
+const PAIR_NOT_GRID = "Pairs are not drawn by the grid tool";
 const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
 const INTERCHANGE_TITLE =
   "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
@@ -130,9 +132,15 @@ export function RoadTray() {
   const curving = useUi((s) => s.roadControl !== null);
   const guides = useUi((s) => s.guides);
   const active = tool === "road";
+  const pair = useUi((s) => s.roadPair);
+  const pairGap = useUi((s) => s.roadPairGap);
+  const pairSwap = useUi((s) => s.roadPairSwap);
   const gridding = tool === "grid";
   const editing = tool === "upgrade";
   const interchanging = tool === "interchange";
+  // The Pair switch works with straight and curved drawing only, so it is off in continuous mode and in the grid (M5.6-10).
+  const pairBlocked = gridding ? PAIR_NOT_GRID : active && roadMode === "continuous" ? PAIR_NOT_CONTINUOUS : null;
+  const pairOn = pair && pairBlocked === null && active;
 
   // The tab follows the type picked, by key or by card, until the player opens another.
   const [tab, setTab] = useState<RoadSize | null>(null);
@@ -221,6 +229,27 @@ export function RoadTray() {
           <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
             Grid <kbd>G</kbd>
           </button>
+          {/* Pair (M5.6-10): a switch on straight and curved drawing, not a mode of its own. */}
+          <button
+            type="button"
+            id="road-pair"
+            aria-pressed={pairOn}
+            disabled={!ready || pairBlocked !== null}
+            title={pairBlocked ?? PAIR_TITLE}
+            onClick={() => roadTool.togglePair()}
+          >
+            Pair <kbd>8</kbd>
+          </button>
+          {pairOn && (
+            <>
+              <button type="button" id="road-pair-gap" data-gap={pairGapMetres(pairGap)} title="Gap between the two roads' edges (9): steps through the presets" onClick={() => roadTool.stepPairGap()}>
+                {PAIR_GAPS[pairGap]?.label} <kbd>9</kbd>
+              </button>
+              <button type="button" id="road-pair-swap" aria-pressed={pairSwap} title="Swap (0): turns both one-ways of the pair round" onClick={() => roadTool.swapPair()}>
+                Swap <kbd>0</kbd>
+              </button>
+            </>
+          )}
         </OptionRow>
         <OptionRow label="Snapping" id="guides">
           {GUIDES.map((g) => (
