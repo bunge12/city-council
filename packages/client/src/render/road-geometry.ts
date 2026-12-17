@@ -2893,6 +2893,8 @@ export function lampOffset(type: RoadType, side: -1 | 1, bridge: boolean): numbe
 
 /** Whether the left (-1) or right (+1) side of a road of `type` has anywhere for street props: a sidewalk, parking, or a verge a whole slot wide (road-strips.ts, `roadside`). */
 export function holdsProps(type: RoadType, side: -1 | 1): boolean {
+  // A roundabout's ring holds none for now: its island and what stands round it are M5.6-17 (#828).
+  if (type.kind === "roundabout") return false;
   const r = roadside(type, side);
   return r.sidewalk > 0 || r.parking.length > 0 || (r.verge !== null && r.verge.width >= ROAD_WIDTH_CLASSES.slotWidth - 1e-9);
 }
