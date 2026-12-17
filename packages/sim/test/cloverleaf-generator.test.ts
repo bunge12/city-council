@@ -3,11 +3,16 @@
 // items plan mode accepts. These tests draw the highways, draft, and build
 // the draft as a plan.
 
+import { writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
+  BALANCE_STAMP,
   CLOVERLEAF_RAMPS,
   INTERCHANGE_BALANCE,
   createBareState,
+  createState,
+  creditMilestones,
+  fundCity,
   deserialize,
   draftInterchange,
   hashState,
@@ -23,13 +28,15 @@ import {
   type SimState,
 } from "../src/index";
 import { findRoute, routingGraphOf } from "../src/roads/routing";
-import { NONE, isNode, nodeIdLimit, segmentsAt, type RoadNetwork } from "../src/roads/network";
+import { NONE, isNode, isSegment, nodeIdLimit, segmentsAt, type RoadNetwork } from "../src/roads/network";
 import { roadTypeOf } from "../src/roads/types";
 import { nextInt } from "../src/rng";
 import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
 import { beforeTheRule } from "./same-level-rule";
+import fixtureJson from "./fixtures/replay/cloverleaf.json";
+import { expectReplay, type ReplayFixture } from "./replay-helper";
 
 vi.mock("../src/roads/same-level", async (importOriginal) => (await import("./same-level-rule")).sameLevelRuleMock(await importOriginal()));
 
@@ -351,5 +358,70 @@ describe("the cloverleaf generator", () => {
       if (!result.ok) expect.fail(`at ${angle} degrees, ${first} over ${second}, leave ${leave}: ${result.reason}`);
       buildDraft(state, result);
     }
+  });
+});
+
+const FIXTURE_TREASURY = 1_000_000_000;
+
+/** The fixture's session: an elevated highway over one on the ground, and a cloverleaf without its first loop drafted there and built from its plan. */
+function playSession(): SimState {
+  // The log keeps each command's seq, so the session numbers its own.
+  seq = 0;
+  const state = createState(2026);
+  fundCity(state, FIXTURE_TREASURY);
+  creditMilestones(state);
+  const at = (tick: number) => {
+    while (state.tick < tick) step(state);
+  };
+  for (const payload of [
+    { from: { x: X - 1000, z: Z }, to: { x: X - 600, z: Z }, type: "highway", level: "ground", toLevel: "elevated1" },
+    { from: { x: X - 600, z: Z }, to: { x: X + 600, z: Z }, type: "highway", level: "elevated1" },
+    { from: { x: X + 600, z: Z }, to: { x: X + 1000, z: Z }, type: "highway", level: "elevated1", toLevel: "ground" },
+    { from: { x: X, z: Z - 900 }, to: { x: X, z: Z + 900 }, type: "highway" },
+  ])
+    ok(state, command("BuildRoad", payload));
+  at(10);
+  const d = draft(state, { keep: CLOVERLEAF_RAMPS.filter((r) => r !== "loop1") });
+  ok(state, command("CreatePlan", { name: "Cloverleaf interchange 1" }));
+  const plan = state.plans.planFlags.length - 1;
+  ok(state, command("AddPlanItems", { plan, items: d.items }));
+  ok(state, command("BuildPlan", { plan, items: planItems(state.plans, plan) }));
+  at(20);
+  return state;
+}
+
+/** Records the fixture again: `WRITE_CLOVERLEAF_FIXTURE=1 pnpm exec vitest run test/cloverleaf-generator.test.ts`. */
+function writeFixture(): void {
+  const state = playSession();
+  const out: ReplayFixture = {
+    description:
+      "A cloverleaf on seed 2026 (M5.6-15, #826). p1 builds an elevated highway east to west over one on the ground north to south, then drafts a cloverleaf at their crossing without its first quadrant's loop and builds it from its plan.",
+    seed: 2026,
+    untilTick: state.tick,
+    log: state.log,
+    balance: BALANCE_STAMP,
+    hash: hashState(state),
+    treasury: FIXTURE_TREASURY,
+    credited: true,
+  };
+  writeFileSync(new URL("./fixtures/replay/cloverleaf.json", import.meta.url), JSON.stringify(out, null, 2) + "\n");
+}
+
+const fixture = fixtureJson as ReplayFixture;
+
+describe("replay fixture cloverleaf", () => {
+  it("replays to its recorded hash", () => {
+    if (process.env["WRITE_CLOVERLEAF_FIXTURE"]) writeFixture();
+    const state = expectReplay(fixture);
+    expect(state.log.map((e) => e.type)).toEqual(["BuildRoad", "BuildRoad", "BuildRoad", "BuildRoad", "CreatePlan", "AddPlanItems", "BuildPlan"]);
+    const net = state.roads;
+    let ramps = 0;
+    for (let s = 0; s < net.segA.length; s++) if (isSegment(net, s) && roadTypeOf(net, net.segType[s] ?? 0)?.kind === "highwayRamp") ramps++;
+    // Three loops of six pieces and four outer ramps.
+    expect(ramps).toBeGreaterThanOrEqual(3 * 6 + 4);
+  });
+
+  it("matches the same commands played live", () => {
+    expect(hashState(playSession())).toBe(fixture.hash);
   });
 });

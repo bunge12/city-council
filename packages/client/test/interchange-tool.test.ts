@@ -20,7 +20,7 @@ import {
   type PlanRoadInput,
   type SimState,
 } from "@city-council/sim";
-import { INITIAL_INTERCHANGE_TOOL, InterchangeToolController, draftPlanName, handlesOf, lengthAt, optionsOf, type InterchangeToolState } from "../src/tools/interchange-tool";
+import { INITIAL_INTERCHANGE_TOOL, InterchangeToolController, draftPlanName, handlesOf, lengthAt, optionsOf, templateName, type InterchangeToolState } from "../src/tools/interchange-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../src/tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
 import { sameLevelT } from "./same-level-saves";
@@ -227,6 +227,56 @@ describe("the interchange tool", () => {
     // The slip ramp's own end: the generator's item.
     const slip = draft.items[draft.names.indexOf("nearExit")] as PlanRoadInput;
     expect(leave && { x: leave.x, z: leave.z }).toEqual(slip.from);
+  });
+
+  it("switches a T's draft between the trumpet and the directional T, which keeps the trumpet's handles", () => {
+    const { tool, ui } = setUp(sameLevelT());
+    tool.toggle();
+    tool.click(X, Z);
+    expect(ui().interchangeDraft?.template).toBe("trumpet");
+    expect(tool.fits()).toEqual(["trumpet", "directionalT"]);
+    tool.setTemplate("directionalT");
+    const result = tool.current();
+    if (!result?.ok) expect.fail(result ? result.reason : "no draft");
+    expect(result.template).toBe("directionalT");
+    expect(templateName("directionalT")).toBe("Directional T");
+    expect(tool.handles().map((h) => h.which).sort()).toEqual(["land", "leave"]);
+  });
+
+  it("a cloverleaf has one handle, where its first outer ramp leaves its highway, and moves the outer ramps out", () => {
+    const state = createState(2026);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    state.speed = 0;
+    const roads = [
+      { from: { x: X - 900, z: Z }, to: { x: X - 500, z: Z }, type: "highway", level: "ground", toLevel: "elevated1" },
+      { from: { x: X - 500, z: Z }, to: { x: X + 500, z: Z }, type: "highway", level: "elevated1" },
+      { from: { x: X + 500, z: Z }, to: { x: X + 900, z: Z }, type: "highway", level: "elevated1", toLevel: "ground" },
+      { from: { x: X, z: Z - 900 }, to: { x: X, z: Z + 900 }, type: "highway", level: "ground", toLevel: "ground" },
+    ];
+    for (const road of roads) {
+      const r = run(state, "BuildRoad", road);
+      if (!r.ok) throw new Error(r.reason);
+    }
+    const { tool, ui } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    const result = tool.current();
+    if (!result?.ok) expect.fail(result ? result.reason : "no draft");
+    expect(result.template).toBe("cloverleaf");
+    const handles = tool.handles();
+    expect(handles.map((h) => h.which)).toEqual(["leave"]);
+    const leave = handles[0];
+    if (!leave) expect.fail("no handle");
+    const outer = result.items[result.names.findIndex((n) => n.startsWith("outer"))] as PlanRoadInput;
+    expect({ x: leave.x, z: leave.z }).toEqual(outer.from);
+    expect(leave.value).toBe(Math.round(Math.hypot(outer.from.x - X, outer.from.z - Z)));
+    tool.setLength("leave", 300);
+    expect(ui().interchangeDraft?.leave).toBe(300);
+    const moved = tool.current();
+    if (!moved?.ok) expect.fail(moved ? moved.reason : "no draft");
+    const again = tool.handles()[0];
+    expect(again && Math.round(Math.hypot(again.x - X, again.z - Z))).toBe(300);
   });
 
   it("a handle dragged while the draft is refused measures from where the last draft that fitted put it, so it does not run away", () => {

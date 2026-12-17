@@ -336,7 +336,8 @@ function InterchangeDraftSection({ version }: { version: number }) {
       </div>
       {handles.map((h) => {
         const value = h.value;
-        const label = h.which === "leave" ? ((draft.template === "trumpet" || draft.template === "directionalT") ? "Slip ramps leave" : "Ramps leave the highway") : (draft.template === "trumpet" || draft.template === "directionalT") ? "Ramps meet the ending highway" : "Ramps land on the road";
+        const tee = draft.template === "trumpet" || draft.template === "directionalT";
+        const label = h.which === "leave" ? (tee ? "Slip ramps leave" : draft.template === "cloverleaf" ? "Outer ramps from the crossing" : "Ramps leave the highway") : tee ? "Ramps meet the ending highway" : "Ramps land on the road";
         return (
           <label key={h.which} className="interchange-length" data-which={h.which} data-value={String(value)}>
             <span>
