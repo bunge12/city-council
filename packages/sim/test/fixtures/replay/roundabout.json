@@ -1,0 +1,405 @@
+{
+  "description": "A roundabout on seed 2026 (M5.6-16, #827). p1 builds four streets meeting at one junction, replaces the junction with a roundabout drafted by the generator and built from its plan, joins a fifth street to the ring, and upgrades the ring to two lanes.",
+  "seed": 2026,
+  "untilTick": 40,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4400,
+          "z": 4700
+        },
+        "to": {
+          "x": 4600,
+          "z": 4700
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4400,
+          "z": 4700
+        },
+        "to": {
+          "x": 4400,
+          "z": 4500
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4400,
+          "z": 4700
+        },
+        "to": {
+          "x": 4200,
+          "z": 4700
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 3,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4400,
+          "z": 4700
+        },
+        "to": {
+          "x": 4400,
+          "z": 4900
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Roundabout"
+      }
+    },
+    {
+      "tick": 11,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "AddPlanItems",
+      "payload": {
+        "plan": 0,
+        "items": [
+          {
+            "kind": "removeRoad",
+            "segment": 2,
+            "ends": [
+              4400,
+              4700,
+              4600,
+              4700
+            ],
+            "seen": "street",
+            "section": [
+              0,
+              0.06550000000015643
+            ]
+          },
+          {
+            "kind": "removeRoad",
+            "segment": 3,
+            "ends": [
+              4400,
+              4700,
+              4400,
+              4500
+            ],
+            "seen": "street",
+            "section": [
+              0,
+              0.06550000000015643
+            ]
+          },
+          {
+            "kind": "removeRoad",
+            "segment": 4,
+            "ends": [
+              4400,
+              4700,
+              4200,
+              4700
+            ],
+            "seen": "street",
+            "section": [
+              0,
+              0.06550000000015643
+            ]
+          },
+          {
+            "kind": "removeRoad",
+            "segment": 5,
+            "ends": [
+              4400,
+              4700,
+              4400,
+              4900
+            ],
+            "seen": "street",
+            "section": [
+              0,
+              0.06550000000015643
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4413.125,
+              "z": 4700
+            },
+            "to": {
+              "x": 4409.25,
+              "z": 4690.75
+            },
+            "control": {
+              "x": 4413.125,
+              "z": 4694.625
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4409.25,
+              "z": 4690.75
+            },
+            "to": {
+              "x": 4400,
+              "z": 4686.875
+            },
+            "control": {
+              "x": 4405.375,
+              "z": 4686.875
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4400,
+              "z": 4686.875
+            },
+            "to": {
+              "x": 4390.75,
+              "z": 4690.75
+            },
+            "control": {
+              "x": 4394.625,
+              "z": 4686.875
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4390.75,
+              "z": 4690.75
+            },
+            "to": {
+              "x": 4386.875,
+              "z": 4700
+            },
+            "control": {
+              "x": 4386.875,
+              "z": 4694.625
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4386.875,
+              "z": 4700
+            },
+            "to": {
+              "x": 4390.75,
+              "z": 4709.25
+            },
+            "control": {
+              "x": 4386.875,
+              "z": 4705.375
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4390.75,
+              "z": 4709.25
+            },
+            "to": {
+              "x": 4400,
+              "z": 4713.125
+            },
+            "control": {
+              "x": 4394.625,
+              "z": 4713.125
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4400,
+              "z": 4713.125
+            },
+            "to": {
+              "x": 4409.25,
+              "z": 4709.25
+            },
+            "control": {
+              "x": 4405.375,
+              "z": 4713.125
+            },
+            "type": "roundabout1"
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 4409.25,
+              "z": 4709.25
+            },
+            "to": {
+              "x": 4413.125,
+              "z": 4700
+            },
+            "control": {
+              "x": 4413.125,
+              "z": 4705.375
+            },
+            "type": "roundabout1"
+          }
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "BuildPlan",
+      "payload": {
+        "plan": 0,
+        "items": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 8,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4259,
+          "z": 4841
+        },
+        "to": {
+          "x": 4390.75,
+          "z": 4709.25
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 30,
+      "seq": 9,
+      "playerId": "p1",
+      "type": "UpgradeRoad",
+      "payload": {
+        "segments": [
+          5,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "type": "roundabout2",
+        "ends": [
+          [
+            4413.125,
+            4700,
+            4409.25,
+            4690.75
+          ],
+          [
+            4409.25,
+            4690.75,
+            4400,
+            4686.875
+          ],
+          [
+            4400,
+            4686.875,
+            4390.75,
+            4690.75
+          ],
+          [
+            4390.75,
+            4690.75,
+            4386.875,
+            4700
+          ],
+          [
+            4386.875,
+            4700,
+            4390.75,
+            4709.25
+          ],
+          [
+            4390.75,
+            4709.25,
+            4400,
+            4713.125
+          ],
+          [
+            4400,
+            4713.125,
+            4409.25,
+            4709.25
+          ],
+          [
+            4409.25,
+            4709.25,
+            4413.125,
+            4700
+          ]
+        ],
+        "types": [
+          "roundabout1",
+          "roundabout1",
+          "roundabout1",
+          "roundabout1",
+          "roundabout1",
+          "roundabout1",
+          "roundabout1",
+          "roundabout1"
+        ]
+      }
+    }
+  ],
+  "balance": "46a0332b3739b3ae",
+  "hash": "f462a19d19395d1b",
+  "treasury": 50000000
+}

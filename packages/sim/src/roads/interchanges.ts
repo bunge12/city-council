@@ -55,6 +55,7 @@ export interface InterchangeBalance {
     min: number;
     max: number;
   };
+  roundabout: { minRadius: number; maxRadius: number; radiusStep: number };
 }
 
 /** The lengths the generator lays templates out with (balance/interchanges.json). */
@@ -399,7 +400,7 @@ const TRUMPET_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The direction of segment `seg` away from node `node`, along its chord, a unit vector. */
-function awayFrom(net: RoadNetwork, seg: number, node: number): { x: number; z: number } {
+export function awayFrom(net: RoadNetwork, seg: number, node: number): { x: number; z: number } {
   const c = chord(net, seg);
   const fromA = net.segA[seg] === node;
   const dx = fromA ? c.bx - c.ax : c.ax - c.bx;
