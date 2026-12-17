@@ -156,8 +156,14 @@ test("an upgrade inside one width class takes no lots: two lanes on 18 m become 
         }, AVENUE);
       })
       .toBeGreaterThan(0);
-    expect(await page.evaluate(() => window.cityCouncil.mirror.state?.budget.treasury ?? 0)).toBe(money - price);
+    // The cells beside the road settle over a few ticks, and a building whose lot no longer stood would go then: wait them out.
+    await page.evaluate(() => window.cityCouncil.advance(20));
+    await frames(page, 2);
     expect(await standing(page)).toEqual(before);
+    // The price was charged; the ticks since may also have charged a day's upkeep or collected tax, so the figure is loose.
+    const spent = money - (await page.evaluate(() => window.cityCouncil.mirror.state?.budget.treasury ?? 0));
+    expect(spent).toBeGreaterThan(price * 0.9);
+    expect(spent).toBeLessThan(price * 1.1);
     await page.mouse.move(640, 20);
     await frames(page, 6);
     await attach(page, testInfo, "after the click: an avenue, four lanes, every house where it stood");

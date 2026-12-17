@@ -152,6 +152,9 @@ describe("previewEdit", () => {
     expect(previewEdit(net, terrain, "upgrade", [seg], "oneWay3").keepsEdge).toBe(true);
     expect(previewEdit(net, terrain, "upgrade", [seg], "avenue").keepsEdge).toBe(false);
     expect(previewEdit(net, terrain, "bulldoze", [seg], "avenue").keepsEdge).toBe(false);
+    // Small too, but with no sidewalk where the street had one: the lots beside it lose their frontage.
+    expect(previewEdit(net, terrain, "upgrade", [seg], "highwayOneWay").keepsEdge).toBe(false);
+    expect(previewEdit(net, terrain, "upgrade", [seg], "roundabout1").keepsEdge).toBe(false);
   });
 
   it("refuses an upgrade that would take more buildings than one change may, with the count, as the sim does (M5.6-05)", () => {

@@ -207,7 +207,7 @@ export function previewEdit(
     const plan = planSection(asNetwork(net), segments[i] ?? NONE, section);
     return typeof plan === "string" ? section : [plan.from, plan.to];
   });
-  const keepsEdge = kind === "upgrade" && type !== null && segments.length > 0 && segments.every((seg) => roadTypeOf(net, seg).class === type.class);
+  const keepsEdge = kind === "upgrade" && type !== null && segments.length > 0 && segments.every((seg) => keepsLots(roadTypeOf(net, seg), type));
   const base = { kind, segments: [...segments], sections, type, fixed, command, keepsEdge };
   const none = { length: 0, cost: 0, demolition: 0, refund: 0, price: 0, refusal: null, clears: null };
   if (fixed) {
@@ -231,6 +231,18 @@ export function previewEdit(
   if (cap !== null) return { ...base, ...none, ok: false, reason: cap };
   const { price, refusal } = money ? money.price(cost, clears, result.plan.type.index) : { price: cost, refusal: null };
   return { ...base, ok: true, reason: null, length, cost, demolition: 0, refund: 0, price, refusal, clears };
+}
+
+/**
+ * Whether changing a road of type `from` to `to` keeps every lot beside it
+ * (M5.6-08): the same width class, so the edge stays, and a sidewalk still
+ * on each side that had one, so no zoned side loses its frontage.
+ */
+export function keepsLots(from: Pick<RoadType, "class" | "zonable" | "zoneLeft" | "zoneRight">, to: Pick<RoadType, "class" | "zonable" | "zoneLeft" | "zoneRight">): boolean {
+  if (from.class !== to.class) return false;
+  const left = from.zonable && from.zoneLeft;
+  const right = from.zonable && from.zoneRight;
+  return (!left || (to.zonable && to.zoneLeft)) && (!right || (to.zonable && to.zoneRight));
 }
 
 /** An edit the tool has sent and the sim has not yet applied or refused. */

@@ -7,6 +7,7 @@
 // Nothing here adds them up, so the panel cannot disagree with what
 // `BuildPlan` charges. Plain functions, so they can be tested without a page.
 
+import { keepsLots } from "../tools/edit-tool";
 import {
   ITEM_REMOVE_BUILDING,
   ITEM_REMOVE_ROAD,
@@ -172,11 +173,11 @@ const KIND_OF: Readonly<Record<number, PlanItemReadout["kind"]>> = {
   [ITEM_REMOVE_BUILDING]: "removeBuilding",
 };
 
-/** Whether road types `a` and `b`, by number, are of one width class. */
+/** Whether changing road type `a` to `b`, by number, keeps every lot beside the road (`keepsLots`). */
 function sameClass(a: number, b: number): boolean {
   const x = shownRoadType(a);
   const y = shownRoadType(b);
-  return x !== undefined && y !== undefined && x.class === y.class;
+  return x !== undefined && y !== undefined && keepsLots(x, y);
 }
 
 /** The readout's first line for item `item`. */
