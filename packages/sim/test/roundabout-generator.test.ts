@@ -133,6 +133,15 @@ function expectRing(state: SimState, d: RoundaboutDraft, arms: number): void {
   const net = state.roads;
   const ring = ringSegments(net);
   expect(ring.length).toBe(d.names.filter((n) => n === "ring").length);
+  // Every piece runs counter-clockwise seen from above (x east, z south): from A to B it turns the positive way about the centre in x east, y north.
+  for (const s of ring) {
+    const [a, b] = [net.segA[s] ?? 0, net.segB[s] ?? 0];
+    const ax = (net.nodeX[a] ?? 0) - X;
+    const ay = Z - (net.nodeZ[a] ?? 0);
+    const bx = (net.nodeX[b] ?? 0) - X;
+    const by = Z - (net.nodeZ[b] ?? 0);
+    expect(ax * by - ay * bx, `ring piece ${s}`).toBeGreaterThan(0);
+  }
   for (const s of ring) {
     for (const n of [net.segA[s] ?? 0, net.segB[s] ?? 0]) {
       expect(Math.hypot((net.nodeX[n] ?? 0) - X, (net.nodeZ[n] ?? 0) - Z)).toBeCloseTo(d.radius, 0);
@@ -191,6 +200,8 @@ describe("a roundabout drafted at a ground junction", () => {
     expectRing(avenue, d, 4);
     const large = junction([{ deg: 0, type: "largeAvenue" }, { deg: 90 }, { deg: 180, type: "largeAvenue" }]);
     expect(draft(large)).toMatchObject({ lanes: 3, type: "roundabout3" });
+    // A 3-lane one-way is small, but its three lanes one way take a three-lane ring.
+    expect(draft(junction([{ deg: 0, type: "oneWay3", inward: true }, { deg: 90 }, { deg: 180 }]))).toMatchObject({ lanes: 3 });
     // The lanes are an option.
     expect(draft(large, { lanes: 1 })).toMatchObject({ lanes: 1, type: "roundabout1" });
   });
@@ -210,6 +221,13 @@ describe("a roundabout drafted at a ground junction", () => {
 });
 
 describe("what a roundabout refuses", () => {
+  it("finds the junction near the point though a road's end or a joint is nearer", () => {
+    // A street ending 30 m east of the junction, from the north, and the junction 35 m west of the point.
+    const state = junction(FOUR);
+    ok(state, command("BuildRoad", { from: { x: X + 65, z: Z - 100 }, to: { x: X + 65, z: Z - 30 }, type: "street" }));
+    expect(draft(state, {}, X + 35, Z - 10).node).toBe(nodeNear(state.roads, X, Z));
+  });
+
   it("says there is no junction where no road is near", () => {
     expect(draftRoundabout(junction(FOUR), X + 1000, Z)).toEqual({ ok: false, reason: NO_JUNCTION });
   });
@@ -258,7 +276,7 @@ describe("what a roundabout refuses", () => {
     const state = junction([{ deg: 0 }, { deg: 90, length: 20 }, { deg: 180 }]);
     const result = draftRoundabout(state, X, Z);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/^No ring up to 40 m fits this junction\. A street at the junction is too short past a ring of 13\.1 m/);
+    if (!result.ok) expect(result.reason).toBe("No ring fits this junction. A street at the junction ends too soon for a ring: a ring of 13.1 m leaves less than 10 m of it");
   });
 });
 
@@ -309,10 +327,13 @@ describe("a built roundabout", () => {
     const state = junction(T);
     const d = draft(state);
     buildDraft(state, d);
-    // A street from the south to the ring's southmost point.
-    const south = { x: X, z: snapToGridPoint(Z + d.radius) };
+    // A street from the south to the ring's southmost joint, a point on the ring with no road off it.
+    const net = state.roads;
+    const joints = [...new Set(ringSegments(net).flatMap((s) => [net.segA[s] ?? 0, net.segB[s] ?? 0]))].filter((n) => segmentsAt(net, n).length === 2);
+    const south = joints.map((n) => ({ x: net.nodeX[n] ?? 0, z: net.nodeZ[n] ?? 0 })).reduce((p, q) => (q.z > p.z ? q : p));
+    expect(south.x).toBeCloseTo(X, 6);
     ok(state, command("BuildRoad", { from: toward(270, 200), to: south, type: "street" }));
-    expectRing(state, { ...d, names: [...d.names] }, 4);
+    expectRing(state, d, 4);
     everyTurn(state, armEnds(state.roads, [...T, { deg: 270 }]));
   });
 
@@ -351,8 +372,6 @@ describe("roundabouts over a grown grid town", () => {
   });
 });
 
-const snapToGridPoint = (v: number) => Math.round(v * 8) / 8;
-
 const fixture = fixtureJson as ReplayFixture;
 
 /** The fixture's session: four streets meet, a roundabout replaces their junction from its plan, a fifth street joins the ring, and the ring goes up to two lanes. */
@@ -373,8 +392,10 @@ function playSession(): SimState {
   ok(state, command("BuildPlan", { plan, items: planItems(state.plans, plan) }));
   at(20);
   // A fifth street, from the south-west, to the ring's joint between the west and south arms.
-  const joint = toward(225, d.radius);
-  ok(state, command("BuildRoad", { from: toward(225, 200), to: { x: snapToGridPoint(joint.x), z: snapToGridPoint(joint.z) }, type: "street" }));
+  const net = state.roads;
+  const joints = [...new Set(ringSegments(net).flatMap((s) => [net.segA[s] ?? 0, net.segB[s] ?? 0]))].filter((n) => segmentsAt(net, n).length === 2);
+  const south = joints.map((n) => ({ x: net.nodeX[n] ?? 0, z: net.nodeZ[n] ?? 0 })).find((p) => p.x < X && p.z > Z) as Pt;
+  ok(state, command("BuildRoad", { from: toward(225, 200), to: south, type: "street" }));
   at(30);
   ok(state, command("UpgradeRoad", { segments: ringSegments(state.roads), type: "roundabout2" }));
   at(40);

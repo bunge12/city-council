@@ -70,8 +70,8 @@ type Pt = { x: number; z: number };
 /** The ring's curve radius: the tightest a ring piece may turn. */
 const RING_CURVE = Math.min(...RING_TYPES.map((id) => ROAD_TYPES.find((t) => t.id === id)?.minCurveRadius ?? 12));
 
-/** Lanes a ring takes from a road of width class `cls`: one for a street, two with an avenue, three with a large avenue. */
-const LANES_BY_CLASS: Readonly<Record<string, number>> = { small: 1, medium: 2, large: 3 };
+/** Lanes a ring takes for a road: as many as it has each way, one for a street, two for an avenue, three for a large avenue or a 3-lane one-way. */
+const ringLanesFor = (t: { lanesForward: number; lanesBackward: number } | undefined): number => Math.min(RING_TYPES.length, Math.max(1, t?.lanesForward ?? 1, t?.lanesBackward ?? 0));
 
 /** `x` to the nearest thousandth of a metre, with floor alone, so radii stepped by a tenth stay exact tenths. */
 const thousandth = (x: number): number => Math.floor(x * 1000 + 0.5) / 1000;
@@ -79,21 +79,27 @@ const thousandth = (x: number): number => Math.floor(x * 1000 + 0.5) / 1000;
 /** The road segments at `node`. */
 const roadsAt = (net: RoadNetwork, node: number): number[] => segmentsAt(net, node).filter((s) => net.segNetwork[s] === NETWORK_ROAD);
 
-/** The live node nearest (x, z) within the find radius with a road at it, or -1. */
+/**
+ * The live node nearest (x, z) within the find radius with a road at it,
+ * or -1: a junction of three roads or more before any other node, so a
+ * joint or a road's end nearer the point does not hide one.
+ */
 function nearestNode(net: RoadNetwork, x: number, z: number): number {
   const r = INTERCHANGE_BALANCE.find.radius;
   let best = -1;
-  let bestD2 = r * r;
+  let bestRank = Infinity;
   for (const seg of segmentsInBox(roadIndexOf(net), x - r, z - r, x + r, z + r, NETWORKS_ROAD)) {
     for (const node of [net.segA[seg] ?? -1, net.segB[seg] ?? -1]) {
       if (!isNode(net, node) || node === best) continue;
       const dx = (net.nodeX[node] ?? 0) - x;
       const dz = (net.nodeZ[node] ?? 0) - z;
       const d2 = dx * dx + dz * dz;
-      // Prefer a junction to a joint or a road's end at the same distance: the tool hovers junctions.
-      if (d2 < bestD2 || (d2 === bestD2 && best >= 0 && roadsAt(net, node).length > roadsAt(net, best).length)) {
+      if (d2 > r * r) continue;
+      // Any junction ranks ahead of any other node; nearer first within each.
+      const rank = (roadsAt(net, node).length >= 3 ? 0 : 4 * r * r) + d2;
+      if (rank < bestRank) {
         best = node;
-        bestD2 = d2;
+        bestRank = rank;
       }
     }
   }
@@ -179,16 +185,22 @@ function reach(a: Arm, c: Pt, r: number): number | null {
 }
 
 /** The ring at radius r for `arms`, as the points round it from each arm in turn, or why it does not fit. */
-function ringAt(net: RoadNetwork, c: Pt, r: number, arms: readonly Arm[]): { cuts: { arm: Arm; t: number; at: Pt }[]; pieces: Quad[] } | string {
+/** A refusal of `ringAt` that no larger ring changes, which ends the search for one. */
+interface Final {
+  final: string;
+}
+
+function ringAt(net: RoadNetwork, c: Pt, r: number, arms: readonly Arm[]): { cuts: { arm: Arm; t: number; at: Pt }[]; pieces: Quad[] } | string | Final {
   const cuts: { arm: Arm; t: number; at: Pt }[] = [];
   for (const arm of arms) {
     const t = reach(arm, c, r);
     const name = roadTypeOf(net, net.segType[arm.seg] ?? 0)?.name.toLowerCase() ?? "road";
-    if (t === null) return `A ${name} at the junction ends before the ring: a ring of ${r} m needs each road to run past it`;
+    if (t === null) return { final: `A ${name} at the junction ends ${r} m or less from it, before a ring could meet it: each road must run on ${ROAD_BUILD.minLength} m past the ring` };
     const section: [number, number] = arm.fromA ? [0, t] : [1 - t, 1];
     const plan = planSection(net, arm.seg, section);
     const cut = typeof plan === "string" ? undefined : plan.cuts[0];
-    if (cut === undefined) return `A ${name} at the junction is too short past a ring of ${r} m: each road must run on ${ROAD_BUILD.minLength} m past the ring`;
+    // Past here a larger ring leaves less of the road still.
+    if (cut === undefined) return { final: `A ${name} at the junction ends too soon for a ring: a ring of ${r} m leaves less than ${ROAD_BUILD.minLength} m of it` };
     cuts.push({ arm, t, at: { x: cut.x, z: cut.z } });
   }
   // Round the ring counter-clockwise, each arm's point on it in turn.
@@ -203,7 +215,7 @@ function ringAt(net: RoadNetwork, c: Pt, r: number, arms: readonly Arm[]): { cut
   for (let i = 0; i < units.length; i++) {
     const u = units[i]?.u as Pt;
     const v = units[(i + 1) % units.length]?.u as Pt;
-    if (Math.abs(around(u) - around(v)) < 1e-9) return "Two roads leave the junction the same way: the ring cannot meet both";
+    if (Math.abs(around(u) - around(v)) < 1e-9) return { final: "Two roads leave the junction the same way: the ring cannot meet both" };
     const between = arc(c, r, u, v);
     if (between === null) return `Two roads leave the junction too close together for a ring of ${r} m: the ring between them would be shorter than ${ROAD_BUILD.minLength} m or tighter than its ${RING_CURVE} m curve`;
     round.push(...between.slice(0, -1));
@@ -245,7 +257,7 @@ export function draftRoundabout(state: SimState, x: number, z: number, options: 
   if (segs.some((s) => (net.segA[s] === node ? net.segLevelA[s] : net.segLevelB[s]) !== LEVEL_GROUND)) return refuse("A roundabout stays on the ground: this junction is raised or lowered");
   if (segs.some((s) => net.segA[s] === net.segB[s])) return refuse("A road loops back to this junction: a ring cannot meet it twice");
 
-  const lanes = options.lanes ?? Math.max(...types.map((t) => LANES_BY_CLASS[t?.class ?? "small"] ?? 1));
+  const lanes = options.lanes ?? Math.max(...types.map(ringLanesFor));
   if (!Number.isInteger(lanes) || lanes < 1 || lanes > RING_TYPES.length) return refuse(`A ring has 1 to ${RING_TYPES.length} lanes`);
   const type = RING_TYPES[lanes - 1] as string;
 
@@ -254,23 +266,25 @@ export function draftRoundabout(state: SimState, x: number, z: number, options: 
 
   // The smallest radius whose ring fits, stepping out from the smallest ring.
   let smallest: number | null = null;
-  let firstRefusal: string | null = null;
+  let lastRefusal: string | null = null;
   for (let k = 0; ; k++) {
     const r = thousandth(smallestRing + k * radiusStep);
     if (r > maxRadius) break;
     const ring = ringAt(net, c, r, arms);
+    if (typeof ring === "object" && "final" in ring) return refuse(`No ring fits this junction. ${ring.final}`);
     if (typeof ring !== "string") {
       smallest = r;
       break;
     }
-    firstRefusal ??= ring;
+    lastRefusal = ring;
   }
-  if (smallest === null) return refuse(`No ring up to ${maxRadius} m fits this junction. ${firstRefusal ?? ""}`.trim());
+  if (smallest === null) return refuse(`No ring up to ${maxRadius} m fits this junction. ${lastRefusal ?? ""}`.trim());
   const radius = options.radius ?? smallest;
   if (!Number.isFinite(radius) || radius < smallestRing || radius > maxRadius) return refuse(`A ring's radius is ${smallestRing} to ${maxRadius} m`);
   if (radius < smallest) return refuse(`This junction needs a ring of at least ${smallest} m`);
   const ring = ringAt(net, c, radius, arms);
   if (typeof ring === "string") return refuse(ring);
+  if ("final" in ring) return refuse(ring.final);
 
   const items: PlanItemInput[] = [];
   const names: ("cut" | "ring")[] = [];
