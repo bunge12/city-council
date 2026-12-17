@@ -4,7 +4,7 @@ import { GUIDES, PAIR_GAPS } from "../tools/config";
 import { DRAW_MODES, LEVEL_LABELS, PAIR_NOT_CONTINUOUS, ROAD_LEVELS_ORDER, pairGapMetres, type DrawMode } from "../tools/road-tool";
 import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
-import { SIZE_LABELS, roadPicture, roadPrice, roadSpec, sizeOf, sizesShown, typesOf, type RoadSize } from "./road-cards";
+import { ROAD_SIZES, roadPicture, roadPrice, roadSpec, sizeLabel, sizeOf, typesOf, type RoadSize } from "./road-cards";
 import { UnlockButton } from "./UnlockButton";
 import { toggleBuilder, useUi } from "./store";
 
@@ -170,9 +170,12 @@ export function RoadTray() {
   const [tab, setTab] = useState<RoadSize | null>(null);
   useEffect(() => setTab(null), [roadType, picks]);
   const { custom, byId } = useRoadTypes();
-  const sizes = sizesShown(custom);
-  const picked = sizeOf(roadType);
-  const shown = tab !== null && sizes.includes(tab) ? tab : sizes.includes(picked) ? picked : "small";
+  const sizes = ROAD_SIZES;
+  const shown = tab ?? sizeOf(roadType, custom) ?? sizes[0] ?? "small";
+  // A tab can hold more cards than fit, so the card picked by key scrolls into view.
+  useEffect(() => {
+    document.getElementById(`road-type-${roadType.replace(":", "-")}`)?.scrollIntoView({ block: "nearest" });
+  }, [roadType, shown]);
 
   // A type the city has not opened cannot stay picked: a new or loaded city goes back to streets (M5-06). Nor can a custom type that is gone (M5.6-07).
   const pickedType = byId(roadType);
@@ -302,7 +305,7 @@ export function RoadTray() {
         {gridding && <GridPanel />}
       </div>
       <div className="tray-roads">
-        <div className="road-sizes" role="tablist" aria-label="Road sizes" data-tabs={sizes.length}>
+        <div className="road-sizes" role="tablist" aria-label="Road sizes">
           {sizes.map((size) => (
             <button
               key={size}
@@ -324,7 +327,7 @@ export function RoadTray() {
                 document.getElementById(`road-size-${next}`)?.focus();
               }}
             >
-              {SIZE_LABELS[size]} <span className="count">{typesOf(size, custom).length}</span>
+              {sizeLabel(size)} <span className="count">{typesOf(size, custom).length}</span>
             </button>
           ))}
           <button type="button" className="road-builder-open" id="road-builder-open" aria-expanded={builderOpen} aria-controls="road-builder" aria-label="Road builder" title="Road builder: make a road type of your own from a row of slots (Shift R)" onClick={toggleBuilder}>

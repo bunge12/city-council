@@ -1,46 +1,34 @@
-// The road tray's cards (#669): the road types grouped by size under tabs,
-// after Cities: Skylines' road menu, so the tray stays narrow as types are
-// added, and what each card says about its type. Display only.
+// The road tray's cards (#669): the road types grouped under a tab for each
+// width class (M5.6-08), after Cities: Skylines' road menu, so the tray stays
+// narrow as types are added, and what each card says about its type. Display only.
 
 import { ROAD_TYPES, ROAD_WIDTH_CLASSES, type LaneDirection, type RoadType } from "@city-council/sim";
-import { TOOL_ROAD_TYPES, type ToolRoadType } from "../tools/road-tool";
+import { TOOL_ROAD_TYPES } from "../tools/road-tool";
 import { sectionOfRow, type SectionPiece } from "./road-builder";
 
-export const ROAD_SIZES = ["small", "medium", "large", "ring", "custom"] as const;
-export type RoadSize = (typeof ROAD_SIZES)[number];
+/** The tray's tabs: one a width class, narrowest first (M5.6-08). */
+export const ROAD_SIZES = ROAD_WIDTH_CLASSES.classes.map((c) => c.id);
+export type RoadSize = string;
 
-export const SIZE_LABELS: Record<RoadSize, string> = { small: "Small", medium: "Medium", large: "Large", ring: "Ring", custom: "Custom" };
-
-/** The tab each type sits under: the narrow roads, then the avenues, then the highways and the ramp, then the roundabout rings. The large avenue sits with the avenue so no tab holds more than three cards and the tray keeps its height (M5.6-04). */
-const SIZE_OF: Record<ToolRoadType, RoadSize> = {
-  street: "small",
-  oneWay: "small",
-  oneWay3: "small",
-  avenue: "medium",
-  largeAvenue: "medium",
-  highway: "large",
-  highwayOneWay: "large",
-  highwayRamp: "large",
-  // A roundabout's three rings under a tab of their own, the small one being full (M5.6-11).
-  roundabout1: "ring",
-  roundabout2: "ring",
-  roundabout3: "ring",
-};
-
-/** The tab type `id` sits under. The city's own types sit under Custom, after the built-in ones, until the build bar groups types by class (M5.6-07). */
-export function sizeOf(id: string): RoadSize {
-  return SIZE_OF[id as ToolRoadType] ?? "custom";
+/** A tab's name: its class's id with a capital, "Small", "Medium" and "Large". */
+export function sizeLabel(size: RoadSize): string {
+  return size.charAt(0).toUpperCase() + size.slice(1);
 }
 
-/** The types under tab `size`, in the tool's order; under Custom, the city's own types `custom` in the order they were made. */
+/**
+ * The tab a type sits under: its width class, worked out from the type and
+ * never set by hand, so a tab always means a width (M5.6-08). Built-in types
+ * and the city's own alike, roundabout rings included. Undefined for an id
+ * the city does not have.
+ */
+export function sizeOf(id: string, custom: readonly RoadType[] = []): RoadSize | undefined {
+  return (builtInType(id) ?? custom.find((t) => t.id === id))?.class;
+}
+
+/** The types under tab `size`: the built-in ones in the tool's order, then the city's own `custom` in the order they were made. */
 export function typesOf(size: RoadSize, custom: readonly RoadType[] = []): string[] {
-  if (size === "custom") return custom.map((t) => t.id);
-  return TOOL_ROAD_TYPES.filter((t) => SIZE_OF[t] === size);
-}
-
-/** The tabs the tray shows: Custom only once the city has a type of its own. */
-export function sizesShown(custom: readonly RoadType[]): RoadSize[] {
-  return ROAD_SIZES.filter((size) => size !== "custom" || custom.length > 0);
+  const builtIn = TOOL_ROAD_TYPES.filter((t) => builtInType(t)?.class === size);
+  return [...builtIn, ...custom.filter((t) => t.class === size).map((t) => t.id)];
 }
 
 /** "2 lanes · 50 km/h", or "1 lane one way · 60 km/h". A two-way road with a different count each way says both: "3 lanes, 2 + 1 · 50 km/h". */
