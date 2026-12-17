@@ -65,7 +65,7 @@ import {
 } from "./zoning/zone-undo";
 import { ROAD_BUILD } from "./roads/balance";
 import { isTypeNumber } from "./roads/types";
-import { highwayJunctionBroken, isHighwayRampType, isHighwayType } from "./roads/build";
+import { RING_HIGHWAY, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, ringJunctionBroken } from "./roads/build";
 import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
   LEVEL_COUNT,
@@ -664,6 +664,8 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
       if (checked.has(node)) continue;
       checked.add(node);
       let highways = 0;
+      let ramps = 0;
+      let rings = 0;
       let others = 0;
       const seen = new Set<number>();
       const count = (id: number) => {
@@ -671,7 +673,9 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
         if (seen.has(id) || r === null || (r.a !== node && r.b !== node) || r.network !== NETWORK_ROAD) return;
         seen.add(id);
         if (isHighwayType(net, r.type)) highways++;
-        else if (!isHighwayRampType(net, r.type)) others++;
+        else if (isHighwayRampType(net, r.type)) ramps++;
+        else others++;
+        if (isRingType(net, r.type)) rings++;
       };
       // The network's own list only for a node that stands now: a node this undo puts back has none, and its
       // stale first link could lead into another node's list. Its roads are all in `segs`.
@@ -680,6 +684,8 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
       }
       for (const id of segs.keys()) count(id);
       if (highwayJunctionBroken(highways, others)) return HIGHWAY_JOINED;
+      // Nor may it put a highway or a ramp back on a roundabout's ring built since (M5.6-11).
+      if (ringJunctionBroken(rings, highways + ramps)) return RING_HIGHWAY;
     }
   }
   return null;

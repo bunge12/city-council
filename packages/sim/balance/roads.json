@@ -78,7 +78,7 @@
     ]
   },
   "kinds": {
-    "_about": "What a road type's kind and class set (M5.6-02): speed, capacity a lane, grade and curve radius. A type's kind comes from its lanes: `lane` makes a road, `highwayLane` a highway, `rampLane` a highway ramp. The numbers are the ones each built-in type held before: a small road is the street, a medium or large road the avenue, a highway the highway in every class, and a highway ramp exists in the small class only.",
+    "_about": "What a road type's kind and class set (M5.6-02): speed, capacity a lane, grade and curve radius. A type's kind comes from its lanes: `lane` makes a road, `highwayLane` a highway, `rampLane` a highway ramp, `ringLane` a roundabout's ring (M5.6-11), which comes in the small class only and is never zoned. The numbers are the ones each built-in type held before: a small road is the street, a medium or large road the avenue, a highway the highway in every class, and a highway ramp exists in the small class only.",
     "road": {
       "small": {
         "speedKmh": 50,
@@ -166,6 +166,26 @@
         "maxSlope": 0.16,
         "minCurveRadius": 12
       }
+    },
+    "roundabout": {
+      "small": {
+        "speedKmh": 30,
+        "speedSource": {
+          "sourceYear": 2010,
+          "source": "NCHRP Report 672, Roundabouts: An Informational Guide, 2nd edition (2010): a single-lane roundabout is designed for entry and circulating speeds of 20 to 25 mph (32 to 40 km/h). The low end, rounded down to 30 km/h, for a ring of 12 m curves (M5.6-11).",
+          "placeholder": true
+        },
+        "capacityPerLane": 1100,
+        "capacitySource": {
+          "sourceYear": 2022,
+          "source": "Highway Capacity Manual, 7th edition (2022), chapter 22: a single-lane roundabout entry carries 1,380 passenger cars an hour against no circulating traffic, and less as the ring fills. Counting trucks as vehicles at 10 percent heavy vehicles and a passenger car equivalent of 2, that is 1,380 / 1.1 = 1,250 vehicles; less some for the traffic already on the ring, rounded to 1,100 a lane (M5.6-11). The share lost to circulating traffic is a placeholder.",
+          "placeholder": true,
+          "note": "Read from the manual's roundabout capacity model as FHWA summarises it, not from the manual itself. The tuning pass, issue #486, checks it."
+        },
+        "maxSlope": 0.06,
+        "slopeNote": "Placeholder: NCHRP Report 672 asks for 3 to 4 percent at most through the ring. 6 percent lets a ring sit on the gentle ground a street does.",
+        "minCurveRadius": 12
+      }
     }
   },
   "slotPrices": {
@@ -192,6 +212,14 @@
         "sourceYear": 2026,
         "source": "As a highway lane: The Pricer's low end of $3M to $12M per lane-km, as the ramp's one lane was priced (M5-26). Undated and not a primary source, low confidence; taken as current, so not escalated.",
         "sourceUrl": "https://www.thepricer.org/how-much-does-a-lane-of-highway-cost/"
+      }
+    },
+    "ringLane": {
+      "whole": {
+        "amount": 700,
+        "sourceYear": 2023,
+        "source": "As a road lane: the City of Phoenix's Major Arterial Infrastructure Improvements Plan, $700 a lane-metre, as the street's and avenue's lanes are priced (M5.6-11). A ring lane is a road lane laid on a curve; no separate figure was found.",
+        "placeholder": true
       }
     },
     "sidewalk": {
@@ -360,6 +388,24 @@
       "name": "One-way highway",
       "class": "small",
       "slots": ["shoulder", "highwayLane-forward", "highwayLane-forward", "shoulder"]
+    },
+    {
+      "id": "roundabout1",
+      "name": "Roundabout, 1 lane",
+      "class": "small",
+      "slots": ["verge", "shoulder", "ringLane-forward", "sidewalk"]
+    },
+    {
+      "id": "roundabout2",
+      "name": "Roundabout, 2 lanes",
+      "class": "small",
+      "slots": ["shoulder", "ringLane-forward", "ringLane-forward", "sidewalk"]
+    },
+    {
+      "id": "roundabout3",
+      "name": "Roundabout, 3 lanes",
+      "class": "small",
+      "slots": ["shoulder-half", "ringLane-forward", "ringLane-forward", "ringLane-forward", "sidewalk-half"]
     }
   ]
 }

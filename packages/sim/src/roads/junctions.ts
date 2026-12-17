@@ -40,6 +40,11 @@ export const JUNCTION_MIN_ROADS = 3;
  *   road's end has no junction;
  * - every one of a merge type (a highway or a ramp): merge, on any level;
  * - any not on the ground at this node: none;
+ * - two ring segments and one other road: roundabout (M5.6-11), so each ring node with an arm that a car
+ *   passes costs it the ring's small delay, and an arm's signals type does not put lights on the ring.
+ *   Any other node a ring piece reaches (a stub off a crossroads, a street drawn across the ring, two
+ *   arms at one node) is no roundabout: it falls to the rules below, a ring piece counting as a
+ *   priority road, so hanging a ring piece on signals does not swap their delay for the ring's;
  * - any of a signals type (a road of three lanes or more, or wider than small): signals;
  * - every one of a priority type (a small road of one or two lanes, or a ramp): priority;
  * - otherwise none.
@@ -54,26 +59,29 @@ export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
   let ground = true;
   let anySignal = false;
   let allPriority = true;
+  let rings = 0;
   // Which junction rule each type falls under (M5.6-02, `deriveRoadType`), custom types included.
-  const { signals, priority, merge } = roadTypeFlags(net);
+  const { signals, priority, merge, roundabout } = roadTypeFlags(net);
   for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
     if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
     roads++;
     const type = net.segType[seg] ?? 0;
     allMerge &&= merge[type] === 1;
     anySignal ||= signals[type] === 1;
-    allPriority &&= priority[type] === 1;
+    allPriority &&= priority[type] === 1 || roundabout[type] === 1;
+    if (roundabout[type] === 1) rings++;
     const level = net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg];
     ground &&= level === LEVEL_GROUND;
   }
-  return junctionOf(roads, allMerge, ground, anySignal, allPriority);
+  return junctionOf(roads, allMerge, ground, anySignal, allPriority, rings);
 }
 
 /** The junction rule itself, from what the roads at a node add up to. */
-function junctionOf(roads: number, allMerge: boolean, ground: boolean, anySignal: boolean, allPriority: boolean): JunctionType {
+function junctionOf(roads: number, allMerge: boolean, ground: boolean, anySignal: boolean, allPriority: boolean, rings: number): JunctionType {
   if (roads < JUNCTION_MIN_ROADS) return "none";
   if (allMerge) return "merge";
   if (!ground) return "none";
+  if (rings === 2 && roads === 3) return "roundabout";
   if (anySignal) return "signals";
   if (allPriority) return "priority";
   return "none";
@@ -85,13 +93,14 @@ function junctionOf(roads: number, allMerge: boolean, ground: boolean, anySignal
  * type that no network holds yet, such as one the road builder is
  * making (M5.6-02).
  */
-export function junctionOfTypes(types: readonly Pick<RoadNumbers, "signals" | "priority" | "merge">[], ground = true): JunctionType {
+export function junctionOfTypes(types: readonly Pick<RoadNumbers, "signals" | "priority" | "merge" | "roundabout">[], ground = true): JunctionType {
   return junctionOf(
     types.length,
     types.every((t) => t.merge),
     ground,
     types.some((t) => t.signals),
-    types.every((t) => t.priority),
+    types.every((t) => t.priority || t.roundabout),
+    types.filter((t) => t.roundabout).length,
   );
 }
 

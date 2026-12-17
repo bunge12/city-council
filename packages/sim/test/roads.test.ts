@@ -269,8 +269,8 @@ function copyBalance(): typeof ROAD_BALANCE {
 }
 
 describe("road balance", () => {
-  it("has street, avenue, one-way, highway and highway ramp, then the large avenue, 3-lane one-way and one-way highway (M5.6-04)", () => {
-    expect(ROAD_TYPES.map((t) => t.id)).toEqual(["street", "avenue", "oneWay", "highway", "highwayRamp", "largeAvenue", "oneWay3", "highwayOneWay"]);
+  it("has street, avenue, one-way, highway and highway ramp, then the large avenue, 3-lane one-way and one-way highway (M5.6-04), then the three roundabout rings (M5.6-11)", () => {
+    expect(ROAD_TYPES.map((t) => t.id)).toEqual(["street", "avenue", "oneWay", "highway", "highwayRamp", "largeAvenue", "oneWay3", "highwayOneWay", "roundabout1", "roundabout2", "roundabout3"]);
     expect(roadTypeIndex("avenue")).toBe(1);
     expect(() => roadTypeIndex("canal")).toThrow();
     const byId = Object.fromEntries(ROAD_TYPES.map((t) => [t.id, t]));

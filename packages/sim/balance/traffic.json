@@ -139,7 +139,7 @@
     }
   },
   "junctions": {
-    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn; a junction of none costs nothing. The congested routing graph adds it to every edge into the junction's node; M1's free-flow graph has none.",
+    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. A ground junction with a segment of a roundabout ring is a roundabout (M5.6-11), read after the merge rule and before signals, and the client draws no lights or yield signs there. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn; a junction of none costs nothing. The congested routing graph adds it to every edge into the junction's node; M1's free-flow graph has none.",
     "delaySeconds": {
       "signals": {
         "value": 15,
@@ -161,6 +161,13 @@
         "source": "Placeholder. A highway merge has no control, so the Highway Capacity Manual gives no control delay for it; a couple of seconds for the slowing where traffic joins.",
         "placeholder": true,
         "note": "The tuning pass, issue #486, may move it."
+      },
+      "roundabout": {
+        "value": 2,
+        "sourceYear": 2022,
+        "source": "Placeholder. The routing graph adds a junction's delay to every edge into its node, so a car pays it at each ring node it passes: two for the first exit of a four-arm ring, three straight on, four for the far turn, up to six on five arms (M5.6-11). At 2 s a node straight on costs 6 s, inside the Highway Capacity Manual's level of service A for a roundabout entry, up to 10 s a vehicle (7th edition, Transportation Research Board, 2022, chapter 22), and under a signal's 15 s.",
+        "placeholder": true,
+        "note": "Congestion on the ring's own segments adds the rest when it fills. The tuning pass, issue #486, may move it."
       }
     }
   }

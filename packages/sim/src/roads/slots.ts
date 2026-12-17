@@ -10,8 +10,11 @@
 // Widths are counted in halves, which are whole numbers, so every check here
 // is integer arithmetic (rule 6).
 
-/** The kinds of lane. A road's lanes are all of one kind, and that kind makes it a road, a highway or a highway ramp. */
-export const LANE_KINDS = ["lane", "highwayLane", "rampLane"] as const;
+/**
+ * The kinds of lane. A road's lanes are all of one kind, and that kind makes it a road, a highway, a highway ramp
+ * or a roundabout's ring (M5.6-11).
+ */
+export const LANE_KINDS = ["lane", "highwayLane", "rampLane", "ringLane"] as const;
 export type LaneKind = (typeof LANE_KINDS)[number];
 
 /** The kinds of slot that are not lanes. Drawn only, except that a sidewalk at the edge lets that side be zoned. */

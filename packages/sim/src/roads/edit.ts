@@ -53,7 +53,7 @@
 import { ROAD_BUILD, type RoadType } from "./balance";
 import { roadTypeAt, roadTypeById, roadTypeOf, type RoadTypeTable } from "./types";
 import { bridgeDeckLevel } from "./bridge";
-import { HIGHWAY_SIDE, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
+import { HIGHWAY_SIDE, RING_GROUND, RING_HIGHWAY, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, rampProblem, ringJunctionBroken, sampleGround, snapToGrid, splitSegment, type Sample } from "./build";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
@@ -644,7 +644,10 @@ export function planUpgrade(net: RoadNetwork, terrain: Terrain, payload: unknown
     const credit = segLength * perMetre(net, seg, old, old.buildCostPerMetre) * ROAD_BUILD.upgradeCredit;
     if (fresh > credit) cost += fresh - credit;
   }
-  if (upgradeJoinProblem(net, segments, sections, type)) return { ok: false, reason: HIGHWAY_SIDE };
+  // A ring stays on the ground (M5.6-11): a raised, lowered or bridged road cannot become one.
+  if (type.kind === "roundabout" && segments.some((seg) => net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND)) return { ok: false, reason: RING_GROUND };
+  const joins = upgradeJoinProblem(net, segments, sections, type);
+  if (joins !== null) return { ok: false, reason: joins };
   return { ok: true, plan: { type, segments: [...segments], reverse, sections, length, cost: Math.round(cost) } };
 }
 
@@ -656,9 +659,10 @@ export const UPGRADE_KEEPS_LEVEL = "An upgrade keeps a road at its level: to rai
  * `sections`, breaks the highway rule (roads/build.ts, `HIGHWAY_SIDE`) at
  * an existing node the changed part reaches. A cut adds a node joining one
  * changed piece and one unchanged, which never breaks it. A reversal keeps
- * the type, so it is left out.
+ * the type, so it is left out. The ring rule (M5.6-11) is read the same way.
+ * Returns the reason, or null.
  */
-function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (SectionPlan | null)[], type: RoadType): boolean {
+function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (SectionPlan | null)[], type: RoadType): string | null {
   // The changed part of each segment and the nodes it reaches.
   const reaches = new Map<number, number[]>();
   segments.forEach((seg, i) => {
@@ -671,23 +675,28 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
   });
   const touched = new Set<number>();
   for (const ends of reaches.values()) for (const node of ends) touched.add(node);
-  const counted = (t: number) => isHighwayType(net, t) || isHighwayRampType(net, t);
+  const counted = (t: number) => isHighwayType(net, t) || isHighwayRampType(net, t) || isRingType(net, t);
   if (!counted(type.index) && ![...reaches.keys()].some((seg) => counted(net.segType[seg] ?? 0))) {
-    // Neither to nor from a highway or a highway ramp: the counts the rule reads do not change.
-    return false;
+    // Neither to nor from a highway, a highway ramp or a ring: the counts the rules read do not change.
+    return null;
   }
   for (const node of touched) {
     let highways = 0;
+    let ramps = 0;
     let others = 0;
+    let rings = 0;
     for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
       if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
       const t = reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0);
       if (isHighwayType(net, t)) highways++;
-      else if (!isHighwayRampType(net, t)) others++;
+      else if (isHighwayRampType(net, t)) ramps++;
+      else others++;
+      if (isRingType(net, t)) rings++;
     }
-    if (highwayJunctionBroken(highways, others)) return true;
+    if (ringJunctionBroken(rings, highways + ramps)) return RING_HIGHWAY;
+    if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
   }
-  return false;
+  return null;
 }
 
 function article(type: RoadType): string {

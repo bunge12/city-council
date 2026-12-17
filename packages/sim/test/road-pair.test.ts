@@ -242,6 +242,9 @@ describe("parallelPair", () => {
         "largeAvenue": 1.82,
         "oneWay": 1.09,
         "oneWay3": 1.09,
+        "roundabout1": 1.09,
+        "roundabout2": 1.09,
+        "roundabout3": 1.09,
         "street": 1.09,
       }
     `);

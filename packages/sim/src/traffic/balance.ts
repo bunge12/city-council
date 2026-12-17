@@ -26,11 +26,11 @@ export type WealthLevel = (typeof WEALTH_LEVELS)[number];
  * highway merge, or none. A node's type is worked out by `junctionTypeOf`
  * (roads/junctions.ts) from the lists under `junctions` in traffic.json.
  */
-export const JUNCTION_TYPES = ["none", "signals", "priority", "merge"] as const;
+export const JUNCTION_TYPES = ["none", "signals", "priority", "merge", "roundabout"] as const;
 export type JunctionType = (typeof JUNCTION_TYPES)[number];
 
 /** The junction types that cost a delay. A junction of none costs nothing. */
-export const DELAYED_JUNCTIONS = ["signals", "priority", "merge"] as const;
+export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout"] as const;
 export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
 /** Where a figure comes from. */

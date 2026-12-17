@@ -41,7 +41,9 @@ export const CUSTOM_TYPE_PREFIX = "custom:";
 
 /**
  * Every slot as a code: its place in this list plus one, 0 for no slot.
- * Codes are saved, so this list only ever grows at its end.
+ * Codes are saved, so this list only ever grows at its end. The ring lane
+ * (M5.6-11) has no code: no road of a player's own may hold one
+ * (`RING_NOT_CUSTOM`). Allowing that means adding its codes here first.
  */
 export const SLOT_CODES: readonly string[] = Object.freeze([
   "lane-forward",
@@ -319,6 +321,8 @@ export interface RoadTypeFlags {
   signals: Uint8Array;
   priority: Uint8Array;
   merge: Uint8Array;
+  /** 1 for a roundabout ring type (M5.6-11). */
+  roundabout: Uint8Array;
 }
 
 /** Room for every type number a segment can hold. */
@@ -353,6 +357,7 @@ export function roadTypeFlags(net: HasRoadTypes): RoadTypeFlags {
     signals: flag((t) => t.signals),
     priority: flag((t) => t.priority),
     merge: flag((t) => t.merge),
+    roundabout: flag((t) => t.roundabout),
   };
   flagsByTypes.set(types, flags);
   return flags;
