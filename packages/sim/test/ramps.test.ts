@@ -5,9 +5,10 @@
 // with the clearance, its ends join roads at their own levels, and it is
 // priced by the share of it raised or buried.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   HIGHWAY_SIDE,
+  SAME_LEVEL_HIGHWAYS,
   ROAD_BUILD,
   ROAD_LEVEL_COSTS,
   ROAD_TYPES,
@@ -62,6 +63,9 @@ import { funded } from "./funds";
 import { DIAMOND, diamondInterchange } from "./interchange";
 import { expectReplay, type ReplayFixture } from "./replay-helper";
 import { submit } from "./seen-ends";
+import { beforeTheRule } from "./same-level-rule";
+
+vi.mock("../src/roads/same-level", async (importOriginal) => (await import("./same-level-rule")).sameLevelRuleMock(await importOriginal()));
 
 const fixture = fixtureJson as ReplayFixture;
 
@@ -377,7 +381,9 @@ describe("where a ramp meets other roads", () => {
     const net = createRoadNetwork();
     build(net, payload([1000, 1000], [1600, 1000], "highway", LEVEL_ELEVATED_1));
     expect(refusal(net, payload([1300, 1000], [1300, 1300], "street", LEVEL_ELEVATED_1, LEVEL_GROUND))).toBe(HIGHWAY_SIDE);
-    const road = build(net, payload([1300, 1000], [1450, 1300], "highway", LEVEL_ELEVATED_1, LEVEL_GROUND));
+    // A highway from the side is now refused for meeting the other at one level (M5.6-14); one built before that rule ramps down as before.
+    expect(refusal(net, payload([1300, 1000], [1450, 1300], "highway", LEVEL_ELEVATED_1, LEVEL_GROUND))).toBe(SAME_LEVEL_HIGHWAYS);
+    const road = beforeTheRule(() => build(net, payload([1300, 1000], [1450, 1300], "highway", LEVEL_ELEVATED_1, LEVEL_GROUND)));
     expect([net.segLevelA[road[0] ?? NONE], net.segLevelB[road[0] ?? NONE]]).toEqual([LEVEL_ELEVATED_1, LEVEL_GROUND]);
   });
 });

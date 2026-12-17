@@ -23,6 +23,7 @@ import {
 import { INITIAL_INTERCHANGE_TOOL, InterchangeToolController, draftPlanName, handlesOf, lengthAt, optionsOf, type InterchangeToolState } from "../src/tools/interchange-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../src/tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
+import { sameLevelT } from "./same-level-saves";
 
 const [X, Z] = [5500, 1500];
 let seq = 0;
@@ -212,11 +213,8 @@ describe("the interchange tool", () => {
   });
 
   it("a trumpet's handles are on the ending highway and where a slip ramp leaves the through highway", () => {
-    const state = createState(2026);
-    creditMilestones(state, unlockMilestone("highways") + 1);
-    fundCity(state, 1_000_000_000);
-    run(state, "BuildRoad", { from: { x: X - 900, z: Z }, to: { x: X + 900, z: Z }, type: "highway" });
-    run(state, "BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 900 }, type: "highway" });
+    // A same-level T stands only in a city saved before M5.6-14.
+    const state = sameLevelT();
     const draft = draftInterchange(state, X, Z);
     if (!draft.ok) expect.fail(draft.reason);
     expect(draft.template).toBe("trumpet");

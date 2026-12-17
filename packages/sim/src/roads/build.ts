@@ -112,6 +112,7 @@ import {
 import { assignTiers } from "./frontage";
 import { NETWORKS_ROAD, nearestNode, roadIndexOf, segmentsInBox } from "./spatial";
 import { heightAt, mapSize, type Terrain } from "../terrain/terrain";
+import { sameLevelHighwaysBroken } from "./same-level";
 
 /** A point in a command: metres east and south. */
 export interface BuildPoint {
@@ -361,6 +362,14 @@ export const RAMP_ACROSS = "A highway ramp may not cross a highway at grade: end
 /** The same for a one-way highway, which joins one carriageway at a merge as a ramp does (M5.6-04). */
 export const ONE_WAY_HIGHWAY_ACROSS = "A one-way highway may not cross a highway at grade: end it on the highway, or raise or lower one of the two";
 
+/**
+ * Why a new highway may not end on another at one level, nor cross one
+ * there (M5.6-14, the project owner's rule of 15 December 2026): that leaves
+ * a slab of asphalt where ramps belong. A junction that already stands is
+ * left as it is; the interchange tool replaces it with a trumpet.
+ */
+export const SAME_LEVEL_HIGHWAYS = "Two highways may not meet at one level: end the new highway on the other with the interchange tool's Make interchange, which builds the ramps instead";
+
 /** Why a highway, a one-way highway or a highway ramp may not join a roundabout's ring, nor a ring one of them (M5.6-11). */
 export const RING_HIGHWAY = "A highway or a highway ramp may not join a roundabout";
 
@@ -392,6 +401,34 @@ function twoWayHighway(net: HasRoadTypes, type: number): boolean {
 /** Whether road type number `type` in `net` is a highway ramp, which the highway rule lets join a highway anywhere (M5-26): of the ramp kind, built-in or custom (M5.6-06). */
 export function isHighwayRampType(net: HasRoadTypes, type: number): boolean {
   return roadTypeOf(net, type)?.kind === "highwayRamp";
+}
+
+/**
+ * Whether two one-way highway segments at `node` run on through it, one
+ * leaving where the other arrives: a carriageway with a joint, not the two
+ * carriageways of a split, which leave the node on the same side (M5.6-14).
+ * Read by the angle between their first pieces, more than 120 degrees.
+ */
+function carriagewayPassesThrough(net: RoadNetwork, node: number): boolean {
+  const x = net.nodeX[node] ?? 0;
+  const z = net.nodeZ[node] ?? 0;
+  const away: { x: number; z: number }[] = [];
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+    const t = net.segType[seg] ?? 0;
+    if (net.segNetwork[seg] !== NETWORK_ROAD || !isHighwayType(net, t) || twoWayHighway(net, t)) continue;
+    const dx = (net.segCX[seg] ?? 0) - x;
+    const dz = (net.segCZ[seg] ?? 0) - z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len > 0) away.push({ x: dx / len, z: dz / len });
+  }
+  for (let i = 0; i < away.length; i++) {
+    for (let k = i + 1; k < away.length; k++) {
+      const p = away[i] as { x: number; z: number };
+      const q = away[k] as { x: number; z: number };
+      if (p.x * q.x + p.z * q.z < -0.5) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -431,6 +468,11 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
       const across = through && joinsOneCarriageway(net, type.index) ? type.index : stop.splits.map((seg) => net.segType[seg] ?? 0).find((t) => joinsOneCarriageway(net, t));
       if (across !== undefined) return isHighwayRampType(net, across) ? RAMP_ACROSS : ONE_WAY_HIGHWAY_ACROSS;
     }
+    // A new highway may not end on, or cross, another at one level (M5.6-14). Only a stop the new road makes counts:
+    // the junctions already standing, in saved cities too, are the interchange tool's to replace.
+    const oneWayHighway = (t: number) => isHighwayType(net, t) && !twoWayHighway(net, t);
+    const oneWayThrough = (through && oneWayHighway(type.index)) || stop.splits.some((seg) => oneWayHighway(net.segType[seg] ?? 0)) || (stop.node !== NONE && carriagewayPassesThrough(net, stop.node));
+    if (isHighwayType(net, type.index) && sameLevelHighwaysBroken(twoWay, oneWayThrough)) return SAME_LEVEL_HIGHWAYS;
   }
   return null;
 }
