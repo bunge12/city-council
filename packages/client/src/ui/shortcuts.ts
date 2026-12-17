@@ -21,6 +21,7 @@ export type ShortcutAction =
   | { kind: "zoneTool" }
   | { kind: "landmarkTool" }
   | { kind: "interchangeTool" }
+  | { kind: "roundaboutTool" }
   | { kind: "planMode" }
   | { kind: "zoneDepth"; by: number }
   | { kind: "overlay"; id: OverlayEntry["id"] }
@@ -75,6 +76,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyJ"], shift: true, label: "Shift J", description: "draw one-way highways, two lanes one way, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayOneWay" } },
   { codes: ["KeyI"], label: "I", description: "draw highway ramps, the one-lane, one-way roads on and off a highway, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayRamp" } },
   { codes: ["KeyI"], shift: true, label: "Shift I", description: "interchange tool on or off, once highways are unlocked: point at a highway crossing a road or ending on another highway", action: { kind: "interchangeTool" } },
+  { codes: ["KeyU"], shift: true, label: "Shift U", description: "roundabout tool on or off: point at a ground junction of three to five roads", action: { kind: "roundaboutTool" } },
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
@@ -114,6 +116,7 @@ export const CAMERA_KEYS: readonly { label: string; description: string }[] = [
   { label: "Drag over cells", description: "with the zone tool's brush: zone the cells under the pointer" },
   { label: "Right-click while brushing", description: "with the zone tool: drop the brush stroke" },
   { label: "Click a highway crossing", description: "with the interchange tool: draft an interchange there, then drag its handles to move where the ramps leave and land" },
+  { label: "Click a junction", description: "with the roundabout tool: draft a roundabout there, then drag its handle to change the ring's size" },
   { label: "Click beside a road", description: "with the City Hall tool: place City Hall on the side the pointer is" },
   { label: "Ctrl Z, Cmd Z", description: "undo your last road or zoning change" },
 ];

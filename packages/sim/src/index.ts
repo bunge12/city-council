@@ -463,7 +463,7 @@ export { PAIR_SIDES, pairMinGap, parallelPair } from "./roads/pair";
 export type { BuildRoadPairPayload, PairResult, PairRoads } from "./roads/pair";
 export type { PairPlan } from "./buildings/bulldoze";
 export { DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, interchangePartWords, nowhereForInterchange, readCrossing, readJunction } from "./roads/interchanges";
-export { NO_JUNCTION, RING_TYPES, draftRoundabout } from "./roads/roundabouts";
+export { NO_JUNCTION, RING_TYPES, draftRoundabout, roundaboutSite } from "./roads/roundabouts";
 export type { RoundaboutDraft, RoundaboutOptions, RoundaboutResult } from "./roads/roundabouts";
 export type { DiamondRamp, InterchangeBalance, InterchangeCrossing, InterchangeDraft, InterchangeJunction, InterchangeOptions, InterchangeResult, InterchangeTemplate, TrumpetRamp } from "./roads/interchanges";
 export type { BuildRoadGridPayload, GridPlan, GridPlanResult, GridProblem, GridStreet } from "./roads/grid";

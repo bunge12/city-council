@@ -40,6 +40,8 @@ const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
 const PAIR_TITLE = "Parallel (8): one line draws two parallel roads, the gap between them from the button beside it. One-ways run opposite ways, keeping right; Swap turns them round.";
 const PAIR_NOT_GRID = "Parallel roads are not drawn by the grid tool";
 const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
+const ROUNDABOUT_TITLE =
+  "Roundabout (Shift U): point at a ground junction of three to five roads to see the ring that fits and the corner lots it takes. Click to draft it, drag its handle to change its size, pick its lanes, then build it or keep it as a plan.";
 const INTERCHANGE_TITLE =
   "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
 const UPGRADE_TITLE =
@@ -121,7 +123,7 @@ function RoadCard({ id, picked, ready, onPick }: { id: ToolRoadType; picked: boo
  * Small, Medium and Large tabs, which open on the type picked.
  */
 export function RoadTray() {
-  const { roadTool, gridTool, editTool, interchangeTool } = useServices();
+  const { roadTool, gridTool, editTool, interchangeTool, roundaboutTool } = useServices();
   const ready = useSim((s) => s !== null);
   const tool = useUi((s) => s.tool);
   const roadType = useUi((s) => s.roadType);
@@ -138,6 +140,7 @@ export function RoadTray() {
   const gridding = tool === "grid";
   const editing = tool === "upgrade";
   const interchanging = tool === "interchange";
+  const ringing = tool === "roundabout";
   // The Parallel switch works with straight and curved drawing only, so it is off in continuous mode and in the grid (M5.6-10).
   const pairBlocked = gridding ? PAIR_NOT_GRID : active && roadMode === "continuous" ? PAIR_NOT_CONTINUOUS : null;
   const pairOn = pair && pairBlocked === null && active;
@@ -166,6 +169,10 @@ export function RoadTray() {
     interchangeTool.toggle();
     if (interchanging) roadTool.toggle();
   };
+  const roundabout = () => {
+    roundaboutTool.toggle();
+    if (ringing) roadTool.toggle();
+  };
   const grid = () => {
     gridTool.toggle();
     if (gridding) roadTool.toggle();
@@ -185,6 +192,9 @@ export function RoadTray() {
             <UnlockButton unlock={ROAD_TYPE_UNLOCKS["highway"]} id="interchange-tool" aria-pressed={interchanging} disabled={!ready} title={INTERCHANGE_TITLE} onClick={interchange}>
               Interchange <kbd>⇧I</kbd>
             </UnlockButton>
+            <button type="button" id="roundabout-tool" aria-pressed={ringing} disabled={!ready} title={ROUNDABOUT_TITLE} onClick={roundabout}>
+              Roundabout <kbd>⇧U</kbd>
+            </button>
           </OptionRow>
           {/* The level the road is drawn at (M5-08). Either button turns road drawing on. */}
           <OptionRow label="Level" id="road-levels-row">
