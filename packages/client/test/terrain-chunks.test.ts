@@ -50,6 +50,16 @@ describe("terrain chunks", () => {
     expect(chunksPerSide(terrain)).toBe(24);
   });
 
+  it("shares the grid across interior and boundary chunks without sharing their heights", () => {
+    for (const { segments } of TERRAIN_LODS) {
+      const interior = buildChunk(terrain, 5, 7, segments);
+      const corner = buildChunk(terrain, 0, 0, segments, interior.indices);
+      expect(corner.indices).toBe(interior.indices);
+      expect(corner.positions).not.toBe(interior.positions);
+      expect(corner).toEqual(buildChunk(terrain, 0, 0, segments));
+    }
+  });
+
   it("puts identical vertices on an edge two chunks share", () => {
     for (const { segments } of TERRAIN_LODS) {
       const a = worldVertices(buildChunk(terrain, 5, 7, segments));

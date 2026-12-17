@@ -49,7 +49,7 @@
 
 import { Fn, dot, float, max, metalness, min, mix, mrt, normalView, output, packNormalToRGB, pass, positionView, pow, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
 import { acesFilmicToneMapping } from "three/tsl";
-import { BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
+import { InstancedMesh, Mesh, type BufferGeometry, type InstancedBufferAttribute, BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
@@ -243,6 +243,31 @@ export function startNodeFrame(renderer: WebGPURenderer): void {
   frame.update();
 }
 
+/**
+ * A queued shader compile borrows geometry and instance buffers. The camera
+ * can move while three.js yields between shaders, so the owner may dispose a
+ * buffer before the compiler uploads it again. Release those late uploads
+ * when the compile settles, leaving everything still in use alone.
+ */
+export function watchCompileBuffers(root: Object3D): () => void {
+  type Resource = BufferGeometry | InstancedBufferAttribute;
+  const borrowed = new Set<Resource>();
+  const retired = new Set<Resource>();
+  root.traverse((object) => {
+    if (object instanceof Mesh) borrowed.add(object.geometry);
+    if (object instanceof InstancedMesh) {
+      borrowed.add(object.instanceMatrix);
+      if (object.instanceColor) borrowed.add(object.instanceColor);
+    }
+  });
+  const retire = (event: { target: Resource }) => retired.add(event.target);
+  for (const buffer of borrowed) buffer.addEventListener("dispose", retire);
+  return () => {
+    for (const buffer of borrowed) buffer.removeEventListener("dispose", retire);
+    for (const buffer of retired) buffer.dispose();
+  };
+}
+
 /** Creates the pipeline for `scene`, drawn by `camera` through `renderer`. As Low, straight to the canvas, until `setPreset` says otherwise. */
 export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, sky: Sky): FramePipeline {
   // Tone mapping is the pipeline's own: the renderer's stays off, so the canvas at Low and every pass are untouched by it.
@@ -380,7 +405,8 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   let compiling: Promise<void> = Promise.resolve();
 
   function compile(object: Object3D, cam: Camera, at: Preset, targetScene?: Scene): Promise<void> {
-    const next = compiling.then(() => compileNow(object, cam, at, targetScene));
+    const release = watchCompileBuffers(object);
+    const next = compiling.then(() => compileNow(object, cam, at, targetScene)).finally(release);
     compiling = next.catch(() => undefined);
     return next;
   }

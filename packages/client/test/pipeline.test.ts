@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MeshBasicNodeMaterial } from "three/webgpu";
+import { BufferGeometry, Group, InstancedMesh, Mesh, MeshBasicNodeMaterial } from "three/webgpu";
 import { LIGHTING, PIPELINE, VISUAL_FEATURES } from "../src/render/config";
-import { keepOverlayColour, pipelineFor, usesPipeline } from "../src/render/pipeline";
+import { keepOverlayColour, pipelineFor, usesPipeline, watchCompileBuffers } from "../src/render/pipeline";
 import { hazeLess } from "../src/render/sky";
 
 // The render pipeline (M5.5-04, #657): which parts each preset draws, and how an overlay's material is marked.
@@ -77,4 +77,23 @@ describe("an overlay's material", () => {
     keepOverlayColour(m);
     expect(m.userData["overlayCover"]).toBe(1);
   });
+});
+
+it("releases late uploads of retired compile buffers and leaves live buffers alone", () => {
+  const proxy = new Group();
+  const live = new Mesh(new BufferGeometry());
+  const trees = new InstancedMesh(live.geometry, live.material, 1);
+  const marks = new Mesh(new BufferGeometry());
+  proxy.add(live, trees, marks);
+  const finish = watchCompileBuffers(proxy);
+  trees.dispose();
+  marks.geometry.dispose();
+
+  // The asynchronous compiler registers its upload listeners after the owner has gone.
+  const released: string[] = [];
+  trees.instanceMatrix.addEventListener("dispose", () => released.push("trees"));
+  marks.geometry.addEventListener("dispose", () => released.push("marks"));
+  live.geometry.addEventListener("dispose", () => released.push("live"));
+  finish();
+  expect(released.sort()).toEqual(["marks", "trees"]);
 });

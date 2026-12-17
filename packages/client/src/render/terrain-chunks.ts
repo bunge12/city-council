@@ -85,7 +85,7 @@ export function surfaceHeightAt(terrain: Terrain, x: number, z: number, segments
 }
 
 /** Builds the mesh for chunk (ci, cj) with `segments` quads per side. */
-export function buildChunk(terrain: Terrain, ci: number, cj: number, segments: number): ChunkGeometry {
+export function buildChunk(terrain: Terrain, ci: number, cj: number, segments: number, sharedIndices?: ChunkGeometry["indices"]): ChunkGeometry {
   const n = segments + 1;
   const step = CHUNK_SIZE / segments;
   const x0 = ci * CHUNK_SIZE;
@@ -141,6 +141,9 @@ export function buildChunk(terrain: Terrain, ci: number, cj: number, segments: n
       normals[dst * 3 + 2] = normals[src * 3 + 2] ?? 0;
     }
   });
+
+  // Only the grid resolution affects connectivity, even at the outer skirt.
+  if (sharedIndices) return { positions, normals, surfaceHeights, indices: sharedIndices, surfaceVertices: surface };
 
   // Skirt quads are wound both ways, so they show from either side with the
   // surface normal intact. (A double-sided material would flip the normal on
