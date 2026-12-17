@@ -133,6 +133,15 @@ function useShortcuts(): void {
         case "drawMode":
           roadTool.pickMode(action.mode);
           return;
+        case "roadPair":
+          roadTool.togglePair();
+          return;
+        case "roadPairGap":
+          roadTool.stepPairGap();
+          return;
+        case "roadPairSwap":
+          roadTool.swapPair();
+          return;
         case "roadLevel":
           roadTool.stepLevel(action.by);
           return;

@@ -129,6 +129,18 @@ export const CELL_SNAP = {
   maxMetresPerPixel: 1,
 } as const;
 
+/**
+ * The gaps the road tool's Pair switch steps through (M5.6-10), between the
+ * two roads' facing edges: a 2 m and a 6 m median, then the offset guide's
+ * 6 and 12 cells. The sim's `pairMinGap` is the floor.
+ */
+export const PAIR_GAPS: readonly { id: string; label: string; metres: number }[] = [
+  { id: "median2", label: "2 m median", metres: 2 },
+  { id: "median6", label: "6 m median", metres: 6 },
+  { id: "cells6", label: "6 cells", metres: 6 * ZONING_BALANCE.cellSize },
+  { id: "cells12", label: "12 cells", metres: 12 * ZONING_BALANCE.cellSize },
+];
+
 /** The edge-to-edge gaps the parallel offset snaps to, in cells, main first. */
 export const PARALLEL_GAP_CELLS: readonly number[] = PARALLEL.strips.map((n) => n * SNAP.zoneDepthCells);
 

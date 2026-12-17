@@ -711,6 +711,8 @@ export const ROAD_PREVIEW = {
     ramp: 0x3ee6c4,
     /** A tunnel's mouth, where the road meets the ground (M5-08). */
     mouth: 0xff9a2e,
+    /** The arrows along a one-way of a pair being drawn, the way it runs (M5.6-10). */
+    arrow: 0xffffff,
   },
   /**
    * The pillars under a road drawn above the ground (M5-08), at most a pier
@@ -726,6 +728,8 @@ export const ROAD_PREVIEW = {
    * with posts and lintel `post` metres thick.
    */
   tunnel: { dash: 6, gap: 4, edge: 1.5, mouth: { height: 6, post: 1.2, scale: 1.25 } },
+  /** The arrows along a one-way of a pair being drawn (M5.6-10): one every `spacing` metres, at least one, each `length` metres long and `widthShare` of the road wide, `lift` metres over it. */
+  arrow: { spacing: 30, length: 6, widthShare: 0.5, lift: 0.15 },
   /** The marks across a ramp where it starts and lands (M5-08): `depth` metres along it, `widthScale` times the road's width, `lift` metres over it. */
   rampMark: { depth: 3, widthScale: 1.5, lift: 0.15 },
   /** The bridge strip: width as a share of the road's, and extra height over the strip. */
