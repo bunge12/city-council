@@ -46,7 +46,7 @@ declare const document: { body: { dataset: Record<string, string | undefined> } 
  */
 const WEBGPU_ARGS =
   process.platform === "linux"
-    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader"]
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-gpu-watchdog"]
     : ["--enable-unsafe-webgpu"];
 
 test.use({ viewport: { width: 1280, height: 800 }, headless: false, channel: "chromium", launchOptions: { args: WEBGPU_ARGS } });

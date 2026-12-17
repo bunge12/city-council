@@ -28,10 +28,18 @@ const devServerOnly = process.env["E2E_DEV_SERVER_ONLY"] === "1";
  * WebGPU for the walkthrough. Chrome on macOS and Windows has it on. On
  * Linux, Chromium needs the flag, and on a machine with no GPU, such as a CI
  * runner, Vulkan through SwiftShader gives it a software adapter.
+ *
+ * SwiftShader draws and compiles shaders on the GPU process's main thread.
+ * On a busy four-core runner one call at High can hold that thread longer
+ * than Chromium's GPU watchdog allows, and the watchdog then kills the GPU
+ * process: the page's WebGPU device is lost ("A valid external Instance
+ * reference no longer exists") and nothing draws again (#792). Whether that
+ * happens depends on the runner's speed, not on the code, so the watchdog is
+ * off. A GPU process that truly hangs still fails the test on its time limit.
  */
 const webGpuArgs =
   process.platform === "linux"
-    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader"]
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-gpu-watchdog"]
     : ["--enable-unsafe-webgpu"];
 
 export default defineConfig({

@@ -75,7 +75,7 @@ declare const document: {
  */
 const WEBGPU_ARGS =
   process.platform === "linux"
-    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader"]
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-gpu-watchdog"]
     : ["--enable-unsafe-webgpu"];
 
 /** The page every look lab spec gives `test.use`. */
