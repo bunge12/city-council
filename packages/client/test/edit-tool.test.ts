@@ -144,6 +144,19 @@ describe("previewEdit", () => {
     expect(upgrade.type?.id).toBe("avenue");
   });
 
+  it("says an upgrade keeps the road's edge only when every segment is of the new type's width class already (M5.6-08)", () => {
+    const state = cityWith(CROSSED);
+    const net = state.roads;
+    const seg = segmentNear(net, 4300, 4600);
+    // A street is small, as the one-way and the 3-lane one-way are; the avenue is medium.
+    expect(previewEdit(net, terrain, "upgrade", [seg], "oneWay3").keepsEdge).toBe(true);
+    expect(previewEdit(net, terrain, "upgrade", [seg], "avenue").keepsEdge).toBe(false);
+    expect(previewEdit(net, terrain, "bulldoze", [seg], "avenue").keepsEdge).toBe(false);
+    // Small too, but with no sidewalk where the street had one: the lots beside it lose their frontage.
+    expect(previewEdit(net, terrain, "upgrade", [seg], "highwayOneWay").keepsEdge).toBe(false);
+    expect(previewEdit(net, terrain, "upgrade", [seg], "roundabout1").keepsEdge).toBe(false);
+  });
+
   it("refuses an upgrade that would take more buildings than one change may, with the count, as the sim does (M5.6-05)", () => {
     const state = cityWith(CROSSED);
     const net = state.roads;

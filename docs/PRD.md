@@ -2119,6 +2119,8 @@ As built in #813: a type in `roads.json` is now only an id, a name, a class and 
 - An upgrade to a wider or a narrower class moves the road's edge and takes the lots beside it, as "Widening takes the lots beside it" says.
 - The build bar groups types by class.
 
+**As built in #819, part 1.** With a type picked, the upgrade tool's readout over a road says "Takes no lots: the road keeps its edge" where every segment it would change is of the type's class already and keeps a sidewalk on each side that had one, and marks nothing. A same-class change that drops a sidewalk, such as a street to a one-way highway or a ring, does not say it: the lots on that side lose their frontage. Over a road of another class, wider or narrower, it marks the lots it takes in red and counts them and their residents, with the compensation in the price, as #814 built. A planned upgrade's readout says "takes no lots" the same way. The build bar's grouping is part 2.
+
 **State and saves**
 
 Custom types are city state. They live in a flat table, one row a type, with its class, kind and slot codes. `CreateRoadType` and `DeleteRoadType` are the two new commands. The shape of state changes, so the snapshot version goes up and a migration ships with a test.
