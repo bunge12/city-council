@@ -20,7 +20,7 @@ import {
   type SimState,
 } from "../src/index";
 import { findRoute, routingGraphOf } from "../src/roads/routing";
-import { sameLevelHighwaysBroken } from "../src/roads/same-level";
+import { sameLevelHighwaysBroken, type JunctionArm } from "../src/roads/same-level";
 import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
@@ -88,13 +88,19 @@ function routes(state: SimState, a: P, b: P): boolean {
 }
 
 describe("the same-level rule", () => {
-  it("is broken by a T or a crossing of two-way highways, or a two-way highway on a one-way passing through, and not by a split or a merge", () => {
-    expect(sameLevelHighwaysBroken(3, false)).toBe(true);
-    expect(sameLevelHighwaysBroken(4, false)).toBe(true);
-    expect(sameLevelHighwaysBroken(1, true)).toBe(true);
-    expect(sameLevelHighwaysBroken(2, false)).toBe(false);
-    expect(sameLevelHighwaysBroken(1, false)).toBe(false);
-    expect(sameLevelHighwaysBroken(0, true)).toBe(false);
+  it("is broken by a T or a crossing of two-way highways, a two-way highway on a one-way passing through, or two one-ways crossing, and not by a split or a merge", () => {
+    const arm = (kind: JunctionArm["kind"], x: number, z: number): JunctionArm => ({ kind, x, z });
+    const [E, W, N, S] = [arm("twoWay", 1, 0), arm("twoWay", -1, 0), arm("twoWay", 0, -1), arm("twoWay", 0, 1)];
+    const one = (x: number, z: number) => arm("oneWay", x, z);
+    expect(sameLevelHighwaysBroken([E, W, S])).toBe(true);
+    expect(sameLevelHighwaysBroken([E, W, N, S])).toBe(true);
+    expect(sameLevelHighwaysBroken([one(1, 0), one(-1, 0), S])).toBe(true);
+    expect(sameLevelHighwaysBroken([one(1, 0), one(-1, 0), one(0, 1), one(0, -1)])).toBe(true);
+    // A highway carrying on, a split into two carriageways leaving on the same side, and a merge.
+    expect(sameLevelHighwaysBroken([E, W])).toBe(false);
+    expect(sameLevelHighwaysBroken([W, one(0.8, 0.6), one(0.8, -0.6)])).toBe(false);
+    expect(sameLevelHighwaysBroken([E, W, one(-0.8, 0.6)])).toBe(false);
+    expect(sameLevelHighwaysBroken([E, W, arm("other", 0, 1)])).toBe(false);
   });
 
   it("refuses a highway ending on another's side or at its end node, or crossing it, and names the interchange tool", () => {
@@ -123,6 +129,24 @@ describe("the same-level rule", () => {
     ok(state, "BuildRoad", road(WEST, MIDDLE, "highwayOneWay"));
     ok(state, "BuildRoad", road(MIDDLE, EAST, "highwayOneWay"));
     expect(refused(state, "BuildRoad", road(SOUTH, MIDDLE))).toBe(SAME_LEVEL_HIGHWAYS);
+  });
+
+  it("refuses a one-way highway crossing another at one level, and a T on one carriageway built a piece at a time", () => {
+    const state = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
+    ok(state, "BuildRoad", road(WEST, EAST, "highwayOneWay"));
+    expect(refused(state, "BuildRoad", road([4300, 4200], SOUTH, "highwayOneWay"))).toBe(SAME_LEVEL_HIGHWAYS);
+    // A two-way highway ends at the middle, a one-way runs into it, and then a one-way runs on out of it in line.
+    const other = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
+    ok(other, "BuildRoad", road(SOUTH, MIDDLE));
+    ok(other, "BuildRoad", road(WEST, MIDDLE, "highwayOneWay"));
+    expect(refused(other, "BuildRoad", road(MIDDLE, EAST, "highwayOneWay"))).toBe(SAME_LEVEL_HIGHWAYS);
+  });
+
+  it("refuses an upgrade that would make two highways meet at one level", () => {
+    const state = city();
+    ok(state, "BuildRoad", road(SOUTH, MIDDLE, "highwayRamp"));
+    const ramp = liveOfType(state, roadTypeIndex("highwayRamp"))[0];
+    expect(refused(state, "UpgradeRoad", { segments: [ramp], type: "highway" })).toBe(SAME_LEVEL_HIGHWAYS);
   });
 
   it("refuses a pair of highways ending on a highway, naming the side", () => {

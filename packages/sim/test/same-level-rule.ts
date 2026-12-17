@@ -19,5 +19,5 @@ export function beforeTheRule<T>(build: () => T): T {
 
 /** The mocked module: the real rule while `rule.on`, none while a `beforeTheRule` build runs. */
 export function sameLevelRuleMock(real: { sameLevelHighwaysBroken: typeof sameLevelHighwaysBroken }): { sameLevelHighwaysBroken: typeof sameLevelHighwaysBroken } {
-  return { sameLevelHighwaysBroken: (twoWay, oneWayThrough) => rule.on && real.sameLevelHighwaysBroken(twoWay, oneWayThrough) };
+  return { sameLevelHighwaysBroken: (arms) => rule.on && real.sameLevelHighwaysBroken(arms) };
 }

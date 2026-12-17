@@ -112,7 +112,7 @@ import {
 import { assignTiers } from "./frontage";
 import { NETWORKS_ROAD, nearestNode, roadIndexOf, segmentsInBox } from "./spatial";
 import { heightAt, mapSize, type Terrain } from "../terrain/terrain";
-import { sameLevelHighwaysBroken } from "./same-level";
+import { sameLevelHighwaysBroken, type JunctionArm } from "./same-level";
 
 /** A point in a command: metres east and south. */
 export interface BuildPoint {
@@ -403,32 +403,62 @@ export function isHighwayRampType(net: HasRoadTypes, type: number): boolean {
   return roadTypeOf(net, type)?.kind === "highwayRamp";
 }
 
+/** A highway's kind for the same-level rule (M5.6-14). */
+function armKind(net: HasRoadTypes, type: number): JunctionArm["kind"] {
+  if (!isHighwayType(net, type)) return "other";
+  return twoWayHighway(net, type) ? "twoWay" : "oneWay";
+}
+
+/** The unit vector from (x, z) toward (tx, tz), or null where they meet. */
+function toward(x: number, z: number, tx: number, tz: number): { x: number; z: number } | null {
+  const dx = tx - x;
+  const dz = tz - z;
+  const len = Math.sqrt(dx * dx + dz * dz);
+  return len > 0 ? { x: dx / len, z: dz / len } : null;
+}
+
 /**
- * Whether two one-way highway segments at `node` run on through it, one
- * leaving where the other arrives: a carriageway with a joint, not the two
- * carriageways of a split, which leave the node on the same side (M5.6-14).
- * Read by the angle between their first pieces, more than 120 degrees.
+ * The arms of the roads standing at `node`, each read toward its control
+ * point, which a straight segment has at its middle. `typeOf` gives each
+ * segment's type, so an upgrade can ask about the types it would set.
  */
-function carriagewayPassesThrough(net: RoadNetwork, node: number): boolean {
+export function standingArms(net: RoadNetwork, node: number, typeOf: (seg: number) => number): JunctionArm[] {
   const x = net.nodeX[node] ?? 0;
   const z = net.nodeZ[node] ?? 0;
-  const away: { x: number; z: number }[] = [];
+  const arms: JunctionArm[] = [];
   for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
-    const t = net.segType[seg] ?? 0;
-    if (net.segNetwork[seg] !== NETWORK_ROAD || !isHighwayType(net, t) || twoWayHighway(net, t)) continue;
-    const dx = (net.segCX[seg] ?? 0) - x;
-    const dz = (net.segCZ[seg] ?? 0) - z;
-    const len = Math.sqrt(dx * dx + dz * dz);
-    if (len > 0) away.push({ x: dx / len, z: dz / len });
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const d = toward(x, z, net.segCX[seg] ?? 0, net.segCZ[seg] ?? 0);
+    if (d) arms.push({ kind: armKind(net, typeOf(seg)), ...d });
   }
-  for (let i = 0; i < away.length; i++) {
-    for (let k = i + 1; k < away.length; k++) {
-      const p = away[i] as { x: number; z: number };
-      const q = away[k] as { x: number; z: number };
-      if (p.x * q.x + p.z * q.z < -0.5) return true;
+  return arms;
+}
+
+/**
+ * The arms at stop `i` of a new road of type `type` once it is built: the
+ * roads at its node, both pieces of each segment it splits, and the new
+ * road's own one or two pieces, each read toward the stop next to it.
+ */
+function stopArms(net: RoadNetwork, type: number, stops: PlanStop[], i: number): JunctionArm[] {
+  const stop = stops[i] as PlanStop;
+  const arms = stop.node !== NONE ? standingArms(net, stop.node, (seg) => net.segType[seg] ?? 0) : [];
+  for (const seg of stop.splits) {
+    const a = net.segA[seg] ?? NONE;
+    const b = net.segB[seg] ?? NONE;
+    const kind = armKind(net, net.segType[seg] ?? 0);
+    for (const end of [a, b]) {
+      const d = toward(stop.x, stop.z, net.nodeX[end] ?? 0, net.nodeZ[end] ?? 0);
+      if (d) arms.push({ kind, ...d });
     }
   }
-  return false;
+  const kind = armKind(net, type);
+  for (const j of [i - 1, i + 1]) {
+    const next = stops[j];
+    if (!next) continue;
+    const d = toward(stop.x, stop.z, next.x, next.z);
+    if (d) arms.push({ kind, ...d });
+  }
+  return arms;
 }
 
 /**
@@ -468,11 +498,9 @@ function highwayJoinProblem(net: RoadNetwork, type: RoadType, stops: PlanStop[])
       const across = through && joinsOneCarriageway(net, type.index) ? type.index : stop.splits.map((seg) => net.segType[seg] ?? 0).find((t) => joinsOneCarriageway(net, t));
       if (across !== undefined) return isHighwayRampType(net, across) ? RAMP_ACROSS : ONE_WAY_HIGHWAY_ACROSS;
     }
-    // A new highway may not end on, or cross, another at one level (M5.6-14). Only a stop the new road makes counts:
+    // A new highway may not end on, or cross, another at one level (M5.6-14). Only a stop the new road makes is checked:
     // the junctions already standing, in saved cities too, are the interchange tool's to replace.
-    const oneWayHighway = (t: number) => isHighwayType(net, t) && !twoWayHighway(net, t);
-    const oneWayThrough = (through && oneWayHighway(type.index)) || stop.splits.some((seg) => oneWayHighway(net.segType[seg] ?? 0)) || (stop.node !== NONE && carriagewayPassesThrough(net, stop.node));
-    if (isHighwayType(net, type.index) && sameLevelHighwaysBroken(twoWay, oneWayThrough)) return SAME_LEVEL_HIGHWAYS;
+    if (isHighwayType(net, type.index) && sameLevelHighwaysBroken(stopArms(net, type.index, stops, i))) return SAME_LEVEL_HIGHWAYS;
   }
   return null;
 }
