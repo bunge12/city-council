@@ -128,7 +128,10 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("KeyJ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "highwayOneWay" });
     expect(shortcutFor(press("KeyX", { shiftKey: false }))).toEqual({ kind: "roadType", type: "avenue" });
     expect(shortcutFor(press("KeyZ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "street" });
-    expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "roadTool" });
+    expect(shortcutFor(press("KeyT", { shiftKey: true }))).toEqual({ kind: "drawMode", mode: "straight" });
+    // Shift R is the road builder's (M5.6-07); R alone is still the road tool.
+    expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "toggleBuilder" });
+    expect(shortcutFor(press("KeyR"))).toEqual({ kind: "roadTool" });
     // The list names each key once.
     const labels = SHORTCUTS.map((s) => s.label);
     expect(new Set(labels).size).toBe(labels.length);

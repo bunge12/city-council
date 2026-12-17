@@ -8,7 +8,7 @@
 // is one too (#669). Pure, so the order is checked without a page.
 
 /** The panels that open from a button, and the tool on the dock. */
-export type PanelId = "settings" | "city" | "stats" | "budget" | "log" | "debug";
+export type PanelId = "settings" | "city" | "stats" | "budget" | "builder" | "log" | "debug";
 export type WindowId = PanelId | "tool" | "overlay" | "car" | "info";
 
 /** The element each panel is, by id, for focus and the buttons that control it. */
@@ -17,6 +17,7 @@ export const PANEL_ELEMENTS: Record<PanelId, string> = {
   city: "city-menu",
   stats: "stats-panel",
   budget: "budget-panel",
+  builder: "road-builder",
   log: "activity-log",
   debug: "debug-panel",
 };

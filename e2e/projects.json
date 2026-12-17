@@ -130,6 +130,7 @@
     "render.spec.ts": 32,
     "replay.spec.ts": 134,
     "road-noise.spec.ts": 32,
+    "road-builder.spec.ts": 60,
     "road-tool.spec.ts": 81,
     "roads-scale.spec.ts": 228,
     "route-tool.spec.ts": 26,
