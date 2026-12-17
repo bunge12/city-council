@@ -22,12 +22,13 @@ import {
 import { PUMP_INTERVAL_MS, SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
-import { buildPreviewGeometry, previewKey } from "../src/render/road-preview-geometry";
+import { buildPreviewGeometry, previewKey, type PreviewShape } from "../src/render/road-preview-geometry";
 import {
   INITIAL_ROAD_TOOL,
   ROAD_GONE,
   ROAD_LEVELS_ORDER,
   RoadToolController,
+  laneLines,
   previewRoad,
   previewShapes,
   roadPayload,
@@ -812,9 +813,49 @@ describe("the level keys (M5-08)", () => {
     expect(previewShapes(tunnel, "ok")).toEqual([expect.objectContaining({ raise: { a: ROAD_LEVELS.tunnel, b: ROAD_LEVELS.tunnel }, buried: true })]);
     // A road on the ground is one strip, as before.
     const ground = previewRoad(net, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, "street");
-    expect(previewShapes(ground, "ok")).toEqual([{ ax: 4200, az: 4700, bx: 4400, bz: 4700, control: null, width: ground.type.width, look: "ok", junctions: [], bridges: [] }]);
+    expect(previewShapes(ground, "ok")).toEqual([{ ax: 4200, az: 4700, bx: 4400, bz: 4700, control: null, width: ground.type.width, look: "ok", junctions: [], bridges: [], lanes: [0] }]);
     expect(ramp.level).toBe(LEVEL_GROUND);
     expect(tunnel.levelTo).toBe(LEVEL_TUNNEL);
+  });
+});
+
+describe("a custom type in the road tool (M5.6-07)", () => {
+  it("previews a road of the city's own type at its width, with a line between each two lanes", () => {
+    const state = createBareState(SEED);
+    const slots = ["sidewalk", "parking", "lane-backward", "lane-forward", "lane-forward", "sidewalk"];
+    expect(submit(state, { seq: 1, playerId: "p1", type: "CreateRoadType", payload: { name: "Wide one side", class: "medium", slots } })).toEqual({ ok: true });
+    step(state);
+    const id = "custom:1";
+    const p = previewRoad(state.roads, terrain, { x: 4200, z: 4700 }, { x: 4400, z: 4700 }, id);
+    expect(p.ok).toBe(true);
+    expect(p.type).toMatchObject({ id, name: "Wide one side", width: 18, lanes: 3 });
+    // Slots run left to right looking along the road, 3 m each: the lines sit 9 m and 12 m from the left kerb, on the centre line and 3 m right of it.
+    expect(laneLines(p.type)).toEqual([0, -3]);
+    const [shape, ...rest] = previewShapes(p, "ok");
+    expect(rest).toEqual([]);
+    expect(shape).toMatchObject({ width: 18, lanes: [0, -3] });
+    // The lines add to the strip's mesh.
+    const without = buildPreviewGeometry(terrain, [{ ...(shape as PreviewShape), lanes: [] }]);
+    const lined = buildPreviewGeometry(terrain, [shape as PreviewShape]);
+    expect(lined.indices.length).toBeGreaterThan(without.indices.length);
+    expect(previewKey([shape as PreviewShape])).not.toBe(previewKey([{ ...(shape as PreviewShape), lanes: [] }]));
+    expect(laneLines(ROAD_TYPES.find((t) => t.id === "street") as (typeof ROAD_TYPES)[number])).toEqual([0]);
+  });
+
+  it("goes back to streets when the custom type picked is deleted", () => {
+    const state = createBareState(SEED);
+    expect(submit(state, { seq: 1, playerId: "p1", type: "CreateRoadType", payload: { name: "Mine", class: "small", slots: ["sidewalk", "lane-backward", "lane-forward", "sidewalk"] } })).toEqual({ ok: true });
+    step(state);
+    let ui: RoadToolState = { ...INITIAL_ROAD_TOOL };
+    const tool = new RoadToolController({ get: () => ui, set: (patch) => (ui = { ...ui, ...patch }), world: () => ({ net: state.roads, terrain }), send: () => Promise.resolve({ ok: true }) });
+    tool.pickType("custom:1");
+    expect(ui.roadType).toBe("custom:1");
+    tool.dropLockedType();
+    expect(ui.roadType).toBe("custom:1");
+    expect(submit(state, { seq: 2, playerId: "p1", type: "DeleteRoadType", payload: { type: "custom:1" } })).toEqual({ ok: true });
+    step(state);
+    tool.dropLockedType();
+    expect(ui.roadType).toBe("street");
   });
 });
 

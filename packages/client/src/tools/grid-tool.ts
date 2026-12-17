@@ -33,7 +33,6 @@ import {
   NETWORKS_ROAD,
   NONE,
   ROAD_BUILD,
-  ROAD_TYPES,
   planRoad,
   gridClearsReason,
   planRoadGrid,
@@ -50,7 +49,7 @@ import {
   type RoadType,
   type Terrain,
 } from "@city-council/sim";
-import type { RoadNet } from "../render/road-geometry";
+import { roadTypeNamed, type RoadNet } from "../render/road-geometry";
 import type { PreviewLook, PreviewShape } from "../render/road-preview-geometry";
 import type { SnapMark } from "../render/snap-marks-geometry";
 import { GRID_TOOL, SNAP } from "./config";
@@ -153,12 +152,6 @@ export const INITIAL_GRID_TOOL: GridToolState = {
 };
 
 const NO_RECTANGLE = { gridStage: null, gridOrigin: null, gridSideEnd: null, gridReach: 0 } as const;
-
-function typeById(id: string): RoadType {
-  const type = ROAD_TYPES.find((t) => t.id === id);
-  if (!type) throw new RangeError(`no road type "${id}"`);
-  return type;
-}
 
 function asNetwork(net: RoadNet): RoadNetwork {
   // The planners only read the network. They take the mutable type because
@@ -294,7 +287,7 @@ export function previewGrid(
   clearsOf: GridClears | null = null,
   cellsOf: GridCells | null = null,
 ): GridPreview {
-  const type = typeById(payload.type);
+  const type = roadTypeNamed(net, payload.type);
   const result = planRoadGrid(asNetwork(net), terrain, payload);
   if (!result.ok) {
     return { payload, type, ok: false, reason: result.reason, streets: [], junctions: [], cuts: [], length: 0, cost: 0, price: 0, refusal: null, clears: null, newCells: null };
@@ -500,7 +493,7 @@ export class GridToolController {
     const world = this.host.world();
     if (!world) return null;
     const s = this.host.get();
-    const type = typeById(s.roadType);
+    const type = roadTypeNamed(world.net, s.roadType);
     const drawingSide = s.gridStage === "side" && s.gridOrigin !== null;
     const start = drawingSide ? s.gridOrigin : null;
     return snapPoint(

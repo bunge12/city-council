@@ -2554,10 +2554,16 @@ export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegme
   for (const seg of segs) {
     const shape = shapeOfRow(types, seg.row, seg.ax, seg.az, seg.bx, seg.bz);
     // Compared field by field: a key string built for every cell the walk looks at cost most of the walk (M5.6-05).
+    // Whether a road's cells are left out depends on the road alone, so it is worked out once a road for each
+    // segment coming back, not for every cell the walk looks at in every bucket it passes (#878).
+    const gen = nextLeaveGeneration(index.segs.length);
     const leaveOut = (key: number, other: number) => {
-      if (out.has(key) || skip.has(other)) return true;
-      const o = index.segs[other];
-      return o ? sameAnchor(o, shape) : true;
+      if (leaveStamp[other] !== gen) {
+        leaveStamp[other] = gen;
+        const o = index.segs[other];
+        leaveRoad[other] = skip.has(other) || !o || sameAnchor(o, shape) ? 1 : 0;
+      }
+      return leaveRoad[other] === 1 || out.has(key);
     };
     for (let k = 0; k < shape.pieces; k++) {
       const piece = surfacePiece(shape, k);
@@ -2577,10 +2583,23 @@ export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegme
       );
     }
     // A run of DEPTH cells at a time, one place on one side: the open cells of other roads near the run are
-    // gathered once, with one look through the buckets, and each cell of the run is tested against them
+    // picked from those near the whole segment, and each cell of the run is tested against them
     // (M5.6-05: a look a cell made the walk over a widening at the cap take most of a tick).
     const count = shape.places * cellsPerPlace();
-    for (let first = 0; first < count; first += DEPTH) {
+    // The open cells near the whole segment, with their corners and boxes, from one look through the buckets
+    // rather than one a run: neighbouring runs share most of their buckets (#878).
+    takenSegBox[0] = Infinity;
+    takenSegBox[1] = Infinity;
+    takenSegBox[2] = -Infinity;
+    takenSegBox[3] = -Infinity;
+    for (let local = 0; local < count; local++) {
+      cellQuad(shape, local, takenQuad);
+      if (!isConvexQuad(takenQuad)) continue;
+      quadBoxInto(takenQuad, takenBox);
+      growBox(takenSegBox, takenBox);
+    }
+    const candidates = takenSegBox[0] === Infinity ? 0 : nearOpenCellsWithShapes(index, takenSegBox, leaveOut);
+    for (let first = 0; first < count && candidates > 0; first += DEPTH) {
       takenRunBox[0] = Infinity;
       takenRunBox[1] = Infinity;
       takenRunBox[2] = -Infinity;
@@ -2624,24 +2643,100 @@ export function openCellsTakenBy(index: CellIndex, segs: readonly ReturningSegme
       }
       cells = kept;
       if (cells === 0) continue;
-      const near = nearOpenCells(index, takenRunBox, leaveOut);
-      for (let c = 0; c < cells && near.length > 0; c++) {
+      let near = 0;
+      for (let n = 0; n < candidates; n++) {
+        const at = n * 4;
+        if ((nearBoxes[at] ?? 0) <= (takenRunBox[2] ?? 0) && (takenRunBox[0] ?? 0) <= (nearBoxes[at + 2] ?? 0) && (nearBoxes[at + 1] ?? 0) <= (takenRunBox[3] ?? 0) && (takenRunBox[1] ?? 0) <= (nearBoxes[at + 3] ?? 0)) nearRun[near++] = n;
+      }
+      for (let c = 0; c < cells && near > 0; c++) {
         const local = takenRun[c] ?? 0;
         const key = seg.id * KEY_STRIDE + local;
         const quad = takenRunQuads.subarray(c * 8, c * 8 + 8);
         const box = takenRunBoxes.subarray(c * 4, c * 4 + 4);
-        for (const other of near) {
+        for (let m = 0; m < near; m++) {
+          const n = nearRun[m] ?? 0;
+          const other = nearKeys[n] ?? 0;
           if (out.has(other)) continue;
+          for (let i = 0; i < 4; i++) boxB[i] = nearBoxes[n * 4 + i] ?? 0;
+          if (!boxesTouch(box, boxB)) continue;
+          for (let i = 0; i < 8; i++) quadB[i] = nearQuads[n * 8 + i] ?? 0;
           const os = segOfKey(other);
-          const o = index.segs[os] as SegShape;
-          cellQuad(o, other - os * KEY_STRIDE, quadB);
-          quadBoxInto(quadB, boxB);
-          if (boxesTouch(box, boxB) && cellsOverlap(quad, quadB) && claimsBefore(shape, local, key, o, other - os * KEY_STRIDE, other)) out.add(other);
+          if (cellsOverlap(quad, quadB) && claimsBefore(shape, local, key, index.segs[os] as SegShape, other - os * KEY_STRIDE, other)) out.add(other);
         }
       }
     }
   }
   return [...out].sort((p, q) => p - q);
+}
+
+// Whether `openCellsTakenBy` leaves out a road's cells, by segment id: `leaveRoad` holds the answer when
+// `leaveStamp` holds the generation of the segment coming back it was worked out for. Not state.
+let leaveStamp = new Uint32Array(0);
+let leaveRoad = new Uint8Array(0);
+let leaveGeneration = 0;
+
+/** A new generation for `leaveStamp`, with room for `segments` ids, so no answer from before it is read again. */
+function nextLeaveGeneration(segments: number): number {
+  if (leaveStamp.length < segments) {
+    const size = Math.max(segments, leaveStamp.length * 2, 1024);
+    leaveStamp = new Uint32Array(size);
+    leaveRoad = new Uint8Array(size);
+    leaveGeneration = 0;
+  }
+  leaveGeneration += 1;
+  if (leaveGeneration > 0xfffffff0) {
+    leaveStamp.fill(0);
+    leaveGeneration = 1;
+  }
+  return leaveGeneration;
+}
+
+// The open cells `nearOpenCellsWithShapes` found last: their keys, corners (eight numbers each) and boxes
+// (four each), by the same place, and the places of those near one run. Grown as needed. Not state.
+let nearKeys = new Float64Array(1024);
+let nearQuads = new Float64Array(1024 * 8);
+let nearBoxes = new Float64Array(1024 * 4);
+let nearRun = new Int32Array(1024);
+const takenSegBox = new Float64Array(4);
+const nearSeen = new Set<number>();
+
+/**
+ * The keys of the open cells of `index` whose boxes touch `box`, but those `skip` leaves out, each cell once though it is filed in several buckets, with its corners and box kept in
+ * `nearQuads` and `nearBoxes`. Returns how many it found, the first entries of `nearKeys`.
+ */
+function nearOpenCellsWithShapes(index: CellIndex, box: Float64Array, skip: (key: number, seg: number) => boolean): number {
+  let found = 0;
+  nearSeen.clear();
+  const list = index.cellBuckets;
+  forBuckets(index, box, (bucket) => {
+    for (let e = list.heads[bucket] ?? -1; e >= 0; e = list.next[e] ?? -1) {
+      const key = list.keys[e] ?? 0;
+      const seg = segOfKey(key);
+      const s = index.segs[seg];
+      if (!s || (s.status?.[key - seg * KEY_STRIDE] ?? UNSET) !== CELL_OPEN || skip(key, seg) || nearSeen.has(key)) continue;
+      nearSeen.add(key);
+      cellQuad(s, key - seg * KEY_STRIDE, quadB);
+      quadBoxInto(quadB, boxB);
+      if (!boxesTouch(box, boxB)) continue;
+      if (found === nearKeys.length) {
+        const grownKeys = new Float64Array(found * 2);
+        grownKeys.set(nearKeys);
+        nearKeys = grownKeys;
+        const grownQuads = new Float64Array(found * 16);
+        grownQuads.set(nearQuads);
+        nearQuads = grownQuads;
+        const grownBoxes = new Float64Array(found * 8);
+        grownBoxes.set(nearBoxes);
+        nearBoxes = grownBoxes;
+        nearRun = new Int32Array(found * 2);
+      }
+      nearKeys[found] = key;
+      nearQuads.set(quadB, found * 8);
+      nearBoxes.set(boxB, found * 4);
+      found++;
+    }
+  });
+  return found;
 }
 
 // Scratch for one run of cells in `openCellsTakenBy`. Not state.
@@ -2691,25 +2786,6 @@ function nearSurfaces(index: CellIndex, seg: number, own: SegShape, box: Float64
       seen.add(piece);
       found.push(data[b] ?? 0, data[b + 1] ?? 0, data[b + 2] ?? 0, data[b + 3] ?? 0);
       roadPieces.push(surfacePiece(s, k));
-    }
-  });
-  return found;
-}
-
-/** The keys of the open cells of `index` whose boxes touch `box`, but those `skip` leaves out. */
-function nearOpenCells(index: CellIndex, box: Float64Array, skip: (key: number, seg: number) => boolean): number[] {
-  const found: number[] = [];
-  const list = index.cellBuckets;
-  forBuckets(index, box, (bucket) => {
-    for (let e = list.heads[bucket] ?? -1; e >= 0; e = list.next[e] ?? -1) {
-      const key = list.keys[e] ?? 0;
-      const seg = segOfKey(key);
-      if (skip(key, seg)) continue;
-      const s = index.segs[seg];
-      if (!s || (s.status?.[key - seg * KEY_STRIDE] ?? UNSET) !== CELL_OPEN) continue;
-      cellQuad(s, key - seg * KEY_STRIDE, quadB);
-      quadBoxInto(quadB, boxB);
-      if (boxesTouch(box, boxB)) found.push(key);
     }
   });
   return found;
