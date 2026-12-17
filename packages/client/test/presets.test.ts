@@ -4,6 +4,7 @@ import { shadowFocus, snapToTexels } from "../src/render/lighting";
 import {
   PRESET_STORAGE_KEY,
   choosePreset,
+  framePixelRatio,
   lightingFor,
   loadPreset,
   presetForBenchmark,
@@ -254,5 +255,34 @@ describe("where the shadows centre", () => {
     // A point on the grid stays put.
     const again = snapToTexels(a, sun, texel);
     expect(Math.hypot(again[0] - a[0], again[1] - a[1], again[2] - a[2])).toBeLessThan(1e-6);
+  });
+});
+
+describe("3D drawing buffer size", () => {
+  it("keeps the display ratio below budget, up to the existing density limit", () => {
+    for (const preset of PRESETS) {
+      expect(framePixelRatio(preset, 1280, 720, 2)).toBe(1.5);
+      expect(framePixelRatio(preset, 1280, 720, 1.25)).toBe(1.25);
+      expect(framePixelRatio(preset, 1920, 1080, 1)).toBe(1);
+    }
+  });
+
+  it("limits pixels at each preset, including on a native 4K display", () => {
+    for (const [preset, limit] of [["low", 1920], ["balanced", 2560], ["high", 2880]] as const) {
+      for (const width of [1920, 2560, 3840]) {
+        for (const dpr of [1, 1.5]) {
+          const height = width * 9 / 16;
+          const ratio = framePixelRatio(preset, width, height, dpr);
+          const expected = Math.min(width * dpr, limit);
+          expect([Math.floor(width * ratio), Math.floor(height * ratio)]).toEqual([expected, expected * 9 / 16]);
+        }
+      }
+    }
+  });
+
+  it("uses the same area budget in portrait and ultrawide windows", () => {
+    const ratio = framePixelRatio("low", 3440, 1440, 1);
+    expect(ratio).toBe(framePixelRatio("low", 1440, 3440, 1));
+    expect(3440 * 1440 * ratio ** 2).toBeCloseTo(1920 * 1080);
   });
 });

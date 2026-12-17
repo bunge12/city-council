@@ -35,6 +35,13 @@ export const MAP_BASE_HEIGHT = -40;
 /** Upper bound on device pixel ratio. Integrated graphics cannot fill a 2x laptop panel at 60 fps. */
 export const MAX_PIXEL_RATIO = 1.5;
 
+/** Bound the 3D targets even when the CSS viewport itself is larger than the budget. */
+export const MAX_FRAME_PIXELS = {
+  low: 1920 * 1080,
+  balanced: 2560 * 1440,
+  high: 2880 * 1620,
+} as const satisfies Record<Preset, number>;
+
 /** Frames averaged for the frame-time readout. */
 export const FRAME_TIME_WINDOW = 60;
 
@@ -1494,7 +1501,7 @@ export const HAZE = {
  * `thickness` metres of what is in front taken as solid, `scale` its
  * strength, `samples` per pixel, drawn at `resolution` of the frame, then
  * the denoiser's settings, which blur it along surfaces and not across
- * their edges. Its cost grows with the pixels, not the city: at 1080p and
+ * their edges. Its cost grows with the pixels, not the city: at High with
  * the `MAX_PIXEL_RATIO` cap of 1.5, a 1080p screen at a ratio of 1.5 draws
  * 2.25 times the pixels; `resolution` 0.5 draws a quarter of them.
  */
