@@ -55,7 +55,7 @@ import {
   levelOffset,
   rampLength,
   ROAD_BUILD,
-  ROAD_TYPES,
+  ROAD_WIDTH_CLASSES,
   curveLength,
   parallelPair,
   planRoad,
@@ -73,7 +73,7 @@ import {
   type RoadType,
   type Terrain,
 } from "@city-council/sim";
-import { liveNode, type RoadNet } from "../render/road-geometry";
+import { liveNode, roadTypeNamed, type RoadNet } from "../render/road-geometry";
 import type { PreviewShape } from "../render/road-preview-geometry";
 import { DEFAULT_GUIDES, PAIR_GAPS, type GuideId, type GuideToggles } from "./config";
 import type { CellLookup } from "./cell-snap";
@@ -219,12 +219,6 @@ export interface PreviewSpan {
   control: BuildPoint | null;
 }
 
-function typeById(id: string): RoadType {
-  const type = ROAD_TYPES.find((t) => t.id === id);
-  if (!type) throw new RangeError(`no road type "${id}"`);
-  return type;
-}
-
 function onGrid(p: BuildPoint): BuildPoint {
   return { x: snapToGrid(p.x), z: snapToGrid(p.z) };
 }
@@ -257,7 +251,7 @@ export function previewRoad(
   cellsOf: RoadCells | null = null,
   priceOf: RoadPricer | null = null,
 ): RoadPreview {
-  const type = typeById(typeId);
+  const type = roadTypeNamed(net, typeId);
   const payload = roadPayload(from, to, typeId, control, level, toLevel);
   // The planner only reads the network. It takes the mutable type because
   // the sim calls it on live state; the copy here is never written.
@@ -422,6 +416,24 @@ export function previewShapes(p: RoadPreview, look: PreviewShape["look"]): Previ
   return [p, p.pair.second].flatMap((road) => roadShapes(road, look).map((shape) => (arrows ? { ...shape, arrows: true } : shape)));
 }
 
+/**
+ * Where the lines between a type's lanes sit, in metres left of its centre
+ * line looking along the road as drawn, from its row (M5.6-07): what the
+ * preview on the ground draws so a type's lanes show before the click.
+ */
+export function laneLines(type: Pick<RoadType, "slots" | "width">): number[] {
+  const lines: number[] = [];
+  let x = 0;
+  let lane = false;
+  for (const slot of type.slots) {
+    const isLaneSlot = "direction" in slot;
+    if (isLaneSlot && lane) lines.push(type.width / 2 - x);
+    lane = isLaneSlot;
+    x += slot.half ? ROAD_WIDTH_CLASSES.slotWidth / 2 : ROAD_WIDTH_CLASSES.slotWidth;
+  }
+  return lines;
+}
+
 function roadShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] {
   const refused = look === "refused";
   const span = (s: PreviewSpan): Pick<PreviewShape, "ax" | "az" | "bx" | "bz" | "control"> => ({ ax: s.from.x, az: s.from.z, bx: s.to.x, bz: s.to.z, control: s.control });
@@ -434,6 +446,7 @@ function roadShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] 
         look,
         junctions: refused ? [] : p.junctions,
         bridges: refused ? [] : p.bridges.map((b) => span(b)),
+        lanes: laneLines(p.type),
       },
     ];
   }
@@ -538,7 +551,8 @@ export type ToolId = "road" | "grid" | "bulldoze" | "upgrade" | "route" | "zone"
 export interface RoadToolState {
   /** The active tool, or null for none. */
   tool: ToolId | null;
-  roadType: ToolRoadType;
+  /** A built-in type's id, or a custom type's (`custom:N`, M5.6-07). */
+  roadType: string;
   roadMode: DrawMode;
   /** Where the road being drawn starts, or null before the first click. */
   roadStart: BuildPoint | null;
@@ -660,7 +674,7 @@ export class RoadToolController {
    * on, which upgrades to the type picked, or the grid tool, which lays its
    * streets in it. A road being drawn keeps going in the new type.
    */
-  pickType(type: ToolRoadType): void {
+  pickType(type: string): void {
     // A type locked until its milestone cannot be picked (M5-06), as a locked density cannot (zone-tool.ts).
     if (this.host.lock?.(type)) return;
     const current = this.host.get().tool;
@@ -668,9 +682,12 @@ export class RoadToolController {
     this.host.set({ tool, roadType: type, roadNote: null, roadTypePicks: this.host.get().roadTypePicks + 1 });
   }
 
-  /** Goes back to streets when the type picked is locked: a new or loaded city that has not reached its milestone. */
+  /** Goes back to streets when the type picked is locked, in a new or loaded city that has not reached its milestone, or is a custom type the city no longer has (M5.6-07). */
   dropLockedType(): void {
-    if (this.host.lock?.(this.host.get().roadType)) this.host.set({ roadType: "street" });
+    const id = this.host.get().roadType;
+    const net = this.host.world()?.net ?? null;
+    const gone = net !== null && roadTypeNamed(net, id).id !== id;
+    if (gone || this.host.lock?.(id)) this.host.set({ roadType: "street" });
   }
 
   /**
@@ -805,7 +822,7 @@ export class RoadToolController {
       metresPerPixel: view.metresPerPixel,
       free: view.free,
       gridStep: world.terrain.spacing,
-      roadWidth: typeById(s.roadType).width,
+      roadWidth: roadTypeNamed(world.net, s.roadType).width,
       // Zoned cells line ground roads, so their guides would mislead a road drawn off the ground.
       cells: s.roadLevel === "ground" ? (world.cells ?? null) : null,
       planEnds: this.host.plan?.planning() ? (this.host.planEnds?.() ?? null) : null,

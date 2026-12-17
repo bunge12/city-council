@@ -53,6 +53,7 @@ import {
   NONE,
   ROAD_TYPES,
   ROAD_WIDTH_CLASSES,
+  roadTypeById,
   roadTypeOf as simRoadTypeOf,
   SEG_ALIVE,
   bridgeDeckHeight,
@@ -152,6 +153,17 @@ export function roadSegmentsAt(net: RoadNet, node: number): number[] {
 
 export function roadTypeOf(net: RoadNet, seg: number): RoadType {
   return simRoadTypeOf(net as RoadNetwork, net.segType[seg] ?? 0) ?? (ROAD_TYPES[0] as RoadType);
+}
+
+/**
+ * The type with id `id` in `net`, a built-in one or one of the city's own
+ * (M5.6-07), as the sim looks it up, or a built-in one by id with no
+ * network yet. A custom type deleted since it was picked reads as a street,
+ * which the tray then goes back to.
+ */
+export function roadTypeNamed(net: RoadNet | null, id: string): RoadType {
+  const type = net ? roadTypeById(net as RoadNetwork, id) : ROAD_TYPES.find((t) => t.id === id);
+  return type ?? (ROAD_TYPES[0] as RoadType);
 }
 
 /** Chunk index `cj * CHUNKS_PER_SIDE + ci` holding (x, z), with off-map points in the nearest edge chunk. */

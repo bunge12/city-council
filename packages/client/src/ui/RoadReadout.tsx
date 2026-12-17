@@ -1,6 +1,6 @@
 import { levelOffset } from "@city-council/sim";
 import { SNAP } from "../tools/config";
-import { LEVEL_LABELS, levelValue } from "../tools/road-tool";
+import { LEVEL_LABELS, laneLines, levelValue } from "../tools/road-tool";
 import type { Snap } from "../tools/snap";
 import { formatClears, formatMoneyShort } from "./format";
 import { useRoadHover } from "./store";
@@ -104,6 +104,8 @@ export function RoadReadout() {
       data-refusal={preview.refusal ?? ""}
       data-bridge={String(preview.bridgeLength)}
       data-type={preview.type.id}
+      data-width={String(preview.type.width)}
+      data-lane-lines={laneLines(preview.type).join(",")}
       data-cells={String(preview.length / SNAP.cellSize)}
       data-angle={angle === null ? "" : String(angle)}
       data-snap={snap?.kind ?? "none"}
