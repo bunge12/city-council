@@ -12,7 +12,7 @@ assert(["webgl2", "webgpu"].includes(process.argv[2]));
 const short = process.argv.includes("--smoke");
 const url = process.env.BASE_URL || "http://localhost:4173/";
 const size = { width: Number(process.env.WIDTH || 1280), height: Number(process.env.HEIGHT || 720) };
-const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
+const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
 const { town, edit } = await (async () => {
   try {
     const { trafficTownFile } = await vite.ssrLoadModule("/e2e/traffic-town.ts");
@@ -68,14 +68,14 @@ try {
     return current || null;
   }
   async function load(name) {
-    await page.goto(`${url}?preset=low&${gpu ? "" : "webgl&"}load=${name}.city`);
+    await page.goto(`${url}?flush&preset=low&${gpu ? "" : "webgl&"}load=${name}.city`);
     await page.waitForFunction(() => document.body.dataset.renderReady === "true" && document.body.dataset.presetSettled === "true", null, { timeout: 180000 });
     return page.evaluate(expected => {
       const city = window.cityCouncil.saves.status.city;
       if (city.name !== expected) throw Error("Wrong save: " + city.name);
       let previous;
       function frame(t) {
-        if (previous !== undefined) window.worstGap = Math.max(window.worstGap, t - previous);
+        if (previous !== undefined && !window.flushing) window.worstGap = Math.max(window.worstGap, t - previous);
         previous = t;
         window.requestAnimationFrame(frame);
       }
@@ -108,7 +108,18 @@ try {
   }
   async function tour(label) {
     for (const h of [300, 1500, 8400, 300]) await pose(h);
-    await page.waitForFunction(() => document.querySelector("#view").dataset.renderSettled === "true", null, { timeout: 180000 });
+    await page.evaluate(async () => {
+      const view = await window.cityCouncil.view;
+      window.flushing = true;
+      for (let n = 0; n < 8; n++) {
+        view.flush();
+        if (document.querySelector("#view").dataset.renderSettled === "true") break;
+        await new Promise(resolve => window.requestAnimationFrame(resolve));
+      }
+      await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      window.flushing = false;
+      if (document.querySelector("#view").dataset.renderSettled !== "true") throw Error("Unsettled camera");
+    });
     return sample(label);
   }
   async function preset(value) {
