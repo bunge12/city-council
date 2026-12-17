@@ -55,6 +55,7 @@ export interface InterchangeBalance {
     min: number;
     max: number;
   };
+  cloverleaf: { loopRadius: number; minLeg: number; gap: number; climbMargin: number; min: number; max: number };
   roundabout: { minRadius: number; maxRadius: number; radiusStep: number };
 }
 
@@ -62,7 +63,7 @@ export interface InterchangeBalance {
 export const INTERCHANGE_BALANCE: InterchangeBalance = interchangeBalance;
 
 /** The templates the generator knows. */
-export type InterchangeTemplate = "diamond" | "trumpet";
+export type InterchangeTemplate = "diamond" | "trumpet" | "cloverleaf";
 
 /**
  * A diamond's four ramps. `1` is traffic going the way the highway was
@@ -83,6 +84,16 @@ export type DiamondRamp = (typeof DIAMOND_RAMPS)[number];
 export const TRUMPET_RAMPS = ["nearExit", "nearEntry", "farExit", "farEntry"] as const;
 export type TrumpetRamp = (typeof TRUMPET_RAMPS)[number];
 
+/**
+ * A cloverleaf's eight ramps, by quadrant: 1 is the quadrant clockwise
+ * from the first highway as drawn, then on clockwise seen from above. A
+ * quadrant's loop takes traffic leaving one highway round 270 degrees
+ * onto the other, a left turn; its outer ramp, round the loop, takes the
+ * other highway's traffic right onto the first.
+ */
+export const CLOVERLEAF_RAMPS = ["loop1", "outer1", "loop2", "outer2", "loop3", "outer3", "loop4", "outer4"] as const;
+export type CloverleafRamp = (typeof CLOVERLEAF_RAMPS)[number];
+
 /** What a player can change in a draft. Each is optional; the balance file gives the rest. */
 export interface InterchangeOptions {
   /** The template, among those that fit. The first that fits if left out. */
@@ -92,7 +103,7 @@ export interface InterchangeOptions {
   /** How far from the crossing the ramps land on the road, metres. */
   land?: number;
   /** The ramps to build, for a half interchange or one beside water. Every one if left out. */
-  keep?: readonly (DiamondRamp | TrumpetRamp)[];
+  keep?: readonly (DiamondRamp | TrumpetRamp | CloverleafRamp)[];
   /**
    * A trumpet's loop: on the left or the right of the ending highway, seen
    * from it facing the junction. On the left, the loop takes the far side's
@@ -145,7 +156,7 @@ export interface InterchangeDraft {
   template: InterchangeTemplate;
   /** The templates that fit at this point, the one drafted among them. */
   fits: InterchangeTemplate[];
-  /** The crossing a diamond was drafted on, or the junction a trumpet was. */
+  /** The crossing a diamond or a cloverleaf was drafted on (for a cloverleaf, `road` is the second highway), or the junction a trumpet was. */
   crossing?: InterchangeCrossing;
   junction?: InterchangeJunction;
   items: PlanItemInput[];
@@ -780,6 +791,199 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
   return { nearExit: [nearExit], nearEntry: [nearEntry], farExit: loop, farEntry: outer };
 }
 
+/** What readHighways says where no two highways cross near the point. */
+const NO_HIGHWAYS_CROSS = "No two highways cross here";
+
+/**
+ * The crossing of two highways on different levels nearest (x, z), within
+ * the find radius, each at one level there, or why there is none. Pieces
+ * that share a node continue one another and do not count; a node where
+ * four highway pieces meet is two highways crossing on one level.
+ */
+export function readHighways(net: RoadNetwork, x: number, z: number): InterchangeCrossing | string {
+  const r = INTERCHANGE_BALANCE.find.radius;
+  const near = segmentsInBox(roadIndexOf(net), x - r, z - r, x + r, z + r, NETWORKS_ROAD).filter((seg) => kindOf(net, seg) === "highway");
+  let best: InterchangeCrossing | null = null;
+  let bestD2 = r * r;
+  for (let i = 0; i < near.length; i++) {
+    const a = near[i] ?? 0;
+    const ac = chord(net, a);
+    for (let k = i + 1; k < near.length; k++) {
+      const b = near[k] ?? 0;
+      if (net.segA[a] === net.segA[b] || net.segA[a] === net.segB[b] || net.segB[a] === net.segA[b] || net.segB[a] === net.segB[b]) continue;
+      const bc = chord(net, b);
+      const at = crossingOf(ac, bc);
+      if (!at) continue;
+      const d2 = (at.x - x) * (at.x - x) + (at.z - z) * (at.z - z);
+      if (d2 > bestD2) continue;
+      const la = flatLevel(net, a);
+      const lb = flatLevel(net, b);
+      // A piece climbing between levels is no place for a cloverleaf; the straightness check says so where one is near.
+      if (la === lb || la < 0 || lb < 0) continue;
+      // The first highway is the one with the lower segment id: the order it was most likely drawn in.
+      const al = Math.sqrt((ac.bx - ac.ax) * (ac.bx - ac.ax) + (ac.bz - ac.az) * (ac.bz - ac.az));
+      const bl = Math.sqrt((bc.bx - bc.ax) * (bc.bx - bc.ax) + (bc.bz - bc.az) * (bc.bz - bc.az));
+      best = { x: at.x, z: at.z, highway: a, hx: (ac.bx - ac.ax) / al, hz: (ac.bz - ac.az) / al, road: b, sx: (bc.bx - bc.ax) / bl, sz: (bc.bz - bc.az) / bl, highwayLevel: la, roadLevel: lb };
+      bestD2 = d2;
+    }
+  }
+  if (best) return best;
+  for (const seg of near) {
+    for (const node of [net.segA[seg] ?? -1, net.segB[seg] ?? -1]) {
+      const ndx = (net.nodeX[node] ?? 0) - x;
+      const ndz = (net.nodeZ[node] ?? 0) - z;
+      if (!isNode(net, node) || ndx * ndx + ndz * ndz > r * r) continue;
+      const highways = segmentsAt(net, node).filter((s) => net.segNetwork[s] === NETWORK_ROAD && kindOf(net, s) === "highway");
+      if (highways.length >= 4) return "The highways cross on one level here: a cloverleaf needs one to pass over the other. Raise or lower one first";
+    }
+  }
+  return NO_HIGHWAYS_CROSS;
+}
+
+/** A cloverleaf ramp's name in words: "loop1" is "first quadrant's loop". */
+function cloverleafWords(name: string): string | null {
+  const m = /^(loop|outer)([1-4])$/.exec(name);
+  if (!m) return null;
+  const which = ["first", "second", "third", "fourth"][Number(m[2]) - 1] ?? "";
+  return m[1] === "loop" ? `${which} quadrant's loop` : `${which} quadrant's outer ramp`;
+}
+
+/**
+ * The cloverleaf at crossing `c` of two highways, or why it does not fit.
+ *
+ * The four half highways out from the crossing, taken clockwise seen from
+ * above, bound four quadrants. In a quadrant from half p to half q, with q
+ * on the right of p, traffic going out along p keeps to q's side, and
+ * traffic coming in along q keeps to p's side. The loop leaves p `e` from
+ * the crossing, along the quadrant's bisector, climbing to q's level; turns
+ * right through 180 degrees at `loopRadius`; and comes back along the
+ * bisector to join q `e` from the crossing, where e puts its two legs
+ * 2 loopRadius apart. Traffic has then turned left. The outer ramp leaves q
+ * `leave` from the crossing and runs straight to p `leave` from it, outside
+ * the loop: a right turn. No ramp crosses a highway.
+ *
+ *            q
+ *            |  outer
+ *            + .
+ *            |   .
+ *            +--.  .
+ *            | ( ) .
+ *            +-'   .
+ *            |      .
+ *   ---------x---+---+---- p
+ */
+function cloverleaf(state: SimState, c: InterchangeCrossing, options: InterchangeOptions): { items: PlanItemInput[]; names: string[] } | string {
+  const net = state.roads;
+  const k = INTERCHANGE_BALANCE.cloverleaf;
+  const { maxCosine, margin } = INTERCHANGE_BALANCE.fit;
+  if (roadTypeOf(net, net.segType[c.highway] ?? 0)?.oneWay || roadTypeOf(net, net.segType[c.road] ?? 0)?.oneWay) return "A cloverleaf needs two-way highways: its ramps serve both directions";
+  const cos = c.hx * c.sx + c.hz * c.sz;
+  if (cos > maxCosine + COSINE_SLACK || cos < -maxCosine - COSINE_SLACK) return "The highways cross at less than 60 degrees: a cloverleaf needs them to cross at 60 to 120";
+  const levelA = LEVEL_NAMES[c.highwayLevel];
+  const levelB = LEVEL_NAMES[c.roadLevel];
+  if (levelA === undefined || levelB === undefined) return "A cloverleaf's ramps cannot join a highway at this level";
+  const R = k.loopRadius;
+  const need = climb(levelA, levelB) * k.climbMargin;
+  const leg = Math.max(need, k.minLeg);
+
+  // The half highways clockwise from the first as drawn. Right of (x, z) is (-z, x), x east and z south.
+  const u = { x: c.hx, z: c.hz };
+  const w0 = { x: c.sx, z: c.sz };
+  const w = -u.z * w0.x + u.x * w0.z > 0 ? w0 : { x: -w0.x, z: -w0.z };
+  const halves = [
+    { d: u, level: levelA, which: 0 },
+    { d: w, level: levelB, which: 1 },
+    { d: { x: -u.x, z: -u.z }, level: levelA, which: 0 },
+    { d: { x: -w.x, z: -w.z }, level: levelB, which: 1 },
+  ];
+  const widthOf = (seg: number) => roadTypeOf(net, net.segType[seg] ?? 0)?.width ?? 0;
+  // How far a loop's end must stand from the other highway's centre line: clear of its edge.
+  const clearOf = (which: number) => widthOf(which === 0 ? c.road : c.highway) / 2 + RAMP.width / 2 + ROAD_BUILD.mergeDistance;
+  // Each quadrant's half angle. Every loop leaves and joins its highways one distance e from the crossing, so the loops
+  // either side of a half highway meet it at one node: the e the tightest quadrant needs for loopRadius, or a wide one
+  // to keep its loop's ends clear of the other highway. A loop's radius is then whatever puts its two legs e apart.
+  const angles = halves.map((p, i) => {
+    const q = halves[(i + 1) % 4] as (typeof halves)[number];
+    const dot = p.d.x * q.d.x + p.d.z * q.d.z;
+    // cos and sin of half the quadrant's angle.
+    return { p, q, d: norm(p.d.x + q.d.x, p.d.z + q.d.z), half: Math.sqrt((1 + dot) / 2), sinHalf: Math.sqrt((1 - dot) / 2) };
+  });
+  const e = Math.max(...angles.map((a) => Math.max(R / a.sinHalf, clearOf(a.p.which) / (2 * a.sinHalf * a.half))));
+  const quadrants = angles.map((a) => {
+    const radius = e * a.sinHalf;
+    const reach = e * a.half + leg + radius;
+    return { ...a, e, radius, leave: (reach + k.gap) / a.half };
+  });
+  const shortest = Math.ceil(Math.max(...quadrants.map((q) => q.leave)));
+  const leave = options.leave ?? Math.max(shortest, k.min);
+  if (!Number.isFinite(leave) || leave < k.min || leave > k.max) return `A cloverleaf's outer ramps leave and join the highways between ${k.min} and ${k.max} m from the crossing`;
+  if (leave < shortest) return `At this angle a cloverleaf's outer ramps must leave and join the highways at least ${shortest} m from the crossing, outside its loops`;
+  const reach = leave + margin;
+  const aProblem = straightProblem(net, c, u.x, u.z, -reach, reach, leave, "highway", c.highwayLevel, "first highway");
+  if (aProblem) return aProblem;
+  const bProblem = straightProblem(net, c, w.x, w.z, -reach, reach, leave, "highway", c.roadLevel, "second highway");
+  if (bProblem) return bProblem;
+
+  // Where each ramp meets a half highway, as a distance from the crossing: ends closer than a piece of highway allows share one node.
+  const apart = ROAD_BUILD.minLength + ROAD_BUILD.mergeDistance;
+  const taken: number[][] = [[], [], [], []];
+  const share = (half: number, t: number): number => {
+    for (const n of taken[half] ?? []) if (Math.abs(n - t) < apart) return n;
+    taken[half]?.push(t);
+    return t;
+  };
+  const at = (half: number, t: number) => {
+    const h = halves[half] as (typeof halves)[number];
+    return { x: c.x + t * h.d.x, z: c.z + t * h.d.z };
+  };
+  const r2 = Math.sqrt(0.5);
+  const tan225 = Math.sqrt(2) - 1;
+  const all: Record<string, PlanItemInput[]> = {};
+  quadrants.forEach((qd, i) => {
+    const n = i + 1;
+    const pi = i;
+    const qi = (i + 1) % 4;
+    const E = at(pi, share(pi, qd.e));
+    const F = at(qi, share(qi, qd.e));
+    const S = { x: E.x + leg * qd.d.x, z: E.z + leg * qd.d.z };
+    const S2 = { x: F.x + leg * qd.d.x, z: F.z + leg * qd.d.z };
+    const C = { x: (S.x + S2.x) / 2, z: (S.z + S2.z) / 2 };
+    const across = norm(S2.x - S.x, S2.z - S.z);
+    const loop: PlanItemInput[] = [{ kind: "road", from: point(E.x, E.z), to: point(S.x, S.z), type: "highwayRamp", levels: [qd.p.level, qd.q.level] }];
+    // Half a circle round C from S to S2 in 45 degree pieces, each with its control where the circle's tangents at its ends meet.
+    const cosOf = [1, r2, 0, -r2, -1];
+    const sinOf = [0, r2, 1, r2, 0];
+    const R = qd.radius;
+    const on = (j: number) => ({ x: C.x + R * (-(cosOf[j] ?? 0) * across.x + (sinOf[j] ?? 0) * qd.d.x), z: C.z + R * (-(cosOf[j] ?? 0) * across.z + (sinOf[j] ?? 0) * qd.d.z) });
+    const heading = (j: number) => ({ x: (sinOf[j] ?? 0) * across.x + (cosOf[j] ?? 0) * qd.d.x, z: (sinOf[j] ?? 0) * across.z + (cosOf[j] ?? 0) * qd.d.z });
+    for (let j = 0; j < 4; j++) {
+      const a = on(j);
+      const b = on(j + 1);
+      const h = heading(j);
+      loop.push({ kind: "road", from: point(a.x, a.z), to: point(b.x, b.z), control: point(a.x + R * tan225 * h.x, a.z + R * tan225 * h.z), type: "highwayRamp", levels: [qd.q.level, qd.q.level] });
+    }
+    loop.push({ kind: "road", from: point(S2.x, S2.z), to: point(F.x, F.z), type: "highwayRamp", levels: [qd.q.level, qd.q.level] });
+    all[`loop${n}`] = loop;
+    const from = at(qi, share(qi, leave));
+    const to = at(pi, share(pi, leave));
+    all[`outer${n}`] = [{ kind: "road", from: point(from.x, from.z), to: point(to.x, to.z), type: "highwayRamp", levels: [qd.q.level, qd.p.level] }];
+  });
+
+  const keep = options.keep ?? CLOVERLEAF_RAMPS;
+  for (const name of keep) if (!(CLOVERLEAF_RAMPS as readonly string[]).includes(name)) return `A cloverleaf has no ramp "${String(name)}"`;
+  const kept = CLOVERLEAF_RAMPS.filter((name) => keep.includes(name));
+  if (kept.length === 0) return "A cloverleaf needs at least one ramp";
+  const items: PlanItemInput[] = [];
+  const names: string[] = [];
+  for (const name of kept) {
+    for (const item of all[name] ?? []) {
+      items.push(item);
+      names.push(name);
+    }
+  }
+  return { items, names };
+}
+
 /**
  * Drafts an interchange at (x, z) on `state`'s roads, as plan items that
  * plan mode would accept, or says why it cannot. Changes nothing. A
@@ -789,23 +993,41 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
 export function draftInterchange(state: SimState, x: number, z: number, options: InterchangeOptions = {}): InterchangeResult {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return refuse("An interchange needs a point with a finite x and z");
   const template = options.template;
-  if (template !== undefined && template !== "diamond" && template !== "trumpet") return refuse(`There is no interchange template "${String(template)}"`);
+  if (template !== undefined && template !== "diamond" && template !== "trumpet" && template !== "cloverleaf") return refuse(`There is no interchange template "${String(template)}"`);
   const junction = readJunction(state.roads, x, z);
   let trumpetRefusal: string | null = null;
-  if (typeof junction !== "string" && template !== "diamond") {
+  if (typeof junction !== "string" && template !== "diamond" && template !== "cloverleaf") {
     const drafted = draftTrumpet(state, junction, options);
     if (drafted.ok || template === "trumpet") return drafted;
     trumpetRefusal = drafted.reason;
   }
   if (template === "trumpet") return refuse(typeof junction === "string" ? junction : "A trumpet needs a highway ending on another");
+  const highways = template === "diamond" ? NO_HIGHWAYS_CROSS : readHighways(state.roads, x, z);
+  // Two highways crossing get a cloverleaf. Where it does not fit, a diamond on a road beside them may, and the cloverleaf's reason stands where none does.
+  let cloverleafRefusal: string | null = null;
+  if (typeof highways !== "string") {
+    const drafted = draftCloverleaf(state, highways, options);
+    if (drafted.ok || template === "cloverleaf") return drafted;
+    cloverleafRefusal = drafted.reason;
+  } else if (highways !== NO_HIGHWAYS_CROSS) cloverleafRefusal = highways;
+  if (template === "cloverleaf") return refuse(typeof highways === "string" ? highways : "A cloverleaf needs two highways crossing on different levels");
   const crossing = readCrossing(state.roads, x, z);
-  // A T junction whose trumpet did not fit, with no crossing beside it for a diamond: the trumpet's reason is the one to give.
-  if (typeof crossing === "string") return refuse(trumpetRefusal ?? crossing);
+  // A T junction whose trumpet did not fit, or highways whose cloverleaf did not, with no crossing beside them for a diamond: their reason is the one to give.
+  if (typeof crossing === "string") return refuse(trumpetRefusal ?? cloverleafRefusal ?? crossing);
   const laid = diamond(state, crossing, options);
   if (typeof laid === "string") return refuse(trumpetRefusal ?? laid);
   const rehearsed = rehearseItemInputs(state, laid.items);
   if (rehearsed !== null) return refuse(trumpetRefusal ?? `The ${rampWords(laid.names[rehearsed.item] ?? "")} cannot be built: ${rehearsed.reason}`);
   return { ok: true, template: "diamond", fits: ["diamond"], crossing, items: laid.items, names: laid.names };
+}
+
+/** A cloverleaf drafted at the crossing of two highways, rehearsed. */
+function draftCloverleaf(state: SimState, crossing: InterchangeCrossing, options: InterchangeOptions): InterchangeResult {
+  const laid = cloverleaf(state, crossing, options);
+  if (typeof laid === "string") return refuse(laid);
+  const rehearsed = rehearseItemInputs(state, laid.items);
+  if (rehearsed !== null) return refuse(`The ${cloverleafWords(laid.names[rehearsed.item] ?? "") ?? "ramp"} cannot be built: ${rehearsed.reason}`);
+  return { ok: true, template: "cloverleaf", fits: ["cloverleaf"], crossing, items: laid.items, names: laid.names };
 }
 
 /** A trumpet drafted at junction `j`, rehearsed. */
@@ -829,7 +1051,7 @@ function rampWords(name: string): string {
  * highway".
  */
 export function interchangePartWords(name: string): string {
-  return TRUMPET_WORDS[name] ?? (name.startsWith("exit") || name.startsWith("entry") ? rampWords(name) : name);
+  return TRUMPET_WORDS[name] ?? cloverleafWords(name) ?? (name.startsWith("exit") || name.startsWith("entry") ? rampWords(name) : name);
 }
 
 /**
@@ -839,6 +1061,6 @@ export function interchangePartWords(name: string): string {
  * another highway there. The interchange tool shows nothing for these.
  */
 export function nowhereForInterchange(reason: string): boolean {
-  return reason === NO_HIGHWAY || reason === NO_CROSSING;
+  return reason === NO_HIGHWAY || reason === NO_CROSSING || reason === NO_HIGHWAYS_CROSS;
 }
 

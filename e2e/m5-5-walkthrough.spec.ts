@@ -437,44 +437,64 @@ async function presetsAndPlaces(w: Walk): Promise<void> {
 
 }
 
+/**
+ * Runs `step`, and when it fails adds what the GPU reported to the error. A lost device draws nothing more and the
+ * canvas keeps its last picture, so a check that the picture moved sees 0 pixels change, and a capture can fail
+ * outright (#792): the GPU's own words say which.
+ */
+async function withGpuTrouble(page: Page, info: TestInfo, step: () => Promise<void>): Promise<void> {
+  try {
+    await step();
+  } catch (e) {
+    const trouble = await view<string[]>(page, "gpuTrouble").catch((read: unknown) => [`could not ask the view: ${String(read)}`]);
+    if (trouble.length > 0 && e instanceof Error) {
+      e.message += `\n\nThe GPU reported: ${trouble.join("; ")}`;
+      info.annotations.push({ type: "GPU trouble", description: trouble.join("; ") });
+    }
+    throw e;
+  }
+}
+
 /** Steps 9 and 10 on the city as steps 1 to 8 left it, or as opened: life at High, and the bands at each preset. */
 async function lifeAndBands(w: Walk): Promise<void> {
   const { page, info, dir, camera, timings } = w;
   await test.step("9. at High: clouds drift with their shadows, trees sway and on WebGPU the waves move; with the clock frozen, two frames a second apart are the same picture", async () => {
-    timings["back to High (s)"] = (await choosePreset(page, "high")) / 1000;
-    const noise = NOISE_PIXELS[w.backend] ?? 0;
-    const list = await featureList(page);
-    for (const f of ["clouds", "smoke", "swayingTrees"]) expect(list[f]?.state, f).toBe("on");
-    expect(await view<string>(page, "water")).toBe(w.backend === "webgpu" ? "waves" : "ripple");
-    for (const [name, cam] of [["houses", camera("houses", "street")], ["shore", camera("shore", "bridge")]] as const) {
-      await page.evaluate(() => window.cityCouncil.freezeClock(0));
-      await fly(page, cam);
-      expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
-      const first = await shot(page, info, dir, `09-${name}-high-still`);
-      // A frozen second is checked on the houses, under the clouds and among the trees; the shore shows the waves move.
-      let still = 0;
-      if (name === "houses") {
-        await page.waitForTimeout(1000);
-        const again = await canvasShot(page);
-        still = first.equals(again) ? 0 : await differingPixels(page, first, again);
-        expect(still, `the frozen ${name} a second later is the same picture`).toBeLessThanOrEqual(noise);
-      }
-      await page.evaluate((s) => window.cityCouncil.freezeClock(s), MOVED);
-      await settle(page, { timeout: 300_000 });
-      await frames(page, 2);
-      // A software WebGPU canvas can hand the screenshot the frame before the clock moved for a while after the new one is
-      // drawn (#792), so the picture is read again until it shows the move, for up to a minute.
-      let across: number;
-      const end = Date.now() + 60_000;
-      do {
-        across = await differingPixels(page, first, await canvasShot(page));
-        if (across > 5 * noise + 500) break;
+    await withGpuTrouble(page, info, async () => {
+      timings["back to High (s)"] = (await choosePreset(page, "high")) / 1000;
+      const noise = NOISE_PIXELS[w.backend] ?? 0;
+      const list = await featureList(page);
+      for (const f of ["clouds", "smoke", "swayingTrees"]) expect(list[f]?.state, f).toBe("on");
+      expect(await view<string>(page, "water")).toBe(w.backend === "webgpu" ? "waves" : "ripple");
+      for (const [name, cam] of [["houses", camera("houses", "street")], ["shore", camera("shore", "bridge")]] as const) {
+        await page.evaluate(() => window.cityCouncil.freezeClock(0));
+        await fly(page, cam);
+        expect(await page.evaluate(() => window.cityCouncil.motionClock())).toEqual({ seconds: 0, frozen: true });
+        const first = await shot(page, info, dir, `09-${name}-high-still`);
+        // A frozen second is checked on the houses, under the clouds and among the trees; the shore shows the waves move.
+        let still = 0;
+        if (name === "houses") {
+          await page.waitForTimeout(1000);
+          const again = await canvasShot(page);
+          still = first.equals(again) ? 0 : await differingPixels(page, first, again);
+          expect(still, `the frozen ${name} a second later is the same picture`).toBeLessThanOrEqual(noise);
+        }
+        await page.evaluate((s) => window.cityCouncil.freezeClock(s), MOVED);
+        await settle(page, { timeout: 300_000 });
         await frames(page, 2);
-      } while (Date.now() < end);
-      await shot(page, info, dir, `09-${name}-high-${MOVED}-seconds-on`);
-      expect(across, `the ${name} ${MOVED} seconds on are not the ${name} before`).toBeGreaterThan(5 * noise + 500);
-      info.annotations.push({ type: "step 9", description: `${name}: ${across} pixels moved in ${MOVED} s of the clock, ${still} differed in a frozen second` });
-    }
+        // A software WebGPU canvas can hand the screenshot the frame before the clock moved for a while after the new one is
+        // drawn (#792), so the picture is read again until it shows the move, for up to a minute.
+        let across: number;
+        const end = Date.now() + 60_000;
+        do {
+          across = await differingPixels(page, first, await canvasShot(page));
+          if (across > 5 * noise + 500) break;
+          await frames(page, 2);
+        } while (Date.now() < end);
+        await shot(page, info, dir, `09-${name}-high-${MOVED}-seconds-on`);
+        expect(across, `the ${name} ${MOVED} seconds on are not the ${name} before`).toBeGreaterThan(5 * noise + 500);
+        info.annotations.push({ type: "step 9", description: `${name}: ${across} pixels moved in ${MOVED} s of the clock, ${still} differed in a frozen second` });
+      }
+    });
     await page.evaluate(() => window.cityCouncil.freezeClock(0));
   });
 

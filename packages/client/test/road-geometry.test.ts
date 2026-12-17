@@ -69,6 +69,7 @@ import {
   type MeshArrays,
   type RoadNet,
 } from "../src/render/road-geometry";
+import { sameLevelCrossing } from "./same-level-saves";
 
 /** The road type with id `id`. */
 function roadType(id: string): (typeof ROAD_TYPES)[number] {
@@ -2012,12 +2013,8 @@ describe("a ramp leaving a highway along its length", () => {
   });
 
   it("keeps the usual junction where a road crosses the highway's line or no road runs through", () => {
-    const state = createBareState(SEED);
-    creditMilestones(state, unlockMilestone("highways") + 1);
-    fundCity(state, 1_000_000_000);
-    build(state, [x - 100, z], [x + 100, z], "highway");
-    build(state, [x, z - 100], [x, z + 100], "highway");
-    const net = state.roads;
+    // Two highways crossing at one level stand only in a city saved before M5.6-14.
+    const net = sameLevelCrossing().roads;
     const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
     expect(junctionAt(net, node)?.gores).toBeUndefined();
   });

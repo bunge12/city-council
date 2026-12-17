@@ -17,6 +17,7 @@
 // Nothing here writes sim state.
 
 import {
+  CLOVERLEAF_RAMPS,
   DIAMOND_RAMPS,
   INTERCHANGE_BALANCE,
   ROAD_TYPE_UNLOCKS,
@@ -27,6 +28,7 @@ import {
   planIds,
   planName,
   readCrossing,
+  readHighways,
   readJunction,
   type CommandResult,
   type InterchangeDraft,
@@ -98,7 +100,7 @@ export interface InterchangeHandle {
 
 /** The ramps a template has, in the order the panel lists them. */
 export function rampsOf(template: InterchangeTemplate): readonly string[] {
-  return template === "trumpet" ? TRUMPET_RAMPS : DIAMOND_RAMPS;
+  return template === "trumpet" ? TRUMPET_RAMPS : template === "cloverleaf" ? CLOVERLEAF_RAMPS : DIAMOND_RAMPS;
 }
 
 /** The generator's options for draft `d`. */
@@ -110,9 +112,9 @@ export function optionsOf(d: InterchangeDraftState): InterchangeOptions {
   return options;
 }
 
-/** A template's name for the panel and a plan: "Diamond", "Trumpet". */
+/** A template's name for the panel and a plan: "Diamond", "Trumpet", "Cloverleaf". */
 export function templateName(template: InterchangeTemplate): string {
-  return template === "trumpet" ? "Trumpet" : "Diamond";
+  return template === "trumpet" ? "Trumpet" : template === "cloverleaf" ? "Cloverleaf" : "Diamond";
 }
 
 /** The name a stored draft gets: the template's, "Diamond interchange", with the lowest number no live plan is named with. */
@@ -307,10 +309,11 @@ export class InterchangeToolController {
     // The generator reads the junction or the crossing nearest the point; the answer is the same for every point that finds the same one.
     const j = readJunction(state.roads, x, z);
     const c = readCrossing(state.roads, x, z);
-    const site = `${typeof j === "string" ? j : `j${j.node}`}|${typeof c === "string" ? c : `c${c.highway},${c.road}`}`;
+    const h = readHighways(state.roads, x, z);
+    const site = `${typeof j === "string" ? j : `j${j.node}`}|${typeof c === "string" ? c : `c${c.highway},${c.road}`}|${typeof h === "string" ? h : `h${h.highway},${h.road}`}`;
     const key = `${this.host.version()}|${site}`;
     if (key !== this.hoverMemo.key) {
-      const result = typeof j === "string" && typeof c === "string" && nowhereForInterchange(c) ? null : draftInterchange(state, x, z);
+      const result = typeof j === "string" && typeof c === "string" && nowhereForInterchange(c) && typeof h === "string" && nowhereForInterchange(h) ? null : draftInterchange(state, x, z);
       const hover: InterchangeHover = result === null ? { kind: "none" } : result.ok ? { kind: "draft", draft: result } : nowhereForInterchange(result.reason) ? { kind: "none" } : { kind: "refused", reason: result.reason };
       this.hoverMemo = { key, hover };
     }

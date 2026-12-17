@@ -2,7 +2,7 @@
 // and drafts an interchange as plan items that plan mode accepts. These
 // tests draw the roads, draft, and build the draft as a plan.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DIAMOND_RAMPS,
   ROAD_TYPES,
@@ -37,6 +37,9 @@ import { diamondInterchange } from "../src/roads/interchange";
 import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
+import { beforeTheRule } from "./same-level-rule";
+
+vi.mock("../src/roads/same-level", async (importOriginal) => (await import("./same-level-rule")).sameLevelRuleMock(await importOriginal()));
 
 const [X, Z] = [5500, 1500];
 
@@ -470,7 +473,8 @@ function tee(layout: Tee, state: SimState = city()): SimState {
   }
   // A curved through highway's middle is bend / 2 off the straight line.
   const foot = (u: number) => ({ x: Math.round(X + u * bx), z: Math.round(Z + bend / 2 + u * bz) });
-  build(foot(0), foot(length), level, level);
+  // The highway ending on the other at one level stands only in a city saved before M5.6-14.
+  beforeTheRule(() => build(foot(0), foot(length), level, level));
   if (level !== "ground") build(foot(length), foot(length + 400), level, "ground");
   return state;
 }
@@ -565,7 +569,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
     const short = draftInterchange(tee({ angle: 90, length: 200 }), X, Z);
     expect(short.ok ? "" : short.reason).toMatch(/too short for a trumpet/);
     const state = tee({ angle: 90 });
-    ok(state, command("BuildRoad", { from: { x: X, z: Z + 150 }, to: { x: X + 600, z: Z + 150 }, type: "highway" }));
+    beforeTheRule(() => ok(state, command("BuildRoad", { from: { x: X, z: Z + 150 }, to: { x: X + 600, z: Z + 150 }, type: "highway" })));
     const joined = draftInterchange(state, X, Z);
     expect(joined.ok ? "" : joined.reason).toMatch(/junction 150 m from the end/);
   });
@@ -686,7 +690,7 @@ describe("the trumpet generator", () => {
         { from: { x: x - 900, z }, to: { x: x + 900, z }, type: "highway" },
         { from: { x, z }, to: { x, z: z + 900 }, type: "highway" },
       ];
-      if (!roads.every((payload) => run(state, command("BuildRoad", payload)).ok)) continue;
+      if (!beforeTheRule(() => roads.every((payload) => run(state, command("BuildRoad", payload)).ok))) continue;
       const result = draftInterchange(state, x, z);
       if (result.ok) {
         buildDraft(state, result);

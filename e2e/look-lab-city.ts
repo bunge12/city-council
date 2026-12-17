@@ -11,7 +11,7 @@
 //   `HOUSE_STREET`, houses at density 1 on both sides with yards.
 // - East of it, `FACTORY_STREET`, industry at densities 2 and 3: sheds,
 //   factories and a tank farm.
-// - North-east, `FLYOVER`: a highway off the first one that climbs onto an
+// - North-east, `FLYOVER`: a highway off a short ramp from the first one that climbs onto an
 //   elevated stretch over `FLYOVER_STREET`, comes down, and dives into a
 //   tunnel, with highway ramps from its elevated stretch down to the street.
 // - Far south, `BRIDGE`: a street across seed 2026's inlet, on low banks
@@ -165,7 +165,9 @@ export function labCity(): SimState {
     // The flyover: up onto an elevated stretch over its street, down again, and into a tunnel.
     const f = FLYOVER;
     road(state, { x: FLYOVER_STREET.x, z: FLYOVER_STREET.z0 }, { x: FLYOVER_STREET.x, z: FLYOVER_STREET.z1 }, "avenue");
-    road(state, { x: f.x0, z: f.z }, { x: f.up, z: f.z }, "highway", "ground", "elevated1");
+    // A short ramp off the north highway's side starts it: since M5.6-14 a highway may not end on another at one level.
+    road(state, { x: f.x0, z: f.z }, { x: f.x0 + 30, z: f.z }, "highwayRamp");
+    road(state, { x: f.x0 + 30, z: f.z }, { x: f.up, z: f.z }, "highway", "ground", "elevated1");
     road(state, { x: f.up, z: f.z }, { x: f.down, z: f.z }, "highway", "elevated1");
     road(state, { x: f.down, z: f.z }, { x: f.tunnelFrom, z: f.z }, "highway", "elevated1", "ground");
     road(state, { x: f.tunnelFrom, z: f.z }, { x: f.tunnelTo, z: f.z }, "highway", "ground", "tunnel");

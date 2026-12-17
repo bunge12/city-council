@@ -2,7 +2,7 @@
 // of the highway the ramp joins, and none turns across the highway onto an
 // off-ramp pointing back the way it came (roads/carriageways.ts).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBareState, roadTypeIndex, step, unlockMilestone, type Command, type DroppedCommand, type SimState } from "../src/index";
 import { carriagewaysAt, carriagewaysOf } from "../src/roads/carriageways";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
@@ -18,6 +18,9 @@ import { junctionDelays } from "../src/traffic/assign";
 import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
+import { beforeTheRule } from "./same-level-rule";
+
+vi.mock("../src/roads/same-level", async (importOriginal) => (await import("./same-level-rule")).sameLevelRuleMock(await importOriginal()));
 
 const SEED = 2026;
 const HIGHWAY = roadTypeIndex("highway");
@@ -209,7 +212,8 @@ describe("carriageways at a merge", () => {
     expect(carriagewaysAt(state.roads, roadTypeFlags(state.roads).split, nodeAt(state, ON_FROM[0], ON_FROM[1]))).toBeNull();
     const plain = credited(funded(createBareState(SEED)), HIGHWAYS_OPEN);
     ok(plain, road(WEST, EAST, "highway"));
-    ok(plain, road(MERGE, [4300, 4200], "highway"));
+    // Three highways at one node stand only in a city saved before M5.6-14.
+    beforeTheRule(() => ok(plain, road(MERGE, [4300, 4200], "highway")));
     expect(carriagewaysAt(plain.roads, roadTypeFlags(plain.roads).split, nodeAt(plain, MERGE[0], MERGE[1]))).toBeNull();
     expect(carriagewaysOf(plain.roads, roadTypeFlags(plain.roads).split).nodes).toHaveLength(0);
   });

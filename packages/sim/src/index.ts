@@ -453,7 +453,7 @@ export { ROAD_KIND_UNLOCKS } from "./progression/balance";
 export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";
-export { HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, RING_HIGHWAY, isRingType, planRoad, snapToGrid } from "./roads/build";
+export { HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, RING_HIGHWAY, SAME_LEVEL_HIGHWAYS, isRingType, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
 export type { Box, Quad, QuadNearest } from "./roads/curve";
@@ -462,10 +462,10 @@ export { gridLines, planRoadGrid } from "./roads/grid";
 export { PAIR_SIDES, pairMinGap, parallelPair } from "./roads/pair";
 export type { BuildRoadPairPayload, PairResult, PairRoads } from "./roads/pair";
 export type { PairPlan } from "./buildings/bulldoze";
-export { DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, interchangePartWords, nowhereForInterchange, readCrossing, readJunction } from "./roads/interchanges";
+export { CLOVERLEAF_RAMPS, DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, interchangePartWords, nowhereForInterchange, readCrossing, readHighways, readJunction } from "./roads/interchanges";
 export { NO_JUNCTION, RING_TYPES, draftRoundabout, roundaboutSite } from "./roads/roundabouts";
 export type { RoundaboutDraft, RoundaboutOptions, RoundaboutResult } from "./roads/roundabouts";
-export type { DiamondRamp, InterchangeBalance, InterchangeCrossing, InterchangeDraft, InterchangeJunction, InterchangeOptions, InterchangeResult, InterchangeTemplate, TrumpetRamp } from "./roads/interchanges";
+export type { CloverleafRamp, DiamondRamp, InterchangeBalance, InterchangeCrossing, InterchangeDraft, InterchangeJunction, InterchangeOptions, InterchangeResult, InterchangeTemplate, TrumpetRamp } from "./roads/interchanges";
 export type { BuildRoadGridPayload, GridPlan, GridPlanResult, GridProblem, GridStreet } from "./roads/grid";
 export {
   SEGMENT_CHANGED,

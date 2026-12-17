@@ -36,6 +36,15 @@
     "min": 150,
     "max": 600
   },
+  "cloverleaf": {
+    "_about": "Two highways crossing on different levels (M5.6-15). In each quadrant a loop leaves one highway along the quadrant's bisector, climbs to the other's level over a straight leg at least minLeg long and climbMargin times the ramp's shortest climb, turns through 180 degrees at loopRadius in four 45 degree pieces, and comes back along the bisector to join the other highway; it leaves and joins where its two legs are 2 loopRadius apart. The outer ramp runs straight from one highway to the other outside the loop, at least gap past the loop's far end, between min and max from the crossing. loopRadius keeps a 45 degree piece of the circle to the ramp's 12 m curve radius after snapping to the build grid. Starting values to tune.",
+    "loopRadius": 16,
+    "minLeg": 20,
+    "gap": 30,
+    "climbMargin": 1.1,
+    "min": 100,
+    "max": 600
+  },
   "roundabout": {
     "_about": "The roundabout generator (M5.6-16): a ground junction of three to five roads becomes a ring of one-way road with each road joined to it. The ring's centre line radius runs from minRadius, the smallest ring of eight 45 degree pieces M5.6-11 (#822) worked out at the ring's 12 m curve radius, to maxRadius; left to the generator, it is the smallest radius from minRadius up, in steps of radiusStep, whose pieces between the arms each keep to the ring's curve radius and to minLength. maxRadius and radiusStep are starting values to tune.",
     "minRadius": 13.1,
