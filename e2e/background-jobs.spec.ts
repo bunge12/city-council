@@ -1,7 +1,8 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { createState } from "../packages/sim/src/index";
 import { SEED } from "./road-fixtures";
-import { openCity } from "./helpers";
+import { openCity, openPage, settle } from "./helpers";
+import { captureMemory } from "./memory-capture";
 
 // Issue M5-11: background jobs on a fixed tick. The sim worker starts a job
 // worker beside it; the debug panel says it runs. The test job is started
@@ -89,4 +90,33 @@ test("the job worker runs in the page, and the step on a land tick waits for a l
   await expect(page.locator("#test-job-result")).toHaveText(new RegExp(`^sum \\d+ on tick ${land}$`));
   await expect(page.locator("#test-job")).toBeEnabled();
   await attach(page, testInfo, "2 the output landed on its tick, with the worker's time and the wait");
+});
+
+test("memory capture separates the job worker and counts a shared backing buffer once", async ({ page }, testInfo) => {
+  await openPage(page, "./?webgl&debug&preset=low");
+  await expect(page.locator("#job-worker")).toHaveAttribute("data-status", "running", { timeout: 30_000 });
+  await settle(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("HeapProfiler.collectGarbage");
+  const before = await captureMemory(page);
+  await testInfo.attach("memory", { body: JSON.stringify(before), contentType: "application/json" });
+  const size = 64 * 1024 * 1024;
+  const allocation = await page.evaluateHandle((size) => {
+    const bytes = new Uint8Array(size);
+    return [bytes, bytes.subarray(1), new Float32Array(bytes.buffer)];
+  }, size);
+  await cdp.send("HeapProfiler.collectGarbage");
+  const after = await captureMemory(page);
+  await cdp.detach();
+  await allocation.dispose();
+  for (const script of ["worker.ts", "job-worker.ts"]) {
+    expect(before.workers.find((w) => w.script === script)?.jsHeapBytes).toBeGreaterThan(0);
+  }
+  expect(before.estimates.activeFrameTargetBytes).toBeGreaterThan(0);
+  expect(before.estimates.vertexBytes).toBeGreaterThan(0);
+  expect(before.estimates.textureBytes).toBeGreaterThan(0);
+  if (after.page.backingStorageBytes === null || before.page.backingStorageBytes === null) throw new Error("missing backing storage counter");
+  const delta = after.page.backingStorageBytes - before.page.backingStorageBytes;
+  expect(delta).toBeGreaterThan(size * 0.75);
+  expect(delta).toBeLessThan(size * 1.25);
 });
