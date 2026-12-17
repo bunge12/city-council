@@ -12,8 +12,11 @@
 // - a step with nothing queued, the grower and the cells' upkeep in it,
 //   over the ticks of a game day, and the grower on its own;
 // - the step that applies one ZoneCells at the cap over built ground, one
-//   BuildRoad through a row of houses, one BulldozeRoad of a built street
-//   and one BulldozeBuilding at its cap. Each run takes a fresh place, so
+//   BuildRoad through a row of houses, one BulldozeRoad of a built street,
+//   one UpgradeRoad of built streets to an avenue taking about as many
+//   buildings as one change may (M5.6-05) and one BulldozeBuilding at its
+//   cap. The upgrade's preview is timed too, as the tool asks it on a
+//   pointer move. Each run takes a fresh place, so
 //   nothing has to be taken back; the hooks settle the city between runs.
 //   The snapshot and each part of an autosave are timed before these, on
 //   the town as it was grown.
@@ -50,6 +53,7 @@ import {
   planZoneCells,
   prepareDerived,
   previewBuildRoad,
+  previewUpgradeRoad,
   readBuilding,
   serialize,
   serializeDetached,
@@ -64,7 +68,7 @@ import { grow, growOne } from "../src/buildings/grower";
 import { buildingsOnSegments, buildingsOnSlots } from "../src/buildings/where";
 import { nextFloat, seedRng } from "../src/rng";
 import { isSegment, segmentIdLimit, SEG_FIXED } from "../src/roads/network";
-import { submit } from "./seen-ends";
+import { submit, withEnds } from "./seen-ends";
 
 const LINE = 96;
 const SPAN = 6 * LINE;
@@ -223,6 +227,37 @@ function builtStreet(): { seg: number; n: number } {
 }
 
 /**
+ * An upgrade to an avenue of built streets, the most built first, as many
+ * as one change may take the buildings of (M5.6-05), skipping any it
+ * cannot take or that would go over. The streets come off the same list
+ * the BulldozeRoad runs use, so no two runs take the same ground.
+ */
+function widenAtCap(): { payload: unknown; clears: number } {
+  const segments: number[] = [];
+  let clears = 0;
+  let misses = 0;
+  while (nextStreet < builtStreets.length && misses < 40) {
+    const s = builtStreets[nextStreet++];
+    if (!s || !isSegment(state.roads, s.seg) || state.roads.segType[s.seg] !== 0) continue;
+    const preview = previewUpgradeRoad(state, withEnds(state.roads, { segments: [...segments, s.seg], type: "avenue" }));
+    if (!preview.ok || preview.refusal !== null) {
+      misses++;
+      continue;
+    }
+    segments.push(s.seg);
+    clears = preview.clears.ids.length;
+    if (clears > BUILDINGS_BALANCE.bulldozeMaxBuildings * 0.9) break;
+  }
+  if (segments.length === 0) throw new Error("out of built streets to widen");
+  return { payload: { segments, type: "avenue" }, clears };
+}
+
+/** A built street, one segment, for the upgrade tool's preview on a pointer move: the most built ones in turn. */
+const hoverStreets = builtStreets.slice(32, 96).map((s) => s.seg);
+let nextHover = 0;
+const hoverStreet = (): number => hoverStreets[(nextHover = (nextHover + 1) % hoverStreets.length)] ?? 0;
+
+/**
  * `bulldozeMaxBuildings` buildings in a row of ids, as the player saw them.
  * Once the list of standing buildings runs out it is taken again from the
  * town as it stands, with the buildings `regrow` put back.
@@ -361,7 +396,8 @@ test("the M2 scale town", async ({ bench, annotate }) => {
     },
     fixedRuns(20),
   );
-  const cleared: Record<string, number[]> = { road: [], bulldoze: [], clear: [] };
+  const cleared: Record<string, number[]> = { road: [], bulldoze: [], upgrade: [], clear: [] };
+  let standing = 0;
   await run(
     "the step that applies one BuildRoad across a grid through rows of houses",
     () => void step(state),
@@ -388,9 +424,33 @@ test("the M2 scale town", async ({ bench, annotate }) => {
     },
     fixedRuns(20),
   );
+  // The upgrade tool's preview, asked on a pointer move over a built street with an avenue picked: the claim walk over its relaid cells included.
+  const hoverName = "previewUpgradeRoad, a built street to an avenue, on a pointer move";
+  await run(hoverName, () => {
+    const seg = hoverStreet();
+    if (isSegment(state.roads, seg)) previewUpgradeRoad(state, withEnds(state.roads, { segments: [seg], type: "avenue" }));
+  });
+  await run(
+    `the step that applies one UpgradeRoad of built streets to an avenue, taking up to ${BUILDINGS_BALANCE.bulldozeMaxBuildings} buildings`,
+    () => void step(state),
+    {
+      beforeEach: () => {
+        standing = buildingCount(state.buildings);
+        const { payload, clears } = widenAtCap();
+        cleared["upgrade"]?.push(clears);
+        const result = submit(state, command("UpgradeRoad", payload));
+        if (!result.ok) throw new Error(result.reason);
+      },
+      afterEach: () => {
+        settle();
+        regrow(standing);
+        collect();
+      },
+    },
+    fixedRuns(20),
+  );
   // Twenty runs, as the other commands get: with five, one slow run moved
   // the mean past the budget (issue #231).
-  let standing = 0;
   await run(
     `the step that applies one BulldozeBuilding of ${BUILDINGS_BALANCE.bulldozeMaxBuildings} buildings`,
     () => void step(state),
@@ -424,7 +484,7 @@ test("the M2 scale town", async ({ bench, annotate }) => {
       cells: state.cells.zone.length,
       freeFrontCellsQueried: fronts.length,
       zoneCellsChanged: zoneCells.ok ? zoneCells.plan.cells.length : 0,
-      meanBuildingsCleared: { buildRoad: mean(cleared["road"] ?? []), bulldozeRoad: mean(cleared["bulldoze"] ?? []), bulldozeBuilding: mean(cleared["clear"] ?? []) },
+      meanBuildingsCleared: { buildRoad: mean(cleared["road"] ?? []), bulldozeRoad: mean(cleared["bulldoze"] ?? []), upgradeRoad: mean(cleared["upgrade"] ?? []), bulldozeBuilding: mean(cleared["clear"] ?? []) },
       snapshotBytes,
       cityFileBytes,
     },
@@ -441,7 +501,7 @@ test("the M2 scale town", async ({ bench, annotate }) => {
   // inside a 60 fps frame, with room for a slower runner (balance/budgets.json).
   for (const name of Object.keys(meanMs)) {
     if (name.includes("for comparison")) continue;
-    const figure = name in queries ? "town.query" : partNames.includes(name) ? "town.autosave-part" : "town.step";
+    const figure = name in queries || name === hoverName ? "town.query" : partNames.includes(name) ? "town.autosave-part" : "town.step";
     hold(figure, name, { mean: meanMs[name] });
   }
 }, 600_000);
