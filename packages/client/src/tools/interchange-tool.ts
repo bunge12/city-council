@@ -100,7 +100,7 @@ export interface InterchangeHandle {
 
 /** The ramps a template has, in the order the panel lists them. */
 export function rampsOf(template: InterchangeTemplate): readonly string[] {
-  return template === "trumpet" ? TRUMPET_RAMPS : template === "cloverleaf" ? CLOVERLEAF_RAMPS : DIAMOND_RAMPS;
+  return template === "trumpet" || template === "directionalT" ? TRUMPET_RAMPS : template === "cloverleaf" ? CLOVERLEAF_RAMPS : DIAMOND_RAMPS;
 }
 
 /** The generator's options for draft `d`. */
@@ -112,9 +112,9 @@ export function optionsOf(d: InterchangeDraftState): InterchangeOptions {
   return options;
 }
 
-/** A template's name for the panel and a plan: "Diamond", "Trumpet", "Cloverleaf". */
+/** A template's name for the panel and a plan: "Diamond", "Trumpet", "Directional T", "Cloverleaf". */
 export function templateName(template: InterchangeTemplate): string {
-  return template === "trumpet" ? "Trumpet" : template === "cloverleaf" ? "Cloverleaf" : "Diamond";
+  return template === "trumpet" ? "Trumpet" : template === "directionalT" ? "Directional T" : template === "cloverleaf" ? "Cloverleaf" : "Diamond";
 }
 
 /** The name a stored draft gets: the template's, "Diamond interchange", with the lowest number no live plan is named with. */
@@ -138,7 +138,9 @@ export function anchorOf(draft: InterchangeDraft): { x: number; z: number } {
  * where its first ramp kept leaves or joins it, and one on the road where
  * that ramp lands, so both sit by the ramps a half diamond keeps. A trumpet
  * has one on the ending highway where the ramps meet it, and one on the
- * through highway where a slip ramp leaves or joins it, while one is kept.
+ * through highway where a slip ramp leaves or joins it, while one is kept;
+ * a directional T the same. A cloverleaf has one where its first outer ramp
+ * kept leaves its highway.
  */
 export function handlesOf(draft: InterchangeDraft, leave: number | null, land: number | null): InterchangeHandle[] {
   const out: InterchangeHandle[] = [];
@@ -159,6 +161,19 @@ export function handlesOf(draft: InterchangeDraft, leave: number | null, land: n
     out.push({ which: "leave", value: leaves, x: onHighway.x, z: onHighway.z, ox: onHighway.x - hs * c.hx * leaves, oz: onHighway.z - hs * c.hz * leaves, dx: hs * c.hx, dz: hs * c.hz, min: Math.ceil(shift + d.min), max: d.max });
     const rs = (onRoad.x - c.x) * c.sx + (onRoad.z - c.z) * c.sz < 0 ? -1 : 1;
     out.push({ which: "land", value: lands, x: onRoad.x, z: onRoad.z, ox: c.x, oz: c.z, dx: rs * c.sx, dz: rs * c.sz, min: d.min, max: d.max });
+    return out;
+  }
+  if (draft.template === "cloverleaf" && c) {
+    // One handle, where the first outer ramp kept leaves its highway: the outer ramps all stand that far from the crossing.
+    const first = draft.names.findIndex((n) => n.startsWith("outer"));
+    const ramp = draft.items[first] as PlanRoadInput | undefined;
+    if (!ramp) return out;
+    const dx = ramp.from.x - c.x;
+    const dz = ramp.from.z - c.z;
+    const l = Math.hypot(dx, dz);
+    if (l === 0) return out;
+    const cl = INTERCHANGE_BALANCE.cloverleaf;
+    out.push({ which: "leave", value: leave ?? Math.round(l), x: ramp.from.x, z: ramp.from.z, ox: c.x, oz: c.z, dx: dx / l, dz: dz / l, min: cl.min, max: cl.max });
     return out;
   }
   const j = draft.junction;

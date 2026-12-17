@@ -1,0 +1,710 @@
+{
+  "description": "A cloverleaf on seed 2026 (M5.6-15, #826). p1 builds an elevated highway east to west over one on the ground north to south, then drafts a cloverleaf at their crossing without its first quadrant's loop and builds it from its plan.",
+  "seed": 2026,
+  "untilTick": 20,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4500,
+          "z": 1500
+        },
+        "to": {
+          "x": 4900,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "ground",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4900,
+          "z": 1500
+        },
+        "to": {
+          "x": 6100,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1"
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 6100,
+          "z": 1500
+        },
+        "to": {
+          "x": 6500,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "ground"
+      }
+    },
+    {
+      "tick": 3,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5500,
+          "z": 600
+        },
+        "to": {
+          "x": 5500,
+          "z": 2400
+        },
+        "type": "highway"
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Cloverleaf interchange 1"
+      }
+    },
+    {
+      "tick": 11,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "AddPlanItems",
+      "payload": {
+        "plan": 0,
+        "items": [
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1715
+            },
+            "to": {
+              "x": 5507.5,
+              "z": 1702
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5507.5,
+              "z": 1702
+            },
+            "to": {
+              "x": 5591.75,
+              "z": 1591.75
+            },
+            "control": {
+              "x": 5543.125,
+              "z": 1640.375
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5591.75,
+              "z": 1591.75
+            },
+            "to": {
+              "x": 5702,
+              "z": 1507.5
+            },
+            "control": {
+              "x": 5640.375,
+              "z": 1543.125
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5702,
+              "z": 1507.5
+            },
+            "to": {
+              "x": 5715,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1549.125
+            },
+            "to": {
+              "x": 5492.5,
+              "z": 1562.125
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5492.5,
+              "z": 1562.125
+            },
+            "to": {
+              "x": 5429.625,
+              "z": 1570.375
+            },
+            "control": {
+              "x": 5466.5,
+              "z": 1607.25
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5429.625,
+              "z": 1570.375
+            },
+            "to": {
+              "x": 5418.25,
+              "z": 1536.875
+            },
+            "control": {
+              "x": 5415.625,
+              "z": 1556.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5418.25,
+              "z": 1536.875
+            },
+            "to": {
+              "x": 5437.875,
+              "z": 1507.5
+            },
+            "control": {
+              "x": 5420.75,
+              "z": 1517.375
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5437.875,
+              "z": 1507.5
+            },
+            "to": {
+              "x": 5450.875,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5285,
+              "z": 1500
+            },
+            "to": {
+              "x": 5298,
+              "z": 1507.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5298,
+              "z": 1507.5
+            },
+            "to": {
+              "x": 5408.25,
+              "z": 1591.75
+            },
+            "control": {
+              "x": 5359.625,
+              "z": 1543.125
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5408.25,
+              "z": 1591.75
+            },
+            "to": {
+              "x": 5492.5,
+              "z": 1702
+            },
+            "control": {
+              "x": 5456.875,
+              "z": 1640.375
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5492.5,
+              "z": 1702
+            },
+            "to": {
+              "x": 5500,
+              "z": 1715
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5450.875,
+              "z": 1500
+            },
+            "to": {
+              "x": 5437.875,
+              "z": 1492.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5437.875,
+              "z": 1492.5
+            },
+            "to": {
+              "x": 5429.625,
+              "z": 1429.625
+            },
+            "control": {
+              "x": 5392.75,
+              "z": 1466.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5429.625,
+              "z": 1429.625
+            },
+            "to": {
+              "x": 5463.125,
+              "z": 1418.25
+            },
+            "control": {
+              "x": 5443.5,
+              "z": 1415.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5463.125,
+              "z": 1418.25
+            },
+            "to": {
+              "x": 5492.5,
+              "z": 1437.875
+            },
+            "control": {
+              "x": 5482.625,
+              "z": 1420.75
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5492.5,
+              "z": 1437.875
+            },
+            "to": {
+              "x": 5500,
+              "z": 1450.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1285
+            },
+            "to": {
+              "x": 5492.5,
+              "z": 1298
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5492.5,
+              "z": 1298
+            },
+            "to": {
+              "x": 5408.25,
+              "z": 1408.25
+            },
+            "control": {
+              "x": 5456.875,
+              "z": 1359.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5408.25,
+              "z": 1408.25
+            },
+            "to": {
+              "x": 5298,
+              "z": 1492.5
+            },
+            "control": {
+              "x": 5359.625,
+              "z": 1456.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5298,
+              "z": 1492.5
+            },
+            "to": {
+              "x": 5285,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1450.875
+            },
+            "to": {
+              "x": 5507.5,
+              "z": 1437.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5507.5,
+              "z": 1437.875
+            },
+            "to": {
+              "x": 5570.375,
+              "z": 1429.625
+            },
+            "control": {
+              "x": 5533.5,
+              "z": 1392.75
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5570.375,
+              "z": 1429.625
+            },
+            "to": {
+              "x": 5581.75,
+              "z": 1463.125
+            },
+            "control": {
+              "x": 5584.375,
+              "z": 1443.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5581.75,
+              "z": 1463.125
+            },
+            "to": {
+              "x": 5562.125,
+              "z": 1492.5
+            },
+            "control": {
+              "x": 5579.25,
+              "z": 1482.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5562.125,
+              "z": 1492.5
+            },
+            "to": {
+              "x": 5549.125,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5715,
+              "z": 1500
+            },
+            "to": {
+              "x": 5702,
+              "z": 1492.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5702,
+              "z": 1492.5
+            },
+            "to": {
+              "x": 5591.75,
+              "z": 1408.25
+            },
+            "control": {
+              "x": 5640.375,
+              "z": 1456.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5591.75,
+              "z": 1408.25
+            },
+            "to": {
+              "x": 5507.5,
+              "z": 1298
+            },
+            "control": {
+              "x": 5543.125,
+              "z": 1359.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5507.5,
+              "z": 1298
+            },
+            "to": {
+              "x": 5500,
+              "z": 1285
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "BuildPlan",
+      "payload": {
+        "plan": 0,
+        "items": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30
+        ]
+      }
+    }
+  ],
+  "balance": "cedb8f1d2628978d",
+  "hash": "86289f6c13dec3de",
+  "treasury": 1000000000,
+  "credited": true
+}

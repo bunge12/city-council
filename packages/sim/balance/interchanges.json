@@ -37,13 +37,21 @@
     "max": 600
   },
   "cloverleaf": {
-    "_about": "Two highways crossing on different levels (M5.6-15). In each quadrant a loop leaves one highway along the quadrant's bisector, climbs to the other's level over a straight leg at least minLeg long and climbMargin times the ramp's shortest climb, turns through 180 degrees at loopRadius in four 45 degree pieces, and comes back along the bisector to join the other highway; it leaves and joins where its two legs are 2 loopRadius apart. The outer ramp runs straight from one highway to the other outside the loop, at least gap past the loop's far end, between min and max from the crossing. loopRadius keeps a 45 degree piece of the circle to the ramp's 12 m curve radius after snapping to the build grid. Starting values to tune.",
-    "loopRadius": 16,
-    "minLeg": 20,
+    "_about": "Two highways crossing on different levels (M5.6-15). In each quadrant the loop is a leaf: it leaves one highway fan across per metre along into the quadrant (about 30 degrees, clear of the 25 degree junction limit after snapping), runs straight for leg, turns right round a circle centred on the quadrant's bisector, and joins the other highway the same way, mirrored, climbing between their levels over its first piece round, at least climbMargin times the ramp's shortest climb. Every loop leaves and joins its highways one distance from the crossing, the one that gives the tightest quadrant's circle loopRadius, about a real cloverleaf loop's. The outer ramp leaves and joins the highways fan into the quadrant, straight for leg, and bows in toward the crossing, its middle at least gap past the loop's far end, between min and max from the crossing. Starting values to tune.",
+    "loopRadius": 40,
+    "fan": 0.577,
+    "leg": 15,
     "gap": 30,
     "climbMargin": 1.1,
     "min": 100,
     "max": 600
+  },
+  "directionalT": {
+    "_about": "A highway ending on another, with two sweeping ramps in place of a trumpet's loop and outer ramp (M5.6-15). It takes the trumpet's cut back, slip ramps, clear and options. Each sweeping ramp leaves or joins the through highway's far side at 45 degrees, climbs one level over its straight leg, at least climbMargin times the ramp's shortest climb and long enough for its turn to end clear past the far edge, turns through 135 degrees at sweepRadius and crosses the through highway square, one each side of the ending highway, at least gap from it and far enough out that the two meet the cut back end the smallest junction angle apart. Both meet the ending highway at one node, so they never cross each other and the template stands on two levels. On the ending highway's side each comes to the cut back end round a corner cornerShare of the way from the through highway's edge. Starting values to tune.",
+    "sweepRadius": 40,
+    "gap": 15,
+    "climbMargin": 1.1,
+    "cornerShare": 0.2
   },
   "roundabout": {
     "_about": "The roundabout generator (M5.6-16): a ground junction of three to five roads becomes a ring of one-way road with each road joined to it. The ring's centre line radius runs from minRadius, the smallest ring of eight 45 degree pieces M5.6-11 (#822) worked out at the ring's 12 m curve radius, to maxRadius; left to the generator, it is the smallest radius from minRadius up, in steps of radiusStep, whose pieces between the arms each keep to the ring's curve radius and to minLength. maxRadius and radiusStep are starting values to tune.",

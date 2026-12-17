@@ -86,7 +86,8 @@ describe("the balance stamp", () => {
     // #823's second part moved it again: the trumpet's lengths in interchanges.json.
     // #827 moved it again: interchanges.json gained the roundabout's smallest and largest radius.
     // #826 moved it again: interchanges.json gained the cloverleaf's loop radius, legs and outer ramps' range.
-    expect(BALANCE_STAMP).toBe("6321ae6575ee0f23");
+    // #826's second part moved it again: the directional T's sweeping ramps.
+    expect(BALANCE_STAMP).toBe("cedb8f1d2628978d");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

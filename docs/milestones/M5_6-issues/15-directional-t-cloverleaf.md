@@ -8,7 +8,7 @@ Two more templates: a directional T where a highway ends on another, and a clove
 
 ## Scope
 
-- **Directional T.** The trumpet's two slip ramps, and two sweeping ramps in place of the loop and the outer ramp. The sweeping ramps cross each other and the through highway, so the template stands on three levels. The generator picks them from the highways' level and refuses where three levels do not exist, for example where the highways are at elevated level 2
+- **Directional T.** The trumpet's two slip ramps, and two sweeping ramps in place of the loop and the outer ramp. The sweeping ramps cross the through highway, one each side of the ending highway, on two levels; they meet the ending highway at one node, so they need not cross each other (changed after review: the three-level crossing read as a tangle). The generator picks their level from the highways' level and refuses where there is none
 - **Cloverleaf.** Two highways crossing on different levels get four loops and four outer ramps. Each loop leaves one highway and joins the other on the same side, and no ramp crosses a highway
 - Both use the generator's frame, fit rules and options from issue 12, and the tool's template choice, handles and ramp toggles from issue 13. The trumpet stays the default for a T
 - Each loop's radius and each ramp's length come from `interchanges.json`. Their real footprints are worked out and written into the PRD
@@ -26,7 +26,7 @@ Two more templates: a directional T where a highway ends on another, and a clove
 - [ ] A routing test on each finds all the turns it promises: four for the directional T, eight for the cloverleaf, and the through movements untouched
 - [ ] A test finds the clearance between every pair of crossing surfaces at least 6.5 m
 - [ ] Tests for the options: a cloverleaf with one loop dropped, a directional T with its ramps moved along the through highway
-- [ ] Tests refuse a cloverleaf where the highways share a level, and a directional T with no third level, each with its reason
+- [ ] Tests refuse a cloverleaf where the highways share a level, and a directional T with no level to cross on, each with its reason
 - [ ] A randomised test over angles and offsets inside the fit rules finds every plan builds
 - [ ] A Playwright test drafts a cloverleaf, drops one loop, builds the rest with the sim paused at the cost shown, and switches a T's draft between trumpet and directional T
 - [ ] A replay fixture for each template
@@ -34,6 +34,6 @@ Two more templates: a directional T where a highway ends on another, and a clove
 
 ## Notes
 
-A cloverleaf at 12 m loop radius is far smaller than a real one, which is the point: it fits in a city block or two. Check its eight ramps against `minLength` and the smallest junction angle where a loop leaves just after an outer ramp joins.
+The cloverleaf's loops are leaves 40 m in radius, so it reads as a cloverleaf (changed after review: 12 to 16 m fingers did not). Check its eight ramps against `minLength` and the smallest junction angle where a loop leaves just after an outer ramp joins.
 
 Two highways that cross at the same level are not a cloverleaf's case. The generator's reason tells the player to raise one first, which the raise and lower tool does (M5-08).

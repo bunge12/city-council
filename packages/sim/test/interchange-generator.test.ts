@@ -515,7 +515,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
     const state = tee({ angle });
     const d = draft(state);
     expect(d.template).toBe("trumpet");
-    expect(d.fits).toEqual(["trumpet"]);
+    expect(d.fits).toEqual(["trumpet", "directionalT"]);
     expect(d.junction?.node).toBe(nodeNear(state.roads, X, Z));
     expect(d.names.filter((n) => n === "cut")).toHaveLength(1);
     expect(new Set(d.names)).toEqual(new Set(["cut", ...TRUMPET_RAMPS]));
@@ -553,7 +553,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
     ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
     ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "custom:1" }));
     expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "A trumpet needs two-way highways: its ramps serve both directions" });
-    const close = draftInterchange(tee({ angle: 60 }), X, Z, { land: 150 });
+    const close = draftInterchange(tee({ angle: 60 }), X, Z, { template: "trumpet", land: 150 });
     expect(close.ok ? "" : close.reason).toMatch(/must be cut back at least \d+ m from the through highway/);
   });
 
