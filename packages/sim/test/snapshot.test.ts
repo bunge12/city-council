@@ -1999,9 +1999,13 @@ describe("snapshots with a road network", () => {
     const beforeRoundabouts = { ...withTypes, balance: "d57078fcf7487d40" } as SimState;
     expect(digest(serialize(beforeRoundabouts))).toBe("27568:54953e733ac72d3b");
     expect(digest(serializeDetached(beforeRoundabouts))).toBe("27544:d362ac3560052cf2");
+    // M5.6-15's cloverleaf sizes in interchanges.json moved it again: with the one before it put back, the bytes are main's.
+    const beforeCloverleaf = { ...withTypes, balance: "46a0332b3739b3ae" } as SimState;
+    expect(digest(serialize(beforeCloverleaf))).toBe("27568:16b477de7f933f35");
+    expect(digest(serializeDetached(beforeCloverleaf))).toBe("27544:a1e9eb9011ec9f52");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("27568:16b477de7f933f35");
-    expect(digest(serializeDetached(withTypes))).toBe("27544:a1e9eb9011ec9f52");
+    expect(digest(serialize(withTypes))).toBe("27568:51552250776708ef");
+    expect(digest(serializeDetached(withTypes))).toBe("27544:5cefce28a3ab8a6e");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
