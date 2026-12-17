@@ -2157,6 +2157,36 @@ kbd {
   font-size: var(--text-sm);
 }
 
+/* The interchange tool's draft (M5.6-13), at the top of the plan panel while one is open. */
+.interchange-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.interchange-length {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.interchange-ramps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.interchange-ramps legend {
+  padding: 0 4px;
+}
+
 .plan-list {
   list-style: none;
   margin: 0;

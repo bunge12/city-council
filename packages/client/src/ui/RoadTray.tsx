@@ -38,6 +38,8 @@ const MODES: Record<DrawMode, { label: string; key: string; title: string }> = {
 };
 
 const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
+const INTERCHANGE_TITLE =
+  "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
 const UPGRADE_TITLE =
   "Upgrade (V): click a road to change it to the type picked. Shift takes the whole road, a drag takes several, and a right-click reverses a one-way. An upgrade keeps a road at its level: to raise or lower one, bulldoze it and build it again.";
 
@@ -117,7 +119,7 @@ function RoadCard({ id, picked, ready, onPick }: { id: ToolRoadType; picked: boo
  * Small, Medium and Large tabs, which open on the type picked.
  */
 export function RoadTray() {
-  const { roadTool, gridTool, editTool } = useServices();
+  const { roadTool, gridTool, editTool, interchangeTool } = useServices();
   const ready = useSim((s) => s !== null);
   const tool = useUi((s) => s.tool);
   const roadType = useUi((s) => s.roadType);
@@ -130,6 +132,7 @@ export function RoadTray() {
   const active = tool === "road";
   const gridding = tool === "grid";
   const editing = tool === "upgrade";
+  const interchanging = tool === "interchange";
 
   // The tab follows the type picked, by key or by card, until the player opens another.
   const [tab, setTab] = useState<RoadSize | null>(null);
@@ -150,6 +153,10 @@ export function RoadTray() {
     editTool.toggle("upgrade");
     if (editing) roadTool.toggle();
   };
+  const interchange = () => {
+    interchangeTool.toggle();
+    if (interchanging) roadTool.toggle();
+  };
   const grid = () => {
     gridTool.toggle();
     if (gridding) roadTool.toggle();
@@ -166,6 +173,9 @@ export function RoadTray() {
             <button type="button" id="upgrade-tool" aria-pressed={editing} disabled={!ready} title={UPGRADE_TITLE} onClick={upgrade}>
               Upgrade <kbd>V</kbd>
             </button>
+            <UnlockButton unlock={ROAD_TYPE_UNLOCKS["highway"]} id="interchange-tool" aria-pressed={interchanging} disabled={!ready} title={INTERCHANGE_TITLE} onClick={interchange}>
+              Interchange <kbd>⇧I</kbd>
+            </UnlockButton>
           </OptionRow>
           {/* The level the road is drawn at (M5-08). Either button turns road drawing on. */}
           <OptionRow label="Level" id="road-levels-row">

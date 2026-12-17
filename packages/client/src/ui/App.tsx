@@ -29,6 +29,7 @@ import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
 import { ZoneReadout } from "./ZoneReadout";
+import { InterchangeReadout } from "./InterchangeReadout";
 import { LandmarkReadout } from "./LandmarkReadout";
 import "./ui.css";
 
@@ -48,7 +49,7 @@ function refocus(id: PanelId): void {
 
 /** Turns key presses into shortcut actions. Speed keys send `SetSpeed`, like the buttons. */
 function useShortcuts(): void {
-  const { sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, planMode, undo } = useServices();
+  const { sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, planMode, undo } = useServices();
   const speed = useSim((s) => s?.speed ?? null);
   const lastRunning = useRef<Speed>(1);
   const current = useRef<Speed | null>(null);
@@ -114,6 +115,9 @@ function useShortcuts(): void {
         case "landmarkTool":
           landmarkTool.toggle();
           return;
+        case "interchangeTool":
+          interchangeTool.toggle();
+          return;
         case "planMode":
           planMode.toggle();
           return;
@@ -156,7 +160,7 @@ function useShortcuts(): void {
             refocus(top);
             return;
           }
-          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape() && !planMode.escape()) roadTool.escape();
+          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape() && !interchangeTool.escape() && !planMode.escape()) roadTool.escape();
           return;
         }
         case "undo":
@@ -166,7 +170,7 @@ function useShortcuts(): void {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, planMode, undo]);
+  }, [sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, planMode, undo]);
 }
 
 function Shell() {
@@ -206,6 +210,7 @@ function Shell() {
       <BulldozeTag />
       <ZoneReadout />
       <LandmarkReadout />
+      <InterchangeReadout />
       <BuildingReadout />
       <PlanItemReadout />
       <LandValueReadout />

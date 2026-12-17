@@ -172,6 +172,10 @@ const climb = (a: string, b: string): number => Math.abs(levelOffset(BUILD_LEVEL
  */
 const COSINE_SLACK = 1e-3;
 
+/** What readCrossing says where there is nothing to build an interchange on. */
+const NO_HIGHWAY = "There is no highway here";
+const NO_CROSSING = "No road crosses the highway here";
+
 const refuse = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 
 /** Segment `seg`'s ends, as a straight chord from A to B. */
@@ -211,7 +215,7 @@ export function readCrossing(net: RoadNetwork, x: number, z: number): Interchang
   const index = roadIndexOf(net);
   const near = segmentsInBox(index, x - r, z - r, x + r, z + r, NETWORKS_ROAD);
   const highways = near.filter((seg) => kindOf(net, seg) === "highway");
-  if (highways.length === 0) return "There is no highway here";
+  if (highways.length === 0) return NO_HIGHWAY;
   const roads = near.filter((seg) => kindOf(net, seg) === "road");
   let best: InterchangeCrossing | null = null;
   let bestD2 = r * r;
@@ -249,7 +253,7 @@ export function readCrossing(net: RoadNetwork, x: number, z: number): Interchang
   }
   if (best) return best;
   if (sameLevel) return "The highway and the road meet on one level here: a diamond needs one to pass over the other";
-  return "No road crosses the highway here";
+  return NO_CROSSING;
 }
 
 /**
@@ -817,3 +821,23 @@ function rampWords(name: string): string {
   const which = name.endsWith("1") ? "first" : "second";
   return `${which} ${name.startsWith("exit") ? "exit" : "entry"} ramp`;
 }
+
+/**
+ * What a drafted item named `name` (`InterchangeDraft.names`) is, in words
+ * for a label or a refusal: "first exit ramp", "cut back of the ending
+ * highway".
+ */
+export function interchangePartWords(name: string): string {
+  return TRUMPET_WORDS[name] ?? (name.startsWith("exit") || name.startsWith("entry") ? rampWords(name) : name);
+}
+
+/**
+ * Whether `reason`, a refusal of `draftInterchange`, means there is no
+ * place for an interchange near the point at all, rather than one that does
+ * not fit: no highway, or a highway that neither crosses a road nor ends on
+ * another highway there. The interchange tool shows nothing for these.
+ */
+export function nowhereForInterchange(reason: string): boolean {
+  return reason === NO_HIGHWAY || reason === NO_CROSSING;
+}
+
