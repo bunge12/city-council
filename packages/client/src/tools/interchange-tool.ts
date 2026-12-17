@@ -100,7 +100,7 @@ export interface InterchangeHandle {
 
 /** The ramps a template has, in the order the panel lists them. */
 export function rampsOf(template: InterchangeTemplate): readonly string[] {
-  return template === "trumpet" ? TRUMPET_RAMPS : template === "cloverleaf" ? CLOVERLEAF_RAMPS : DIAMOND_RAMPS;
+  return template === "trumpet" || template === "directionalT" ? TRUMPET_RAMPS : template === "cloverleaf" ? CLOVERLEAF_RAMPS : DIAMOND_RAMPS;
 }
 
 /** The generator's options for draft `d`. */
@@ -112,9 +112,9 @@ export function optionsOf(d: InterchangeDraftState): InterchangeOptions {
   return options;
 }
 
-/** A template's name for the panel and a plan: "Diamond", "Trumpet", "Cloverleaf". */
+/** A template's name for the panel and a plan: "Diamond", "Trumpet", "Directional T", "Cloverleaf". */
 export function templateName(template: InterchangeTemplate): string {
-  return template === "trumpet" ? "Trumpet" : template === "cloverleaf" ? "Cloverleaf" : "Diamond";
+  return template === "trumpet" ? "Trumpet" : template === "directionalT" ? "Directional T" : template === "cloverleaf" ? "Cloverleaf" : "Diamond";
 }
 
 /** The name a stored draft gets: the template's, "Diamond interchange", with the lowest number no live plan is named with. */

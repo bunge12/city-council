@@ -515,7 +515,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
     const state = tee({ angle });
     const d = draft(state);
     expect(d.template).toBe("trumpet");
-    expect(d.fits).toEqual(["trumpet"]);
+    expect(d.fits).toEqual(["trumpet", "directionalT"]);
     expect(d.junction?.node).toBe(nodeNear(state.roads, X, Z));
     expect(d.names.filter((n) => n === "cut")).toHaveLength(1);
     expect(new Set(d.names)).toEqual(new Set(["cut", ...TRUMPET_RAMPS]));

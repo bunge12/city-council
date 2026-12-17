@@ -45,6 +45,13 @@
     "min": 100,
     "max": 600
   },
+  "directionalT": {
+    "_about": "A highway ending on another, with two sweeping ramps in place of a trumpet's loop and outer ramp (M5.6-15). It takes the trumpet's cut back, slip ramps, clear and options. Each sweeping ramp leaves or joins the through highway's far side at 45 degrees, runs straight out, turns through 135 degrees at sweepRadius and crosses the through highway square, gap further along than its far end. The two cross each other square on their straight legs, where the higher has finished its climb of two levels, at least climbMargin times the ramp's shortest. On the ending highway's side each comes to the cut back end round a corner cornerShare of the way from the through highway's edge. Starting values to tune.",
+    "sweepRadius": 40,
+    "gap": 15,
+    "climbMargin": 1.1,
+    "cornerShare": 0.2
+  },
   "roundabout": {
     "_about": "The roundabout generator (M5.6-16): a ground junction of three to five roads becomes a ring of one-way road with each road joined to it. The ring's centre line radius runs from minRadius, the smallest ring of eight 45 degree pieces M5.6-11 (#822) worked out at the ring's 12 m curve radius, to maxRadius; left to the generator, it is the smallest radius from minRadius up, in steps of radiusStep, whose pieces between the arms each keep to the ring's curve radius and to minLength. maxRadius and radiusStep are starting values to tune.",
     "minRadius": 13.1,
