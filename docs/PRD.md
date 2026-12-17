@@ -2113,6 +2113,7 @@ As built in #813: a type in `roads.json` is now only an id, a name, a class and 
 **Upgrades**
 
 - An upgrade inside one class keeps the road's edge. It takes no lots and moves no cells. This is the cheap way to reserve a right of way: build two lanes on 18 m now, and fill the other slots later.
+- As built in #901: an upgrade inside one class that leaves a side without the sidewalk it had closes that side's cells, so it takes the buildings on them. The upgrade counts them, shows them and pays for them, as a widening does. A one-way run the other way swaps the road's sides first, so reversing a one-way with a sidewalk on one side only takes the buildings on that side and opens the other. A side that gets a sidewalk back opens its cells again, and an upgrade counts the lots of newer roads those cells win back. An undo that would take a sidewalk away from a side with buildings on it is refused. A side with no sidewalk claims no ground when a road is widened or an undo puts one back. Before #901 the closed cells stayed open in the running game and closed only when the city was loaded again, so a reload dropped those buildings unpaid.
 - An upgrade to a wider or a narrower class moves the road's edge and takes the lots beside it, as "Widening takes the lots beside it" says.
 - The build bar groups types by class.
 

@@ -48,7 +48,7 @@ import { isIncome, moveMoney, type LedgerLine } from "./economy/budget";
 import { spendingRefusal } from "./economy/spend";
 import { noteFrontCells } from "./buildings/candidates";
 import { noteCellsPainted } from "./zoning/cell-changes";
-import { NO_BUILDING, buildingsOnCells, segmentBuildings } from "./buildings/where";
+import { NO_BUILDING, buildingsOnCells, buildingsOnSides, segmentBuildings, sidewalkSidesLost } from "./buildings/where";
 import { buildingCount } from "./buildings/buildings";
 import { CELL_KEY_STRIDE } from "./zoning/cell-changes";
 import { laidOutCells, openCellsTakenBy, readyCells, restoreZones, syncCells, type ReturningSegment } from "./zoning/cell-index";
@@ -64,7 +64,7 @@ import {
   type ZoneValue,
 } from "./zoning/zone-undo";
 import { ROAD_BUILD } from "./roads/balance";
-import { isTypeNumber } from "./roads/types";
+import { isTypeNumber, roadTypeOf } from "./roads/types";
 import { RING_HIGHWAY, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, ringJunctionBroken } from "./roads/build";
 import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
@@ -188,6 +188,7 @@ const ROAD_GONE = "Cannot undo: someone has changed or removed a road those cell
 const REZONED = "Cannot undo: someone has rezoned those cells since";
 const BUILT_ON = "Cannot undo: buildings now stand on ground that road would take back";
 const STANDS_ON = "Cannot undo: buildings stand on that road";
+const STANDS_BESIDE = "Cannot undo: buildings stand beside the sidewalk it would take away";
 
 /** The ids a record holds: everything it removed and left removed, which waits for it to come back. */
 export function heldBy(record: UndoRecord): HeldIds {
@@ -434,7 +435,17 @@ function clearsBuildings(state: SimState, ops: readonly NetworkOp[]): string | n
     else if (op.op === "removeSeg") added.delete(op.id);
   }
   for (const id of added) if (isSegment(net, id)) removed.push(id);
-  if (removed.length === 0 || buildingCount(state.buildings) === 0) return null;
+  if (buildingCount(state.buildings) === 0) return null;
+  // A restyle taken back that leaves a side without the sidewalk it has now closes that side's cells (#901).
+  for (const op of ops) {
+    if (op.op !== "restyle" || added.has(op.id) || !isSegment(net, op.id)) continue;
+    const now = roadTypeOf(net, net.segType[op.id] ?? 0);
+    const back = roadTypeOf(net, op.from);
+    if (now === undefined || back === undefined) continue;
+    const sides = sidewalkSidesLost(now, back, op.reverse);
+    if ((sides[0] || sides[1]) && buildingsOnSides(state, op.id, sides).length > 0) return STANDS_BESIDE;
+  }
+  if (removed.length === 0) return null;
   const { back } = returningSegments(net, ops);
   const bySeg = segmentBuildings(state);
   for (const id of removed) {
