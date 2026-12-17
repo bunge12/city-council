@@ -75,6 +75,7 @@ import type { ReadonlyDeep } from "../protocol/mirror";
 import { ROADS, ROAD_LOOK, STREET_PROPS } from "./config";
 import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, parkingRows, roadside, slotPaint, surfaceBands, type PaintRole } from "./road-strips";
 import { normalAt } from "./terrain-chunks";
+import { isRingSeg, ringIslandOf, ringSegsFrom, type RingIsland } from "./ring-islands";
 
 /** The road graph as the client holds it. */
 export type RoadNet = ReadonlyDeep<RoadNetwork>;
@@ -2287,6 +2288,8 @@ export function buildRoadChunk(
     // Lane lines and arrows stop short of a crossing.
     const paintFrom = cross.a ? cross.a[1] + m.width + ROADS.crossings.gap : t0;
     const paintTo = cross.b ? cross.b[0] - m.width - ROADS.crossings.gap : t1;
+    // Where this road joins a ring, its traffic gives way: teeth across the lanes that bring it in (#828).
+    const giveWay = isRingSeg(net, seg) ? { a: false, b: false } : { a: entersRing(net, net.segA[seg] ?? NONE), b: entersRing(net, net.segB[seg] ?? NONE) };
     let drew = false;
 
     // City lines run the whole centre line; they are one colour and unlit, so overlaps at junctions do not show.
@@ -2405,6 +2408,8 @@ export function buildRoadChunk(
         if (allForward(f.type)) arrows(markings, f, piece, paintFrom, paintTo);
         bayMarks(markings, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
+        if (giveWay.a) yieldTeeth(markings, f, piece, paintFrom, false);
+        if (giveWay.b) yieldTeeth(markings, f, piece, paintTo, true);
         // No railings where a road dips below the ground on its way into a tunnel: the portal stands there instead.
         if (bridge && !(below && Math.min(deckAt(s0) - groundUnder(s0), deckAt(s1) - groundUnder(s1)) < ROADS.bridges.deckDepth)) bridgeSides(surface, f, s0, s1, deckAt, (side) => opensAt(openings, side, mid));
       }
@@ -2438,6 +2443,26 @@ export function buildRoadChunk(
       }
     }
     if (drew) segCount++;
+  }
+
+  // The islands in the rings with a piece here: each piece draws its own wedge, in the chunk its node A is in.
+  const islands = new Map<number, RingIsland | null>();
+  const ringPieces: number[] = [];
+  for (const node of nodes) {
+    if (!liveNode(net, node) || chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0) !== chunk) continue;
+    for (const s of roadSegmentsAt(net, node)) if (net.segA[s] === node && isRingSeg(net, s)) ringPieces.push(s);
+  }
+  for (const seg of ringPieces.sort((p, q) => p - q)) {
+    let island = islands.get(seg);
+    if (island === undefined) {
+      island = ringIslandOf(net, seg);
+      for (const s of island?.segs ?? [seg]) islands.set(s, island);
+    }
+    if (!island) continue;
+    // No one segment's traffic colours the island.
+    surface.seg = -1;
+    surface.side = 0;
+    islandWedge(surface, terrain, island, island.segs.indexOf(seg));
   }
 
   for (const node of [...nodes].sort((p, q) => p - q)) {
@@ -3128,9 +3153,55 @@ function cornerSidewalk(
 }
 
 /**
+ * The wedge of island `island` behind its piece `piece`: grass in the
+ * verge's colour from the centre out to the kerb, `kerbHeight` over the
+ * ground, and the kerb's face in concrete down to the ring's surface. The wedge runs
+ * to the first point of the next piece, so the wedges meet.
+ */
+function islandWedge(mesh: Mesh, terrain: Terrain, island: RingIsland, piece: number): void {
+  const n = island.edgeSeg.length;
+  const at: number[] = [];
+  for (let k = 0; k < n; k++) if (island.edgeSeg[k] === piece) at.push(k);
+  if (at.length === 0) return;
+  at.push(((at[at.length - 1] ?? 0) + 1) % n);
+  const h = ROADS.sidewalks.kerbHeight;
+  const grass = linearRgb(ROADS.strips.verge);
+  // Concrete, which the surfaces' look knows by the median's colour: in the sidewalks' kerb colour it would take asphalt's.
+  const kerb = linearRgb(ROADS.strips.median);
+  const top = (x: number, z: number) => lit(mesh, x, heightAt(terrain, x, z) + h, z, grass, upright3);
+  const centre = top(island.x, island.z);
+  let prev: { mid: number; top: number; edge: number; foot: number; nx: number; nz: number } | null = null;
+  for (const k of at) {
+    const x = island.edge[k * 2] ?? 0;
+    const z = island.edge[k * 2 + 1] ?? 0;
+    const ground = heightAt(terrain, x, z);
+    const d = Math.hypot(x - island.x, z - island.z) || 1;
+    // The kerb faces out, onto the ring.
+    const nx = (x - island.x) / d;
+    const nz = (z - island.z) / d;
+    const v = {
+      // Half way in, so the grass follows the ground across a wide island.
+      mid: top((island.x + x) / 2, (island.z + z) / 2),
+      top: lit(mesh, x, ground + h, z, grass, upright3),
+      edge: lit(mesh, x, ground + h, z, kerb, [nx, 0, nz]),
+      foot: lit(mesh, x, ground, z, kerb, [nx, 0, nz]),
+      nx,
+      nz,
+    };
+    if (prev) {
+      mesh.triangle(centre, prev.mid, v.mid);
+      mesh.quad(prev.mid, prev.top, v.top, v.mid);
+      face(mesh, prev.foot, v.foot, v.edge, prev.edge, [(prev.nx + nx) / 2, 0, (prev.nz + nz) / 2]);
+    }
+    prev = v;
+  }
+}
+
+/**
  * The traffic lights or yield signs at junction `j`, pushed onto `signals`
  * or `yields`. The sim decides which, by `junctionTypeOf` (#488): lights at
- * signals and yield signs at priority, so what is drawn is what the sim's
+ * signals, and yield signs at priority and on the road joining a ring at a
+ * roundabout, so what is drawn is what the sim's
  * routes are charged for. Each road that brings traffic in gets one,
  * outside the kerb on that traffic's right, just back from the crossing,
  * turned to face it. A spot on another road is left empty.
@@ -3144,8 +3215,10 @@ function props(
   yields: number[],
 ): void {
   const type = junctionTypeOf(net as RoadNetwork, j.node);
-  const into = type === "signals" ? signals : type === "priority" ? yields : null;
+  // At a ring's junction the road joining it gives way, and the ring does not (#828).
+  const into = type === "signals" ? signals : type === "priority" || type === "roundabout" ? yields : null;
   if (!into) return;
+  const onRing = type !== "signals" && j.segs.some((s) => isRingSeg(net, s));
   const P = ROADS.props;
   const paths = j.segs.map((s) => segPath(net, s));
   const arms = j.segs.map((s, i) => {
@@ -3157,6 +3230,8 @@ function props(
     const a = arms[i] as (typeof arms)[number];
     // A one-way runs from node A to node B, so it brings traffic in only at B.
     if (a.f.type.oneWay && a.fromA) continue;
+    // A ring has the priority wherever a road meets it, so its pieces get no sign.
+    if (onRing && isRingSeg(net, a.seg)) continue;
     const trim = j.trims[i] ?? 0;
     const other = a.fromA ? (net.segB[a.seg] ?? NONE) : (net.segA[a.seg] ?? NONE);
     const t0 = a.fromA ? trim : trimAt(junctions(other), a.seg);
@@ -4252,6 +4327,46 @@ function zebra(mesh: Mesh, f: SegPath, p: Piece, span: readonly [number, number]
   }
 }
 
+/** Whether node `node` is where a road joins a ring and gives way to it. */
+function entersRing(net: RoadNet, node: number): boolean {
+  // Most nodes touch no ring, and finding that out is cheaper than the junction's type.
+  if (node === NONE || !liveNode(net, node) || !roadSegmentsAt(net, node).some((s) => isRingSeg(net, s))) return false;
+  // A ring's own junction, or a node where more roads meet it, at which the sim counts the ring as the priority road.
+  const type = junctionTypeOf(net as RoadNetwork, node);
+  return type === "roundabout" || type === "priority";
+}
+
+/**
+ * A row of yield teeth (MUTCD 3B.16) across the lanes that bring traffic to
+ * the end of road `f` at `at`: toward node B when `towardB`, else toward A.
+ * Each tooth is a triangle whose base lies on the line at `at` and whose
+ * point faces the traffic coming. Painted only on the piece `p` that holds
+ * the row.
+ */
+function yieldTeeth(mesh: Mesh, f: SegPath, p: Piece, at: number, towardB: boolean): void {
+  const Y = ROADS.markings.yieldTeeth;
+  // The point sits back along the road from the base, the way the traffic comes from.
+  const tip = towardB ? at - Y.depth : at + Y.depth;
+  // On the piece that holds the row's base line, its points reaching onto the piece before if they must.
+  if (towardB ? at <= p.t0 || at > p.t1 + 1e-6 : at < p.t0 - 1e-6 || at >= p.t1) return;
+  const white = linearRgb(ROADS.markings.white);
+  const lift = ROADS.markingLift;
+  const vertex = (t: number, o: number) => {
+    const c = f.frame(t);
+    return mesh.vertex(c.x + c.nx * o, pieceHeight(f, p, t, o) + lift, c.z + c.nz * o, white);
+  };
+  const half = Y.laneWidth / 2;
+  for (const lane of laneCentres(f.type)) {
+    if (lane.direction !== (towardB ? "forward" : "backward")) continue;
+    const count = Math.max(1, Math.floor((2 * half + Y.gap) / (Y.base + Y.gap)));
+    const span = count * Y.base + (count - 1) * Y.gap;
+    for (let k = 0; k < count; k++) {
+      const o = lane.offset - span / 2 + k * (Y.base + Y.gap);
+      mesh.triangle(vertex(at, o), vertex(at, o + Y.base), vertex(tip, o + Y.base / 2));
+    }
+  }
+}
+
 /**
  * One-way arrows in every lane, pointing from node A to node B. An arrow
  * belongs to the piece its tail is on. The sim gives one-ways no direction
@@ -4460,6 +4575,14 @@ export class RoadChunks {
       for (const n of frontier) touched.add(n);
     }
     for (const node of touched) this.junctionReach(net, node, dirty);
+    // A ring closed or cut open at a node makes or breaks its whole island, which its pieces draw in their chunks.
+    for (const node of touched) {
+      for (const seg of ringSegsFrom(net, node)) {
+        for (const c of this.segs.get(seg)?.chunks ?? []) dirty.add(c);
+        const a = net.segA[seg] ?? NONE;
+        dirty.add(chunkAt(net.nodeX[a] ?? 0, net.nodeZ[a] ?? 0));
+      }
+    }
     return dirty;
   }
 }

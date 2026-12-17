@@ -11,7 +11,7 @@
 import { buildingInfo, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
 import { isSegment } from "../packages/sim/src/roads/network";
 import { CONSTRUCTION } from "../packages/client/src/render/config";
-import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, MIXED_STREET, SEED } from "./look-lab-city";
+import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, MIXED_STREET, ROUNDABOUT, SEED } from "./look-lab-city";
 
 export type Vec3 = readonly [number, number, number];
 
@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -158,6 +158,14 @@ export function labCityScenes(state: SimState): LabScene[] {
         camera("traffic", "650 m up from the south, below the height cars are drawn to", GATE.x, DOWNTOWN.z1 + 650, 650, GATE.x, midZ),
         camera("boxes", "1,500 m up from the south-east, where downtown's buildings are boxes", GATE.x + 630, midZ + 840, 1500, GATE.x, midZ),
         camera("blocks", "3,100 m up from the south-east, in the city band, where they are blocks", GATE.x + 1300, midZ + 1740, 3100, GATE.x, midZ),
+      ],
+    },
+    {
+      name: "roundabout",
+      about: "A ring from the roundabout generator where four streets met: its island in grass behind a kerb, with trees, and yield teeth and signs on each street that joins (M5.6-17)",
+      cameras: [
+        camera("street", "From the south-east, 25 m up, across one street at the ring and its island", ROUNDABOUT.x + 70, ROUNDABOUT.z + 55, 25, ROUNDABOUT.x, ROUNDABOUT.z),
+        camera("district", "400 m up from the south, the ring and its four streets", ROUNDABOUT.x, ROUNDABOUT.z + 300, 400, ROUNDABOUT.x, ROUNDABOUT.z),
       ],
     },
   ];
