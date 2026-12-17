@@ -3,6 +3,7 @@
 // state is never copied in. Components read it from the SimMirror through
 // `useSim` (hooks.ts) and change it only by sending commands.
 
+import { emptyDraft, type BuilderDraft } from "./road-builder";
 import { create } from "zustand";
 import type { AreaBudget, BuildingGround, BuildingInfo, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
 import type { StatRange } from "./stat-series";
@@ -42,6 +43,10 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   statsRange: StatRange;
   /** The budget panel (issue M4-15). */
   budgetOpen: boolean;
+  /** The road builder (M5.6-07), and the row the player is filling, kept while the panel is closed. */
+  builderOpen: boolean;
+  builderDraft: BuilderDraft;
+  builderName: string;
   /** The sim's answer to the last command the page sent, such as "NoOp: ok". */
   lastCommand: string | null;
   /** Notes about city files and switching cities. Null when there is none. */
@@ -92,6 +97,9 @@ export const useUi = create<UiState>(() => ({
   statsSeries: "population",
   statsRange: 10,
   budgetOpen: false,
+  builderOpen: false,
+  builderDraft: emptyDraft(),
+  builderName: "",
   lastCommand: null,
   fileNote: null,
   fileProblem: null,
@@ -123,6 +131,7 @@ const OPEN_FLAG = {
   city: "menuOpen",
   stats: "statsOpen",
   budget: "budgetOpen",
+  builder: "builderOpen",
   log: "logOpen",
   debug: "debugOpen",
 } as const satisfies Record<PanelId, keyof UiState>;
@@ -146,6 +155,11 @@ export const toggleLog = (): void => togglePanel("log");
 export const toggleMenu = (): void => togglePanel("city");
 export const toggleStats = (): void => togglePanel("stats");
 export const toggleBudget = (): void => togglePanel("budget");
+export const toggleBuilder = (): void => togglePanel("builder");
+/** Replaces the road builder's draft. */
+export const setBuilderDraft = (draft: BuilderDraft): void => useUi.setState({ builderDraft: draft });
+/** Replaces the name typed for the road builder's new type. */
+export const setBuilderName = (name: string): void => useUi.setState({ builderName: name });
 export const toggleSettings = (): void => togglePanel("settings");
 
 /** Puts away the overlay the player turned on, as its key would (overlays.ts, `toggledOverlay`). */

@@ -6,7 +6,7 @@ import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
 import { ROAD_SIZES, SIZE_LABELS, roadPrice, roadSpec, roadWidth, sizeOf, typesOf, type RoadSize } from "./road-cards";
 import { UnlockButton } from "./UnlockButton";
-import { useUi } from "./store";
+import { toggleBuilder, useUi } from "./store";
 
 export const TYPE_KEYS: Record<string, string> = {
   street: "Z",
@@ -143,6 +143,7 @@ export function RoadTray() {
   const pairOn = pair && pairBlocked === null && active;
 
   // The tab follows the type picked, by key or by card, until the player opens another.
+  const builderOpen = useUi((s) => s.builderOpen);
   const [tab, setTab] = useState<RoadSize | null>(null);
   useEffect(() => setTab(null), [roadType, picks]);
   const shown = tab ?? sizeOf(roadType);
@@ -291,6 +292,9 @@ export function RoadTray() {
               {SIZE_LABELS[size]} <span className="count">{typesOf(size).length}</span>
             </button>
           ))}
+          <button type="button" className="road-builder-open" id="road-builder-open" aria-expanded={builderOpen} aria-controls="road-builder" aria-label="Road builder" title="Road builder: make a road type of your own from a row of slots (Shift R)" onClick={toggleBuilder}>
+            +
+          </button>
         </div>
         <div className="menu-group road-types" id="road-types" role="tabpanel" aria-label="Road type">
           {typesOf(shown).map((id) => (
