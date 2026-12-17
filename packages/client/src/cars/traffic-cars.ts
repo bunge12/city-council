@@ -402,7 +402,12 @@ export interface TrafficCars {
   keep(id: number | null): void;
   /** Set when the followed or kept car arrives; read and cleared by the caller. */
   takeArrived(): Car | null;
-  /** The roads changed: routes are worked out again for cars spawned from now. */
+  /**
+   * The roads changed: routes are worked out again for cars spawned from
+   * now, and a car whose way on runs over a road that is gone or has a
+   * new shape leaves, as it would on arriving, so no car drives where a
+   * road was.
+   */
   roadsChanged(): void;
   /** A new city was loaded: every car and every answer about the old one goes. */
   reset(): void;
@@ -421,6 +426,17 @@ export function viewRadiusFor(height: number): number {
 function periodSeconds(period: number): number {
   const name = PERIODS[period] ?? "morningPeak";
   return TRAFFIC_BALANCE.periods.hours[name] * 3600;
+}
+
+/**
+ * Segment `seg`'s shape as a car's path reads it: its ends, their places
+ * and levels, its control point and type. Null where it is no live road.
+ */
+export function segShape(net: RoadNet, seg: number): string | null {
+  if (!liveRoadSegment(net, seg)) return null;
+  const a = net.segA[seg] ?? 0;
+  const b = net.segB[seg] ?? 0;
+  return [a, b, net.nodeX[a], net.nodeZ[a], net.nodeX[b], net.nodeZ[b], net.segCX[seg], net.segCZ[seg], net.segType[seg], net.segLevelA[seg], net.segLevelB[seg]].join(",");
 }
 
 /** Where a building's lot meets its road: the middle of its frontage, or null. */
@@ -635,6 +651,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   const controls = new Map<number, JunctionControl | null>();
   /** Real seconds the junctions' lights have run, standing still while the game is paused. */
   let clock = 0;
+  /** By car, the shape of each road its path was worked out on (`segShape`), to tell when one changes under it. */
+  const shapes = new WeakMap<Car, Map<number, string>>();
 
   function forgetRoutes(): void {
     routes = null;
@@ -883,6 +901,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
     const paint = Math.floor(random() * NORTH_AMERICAN.carPaints.length);
     const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), paint, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
+    const shaped = new Map<number, string>();
+    for (const seg of path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
+    shapes.set(car, shaped);
     list.push(car);
     shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
     return true;
@@ -895,6 +916,25 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const dx = c.at.x - x;
       const dz = c.at.z - z;
       if (dx * dx + dz * dz < r2) return false;
+    }
+    return true;
+  }
+
+  /** Whether every road car `car` has still to drive is there, in the shape its path was worked out on. */
+  function onRoadsAsBuilt(net: RoadNet, car: Car): boolean {
+    const shaped = shapes.get(car);
+    if (!shaped) return true;
+    const { dist, seg } = car.path;
+    const d = distanceAt(car.path, car.seconds);
+    const checked = new Set<number>();
+    // The stretch ending at each point past where it is, and the one it is on.
+    for (let i = 0; i < seg.length; i++) {
+      if ((dist[i] ?? 0) < d && (i + 1 >= seg.length || (dist[i + 1] ?? 0) < d)) continue;
+      const s = seg[i] ?? -1;
+      if (checked.has(s)) continue;
+      checked.add(s);
+      const now = segShape(net, s);
+      if (now === null || now !== shaped.get(s)) return false;
     }
     return true;
   }
@@ -1032,6 +1072,18 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     roadsChanged() {
       roadsChanging = true;
       forgetRoutes();
+      const net = host.state()?.roads as RoadNet | undefined;
+      if (!net) return;
+      list = list.filter((car) => {
+        if (onRoadsAsBuilt(net, car)) return true;
+        // Taken off as if it had arrived, so a panel showing it lets it go.
+        if (held(car.id)) {
+          arrived = car;
+          if (car.id === followedId) followedId = null;
+          if (car.id === keptId) keptId = null;
+        }
+        return false;
+      });
     },
     reset() {
       // A new city: nothing asked about the old one is used, and its cars go. The picks start again from the seed,
