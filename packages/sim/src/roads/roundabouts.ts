@@ -107,6 +107,18 @@ function nearestNode(net: RoadNetwork, x: number, z: number): number {
 }
 
 /**
+ * The junction `draftRoundabout` would read for point (x, z), or -1 where
+ * the node it reads is no junction of three roads or more, or there is none:
+ * every point that finds the same node gets the same answer, so a tool can
+ * keep the answer by it, and show nothing at a road's end or a joint.
+ */
+export function roundaboutSite(state: SimState, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return -1;
+  const node = nearestNode(state.roads, x, z);
+  return node >= 0 && roadsAt(state.roads, node).length >= 3 ? node : -1;
+}
+
+/**
  * A place round the circle as a number that grows counter-clockwise seen
  * from above (x east, z south), from 0 up to 4: a stand-in for the angle
  * that needs no trigonometry, for sorting the arms round the ring.

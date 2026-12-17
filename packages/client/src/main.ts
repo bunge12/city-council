@@ -14,6 +14,7 @@ import {
   planName,
   readItem,
   sameItemRow,
+  type PlanItemInput,
   type PlanView,
   reservedPieces,
   BUILD_LEVELS,
@@ -100,6 +101,7 @@ import { RouteToolController, routeShapes } from "./tools/route-tool";
 import type { Snap } from "./tools/snap";
 import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zone-tool";
 import { InterchangeToolController } from "./tools/interchange-tool";
+import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
 import { PlanDrafter } from "./tools/plan-mode";
@@ -115,6 +117,7 @@ import {
   setEditHover,
   setLandValueHover,
   setInterchangeHover,
+  setRoundaboutHover,
   setLandmarkHover,
   setPanel,
   setPlanItemHover,
@@ -695,10 +698,21 @@ const interchangeTool = new InterchangeToolController({
   player: () => mirror.playerId,
   send: (type, payload) => sendCommand(type, payload),
 });
-// However the interchange tool is left, a draft open is kept as a plan.
+// The roundabout tool (M5.6-16): drafted, priced and stored as the interchange tool's are.
+const roundaboutTool = new RoundaboutToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  version: () => lotVersion,
+  player: () => mirror.playerId,
+  send: (type, payload) => sendCommand(type, payload),
+});
+// However the interchange or roundabout tool is left, a draft open is kept as a plan.
 useUi.subscribe((now, before) => {
   if (now.tool !== before.tool) interchangeTool.toolChanged(now.tool, before.tool);
   if (now.planOn !== before.planOn) interchangeTool.planToggled(now.planOn);
+  if (now.tool !== before.tool) roundaboutTool.toolChanged(now.tool, before.tool);
+  if (now.planOn !== before.planOn) roundaboutTool.planToggled(now.planOn);
 });
 // However the zone tool is left, by its button or by picking another tool, it drops its stroke.
 useUi.subscribe((now, before) => {
@@ -783,6 +797,7 @@ const services: AppServices = {
   zoneTool,
   landmarkTool,
   interchangeTool,
+  roundaboutTool,
   planMode,
   routeTool,
   blockOverlay,
@@ -1435,6 +1450,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (hit) interchangeTool.click(hit.x, hit.z);
       return;
     }
+    if (roundaboutTool.active()) {
+      if (hit) roundaboutTool.click(hit.x, hit.z);
+      return;
+    }
     if (landmarkTool.active()) {
       const pointer = controls.pointer();
       landmarkTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
@@ -1526,16 +1545,28 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     interchangePress = pointer ? (interchangeHandleAt(pointer)?.which ?? null) : null;
     return interchangePress !== null;
   };
+  /** Whether a press with the roundabout tool landed on its radius handle (M5.6-16), which the drag after it moves. */
+  let roundaboutPress = false;
+  const roundaboutGrab = (): boolean => {
+    const pointer = controls.pointer();
+    const hit = pointer && roundaboutTool.active() ? rig.pickGround(pointer.x, pointer.y) : null;
+    roundaboutPress = hit !== null && roundaboutTool.handleAt(hit.x, hit.z, metresPerPixel(hit) * INTERCHANGE_TOOL.handlePx);
+    return roundaboutPress;
+  };
   /** A grid drag has started and its first move, which carries the press point, has not come yet. */
   let gridDragStarting = false;
   controls.setToolDrag({
     // The interchange tool's grab first, so every press sets or clears the handle it landed on.
-    active: () => interchangeGrab() || editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing() || planPicking(),
+    active: () => interchangeGrab() || roundaboutGrab() || editTool.active() !== null || bulldozeTool.active() || gridTool.active() || zoneTool.brushing() || planPicking(),
     // Shift takes whole roads with these two (issue 86), and ground under buildings with the zone tool (#417), so a Shift drag is theirs; the right drag orbits.
     takesShift: () => editTool.active() !== null || bulldozeTool.active() || zoneTool.active(),
     start: () => {
       if (interchangePress !== null) {
         interchangeTool.dragStart(interchangePress);
+        return;
+      }
+      if (roundaboutPress) {
+        roundaboutTool.dragStart();
         return;
       }
       if (planPicking()) return;
@@ -1548,6 +1579,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (interchangeTool.draggingHandle()) {
         const hit = rig.pickGround(to.x, to.y);
         if (hit) interchangeTool.dragMove(hit.x, hit.z);
+        return;
+      }
+      if (roundaboutTool.draggingHandle()) {
+        const hit = rig.pickGround(to.x, to.y);
+        if (hit) roundaboutTool.dragMove(hit.x, hit.z);
         return;
       }
       if (planPicking()) {
@@ -1593,6 +1629,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         interchangePress = null;
         return;
       }
+      if (roundaboutTool.draggingHandle()) {
+        roundaboutTool.dragEnd();
+        roundaboutPress = false;
+        return;
+      }
       if (planPicking()) return;
       if (gridTool.active()) gridTool.dragEnd();
       else if (zoneTool.active()) zoneTool.dragEnd();
@@ -1604,6 +1645,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (interchangeTool.draggingHandle()) {
         interchangeTool.dragEnd();
         interchangePress = null;
+        return;
+      }
+      if (roundaboutTool.draggingHandle()) {
+        roundaboutTool.dragEnd();
+        roundaboutPress = false;
         return;
       }
       if (planPicking()) return;
@@ -1641,6 +1687,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   // The interchange tool's outline under the pointer and its draft (M5.6-13), drawn as plan items are.
   const interchangeLayer = createPlanLayer(view.scene, () => hooks.terrain, "interchange draft");
   let interchangeShown: { items: unknown; outlines: PlanOutline[] } = { items: null, outlines: [] };
+  // The roundabout tool's ring under the pointer and its draft (M5.6-16), drawn the same way.
+  const roundaboutLayer = createPlanLayer(view.scene, () => hooks.terrain, "roundabout draft");
+  let roundaboutShown: { items: unknown; outlines: PlanOutline[] } = { items: null, outlines: [] };
   /** Metres one CSS pixel covers on the ground at (x, z). */
   const scaleAt = (x: number, z: number): number => metresPerPixel({ x, y: heightAt(hooks.terrain, x, z), z, distance: 0 });
   // The live preview, worked out again only when what it depends on changes.
@@ -2156,20 +2205,33 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   let planAnswers = 0;
   mirror.subscribePlans(() => planAnswers++);
   let planTakesKey = "";
+  /** The roundabout tool's items shown this frame, hovered or drafted, whose buildings taken are highlighted with the plans'. */
+  let roundaboutItemsNow: readonly PlanItemInput[] | null = null;
+  /** The items the roundabout's takes were last worked out for, and a number that changes with them. */
+  let ringTakesFor: readonly PlanItemInput[] | null = null;
+  let ringTakesNo = 0;
   let planTakes: { ids: number[]; by: Map<number, { plan: number; compensation: number }> } = { ids: [], by: new Map() };
   const planTakesNow = () => {
     const ui = useUi.getState();
     const target = ui.planOn ? planMode.target() : null;
     const shown = [target, ui.planOn ? ui.planCompare : null].filter((id): id is number => id !== null && !ui.planHidden.includes(id));
-    const key = shown.length === 0 ? "" : `${shown.join(",")}|${mirrorVersion}|${planAnswers}`;
+    // The corner lots the roundabout tool's ring would take (M5.6-16), priced as a draft's items are: asked again only when the items, the copy or an answer change.
+    if (roundaboutItemsNow !== ringTakesFor) {
+      ringTakesFor = roundaboutItemsNow;
+      ringTakesNo++;
+    }
+    const key = shown.length === 0 && roundaboutItemsNow === null ? "" : `${shown.join(",")}|${mirrorVersion}|${planAnswers}|${roundaboutItemsNow ? ringTakesNo : "-"}`;
     if (key === planTakesKey) return planTakes;
     planTakesKey = key;
+    const ring = roundaboutItemsNow ? mirror.draftPreview(roundaboutItemsNow)?.preview : null;
+    const ringTakes = ring?.ok ? ring.eminentDomain.buildings : [];
     const by = new Map<number, { plan: number; compensation: number }>();
     for (const plan of shown) {
       const p = mirror.planPreview(plan)?.preview;
       if (!p?.ok) continue;
       for (const b of p.eminentDomain.buildings) if (!by.has(b.id)) by.set(b.id, { plan, compensation: b.compensation });
     }
+    for (const b of ringTakes) if (!by.has(b.id)) by.set(b.id, { plan: -1, compensation: b.compensation });
     planTakes = { ids: [...by.keys()], by };
     document.body.dataset["planTakes"] = planTakes.ids.join(",");
     return planTakes;
@@ -2529,6 +2591,17 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["interchangeHover"] = interchangeHover?.kind ?? "";
     const interchangeHandles = interchangeTool.handles();
     document.body.dataset["interchangeHandles"] = JSON.stringify(interchangeHandles.map((h) => ({ which: h.which, x: h.x, z: h.z })));
+    // The roundabout tool: the draft open, or the ring that fits the junction under the pointer, and why none fits there.
+    const roundaboutHover = roundaboutTool.active() && cursor ? roundaboutTool.hover(cursor.x, cursor.z) : null;
+    const roundaboutRing = roundaboutTool.shown();
+    const roundaboutItems = roundaboutRing ? roundaboutRing.items : roundaboutHover?.kind === "draft" ? roundaboutHover.draft.items : null;
+    if (roundaboutItems !== roundaboutShown.items) roundaboutShown = { items: roundaboutItems, outlines: roundaboutItems && net ? draftOutlines(roundaboutItems, net) : [] };
+    roundaboutLayer.show(roundaboutShown.outlines);
+    roundaboutItemsNow = roundaboutItems;
+    setRoundaboutHover(roundaboutHover && roundaboutHover.kind !== "none" && pointerNow ? { x: pointerNow.x, y: pointerNow.y, hover: roundaboutHover } : null);
+    document.body.dataset["roundaboutHover"] = roundaboutHover?.kind ?? "";
+    const roundaboutHandle = roundaboutTool.handle();
+    document.body.dataset["roundaboutHandle"] = roundaboutHandle ? JSON.stringify({ x: roundaboutHandle.x, z: roundaboutHandle.z, value: roundaboutHandle.value, dx: roundaboutHandle.dx, dz: roundaboutHandle.dz }) : "";
     // The road and grid tools: the cells the roads in flight would open, then those of the road drawn.
     const opening = [...(live?.ok ? [live] : []), ...(gridNow?.ok ? [gridNow] : [])];
     // What a click with the Plan switch on sent builds nothing, so it opens no cells and clears no lots.
@@ -2592,7 +2665,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
-    const planTake = taken && plansNow ? { name: planName(plansNow, taken.plan), compensation: taken.compensation } : null;
+    const planTake = taken && plansNow ? { name: taken.plan < 0 ? "Roundabout" : planName(plansNow, taken.plan), compensation: taken.compensation } : null;
     // The planned item under the pointer (#513), with no tool on or a road tool that shows nothing of its own there,
     // and no overlay's readout. A building's readout wins over a planned road across its lot, but not over its own removal.
     const toolNow = useUi.getState().tool;
@@ -2654,6 +2727,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     // The interchange draft's handles, which a drag moves along their roads.
     for (const h of interchangeHandles) shown.push({ shape: "ring", x: h.x, z: h.z, look: "node" });
+    if (roundaboutHandle) shown.push({ shape: "ring", x: roundaboutHandle.x, z: roundaboutHandle.z, look: "node" });
     marks.show(shown, scale);
     // The outside connections, marked at every zoom.
     const state = mirror.state;
