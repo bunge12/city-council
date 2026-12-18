@@ -1190,10 +1190,10 @@ async function soakHour(): Promise<SoakRun> {
 
 describe("soak: one hour of game time at 4x", () => {
   let run: SoakRun;
-  // The limit of vitest.soak.config.ts (#478).
+  // The limit of vitest.soak.config.ts (#478, #918).
   beforeAll(async () => {
     run = await soakHour();
-  }, 1_080_000);
+  }, 1_950_000);
 
   test("the replay and the page agree with the live city", () => {
     const h = run.hashes;
