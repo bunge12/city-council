@@ -623,6 +623,8 @@ const roadTool = new RoadToolController({
   lock: (type) => (mirror.state ? roadTypeLock(mirror.state, type) : null),
   plan: planMode,
   planEnds: targetPlanEnds,
+  // Declared below; only called on a click, long after both exist.
+  makeInterchange: (payload) => interchangeTool.makeFor(payload),
 });
 
 const gridTool = new GridToolController({

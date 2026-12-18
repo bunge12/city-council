@@ -107,6 +107,7 @@
     "highways.spec.ts": 52,
     "interchange-tool.spec.ts": 68,
     "interchange-templates.spec.ts": 60,
+    "make-interchange.spec.ts": 45,
     "upgrade-no-lots.spec.ts": 40,
     "land-value-order.spec.ts": 37,
     "land-value-scale.spec.ts": 215,

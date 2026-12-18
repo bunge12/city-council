@@ -55,10 +55,12 @@ import {
   levelOffset,
   rampLength,
   ROAD_BUILD,
+  SAME_LEVEL_HIGHWAYS,
   ROAD_WIDTH_CLASSES,
   curveLength,
   parallelPair,
   planRoad,
+  readPlannedJunction,
   snapToGrid,
   subControl,
   type BuildPoint,
@@ -141,6 +143,11 @@ export interface RoadPreview {
   ok: boolean;
   /** Why the sim would refuse it, or null when it would build it. */
   reason: string | null;
+  /**
+   * Refused as a highway ending on another at its level, where the end (or
+   * the start) lands on that highway: Make interchange can take it (M5.6-14).
+   */
+  interchange?: boolean;
   /** Plan length in metres, along the curve for a curved road. */
   length: number;
   /** Build cost in whole dollars: the length times the type's price. Zero when refused. */
@@ -270,6 +277,7 @@ export function previewRoad(
       type,
       ok: false,
       reason: result.reason,
+      ...(result.reason === SAME_LEVEL_HIGHWAYS && endsOnHighway(net, payload) ? { interchange: true } : {}),
       length,
       cost: 0,
       price: 0,
@@ -648,6 +656,26 @@ export interface RoadToolHost {
   plan?: PlanSink;
   /** The ends of the roads in the plans shown, which the cursor catches as it does a road's end while the Plan switch is on. */
   planEnds?(): readonly BuildPoint[];
+  /**
+   * Make interchange (M5.6-14): opens the interchange tool's draft for a
+   * highway refused for ending on another at its level, the highway in it.
+   * Null when it did, or why no interchange fits. Left out, the click shows
+   * the refusal.
+   */
+  makeInterchange?(payload: BuildRoadPayload): string | null;
+}
+
+/** Whether Make interchange can take a refused preview (M5.6-14): a single highway ending on another at its level. A pair is not offered it. */
+export function offersInterchange(preview: RoadPreview): boolean {
+  return !preview.ok && preview.interchange === true && !preview.pair;
+}
+
+/** Whether highway `payload`'s end, or its start, lands on another highway at its level, as the interchange generator reads it. */
+function endsOnHighway(net: RoadNet, payload: BuildRoadPayload): boolean {
+  const roads = net as unknown as RoadNetwork;
+  if (typeof readPlannedJunction(roads, payload) !== "string") return true;
+  const back: BuildRoadPayload = { ...payload, from: payload.to, to: payload.from, level: payload.toLevel ?? payload.level ?? "ground", toLevel: payload.level ?? "ground" };
+  return typeof readPlannedJunction(roads, back) !== "string";
 }
 
 /** The nearest a curve's control point may sit to its start, metres. */
@@ -914,6 +942,12 @@ export class RoadToolController {
     }
     const preview = this.preview(point);
     if (!preview) return;
+    if (offersInterchange(preview) && this.host.makeInterchange && !pairing(s)) {
+      // Make interchange: a highway ending on another at its level goes in with the interchange draft instead.
+      const why = this.host.makeInterchange(roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel));
+      this.host.set(why === null ? { roadNote: null, ...IDLE } : { roadNote: `No interchange fits here: ${why}` });
+      return;
+    }
     if (!preview.ok) {
       // A continuous road stops at a segment that cannot be built; a single road waits for another try.
       this.host.set(continuous ? { roadNote: preview.reason, ...IDLE } : { roadNote: preview.reason });

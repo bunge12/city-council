@@ -368,7 +368,7 @@ export const ONE_WAY_HIGHWAY_ACROSS = "A one-way highway may not cross a highway
  * a slab of asphalt where ramps belong. A junction that already stands is
  * left as it is; the interchange tool replaces it with a trumpet.
  */
-export const SAME_LEVEL_HIGHWAYS = "Two highways may not meet at one level: end the new highway on the other with the interchange tool's Make interchange, which builds the ramps instead";
+export const SAME_LEVEL_HIGHWAYS = "Two highways may not meet at one level: draw the new highway to end on the other, and the road tool offers Make interchange, which builds it with ramps instead";
 
 /** Why a highway, a one-way highway or a highway ramp may not join a roundabout's ring, nor a ring one of them (M5.6-11). */
 export const RING_HIGHWAY = "A highway or a highway ramp may not join a roundabout";
