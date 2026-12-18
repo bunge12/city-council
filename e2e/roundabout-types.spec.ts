@@ -1,13 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { createState, fundCity, generateTerrain, heightAt, roadTypeIndex, serialize, step, submit, type SimState } from "../packages/sim/src/index";
+import { ROAD_TYPES, createState, fundCity, generateTerrain, heightAt, roadTypeIndex, serialize, step, submit, type SimState } from "../packages/sim/src/index";
 import { SEED, groundAt } from "./road-fixtures";
 import { canvasShot, frames, openCity } from "./helpers";
 
 // Issue M5.6-11 (#822), part 2: the road tool offers the three roundabout
-// ring types under a tab of their own, so a ring can be drawn by hand. The
-// city has four streets meeting a ring of one-lane ring pieces, built in
-// Node, with one piece missing; the player opens the Ring tab, picks the
+// ring types, so a ring can be drawn by hand. Since M5.6-08 they sit under
+// the tab of their width class, with no tab of their own. The city has four
+// streets meeting a ring of one-lane ring pieces, built in Node, with one
+// piece missing; the player opens the rings' width tab, picks the
 // one-lane ring and draws the last piece with the curved mode. No signals
 // or give-way signs of the old kind stand at the ring's junctions.
 //
@@ -27,6 +28,8 @@ test.use({ viewport: { width: 1280, height: 800 } });
 test.setTimeout(120_000);
 
 const terrain = generateTerrain(SEED);
+/** The width class of the roundabout rings, whose tab holds them. */
+const RING_CLASS = ROAD_TYPES.find((t) => t.id === "roundabout1")?.class ?? "small";
 /** Screenshots also land here, for the pull request's evidence page. */
 const EVIDENCE = process.env["ROUNDABOUT_EVIDENCE_DIR"];
 
@@ -97,15 +100,15 @@ const builtOf = (page: Page, id: string) =>
     return n;
   }, roadTypeIndex(id));
 
-test("the Ring tab offers the three roundabout rings, and the last piece of a ring is drawn by hand with the one-lane ring", async ({ page }, testInfo) => {
+test("the road tray offers the three roundabout rings under their width, and the last piece of a ring is drawn by hand with the one-lane ring", async ({ page }, testInfo) => {
   await openCity(page, serialize(city()), { query: "webgl&heldclock", name: "Roundabout" });
   await look(page, CX, CZ, 150);
   await page.keyboard.press("KeyR");
 
-  await test.step("the Ring tab holds the three rings, each one way", async () => {
-    const tab = page.locator("#road-size-ring");
-    await expect(tab).toHaveText(/^Ring\s*3$/);
-    await tab.click();
+  await test.step("the rings sit under the tab of their width class, each one way", async () => {
+    await expect(page.locator("#road-size-ring")).toHaveCount(0);
+    for (const id of ["roundabout1", "roundabout2", "roundabout3"]) expect(ROAD_TYPES.find((t) => t.id === id)?.class).toBe(RING_CLASS);
+    await page.locator(`#road-size-${RING_CLASS}`).click();
     for (const [id, lanes] of [
       ["roundabout1", "1 lane one way"],
       ["roundabout2", "2 lanes one way"],
@@ -117,7 +120,7 @@ test("the Ring tab offers the three roundabout rings, and the last piece of a ri
     await expect(page.locator("#road-type-roundabout1")).toHaveAttribute("aria-pressed", "true");
     await page.mouse.move(640, 300);
     await frames(page, 3);
-    await attach(page, testInfo, "the Ring tab with the one-lane ring picked");
+    await attach(page, testInfo, "the rings under their width tab, the one-lane ring picked");
   });
 
   await test.step("the last piece is drawn as a curve from the ring's open end to its start", async () => {

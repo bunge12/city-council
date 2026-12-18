@@ -297,7 +297,8 @@ test("a pair refused on one side, and a street across a 2 m median pair at stree
   });
 
   await test.step("a street pair with a 2 m median and a street across it", async () => {
-    await look(page, 4250, 4940, 260);
+    // South of the pair, so the street across it stays above the road tray (#819).
+    await look(page, 4250, 4975, 260);
     await page.keyboard.press("KeyR");
     await page.keyboard.press("KeyZ");
     await page.keyboard.press("KeyT");

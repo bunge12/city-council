@@ -124,10 +124,10 @@ test("the exit test's type is filled, saved, and a road of it is drawn with its 
   await expect(row).toHaveAttribute("data-roads", "0");
   await attach(page, testInfo, "saved, and listed under your types");
 
-  // Picked from the road tray's Custom tab, the new type draws as any other.
+  // Picked from the road tray's Medium tab, its width class (M5.6-08), the new type draws as any other.
   await page.keyboard.press("Shift+KeyR");
   await page.keyboard.press("KeyR");
-  await page.locator("#road-size-custom").click();
+  await page.locator("#road-size-medium").click();
   await page.locator("#road-type-custom-1").click();
   await look(page, 4350, 4700, 260, 0.6);
   await clickGround(page, 4250, 4700);
@@ -271,9 +271,10 @@ test("a built-in type opens read-only, and Copy fills the slots from it", async 
 test("two custom types that differ by one slot are told apart in the road picker, and one previews at its width with its lanes", async ({ page }, testInfo) => {
   await openCity(page, serialize(city()), { name: "Picker" });
   expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
-  // No Custom tab until the city has a type of its own.
+  // The tabs are the three width classes, with no Custom tab (M5.6-08).
   await page.keyboard.press("KeyR");
   await expect(page.locator("#road-size-small")).toBeVisible();
+  await expect(page.locator("#road-size-medium .count")).toHaveText("1");
   await expect(page.locator("#road-size-custom")).toHaveCount(0);
 
   const VERGED = ["sidewalk", "verge", "lane", "lane", "parking", "sidewalk"];
@@ -289,10 +290,11 @@ test("two custom types that differ by one slot are told apart in the road picker
   await page.keyboard.press("Shift+KeyR");
   await expect(panel(page)).toBeHidden();
 
-  // Both under the Custom tab, with their own names, pictures and prices.
-  const tab = page.locator("#road-size-custom");
-  await expect(tab).toContainText("Custom");
-  await expect(tab.locator(".count")).toHaveText("2");
+  // Both under the Medium tab, their width class, after the avenue, with their own names, pictures and prices.
+  const tab = page.locator("#road-size-medium");
+  await expect(tab).toContainText("Medium");
+  await expect(tab.locator(".count")).toHaveText("3");
+  await expect(page.locator("#road-size-custom")).toHaveCount(0);
   await tab.click();
   const parked = page.locator("#road-type-custom-1");
   const verged = page.locator("#road-type-custom-2");
@@ -305,7 +307,7 @@ test("two custom types that differ by one slot are told apart in the road picker
   await expect(parked.locator(".road-card-price")).toHaveText(price(EXIT));
   await expect(verged.locator(".road-card-price")).toHaveText(price(VERGED));
   await expect(parked.locator(".road-card-spec")).toHaveText(/^2 lanes · \d+ km\/h$/);
-  await attach(page, testInfo, "the Custom tab with both types, told apart by picture, name and price");
+  await attach(page, testInfo, "the Medium tab with both types after the avenue, told apart by picture, name and price");
 
   // Picked, the type previews on the ground at its 18 m width, with the line between its two lanes.
   await verged.click();
@@ -326,7 +328,7 @@ test("two custom types that differ by one slot are told apart in the road picker
 
   // The upgrade tool takes the same pick: the parking avenue over the road just built.
   await page.locator("#upgrade-tool").click();
-  await page.locator("#road-size-custom").click();
+  await page.locator("#road-size-medium").click();
   await parked.click();
   await clickGround(page, 4350, 4700);
   await expect.poll(async () => (await segmentsOf(page, CUSTOM_TYPE_BASE)).length).toBeGreaterThan(0);
