@@ -294,8 +294,8 @@ function walk(page: Page, info: TestInfo, variant: Variant): Walk {
   };
 }
 
-/** Steps 1 to 8: the city opened at Low, each preset switched on, and the five places at Balanced. */
-async function presetsAndPlaces(w: Walk): Promise<void> {
+/** Steps 1 to 4: the city opened at Low, each preset switched on, and the house street at Balanced. */
+async function presetsAndHouses(w: Walk): Promise<void> {
   const { page, info, dir, camera, timings } = w;
   await test.step("1. open the city at ?preset=low: only Low's features are on, one pass with no post-processing, and a gradient sky with haze", async () => {
     w.backend = await openLabCity(page, info, w.variant);
@@ -397,7 +397,11 @@ async function presetsAndPlaces(w: Walk): Promise<void> {
     await shot(page, info, dir, "04-houses");
     info.annotations.push({ type: "step 4", description: `in view: ${props.hydrants} hydrants, ${props.parkedCars} parked cars, ${decor.trees} trees, ${decor.grass} grass tufts` });
   });
+}
 
+/** Steps 5 to 8: downtown, the factories, the highway and the shore at Balanced, where step 4 leaves the page. */
+async function places(w: Walk): Promise<void> {
+  const { page, info, dir, camera } = w;
   await test.step("5. fly to the downtown block: shopfronts, curtain walls, roof kits, worn asphalt and lighter sidewalks", async () => {
     const list = await featureList(page);
     for (const f of ["shopfronts", "facades", "flatRoofs", "roofKits", "roadSurfaces"]) expect(list[f]?.state, f).toBe("on");
@@ -690,11 +694,14 @@ const WEBGPU = { name: "webgpu", query: "" } as const satisfies Variant;
 const WEBGL = { name: "webgl", query: "webgl" } as const satisfies Variant;
 
 // On WebGL 2 the fourteen steps take about 7.5 minutes on a 4-core container. On software WebGPU they took 35
-// there, so WebGPU is three tests, each on a runner of its own (scripts/ci-plan.mjs), the second and third opening
-// the city again: a slow runner takes twice as long, and each must stay inside a third of its job.
+// there, so WebGPU is four tests, each on a runner of its own (scripts/ci-plan.mjs), the later three opening
+// the city again: a slow runner takes twice as long, and each must stay inside a third of its job. Steps 1 to 8
+// were one test until #909: on an EPYC 7763 they need about 28 minutes, which only fitted its 26 while the GPU
+// watchdog killed the GPU process in step 4 and steps 5 to 8 drew nothing (#906 turned the watchdog off).
 test("M5.5 walkthrough on WebGL", async ({ page }, info) => {
   const w = walk(page, info, WEBGL);
-  await presetsAndPlaces(w);
+  await presetsAndHouses(w);
+  await places(w);
   await lifeAndBands(w);
   await siteInterfaceAndReload(w);
 });
@@ -708,8 +715,17 @@ async function reopen(w: Walk): Promise<void> {
   });
 }
 
-test("M5.5 walkthrough on WebGPU, the presets and the places", async ({ page }, info) => {
-  await presetsAndPlaces(walk(page, info, WEBGPU));
+test("M5.5 walkthrough on WebGPU, the presets and the houses", async ({ page }, info) => {
+  await presetsAndHouses(walk(page, info, WEBGPU));
+});
+
+test("M5.5 walkthrough on WebGPU, downtown, the factories, the highway and the shore", async ({ page }, info) => {
+  const w = walk(page, info, WEBGPU);
+  await reopen(w);
+  await test.step("switch to Balanced, as step 4 leaves the page", async () => {
+    await choosePreset(w.page, "balanced");
+  });
+  await places(w);
 });
 
 test("M5.5 walkthrough on WebGPU, life and the bands", async ({ page }, info) => {

@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { BufferGeometry, Group, InstancedMesh, Mesh, MeshBasicNodeMaterial } from "three/webgpu";
+import { BufferGeometry, Group, InstancedMesh, Mesh, MeshBasicNodeMaterial, PerspectiveCamera, Scene, SRGBColorSpace, UnsignedByteType, HalfFloatType } from "three/webgpu";
 import { LIGHTING, PIPELINE, VISUAL_FEATURES } from "../src/render/config";
-import { keepOverlayColour, pipelineFor, usesPipeline, watchCompileBuffers } from "../src/render/pipeline";
+import { createScenePass, keepOverlayColour, pipelineFor, usesPipeline, watchCompileBuffers } from "../src/render/pipeline";
 import { hazeLess } from "../src/render/sky";
 
 // The render pipeline (M5.5-04, #657): which parts each preset draws, and how an overlay's material is marked.
 
 describe("the render pipeline's parts", () => {
+  it("keeps HDR light and stores the overlay in four sRGB bytes per sample", () => {
+    const scenePass = createScenePass(new Scene(), new PerspectiveCamera());
+    expect(scenePass.getTexture("output").type).toBe(HalfFloatType);
+    expect(scenePass.getTexture("overlay")).toMatchObject({ type: UnsignedByteType, colorSpace: SRGBColorSpace });
+    expect(scenePass.getTexture("cover").type).toBe(UnsignedByteType);
+    expect(scenePass.getTexture("normal").type).toBe(UnsignedByteType);
+    scenePass.dispose();
+  });
+
   it("are in the feature list at the presets the spec gives", () => {
     expect(VISUAL_FEATURES.ambientOcclusion).toBe("balanced");
     expect(VISUAL_FEATURES.toneMapping).toBe("balanced");

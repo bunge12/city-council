@@ -1275,15 +1275,6 @@ kbd {
   border-right: 1px solid var(--line);
 }
 
-.road-tray .option-line {
-  display: flex;
-  gap: 16px;
-}
-
-.road-tray .option-line .group-label {
-  width: auto;
-}
-
 .road-tray .menu-group {
   display: flex;
   align-items: center;
@@ -1374,20 +1365,12 @@ kbd {
   font-weight: var(--weight-regular);
 }
 
-/* With the Custom tab beside the four size tabs the counts give way, so the tray stays near its width (M5.6-07). */
-.road-tray .road-sizes[data-tabs="5"] .count {
-  display: none;
-}
-
+/* A width class may hold more than three types, the city's own included: its tab scrolls, so the tray keeps its height (M5.6-08). */
 .road-tray .road-types {
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-/* The city's own types may be more than three: their tab scrolls, so the tray keeps its height (M5.6-07). */
-.road-tray .road-types[data-size="custom"] {
-  max-height: 112px;
+  max-height: 150px;
   overflow-y: auto;
 }
 

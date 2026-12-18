@@ -111,8 +111,8 @@ test("the large avenue, 3-lane one-way and one-way highway are picked by key, dr
   await test.step("before highways open, the one-way highway's card is locked and the other two are not", async () => {
     await openCity(page, serialize(city(false)), { query: "webgl&heldclock", name: "Before highways" });
     await page.keyboard.press("KeyR");
-    // A locked type's key picks nothing, so the tab is opened by hand.
-    await page.locator("#road-size-large").click();
+    // A locked type's key picks nothing, so the tab is opened by hand: the one-way highway is 12 m, so Small (M5.6-08).
+    await page.locator("#road-size-small").click();
     await expect(page.locator("#road-type-highwayOneWay")).toHaveAttribute("data-locked", "true");
     await page.keyboard.press("Shift+KeyC");
     await expect(page.locator("#road-type-oneWay3")).toHaveAttribute("aria-pressed", "true");
@@ -120,9 +120,11 @@ test("the large avenue, 3-lane one-way and one-way highway are picked by key, dr
     await page.keyboard.press("Shift+KeyX");
     await expect(page.locator("#road-type-largeAvenue")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#road-type-largeAvenue")).not.toHaveAttribute("data-locked", "true");
-    await attach(page, testInfo, "the medium tab, the large avenue picked by Shift X");
-    await page.locator("#road-size-large").click();
-    await attach(page, testInfo, "the large tab before highways, the one-way highway locked");
+    // The large avenue is 24 m, so it opens the Large tab (M5.6-08).
+    await expect(page.locator("#road-size-large")).toHaveAttribute("aria-selected", "true");
+    await attach(page, testInfo, "the large tab, the large avenue picked by Shift X");
+    await page.locator("#road-size-small").click();
+    await attach(page, testInfo, "the small tab before highways, the one-way highway locked");
   });
 
   await test.step("each type is picked by its key and drawn", async () => {

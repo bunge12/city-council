@@ -4,7 +4,7 @@ import { GUIDES, PAIR_GAPS } from "../tools/config";
 import { DRAW_MODES, LEVEL_LABELS, PAIR_NOT_CONTINUOUS, ROAD_LEVELS_ORDER, pairGapMetres, type DrawMode } from "../tools/road-tool";
 import { GridPanel } from "./GridPanel";
 import { useLockNote, useServices, useSim } from "./hooks";
-import { SIZE_LABELS, roadPicture, roadPrice, roadSpec, sizeOf, sizesShown, typesOf, type RoadSize } from "./road-cards";
+import { ROAD_SIZES, roadPicture, roadPrice, roadSpec, sizeLabel, sizeOf, typesOf, type RoadSize } from "./road-cards";
 import { UnlockButton } from "./UnlockButton";
 import { toggleBuilder, useUi } from "./store";
 
@@ -170,9 +170,12 @@ export function RoadTray() {
   const [tab, setTab] = useState<RoadSize | null>(null);
   useEffect(() => setTab(null), [roadType, picks]);
   const { custom, byId } = useRoadTypes();
-  const sizes = sizesShown(custom);
-  const picked = sizeOf(roadType);
-  const shown = tab !== null && sizes.includes(tab) ? tab : sizes.includes(picked) ? picked : "small";
+  const sizes = ROAD_SIZES;
+  const shown = tab ?? sizeOf(roadType, custom) ?? sizes[0] ?? "small";
+  // A tab can hold more cards than fit, so the card picked by key scrolls into view.
+  useEffect(() => {
+    document.getElementById(`road-type-${roadType.replace(":", "-")}`)?.scrollIntoView({ block: "nearest" });
+  }, [roadType, shown]);
 
   // A type the city has not opened cannot stay picked: a new or loaded city goes back to streets (M5-06). Nor can a custom type that is gone (M5.6-07).
   const pickedType = byId(roadType);
@@ -206,92 +209,88 @@ export function RoadTray() {
   return (
     <div className="panel tool-menu road-tray" id="road-menu" aria-label="Road tool options" data-step={active ? roadStep(roadMode, drawing, curving) : undefined}>
       <div className="tray-options">
-        <div className="option-line">
-          <OptionRow label="Action" id="actions">
-            <button type="button" id="road-build" aria-pressed={active || gridding} disabled={!ready} title="Build: draw new roads" onClick={build}>
-              Build
-            </button>
-            <button type="button" id="upgrade-tool" aria-pressed={editing} disabled={!ready} title={UPGRADE_TITLE} onClick={upgrade}>
-              Upgrade <kbd>V</kbd>
-            </button>
-            <UnlockButton unlock={ROAD_KIND_UNLOCKS.highway} id="interchange-tool" aria-pressed={interchanging} disabled={!ready} title={INTERCHANGE_TITLE} onClick={interchange}>
-              Interchange <kbd>⇧I</kbd>
-            </UnlockButton>
-            <button type="button" id="roundabout-tool" aria-pressed={ringing} disabled={!ready} title={ROUNDABOUT_TITLE} onClick={roundabout}>
-              Roundabout <kbd>⇧U</kbd>
-            </button>
-          </OptionRow>
-          {/* The level the road is drawn at (M5-08). Either button turns road drawing on. */}
-          <OptionRow label="Level" id="road-levels-row">
-            <span className="road-levels" id="road-levels" role="group" aria-label="Level">
-              <button
-                type="button"
-                id="road-level-down"
-                disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
-                title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel, which opens the underground view. Part way through a road it makes a ramp from the start."
-                onClick={() => roadTool.stepLevel(-1)}
-              >
-                Lower <kbd>4</kbd>
-              </button>
-              <span className="road-level" id="road-level" data-level={roadLevel}>
-                {LEVEL_LABELS[roadLevel] ?? roadLevel}
-              </span>
-              <button
-                type="button"
-                id="road-level-up"
-                disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
-                title="Raise (5): the road being drawn goes up a level, out of a tunnel, which closes the underground view, then to elevated level 1 and 2. Part way through a road it makes a ramp from the start."
-                onClick={() => roadTool.stepLevel(1)}
-              >
-                Raise <kbd>5</kbd>
-              </button>
-            </span>
-          </OptionRow>
-        </div>
-        {/* Grid and Parallel draw more than one road from a drag: tools beside the shapes, not shapes (#821). */}
-        <div className="option-line">
-          <OptionRow label="Shape" id="draw-modes">
-            {DRAW_MODES.map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                id={`draw-mode-${mode}`}
-                aria-pressed={active && roadMode === mode}
-                disabled={!ready}
-                title={`${MODES[mode].title} (${MODES[mode].key})`}
-                onClick={() => roadTool.pickMode(mode)}
-              >
-                {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
-              </button>
-            ))}
-          </OptionRow>
-          <OptionRow label="Tools" name="Road tools" id="road-tools">
-            <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
-              Grid <kbd>G</kbd>
-            </button>
-            {/* Parallel (M5.6-10): a switch on straight and curved drawing, not a mode of its own. */}
+        <OptionRow label="Action" id="actions">
+          <button type="button" id="road-build" aria-pressed={active || gridding} disabled={!ready} title="Build: draw new roads" onClick={build}>
+            Build
+          </button>
+          <button type="button" id="upgrade-tool" aria-pressed={editing} disabled={!ready} title={UPGRADE_TITLE} onClick={upgrade}>
+            Upgrade <kbd>V</kbd>
+          </button>
+          <UnlockButton unlock={ROAD_KIND_UNLOCKS.highway} id="interchange-tool" aria-pressed={interchanging} disabled={!ready} title={INTERCHANGE_TITLE} onClick={interchange}>
+            Interchange <kbd>⇧I</kbd>
+          </UnlockButton>
+          <button type="button" id="roundabout-tool" aria-pressed={ringing} disabled={!ready} title={ROUNDABOUT_TITLE} onClick={roundabout}>
+            Roundabout <kbd>⇧U</kbd>
+          </button>
+        </OptionRow>
+        {/* The level the road is drawn at (M5-08). Either button turns road drawing on. */}
+        <OptionRow label="Level" id="road-levels-row">
+          <span className="road-levels" id="road-levels" role="group" aria-label="Level">
             <button
               type="button"
-              id="road-parallel"
-              aria-pressed={pairOn}
-              disabled={!ready || pairBlocked !== null}
-              title={pairBlocked ?? PAIR_TITLE}
-              onClick={() => roadTool.togglePair()}
+              id="road-level-down"
+              disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[0]}
+              title="Lower (4): the road being drawn goes down a level, to the ground and then a tunnel, which opens the underground view. Part way through a road it makes a ramp from the start."
+              onClick={() => roadTool.stepLevel(-1)}
             >
-              Parallel <kbd>8</kbd>
+              Lower <kbd>4</kbd>
             </button>
-            {pairOn && (
-              <>
-                <button type="button" id="road-parallel-gap" data-gap={pairGapMetres(pairGap)} title="Gap between the two roads' edges (9): steps through the presets" onClick={() => roadTool.stepPairGap()}>
-                  {PAIR_GAPS[pairGap]?.label} <kbd>9</kbd>
-                </button>
-                <button type="button" id="road-parallel-swap" aria-pressed={pairSwap} title="Swap (0): turns both one-ways round" onClick={() => roadTool.swapPair()}>
-                  Swap <kbd>0</kbd>
-                </button>
-              </>
-            )}
-          </OptionRow>
-        </div>
+            <span className="road-level" id="road-level" data-level={roadLevel}>
+              {LEVEL_LABELS[roadLevel] ?? roadLevel}
+            </span>
+            <button
+              type="button"
+              id="road-level-up"
+              disabled={!ready || roadLevel === ROAD_LEVELS_ORDER[ROAD_LEVELS_ORDER.length - 1]}
+              title="Raise (5): the road being drawn goes up a level, out of a tunnel, which closes the underground view, then to elevated level 1 and 2. Part way through a road it makes a ramp from the start."
+              onClick={() => roadTool.stepLevel(1)}
+            >
+              Raise <kbd>5</kbd>
+            </button>
+          </span>
+        </OptionRow>
+      {/* Every row in one column, labels aligned (Artur, Dec 18). Grid and Parallel draw more than one road from a drag: tools under the shapes, not shapes (#821). */}
+        <OptionRow label="Shape" id="draw-modes">
+          {DRAW_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              id={`draw-mode-${mode}`}
+              aria-pressed={active && roadMode === mode}
+              disabled={!ready}
+              title={`${MODES[mode].title} (${MODES[mode].key})`}
+              onClick={() => roadTool.pickMode(mode)}
+            >
+              {MODES[mode].label} <kbd>{MODES[mode].key}</kbd>
+            </button>
+          ))}
+        </OptionRow>
+        <OptionRow label="Tools" name="Road tools" id="road-tools">
+          <button type="button" id="grid-tool" aria-pressed={gridding} disabled={!ready} title={GRID_TITLE} onClick={grid}>
+            Grid <kbd>G</kbd>
+          </button>
+          {/* Parallel (M5.6-10): a switch on straight and curved drawing, not a mode of its own. */}
+          <button
+            type="button"
+            id="road-parallel"
+            aria-pressed={pairOn}
+            disabled={!ready || pairBlocked !== null}
+            title={pairBlocked ?? PAIR_TITLE}
+            onClick={() => roadTool.togglePair()}
+          >
+            Parallel <kbd>8</kbd>
+          </button>
+          {pairOn && (
+            <>
+              <button type="button" id="road-parallel-gap" data-gap={pairGapMetres(pairGap)} title="Gap between the two roads' edges (9): steps through the presets" onClick={() => roadTool.stepPairGap()}>
+                {PAIR_GAPS[pairGap]?.label} <kbd>9</kbd>
+              </button>
+              <button type="button" id="road-parallel-swap" aria-pressed={pairSwap} title="Swap (0): turns both one-ways round" onClick={() => roadTool.swapPair()}>
+                Swap <kbd>0</kbd>
+              </button>
+            </>
+          )}
+        </OptionRow>
         <OptionRow label="Snapping" id="guides">
           {GUIDES.map((g) => (
             <button key={g.id} type="button" id={`guide-${g.id}`} aria-pressed={guides[g.id]} title={g.title} onClick={() => roadTool.toggleGuide(g.id)}>
@@ -302,7 +301,7 @@ export function RoadTray() {
         {gridding && <GridPanel />}
       </div>
       <div className="tray-roads">
-        <div className="road-sizes" role="tablist" aria-label="Road sizes" data-tabs={sizes.length}>
+        <div className="road-sizes" role="tablist" aria-label="Road sizes">
           {sizes.map((size) => (
             <button
               key={size}
@@ -324,7 +323,7 @@ export function RoadTray() {
                 document.getElementById(`road-size-${next}`)?.focus();
               }}
             >
-              {SIZE_LABELS[size]} <span className="count">{typesOf(size, custom).length}</span>
+              {sizeLabel(size)} <span className="count">{typesOf(size, custom).length}</span>
             </button>
           ))}
           <button type="button" className="road-builder-open" id="road-builder-open" aria-expanded={builderOpen} aria-controls="road-builder" aria-label="Road builder" title="Road builder: make a road type of your own from a row of slots (Shift R)" onClick={toggleBuilder}>
