@@ -113,7 +113,8 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     build(state, { from: at(4000, 2800), to: at(4600, 2800), type: "highway" });
     build(state, { from: at(4000, 2650), to: at(4600, 2650), type: "street" });
     await openCity(page, serialize(state), { query: "webgl&heldclock", name: "Highway ramps" });
-    await look(page, 4300, 2725, 380);
+    // South of the drawing, so the highway end stays above the road tray (#819 made it taller).
+    await look(page, 4300, 2765, 380);
     await page.keyboard.press("KeyR");
     await page.keyboard.press("KeyI");
     const ramp = page.locator("#road-type-highwayRamp");

@@ -175,7 +175,8 @@ test("lays a grid with its first side along a street, joined to it, and one Ctrl
 
 test("shows where water cuts a grid's streets and builds what it showed", async ({ page }, testInfo) => {
   await openCity(page, createState(SEED), { name: "Grid" });
-  await look(page, 3550, 6700, 560);
+  // South of the inlet's middle, so its near edge stays above the road tray (#819).
+  await look(page, 3550, 6740, 560);
   const before = new Set(segments(await roads(page)).map(key));
   const startLog = (await logTypes(page)).length;
 

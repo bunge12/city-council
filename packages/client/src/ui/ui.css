@@ -1275,15 +1275,6 @@ kbd {
   border-right: 1px solid var(--line);
 }
 
-.road-tray .option-line {
-  display: flex;
-  gap: 16px;
-}
-
-.road-tray .option-line .group-label {
-  width: auto;
-}
-
 .road-tray .menu-group {
   display: flex;
   align-items: center;
@@ -1379,7 +1370,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 112px;
+  max-height: 150px;
   overflow-y: auto;
 }
 
