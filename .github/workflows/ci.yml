@@ -181,11 +181,11 @@ jobs:
     runs-on: ubuntu-latest
     # A missed budget runs the soak once more (issue #231), so a job can
     # take twice its usual time and still pass. One hour and its replay take
-    # 10 to 14 minutes on the runners we draw, and up to the soak's 18 minute
+    # 9 to 15 minutes on the runners we draw, and up to the soak's 32.5 minute
     # limit (packages/client/vitest.soak.config.ts) before it counts as hung.
-    # 40 minutes holds two of those and the setup, so a retry is never cut
+    # 70 minutes holds two of those and the setup, so a retry is never cut
     # short (#897: 25 minutes stopped the retry half way through its hour).
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
