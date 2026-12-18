@@ -6,7 +6,7 @@
 // speeding up and braking, a lane of each road, and a gap behind the car
 // ahead.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, hashState, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, freshJunctionFields, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
@@ -704,6 +704,85 @@ describe("where a car comes into a view being watched (#643)", () => {
     }
   });
 });
+
+describe("cars when the roads change under them", () => {
+  it("take a car off whose way on runs over a road that is gone or reshaped, and keep the rest", async () => {
+    const was = TRAFFIC_BALANCE.assignment.enabled;
+    TRAFFIC_BALANCE.assignment.enabled = true;
+    try {
+      await carsOverChangedRoads();
+    } finally {
+      TRAFFIC_BALANCE.assignment.enabled = was;
+    }
+  });
+});
+
+/** The live road segments car `c` has still to drive, from where it is. */
+function waysOn(net: RoadNet, c: Car): Set<number> {
+  const d = distanceAt(c.path, c.seconds);
+  const out = new Set<number>();
+  for (let i = 0; i < c.path.seg.length; i++) {
+    if ((c.path.dist[i] ?? 0) < d && (c.path.dist[i + 1] ?? 0) < d && i + 1 < c.path.seg.length) continue;
+    const s = c.path.seg[i] ?? -1;
+    if (liveRoadSegment(net, s)) out.add(s);
+  }
+  return out;
+}
+
+// What the player saw (a roundabout built where cars were driving): a car spawned on the roads as they were kept
+// its path, so it drove across the island where the junction had been. A car whose way on runs over a road that
+// changed now leaves; one that never reaches it drives on.
+async function carsOverChangedRoads(): Promise<void> {
+  const state = trafficTown();
+  fundCity(state, 1_000_000_000);
+  const pair = memoryTransportPair();
+  const host = new SimHost(state, pair.host, () => 0);
+  host.hold();
+  const mirror = new SimMirror(pair.client, "p1");
+  for (let t = 0; t < 600 && (state.traffic.from < 0 || Math.floor(state.traffic.from / 100) % 4 !== 0); t++) host.advance(1);
+  const cars = createTrafficCars({
+    state: () => mirror.state,
+    terrain: () => terrainOf(2026),
+    building: (id) => mirror.building(id),
+    segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
+    tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+  });
+  const view: CarsView = { height: 200, x: 5700, z: 960, pose: "still", preset: "balanced", running: true };
+  for (let k = 0; k < 10; k++) cars.update(0.1, view);
+  await settle();
+  for (let k = 0; k < 40; k++) cars.update(0.05, view);
+  const before = cars.cars().slice();
+  expect(before.length).toBeGreaterThan(0);
+
+  // Roads that changed nowhere near: every car stays.
+  cars.roadsChanged();
+  expect(cars.cars()).toEqual(before);
+
+  // The road the most cars have still to drive, upgraded to an avenue: a new type, so its shape is new.
+  const net = mirror.state?.roads as RoadNet;
+  const counts = new Map<number, number>();
+  for (const c of before) for (const s of waysOn(net, c)) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const [seg] = [...counts.entries()].sort((p, q) => q[1] - p[1] || p[0] - q[0])[0] ?? [-1];
+  expect(seg).toBeGreaterThanOrEqual(0);
+  const over = new Set(before.filter((c) => waysOn(net, c).has(seg)).map((c) => c.id));
+  expect(over.size).toBeGreaterThan(0);
+  const type = net.segType[seg];
+  const sent = mirror.sendCommand("UpgradeRoad", { segments: [seg], ends: [segmentEnds(state.roads, seg)], types: [segmentTypeId(state.roads, seg)], type: "avenue" });
+  for (let k = 0; k < 5; k++) host.advance(1);
+  await settle();
+  expect(await sent).toEqual({ ok: true });
+  expect(mirror.state?.roads.segType[seg]).not.toBe(type);
+  cars.roadsChanged();
+  const after = new Set(cars.cars().map((c) => c.id));
+  for (const c of before) expect(after.has(c.id), `car ${c.id} ${over.has(c.id) ? "drove on over the upgraded road" : "was taken off, though it never reaches it"}`).toBe(!over.has(c.id));
+
+  // New cars take the roads as they are now, and stay through a change that does not touch them.
+  for (let k = 0; k < 40; k++) cars.update(0.05, view);
+  const fresh = cars.cars().filter((c) => !before.some((o) => o.id === c.id));
+  expect(fresh.length).toBeGreaterThan(0);
+  cars.roadsChanged();
+  for (const c of fresh) expect(cars.car(c.id)).not.toBeNull();
+}
 
 async function carsThroughLandings(): Promise<void> {
   const state = trafficTown();
