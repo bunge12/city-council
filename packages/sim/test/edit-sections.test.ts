@@ -231,6 +231,30 @@ describe("BulldozeRoad of part of a segment", () => {
     expect(Array.from(state.cells.zone)).toEqual(zones);
   });
 
+  it("leaves the zoning of every other road where it was", () => {
+    // Cutting a stretch out of the middle makes two new segment ids and
+    // frees the first again at once, so the network grows past an id that
+    // never held a road. The zoning of the roads after the cut segment
+    // stayed in the old layout's buffer and came back shifted (#916).
+    const state = createState(SEED);
+    ok(state, road([4200, 4600], [4500, 4600]));
+    ok(state, road([4200, 4800], [4500, 4800]));
+    const [first, second] = liveSegments(state.roads);
+    if (first === undefined || second === undefined) throw new Error("two streets expected");
+    expect(state.roads.segFree.length).toBe(0);
+    const rect = { from: { x: 4210, z: 4795 - CELL * 2 }, to: { x: 4450, z: 4795 - CELL * 2 }, width: CELL * 4 - 4 };
+    ok(state, command("ZoneCells", { zone: "residential", density: 1, rects: [rect] }));
+    const run = (s: number) => Array.from(state.cells.zone.subarray(state.cells.offset[s], state.cells.offset[s + 1]));
+    const zoned = run(second);
+    expect(zoned.some((z) => z !== 0)).toBe(true);
+    const limit = segmentIdLimit(state.roads);
+    ok(state, bulldoze(state, [first], [[0.4, 0.6]]));
+    expect(segmentIdLimit(state.roads)).toBe(limit + 2);
+    expect(isSegment(state.roads, limit)).toBe(false);
+    expect(run(second)).toEqual(zoned);
+    expect(state.cells.zone[cellAt(state, 4214, 4791)?.index ?? -1]).toBe(1);
+  });
+
   it("clears the buildings on the stretch, and only those, as its preview says", () => {
     const state = createState(SEED);
     ok(state, road([4200, 4600], [4392, 4600]));
