@@ -49,7 +49,7 @@
 
 import { Fn, dot, float, max, metalness, min, mix, mrt, normalView, output, packNormalToRGB, pass, positionView, pow, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec3, vec4 } from "three/tsl";
 import { acesFilmicToneMapping } from "three/tsl";
-import { InstancedMesh, Mesh, type BufferGeometry, type InstancedBufferAttribute, BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
+import { InstancedMesh, Mesh, type BufferGeometry, type InstancedBufferAttribute, BlendMode, MaterialBlending, NoToneMapping, RenderPipeline, SRGBColorSpace, UnsignedByteType, Vector2, Vector3, type Camera, type Material, type Node, type Object3D, type RenderTarget, type Scene, type WebGPURenderer } from "three/webgpu";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
@@ -268,11 +268,8 @@ export function watchCompileBuffers(root: Object3D): () => void {
   };
 }
 
-/** Creates the pipeline for `scene`, drawn by `camera` through `renderer`. As Low, straight to the canvas, until `setPreset` says otherwise. */
-export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, sky: Sky): FramePipeline {
-  // Tone mapping is the pipeline's own: the renderer's stays off, so the canvas at Low and every pass are untouched by it.
-  renderer.toneMapping = NoToneMapping;
-
+/** The multisampled scene attachments shared by Balanced and High. */
+export function createScenePass(scene: Scene, camera: Camera) {
   const scenePass = pass(scene, camera);
   const targets = mrt({ output, normal: normalTarget(), overlay: overlayTarget(), cover: coverTarget() });
   // Blended as each material says, as the light is: three.js leaves the others unblended.
@@ -280,11 +277,24 @@ export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: C
   targets.setBlendMode("overlay", new BlendMode(MaterialBlending));
   targets.setBlendMode("cover", new BlendMode(MaterialBlending));
   scenePass.setMRT(targets);
-  // Bytes, not half floats, where a byte holds it: a normal for the occlusion, and the cover in one channel. The overlay's colour keeps a half float, so a dark legend colour is not rounded off.
   scenePass.getTexture("normal").type = UnsignedByteType;
-  const coverTexture = scenePass.getTexture("cover");
-  coverTexture.type = UnsignedByteType;
-  // RGBA: a one-channel target read back 0 here (WebGL 2, three.js 0.187).
+  // Cover also carries reflectivity and roughness for High on WebGPU.
+  scenePass.getTexture("cover").type = UnsignedByteType;
+  // The overlay holds display colours. An sRGB byte preserves dark legend shades
+  // that a linear byte rounds away. The GPU blends and samples in linear light,
+  // leaving alpha linear and keeping the same MSAA coverage as the HDR scene.
+  const overlayTexture = scenePass.getTexture("overlay");
+  overlayTexture.type = UnsignedByteType;
+  overlayTexture.colorSpace = SRGBColorSpace;
+  return scenePass;
+}
+
+/** Creates the pipeline for `scene`, drawn by `camera` through `renderer`. As Low, straight to the canvas, until `setPreset` says otherwise. */
+export function createPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, backend: Backend, sky: Sky): FramePipeline {
+  // Tone mapping is the pipeline's own: the renderer's stays off, so the canvas at Low and every pass are untouched by it.
+  renderer.toneMapping = NoToneMapping;
+
+  const scenePass = createScenePass(scene, camera);
   const colour = scenePass.getTextureNode("output");
   const depth = scenePass.getTextureNode("depth");
   const normalTexture = scenePass.getTextureNode("normal");
