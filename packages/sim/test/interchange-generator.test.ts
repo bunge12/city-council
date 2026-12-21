@@ -773,6 +773,15 @@ describe("a trumpet's level across the through highway (M5.6-14)", () => {
     expect(d.crosses?.under).toBeNull();
     buildTrumpet(blocked, d, 90);
 
+    // Raised, the default is under, at ground level: a street climbing there takes it, and the ramps go over instead.
+    const raised = tee({ angle: 90, level: "elevated1" });
+    const rx = Math.min(...draft(raised).items.flatMap((i) => (i.kind === "road" && i.levels?.[0] === "ground" && i.levels[1] === "ground" && i.from.x === i.to.x ? [i.from.x] : [])));
+    ok(raised, command("BuildRoad", { from: { x: rx - 40, z: Z - 30 }, to: { x: rx + 40, z: Z - 30 }, type: "street", level: "ground", toLevel: "elevated1" }));
+    const up = draft(raised);
+    expect(up.cross).toBe("over");
+    expect(up.crosses?.under).toMatch(/cannot be built: /);
+    buildTrumpet(raised, up, 90, "elevated1");
+
     const neither = tee({ angle: 90 });
     street(neither, Z - 30, "elevated1");
     street(neither, Z - 45, "tunnel");
@@ -844,7 +853,7 @@ describe("a trumpet on a through highway built as a pair of one-way highways (M5
     const lone = city();
     ok(lone, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highwayOneWay" }));
     beforeTheRule(() => ok(lone, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "highway" })));
-    expect(draftInterchange(lone, X, Z)).toEqual({ ok: false, reason: "The through highway is one-way: a trumpet needs a two-way highway, or a pair of one-way highways within 120 m of each other" });
+    expect(draftInterchange(lone, X, Z)).toEqual({ ok: false, reason: "The through highway is one-way: a trumpet needs a two-way highway, or a pair of one-way highways at one level within 120 m of each other" });
     const swapped = tee({ angle: 90, pair: { gap: 6, swap: true } });
     const off = 3 + PAIR_WIDTH / 2;
     const result = draftInterchange(swapped, X, Z + off);

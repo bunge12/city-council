@@ -28,7 +28,7 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 
 - [x] Tests generate and build the trumpet at a same-level T on the ground, at elevated level 1 and at elevated level 2, under and over where each clears, and find the clearance between every pair of surfaces at least 6.5 m (part 3, `interchange-generator.test.ts`)
 - [x] A test finds no junction left where the T was, no delay charged at the joint, and a route for all four turns (part 3)
-- [x] A test with a building under the default level's ramp finds the other level offered, and a test with neither clear refuses with the reason (part 3, with a street part way between levels in the way)
+- [ ] A test with a building under the default level's ramp finds the other level offered, and a test with neither clear refuses with the reason (part 3 tests a street part way between levels in the way, on the ground and raised. A plan takes the buildings in its way and pays for them, so a building does not stop a level today: open to the project owner)
 - [x] A test of the same T on a through highway made of two one-way highways (part 3)
 - [x] Tests for the rule: the refusal with its reason through `BuildRoad`, `BuildRoadPair` and a plan's build, a highway joining another at a merge on its own carriageway still allowed (a 6-lane highway splitting into two one-way highways, a ramp), and an old save with a same-level junction loading and routing as before, with the bulldozer and the upgrade tool still working on its roads (part 1, `same-level-highways.test.ts`)
 - [x] A Playwright test draws a highway to another, takes "Make interchange", and builds the draft (part 2, `e2e/make-interchange.spec.ts`)

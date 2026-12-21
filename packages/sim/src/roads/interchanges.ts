@@ -693,10 +693,12 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   // A through highway built as a pair of one-way highways: the ending highway meets the near one, and the
   // ramps that serve the far side cross it to the far one, `far` metres beyond (M5.6-14).
   let far = 0;
+  let farSeg = -1;
   if (pair[0]) {
     const found = farCarriageway(net, j, n, e, noun);
     if (typeof found === "string") return found;
-    far = found;
+    far = found.far;
+    farSeg = found.seg;
   }
   const toWorld = (p: Pt): Pt => point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
 
@@ -752,9 +754,10 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const bWorld = norm(end.x - j.x, end.z - j.z);
 
   const right = options.loop === "right";
-  const width = Math.max(...j.through.map((s) => roadTypeOf(net, net.segType[s] ?? 0)?.width ?? 0));
+  // The widest road the ramps across pass over: on a pair, either carriageway.
+  const width = Math.max(...[...j.through, ...(farSeg >= 0 ? [farSeg] : [])].map((s) => roadTypeOf(net, net.segType[s] ?? 0)?.width ?? 0));
   const framed = right ? { x: -P.x, z: P.z } : P;
-  const laid = template === "trumpet" ? trumpetFrame(framed, leave, flat, across, width) : directionalFrame(framed, leave, flat, across, width);
+  const laid = template === "trumpet" ? trumpetFrame(framed, leave, flat, across, width, far > 0) : directionalFrame(framed, leave, flat, across, width, far > 0);
   if (typeof laid === "string") return laid;
   const ramps: Record<TrumpetRamp, Piece[]> = right
     ? {
@@ -878,31 +881,38 @@ function slip(P: Pt, f: Pt, side: -1 | 1, leave: number | undefined): { s: numbe
  * How far beyond the near carriageway, along -n, the far one of a pair of
  * one-way highways runs, where the ending highway of junction `j` meets the
  * near one: the nearest one-way highway at the junction's level within
- * `pairReach`, carrying traffic against e as the near one carries it along.
- * Or why there is none.
+ * `pairReach`, carrying traffic against e as the near one carries it along:
+ * that distance and the far one's segment there. Or why there is none.
  */
-function farCarriageway(net: RoadNetwork, j: InterchangeJunction, n: Pt, e: Pt, noun: string): number | string {
+function farCarriageway(net: RoadNetwork, j: InterchangeJunction, n: Pt, e: Pt, noun: string): { far: number; seg: number } | string {
   for (const s of j.through) {
     const c = chord(net, s);
     if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z <= 0) return `The one-way highway the ending highway meets carries traffic the wrong way for its side of the pair: ${noun} needs the carriageways the right way round`;
   }
   const reach = INTERCHANGE_BALANCE.trumpet.pairReach;
   const line = { ax: j.x, az: j.z, bx: j.x - reach * n.x, bz: j.z - reach * n.z };
+  // The nearest that could be the far carriageway: a one-way highway at the junction's level, running against e.
+  // A highway on another level, a two-way one or one running the same way, nearer, is passed over, not taken for it.
   let best: { t: number; seg: number } | null = null;
+  let sameWay = false;
   for (const seg of segmentsInBox(roadIndexOf(net), Math.min(line.ax, line.bx), Math.min(line.az, line.bz), Math.max(line.ax, line.bx), Math.max(line.az, line.bz), NETWORKS_ROAD)) {
     if (j.through.includes(seg) || seg === j.ending || !isSegment(net, seg) || net.segNetwork[seg] !== NETWORK_ROAD || kindOf(net, seg) !== "highway") continue;
+    if (!(roadTypeOf(net, net.segType[seg] ?? 0)?.oneWay ?? false) || flatLevel(net, seg) !== j.level) continue;
     const hit = crossingOf(line, chord(net, seg));
-    if (hit && hit.t > 0 && (best === null || hit.t < best.t)) best = { t: hit.t, seg };
+    if (!hit || hit.t <= 0) continue;
+    const c = chord(net, seg);
+    if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z >= 0) {
+      sameWay = true;
+      continue;
+    }
+    if (best === null || hit.t < best.t) best = { t: hit.t, seg };
   }
-  if (best === null) return `The through highway is one-way: ${noun} needs a two-way highway, or a pair of one-way highways within ${reach} m of each other`;
-  const c = chord(net, best.seg);
-  if (!(roadTypeOf(net, net.segType[best.seg] ?? 0)?.oneWay ?? false)) return `A two-way highway runs beside the one-way highway the ending highway meets: ${noun} needs a pair of one-way highways`;
-  if (flatLevel(net, best.seg) !== j.level) return `The far carriageway is not on the near one's level: ${noun} needs both at one level`;
-  if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z >= 0) return `The one-way highways beside each other carry traffic the same way: ${noun} needs a pair running opposite ways`;
-  return best.t * reach;
+  if (best === null && sameWay) return `The one-way highways beside each other carry traffic the same way: ${noun} needs a pair running opposite ways`;
+  if (best === null) return `The through highway is one-way: ${noun} needs a two-way highway, or a pair of one-way highways at one level within ${reach} m of each other`;
+  return { far: best.t * reach, seg: best.seg };
 }
 
-function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number): Record<TrumpetRamp, Piece[]> | string {
+function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number, pair: boolean): Record<TrumpetRamp, Piece[]> | string {
   const t = INTERCHANGE_BALANCE.trumpet;
   const r2 = Math.sqrt(0.5);
   const tan225 = Math.sqrt(2) - 1;
@@ -974,18 +984,20 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
   }
   outer.push({ from, to: { x: from.x + (-from.z / g.z) * g.x, z: 0 }, levels: [(outer[outer.length - 1] as Piece).levels[1], flat] });
 
-  // Ends on the through highway too close to one already there share it.
+  // Ends on the through highway too close to one already there share it. On a pair the far side's ramps end on
+  // the far carriageway, which has no node at the junction and shares none with the slip ramps.
   const apart = ROAD_BUILD.minLength + ROAD_BUILD.mergeDistance;
-  const nodes = [0];
-  const share = (x: number): number => {
+  const sharer = (nodes: number[]) => (x: number): number => {
     for (const n of nodes) if (Math.abs(n - x) < apart) return n;
     nodes.push(x);
     return x;
   };
+  const share = sharer([0]);
+  const shareFar = pair ? sharer([]) : share;
   const first = loop[0] as Piece;
-  first.from = { x: share(first.from.x), z: 0 };
+  first.from = { x: shareFar(first.from.x), z: 0 };
   const last = outer[outer.length - 1] as Piece;
-  last.to = { x: share(last.to.x), z: 0 };
+  last.to = { x: shareFar(last.to.x), z: 0 };
 
   // The slip ramps, on the near side, at 45 degrees off and on the through highway `leave` from P's foot.
   const exit = slip(P, fan(t.slipFan), -1, leave);
@@ -1022,7 +1034,7 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
  *           \    \ /    /
  *                 +  P
  */
-function directionalFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number): Record<TrumpetRamp, Piece[]> | string {
+function directionalFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number, pair: boolean): Record<TrumpetRamp, Piece[]> | string {
   const t = INTERCHANGE_BALANCE.trumpet;
   const dt = INTERCHANGE_BALANCE.directionalT;
   const r2 = Math.sqrt(0.5);
@@ -1116,12 +1128,15 @@ function directionalFrame(P: Pt, leave: number | undefined, flat: string, across
   };
   const exitDown = farExit[farExit.length - 1] as Piece;
   const exitAt = (farExit[0] as Piece).from.x;
-  if (Math.abs(exitAt) < apart) move(farExit, exitDown, apart - exitAt);
   const entryDown = farEntry[0] as Piece;
   const entryAt = (farEntry[farEntry.length - 1] as Piece).to.x;
-  if (Math.abs(entryAt) < apart) move(farEntry, entryDown, -apart - entryAt);
-  share((farExit[0] as Piece).from.x);
-  share((farEntry[farEntry.length - 1] as Piece).to.x);
+  // On a pair the sweeping ramps end on the far carriageway, which has no node at the junction and shares none with the slip ramps.
+  if (!pair) {
+    if (Math.abs(exitAt) < apart) move(farExit, exitDown, apart - exitAt);
+    if (Math.abs(entryAt) < apart) move(farEntry, entryDown, -apart - entryAt);
+    share((farExit[0] as Piece).from.x);
+    share((farEntry[farEntry.length - 1] as Piece).to.x);
+  }
   // Every two ramps at P the junction's smallest angle apart, after any move.
   const ways = [exitDown.control, entryDown.control, exit.k, entry.k].map((k) => norm((k?.x ?? 0) - P.x, (k?.z ?? 0) - P.z));
   for (let i = 0; i < ways.length; i++) {
