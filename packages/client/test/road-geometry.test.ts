@@ -42,6 +42,8 @@ import {
   buildStreetChunk,
   chunkAt,
   crossingsOf,
+  goreChevrons,
+  goreOutline,
   isRaised,
   linearRgb,
   junctionAt,
@@ -1380,7 +1382,7 @@ describe("a ramp leaving a highway along its length", () => {
   const x = 4300;
   const z = 4500;
   /** A highway across the flat square at `level`, and a highway ramp off its south side from `level` to `toLevel`. */
-  function diverge(level: string, toLevel: string): { net: RoadNetwork; node: number; ramp: number } {
+  function diverge(level: string, toLevel: string, joins = false): { net: RoadNetwork; node: number; ramp: number } {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
@@ -1392,7 +1394,9 @@ describe("a ramp leaving a highway along its length", () => {
     };
     send([x - 150, z], [x + 250, z], "highway", level, level);
     // About 34 degrees off the highway, as the diamond interchange's ramps leave it.
-    send([x, z], [x + 150, z + 100], "highwayRamp", level, toLevel);
+    // Or one joining it from the south-west, at the same angle.
+    if (joins) send([x - 150, z + 100], [x, z], "highwayRamp", toLevel, level);
+    else send([x, z], [x + 150, z + 100], "highwayRamp", level, toLevel);
     const net = state.roads;
     let node = -1;
     for (let n = 0; n < net.nodeX.length; n++) if (net.nodeX[n] === x && net.nodeZ[n] === z) node = n;
@@ -1466,19 +1470,81 @@ describe("a ramp leaving a highway along its length", () => {
     for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
     const edge = highwayEdge();
     /** How many of the points along the opening, on the line `edge` metres to `side`, are painted, out of how many. */
-    const painted = (side: number): [number, number] => {
+    const painted = (side: number, from = g.open[0] + 0.5, to = g.open[1] - 0.5): [number, number] => {
       let on = 0;
       let all = 0;
-      for (let px = x + g.open[0] + 0.5; px < x + g.open[1] - 0.5; px += 0.25, all++) if (tris.some((t) => inside(t, px, z + side * edge))) on++;
+      for (let px = x + from; px < x + to; px += 0.25, all++) if (tris.some((t) => inside(t, px, z + side * edge))) on++;
       return [on, all];
     };
-    // The ramp leaves to the south (+z): its side is dashed, painted in part.
-    const [south, points] = painted(1);
-    expect(points).toBeGreaterThan(20);
-    expect(south).toBeGreaterThan(0);
-    expect(south).toBeLessThan(points * 0.6);
+    // The ramp leaves to the south (+z): its side is dashed, painted in part, up to the painted gore's tip, where the
+    // ramp's line meets it and it runs on solid along the gore (#828).
+    const tip = (goreOutline(net, junctionAt(net, node) as NonNullable<ReturnType<typeof junctionAt>>, g)?.tip.x ?? x) - x;
+    expect(tip).toBeGreaterThan(g.open[0] + 5);
+    const dashed = painted(1, g.open[0] + 0.5, tip - 0.5);
+    expect(dashed[1]).toBeGreaterThan(20);
+    expect(dashed[0]).toBeGreaterThan(0);
+    expect(dashed[0]).toBeLessThan(dashed[1] * 0.6);
+    const solid = painted(1, tip + 0.25, g.open[1] - 0.5);
+    expect(solid[0]).toBe(solid[1]);
     // The north edge line runs on solid.
-    expect(painted(-1)[0]).toBe(points);
+    const north = painted(-1);
+    expect(north[0]).toBe(north[1]);
+  });
+
+  /** The painted gore of the one ramp at the diverge's node, and the markings drawn there. */
+  function paintedGore(joins: boolean) {
+    const { net, node, ramp } = diverge("ground", "ground", joins);
+    const j = junctionAt(net, node);
+    const g = j?.gores?.[0];
+    if (!j || !g) throw new Error("no gore");
+    const outline = goreOutline(net, j, g);
+    if (!outline) throw new Error("no painted gore");
+    const { positions: p, indices } = buildRoadChunk(net, terrain, chunkAt(x, z), roadSegmentsAt(net, node), [node]).markings;
+    const tris: number[][] = [];
+    for (let k = 0; k < indices.length; k += 3) tris.push([0, 1, 2].flatMap((v) => [p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0]));
+    return { net, ramp, g, outline, painted: (px: number, pz: number) => tris.some((t) => inside(t, px, pz)) };
+  }
+
+  it.each([
+    ["leaves", false],
+    ["joins", true],
+  ])("paints the gore where a ramp %s the highway: its two edge lines meeting at a tip, and chevrons between", (_, joins) => {
+    const { g, outline, painted } = paintedGore(joins);
+    const { tip, cut, nose, edge } = outline;
+    expect(outline.leaves).toBe(!joins);
+    // The ramp's cut corner on the highway's kerb is the nose; its edge line on that side starts in from it.
+    expect(nose.x).toBeCloseTo(g.points[g.points.length - 2] ?? 0, 6);
+    expect(nose.z).toBeCloseTo(z + roadType("highway").width / 2, 3);
+    const rampInset = roadType("highwayRamp").width / 2 - Math.max(...paintFor(roadType("highwayRamp")).filter((q) => q.role === "edge").map((q) => Math.abs(q.offset)));
+    expect(Math.hypot(cut.x - nose.x, cut.z - nose.z)).toBeLessThanOrEqual(rampInset + 1e-6);
+    // The tip lies on the highway's south edge line, back toward the node from the nose, and the edge abreast of the nose.
+    expect(tip.z).toBeCloseTo(z + highwayEdge(), 2);
+    expect(edge.z).toBeCloseTo(z + highwayEdge(), 2);
+    expect(edge.x).toBeCloseTo(nose.x, 2);
+    expect(Math.abs(tip.x - x)).toBeLessThan(Math.abs(nose.x - x));
+    // The lines are painted: along the ramp's carried back, and the highway's along the gore.
+    for (const s of [0.25, 0.5, 0.75]) {
+      expect(painted(tip.x + (cut.x - tip.x) * s, tip.z + (cut.z - tip.z) * s)).toBe(true);
+      expect(painted(tip.x + (edge.x - tip.x) * s, tip.z + (edge.z - tip.z) * s)).toBe(true);
+    }
+    // Chevrons fill it, each arm painted along its middle.
+    const arms = goreChevrons(outline);
+    expect(arms.length).toBeGreaterThanOrEqual(2);
+    for (const [a, b] of arms) expect(painted((a.x + b.x) / 2, (a.z + b.z) / 2)).toBe(true);
+  });
+
+  it("points each chevron at the traffic coming: back to the tip where the ramp leaves, toward the cut where it joins", () => {
+    for (const joins of [false, true]) {
+      const { outline } = paintedGore(joins);
+      const { tip } = outline;
+      for (const [a, b] of goreChevrons(outline)) {
+        const from = Math.hypot(a.x - tip.x, a.z - tip.z);
+        const to = Math.hypot(b.x - tip.x, b.z - tip.z);
+        // An arm runs from its point: away from the tip where the ramp leaves, toward it where it joins.
+        if (joins) expect(to).toBeLessThan(from);
+        else expect(to).toBeGreaterThan(from);
+      }
+    }
   });
 
   it("follows a curved ramp's kerbs to where they leave the highway", () => {

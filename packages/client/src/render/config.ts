@@ -421,6 +421,13 @@ export const ROADS = {
      */
     channel: 2,
     /**
+     * The painted gore where a road with edge lines leaves or joins a highway (#828): the wedge between the through
+     * road's edge line and the narrow road's, carried back from the narrow road's cut at most `reach` metres until the
+     * two meet, outlined in white and filled with chevrons (MUTCD 3B.24) `width` wide, `spacing` metres apart along its
+     * middle from `first` metres past the tip, each arm `angle` radians off that middle.
+     */
+    gore: { reach: 120, width: 0.4, spacing: 3, first: 1.5, angle: Math.PI / 4 },
+    /**
      * Yield teeth where a road joins a ring (MUTCD 3B.16, #828): white triangles `base` wide and `depth` long, `gap`
      * apart, across each lane `laneWidth` wide that brings traffic in, their points toward that traffic.
      */
@@ -932,7 +939,7 @@ export const VISUAL_FEATURES = {
   terrain: "low",
   /** Road surfaces, bridges, and the city band's lines. */
   roads: "low",
-  /** Lane markings, one-way arrows and zebra crossings, in the street and low district bands. */
+  /** Lane markings, one-way arrows and zebra crossings, in the street and low district bands, and the chevrons in a ramp's gore (#828), flat paint at every preset. */
   roadMarkings: "low",
   /** Rounded kerbs and tapers where roads meet. */
   roadKerbs: "low",

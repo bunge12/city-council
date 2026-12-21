@@ -11,7 +11,7 @@
 import { buildingInfo, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
 import { isSegment } from "../packages/sim/src/roads/network";
 import { CONSTRUCTION } from "../packages/client/src/render/config";
-import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, MIXED_STREET, ROUNDABOUT, SEED } from "./look-lab-city";
+import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, INTERCHANGE, MIXED_STREET, ROUNDABOUT, SEED } from "./look-lab-city";
 
 export type Vec3 = readonly [number, number, number];
 
@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout", "interchange"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -166,6 +166,14 @@ export function labCityScenes(state: SimState): LabScene[] {
       cameras: [
         camera("street", "From the south-east, 25 m up, across one street at the ring and its island", ROUNDABOUT.x + 70, ROUNDABOUT.z + 55, 25, ROUNDABOUT.x, ROUNDABOUT.z),
         camera("district", "400 m up from the south, the ring and its four streets", ROUNDABOUT.x, ROUNDABOUT.z + 300, 400, ROUNDABOUT.x, ROUNDABOUT.z),
+      ],
+    },
+    {
+      name: "interchange",
+      about: "A trumpet from the interchange generator where a highway ends on another: chevrons painted in each ramp's gore, the ground inside its loop and between its ramps, and the ramps' decks over the highway (M5.6-17)",
+      cameras: [
+        camera("street", "From the south-west, 20 m up and 50 m off, the painted gore where a ramp leaves the highway", INTERCHANGE.x - 370, INTERCHANGE.z + 45, 20, INTERCHANGE.x - 330, INTERCHANGE.z + 15),
+        camera("district", "550 m up from the south, the trumpet's loop, its ramps and the two highways", INTERCHANGE.x - 50, INTERCHANGE.z + 600, 550, INTERCHANGE.x - 50, INTERCHANGE.z + 50),
       ],
     },
   ];

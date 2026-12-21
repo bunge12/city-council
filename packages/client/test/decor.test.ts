@@ -43,6 +43,30 @@ describe("decoration placement", () => {
     expect(a.grass.data).toEqual(b.grass.data);
   });
 
+  it("keeps each tree and tuft of grass in the chunk it stands in, whose road mask covers it (#828)", () => {
+    // A jitter cell across a chunk's edge is rolled by the chunks either side; before, the chunk it started in kept a
+    // tree up to a cell past its edge, where its mask has nothing, so it stood on a road along the chunk line.
+    const size = 500;
+    let outside = 0;
+    let trees = 0;
+    for (const [ci, cj] of [[11, 5], [12, 5], [11, 6], [12, 6]] as const) {
+      const d = placeDecor(terrain, ci, cj);
+      for (const p of [...instances(d.broadleaf), ...instances(d.conifer), ...instances(d.grass)]) {
+        if (p.x < ci * size || p.x >= (ci + 1) * size || p.z < cj * size || p.z >= (cj + 1) * size) outside++;
+      }
+      trees += d.broadleaf.count + d.conifer.count;
+    }
+    expect(trees).toBeGreaterThan(100);
+    expect(outside).toBe(0);
+    // A cell across the line x = 6000 is rolled from both sides and kept once.
+    const west = placeDecor(terrain, 11, 5);
+    const east = placeDecor(terrain, 12, 5);
+    const near = (d: ReturnType<typeof placeDecor>) => [...instances(d.broadleaf), ...instances(d.conifer)].filter((p) => Math.abs(p.x - 6000) < DECOR.trees.cell);
+    const keys = [...near(west), ...near(east)].map((p) => `${p.x},${p.z}`);
+    expect(keys.length).toBeGreaterThan(0);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("places different decoration for a different seed", () => {
     const other = generateTerrain(2);
     const a = wholeMap(terrain).reduce((n, d) => n + d.broadleaf.count + d.conifer.count, 0);
