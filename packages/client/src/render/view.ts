@@ -7,10 +7,8 @@
 // sim. It reads the mirror; it does not drive the sim.
 
 import {
-  BufferAttribute,
-  BufferGeometry,
   Frustum,
-  LOD,
+  type LOD,
   Matrix4,
   Group,
   Mesh,
@@ -22,7 +20,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
-import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, LOD_HYSTERESIS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -55,8 +53,9 @@ import { framePixelRatio, type Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
 import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
-import { buildChunk, chunkCentre, chunksPerSide, surfaceHeightAt, type ChunkGeometry } from "./terrain-chunks";
-import { SURFACE_HEIGHT_ATTRIBUTE, createTerrainMaterial } from "./terrain-material";
+import { surfaceHeightAt } from "./terrain-chunks";
+import { createTerrainLods } from "./terrain-lod";
+import { createTerrainMaterial } from "./terrain-material";
 
 export type { Backend } from "./config";
 
@@ -453,49 +452,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     dirty = true;
     terrainRoot?.dispose();
     const material = createTerrainMaterial(terrain);
-    const per = chunksPerSide(terrain);
-    const lods: LOD[] = [];
-    const geometries: BufferGeometry[] = [];
-    // All terrain meshes retire together. Share one immutable index buffer per
-    // resolution for this map, keeping only the vertex data local to a chunk.
-    const grids = new Map<number, { indices: ChunkGeometry["indices"]; attribute: BufferAttribute }>();
-    for (let cj = 0; cj < per; cj++) {
-      for (let ci = 0; ci < per; ci++) {
-        const lod = new LOD();
-        const c = chunkCentre(ci, cj);
-        lod.position.set(c.x, 0, c.z);
-        lod.name = `chunk ${ci},${cj}`;
-        for (const level of TERRAIN_LODS) {
-          let grid = grids.get(level.segments);
-          const g = buildChunk(terrain, ci, cj, level.segments, grid?.indices);
-          if (!grid) {
-            grid = { indices: g.indices, attribute: new BufferAttribute(g.indices, 1) };
-            grids.set(level.segments, grid);
-          }
-          const geometry = new BufferGeometry();
-          geometry.setAttribute("position", new BufferAttribute(g.positions, 3));
-          geometry.setAttribute("normal", new BufferAttribute(g.normals, 3));
-          geometry.setAttribute(SURFACE_HEIGHT_ATTRIBUTE, new BufferAttribute(g.surfaceHeights, 1));
-          geometry.setIndex(grid.attribute);
-          geometry.computeBoundingSphere();
-          geometries.push(geometry);
-          const mesh = new Mesh(geometry, material);
-          // Terrain takes shadows but casts none: it would shade itself in stripes.
-          mesh.receiveShadow = true;
-          // The LOD sits at the chunk centre so its distance test works; the
-          // mesh undoes that offset. c + (-c) is exactly 0, so every chunk's
-          // world matrix is exactly the identity (see terrain-chunks.ts).
-          mesh.position.set(-c.x, 0, -c.z);
-          mesh.updateMatrix();
-          mesh.matrixAutoUpdate = false;
-          lod.addLevel(mesh, level.from, LOD_HYSTERESIS);
-        }
-        lod.updateMatrix();
-        lod.matrixAutoUpdate = false;
-        lods.push(lod);
-        scene.add(lod);
-      }
-    }
+    const chunks = createTerrainLods(terrain, material);
+    const { lods } = chunks;
+    for (const lod of lods) scene.add(lod);
 
     // The water plane, with a mesh for each preset's water (M5.5-06): the one the preset on screen draws is shown.
     const water = createWater(terrain, backend);
@@ -579,7 +538,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         props.dispose();
         roads.dispose();
         for (const lod of lods) scene.remove(lod);
-        for (const g of geometries) g.dispose();
+        chunks.dispose();
         water.dispose();
         material.dispose();
         terrainRoot?.faded?.dispose();
