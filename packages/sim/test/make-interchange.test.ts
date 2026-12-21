@@ -32,6 +32,7 @@ import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
 import fixtureJson from "./fixtures/replay/make-interchange.json";
+import levelsFixtureJson from "./fixtures/replay/make-interchange-levels.json";
 import { expectReplay, type ReplayFixture } from "./replay-helper";
 
 const [X, Z] = [5500, 1500];
@@ -232,5 +233,104 @@ describe("replay fixture make-interchange", () => {
 
   it("matches the same commands played live", () => {
     expect(hashState(playSession())).toBe((fixtureJson as ReplayFixture).hash);
+  });
+});
+
+// Under, over and a pair (M5.6-14's third part): a raised highway with a new one drawn to end on it at its level, its
+// trumpet passing over; and a pair of one-way highways on the ground with a new highway ending on the near one, its
+// trumpet passing under, each ramp on the carriageway its traffic uses.
+const RAISED_Z = Z;
+const PAIR_Z = Z + 2600;
+const PAIR_GAP = 6;
+const PAIR_NEAR = PAIR_GAP / 2 + 6;
+
+/** The raised through highway, on elevated level 1 for 3,000 m, climbing from the ground at each end. */
+function raisedThrough(state: SimState): void {
+  ok(state, command("BuildRoad", { from: { x: X - 1900, z: RAISED_Z }, to: { x: X - 1500, z: RAISED_Z }, type: "highway", level: "ground", toLevel: "elevated1" }));
+  ok(state, command("BuildRoad", { from: { x: X - 1500, z: RAISED_Z }, to: { x: X + 1500, z: RAISED_Z }, type: "highway", level: "elevated1", toLevel: "elevated1" }));
+  ok(state, command("BuildRoad", { from: { x: X + 1500, z: RAISED_Z }, to: { x: X + 1900, z: RAISED_Z }, type: "highway", level: "elevated1", toLevel: "ground" }));
+}
+
+/** A new raised highway from the ground 1,100 m north, climbing, then on elevated level 1 to the raised through highway. */
+const raisedRoad = (): BuildRoadPayload => ({ from: { x: X, z: RAISED_Z + 1100 }, to: { x: X, z: RAISED_Z }, type: "highway", level: "ground", toLevel: "elevated1" });
+
+/** The pair: two one-way highways west to east, PAIR_GAP apart, the near one to the north. */
+function pairThrough(state: SimState): void {
+  ok(state, command("BuildRoadPair", { from: { x: X - 1500, z: PAIR_Z }, to: { x: X + 1500, z: PAIR_Z }, type: "highwayOneWay", gap: PAIR_GAP }));
+}
+
+const pairRoad = (): BuildRoadPayload => ({ from: { x: X, z: PAIR_Z + PAIR_NEAR + 1100 }, to: { x: X, z: PAIR_Z + PAIR_NEAR }, type: "highway" });
+
+describe("Make interchange on a raised highway and on a pair of one-way highways", () => {
+  it.each(["over", "under"] as const)("drafts a trumpet %s a raised highway for a new raised one, and builds it", (cross) => {
+    const state = credited(funded(createBareState(2026)));
+    raisedThrough(state);
+    expect(run(state, command("BuildRoad", raisedRoad()))).toEqual({ ok: false, reason: SAME_LEVEL_HIGHWAYS });
+    const d = draft(state, raisedRoad(), { cross });
+    expect(d.cross).toBe(cross);
+    expect(d.crosses).toEqual({ over: null, under: null });
+    expect(d.items.some((i) => i.kind === "road" && i.levels?.[0] === (cross === "over" ? "elevated2" : "ground") && i.levels[1] === i.levels[0] && i.type === "highwayRamp")).toBe(true);
+    buildDraft(state, d);
+  });
+
+  it.each(["over", "under"] as const)("drafts a trumpet %s a pair for a new highway ending on the near one, and builds it", (cross) => {
+    const state = credited(funded(createBareState(2026)));
+    pairThrough(state);
+    expect(run(state, command("BuildRoad", pairRoad()))).toEqual({ ok: false, reason: SAME_LEVEL_HIGHWAYS });
+    const d = draft(state, pairRoad(), { cross });
+    expect(d.cross).toBe(cross);
+    buildDraft(state, d);
+  });
+});
+
+/** The levels fixture's session: the raised trumpet passing over, then the pair's passing under, each as the client sends it. */
+function playLevelsSession(): SimState {
+  seq = 0;
+  const state = createState(2026);
+  fundCity(state, FIXTURE_TREASURY);
+  creditMilestones(state);
+  const at = (tick: number) => {
+    while (state.tick < tick) step(state);
+  };
+  raisedThrough(state);
+  pairThrough(state);
+  at(10);
+  const raised = draft(state, raisedRoad(), { cross: "over" });
+  ok(state, command("CreatePlan", { name: "Trumpet interchange 1", items: raised.items }));
+  ok(state, command("BuildPlan", { plan: state.plans.planFlags.length - 1 }));
+  at(20);
+  const paired = draft(state, pairRoad(), { cross: "under" });
+  ok(state, command("CreatePlan", { name: "Trumpet interchange 2", items: paired.items }));
+  ok(state, command("BuildPlan", { plan: state.plans.planFlags.length - 1 }));
+  at(30);
+  return state;
+}
+
+/** Records the fixture again: `WRITE_MAKE_INTERCHANGE_FIXTURE=1 pnpm exec vitest run test/make-interchange.test.ts -t "replay fixture"`. */
+function writeLevelsFixture(): void {
+  const state = playLevelsSession();
+  const out: ReplayFixture = {
+    description:
+      "Make interchange over and under on seed 2026 (M5.6-14, #825). p1 builds a highway on elevated level 1 and a pair of one-way highways on the ground. A new raised highway drawn to end on the raised one becomes a trumpet whose ramps pass over it on elevated level 2; a new highway drawn to end on the pair's near carriageway becomes a trumpet whose ramps pass under both carriageways in tunnels, its far ramps on the far one. Each is built from one plan.",
+    seed: 2026,
+    untilTick: state.tick,
+    log: state.log,
+    balance: BALANCE_STAMP,
+    hash: hashState(state),
+    treasury: FIXTURE_TREASURY,
+    credited: true,
+  };
+  writeFileSync(new URL("./fixtures/replay/make-interchange-levels.json", import.meta.url), JSON.stringify(out, null, 2) + "\n");
+}
+
+describe("replay fixture make-interchange-levels", () => {
+  it("replays to its recorded hash", () => {
+    if (process.env["WRITE_MAKE_INTERCHANGE_FIXTURE"]) writeLevelsFixture();
+    const state = expectReplay(levelsFixtureJson as ReplayFixture);
+    expect(state.log.map((e) => e.type)).toEqual(["BuildRoad", "BuildRoad", "BuildRoad", "BuildRoadPair", "CreatePlan", "BuildPlan", "CreatePlan", "BuildPlan"]);
+  });
+
+  it("matches the same commands played live", () => {
+    expect(hashState(playLevelsSession())).toBe((levelsFixtureJson as ReplayFixture).hash);
   });
 });

@@ -31,6 +31,9 @@ import {
 import { findRoute, routingGraphOf } from "../src/roads/routing";
 import { NONE, isNode, isSegment, nodeIdLimit, segmentsAt, type RoadNetwork } from "../src/roads/network";
 import { roadTypeOf } from "../src/roads/types";
+import { junctionDelaySeconds, junctionTypeOf } from "../src/roads/junctions";
+import { heightAlong, segmentShape } from "../src/roads/levels";
+import { segmentQuad } from "../src/roads/curve";
 import { nextInt } from "../src/rng";
 
 import { diamondInterchange } from "../src/roads/interchange";
@@ -446,9 +449,11 @@ interface Tee {
   /** Degrees from the through highway (drawn west to east) to the ending one. */
   angle: number;
   /** The level both are at. */
-  level?: "ground" | "elevated1";
+  level?: "ground" | "elevated1" | "elevated2";
   /** How far the ending highway runs from the junction at that level, metres. */
   length?: number;
+  /** For a through highway built as a pair of one-way highways on the ground, the gap between them, metres; `swap` as `BuildRoadPair`'s. */
+  pair?: { gap: number; swap?: boolean };
   /** A control point offset across the through highway's middle, for a curved one. */
   bend?: number;
 }
@@ -459,25 +464,30 @@ interface Tee {
  * that level. A raised one climbs from the ground 400 m further out.
  */
 function tee(layout: Tee, state: SimState = city()): SimState {
-  const { angle, level = "ground", length = 1200, bend = 0 } = layout;
+  const { angle, level = "ground", length = 1200, bend = 0, pair } = layout;
   const rad = (angle * Math.PI) / 180;
   const [bx, bz] = [Math.cos(rad), Math.sin(rad)];
   const at = (u: number, dx: number, dz: number) => ({ x: Math.round(X + u * dx), z: Math.round(Z + u * dz) });
   const build = (from: { x: number; z: number }, to: { x: number; z: number }, la: string, lb: string, control?: { x: number; z: number }) =>
     ok(state, command("BuildRoad", { from, to, type: "highway", level: la, toLevel: lb, ...(control ? { control } : {}) }), `the highway from ${from.x},${from.z} to ${to.x},${to.z}`);
-  if (level === "ground") build(at(-1500, 1, 0), at(1500, 1, 0), "ground", "ground", bend ? { x: X, z: Z + bend } : undefined);
+  if (pair) ok(state, command("BuildRoadPair", { from: at(-1500, 1, 0), to: at(1500, 1, 0), type: "highwayOneWay", gap: pair.gap, swap: pair.swap ?? false }), "the pair");
+  else if (level === "ground") build(at(-1500, 1, 0), at(1500, 1, 0), "ground", "ground", bend ? { x: X, z: Z + bend } : undefined);
   else {
     build(at(-1900, 1, 0), at(-1500, 1, 0), "ground", level);
     build(at(-1500, 1, 0), at(1500, 1, 0), level, level, bend ? { x: X, z: Z + bend } : undefined);
     build(at(1500, 1, 0), at(1900, 1, 0), level, "ground");
   }
-  // A curved through highway's middle is bend / 2 off the straight line.
-  const foot = (u: number) => ({ x: Math.round(X + u * bx), z: Math.round(Z + bend / 2 + u * bz) });
+  // A curved through highway's middle is bend / 2 off the straight line; on a pair, the ending highway meets the near one.
+  const near = pair ? pair.gap / 2 + PAIR_WIDTH / 2 : bend / 2;
+  const foot = (u: number) => ({ x: Math.round(X + u * bx), z: Math.round(Z + near + u * bz) });
   // The highway ending on the other at one level stands only in a city saved before M5.6-14.
   beforeTheRule(() => build(foot(0), foot(length), level, level));
   if (level !== "ground") build(foot(length), foot(length + 400), level, "ground");
   return state;
 }
+
+/** A one-way highway's width, metres. */
+const PAIR_WIDTH = ROAD_TYPES.find((t) => t.id === "highwayOneWay")?.width ?? 0;
 
 /** Builds a trumpet's draft and checks every turn it promises routes: each way along the through highway onto the ending one, and back. */
 function buildTrumpet(state: SimState, d: InterchangeDraft, angle: number, level = "ground"): void {
@@ -552,7 +562,7 @@ describe("a trumpet drafted where a highway ends on another", () => {
     expect(run(state, command("CreateRoadType", { name: "Wide one-way highway", class: "medium", slots: ["shoulder", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "highwayLane-forward", "shoulder"] }))).toEqual({ ok: true });
     ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
     ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "custom:1" }));
-    expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "A trumpet needs two-way highways: its ramps serve both directions" });
+    expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "A trumpet needs a two-way ending highway: its ramps serve both directions" });
     const close = draftInterchange(tee({ angle: 60 }), X, Z, { template: "trumpet", land: 150 });
     expect(close.ok ? "" : close.reason).toMatch(/must be cut back at least \d+ m from the through highway/);
   });
@@ -646,6 +656,208 @@ describe("a trumpet's options", () => {
     expect(draftInterchange(state, X, Z, { keep: [] })).toEqual({ ok: false, reason: "A trumpet needs at least one ramp" });
     const diamond = draftInterchange(state, X, Z, { template: "diamond" });
     expect(diamond.ok).toBe(false);
+  });
+});
+
+/**
+ * The least height between the surfaces of any two road pieces of `net`
+ * that cross in plan without sharing a node, metres, sampling each curve in
+ * 48 straight parts: Infinity where none cross.
+ */
+function leastClearance(state: SimState): number {
+  const net = state.roads;
+  const terrain = terrainOf(state.seed);
+  const parts = 48;
+  const lines: { seg: number; u0: number; u1: number; ax: number; az: number; bx: number; bz: number }[] = [];
+  for (let seg = 0; seg < net.segType.length; seg++) {
+    if (!isSegment(net, seg)) continue;
+    const q = segmentQuad(net, seg);
+    const at = (u: number) => ({ x: (1 - u) * (1 - u) * q.ax + 2 * (1 - u) * u * q.cx + u * u * q.bx, z: (1 - u) * (1 - u) * q.az + 2 * (1 - u) * u * q.cz + u * u * q.bz });
+    for (let k = 0; k < parts; k++) {
+      const a = at(k / parts);
+      const b = at((k + 1) / parts);
+      lines.push({ seg, u0: k / parts, u1: (k + 1) / parts, ax: a.x, az: a.z, bx: b.x, bz: b.z });
+    }
+  }
+  let least = Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    const p = lines[i] as (typeof lines)[number];
+    for (let k = i + 1; k < lines.length; k++) {
+      const q = lines[k] as (typeof lines)[number];
+      if (p.seg === q.seg) continue;
+      const shared = [net.segA[p.seg], net.segB[p.seg]].some((n) => n === net.segA[q.seg] || n === net.segB[q.seg]);
+      if (shared) continue;
+      const rx = p.bx - p.ax;
+      const rz = p.bz - p.az;
+      const sx = q.bx - q.ax;
+      const sz = q.bz - q.az;
+      const den = rx * sz - rz * sx;
+      if (den === 0) continue;
+      const t = ((q.ax - p.ax) * sz - (q.az - p.az) * sx) / den;
+      const u = ((q.ax - p.ax) * rz - (q.az - p.az) * rx) / den;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      const hp = heightAlong(terrain, segmentShape(net, p.seg), p.u0 + t * (p.u1 - p.u0));
+      const hq = heightAlong(terrain, segmentShape(net, q.seg), q.u0 + u * (q.u1 - q.u0));
+      least = Math.min(least, Math.abs(hp - hq));
+    }
+  }
+  return least;
+}
+
+/** The levels the ramps of draft `d` take across the through highway: the level of each piece that runs level and is not at `flat`. */
+const acrossLevels = (d: InterchangeDraft, flat: string): string[] => [
+  ...new Set(d.items.flatMap((i) => (i.kind === "road" && i.type === "highwayRamp" && i.levels && i.levels[0] === i.levels[1] && i.levels[0] !== flat ? [i.levels[0]] : []))),
+];
+
+describe("a trumpet's level across the through highway (M5.6-14)", () => {
+  it.each([
+    ["ground", "over", "elevated1"],
+    ["ground", "under", "tunnel"],
+    ["elevated1", "under", "ground"],
+    ["elevated1", "over", "elevated2"],
+    ["elevated2", "under", "elevated1"],
+  ] as const)("on %s, %s: its ramps cross at %s, every turn routes and every crossing clears", (level, cross, across) => {
+    const state = tee({ angle: 90, level });
+    const d = draft(state, { cross });
+    expect(d.cross).toBe(cross);
+    expect(acrossLevels(d, level)).toEqual([across]);
+    buildTrumpet(state, d, 90, level);
+    expect(leastClearance(state)).toBeGreaterThanOrEqual(6.5);
+  });
+
+  it.each(["trumpet", "directionalT"] as const)("goes over on the ground and under a raised highway by default, and says each way clears: %s", (template) => {
+    const ground = draft(tee({ angle: 90 }), { template });
+    expect(ground.cross).toBe("over");
+    expect(ground.crosses).toEqual({ over: null, under: null });
+    const raised = draft(tee({ angle: 90, level: "elevated1" }), { template });
+    expect(raised.cross).toBe("under");
+    expect(raised.crosses).toEqual({ over: null, under: null });
+  });
+
+  it("goes under at elevated level 2, and says nothing is built above it", () => {
+    const state = tee({ angle: 90, level: "elevated2" });
+    const d = draft(state);
+    expect(d.cross).toBe("under");
+    expect(d.crosses?.over).toBe("Nothing is built above elevated level 2: a trumpet's ramps can only pass under the highway");
+    expect(draftInterchange(state, X, Z, { cross: "over" })).toEqual({ ok: false, reason: "Nothing is built above elevated level 2: a trumpet's ramps can only pass under the highway" });
+    const directional = draft(state, { template: "directionalT" });
+    expect(acrossLevels(directional, "elevated2")).toEqual(["elevated1"]);
+    buildTrumpet(state, directional, 90, "elevated2");
+    expect(leastClearance(state)).toBeGreaterThanOrEqual(6.5);
+  });
+
+  it("refuses highways meeting in a tunnel, with the reason", () => {
+    const state = city();
+    beforeTheRule(() => {
+      ok(state, command("BuildRoad", { from: { x: X - 1900, z: Z }, to: { x: X - 1500, z: Z }, type: "highway", level: "ground", toLevel: "tunnel" }));
+      ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway", level: "tunnel", toLevel: "tunnel" }));
+      ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "highway", level: "tunnel", toLevel: "tunnel" }));
+    });
+    expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "The highways meet in a tunnel: a trumpet's ramps cannot cross a highway there" });
+  });
+
+  it("offers the other way where a road stands in the way of the default one, and refuses with the reason where neither clears", () => {
+    // Where the default trumpet's loop crosses to the near side, 30 m out on the far side: a street climbing to elevated level 1
+    // passes too close under the ramp that goes over, and one dropping to a tunnel too close over the ramp that goes under.
+    const probe = draft(tee({ angle: 90 }));
+    const xs = probe.items.flatMap((i) => (i.kind === "road" && i.levels?.[0] === "elevated1" && i.levels[1] === "elevated1" && i.from.x === i.to.x ? [i.from.x] : []));
+    expect(xs).toHaveLength(2);
+    // A short street, one ramp from the ground, half way between levels where the loop's ramp crosses it.
+    const x0 = Math.min(...xs);
+    const street = (state: SimState, z: number, to: "elevated1" | "tunnel") => ok(state, command("BuildRoad", { from: { x: x0 - 40, z }, to: { x: x0 + 40, z }, type: "street", level: "ground", toLevel: to }));
+    const blocked = tee({ angle: 90 });
+    street(blocked, Z - 30, "elevated1");
+    const d = draft(blocked);
+    expect(d.cross).toBe("under");
+    expect(d.crosses?.over).toMatch(/cannot be built: /);
+    expect(d.crosses?.under).toBeNull();
+    buildTrumpet(blocked, d, 90);
+
+    // Raised, the default is under, at ground level: a street climbing there takes it, and the ramps go over instead.
+    const raised = tee({ angle: 90, level: "elevated1" });
+    const rx = Math.min(...draft(raised).items.flatMap((i) => (i.kind === "road" && i.levels?.[0] === "ground" && i.levels[1] === "ground" && i.from.x === i.to.x ? [i.from.x] : [])));
+    ok(raised, command("BuildRoad", { from: { x: rx - 40, z: Z - 30 }, to: { x: rx + 40, z: Z - 30 }, type: "street", level: "ground", toLevel: "elevated1" }));
+    const up = draft(raised);
+    expect(up.cross).toBe("over");
+    expect(up.crosses?.under).toMatch(/cannot be built: /);
+    buildTrumpet(raised, up, 90, "elevated1");
+
+    const neither = tee({ angle: 90 });
+    street(neither, Z - 30, "elevated1");
+    street(neither, Z - 45, "tunnel");
+    const refused = draftInterchange(neither, X, Z);
+    expect(refused.ok ? "" : refused.reason).toMatch(/cannot be built: /);
+    expect(draftInterchange(neither, X, Z, { cross: "under" }).ok).toBe(false);
+  });
+
+  it("leaves no junction where the T was: the old node joins two pieces of the through highway, and costs no delay", () => {
+    const state = tee({ angle: 90 });
+    const joint = nodeNear(state.roads, X, Z);
+    expect(junctionDelaySeconds(junctionTypeOf(state.roads, joint))).toBeGreaterThan(0);
+    buildTrumpet(state, draft(state), 90);
+    const net = state.roads;
+    expect(isNode(net, joint)).toBe(true);
+    expect(segmentsAt(net, joint).map((s) => roadTypeOf(net, net.segType[s] ?? 0)?.id)).toEqual(["highway", "highway"]);
+    expect(junctionTypeOf(net, joint)).toBe("none");
+    expect(junctionDelaySeconds(junctionTypeOf(net, joint))).toBe(0);
+  });
+});
+
+describe("a trumpet on a through highway built as a pair of one-way highways (M5.6-14)", () => {
+  /** Every turn routes between the ending highway and each carriageway's two ends, and along each carriageway. */
+  function pairRoutes(state: SimState, gap: number): void {
+    const net = state.roads;
+    const off = gap / 2 + PAIR_WIDTH / 2;
+    const ends = [nodeNear(net, X - 1500, Z + off), nodeNear(net, X + 1500, Z + off), nodeNear(net, X - 1500, Z - off), nodeNear(net, X + 1500, Z - off)];
+    const ending = nodeNear(net, X, Z + off + 1200);
+    for (const n of [...ends, ending]) expect(n).not.toBe(NONE);
+    const graph = routingGraphOf(net);
+    // Each carriageway runs one way, so from the ending highway a car reaches each carriageway's downstream end, and
+    // each upstream end reaches the ending highway.
+    const downstream = ends.filter((n) => findRoute(graph, ending, n).ok);
+    const upstream = ends.filter((n) => findRoute(graph, n, ending).ok);
+    expect(downstream).toHaveLength(2);
+    expect(upstream).toHaveLength(2);
+    for (const n of downstream) expect(turns(net, graph, ending, n), `ending highway to ${n}`).toBe(true);
+    for (const n of upstream) expect(turns(net, graph, n, ending), `${n} to the ending highway`).toBe(true);
+    checkRamps(net, graph, [...ends, ending]);
+  }
+
+  it.each([2, 6, 48, 96])("builds a trumpet with each ramp on the carriageway its traffic uses, %d m apart", (gap) => {
+    const state = tee({ angle: 90, pair: { gap } });
+    const off = gap / 2 + PAIR_WIDTH / 2;
+    const d = draft(state, {}, X, Z + off);
+    expect(d.template).toBe("trumpet");
+    const net = state.roads;
+    // The far side's ramps join the far carriageway; the slip ramps the near one.
+    const zs = (name: string) => d.items.filter((_, k) => d.names[k] === name).flatMap((i) => (i.kind === "road" ? [i.from.z, i.to.z] : []));
+    expect(zs("farExit")).toContain(Z - off);
+    expect(zs("farEntry")).toContain(Z - off);
+    expect(zs("nearExit")).toContain(Z + off);
+    expect(zs("nearEntry")).toContain(Z + off);
+    buildDraft(state, d);
+    pairRoutes(state, gap);
+    expect(leastClearance(state)).toBeGreaterThanOrEqual(6.5);
+    expect(net.segType.length).toBeGreaterThan(0);
+  });
+
+  it("builds the directional T and the loop on the right on a pair", () => {
+    for (const options of [{ template: "directionalT" }, { loop: "right" }] as const) {
+      const state = tee({ angle: 90, pair: { gap: 6 } });
+      buildDraft(state, draft(state, options, X, Z + 3 + PAIR_WIDTH / 2));
+      pairRoutes(state, 6);
+    }
+  });
+
+  it("refuses a lone one-way highway and a pair turned the wrong way round, with the reason", () => {
+    const lone = city();
+    ok(lone, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highwayOneWay" }));
+    beforeTheRule(() => ok(lone, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 1200 }, type: "highway" })));
+    expect(draftInterchange(lone, X, Z)).toEqual({ ok: false, reason: "The through highway is one-way: a trumpet needs a two-way highway, or a pair of one-way highways at one level within 120 m of each other" });
+    const swapped = tee({ angle: 90, pair: { gap: 6, swap: true } });
+    const off = 3 + PAIR_WIDTH / 2;
+    const result = draftInterchange(swapped, X, Z + off);
+    expect(result.ok ? "" : result.reason).toMatch(/^The one-way highway the ending highway meets carries traffic the wrong way/);
   });
 });
 

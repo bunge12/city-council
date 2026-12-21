@@ -119,6 +119,22 @@ test("a highway drawn to end on another takes Make interchange, and its trumpet 
   await look(page, X, Z + 150, 500);
   await attach(page, testInfo, "the trumpet draft at street zoom");
 
+  // On the ground the ramps across go over by default; under puts them in tunnels, and over brings them back.
+  const cross = page.locator(".interchange-cross");
+  await expect(cross).toHaveAttribute("data-cross", "over");
+  await expect(page.locator("#interchange-cross-over")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#interchange-loop-left")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#interchange-cross-under").click();
+  await expect(cross).toHaveAttribute("data-cross", "under");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-current", "true");
+  await page.mouse.move(10, 10);
+  await frames(page, 3);
+  await attach(page, testInfo, "the trumpet draft with its ramps across under the highway");
+  await page.locator("#interchange-cross-over").click();
+  await expect(cross).toHaveAttribute("data-cross", "over");
+  await expect(draft).toHaveAttribute("data-current", "true");
+
   const net = Number(await draft.getAttribute("data-net"));
   expect(net).toBeGreaterThan(0);
   const money = await treasury(page);
@@ -143,4 +159,59 @@ test("a highway drawn to end on another takes Make interchange, and its trumpet 
   await look(page, X, Z + 150, 450);
   await frames(page, 6);
   await attach(page, testInfo, "the trumpet built, at street zoom");
+});
+
+/** Where the pair runs, west to east, and how far apart its carriageways are. */
+const PAIR_GAP = 6;
+const NEAR = PAIR_GAP / 2 + 6;
+
+/** A new city past the highway's milestone, funded, with a pair of one-way highways west to east through (X, Z). */
+function pairCity(): SimState {
+  const state = createState(SEED);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  const result = submit(state, { seq: 1, playerId: "fixture", type: "BuildRoadPair", payload: { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highwayOneWay", gap: PAIR_GAP } });
+  if (!result.ok) throw new Error(`fixture pair refused: ${result.reason}`);
+  do step(state);
+  while (state.pending.length > 0);
+  return state;
+}
+
+test("a highway drawn to end on a pair of one-way highways takes Make interchange, and its trumpet is built across both", async ({ page }, testInfo) => {
+  await openCity(page, serialize(pairCity()), { query: "webgl&heldclock", name: "Make interchange on a pair" });
+  await look(page, X, Z + 250, 1500);
+
+  await page.keyboard.press("KeyR");
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#road-type-highway")).toHaveAttribute("aria-pressed", "true");
+  const a = await screenAt(page, ...FROM);
+  const b = await screenAt(page, X, Z + NEAR);
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await frames(page, 3);
+  await expect(page.locator("#road-make-interchange")).toBeVisible();
+  await page.mouse.click(b.x, b.y);
+  const draft = page.locator("#interchange-draft");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-current", "true");
+  await expect(draft).toHaveAttribute("data-template", "trumpet");
+  await page.mouse.move(10, 10);
+  await look(page, X, Z + 100, 550);
+  await attach(page, testInfo, "the trumpet drafted on a pair of one-way highways");
+
+  const net = Number(await draft.getAttribute("data-net"));
+  const money = await treasury(page);
+  await page.locator("#interchange-build").click();
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.cityCouncil.advance(1));
+      return built(page, RAMP);
+    })
+    .toBeGreaterThanOrEqual(4);
+  expect(money - (await treasury(page))).toBe(net);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(10, 10);
+  await look(page, X, Z + 100, 550);
+  await frames(page, 6);
+  await attach(page, testInfo, "the trumpet built across both carriageways");
 });

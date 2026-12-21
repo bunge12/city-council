@@ -52,6 +52,7 @@ export interface InterchangeBalance {
     fan: number;
     slipFan: number;
     slipRun: { steep: number; shallow: number };
+    pairReach: number;
     min: number;
     max: number;
   };
@@ -114,8 +115,12 @@ export interface InterchangeOptions {
    * traffic off; on the right, it brings traffic on to the far side.
    */
   loop?: "left" | "right";
-  /** Whether a trumpet's two ramps across the through highway pass over or under it. Over for a highway on the ground, under for a raised one, if left out. */
-  cross?: "over" | "under";
+  /**
+   * Whether a trumpet's two ramps across the through highway pass over or
+   * under it. Left out, over for a highway on the ground and under for a
+   * raised one, or the other where that one does not clear.
+   */
+  cross?: TrumpetCross;
   /**
    * A highway not yet built that ends on another at one level, as the road
    * tool would send it (M5.6-14's "Make interchange"). The generator drafts a
@@ -125,6 +130,9 @@ export interface InterchangeOptions {
    */
   road?: BuildRoadPayload;
 }
+
+/** Which way a trumpet's or a directional T's ramps cross the through highway. */
+export type TrumpetCross = "over" | "under";
 
 /** Where a highway ends on another at one level, as the generator read it. */
 export interface InterchangeJunction {
@@ -173,6 +181,10 @@ export interface InterchangeDraft {
   /** The crossing a diamond or a cloverleaf was drafted on (for a cloverleaf, `road` is the second highway), or the junction a trumpet was. */
   crossing?: InterchangeCrossing;
   junction?: InterchangeJunction;
+  /** For a T: which way its ramps cross the through highway in this draft. */
+  cross?: TrumpetCross;
+  /** For a T: for each way across, null where it clears, or why it does not. */
+  crosses?: Record<TrumpetCross, string | null>;
   items: PlanItemInput[];
   /** What each item is, for a label or a test's message. */
   names: string[];
@@ -557,13 +569,29 @@ const norm = (x: number, z: number): Pt => {
   return { x: x / l, z: z / l };
 };
 
-/** The level a trumpet's crossing ramps take at `level`, over or under, or null where there is none. */
-function crossLevel(level: number, cross: "over" | "under"): string | null {
+/**
+ * The levels a T's crossing ramps may take at `level`, over or under, the
+ * nearest first, or why there are none. Every one clears the through
+ * highway by at least `levels.clearance`: 7.5 m between surfaces from one
+ * level to the next.
+ */
+function crossLevels(level: number, cross: TrumpetCross, noun: string): string[] | string {
   const name = LEVEL_NAMES[level];
-  const over: Record<string, string> = { tunnel: "ground", ground: "elevated1", elevated1: "elevated2" };
-  const under: Record<string, string> = { ground: "tunnel", elevated1: "ground", elevated2: "elevated1" };
-  return name === undefined ? null : ((cross === "over" ? over : under)[name] ?? null);
+  if (name === "tunnel") return `The highways meet in a tunnel: ${noun}'s ramps cannot cross a highway there`;
+  const over: Record<string, string[]> = { ground: ["elevated1"], elevated1: ["elevated2"], elevated2: [] };
+  const under: Record<string, string[]> = { ground: ["tunnel"], elevated1: ["ground"], elevated2: ["elevated1", "ground"] };
+  const levels = name === undefined ? undefined : (cross === "over" ? over : under)[name];
+  if (levels === undefined) return `${capitalFirst(noun)}'s ramps cannot cross a highway at this level`;
+  if (levels.length === 0) return `Nothing is built above elevated level 2: ${noun}'s ramps can only pass under the highway`;
+  return levels;
 }
+
+/** The way across a T's ramps take where the player has not chosen: over a highway on the ground, under a raised one. */
+function defaultCross(level: number): TrumpetCross {
+  return LEVEL_NAMES[level] === "ground" ? "over" : "under";
+}
+
+const capitalFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * A highway not yet built, `road`, drawn only from its start to `land` back
@@ -638,7 +666,7 @@ function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInpu
  *                 +  where the ending highway is cut back to
  *                 |
  */
-function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOptions, template: TTemplate = "trumpet"): { items: PlanItemInput[]; names: string[] } | string {
+function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOptions, template: TTemplate, across: string): { items: PlanItemInput[]; names: string[] } | string {
   const net = state.roads;
   const what = template === "trumpet" ? "A trumpet" : "A directional T";
   const noun = template === "trumpet" ? "a trumpet" : "a directional T";
@@ -648,18 +676,30 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const land = options.land ?? t.land;
   if (!Number.isFinite(land) || land < t.min || land > t.max) return `${what}'s ramps meet the ending highway between ${t.min} and ${t.max} m from the junction`;
   if (leave !== undefined && !(leave > 0 && Number.isFinite(leave))) return `${what}'s slip ramps leave the through highway a distance from the ending highway, in metres`;
-  for (const s of j.ending < 0 ? j.through : [...j.through, j.ending]) if (roadTypeOf(net, net.segType[s] ?? 0)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
+  const oneWay = (s: number): boolean => roadTypeOf(net, net.segType[s] ?? 0)?.oneWay ?? false;
+  if (j.ending >= 0 && oneWay(j.ending)) return `${what} needs a two-way ending highway: its ramps serve both directions`;
+  const pair = j.through.map(oneWay);
+  if (pair[0] !== pair[1]) return `The through highway changes between one-way and two-way at the junction: ${noun} needs it the same on both sides`;
   const cos = j.hx * j.bx + j.hz * j.bz;
   if (cos > maxCosine + COSINE_SLACK || cos < -maxCosine - COSINE_SLACK) return `The highways meet at less than 60 degrees: ${noun} needs them to meet at 60 to 120`;
   const flat = LEVEL_NAMES[j.level];
-  const cross = options.cross ?? (flat === "ground" ? "over" : "under");
-  const across = crossLevel(j.level, cross);
-  if (flat === undefined || across === null) return `${what}'s ramps cannot pass ${cross} a highway at this level`;
+  if (flat === undefined) return `${what}'s ramps cannot cross a highway at this level`;
 
   // The frame: n across the through highway toward the ending one, e along it the way the near side's traffic goes.
   let n = { x: -j.hz, z: j.hx };
   if (n.x * j.bx + n.z * j.bz < 0) n = { x: -n.x, z: -n.z };
   const e = { x: n.z, z: -n.x };
+
+  // A through highway built as a pair of one-way highways: the ending highway meets the near one, and the
+  // ramps that serve the far side cross it to the far one, `far` metres beyond (M5.6-14).
+  let far = 0;
+  let farSeg = -1;
+  if (pair[0]) {
+    const found = farCarriageway(net, j, n, e, noun);
+    if (typeof found === "string") return found;
+    far = found.far;
+    farSeg = found.seg;
+  }
   const toWorld = (p: Pt): Pt => point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
 
   // Where the ending highway is cut back to: `land` along it, through any joints, cut where the plan's own cut would fall.
@@ -714,9 +754,10 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const bWorld = norm(end.x - j.x, end.z - j.z);
 
   const right = options.loop === "right";
-  const width = Math.max(...j.through.map((s) => roadTypeOf(net, net.segType[s] ?? 0)?.width ?? 0));
+  // The widest road the ramps across pass over: on a pair, either carriageway.
+  const width = Math.max(...[...j.through, ...(farSeg >= 0 ? [farSeg] : [])].map((s) => roadTypeOf(net, net.segType[s] ?? 0)?.width ?? 0));
   const framed = right ? { x: -P.x, z: P.z } : P;
-  const laid = template === "trumpet" ? trumpetFrame(framed, leave, flat, across, width) : directionalFrame(framed, leave, flat, across, width);
+  const laid = template === "trumpet" ? trumpetFrame(framed, leave, flat, across, width, far > 0) : directionalFrame(framed, leave, flat, across, width, far > 0);
   if (typeof laid === "string") return laid;
   const ramps: Record<TrumpetRamp, Piece[]> = right
     ? {
@@ -727,22 +768,43 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
         farEntry: mirror(laid.farExit),
       }
     : laid;
-
-  // The highways must run straight and level through the footprint.
-  let lo = 0;
-  let hi = 0;
-  for (const pieces of Object.values(ramps)) {
-    for (const piece of pieces) {
-      for (const p of [piece.from, piece.to]) {
-        if (Math.abs(p.z) > 1) continue;
-        lo = Math.min(lo, p.x);
-        hi = Math.max(hi, p.x);
-      }
+  // On a pair, the far side's ramps move out to the far carriageway: every point on or past the near one's line, so
+  // their turns keep their shape and only their straight runs across the near carriageway grow.
+  if (far > 0) {
+    const out = (p: Pt): Pt => (p.z <= 0 ? { x: p.x, z: p.z - far } : p);
+    for (const name of ["farExit", "farEntry"] as const) {
+      ramps[name] = ramps[name].map((p): Piece => {
+        const moved: Piece = { from: out(p.from), to: out(p.to), levels: p.levels };
+        if (p.control) moved.control = out(p.control);
+        return moved;
+      });
     }
   }
-  const reach = Math.max(-lo, hi);
-  const through = straightProblem(net, j, e.x, e.z, lo - margin, hi + margin, reach, "highway", j.level, "through highway");
+
+  // The highways must run straight and level through the footprint: on a pair, each carriageway where its ramps join it.
+  const footprint = (line: number): { lo: number; hi: number } => {
+    let lo = 0;
+    let hi = 0;
+    for (const pieces of Object.values(ramps)) {
+      for (const piece of pieces) {
+        for (const p of [piece.from, piece.to]) {
+          if (Math.abs(p.z - line) > 1) continue;
+          lo = Math.min(lo, p.x);
+          hi = Math.max(hi, p.x);
+        }
+      }
+    }
+    return { lo, hi };
+  };
+  const near = footprint(0);
+  const through = straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway");
   if (through) return through;
+  if (far > 0) {
+    const f = footprint(-far);
+    const at = { x: j.x - far * n.x, z: j.z - far * n.z };
+    const other = straightProblem(net, at, e.x, e.z, f.lo - margin, f.hi + margin, Math.max(-f.lo, f.hi), "highway", j.level, "far carriageway");
+    if (other) return other;
+  }
   const stem = j.planned === undefined ? straightProblem(net, j, bWorld.x, bWorld.z, 0, land + margin, land, "highway", j.level, "ending highway") : null;
   if (stem) return stem;
 
@@ -815,7 +877,42 @@ function slip(P: Pt, f: Pt, side: -1 | 1, leave: number | undefined): { s: numbe
  * node there share it instead, as a diamond's do at right angles. Returns
  * why it cannot be laid out, if so.
  */
-function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number): Record<TrumpetRamp, Piece[]> | string {
+/**
+ * How far beyond the near carriageway, along -n, the far one of a pair of
+ * one-way highways runs, where the ending highway of junction `j` meets the
+ * near one: the nearest one-way highway at the junction's level within
+ * `pairReach`, carrying traffic against e as the near one carries it along:
+ * that distance and the far one's segment there. Or why there is none.
+ */
+function farCarriageway(net: RoadNetwork, j: InterchangeJunction, n: Pt, e: Pt, noun: string): { far: number; seg: number } | string {
+  for (const s of j.through) {
+    const c = chord(net, s);
+    if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z <= 0) return `The one-way highway the ending highway meets carries traffic the wrong way for its side of the pair: ${noun} needs the carriageways the right way round`;
+  }
+  const reach = INTERCHANGE_BALANCE.trumpet.pairReach;
+  const line = { ax: j.x, az: j.z, bx: j.x - reach * n.x, bz: j.z - reach * n.z };
+  // The nearest that could be the far carriageway: a one-way highway at the junction's level, running against e.
+  // A highway on another level, a two-way one or one running the same way, nearer, is passed over, not taken for it.
+  let best: { t: number; seg: number } | null = null;
+  let sameWay = false;
+  for (const seg of segmentsInBox(roadIndexOf(net), Math.min(line.ax, line.bx), Math.min(line.az, line.bz), Math.max(line.ax, line.bx), Math.max(line.az, line.bz), NETWORKS_ROAD)) {
+    if (j.through.includes(seg) || seg === j.ending || !isSegment(net, seg) || net.segNetwork[seg] !== NETWORK_ROAD || kindOf(net, seg) !== "highway") continue;
+    if (!(roadTypeOf(net, net.segType[seg] ?? 0)?.oneWay ?? false) || flatLevel(net, seg) !== j.level) continue;
+    const hit = crossingOf(line, chord(net, seg));
+    if (!hit || hit.t <= 0) continue;
+    const c = chord(net, seg);
+    if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z >= 0) {
+      sameWay = true;
+      continue;
+    }
+    if (best === null || hit.t < best.t) best = { t: hit.t, seg };
+  }
+  if (best === null && sameWay) return `The one-way highways beside each other carry traffic the same way: ${noun} needs a pair running opposite ways`;
+  if (best === null) return `The through highway is one-way: ${noun} needs a two-way highway, or a pair of one-way highways at one level within ${reach} m of each other`;
+  return { far: best.t * reach, seg: best.seg };
+}
+
+function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number, pair: boolean): Record<TrumpetRamp, Piece[]> | string {
   const t = INTERCHANGE_BALANCE.trumpet;
   const r2 = Math.sqrt(0.5);
   const tan225 = Math.sqrt(2) - 1;
@@ -887,18 +984,20 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
   }
   outer.push({ from, to: { x: from.x + (-from.z / g.z) * g.x, z: 0 }, levels: [(outer[outer.length - 1] as Piece).levels[1], flat] });
 
-  // Ends on the through highway too close to one already there share it.
+  // Ends on the through highway too close to one already there share it. On a pair the far side's ramps end on
+  // the far carriageway, which has no node at the junction and shares none with the slip ramps.
   const apart = ROAD_BUILD.minLength + ROAD_BUILD.mergeDistance;
-  const nodes = [0];
-  const share = (x: number): number => {
+  const sharer = (nodes: number[]) => (x: number): number => {
     for (const n of nodes) if (Math.abs(n - x) < apart) return n;
     nodes.push(x);
     return x;
   };
+  const share = sharer([0]);
+  const shareFar = pair ? sharer([]) : share;
   const first = loop[0] as Piece;
-  first.from = { x: share(first.from.x), z: 0 };
+  first.from = { x: shareFar(first.from.x), z: 0 };
   const last = outer[outer.length - 1] as Piece;
-  last.to = { x: share(last.to.x), z: 0 };
+  last.to = { x: shareFar(last.to.x), z: 0 };
 
   // The slip ramps, on the near side, at 45 degrees off and on the through highway `leave` from P's foot.
   const exit = slip(P, fan(t.slipFan), -1, leave);
@@ -935,7 +1034,7 @@ function trumpetFrame(P: Pt, leave: number | undefined, flat: string, across: st
  *           \    \ /    /
  *                 +  P
  */
-function directionalFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number): Record<TrumpetRamp, Piece[]> | string {
+function directionalFrame(P: Pt, leave: number | undefined, flat: string, across: string, width: number, pair: boolean): Record<TrumpetRamp, Piece[]> | string {
   const t = INTERCHANGE_BALANCE.trumpet;
   const dt = INTERCHANGE_BALANCE.directionalT;
   const r2 = Math.sqrt(0.5);
@@ -1029,12 +1128,15 @@ function directionalFrame(P: Pt, leave: number | undefined, flat: string, across
   };
   const exitDown = farExit[farExit.length - 1] as Piece;
   const exitAt = (farExit[0] as Piece).from.x;
-  if (Math.abs(exitAt) < apart) move(farExit, exitDown, apart - exitAt);
   const entryDown = farEntry[0] as Piece;
   const entryAt = (farEntry[farEntry.length - 1] as Piece).to.x;
-  if (Math.abs(entryAt) < apart) move(farEntry, entryDown, -apart - entryAt);
-  share((farExit[0] as Piece).from.x);
-  share((farEntry[farEntry.length - 1] as Piece).to.x);
+  // On a pair the sweeping ramps end on the far carriageway, which has no node at the junction and shares none with the slip ramps.
+  if (!pair) {
+    if (Math.abs(exitAt) < apart) move(farExit, exitDown, apart - exitAt);
+    if (Math.abs(entryAt) < apart) move(farEntry, entryDown, -apart - entryAt);
+    share((farExit[0] as Piece).from.x);
+    share((farEntry[farEntry.length - 1] as Piece).to.x);
+  }
   // Every two ramps at P the junction's smallest angle apart, after any move.
   const ways = [exitDown.control, entryDown.control, exit.k, entry.k].map((k) => norm((k?.x ?? 0) - P.x, (k?.z ?? 0) - P.z));
   for (let i = 0; i < ways.length; i++) {
@@ -1328,6 +1430,7 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
     const other: TTemplate = first === "trumpet" ? "directionalT" : "trumpet";
     const drafted = draftTrumpet(state, junction, options, first);
     if (drafted.ok) {
+      drafted.crosses = crossesOf(state, drafted, options);
       // Whether the other fits as the generator would lay it out, not with this draft's lengths: a length dragged far does not take its button away.
       const plain: InterchangeOptions = {};
       if (options.cross !== undefined) plain.cross = options.cross;
@@ -1338,7 +1441,10 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
     }
     if (forT) return drafted;
     const instead = draftTrumpet(state, junction, options, other);
-    if (instead.ok) return instead;
+    if (instead.ok) {
+      instead.crosses = crossesOf(state, instead, options);
+      return instead;
+    }
     trumpetRefusal = drafted.reason;
   }
   if (forT) return refuse(typeof junction === "string" ? junction : `A ${template === "trumpet" ? "trumpet" : "directional T"} needs a highway ending on another`);
@@ -1370,13 +1476,47 @@ function draftCloverleaf(state: SimState, crossing: InterchangeCrossing, options
   return { ok: true, template: "cloverleaf", fits: ["cloverleaf"], crossing, items: laid.items, names: laid.names };
 }
 
-/** A trumpet or a directional T drafted at junction `j`, rehearsed. */
+/** A trumpet or a directional T drafted at junction `j` with its ramps crossing the through highway `cross`, at the nearest level that builds, rehearsed. */
+function draftTrumpetCrossing(state: SimState, junction: InterchangeJunction, options: InterchangeOptions, template: TTemplate, cross: TrumpetCross): InterchangeResult {
+  const levels = crossLevels(junction.level, cross, template === "trumpet" ? "a trumpet" : "a directional T");
+  if (typeof levels === "string") return refuse(levels);
+  let first: InterchangeResult | null = null;
+  for (const across of levels) {
+    const laid = trumpet(state, junction, options, template, across);
+    const rehearsed = typeof laid === "string" ? null : rehearseItemInputs(state, laid.items);
+    const result: InterchangeResult =
+      typeof laid === "string"
+        ? refuse(laid)
+        : rehearsed !== null
+          ? refuse(`The ${TRUMPET_WORDS[laid.names[rehearsed.item] ?? ""] ?? "ramp"} cannot be built: ${rehearsed.reason}`)
+          : { ok: true, template, fits: [template], junction, cross, items: laid.items, names: laid.names };
+    if (result.ok) return result;
+    first ??= result;
+  }
+  return first ?? refuse("There is no level for the ramps across");
+}
+
+/**
+ * A trumpet or a directional T drafted at junction `j`, rehearsed. Its ramps
+ * cross the through highway the way `options.cross` asks; left out, the
+ * level's default way, or the other where that does not build.
+ */
 function draftTrumpet(state: SimState, junction: InterchangeJunction, options: InterchangeOptions, template: TTemplate = "trumpet"): InterchangeResult {
-  const laid = trumpet(state, junction, options, template);
-  if (typeof laid === "string") return refuse(laid);
-  const rehearsed = rehearseItemInputs(state, laid.items);
-  if (rehearsed !== null) return refuse(`The ${TRUMPET_WORDS[laid.names[rehearsed.item] ?? ""] ?? "ramp"} cannot be built: ${rehearsed.reason}`);
-  return { ok: true, template, fits: [template], junction, items: laid.items, names: laid.names };
+  const asked = options.cross ?? defaultCross(junction.level);
+  const drafted = draftTrumpetCrossing(state, junction, options, template, asked);
+  if (drafted.ok || options.cross !== undefined) return drafted;
+  const other = draftTrumpetCrossing(state, junction, options, template, asked === "over" ? "under" : "over");
+  return other.ok ? other : drafted;
+}
+
+/** For each way across, null where draft `d`'s ramps cross the through highway that way and build, or why not. */
+function crossesOf(state: SimState, d: InterchangeDraft, options: InterchangeOptions): Record<TrumpetCross, string | null> {
+  const crosses: Record<TrumpetCross, string | null> = { over: null, under: null };
+  const shown = d.cross ?? "over";
+  const other: TrumpetCross = shown === "over" ? "under" : "over";
+  const tried = d.junction && d.template !== "diamond" && d.template !== "cloverleaf" ? draftTrumpetCrossing(state, d.junction, options, d.template, other) : null;
+  crosses[other] = tried === null ? "Only a T's ramps cross the through highway" : tried.ok ? null : tried.reason;
+  return crosses;
 }
 
 /** A ramp's name in words: "exit1" is "first exit ramp". */

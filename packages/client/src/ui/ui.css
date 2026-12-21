@@ -2219,6 +2219,16 @@ kbd {
   gap: 2px;
 }
 
+.interchange-cross,
+.interchange-loop {
+  align-items: center;
+}
+
+.interchange-cross > span,
+.interchange-loop > span {
+  min-width: 7em;
+}
+
 .interchange-ramps {
   display: grid;
   grid-template-columns: 1fr 1fr;

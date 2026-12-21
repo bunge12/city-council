@@ -1,0 +1,714 @@
+{
+  "description": "Make interchange over and under on seed 2026 (M5.6-14, #825). p1 builds a highway on elevated level 1 and a pair of one-way highways on the ground. A new raised highway drawn to end on the raised one becomes a trumpet whose ramps pass over it on elevated level 2; a new highway drawn to end on the pair's near carriageway becomes a trumpet whose ramps pass under both carriageways in tunnels, its far ramps on the far one. Each is built from one plan.",
+  "seed": 2026,
+  "untilTick": 30,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 3600,
+          "z": 1500
+        },
+        "to": {
+          "x": 4000,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "ground",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4000,
+          "z": 1500
+        },
+        "to": {
+          "x": 7000,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "elevated1"
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 7000,
+          "z": 1500
+        },
+        "to": {
+          "x": 7400,
+          "z": 1500
+        },
+        "type": "highway",
+        "level": "elevated1",
+        "toLevel": "ground"
+      }
+    },
+    {
+      "tick": 3,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "BuildRoadPair",
+      "payload": {
+        "from": {
+          "x": 4000,
+          "z": 4100
+        },
+        "to": {
+          "x": 7000,
+          "z": 4100
+        },
+        "type": "highwayOneWay",
+        "gap": 6
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Trumpet interchange 1",
+        "items": [
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 2600
+            },
+            "to": {
+              "x": 5500,
+              "z": 1750
+            },
+            "type": "highway",
+            "levels": [
+              "ground",
+              "elevated1"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5158.75,
+              "z": 1500
+            },
+            "to": {
+              "x": 5500,
+              "z": 1750
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5283.75,
+              "z": 1625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1750
+            },
+            "to": {
+              "x": 5841.25,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5716.25,
+              "z": 1625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5333.875,
+              "z": 1500
+            },
+            "to": {
+              "x": 5311.875,
+              "z": 1447
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5311.875,
+              "z": 1478
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5311.875,
+              "z": 1447
+            },
+            "to": {
+              "x": 5333.875,
+              "z": 1393.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5311.875,
+              "z": 1415.875
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5333.875,
+              "z": 1393.875
+            },
+            "to": {
+              "x": 5386.875,
+              "z": 1372
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5355.75,
+              "z": 1372
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5386.875,
+              "z": 1372
+            },
+            "to": {
+              "x": 5439.875,
+              "z": 1393.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5417.875,
+              "z": 1372
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5439.875,
+              "z": 1393.875
+            },
+            "to": {
+              "x": 5461.875,
+              "z": 1447
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated2"
+            ],
+            "control": {
+              "x": 5461.875,
+              "z": 1415.875
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5461.875,
+              "z": 1447
+            },
+            "to": {
+              "x": 5461.875,
+              "z": 1532
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated2",
+              "elevated2"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5461.875,
+              "z": 1532
+            },
+            "to": {
+              "x": 5500,
+              "z": 1750
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated2",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5461.875,
+              "z": 1641
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 1750
+            },
+            "to": {
+              "x": 5538.125,
+              "z": 1532
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated2"
+            ],
+            "control": {
+              "x": 5538.125,
+              "z": 1641
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5538.125,
+              "z": 1532
+            },
+            "to": {
+              "x": 5538.125,
+              "z": 1447
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated2",
+              "elevated2"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5538.125,
+              "z": 1447
+            },
+            "to": {
+              "x": 5493.875,
+              "z": 1340
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated2",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5538.125,
+              "z": 1384.25
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5493.875,
+              "z": 1340
+            },
+            "to": {
+              "x": 5386.875,
+              "z": 1295.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5449.5,
+              "z": 1295.625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5386.875,
+              "z": 1295.625
+            },
+            "to": {
+              "x": 5279.875,
+              "z": 1340
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ],
+            "control": {
+              "x": 5324.125,
+              "z": 1295.625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5279.875,
+              "z": 1340
+            },
+            "to": {
+              "x": 5119.875,
+              "z": 1500
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "elevated1",
+              "elevated1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "tick": 11,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "BuildPlan",
+      "payload": {
+        "plan": 0
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "CreatePlan",
+      "payload": {
+        "name": "Trumpet interchange 2",
+        "items": [
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 5209
+            },
+            "to": {
+              "x": 5500,
+              "z": 4359
+            },
+            "type": "highway",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5158.75,
+              "z": 4109
+            },
+            "to": {
+              "x": 5500,
+              "z": 4359
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5283.75,
+              "z": 4234
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 4359
+            },
+            "to": {
+              "x": 5841.25,
+              "z": 4109
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5716.25,
+              "z": 4234
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5332.75,
+              "z": 4091
+            },
+            "to": {
+              "x": 5310.75,
+              "z": 4038
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5310.75,
+              "z": 4069
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5310.75,
+              "z": 4038
+            },
+            "to": {
+              "x": 5332.75,
+              "z": 3984.875
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5310.75,
+              "z": 4006.875
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5332.75,
+              "z": 3984.875
+            },
+            "to": {
+              "x": 5385.75,
+              "z": 3963
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5354.75,
+              "z": 3963
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5385.75,
+              "z": 3963
+            },
+            "to": {
+              "x": 5460.75,
+              "z": 4038
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "tunnel"
+            ],
+            "control": {
+              "x": 5460.75,
+              "z": 3963
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5460.75,
+              "z": 4038
+            },
+            "to": {
+              "x": 5460.75,
+              "z": 4135
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "tunnel",
+              "tunnel"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5460.75,
+              "z": 4135
+            },
+            "to": {
+              "x": 5500,
+              "z": 4359
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "tunnel",
+              "ground"
+            ],
+            "control": {
+              "x": 5460.75,
+              "z": 4247
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5500,
+              "z": 4359
+            },
+            "to": {
+              "x": 5539.25,
+              "z": 4135
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "tunnel"
+            ],
+            "control": {
+              "x": 5539.25,
+              "z": 4247
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5539.25,
+              "z": 4135
+            },
+            "to": {
+              "x": 5539.25,
+              "z": 4038
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "tunnel",
+              "tunnel"
+            ]
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5539.25,
+              "z": 4038
+            },
+            "to": {
+              "x": 5494.25,
+              "z": 3929.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "tunnel",
+              "ground"
+            ],
+            "control": {
+              "x": 5539.25,
+              "z": 3974.375
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5494.25,
+              "z": 3929.5
+            },
+            "to": {
+              "x": 5385.75,
+              "z": 3884.625
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5449.375,
+              "z": 3884.625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5385.75,
+              "z": 3884.625
+            },
+            "to": {
+              "x": 5277.375,
+              "z": 3929.5
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ],
+            "control": {
+              "x": 5322.25,
+              "z": 3884.625
+            }
+          },
+          {
+            "kind": "road",
+            "from": {
+              "x": 5277.375,
+              "z": 3929.5
+            },
+            "to": {
+              "x": 5115.875,
+              "z": 4091
+            },
+            "type": "highwayRamp",
+            "levels": [
+              "ground",
+              "ground"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "tick": 21,
+      "seq": 8,
+      "playerId": "p1",
+      "type": "BuildPlan",
+      "payload": {
+        "plan": 1
+      }
+    }
+  ],
+  "balance": "0035d94766c09666",
+  "hash": "417875c8c705039a",
+  "treasury": 1000000000,
+  "credited": true
+}
