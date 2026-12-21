@@ -18,6 +18,9 @@
 //   that slope down to the water.
 // - South-west, `ROUNDABOUT`: four streets into a ring from the
 //   roundabout generator, wide enough for trees on its island (M5.6-17).
+// - South-east, `INTERCHANGE`: a highway on its own, west to east, and a
+//   trumpet from the interchange generator where another ends on it from
+//   the south (M5.6-17).
 //
 // The bars are held full while the city grows, with the daily assignment
 // on, so every period has traffic. The last few days run on held bars too,
@@ -28,6 +31,7 @@ import {
   createState,
   deserialize,
   creditMilestones,
+  draftInterchange,
   draftRoundabout,
   fundCity,
   placeCityHallNear,
@@ -75,6 +79,8 @@ const SITE_TICKS = 40;
 export const BRIDGE = { x0: 3400, x1: 3700, z: 6600 };
 /** Seed 2026's dry, nearly flat square from (4100, 4400) to (4700, 5000), as the sim's roundabout tests have it: a roundabout of radius `radius` where four streets met at its middle. */
 export const ROUNDABOUT = { x: 4400, z: 4700, arm: 200, radius: 24 };
+/** Dry ground south of downtown: a highway `reach` metres each way from (x, z), west to east, and a trumpet where another, from `ending` metres south, ends on it. */
+export const INTERCHANGE = { x: 6000, z: 2400, reach: 1500, ending: 1200 };
 
 let seq = 0;
 function send(state: SimState, type: string, payload: unknown): void {
@@ -152,6 +158,19 @@ function roundabout(state: SimState): void {
   send(state, "BuildPlan", { plan, items: planItems(state.plans, plan) });
 }
 
+/** The highway through `INTERCHANGE`, then the trumpet the interchange generator drafts for a highway ending on it from the south, built as a plan. */
+function interchange(state: SimState): void {
+  const i = INTERCHANGE;
+  road(state, { x: i.x - i.reach, z: i.z }, { x: i.x + i.reach, z: i.z }, "highway");
+  const ending = { from: { x: i.x, z: i.z + i.ending }, to: { x: i.x, z: i.z }, type: "highway" };
+  const draft = draftInterchange(state, i.x, i.z, { road: ending, template: "trumpet" });
+  if (!draft.ok) throw new Error(`no trumpet at the lab city's interchange: ${draft.reason}`);
+  send(state, "CreatePlan", { name: "Interchange" });
+  const plan = state.plans.planFlags.length - 1;
+  send(state, "AddPlanItems", { plan, items: draft.items });
+  send(state, "BuildPlan", { plan, items: planItems(state.plans, plan) });
+}
+
 /**
  * The state the lab city's commands start from: seed 2026, its milestones credited and its funds put in, which are
  * not commands. The M5.5 walkthrough replays the city's whole log from it (step 14).
@@ -199,6 +218,7 @@ export function labCity(): SimState {
     while (state.tick < GROWN_DAYS * DAY) step(state);
     // Built once the city has grown (M5.6-17), so the rest of it grows as it did before.
     roundabout(state);
+    interchange(state);
     // The building site: a street zoned last, stepped until its first building is a third of the way up.
     road(state, { x: SITE_STREET.x, z: SITE_STREET.z0 }, { x: SITE_STREET.x, z: SITE_STREET.z1 }, "street");
     const zonedAt = state.tick;

@@ -85,9 +85,22 @@ class Builder {
   }
 }
 
-/** Global cell indices whose origin lies in [from, from + CHUNK_SIZE). */
+/**
+ * Global cell indices of the cells that reach into [from, from + CHUNK_SIZE).
+ * A cell across the chunk's edge is rolled by the chunks either side, and
+ * each keeps what lands in it (`inChunk`), so every tree belongs to the
+ * chunk it stands in, whose road mask covers it. Before #828 the chunk a
+ * cell started in kept the tree wherever it landed, and one up to a cell
+ * past the chunk's east or south edge stood on any road there: the mask
+ * has nothing past the edge.
+ */
 function cellRange(from: number, cell: number): [number, number] {
-  return [Math.ceil(from / cell), Math.ceil((from + CHUNK_SIZE) / cell)];
+  return [Math.floor(from / cell), Math.ceil((from + CHUNK_SIZE) / cell)];
+}
+
+/** Whether `v` lies in [from, from + CHUNK_SIZE). */
+function inChunk(v: number, from: number): boolean {
+  return v >= from && v < from + CHUNK_SIZE;
 }
 
 /** Where the trees and grass in chunk (ci, cj) stand. */
@@ -108,6 +121,7 @@ export function placeDecor(terrain: Terrain, ci: number, cj: number): ChunkDecor
       const roll = dice(cellHash(terrain.seed, gx, gz, SALT_TREE));
       const x = (gx + roll()) * tc.cell;
       const z = (gz + roll()) * tc.cell;
+      if (!inChunk(x, x0) || !inChunk(z, z0)) continue;
       const chance = forestAt(terrain, x, z) ? tc.forestChance : tc.scatterChance;
       if (roll() >= chance) continue;
       const y = heightAt(terrain, x, z);
@@ -134,6 +148,7 @@ export function placeDecor(terrain: Terrain, ci: number, cj: number): ChunkDecor
       if (roll() >= gc.chance) continue;
       const x = (gx + roll()) * gc.cell;
       const z = (gz + roll()) * gc.cell;
+      if (!inChunk(x, x0) || !inChunk(z, z0)) continue;
       // Grass stays out of the woods, where the trees already cover the ground.
       if (forestAt(terrain, x, z)) continue;
       const y = heightAt(terrain, x, z);

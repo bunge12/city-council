@@ -3477,6 +3477,7 @@ function drawGore(
     if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(vs[n - 1] ?? 0, vs[k] ?? 0, vs[k + 1] ?? 0);
     else zipGore(mesh, edge, vs.slice(0, -1), [p, ...kerb, c2], [vs[0] ?? 0, ...kerb.map((q) => ground(mesh, q.x, q.z, rgb)), vs[n - 1] ?? 0]);
     if (shoulder !== undefined) channelLine(markings, pts, pts.map((_, k) => mesh.positions[(vs[k] ?? 0) * 3 + 1] ?? 0), shoulder);
+    gorePaint(markings, net, j, g, (x, z) => heightAt(terrain, x, z));
     return;
   }
   const road = goreRoad(net, j, g);
@@ -3523,6 +3524,8 @@ function drawGore(
   if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
   else zipGore(mesh, edge, top.slice(0, -1), side, [top[0] ?? 0, ...kerbTop, top[n - 1] ?? 0]);
   if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder);
+  // On the gore's own surface, its height there; on the through road's, its deck's.
+  gorePaint(markings, net, j, g, (x, z) => fanHeight(edge, ys, c2, ys[n - 1] ?? 0, x, z) ?? onThrough({ x, z }));
 
   const b = ROADS.bridges;
   const rail = linearRgb(b.railing);
@@ -4003,6 +4006,272 @@ function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: r
     if (prev) face(mesh, prev[0], pair[0], pair[1], prev[1], up);
     prev = pair;
   }
+}
+
+/**
+ * The height at (x, z) over the fan of triangles from `apex` (at height
+ * `apexY`) to each two neighbouring points of `edge` (at heights `ys`), as a
+ * gore's surface is drawn, or undefined where (x, z) lies on none of them.
+ */
+function fanHeight(edge: readonly XZ[], ys: readonly number[], apex: XZ, apexY: number, x: number, z: number): number | undefined {
+  const area = (u: XZ, v: XZ, w: XZ) => (v.x - u.x) * (w.z - u.z) - (w.x - u.x) * (v.z - u.z);
+  const p = { x, z };
+  for (let k = 0; k + 1 < edge.length; k++) {
+    const a = edge[k] as XZ;
+    const b = edge[k + 1] as XZ;
+    const whole = area(a, b, apex);
+    if (Math.abs(whole) < 1e-9) continue;
+    const wa = area(p, b, apex) / whole;
+    const wb = area(a, p, apex) / whole;
+    const wc = 1 - wa - wb;
+    if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
+    return wa * (ys[k] ?? 0) + wb * (ys[k + 1] ?? 0) + wc * apexY;
+  }
+  return undefined;
+}
+
+/**
+ * The painted gore of gore `g` (#828): where the narrow road leaves or joins
+ * the through road, the wedge between the through road's edge line and the
+ * narrow road's edge line on the through road's side, carried back along
+ * the narrow road from its cut until the two lines meet, as
+ * `goreOutline` finds it. Its two sides are painted (a wide channelizing
+ * line along the narrow road's, the through road's edge line along the
+ * other) and chevrons fill it, their points toward the traffic coming
+ * (MUTCD 3B.24): toward the tip where the narrow road leaves, toward the
+ * cut where it joins. `heightAt` is the road's height under a point.
+ */
+function gorePaint(mesh: Mesh, net: RoadNet, j: Junction, g: Gore, heightAt: (x: number, z: number) => number): void {
+  const outline = goreOutline(net, j, g);
+  if (!outline) return;
+  const { tip, cut, edgeLine } = outline;
+  const m = ROADS.markings;
+  const C = m.gore;
+  const white = linearRgb(m.white);
+  const up: [number, number, number] = [0, 1, 0];
+  const lift = ROADS.markingLift;
+  // A painted bar from a to b, `width` across, flat on the road.
+  const bar = (a: XZ, b: XZ, width: number) => {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 1e-3) return;
+    const ox = (-dz / len) * (width / 2);
+    const oz = (dx / len) * (width / 2);
+    const v = (x: number, z: number) => mesh.vertex(x, heightAt(x, z) + lift, z, white);
+    // In pieces of at most `C.step`, so a long line follows the ground or the deck under it.
+    const n = Math.max(1, Math.ceil(len / C.step));
+    let prev: [number, number] | null = null;
+    for (let k = 0; k <= n; k++) {
+      const x = a.x + (dx * k) / n;
+      const z = a.z + (dz * k) / n;
+      const pair: [number, number] = [v(x - ox, z - oz), v(x + ox, z + oz)];
+      if (prev) face(mesh, prev[0], pair[0], pair[1], prev[1], up);
+      prev = pair;
+    }
+  };
+  bar(tip, cut, m.width * m.channel);
+  for (let k = 0; k + 1 < edgeLine.length; k++) bar(edgeLine[k] as XZ, edgeLine[k + 1] as XZ, m.width);
+  for (const [a, b] of goreChevrons(outline)) bar(a, b, C.width);
+}
+
+/**
+ * The arms of the chevrons in a painted gore, each from its chevron's point
+ * to where it meets the gore's edge: points `ROADS.markings.gore.spacing`
+ * apart along the line half way between the gore's two sides, each arm
+ * `angle` off that line, running on downstream from its point. So the
+ * points face the traffic coming: back toward the tip where the narrow
+ * road leaves, toward the cut where it joins.
+ */
+export function goreChevrons(outline: GoreOutline): [XZ, XZ][] {
+  const C = ROADS.markings.gore;
+  const { tip, cut, nose, edge, leaves } = outline;
+  const polygon = [tip, cut, nose, edge];
+  const u = unitXZ(cut.x - tip.x, cut.z - tip.z);
+  const v = unitXZ(edge.x - tip.x, edge.z - tip.z);
+  const axis = unitXZ(u.x + v.x, u.z + v.z);
+  let length = 0;
+  for (const q of polygon) length = Math.max(length, (q.x - tip.x) * axis.x + (q.z - tip.z) * axis.z);
+  const back = leaves ? 1 : -1;
+  const cos = Math.cos(C.angle);
+  const sin = Math.sin(C.angle);
+  const arms = [1, -1].map((turn) => ({ x: back * (axis.x * cos - axis.z * sin * turn), z: back * (axis.z * cos + axis.x * sin * turn) }));
+  const out: [XZ, XZ][] = [];
+  for (let a = C.first; a < length; a += C.spacing) {
+    const point = { x: tip.x + axis.x * a, z: tip.z + axis.z * a };
+    for (const arm of arms) {
+      const span = clipToPolygon(point, { x: point.x + arm.x * length * 2, z: point.z + arm.z * length * 2 }, polygon);
+      if (!span) continue;
+      // Along a curved through road the gore's side is its edge line, not the chord from tip to edge: stop there.
+      const end = firstCrossing(span[0], span[1], outline.edgeLine) ?? span[1];
+      if (Math.hypot(end.x - span[0].x, end.z - span[0].z) >= C.width) out.push([span[0], end]);
+    }
+  }
+  return out;
+}
+
+function unitXZ(x: number, z: number): XZ {
+  const len = Math.sqrt(x * x + z * z) || 1;
+  return { x: x / len, z: z / len };
+}
+
+/** The painted gore's corners, and the through road's edge line along it, as `gorePaint` paints them. */
+export interface GoreOutline {
+  /** Where the narrow road's edge line, carried back along it, meets the through road's edge line. */
+  tip: XZ;
+  /** The narrow road's edge line at its cut. */
+  cut: XZ;
+  /** The cut's corner on the through road's kerb, where the two kerbs part. */
+  nose: XZ;
+  /** The through road's edge line abreast of the nose. */
+  edge: XZ;
+  /** Points along the through road's edge line from `tip` to `edge`. */
+  edgeLine: XZ[];
+  /** Whether the narrow road's traffic leaves the through road here, rather than joining it. */
+  leaves: boolean;
+}
+
+/**
+ * The painted gore of gore `g` of junction `j`: between the through road's
+ * edge line on the gore's side and the narrow road's edge line on its side
+ * nearer the through road, carried back straight from the narrow road's cut
+ * toward the node until it meets the through road's. Null where either
+ * road has no edge line there, or the lines do not meet within
+ * `ROADS.markings.gore.reach` metres.
+ */
+export function goreOutline(net: RoadNet, j: Junction, g: Gore): GoreOutline | null {
+  const n = g.points.length / 2;
+  if (n < 3) return null;
+  const at = (k: number): XZ => ({ x: g.points[k * 2] ?? 0, z: g.points[k * 2 + 1] ?? 0 });
+  const nose = at(n - 1);
+  const bSeg = j.segs[g.branch] ?? 0;
+  // The narrow road's frame at its cut, which may lie on the piece after a plain node.
+  let f = segPath(net, bSeg);
+  let t: number;
+  let towardNode: number;
+  if (g.next !== undefined) {
+    const plain = net.segA[bSeg] === j.node ? net.segB[bSeg] : net.segA[bSeg];
+    f = segPath(net, g.next);
+    const fromPlain = net.segA[g.next] === plain;
+    t = fromPlain ? (g.beyond ?? 0) : f.length - (g.beyond ?? 0);
+    towardNode = fromPlain ? -1 : 1;
+  } else {
+    const fromA = net.segA[bSeg] === j.node;
+    const trim = j.trims[g.branch] ?? 0;
+    t = fromA ? trim : f.length - trim;
+    towardNode = fromA ? -1 : 1;
+  }
+  const leaves = net.segA[bSeg] === j.node;
+  const c = f.frame(t);
+  // The narrow road's edge line on the side of its cut that lies on the through road's kerb.
+  const side = (nose.x - c.x) * c.nx + (nose.z - c.z) * c.nz >= 0 ? 1 : -1;
+  const inset = edgeInsetOn(f.type, side);
+  if (inset === undefined) return null;
+  const cut = { x: nose.x - c.nx * side * inset, z: nose.z - c.nz * side * inset };
+  const dir = { x: c.dx * towardNode, z: c.dz * towardNode };
+  const road = goreRoad(net, j, g);
+  const place = throughPlace(road, nose.x, nose.z);
+  const s = place.lat >= 0 ? 1 : -1;
+  const throughType = segPath(net, j.segs[g.through] ?? 0).type;
+  const throughInset = edgeInsetOn(throughType, 0);
+  if (throughInset === undefined) return null;
+  const line = Math.abs(place.lat) - throughInset;
+  // How far the narrow road's line, carried back, lies outside the through road's: zero where they meet.
+  const outside = (d: number) => s * throughPlace(road, cut.x + dir.x * d, cut.z + dir.z * d).lat - line;
+  const reach = ROADS.markings.gore.reach;
+  if (outside(0) <= 0 || outside(reach) > 0) return null;
+  let lo = 0;
+  let hi: number = reach;
+  for (let k = 0; k < 40; k++) {
+    const mid = (lo + hi) / 2;
+    if (outside(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  const tip = { x: cut.x + dir.x * hi, z: cut.z + dir.z * hi };
+  // The through road's edge line from abreast of the tip to abreast of the nose.
+  const onLine = (u: number): XZ => {
+    const p = throughCentre(road, u);
+    return { x: p.x - p.dz * s * line, z: p.z + p.dx * s * line };
+  };
+  const u0 = throughPlace(road, tip.x, tip.z).u;
+  const u1 = place.u;
+  const steps = Math.max(1, Math.ceil(Math.abs(u1 - u0) / 2));
+  const edgeLine: XZ[] = [];
+  for (let k = 0; k <= steps; k++) edgeLine.push(onLine(u0 + ((u1 - u0) * k) / steps));
+  const edge = edgeLine[edgeLine.length - 1] as XZ;
+  edgeLine[0] = tip;
+  return { tip, cut, nose, edge, edgeLine, leaves };
+}
+
+/**
+ * How far in from its kerb on `side` (1 the side its frame's normal points
+ * to, -1 the other) a road of `type` has its solid edge line, or with `side`
+ * 0 its white one on either side, nearest the kerb; undefined if it has none.
+ */
+function edgeInsetOn(type: RoadType, side: number): number | undefined {
+  let inset: number | undefined;
+  for (const p of slotPaint(type)) {
+    if (p.role !== "edge" || p.dashed) continue;
+    if (side === 0 ? p.colour !== "white" : Math.sign(p.offset) !== side) continue;
+    const d = type.width / 2 - Math.abs(p.offset);
+    inset = inset === undefined ? d : Math.min(inset, d);
+  }
+  return inset;
+}
+
+/** Where the segment from `a` to `b` first crosses polyline `line`, past its start, or null if it does not. */
+function firstCrossing(a: XZ, b: XZ, line: readonly XZ[]): XZ | null {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  let best = Infinity;
+  for (let k = 0; k + 1 < line.length; k++) {
+    const p = line[k] as XZ;
+    const q = line[k + 1] as XZ;
+    const ex = q.x - p.x;
+    const ez = q.z - p.z;
+    const den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((p.x - a.x) * ez - (p.z - a.z) * ex) / den;
+    const u = ((p.x - a.x) * dz - (p.z - a.z) * dx) / den;
+    if (t > 1e-6 && t <= 1 && u >= 0 && u <= 1) best = Math.min(best, t);
+  }
+  return best === Infinity ? null : { x: a.x + dx * best, z: a.z + dz * best };
+}
+
+/** The part of the segment from `a` to `b` inside convex polygon `polygon`, either way round, or null if none. */
+function clipToPolygon(a: XZ, b: XZ, polygon: readonly XZ[]): [XZ, XZ] | null {
+  let area = 0;
+  for (let k = 0; k < polygon.length; k++) {
+    const p = polygon[k] as XZ;
+    const q = polygon[(k + 1) % polygon.length] as XZ;
+    area += p.x * q.z - q.x * p.z;
+  }
+  const turn = area >= 0 ? 1 : -1;
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  for (let k = 0; k < polygon.length; k++) {
+    const p = polygon[k] as XZ;
+    const q = polygon[(k + 1) % polygon.length] as XZ;
+    // Inward normal of edge p to q.
+    const nx = -(q.z - p.z) * turn;
+    const nz = (q.x - p.x) * turn;
+    const num = (a.x - p.x) * nx + (a.z - p.z) * nz;
+    const den = dx * nx + dz * nz;
+    if (Math.abs(den) < 1e-12) {
+      if (num < 0) return null;
+      continue;
+    }
+    const t = -num / den;
+    if (den > 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return [
+    { x: a.x + dx * t0, z: a.z + dz * t0 },
+    { x: a.x + dx * t1, z: a.z + dz * t1 },
+  ];
 }
 
 /**
