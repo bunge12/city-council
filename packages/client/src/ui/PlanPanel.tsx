@@ -304,6 +304,7 @@ function InterchangeDraftSection({ version }: { version: number }) {
   const preview = shown?.preview.ok ? shown.preview : null;
   const fits = interchangeTool.fits();
   const handles = interchangeTool.handles();
+  const crossing = interchangeTool.crossing();
   const columns: Column[] = [{ id: "draft", heading: `${templateName(draft.template)} draft`, shown }];
   const names = result?.ok ? result.names : [];
   const flagged = preview ? flaggedItems(preview) : [];
@@ -335,6 +336,53 @@ function InterchangeDraftSection({ version }: { version: number }) {
           </button>
         ))}
       </div>
+      {crossing && (
+        <div className="actions interchange-cross" role="group" aria-label="Ramps across" data-cross={crossing.shown}>
+          <span>Ramps across</span>
+          {(["under", "over"] as const).map((c) => {
+            const reason = crossing.shown === c ? null : crossing.crosses[c];
+            return (
+              <button
+                key={c}
+                type="button"
+                id={`interchange-cross-${c}`}
+                data-cross={c}
+                aria-pressed={crossing.shown === c}
+                disabled={busy || reason !== null}
+                title={reason ?? (c === "under" ? "The ramps across pass under the through highway" : "The ramps across pass over the through highway")}
+                onClick={() => interchangeTool.setCross(c)}
+              >
+                {c === "under" ? "Under" : "Over"}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {crossing && (["under", "over"] as const).map((c) =>
+        crossing.shown !== c && crossing.crosses[c] !== null ? (
+          <p key={c} className="hint" id={`interchange-cross-why-${c}`}>
+            {c === "under" ? "Under" : "Over"}: {crossing.crosses[c]}
+          </p>
+        ) : null,
+      )}
+      {draft.template === "trumpet" && (
+        <div className="actions interchange-loop" role="group" aria-label="Loop side" data-loop={draft.loop ?? "left"}>
+          <span>Loop on the</span>
+          {(["left", "right"] as const).map((side) => (
+            <button
+              key={side}
+              type="button"
+              id={`interchange-loop-${side}`}
+              aria-pressed={(draft.loop ?? "left") === side}
+              disabled={busy}
+              title={`The loop on the ${side} of the ending highway, seen from it facing the junction`}
+              onClick={() => interchangeTool.setLoop(side)}
+            >
+              {side === "left" ? "Left" : "Right"}
+            </button>
+          ))}
+        </div>
+      )}
       {handles.map((h) => {
         const value = h.value;
         const tee = draft.template === "trumpet" || draft.template === "directionalT";

@@ -244,6 +244,38 @@ describe("the interchange tool", () => {
     expect(tool.handles().map((h) => h.which).sort()).toEqual(["land", "leave"]);
   });
 
+  it("a T's draft passes its ramps over or under the through highway, keeps the choice across templates, and puts the loop on either side", () => {
+    const { tool, ui } = setUp(sameLevelT());
+    tool.toggle();
+    tool.click(X, Z);
+    // On the ground the ramps go over by default, and both ways clear.
+    expect(tool.crossing()).toEqual({ shown: "over", crosses: { over: null, under: null } });
+    tool.setCross("under");
+    expect(ui().interchangeDraft?.cross).toBe("under");
+    expect(optionsOf(ui().interchangeDraft ?? expect.fail("no draft")).cross).toBe("under");
+    const under = tool.current();
+    if (!under?.ok) expect.fail(under ? under.reason : "no draft");
+    expect(under.items.some((i) => i.kind === "road" && i.levels?.[0] === "tunnel" && i.levels[1] === "tunnel")).toBe(true);
+    expect(tool.crossing()?.shown).toBe("under");
+    tool.setTemplate("directionalT");
+    expect(tool.crossing()?.shown).toBe("under");
+    tool.setTemplate("trumpet");
+    const left = tool.current();
+    tool.setLoop("right");
+    expect(optionsOf(ui().interchangeDraft ?? expect.fail("no draft")).loop).toBe("right");
+    const right = tool.current();
+    if (!left?.ok || !right?.ok) expect.fail("no draft");
+    expect(right.items).not.toEqual(left.items);
+  });
+
+  it("a diamond has no way across to choose", () => {
+    const { tool } = setUp(crossingCity());
+    tool.toggle();
+    tool.click(X, Z);
+    expect(tool.current()?.ok).toBe(true);
+    expect(tool.crossing()).toBe(null);
+  });
+
   it("a cloverleaf has one handle, where its first outer ramp leaves its highway, and moves the outer ramps out", () => {
     const state = createState(2026);
     creditMilestones(state, unlockMilestone("highways") + 1);

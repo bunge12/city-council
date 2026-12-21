@@ -20,7 +20,7 @@
     "max": 600
   },
   "trumpet": {
-    "_about": "A highway ending on another at one level (M5.6-12). The ending highway is cut back `land` from the junction, and all four ramps meet it there. Each slip ramp turns at a corner halfway between that point and the through highway, and meets the through highway at 45 degrees, unless an option moves it: it may meet it at 30 to 75 degrees (slipRun). The loop turns through 270 degrees at loopRadius; the outer ramp runs round it. Where the two cross the through highway they are at least gap apart, and they stay at their level `clear` past its edge. Each climb between levels runs at least climbMargin times the ramp's shortest climb; the outer ramp comes down over its first 45 degrees round the loop. At the cut-back end the ramps fan out from square to the through highway: fan across per metre along for the two that cross (about 19 degrees), slipFan for the slip ramps (about 60). Options may move land between min and max.",
+    "_about": "A highway ending on another at one level (M5.6-12). The ending highway is cut back `land` from the junction, and all four ramps meet it there. Each slip ramp turns at a corner halfway between that point and the through highway, and meets the through highway at 45 degrees, unless an option moves it: it may meet it at 30 to 75 degrees (slipRun). The loop turns through 270 degrees at loopRadius; the outer ramp runs round it. Where the two cross the through highway they are at least gap apart, and they stay at their level `clear` past its edge. Each climb between levels runs at least climbMargin times the ramp's shortest climb; the outer ramp comes down over its first 45 degrees round the loop. At the cut-back end the ramps fan out from square to the through highway: fan across per metre along for the two that cross (about 19 degrees), slipFan for the slip ramps (about 60). Options may move land between min and max. On a through highway built as a pair of one-way highways (M5.6-14), the far carriageway is the nearest one-way highway within pairReach of the near one's centre line, across from the ending highway: the widest pair gap, 12 cells, plus a one-way highway's 12 m, and a margin. A search distance, not a price.",
     "land": 250,
     "loopRadius": 75,
     "gap": 30,
@@ -33,6 +33,7 @@
       "steep": 0.268,
       "shallow": 1.732
     },
+    "pairReach": 120,
     "min": 150,
     "max": 600
   },

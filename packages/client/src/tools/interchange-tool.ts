@@ -35,6 +35,7 @@ import {
   type InterchangeOptions,
   type InterchangeResult,
   type InterchangeTemplate,
+  type TrumpetCross,
   type BuildRoadPayload,
   type PlanRoadInput,
   type PlanView,
@@ -56,6 +57,10 @@ export interface InterchangeDraftState {
   land: number | null;
   /** The ramps left out, by name (`DIAMOND_RAMPS`, `TRUMPET_RAMPS`). */
   drop: readonly string[];
+  /** A T's ramps across the through highway, over or under it, where the player chose; left out, the generator's. */
+  cross?: TrumpetCross;
+  /** A trumpet's loop, on the left or the right of the ending highway, where the player chose; left out, the left. */
+  loop?: "left" | "right";
   /**
    * A highway drawn with the road tool to end on another at its level, not
    * built: Make interchange drafts the T for it, the highway its first item.
@@ -115,6 +120,8 @@ export function optionsOf(d: InterchangeDraftState): InterchangeOptions {
   if (d.leave !== null) options.leave = d.leave;
   if (d.land !== null) options.land = d.land;
   if (d.road !== undefined) options.road = d.road;
+  if (d.cross !== undefined) options.cross = d.cross;
+  if (d.loop !== undefined) options.loop = d.loop;
   if (d.drop.length > 0) options.keep = rampsOf(d.template).filter((r) => !d.drop.includes(r)) as NonNullable<InterchangeOptions["keep"]>;
   return options;
 }
@@ -412,6 +419,32 @@ export class InterchangeToolController {
     const result = this.current();
     const shown = result?.ok ? result : this.lastGood;
     return shown ? shown.fits : d ? [d.template] : [];
+  }
+
+  /**
+   * A T's ways across the through highway, for the draft open: the one
+   * drafted, and for each way null where it clears or why it does not. Null
+   * for a diamond or a cloverleaf, or with no draft open.
+   */
+  crossing(): { shown: TrumpetCross; crosses: Readonly<Record<TrumpetCross, string | null>> } | null {
+    const result = this.current();
+    const shown = result?.ok ? result : this.lastGood;
+    if (!shown || shown.cross === undefined || shown.crosses === undefined) return null;
+    return { shown: shown.cross, crosses: shown.crosses };
+  }
+
+  /** Passes a T's ramps across the through highway over or under it. */
+  setCross(cross: TrumpetCross): void {
+    const d = this.host.get().interchangeDraft;
+    if (!d || d.cross === cross) return;
+    this.patchDraft({ cross });
+  }
+
+  /** Puts a trumpet's loop on the left or the right of the ending highway. */
+  setLoop(loop: "left" | "right"): void {
+    const d = this.host.get().interchangeDraft;
+    if (!d || (d.loop ?? "left") === loop) return;
+    this.patchDraft({ loop });
   }
 
   /** The handles of the draft open, where the player has put them. */
