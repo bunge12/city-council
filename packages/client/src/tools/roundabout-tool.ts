@@ -111,7 +111,8 @@ export function roundaboutPlanName(plans: PlanView | null): string {
 export function handleDirection(draft: RoundaboutDraft, control: (segment: number) => { x: number; z: number } | null = () => null): { dx: number; dz: number } {
   const angles: number[] = [];
   for (const item of draft.items) {
-    if (item.kind !== "removeRoad") continue;
+    // One per road: the segment the ring cuts back, not the pieces of a road wholly inside the ring.
+    if (item.kind !== "removeRoad" || item.section === undefined) continue;
     const [ax, az, bx, bz] = item.ends;
     // The way the road leaves the junction: toward the far end where it is straight, toward its control point where it curves.
     const atA = (ax - draft.x) ** 2 + (az - draft.z) ** 2 <= (bx - draft.x) ** 2 + (bz - draft.z) ** 2;
