@@ -33,7 +33,7 @@ A highway that ends on another at the same level, which leaves a wide slab of as
 - [x] Tests for the rule: the refusal with its reason through `BuildRoad`, `BuildRoadPair` and a plan's build, a highway joining another at a merge on its own carriageway still allowed (a 6-lane highway splitting into two one-way highways, a ramp), and an old save with a same-level junction loading and routing as before, with the bulldozer and the upgrade tool still working on its roads (part 1, `same-level-highways.test.ts`)
 - [x] A Playwright test draws a highway to another, takes "Make interchange", and builds the draft (part 2, `e2e/make-interchange.spec.ts`)
 - [x] A replay fixture with a same-level T replaced by a trumpet (`make-interchange.json`, and `make-interchange-levels.json` over a raised highway and under a pair; a T that stands cannot be built from commands since the rule)
-- [ ] Browser evidence of the offer, the draft under and over, and the built trumpet, published as an artifact and linked on the pull request
+- [x] Browser evidence of the offer, the draft under and over, and the built trumpet, published as an artifact and linked on the pull request (part 3, #924)
 
 ## Notes
 
