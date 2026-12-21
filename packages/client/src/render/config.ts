@@ -424,9 +424,10 @@ export const ROADS = {
      * The painted gore where a road with edge lines leaves or joins a highway (#828): the wedge between the through
      * road's edge line and the narrow road's, carried back from the narrow road's cut at most `reach` metres until the
      * two meet, outlined in white and filled with chevrons (MUTCD 3B.24) `width` wide, `spacing` metres apart along its
-     * middle from `first` metres past the tip, each arm `angle` radians off that middle.
+     * middle from `first` metres past the tip, each arm `angle` radians off that middle. Lines are drawn in pieces of
+     * at most `step` metres, so a long one follows the ground or the deck under it.
      */
-    gore: { reach: 120, width: 0.4, spacing: 3, first: 1.5, angle: Math.PI / 4 },
+    gore: { reach: 120, width: 0.4, spacing: 3, first: 1.5, angle: Math.PI / 4, step: 2 },
     /**
      * Yield teeth where a road joins a ring (MUTCD 3B.16, #828): white triangles `base` wide and `depth` long, `gap`
      * apart, across each lane `laneWidth` wide that brings traffic in, their points toward that traffic.

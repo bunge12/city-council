@@ -1931,6 +1931,81 @@ describe("a ramp leaving a highway along its length", () => {
     }
   });
 
+  it("keeps the painted gore's chevrons behind the highway's edge line on either side of a curve (#828)", () => {
+    for (const toward of [1, -1]) {
+      const { net, node } = curvedDiverge(toward);
+      const j = junctionAt(net, node);
+      const g = j?.gores?.[0];
+      if (!j || !g) throw new Error("no gore");
+      const outline = goreOutline(net, j, g);
+      if (!outline) throw new Error("no painted gore");
+      const arms = goreChevrons(outline);
+      expect(arms.length).toBeGreaterThan(0);
+      // The edge line lies this far from the highway's centre line; no chevron reaches nearer it, into the lanes.
+      const line = roadType("highway").width / 2 - (roadType("highway").width / 2 - highwayEdge());
+      const fromCentre = (px: number, pz: number) => {
+        let best = Infinity;
+        for (const seg of [j.segs[g.through] ?? 0, j.segs[g.back] ?? 0]) {
+          const f = segPath(net, seg);
+          for (let s = 0; s <= f.length; s += 0.05) {
+            const c = f.point(s);
+            best = Math.min(best, Math.hypot(c.x - px, c.z - pz));
+          }
+        }
+        return best;
+      };
+      for (const [a, b] of arms) for (const q of [a, b]) expect(fromCentre(q.x, q.z)).toBeGreaterThan(line - 0.05);
+    }
+  });
+
+  it("lays the painted gore on the decks where a ramp leaves an elevated highway (#828)", () => {
+    const { net, node } = curvedDiverge(1, "elevated1");
+    const chunk = buildRoadChunk(net, terrain, chunkAt(x, z - 30), roadSegmentsAt(net, node), [node]);
+    const j = junctionAt(net, node);
+    const g = j?.gores?.[0];
+    if (!j || !g) throw new Error("no gore");
+    const outline = goreOutline(net, j, g);
+    if (!outline) throw new Error("no painted gore");
+    // The road's top faces: the surface triangles facing up, near the deck's height.
+    const deck = heightAt(terrain, x, z) + ROAD_LEVELS.elevated1;
+    const { positions: sp, indices: si } = chunk.surface;
+    const tops: number[][] = [];
+    for (let k = 0; k < si.length; k += 3) {
+      const t = [0, 1, 2].flatMap((v) => [sp[(si[k + v] ?? 0) * 3] ?? 0, sp[(si[k + v] ?? 0) * 3 + 1] ?? 0, sp[(si[k + v] ?? 0) * 3 + 2] ?? 0]);
+      if ([t[1], t[4], t[7]].every((y) => Math.abs((y ?? 0) - deck) < 3)) tops.push(t);
+    }
+    const surfaceAt = (px: number, pz: number): number | undefined => {
+      for (const t of tops) {
+        const [ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, cx = 0, cy = 0, cz = 0] = t;
+        const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+        if (Math.abs(d) < 1e-9) continue;
+        const wa = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d;
+        const wb = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d;
+        if (wa < -1e-6 || wb < -1e-6 || 1 - wa - wb < -1e-6) continue;
+        return wa * ay + wb * by + (1 - wa - wb) * cy;
+      }
+      return undefined;
+    };
+    // Each chevron's middle is painted just over the deck under it.
+    const { positions: mp, indices: mi } = chunk.markings;
+    let checked = 0;
+    for (const [a, b] of goreChevrons(outline)) {
+      const mx = (a.x + b.x) / 2;
+      const mz = (a.z + b.z) / 2;
+      const under = surfaceAt(mx, mz);
+      if (under === undefined) continue;
+      for (let k = 0; k < mi.length; k += 3) {
+        const v = [0, 1, 2].map((q) => mi[k + q] ?? 0);
+        if (!inside(v.flatMap((q) => [mp[q * 3] ?? 0, mp[q * 3 + 2] ?? 0]), mx, mz)) continue;
+        const y = v.reduce((sum, q) => sum + (mp[q * 3 + 1] ?? 0), 0) / 3;
+        expect(Math.abs(y - under - ROADS.markingLift)).toBeLessThan(0.1);
+        checked++;
+        break;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("keeps the gore off the highway's lanes on the outside of a tight curve", () => {
     // About a 62 m radius at the apex, (x, z - 80), and the ramp leaving it to the north, the outside.
     const { net, node } = curvedDiverge(-1, "ground", 100, 160);

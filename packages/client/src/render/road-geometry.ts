@@ -3524,7 +3524,8 @@ function drawGore(
   if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
   else zipGore(mesh, edge, top.slice(0, -1), side, [top[0] ?? 0, ...kerbTop, top[n - 1] ?? 0]);
   if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder);
-  gorePaint(markings, net, j, g, (x, z) => onThrough({ x, z }));
+  // On the gore's own surface, its height there; on the through road's, its deck's.
+  gorePaint(markings, net, j, g, (x, z) => fanHeight(edge, ys, c2, ys[n - 1] ?? 0, x, z) ?? onThrough({ x, z }));
 
   const b = ROADS.bridges;
   const rail = linearRgb(b.railing);
@@ -4008,6 +4009,28 @@ function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: r
 }
 
 /**
+ * The height at (x, z) over the fan of triangles from `apex` (at height
+ * `apexY`) to each two neighbouring points of `edge` (at heights `ys`), as a
+ * gore's surface is drawn, or undefined where (x, z) lies on none of them.
+ */
+function fanHeight(edge: readonly XZ[], ys: readonly number[], apex: XZ, apexY: number, x: number, z: number): number | undefined {
+  const area = (u: XZ, v: XZ, w: XZ) => (v.x - u.x) * (w.z - u.z) - (w.x - u.x) * (v.z - u.z);
+  const p = { x, z };
+  for (let k = 0; k + 1 < edge.length; k++) {
+    const a = edge[k] as XZ;
+    const b = edge[k + 1] as XZ;
+    const whole = area(a, b, apex);
+    if (Math.abs(whole) < 1e-9) continue;
+    const wa = area(p, b, apex) / whole;
+    const wb = area(a, p, apex) / whole;
+    const wc = 1 - wa - wb;
+    if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
+    return wa * (ys[k] ?? 0) + wb * (ys[k + 1] ?? 0) + wc * apexY;
+  }
+  return undefined;
+}
+
+/**
  * The painted gore of gore `g` (#828): where the narrow road leaves or joins
  * the through road, the wedge between the through road's edge line and the
  * narrow road's edge line on the through road's side, carried back along
@@ -4036,7 +4059,16 @@ function gorePaint(mesh: Mesh, net: RoadNet, j: Junction, g: Gore, heightAt: (x:
     const ox = (-dz / len) * (width / 2);
     const oz = (dx / len) * (width / 2);
     const v = (x: number, z: number) => mesh.vertex(x, heightAt(x, z) + lift, z, white);
-    face(mesh, v(a.x - ox, a.z - oz), v(b.x - ox, b.z - oz), v(b.x + ox, b.z + oz), v(a.x + ox, a.z + oz), up);
+    // In pieces of at most `C.step`, so a long line follows the ground or the deck under it.
+    const n = Math.max(1, Math.ceil(len / C.step));
+    let prev: [number, number] | null = null;
+    for (let k = 0; k <= n; k++) {
+      const x = a.x + (dx * k) / n;
+      const z = a.z + (dz * k) / n;
+      const pair: [number, number] = [v(x - ox, z - oz), v(x + ox, z + oz)];
+      if (prev) face(mesh, prev[0], pair[0], pair[1], prev[1], up);
+      prev = pair;
+    }
   };
   bar(tip, cut, m.width * m.channel);
   for (let k = 0; k + 1 < edgeLine.length; k++) bar(edgeLine[k] as XZ, edgeLine[k + 1] as XZ, m.width);
@@ -4069,7 +4101,10 @@ export function goreChevrons(outline: GoreOutline): [XZ, XZ][] {
     const point = { x: tip.x + axis.x * a, z: tip.z + axis.z * a };
     for (const arm of arms) {
       const span = clipToPolygon(point, { x: point.x + arm.x * length * 2, z: point.z + arm.z * length * 2 }, polygon);
-      if (span && Math.hypot(span[1].x - span[0].x, span[1].z - span[0].z) >= C.width) out.push(span);
+      if (!span) continue;
+      // Along a curved through road the gore's side is its edge line, not the chord from tip to edge: stop there.
+      const end = firstCrossing(span[0], span[1], outline.edgeLine) ?? span[1];
+      if (Math.hypot(end.x - span[0].x, end.z - span[0].z) >= C.width) out.push([span[0], end]);
     }
   }
   return out;
@@ -4182,6 +4217,25 @@ function edgeInsetOn(type: RoadType, side: number): number | undefined {
     inset = inset === undefined ? d : Math.min(inset, d);
   }
   return inset;
+}
+
+/** Where the segment from `a` to `b` first crosses polyline `line`, past its start, or null if it does not. */
+function firstCrossing(a: XZ, b: XZ, line: readonly XZ[]): XZ | null {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  let best = Infinity;
+  for (let k = 0; k + 1 < line.length; k++) {
+    const p = line[k] as XZ;
+    const q = line[k + 1] as XZ;
+    const ex = q.x - p.x;
+    const ez = q.z - p.z;
+    const den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((p.x - a.x) * ez - (p.z - a.z) * ex) / den;
+    const u = ((p.x - a.x) * dz - (p.z - a.z) * dx) / den;
+    if (t > 1e-6 && t <= 1 && u >= 0 && u <= 1) best = Math.min(best, t);
+  }
+  return best === Infinity ? null : { x: a.x + dx * best, z: a.z + dz * best };
 }
 
 /** The part of the segment from `a` to `b` inside convex polygon `polygon`, either way round, or null if none. */
