@@ -287,7 +287,7 @@ describe("a directional T drafted where a highway ends on another", () => {
     const under = draftInterchange(tee({ angle: 90 }), X, Z, { template: "directionalT", cross: "under" });
     expect(under.ok).toBe(true);
     const over = draftInterchange(tee({ angle: 90, level: "elevated2" }), X, Z, { template: "directionalT", cross: "over" });
-    expect(over.ok ? "" : over.reason).toMatch(/cannot pass over a highway at this level/);
+    expect(over.ok ? "" : over.reason).toBe("Nothing is built above elevated level 2: a directional T's ramps can only pass under the highway");
   });
 
   it("refuses a crossing at 45 degrees with its reason", () => {
