@@ -1508,7 +1508,12 @@ function relayout(
   };
   for (const c of changed) {
     if (c.id >= limit) break;
-    copyStretch(c.id);
+    // The old layout has runs up to `oldLimit` only. A new id past it can be
+    // the first changed one, when the id before it came and went in the same
+    // change, as the middle of a cut stretch does: reading the old offsets
+    // past their end copied nothing, and every run since the last changed
+    // segment kept what the reused buffer held from an older layout (#916).
+    copyStretch(Math.min(c.id, oldLimit));
     stretch = c.id + 1;
   }
   copyStretch(Math.min(limit, oldLimit));
