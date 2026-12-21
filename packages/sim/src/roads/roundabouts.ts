@@ -172,6 +172,19 @@ function arc(c: Pt, r: number, u: Pt, v: Pt, depth = 0): Pt[] | null {
   return first && second ? [...first, ...second.slice(1)] : null;
 }
 
+/** Points sampled along another road to find whether it reaches in to the ring. */
+const CROSS_SAMPLES = 32;
+
+/**
+ * Most rings the search lets the sim refuse before it gives up. The sim
+ * measures a piece after it is snapped to the build grid, so a ring that
+ * fits on paper can come out a little short or tight, and the next step
+ * usually clears it. A refusal that does not clear, as one for water or a
+ * slope, would otherwise rehearse every radius up to the largest, and the
+ * tool drafts on hover.
+ */
+const REHEARSALS = 20;
+
 /** One segment of a road leaving the junction, read for the ring. */
 interface Link {
   seg: number;
@@ -215,6 +228,14 @@ interface Final {
 
 const nameOf = (net: RoadNetwork, seg: number): string => roadTypeOf(net, net.segType[seg] ?? 0)?.name.toLowerCase() ?? "road";
 
+/** The road at `seg` named with its article: "a street", "an avenue". */
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+const aRoad = (net: RoadNetwork, seg: number): string => {
+  const name = nameOf(net, seg);
+  return `${/^[aeiou]/.test(name) ? "an" : "a"} ${name}`;
+};
+
 /**
  * The segment the road on `link` carries on along past its far end, or why
  * a ring reaching past that end cannot take it: the road ends there, or
@@ -224,20 +245,20 @@ const nameOf = (net: RoadNetwork, seg: number): string => roadTypeOf(net, net.se
  * is caught.
  */
 function onFrom(net: RoadNetwork, junction: number, link: Link, r: number, taken: ReadonlySet<number>): Link | Final {
-  const name = nameOf(net, link.seg);
+  const name = capital(aRoad(net, link.seg));
   const far = link.fromA ? (net.segB[link.seg] ?? -1) : (net.segA[link.seg] ?? -1);
   const at = segmentsAt(net, far);
   if (far === junction) return { final: "A road loops back to this junction: a ring cannot meet it twice" };
-  if (at.length === 1) return { final: `A ${name} at the junction ends ${r} m or less from it, before a ring could meet it: each road must run on ${ROAD_BUILD.minLength} m past the ring`, end: true };
-  if (at.length > 2) return { final: `Another junction is ${r} m or less from this one: a ring here would cover it` };
+  if (at.length === 1) return { final: `${name} at the junction ends ${r} m or less from it, before a ring could meet it: each road must run on ${ROAD_BUILD.minLength} m past the ring`, end: true };
+  if (at.length > 2) return { final: `Another junction is too close to this one for a ring of ${r} m: the ring would cover it or leave less than ${ROAD_BUILD.minLength} m of road before it` };
   const seg = at[0] === link.seg ? (at[1] as number) : (at[0] as number);
   if (taken.has(seg)) return { final: "A road loops back to this junction: a ring cannot meet it twice" };
   const kind = roadTypeOf(net, net.segType[seg] ?? 0)?.kind;
   if (net.segNetwork[seg] !== NETWORK_ROAD || kind === "highway" || kind === "highwayRamp" || kind === "roundabout") {
-    return { final: `A ${name} at the junction turns into another kind of road ${r} m or less from it, where a ring would meet it` };
+    return { final: `${name} at the junction turns into another kind of road too close to it for a ring of ${r} m` };
   }
   const fromA = net.segA[seg] === far;
-  if ((fromA ? net.segLevelA[seg] : net.segLevelB[seg]) !== LEVEL_GROUND) return { final: `A ${name} at the junction leaves the ground ${r} m or less from it, where a ring would meet it` };
+  if ((fromA ? net.segLevelA[seg] : net.segLevelB[seg]) !== LEVEL_GROUND) return { final: `${name} at the junction leaves the ground too close to it for a ring of ${r} m` };
   return { seg, fromA, shape: segmentQuad(net, seg) };
 }
 
@@ -253,8 +274,8 @@ interface Cut {
 /** The ring at radius r for `arms`, as the points round it from each arm in turn, or why it does not fit. */
 function ringAt(net: RoadNetwork, junction: number, c: Pt, r: number, arms: readonly Arm[]): { cuts: Cut[]; pieces: Quad[] } | string | Final {
   const cuts: Cut[] = [];
-  const taken = new Set<number>();
-  for (const arm of arms) for (const link of arm.links) taken.add(link.seg);
+  // The segments read at this radius, for catching a road that comes back: each road's first, then each one walked out along. A longer chain an earlier radius read is not counted, so every radius gets the answer it would get alone.
+  const taken = new Set<number>(arms.map((a) => (a.links[0] as Link).seg));
   for (const arm of arms) {
     // Out along the road to the segment the ring crosses, reading more of it where a smaller ring did not need to.
     let inside = 0;
@@ -263,31 +284,39 @@ function ringAt(net: RoadNetwork, junction: number, c: Pt, r: number, arms: read
       const link = arm.links[inside] as Link;
       t = reach(link, c, r);
       if (t !== null) break;
-      if (inside + 1 >= arm.links.length) {
-        const next = onFrom(net, junction, link, r, taken);
-        if ("final" in next) return next;
-        arm.links.push(next);
-        taken.add(next.seg);
-      }
+      const next = onFrom(net, junction, link, r, taken);
+      if ("final" in next) return next;
+      if (inside + 1 >= arm.links.length) arm.links.push(next);
+      taken.add(next.seg);
       inside++;
     }
     const link = arm.links[inside] as Link;
     const section: [number, number] = link.fromA ? [0, t] : [1 - t, 1];
     const plan = planSection(net, link.seg, section);
     // The stretch inside the ring is too short to cut off on its own, or the segment cannot be cut: a larger ring takes more of it, or the next segment.
-    if (typeof plan === "string") return `A ring of ${r} m cannot cut back a ${nameOf(net, link.seg)} here: ${plan}`;
+    if (typeof plan === "string") return `A ring of ${r} m cannot cut back ${aRoad(net, link.seg)} here: ${plan}`;
     const cut = plan.cuts[0];
     if (cut === undefined) {
       // What is left of the segment past the ring is too short to keep. Where the road carries on, a larger ring cuts the next segment instead.
-      const next = inside + 1 < arm.links.length ? (arm.links[inside + 1] as Link) : onFrom(net, junction, link, r, taken);
-      if ("final" in next) return next.end ? { final: `A ${nameOf(net, link.seg)} at the junction ends too soon for a ring: a ring of ${r} m leaves less than ${ROAD_BUILD.minLength} m of it` } : next;
-      if (inside + 1 >= arm.links.length) {
-        arm.links.push(next);
-        taken.add(next.seg);
-      }
-      return `A ring of ${r} m would leave less than ${ROAD_BUILD.minLength} m of a ${nameOf(net, link.seg)} between it and the next piece of that road`;
+      const next = onFrom(net, junction, link, r, taken);
+      if ("final" in next) return next.end ? { final: `${capital(aRoad(net, link.seg))} at the junction ends too soon for a ring: a ring of ${r} m leaves less than ${ROAD_BUILD.minLength} m of it` } : next;
+      if (inside + 1 >= arm.links.length) arm.links.push(next);
+      return `A ring of ${r} m would leave less than ${ROAD_BUILD.minLength} m of ${aRoad(net, link.seg)} between it and the next piece of that road`;
     }
     cuts.push({ arm, inside, t, at: { x: cut.x, z: cut.z } });
+  }
+  // No other road may reach in to the ring's centre line: the ring would cross it, or leave it inside the island. A larger ring only takes in more of it.
+  const used = new Set<number>();
+  for (const k of cuts) for (let i = 0; i <= k.inside; i++) used.add((k.arm.links[i] as Link).seg);
+  for (const seg of segmentsInBox(roadIndexOf(net), c.x - r, c.z - r, c.x + r, c.z + r, NETWORKS_ROAD)) {
+    if (used.has(seg) || net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const q = segmentQuad(net, seg);
+    for (let i = 0; i <= CROSS_SAMPLES; i++) {
+      const p = quadPoint(q, i / CROSS_SAMPLES);
+      if ((p.x - c.x) * (p.x - c.x) + (p.z - c.z) * (p.z - c.z) < r * r) {
+        return { final: `${capital(aRoad(net, seg))} that does not meet this junction comes within ${r} m of it: a ring here would cross it` };
+      }
+    }
   }
   // Round the ring counter-clockwise, each arm's point on it in turn.
   const units = cuts.map((k) => {
@@ -386,9 +415,8 @@ export function draftRoundabout(state: SimState, x: number, z: number, options: 
   let smallest: number | null = null;
   let found: { items: PlanItemInput[]; names: ("cut" | "ring")[] } | null = null;
   let lastRefusal: string | null = null;
-  for (let k = 0; ; k++) {
-    const r = thousandth(smallestRing + k * radiusStep);
-    if (r > maxRadius) break;
+  let refusals = 0;
+  for (let r = smallestRing; r <= maxRadius; r = thousandth(r + radiusStep)) {
     const ring = ringAt(net, node, c, r, arms);
     if (typeof ring === "object" && "final" in ring) return refuse(`No ring fits this junction. ${ring.final}`);
     if (typeof ring === "string") {
@@ -399,6 +427,7 @@ export function draftRoundabout(state: SimState, x: number, z: number, options: 
     const refused = rehearse(state, drafted.items, drafted.names);
     if (refused !== null) {
       lastRefusal = refused;
+      if (++refusals > REHEARSALS) break;
       continue;
     }
     smallest = r;

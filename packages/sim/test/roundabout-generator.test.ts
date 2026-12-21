@@ -256,7 +256,7 @@ describe("roads that reach the junction in several pieces", () => {
     const near = junction([{ deg: 90 }, { deg: 180 }, { deg: 270 }]);
     eastInPieces(near, [15]);
     ok(near, command("BuildRoad", { from: { x: X + 15, z: Z - 100 }, to: { x: X + 15, z: Z + 100 }, type: "street" }));
-    expect(draftRoundabout(near, X, Z)).toEqual({ ok: false, reason: "No ring fits this junction. Another junction is 13.1 m or less from this one: a ring here would cover it" });
+    expect(draftRoundabout(near, X, Z)).toEqual({ ok: false, reason: "No ring fits this junction. Another junction is too close to this one for a ring of 13.1 m: the ring would cover it or leave less than 10 m of road before it" });
     const short = junction([{ deg: 90 }, { deg: 180 }, { deg: 270 }]);
     ok(short, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X + 12, z: Z }, type: "street" }));
     ok(short, command("BuildRoad", { from: { x: X + 12, z: Z }, to: { x: X + 30, z: Z }, type: "street" }));
@@ -268,16 +268,24 @@ describe("roads that reach the junction in several pieces", () => {
 
 describe("a ring the sim would refuse", () => {
   it("steps out to the next radius it would build", () => {
-    // A street off toward the north-east ends just inside the smallest ring, so that ring would leave a stub of it under minLength.
+    // Four roads off square: the first ring that fits on paper comes out under minLength once the sim snaps it, and a slightly larger one builds.
+    const state = city();
+    for (const [to, type] of [[{ x: 4519, z: 4681 }, "avenue"], [{ x: 4431, z: 4816 }, "avenue"], [{ x: 4281, z: 4716 }, "street"], [{ x: 4372, z: 4583 }, "street"]] as const) {
+      ok(state, command("BuildRoad", { from: { x: X, z: Z }, to, type }));
+    }
+    const d = draft(state);
+    expect(d.radius).toBe(14);
+    expect(d.smallest).toBe(14);
+    expect(draftRoundabout(state, X, Z, { radius: 13.7 })).toEqual({ ok: false, reason: "This junction needs a ring of at least 14 m" });
+    buildDraft(state, d);
+    expectRing(state, d, 4);
+  });
+
+  it("refuses where another road reaches in past the ring, rather than cross it", () => {
+    // A street off toward the north-east, not joined to the junction, ends inside the smallest ring.
     const state = junction(FOUR);
     ok(state, command("BuildRoad", { from: { x: X + 9, z: Z - 9 }, to: { x: X + 60, z: Z - 60 }, type: "street" }));
-    const d = draft(state);
-    expect(d.radius).toBeGreaterThan(SMALLEST);
-    expect(d.smallest).toBe(d.radius);
-    const smaller = draftRoundabout(state, X, Z, { radius: SMALLEST });
-    expect(smaller).toEqual({ ok: false, reason: `This junction needs a ring of at least ${d.radius} m` });
-    buildDraft(state, d);
-    expect(ringSegments(state.roads).length).toBeGreaterThan(0);
+    expect(draftRoundabout(state, X, Z)).toEqual({ ok: false, reason: "No ring fits this junction. A street that does not meet this junction comes within 13.1 m of it: a ring here would cross it" });
   });
 });
 
