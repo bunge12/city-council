@@ -68,25 +68,31 @@ interface Layout {
   first?: "elevated1" | "ground" | "tunnel";
   second?: "elevated1" | "ground" | "tunnel";
   secondType?: string;
+  /** A control point offset across the first highway's level stretch, for a curved first highway. */
+  bend?: number;
 }
 
 /** Two highways crossing at (X, Z), the second at `angle` degrees from the first, each level for FLAT metres each side of the crossing. */
 function crossing(layout: Layout, state: SimState = city()): SimState {
-  const { angle, first = "elevated1", second = "ground", secondType = "highway" } = layout;
+  const { angle, first = "elevated1", second = "ground", secondType = "highway", bend = 0 } = layout;
   const rad = (angle * Math.PI) / 180;
-  const draw = (dx: number, dz: number, level: string, type: string) => {
+  const draw = (dx: number, dz: number, level: string, type: string, curve = 0) => {
     const p = (u: number) => ({ x: Math.round(X + u * dx), z: Math.round(Z + u * dz) });
     const pieces: [number, number, string, string][] =
-      level === "ground"
+      level === "ground" && curve === 0
         ? [[-FLAT - CLIMB, FLAT + CLIMB, "ground", "ground"]]
         : [
             [-FLAT - CLIMB, -FLAT, "ground", level],
             [-FLAT, FLAT, level, level],
             [FLAT, FLAT + CLIMB, level, "ground"],
           ];
-    for (const [a, b, la, lb] of pieces) ok(state, command("BuildRoad", { from: p(a), to: p(b), type, level: la, toLevel: lb }), `the ${type} from ${a} to ${b}`);
+    for (const [a, b, la, lb] of pieces) {
+      const payload: Record<string, unknown> = { from: p(a), to: p(b), type, level: la, toLevel: lb };
+      if (curve !== 0 && a === -FLAT) payload["control"] = { x: Math.round(X - curve * dz), z: Math.round(Z + curve * dx) };
+      ok(state, command("BuildRoad", payload), `the ${type} from ${a} to ${b}`);
+    }
   };
-  draw(1, 0, first, "highway");
+  draw(1, 0, first, "highway", bend);
   draw(Math.cos(rad), Math.sin(rad), second, secondType);
   return state;
 }
@@ -292,6 +298,16 @@ describe("a cloverleaf drafted where two highways cross on different levels", ()
       buildDraft(state, draft(state));
       checkTurns(state, 90);
     }
+  });
+
+  it.each([200, 500])("lays a cloverleaf along a first highway curving with a %d m control offset, and every turn routes (#930)", (bend) => {
+    // The curve passes half its control offset off the chord at the crossing.
+    const state = crossing({ angle: 90, bend });
+    const result = draftInterchange(state, X, Z + bend / 2);
+    if (!result.ok) expect.fail(result.reason);
+    expect(result.template).toBe("cloverleaf");
+    buildDraft(state, result);
+    checkTurns(state, 90);
   });
 
   it("refuses two highways on one level, a crossing at 45 degrees, and a one-way highway, each with its reason", () => {

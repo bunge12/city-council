@@ -76,6 +76,8 @@ interface Layout {
   roadType?: string;
   /** A control point offset across the highway's middle piece, for a curved highway. */
   bend?: number;
+  /** The same for the road's, for a curved road. */
+  roadBend?: number;
   /** The highway drawn east to west, not west to east. */
   reversed?: boolean;
 }
@@ -87,12 +89,12 @@ interface Layout {
  * with BuildRoad on a funded, credited city.
  */
 function crossing(layout: Layout, state: SimState = city()): SimState {
-  const { angle, highway = "elevated1", road = "ground", flat = 500, highwayType = "highway", roadType = "street", bend = 0, reversed = false } = layout;
+  const { angle, highway = "elevated1", road = "ground", flat = 500, highwayType = "highway", roadType = "street", bend = 0, roadBend = 0, reversed = false } = layout;
   const rad = (angle * Math.PI) / 180;
   const p = (along: number, dx: number, dz: number) => ({ x: Math.round(X + along * dx), z: Math.round(Z + along * dz) });
   const draw = (dx: number, dz: number, level: string, type: string, curve = 0) => {
     const climb = 400;
-    const pieces: [number, number, string, string][] = level === "ground" ? [[-flat - climb, flat + climb, "ground", "ground"]] : [
+    const pieces: [number, number, string, string][] = level === "ground" ? (curve !== 0 ? [[-flat - climb, -flat, "ground", "ground"], [-flat, flat, "ground", "ground"], [flat, flat + climb, "ground", "ground"]] : [[-flat - climb, flat + climb, "ground", "ground"]]) : [
       [-flat - climb, -flat, "ground", level],
       [-flat, flat, level, level],
       [flat, flat + climb, level, "ground"],
@@ -104,7 +106,7 @@ function crossing(layout: Layout, state: SimState = city()): SimState {
     }
   };
   draw(reversed ? -1 : 1, 0, highway, highwayType, bend);
-  draw(Math.cos(rad), Math.sin(rad), road, roadType);
+  draw(Math.cos(rad), Math.sin(rad), road, roadType, roadBend);
   return state;
 }
 
@@ -279,10 +281,25 @@ describe("a diamond drafted on the roads the player drew", () => {
     expect(kinds(nodeNear(net, X + 300, Z))).toEqual(["highway", "highway", "highwayRamp", "highwayRamp"]);
   });
 
-  it("refuses at 45 degrees, on a curved highway, and away from any crossing, with the reason", () => {
+  it.each([
+    ["a highway curving gently", { angle: 90, bend: 60 }, 0, 30],
+    ["a highway curving at about 420 m radius", { angle: 90, bend: 600 }, 0, 300],
+    // Tight enough that ramps laid between the two roads' frames once turned to cross the highway at a shallow angle.
+    ["a highway curving at about 280 m radius", { angle: 90, bend: 900 }, 0, 450],
+    // The street's curve crosses the highway 158 m west of the chord's crossing.
+    ["a street curving across a highway at 70 degrees", { angle: 70, roadBend: 300 }, -158, 0],
+  ] as const)("lays a diamond along %s and builds it (#930)", (_, layout, dx, dz) => {
+    // A curved highway passes its control point's offset halfway out from the chord at the crossing.
+    const state = crossing(layout);
+    const d = draft(state, {}, X + dx, Z + dz);
+    expect(d.template).toBe("diamond");
+    expect(new Set(d.names)).toEqual(new Set(DIAMOND_RAMPS));
+    buildDraft(state, d);
+    expect(ramps(state.roads).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("refuses at 45 degrees, and away from any crossing, with the reason", () => {
     expect(draftInterchange(crossing({ angle: 45 }), X, Z)).toEqual({ ok: false, reason: "The highway and the road meet at less than 60 degrees: a diamond needs them to cross at 60 to 120" });
-    const curved = draftInterchange(crossing({ angle: 90, bend: 40 }), X, Z + 20);
-    expect(curved.ok ? "" : curved.reason).toMatch(/highway is not straight/);
     expect(draftInterchange(crossing({ angle: 90 }), X + 200, Z + 200)).toEqual({ ok: false, reason: "There is no highway here" });
     expect(draftInterchange(crossing({ angle: 90 }), X + 200, Z)).toEqual({ ok: false, reason: "No road crosses the highway here" });
   });
@@ -604,6 +621,28 @@ describe("a trumpet drafted where a highway ends on another", () => {
       expect(d.template).toBe(template);
       buildTrumpet(state, d, 90, "ground", [{ x: X - 1500, z: Z }, BENT_END(radius)]);
     }
+  });
+
+  it.each([150, 300])("drafts a trumpet where the ending highway curves away %d m over its last kilometre, and builds it (#930)", (off) => {
+    // What is cut away is never kept, so it may curve; where it is cut back to it still heads at the through highway.
+    const state = city();
+    ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
+    beforeTheRule(() => ok(state, command("BuildRoad", { from: { x: X, z: Z }, control: { x: X, z: Z + 500 }, to: { x: X + off, z: Z + 1000 }, type: "highway" })));
+    const d = draft(state);
+    expect(d.template).toBe("trumpet");
+    buildDraft(state, d);
+  });
+
+  it("refuses a standing ending highway that runs along the through highway where the ramps would meet it", () => {
+    const state = city();
+    ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 1500, z: Z }, type: "highway" }));
+    // It leaves at a right angle, then swings round to run east 250 m out.
+    beforeTheRule(() => {
+      ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 100 }, type: "highway" }));
+      ok(state, command("BuildRoad", { from: { x: X, z: Z + 100 }, control: { x: X, z: Z + 250 }, to: { x: X + 400, z: Z + 250 }, type: "highway" }));
+    });
+    const result = draftInterchange(state, X, Z);
+    expect(result.ok ? "" : result.reason).toMatch(/ending highway must still head at the through highway at 60 to 120 degrees/);
   });
 
   it("refuses a one-way highway, and a cut-back too close for the ramps across to climb", () => {
