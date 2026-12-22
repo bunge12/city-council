@@ -24,6 +24,8 @@ declare const window: {
   };
 };
 
+declare const document: { body: { dataset: Record<string, string | undefined> } };
+
 test.use({ viewport: { width: 1280, height: 800 } });
 test.setTimeout(150_000);
 
