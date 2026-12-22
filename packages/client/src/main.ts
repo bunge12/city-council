@@ -145,7 +145,7 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
-import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
+import { createTrafficCars, type Car, type CarsReport, type Stretch } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
@@ -2840,7 +2840,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[] }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[]; stretches: readonly Stretch[]; cut: number }[];
 }
 
 /** For tests (M5 review, #652): the fastest a car's path goes along one segment, one way, in real metres a second. */
@@ -2898,6 +2898,8 @@ function carsState(): CarsState {
       rate: c.rate,
       stoppedAt: c.stoppedAt,
       cruise: cruiseOf(c.path),
+      stretches: c.stretches,
+      cut: c.cut,
     })),
   };
 }

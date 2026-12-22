@@ -64,6 +64,7 @@
   },
   "seconds": {
     "ambience.spec.ts": 114,
+    "car-paths.spec.ts": 90,
     "background-jobs.spec.ts": 27,
     "blocks.spec.ts": 36,
     "bridges.spec.ts": 60,
