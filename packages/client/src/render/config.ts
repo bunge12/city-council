@@ -1913,6 +1913,15 @@ export const TRAFFIC_SCALE = {
   routes: { most: 12, colours: [0x0fb5c9, 0xffffff], names: ["teal", "white"], minPx: 1.5, maxPx: 6, gapPx: 1.5, lift: 0.5, opacity: 0.75, step: 25 },
   /** The texture the road shaders read each segment's colour from is this many segments wide. */
   textureWidth: 1024,
+  /**
+   * The overlay colours each road by the average of its last `days` game
+   * days' figures for the period, each direction on its own (M5.7-02,
+   * protocol/traffic-average.ts), so it does not change colour faster than a
+   * player can act. A road moves to another step only once its average is
+   * past that step's edge by `margin`, in volume over capacity, so one
+   * sitting on an edge keeps its colour. Not state: a reload starts again.
+   */
+  average: { days: 5, margin: 0.05 },
 } as const;
 
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */

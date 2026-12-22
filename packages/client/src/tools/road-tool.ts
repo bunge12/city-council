@@ -150,6 +150,12 @@ export interface RoadPreview {
    * the start) lands on that highway: Make interchange can take it (M5.6-14).
    */
   interchange?: boolean;
+  /**
+   * Where `interchange` is set, why the interchange generator fits none
+   * there, or null where one fits. Left out where nothing asked it (#968):
+   * the click is offered only where an interchange fits.
+   */
+  interchangeWhy?: string | null;
   /** Plan length in metres, along the curve for a curved road. */
   length: number;
   /** Build cost in whole dollars: the length times the type's price. Zero when refused. */
@@ -665,11 +671,13 @@ export interface RoadToolHost {
    * the refusal.
    */
   makeInterchange?(payload: BuildRoadPayload): string | null;
+  /** Why no interchange fits for highway `payload`, or null where one does, so a refused preview offers Make interchange only where it can (#968). */
+  interchangeFits?(payload: BuildRoadPayload): string | null;
 }
 
 /** Whether Make interchange can take a refused preview (M5.6-14): a single highway ending on another at its level. A pair is not offered it. */
 export function offersInterchange(preview: RoadPreview): boolean {
-  return !preview.ok && preview.interchange === true && !preview.pair;
+  return !preview.ok && preview.interchange === true && !preview.pair && (preview.interchangeWhy ?? null) === null;
 }
 
 /** Whether highway `payload`'s end, or its start, lands on another highway at its level, as the interchange generator reads it. */
@@ -933,7 +941,7 @@ export class RoadToolController {
       const payload = pairPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel, s.roadPairGap, s.roadPairSwap);
       return previewPair(world.net, world.terrain, payload, world.pair ?? null, world.newCells ?? null);
     }
-    return previewRoad(
+    const preview = previewRoad(
       world.net,
       world.terrain,
       s.roadStart,
@@ -946,6 +954,10 @@ export class RoadToolController {
       world.newCells ?? null,
       world.price ?? null,
     );
+    // Make interchange is offered only where the generator fits one; elsewhere the preview says why not (#968).
+    if (preview.interchange && this.host.interchangeFits)
+      preview.interchangeWhy = this.host.interchangeFits(roadPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel));
+    return preview;
   }
 
   /**
@@ -983,6 +995,10 @@ export class RoadToolController {
       // Make interchange: a highway ending on another at its level goes in with the interchange draft instead.
       const why = this.host.makeInterchange(roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel));
       this.host.set(why === null ? { roadNote: null, ...IDLE } : { roadNote: `No interchange fits here: ${why}` });
+      return;
+    }
+    if (!preview.ok && typeof preview.interchangeWhy === "string") {
+      this.host.set({ roadNote: `No interchange fits here: ${preview.interchangeWhy}` });
       return;
     }
     if (!preview.ok) {

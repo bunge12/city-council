@@ -161,8 +161,8 @@ export function handlesOf(draft: InterchangeDraft, leave: number | null, land: n
   const c = draft.crossing;
   if (draft.template === "diamond" && c) {
     const d = INTERCHANGE_BALANCE.diamond;
-    const lands = land ?? d.land;
-    const leaves = leave ?? d.leave;
+    const lands = land ?? draft.land ?? d.land;
+    const leaves = leave ?? draft.leave ?? d.leave;
     const shift = lands * Math.abs(c.hx * c.sx + c.hz * c.sz);
     const first = draft.items.findIndex((item) => item.kind === "road");
     const ramp = draft.items[first] as PlanRoadInput | undefined;
@@ -193,7 +193,8 @@ export function handlesOf(draft: InterchangeDraft, leave: number | null, land: n
   const j = draft.junction;
   if (!j) return out;
   const t = INTERCHANGE_BALANCE.trumpet;
-  const lands = land ?? t.land;
+  // Left to the generator, the cut back it laid the draft out with: its own, or the shortest where that did not fit (#968).
+  const lands = land ?? draft.land ?? t.land;
   out.push({ which: "land", value: lands, x: j.x + j.bx * lands, z: j.z + j.bz * lands, ox: j.x, oz: j.z, dx: j.bx, dz: j.bz, min: t.min, max: t.max });
   // The foot, on the through highway's line, of where the ramps meet the ending highway: slip ramps are placed from there.
   const along = lands * (j.bx * j.hx + j.bz * j.hz);
@@ -377,7 +378,8 @@ export class InterchangeToolController {
     if (this.lock() !== null) return this.lock();
     // A draft being stored as the tool was left would land after this one and drop it.
     if (this.host.get().interchangeBusy) return "The last interchange draft is still being stored";
-    const result = draftInterchange(asState(city), road.to.x, road.to.z, { road });
+    const result = this.draftFor(road);
+    if (!result) return "The city has not loaded yet";
     if (!result.ok) return result.reason;
     const at = anchorOf(result);
     this.lastGood = result;
@@ -393,6 +395,30 @@ export class InterchangeToolController {
       planOn: true,
     });
     return null;
+  }
+
+  /**
+   * Why no interchange fits for the road tool's highway `road`, or null where
+   * one does: the road tool offers Make interchange only where one fits (#968).
+   */
+  fitsFor(road: BuildRoadPayload): string | null {
+    if (this.lock() !== null) return this.lock();
+    const result = this.draftFor(road);
+    return !result ? "The city has not loaded yet" : result.ok ? null : result.reason;
+  }
+
+  /** The last road drafted for Make interchange, the city it was drafted on and the answer: the preview asks each frame the pointer rests. */
+  private madeFor: { key: string; result: InterchangeResult } | null = null;
+
+  /** The generator's draft for highway `road`, kept while neither it nor the city changes. */
+  private draftFor(road: BuildRoadPayload): InterchangeResult | null {
+    const city = this.host.city();
+    if (!city) return null;
+    const key = `${this.host.version()}|${JSON.stringify(road)}`;
+    if (this.madeFor?.key === key) return this.madeFor.result;
+    const result = draftInterchange(asState(city), road.to.x, road.to.z, { road });
+    this.madeFor = { key, result };
+    return result;
   }
 
   /** The generator's answer for the draft open, on the copy as it is now, or null with none open. */
@@ -443,8 +469,16 @@ export class InterchangeToolController {
   /** Puts a trumpet's loop on the left or the right of the ending highway. */
   setLoop(loop: "left" | "right"): void {
     const d = this.host.get().interchangeDraft;
-    if (!d || (d.loop ?? "left") === loop) return;
+    if (!d || this.loopShown() === loop) return;
     this.patchDraft({ loop });
+  }
+
+  /** The side the open draft's loop is on: the player's choice, or the generator's where they made none (#968). */
+  loopShown(): "left" | "right" {
+    const d = this.host.get().interchangeDraft;
+    if (d?.loop !== undefined) return d.loop;
+    const result = this.current();
+    return (result?.ok ? result.loop : this.lastGood?.loop) ?? "left";
   }
 
   /** The handles of the draft open, where the player has put them. */
@@ -461,7 +495,15 @@ export class InterchangeToolController {
     const d = this.host.get().interchangeDraft;
     // While the draft is being stored, the items sent are the ones it becomes.
     if (!d || this.host.get().interchangeBusy) return;
-    this.host.set({ interchangeDraft: { ...d, ...patch }, interchangeNote: null });
+    // What the generator chose where the player had not, kept from here on: left out, the next draft would search again and could pick otherwise mid-drag (#968).
+    const chosen: Partial<InterchangeDraftState> = {};
+    const shown = this.lastGood;
+    if (patch.template === undefined && shown && shown.template === d.template) {
+      if (d.loop === undefined && shown.loop !== undefined) chosen.loop = shown.loop;
+      if (d.land === null && shown.land !== undefined) chosen.land = shown.land;
+      if (d.leave === null && shown.leave !== undefined) chosen.leave = shown.leave;
+    }
+    this.host.set({ interchangeDraft: { ...d, ...chosen, ...patch }, interchangeNote: null });
   }
 
   /** Picks a template among those that fit, starting its lengths and ramps afresh. */

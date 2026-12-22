@@ -111,6 +111,10 @@ export interface CarTrip {
 export interface Car extends CarTrip {
   id: number;
   path: CarPath;
+  /** The stretches of road its path drives, in order, with any stretch driven there and straight back cut out (#943). */
+  stretches: readonly Stretch[];
+  /** Metres of road that cut took out of the streets from its lot to its pair's route and on to the other lot. */
+  cut: number;
   /** Real seconds since it set out along `path`. */
   seconds: number;
   model: number;
@@ -447,8 +451,8 @@ export function frontageOf(b: BuildingInfo | null): { x: number; z: number } | n
 }
 
 /** The pieces of a route between points, as `findRouteBetween` gives it. */
-function legPieces(net: RoadNet, route: PointRoute): { seg: number; from: number; to: number }[] {
-  const out: { seg: number; from: number; to: number }[] = [];
+function legPieces(net: RoadNet, route: PointRoute): Stretch[] {
+  const out: Stretch[] = [];
   const n = route.segments.length;
   for (let i = 0; i < n; i++) {
     const seg = route.segments[i] ?? 0;
@@ -464,13 +468,91 @@ function legPieces(net: RoadNet, route: PointRoute): { seg: number; from: number
 }
 
 /** The pieces of the route the pass gave a pair, from its first node to its last. */
-function routePieces(net: RoadNet, route: AssignedRoute): { seg: number; from: number; to: number }[] {
-  const out: { seg: number; from: number; to: number }[] = [];
+function routePieces(net: RoadNet, route: Pick<AssignedRoute, "nodes" | "segments">): Stretch[] {
+  const out: Stretch[] = [];
   for (let i = 0; i < route.segments.length; i++) {
     const seg = route.segments[i] ?? 0;
     const length = segPath(net, seg).length;
     const forward = net.segA[seg] === route.nodes[i];
     out.push({ seg, from: forward ? 0 : length, to: forward ? length : 0 });
+  }
+  return out;
+}
+
+/** A stretch of one road segment a car drives, from `from` to `to` metres from its node A, in the order driven. */
+export interface Stretch {
+  seg: number;
+  from: number;
+  to: number;
+}
+
+/**
+ * The stretches a car drives for a pair's route: the streets from the lot at
+ * `startAt` to the route's first node, the route, and the streets from its
+ * last node to the lot at `endAt`, each lot's streets found by the sim's own
+ * pathfinder. An end with no lot, or no road near it, starts or ends at the
+ * route's node.
+ */
+export function drivenStretches(net: RoadNet, route: Pick<AssignedRoute, "nodes" | "segments">, startAt: { x: number; z: number } | null, endAt: { x: number; z: number } | null): Stretch[] {
+  return cutDoubleBack(joinedStretches(net, route, startAt, endAt));
+}
+
+/** `drivenStretches` before any stretch driven both ways is cut out: the three pieces end to end. */
+export function joinedStretches(net: RoadNet, route: Pick<AssignedRoute, "nodes" | "segments">, startAt: { x: number; z: number } | null, endAt: { x: number; z: number } | null): Stretch[] {
+  const graph = routingGraphOf(net as unknown as RoadNetwork);
+  const first = route.nodes[0] ?? 0;
+  const last = route.nodes[route.nodes.length - 1] ?? 0;
+  const options = { radius: CARS.attachRadius };
+  const lead = startAt ? findRouteBetween(graph, startAt.x, startAt.z, net.nodeX[first] ?? 0, net.nodeZ[first] ?? 0, options) : null;
+  const tail = endAt ? findRouteBetween(graph, net.nodeX[last] ?? 0, net.nodeZ[last] ?? 0, endAt.x, endAt.z, options) : null;
+  return [...(lead?.ok ? legPieces(net, lead.route) : []), ...routePieces(net, route), ...(tail?.ok ? legPieces(net, tail.route) : [])];
+}
+
+/** Metres driven along `stretches`. */
+export function stretchesLength(stretches: readonly Stretch[]): number {
+  let metres = 0;
+  for (const s of stretches) metres += Math.abs(s.to - s.from);
+  return metres;
+}
+
+/** Metres two stretches may be apart where one ends and the next begins and still count as joined. */
+const JOINED = 0.01;
+
+/**
+ * `stretches` with each stretch of road driven there and straight back cut
+ * out (#943). The route starts at a join of the traffic zone, so a car whose
+ * lot lies along it would drive to the join and back past its lot; where a
+ * stretch ends on the road the next one starts back along, the two cancel
+ * over the length they share and the car joins the route where the loop
+ * began. Only a stretch driven both ways is cut: on such a road both ways
+ * are open, so what is left is still a way the car may drive. A turn round a
+ * block that a one-way asks for drives no stretch both ways and is kept.
+ * Stretches no longer than `JOINED` are dropped: a lead that ends at the
+ * route's node can end on another road there, by a hair or by nothing.
+ */
+export function cutDoubleBack(stretches: readonly Stretch[]): Stretch[] {
+  const out: Stretch[] = [];
+  for (const s of stretches) {
+    let next: Stretch | null = Math.abs(s.to - s.from) <= JOINED ? null : { seg: s.seg, from: s.from, to: s.to };
+    while (next) {
+      const top = out[out.length - 1];
+      const back = top && top.seg === next.seg && Math.abs(top.to - next.from) <= JOINED && top.to > top.from !== next.to > next.from;
+      if (!top || !back) {
+        out.push(next);
+        break;
+      }
+      const had = Math.abs(top.to - top.from);
+      const goes = Math.abs(next.to - next.from);
+      if (goes < had - JOINED) {
+        // Back only part of the way: the car turns short of where it came from.
+        top.to = next.to;
+        next = null;
+      } else {
+        // Back past where the stretch before began, or exactly to it: that stretch goes, and the rest goes on.
+        out.pop();
+        next = goes > had + JOINED ? { seg: next.seg, from: top.from, to: next.to } : null;
+      }
+    }
   }
   return out;
 }
@@ -646,7 +728,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let routes: AssignedRoutes | null = null;
   let routesFrom = -2;
   const pairRoutes = new Map<string, AssignedRoute | null>();
-  const tripPiecesCache = new Map<string, PathPiece[] | null>();
+  const tripPiecesCache = new Map<string, { pieces: PathPiece[]; cut: number } | null>();
   const junctions = new Map<number, Junction | null>();
   const controls = new Map<number, JunctionControl | null>();
   /** Real seconds the junctions' lights have run, standing still while the game is paused. */
@@ -708,37 +790,30 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return pairRoutes.get(key) ?? null;
   }
 
-  /** The pieces a car standing for `trip` drives, with their speeds, or null where there is no route. */
-  function tripPieces(state: ReadonlyDeep<SimState>, trip: CarTrip): PathPiece[] | null {
+  /** The pieces a car standing for `trip` drives, with their speeds and the metres cut out of them (#943), or null where there is no route. */
+  function tripPieces(state: ReadonlyDeep<SimState>, trip: CarTrip): { pieces: PathPiece[]; cut: number } | null {
     freshRoutes(state);
     const key = `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}`;
     if (tripPiecesCache.has(key)) return tripPiecesCache.get(key) ?? null;
     const net = state.roads as RoadNet;
-    const network = state.roads as unknown as RoadNetwork;
     const route = pairRoute(state, trip.origin, trip.destination);
-    let pieces: { seg: number; from: number; to: number }[] | null = null;
+    let found: { pieces: PathPiece[]; cut: number } | null = null;
     if (route && route.segments.length > 0) {
-      const first = route.nodes[0] ?? 0;
-      const last = route.nodes[route.nodes.length - 1] ?? 0;
       // A commute home starts at the workplace; every other trip at home.
       const startAt = frontageOf(host.building(trip.trip === TRIP_HOME ? trip.place : trip.home));
       const endAt = frontageOf(host.building(trip.trip === TRIP_HOME ? trip.home : trip.place));
-      const graph = routingGraphOf(network);
-      const options = { radius: CARS.attachRadius };
-      const lead = startAt ? findRouteBetween(graph, startAt.x, startAt.z, net.nodeX[first] ?? 0, net.nodeZ[first] ?? 0, options) : null;
-      const tail = endAt ? findRouteBetween(graph, net.nodeX[last] ?? 0, net.nodeZ[last] ?? 0, endAt.x, endAt.z, options) : null;
-      pieces = [...(lead?.ok ? legPieces(net, lead.route) : []), ...routePieces(net, route), ...(tail?.ok ? legPieces(net, tail.route) : [])];
+      const joined = joinedStretches(net, route, startAt, endAt);
+      const driven = cutDoubleBack(joined);
+      const pieces = driven.map((p) => {
+        const length = net.segLength[p.seg] ?? 0;
+        // The time the way the car drives the piece: from A to B when its distance grows (#568).
+        const dir = p.to >= p.from ? FORWARD : BACKWARD;
+        return { ...p, speed: pieceSpeed(length, trafficTime(state as unknown as SimState, p.seg, trip.period, dir)) };
+      });
+      found = { pieces, cut: stretchesLength(joined) - stretchesLength(driven) };
     }
-    const withSpeed = pieces
-      ? pieces.map((p) => {
-          const length = net.segLength[p.seg] ?? 0;
-          // The time the way the car drives the piece: from A to B when its distance grows (#568).
-          const dir = p.to >= p.from ? FORWARD : BACKWARD;
-          return { ...p, speed: pieceSpeed(length, trafficTime(state as unknown as SimState, p.seg, trip.period, dir)) };
-        })
-      : null;
-    tripPiecesCache.set(key, withSpeed);
-    return withSpeed;
+    tripPiecesCache.set(key, found);
+    return found;
   }
 
   /** The segments in view with the vehicles each carries at once in the period shown. */
@@ -857,8 +932,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const open = s.trips.filter((t) => (shown.get(t.pop) ?? 0) < Math.min(CARS.mostPerPop, Math.max(1, t.size)));
     const trip = open[Math.floor(random() * open.length)];
     if (!trip) return false;
-    const pieces = tripPieces(state, trip);
-    if (!pieces || pieces.length === 0) {
+    const found = tripPieces(state, trip);
+    const pieces = found?.pieces;
+    if (!found || !pieces || pieces.length === 0) {
       // No route for it now: it is not tried again until the next ask.
       s.trips.splice(s.trips.indexOf(trip), 1);
       return false;
@@ -900,7 +976,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (seconds < 0) return false;
     const model = pickWeighted(CARS.models.map((m) => m.share), random());
     const paint = Math.floor(random() * NORTH_AMERICAN.carPaints.length);
-    const car: Car = { ...trip, id: nextId++, path, seconds, model: Math.max(0, model), paint, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
+    const stretches = pieces.map(({ seg, from, to }) => ({ seg, from, to }));
+    const car: Car = { ...trip, id: nextId++, path, stretches, cut: found.cut, seconds, model: Math.max(0, model), paint, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
     const shaped = new Map<number, string>();
     for (const seg of path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
     shapes.set(car, shaped);

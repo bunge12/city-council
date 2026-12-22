@@ -145,7 +145,7 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
-import { createTrafficCars, type Car, type CarsReport } from "./cars/traffic-cars";
+import { createTrafficCars, type Car, type CarsReport, type Stretch } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
@@ -625,6 +625,7 @@ const roadTool = new RoadToolController({
   planEnds: targetPlanEnds,
   // Declared below; only called on a click, long after both exist.
   makeInterchange: (payload) => interchangeTool.makeFor(payload),
+  interchangeFits: (payload) => interchangeTool.fitsFor(payload),
 });
 
 const gridTool = new GridToolController({
@@ -1235,6 +1236,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     document.body.dataset["trafficPeriod"] = String(period);
     document.body.dataset["trafficFrom"] = String(state.traffic.from);
     document.body.dataset["trafficColourMs"] = (performance.now() - start).toFixed(1);
+    // And what the overlay's average took to take in the landing (M5.7-02), before the colours were written.
+    document.body.dataset["trafficAverageMs"] = mirror.trafficAverageMs.toFixed(1);
   };
   useUi.subscribe((now, before) => {
     if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
@@ -2840,7 +2843,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[] }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[]; stretches: readonly Stretch[]; cut: number }[];
 }
 
 /** For tests (M5 review, #652): the fastest a car's path goes along one segment, one way, in real metres a second. */
@@ -2898,6 +2901,8 @@ function carsState(): CarsState {
       rate: c.rate,
       stoppedAt: c.stoppedAt,
       cruise: cruiseOf(c.path),
+      stretches: c.stretches,
+      cut: c.cut,
     })),
   };
 }

@@ -14,6 +14,7 @@ import {
   hashState,
   SAME_LEVEL_HIGHWAYS,
   TRUMPET_RAMPS,
+  INTERCHANGE_BALANCE,
   createBareState,
   draftInterchange,
   planItems,
@@ -190,6 +191,69 @@ describe("Make interchange for a highway not yet built", () => {
     buildDraft(state, draft(state, road));
   });
 
+  /** A highway west to east that turns `degrees` at the junction, toward the new highway (south) or away (north), and runs on straight. */
+  function cornered(degrees: number, toward: boolean, level = "ground"): SimState {
+    const state = credited(funded(createBareState(2026)));
+    // Its last piece on: the corner's angle in whole metres on the build grid.
+    const dx = Math.round(1000 * Math.cos((degrees * Math.PI) / 180));
+    const dz = Math.round(1000 * Math.sin((degrees * Math.PI) / 180)) * (toward ? 1 : -1);
+    ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X, z: Z }, type: "highway", level, toLevel: level }));
+    ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X + dx, z: Z + dz }, type: "highway", level, toLevel: level }));
+    return state;
+  }
+
+  it.each([
+    [10, false],
+    [20, true],
+    [25, false],
+  ])("drafts a trumpet where the through highway turns a %d degree corner at the junction (toward the new highway: %s), and builds it (#968)", (degrees, toward) => {
+    const state = cornered(degrees, toward);
+    const d = draft(state, { from: { x: X - 30, z: Z + 1000 }, to: { x: X, z: Z }, type: "highway" });
+    expect(["trumpet", "directionalT"]).toContain(d.template);
+    buildDraft(state, d);
+  });
+
+  it("drafts a trumpet for the reported layout: raised highways, the through one turning 15 degrees at the junction and then curving on (#968)", () => {
+    const state = credited(funded(createBareState(2026)));
+    const level = "elevated1";
+    ok(state, command("BuildRoad", { from: { x: X - 900, z: Z }, to: { x: X - 500, z: Z }, type: "highway", level: "ground", toLevel: level }));
+    ok(state, command("BuildRoad", { from: { x: X - 500, z: Z }, to: { x: X, z: Z }, type: "highway", level, toLevel: level }));
+    ok(state, command("BuildRoad", { from: { x: X, z: Z }, control: { x: X + 193, z: Z - 52 }, to: { x: X + 330, z: Z - 190 }, type: "highway", level, toLevel: level }));
+    ok(state, command("BuildRoad", { from: { x: X + 330, z: Z - 190 }, to: { x: X + 800, z: Z - 660 }, type: "highway", level, toLevel: level }));
+    const d = draft(state, { from: { x: X + 30, z: Z + 700 }, to: { x: X, z: Z }, type: "highway", level, toLevel: level });
+    buildDraft(state, d);
+  });
+
+  /** A highway west to east through (X, Z) that turns `degrees` north (or south, `sign` -1) `at` metres east of the junction. */
+  function turning(at: number, degrees: number, sign = 1): SimState {
+    const state = credited(funded(createBareState(2026)));
+    const a = (degrees * Math.PI) / 180;
+    ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + at, z: Z }, type: "highway" }));
+    ok(state, command("BuildRoad", { from: { x: X + at, z: Z }, to: { x: X + at + Math.round(1000 * Math.cos(a)), z: Z - sign * Math.round(1000 * Math.sin(a)) }, type: "highway" }));
+    return state;
+  }
+
+  it.each([1, -1])("drafts and builds a trumpet where the through highway turns 15 degrees inside the footprint, 200 m from the junction (side %d) (#968)", (sign) => {
+    const state = turning(200, 15, sign);
+    const d = draft(state, { from: { x: X - 30, z: Z + 1000 }, to: { x: X, z: Z }, type: "highway" });
+    buildDraft(state, d);
+  });
+
+  it("names a corner too sharp to round off inside the footprint, not a highway that stops (#968)", () => {
+    const result = draftInterchange(turning(250, 40), X, Z, { road: { from: { x: X - 30, z: Z + 1000 }, to: { x: X, z: Z }, type: "highway" }, loop: "left", land: 250 });
+    expect(result.ok ? "" : result.reason).toBe("The through highway turns a corner of more than 30 degrees within the interchange, which its ramps cannot follow");
+  });
+
+  it("states one corner limit: jointDegrees is the angle whose cosine is jointCosine", () => {
+    const { jointCosine, jointDegrees } = INTERCHANGE_BALANCE.fit;
+    expect(Math.cos((jointDegrees * Math.PI) / 180)).toBeCloseTo(jointCosine, 3);
+  });
+
+  it("refuses a through highway that turns a corner sharper than 30 degrees at the junction, saying so", () => {
+    const result = draftInterchange(cornered(35, false), X, Z, { road: { from: { x: X - 30, z: Z + 1000 }, to: { x: X, z: Z }, type: "highway" } });
+    expect(result.ok ? "" : result.reason).toBe("The through highway turns a corner of more than 30 degrees within the interchange, which its ramps cannot follow");
+  });
+
   it.each([250, -250])("drafts a trumpet for a new highway ending on a pair of one-way highways along a curve (%d m control offset), and builds it (#930)", (off) => {
     const state = credited(funded(createBareState(2026)));
     ok(state, command("BuildRoadPair", { from: { x: X - 800, z: Z - off / 2 }, control: { x: X, z: Z + off / 2 }, to: { x: X + 800, z: Z - off / 2 }, type: "highwayOneWay", gap: 6 }));
@@ -201,11 +265,11 @@ describe("Make interchange for a highway not yet built", () => {
   });
 
   it("refuses a new highway that runs along the other where the ramps would meet it, with its reason", () => {
-    // Square to the other where it meets it, but running along it 250 m back.
+    // Square to the other where it meets it, but running along it 150 m back, the shortest cut back the generator tries.
     const along: BuildRoadPayload = { from: { x: X + 1200, z: Z + 300 }, control: { x: X, z: Z + 300 }, to: { x: X, z: Z }, type: "highway" };
     const result = draftInterchange(through(), X, Z, { road: along });
     expect(result.ok).toBe(false);
-    expect(!result.ok && result.reason).toMatch(/must still head at the other at 60 to 120 degrees 250 m before it/);
+    expect(!result.ok && result.reason).toMatch(/must still head at the other at 60 to 120 degrees 150 m before it/);
   });
 
   it("refuses a road that is not a highway, a highway ending nowhere, a one-way highway and a cloverleaf", () => {
