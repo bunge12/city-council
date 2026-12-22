@@ -173,7 +173,7 @@ describe("the North American theme", () => {
 });
 
 describe("a building's tint", () => {
-  it("is a function of the id alone", () => {
+  it("keeps the original id-based picks before local blending", () => {
     const palette = theme.palette("single-family-home");
     // The same id gives the same colours however often it is asked, and the
     // numbers are fixed: they may not move between versions of the game
@@ -181,7 +181,36 @@ describe("a building's tint", () => {
     expect(tintFor(7, palette)).toEqual(tintFor(7, palette));
     expect(hashId(0)).toBe(hashId(0));
     expect([hashId(0), hashId(1), hashId(123456)]).toEqual([493009611, 1059954845, 380219111]);
-    // Whatever else the row says, the layer tints by id: see "draws a building's colours from its id" below.
+  });
+
+  it("shares a local bias across chunk edges while keeping individual choices", () => {
+    const palette = theme.palette("single-family-home");
+    const colours = new Set<number>();
+    let near = 0;
+    let far = 0;
+    for (let id = 0; id < 100; id++) {
+      const x = (1 + id % 20) * CHUNK_SIZE;
+      const z = 1000 + id * 53;
+      const at = (dx: number) => tintFor(id, palette, { x: x + dx, z }, 2026);
+      const left = at(-0.1), right = at(0.1), adjacent = at(24), distant = at(1300);
+      expect(left.material).toBe(tintFor(id, palette).material);
+      for (const surface of ["wall", "roof", "trim"] as const) {
+        const channel = (colour: number, shift: number) => (colour >>> shift) & 255;
+        for (const shift of [0, 8, 16]) {
+          const difference = (other: number) => Math.abs(channel(left[surface], shift) - channel(other, shift));
+          expect(difference(right[surface])).toBeLessThanOrEqual(1);
+          near += difference(adjacent[surface]);
+          far += difference(distant[surface]);
+        }
+      }
+      colours.add(tintFor(id, palette, { x: 4000 + id, z: 4000 }, 2026).wall);
+    }
+    expect(near).toBeLessThan(far / 3);
+    expect(colours.size).toBeGreaterThan(8);
+    const lot = { x: 4200, z: 4900 };
+    expect(tintFor(3, palette, lot, 1)).not.toEqual(tintFor(3, palette, lot, 2));
+    const hall = theme.palette("landmark:cityHall");
+    expect(tintFor(3, hall, lot, 1)).toEqual(tintFor(3, hall));
   });
 
   it("varies from one id to the next", () => {
@@ -399,18 +428,21 @@ describe("the building layer", () => {
     layer.dispose();
   });
 
-  it("draws a building's colours from its id, whatever its model or place", () => {
+  it("keeps a lot's colours through a rebuild and another layer with the same seed", () => {
     const one = fakeSource();
     const two = fakeSource();
     one.put(9, 4000, 4000, 0);
-    two.put(9, 6000, 2000, 1);
-    const a = createBuildingLayer(new Scene(), one.source, theme, () => 0);
-    const b = createBuildingLayer(new Scene(), two.source, theme, () => 50);
+    two.put(9, 4000, 4000, 1);
+    const a = createBuildingLayer(new Scene(), one.source, theme, () => 0, 2026);
+    const b = createBuildingLayer(new Scene(), two.source, theme, () => 50, 2026);
     for (const l of [a, b]) {
       l.reset();
       settle(l);
     }
-    const { wall, roof, trim } = tintFor(9, theme.palette("single-family-home"));
+    const { wall, roof, trim } = tintFor(9, theme.palette("single-family-home"), { x: 4000 + CELL, z: 4000 + 1.5 * CELL }, 2026);
+    expect(a.tintOf(9)).toEqual({ wall, roof, trim });
+    a.reset();
+    settle(a);
     expect(a.tintOf(9)).toEqual({ wall, roof, trim });
     expect(b.tintOf(9)).toEqual(a.tintOf(9));
     a.dispose();
