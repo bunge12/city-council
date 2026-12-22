@@ -101,7 +101,7 @@ M5.6, interchange and roundabout tools, is done:
 
 ## Roadmap
 
-Fourteen milestones, built in order. There are no dates. The full table, with the exit test for each, is in [the PRD](docs/PRD.md#module-roadmap).
+Fifteen milestones, built in order. There are no dates. The full table, with the exit test for each, is in [the PRD](docs/PRD.md#module-roadmap).
 
 | # | Milestone | Status |
 | --- | --- | --- |
@@ -113,6 +113,7 @@ Fourteen milestones, built in order. There are no dates. The full table, with th
 | M5 | Traffic | Done |
 | M5.5 | Look | Done |
 | M5.6 | Interchange and roundabout tools | Done |
+| M5.7 | Goods and trade | Next |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
 | M8 | Services | |
@@ -164,7 +165,7 @@ The interface's icons are from [Lucide](https://lucide.dev), ISC licensed, throu
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestones so far: [M5.6](docs/milestones/M5_6.md), [M5.5](docs/milestones/M5_5.md), [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
+- The milestones so far: [M5.7](docs/milestones/M5_7.md), [M5.6](docs/milestones/M5_6.md), [M5.5](docs/milestones/M5_5.md), [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 MIT licensed.

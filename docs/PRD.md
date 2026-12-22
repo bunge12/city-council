@@ -174,7 +174,7 @@ Build tools show a local preview while a command is in flight, and the server's 
 
 ## Module roadmap
 
-Fourteen milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
+Fifteen milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
 
 Your list put Map & Zoning first. I split it. With free-form roads, zoning cells only exist along a road, so roads have to come before zoning. Terrain moves into the foundation milestone.
 
@@ -188,6 +188,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
 | M5.6 ✓ | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
+| M5.7 | Goods and trade | M5, M5.6 | Materials plants make raw materials and factories turn them into goods for the city's shops. The city exports only its surplus and imports what it lacks. Trucks carry every flow, and they enter and leave at the outside connections. A city with no industry still runs, on imports, and earns less. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -1520,6 +1521,8 @@ Per-vehicle traffic stays out. Moving 200,000 cars could run in a worker, so the
 
 Two ways to buy the assignment job more time were looked at and not taken. Landing a job two game days after it starts doubles its window, and traffic then answers a new road a day later. Capping game speed at 3x gives every budget a third more room and costs the player a quarter of the fast-forward. M5-30 fitted without either. If a later option needs room, the longer window comes first.
 
+A second round was decided on 15 December 2026, after M5 closed. It is in M5.7, under "Traffic that settles and queues" for the sim and "Traffic fixes in the client" for the client.
+
 #### Plan mode
 
 The road tool has three modes. Build lays a road now. Upgrade changes a road that exists. Plan draws changes without building them, so the whole cost is known before any money is spent.
@@ -2217,6 +2220,156 @@ Every figure is inside its budget. The closest is the city band at Low, 942 to 9
 
 The whole look lab was drawn on WebGL 2 at every preset, and its road and downtown scenes on software WebGPU, and the project owner approved it: [look lab, M5.6](https://claude.ai/artifact/EfmZZyCgYLRhwhpC83E2by).
 
+### M5.7 Goods and trade
+
+Industry gets a two-step chain, and the city trades only its surplus and its shortfall. Decided on 15 December 2026. Until now a factory made nothing. Its filled jobs became a dollar output and a number of freight trips, and half of those trips left the city whatever the city needed. Nothing came in, and no truck was drawn, so the map edge looked dead.
+
+#### The chain
+
+There are two things, raw materials and goods. Both are generic. There is no ore, timber or food, and no resource on the map.
+
+| Building | Takes in | Makes | Sends it to |
+| --- | --- | --- | --- |
+| Materials plant | Nothing | Raw materials | Factories, then export |
+| Factory | Raw materials | Goods | Shops, then export |
+| Shop | Goods | Sales | Residents, as today |
+
+Offices stay out of the chain and keep their small freight figure.
+
+A materials plant is a new kind of industrial building in `buildings.json`, grown on the same industrial zone as a factory. The grower picks which to build from what the city is short of. A city that imports raw materials grows more plants, and a city that exports them grows more factories.
+
+#### Local first, then trade
+
+The sim works the balance out once a game day, in the assignment job, by traffic zone. Nothing is stored. Each day's flows balance that day.
+
+1. Each factory takes raw materials from the nearest plants by drive, as shopping picks its shops.
+2. Raw materials no factory takes are exported. Raw materials no plant supplies are imported.
+3. Each shop takes goods from the nearest factories.
+4. Goods no shop takes are exported. Goods no factory supplies are imported.
+
+Exports and imports use the outside connections, split between them by drive as freight to outside is today. `freightOutsideShare`, the placeholder half, goes away.
+
+A building whose road reaches no outside connection trades only inside the city. A factory there needs a local plant and a local shop, and makes only what they supply and take.
+
+#### What it does to money and demand
+
+A shortage costs money and never closes a building.
+
+- A factory's output is cut on the share of its raw materials that is imported.
+- A shop's sales are cut on the share of its goods that is imported.
+- Exports earn what output earns today.
+- The industrial bar rises with the goods and the raw materials the city imports. This replaces `goodsNeeded`, which counted factory jobs against shop jobs.
+- Freight delay cuts output and demand as it does today, and now counts inbound freight too.
+
+So a city with no industry runs on imports and earns less, and a city with only industry lives off exports and its road to the outside.
+
+The cuts and the rates are new numbers in `economy.json` and `traffic.json`. They are placeholders until the balance runs set them.
+
+#### Trucks
+
+Freight is drawn. A truck stands for a freight trip the way a car stands for a commute. It drives the route the assignment gave it, and the sim does not move it.
+
+- Trucks run between plants, factories and shops.
+- Export trucks drive to an outside connection and leave the map. Import trucks come in there.
+- The count follows freight volume on the roads in view, with a cap for each preset, as cars do.
+- The truck models follow M5.5's look.
+
+**A truck counts as two cars.** Until now a freight trip loaded a road as one car did. Each freight trip now takes two cars' worth of a road's capacity, in assignment and on the traffic overlay. The game has no vehicles to hold each other up, so a truck is not slower than the cars round it. The road fills sooner and everything on it slows together. Drawn trucks pull away and brake more gently than cars. The figure goes in `traffic.json` and needs a source. Two is the usual figure for level ground.
+
+#### Shifts
+
+Factory and materials plant jobs get commute times of their own in `traffic.json`, with a real share at midday and at night. Industrial streets then carry workers when the rest of the city is quiet. Shop and office jobs keep today's times.
+
+#### Life in industrial districts
+
+Industrial buildings hold few jobs for their ground, 0.3 to 0.8 a cell against an office's 3 to 35. A street of ten large factories has less than one truck on it at a time, drawn to scale. Trucks alone do not make a district look busy, so the buildings show their own activity.
+
+- Trailers parked at loading docks and containers stacked in yards. Their number follows the building's freight.
+- Steam from stacks, only while the building has jobs filled.
+
+All of it is client decoration read from figures the sim already sends. The sim does no work for it. Trailers and containers are instanced with the buildings, and steam is a shader effect. It is drawn near the camera only, as street lights are. Low gets the trailers and containers and no steam. Trucks share the cap on drawn cars, so the number of moving vehicles on screen does not grow.
+
+No forklifts or other animated yard machines. They would need work on every frame.
+
+#### What the player sees
+
+- A factory's readout says where its raw materials come from and the share imported. A shop's says the same for goods.
+- A trade panel gives a day's raw materials and goods: made, used, imported and exported.
+- The traffic overlay already counts freight, so inbound freight shows on the highway stubs.
+
+#### Traffic that settles and queues
+
+Decided on 15 December 2026. Four changes go into the traffic model. They are here because they move every traffic figure, and this milestone already runs the balance and M5's traffic checks again. They are built in this order, cheapest first. The costs are estimates from the code's structure, not measurements.
+
+| Change | What the player gets | Estimated cost |
+| --- | --- | --- |
+| Routing that settles | Parallel roads stop swapping load from one day to the next | None in routing time. One count in state. |
+| Junction delay that grows with load | A busy signal costs more than a quiet one | One pass over the junctions at each landing |
+| Queues that spill back | A jam spreads onto the roads feeding a bottleneck | One pass over the segments at each landing |
+| Delay by turn | A left turn across traffic costs more than going straight | 2 to 3 times the search time |
+
+- **Routing that settles.** Each day every trip takes the one fastest route on yesterday's times, and the result is blended with the day before at `blendShare`, a half. Two parallel roads then take turns being the fast one. On the 500,000 city a segment's load moves by up to 1.3 times its capacity from one day to the next. The blend now shrinks as a period's figures age: a half, a third, a quarter, down to a floor. A road change raises it again for a few days, so a new bypass still takes most of its load in two or three game days. The age is a count for each period in state, so the snapshot version goes up. The floor and the number of days are in `traffic.json`.
+- **Junction delay that grows with load.** A junction's delay is a fixed number of seconds for its type. It becomes that number times a factor that rises with the load on the roads entering it, by a curve in `traffic.json`. The sim works it out at each landing from the volumes it has, and the next day's routing reads it.
+- **Queues that spill back.** "Deeper traffic" under M5 prices a real queue on every segment at 10 times the job's work or more, and that is still ruled out. This is a cheaper stand-in. After a landing, one pass walks back from each segment over capacity and adds delay to the segments that feed it, in proportion to the cars each sends and fading with distance. It gives jams that grow backwards with no queue in state. Whether it reads as a real jam is checked on the scale cities before it is kept.
+- **Delay by turn.** As costed under "Deeper traffic" in M5. It moves routing from nodes to edges, and it is what turns an interchange or a one-way pair into a gain in traffic. The job takes about 450 ms of its 1,200 ms budget on the 500,000 city, so this may not fit. If it does not, a job lands two game days after it starts, as that section allows.
+
+One more was considered and is held back. Loading half of a day's trips, updating the times and loading the rest would share traffic between parallel roads within one day. It doubles the routing, and delay by turn needs the same room. It is taken only if routing that settles does not calm the overlay.
+
+#### Traffic fixes in the client
+
+Decided on 15 December 2026, after play on a city of 900,000. Three things looked wrong. The overlay changed colour faster than a player could act on it. Cars turned round in the road. A road far over capacity showed two or three cars crawling along it. Four changes in the client fix what can be fixed without the sim. Each is one issue, and none depends on the goods chain, so they can be built first.
+
+- **A car's path does not double back.** Cars on ordinary streets drive away from their lot, turn round and come back past it, sometimes at a bend where no road joins. A drawn car's path is three pieces joined end to end in `traffic-cars.ts`: the streets from its lot to the first node of its pair's route, the route, and the streets from the route's last node to the destination lot. Nothing checks whether one piece retraces the one before. The route starts at a join of the traffic zone, so a car whose lot lies along the route drives to the join and straight back. Where two pieces cover the same stretch in opposite directions, the loop is cut out, at both ends of the trip. A car that has to turn round, at a dead end or past a one-way, still does. The cause was found by reading the code and is reproduced first.
+- **The overlay shows an average.** The overlay repaints every game day, 10 seconds at 1x and 2.5 at 4x, and a road near a colour step flips from one day to the next. The client keeps, for each direction of a road and each period, the average load of the last few game days, five as a start, and the overlay colours by it. A road changes colour only when its average is clearly past a step, by a margin. A road built or changed starts its average again. The segment readout gives today's figure and the average. The days and the margin are in the client's overlay config. The average is not state. An e2e step that reads an overlay colour after a landing is fixed in the same pull request.
+- **A list of bottlenecks.** A panel opened from the traffic overlay lists the roads most over capacity in the period shown, worst first, by the same average and by the length of the stretch. Neighbouring segments over capacity are one entry. A click moves the camera to the entry and marks it. The list changes only when the player opens it or asks for a fresh one. It comes after the overlay average.
+- **A road over capacity is drawn as a queue.** The client draws the cars that would be on a road at one moment if the period's trips were spread evenly over it, times 1 to 3 by preset. Over a three hour peak a two-lane street at 150% of capacity comes to about four cars per 100 m each way, where a real queue is about 14 per 100 m in each lane. The cars also drive at the congested speed, which at three times capacity is walking pace. From 100% of capacity upward the number drawn now rises with load toward a full queue, by a curve in the client's car config. Drawn cars have a least speed, and the gap and queue rules they already follow make them stop and go. Roads over capacity in view are filled first from the preset's cap. If the trips the client was given are too few to fill a road, the rest are cars that stand for no pop, and their card says so. The queue sits on the overloaded road only, until queues spill back in the sim, above.
+
+#### Not in this milestone
+
+- Kinds of goods or materials, and chains longer than two steps
+- Resources on the map
+- Stocks and warehouses
+- Prices that move
+- A way for the player to pick which industrial building grows
+- Trucks the sim tracks one by one
+
+A freight depot the player places comes in M8, with the other placed buildings. Until then every industrial job makes freight at one rate, and warehouses and distribution centres are ordinary grown buildings.
+
+#### What it costs
+
+- Business tax, both demand bars and freight volumes change, so the ten-year balance runs and M5's traffic checks are done again.
+- The daily assignment job routes more freight pairs. It is close to its time budget on the 500,000 city, and the first issue measures it.
+- State gains trade figures by traffic zone, so the snapshot version goes up with a migration.
+
+#### Issues
+
+- [ ] A car's path does not double back between its lot and its route
+- [ ] The overlay shows an average of the last few game days
+- [ ] A list of bottlenecks
+- [ ] A road over capacity is drawn as a queue
+- [ ] Materials plants: the building kind, its buildings in the theme pack, and the grower's choice between plant and factory
+- [ ] The daily balance: local supply first, then exports and imports, by traffic zone
+- [ ] Freight trips from the balance, inbound trips from the outside connections included
+- [ ] A truck counts as two cars in assignment and on the overlay
+- [ ] Shift times for factory and plant commutes
+- [ ] Routing that settles: the shrinking blend and its count in state
+- [ ] Junction delay that grows with load
+- [ ] Queues that spill back, checked on the scale cities
+- [ ] Delay by turn, measured against the job's budget
+- [ ] Money and demand: the import cuts, the new industrial bar part, `goodsNeeded` removed
+- [ ] Trucks drawn on freight routes, entering and leaving at the connections
+- [ ] Trailers, containers and steam on industrial buildings
+- [ ] Readouts and the trade panel
+- [ ] Balance runs and M5's traffic checks done again
+- [ ] Walkthrough
+
+**Exit test.** A town with shops and no industry imports all its goods, and trucks come in at the outside connection. Zoning industry lowers the imports and raises tax. A town with more industry than its shops need exports the surplus, and trucks leave at the connection. Cutting the road to the outside stops both and closes no building.
+
+**Open**
+
+- Whether the player should steer the split between plants and factories. The grower decides for now. A district setting in M9 is the likely place for it.
+- Whether M5.7 stays a milestone of its own or joins M9. Decided on 22 December 2026: it stays a milestone of its own and runs before M6. Its spec is [`docs/milestones/M5_7.md`](milestones/M5_7.md).
+
 ### M6 Public transport: buses
 
 This milestone builds everything transit needs except track. A line is an ordered list of stops with a vehicle count. Headway comes from line length and vehicle count, and capacity from the vehicle type.
@@ -2444,6 +2597,18 @@ What it drives:
 - **An overlay and a click-through.** The map colours homes by satisfaction. Clicking a building lists what is pulling its residents' score up and down, which is the readable-over-realistic pillar applied to people.
 
 The city-wide average is shown as an approval rating in the top bar. It is only a summary of the pops and has no logic of its own. If council votes arrive after v1, they can read from it.
+
+#### Freight depot
+
+Decided on 15 December 2026. A freight depot is a building the player places, with the tool that places clinics and schools. It is the truck hub of the goods chain from M5.7.
+
+- Goods go from factories to the nearest depot by drive, and from the depot to shops. Imported goods come in to a depot first.
+- A shop with no depot in reach is supplied straight from factories and the outside, as in M5.7.
+- A depot has a capacity in freight trips a day. Past it, the rest goes direct.
+- Its trucks load the roads round it, so the player picks a site with good roads and away from homes. Its noise and exhaust count in pollution.
+- Warehouses and distribution centres stay ordinary grown buildings. Only the placed depot draws extra freight.
+
+The capacity, the price and the reach are new numbers in the balance files and are placeholders. Raw materials do not pass through a depot.
 
 ### M9 Utilities, districts and policies
 
