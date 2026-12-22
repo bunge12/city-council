@@ -2695,3 +2695,9 @@ kbd {
   color: var(--ink-soft);
   flex: 1;
 }
+
+/* The traffic readout's second line a way (M5.7-02): its capacity and share, under its cars, set in from the way's name. */
+.traffic-readout .way-load {
+  padding-left: 18px;
+  color: var(--ink-soft);
+}

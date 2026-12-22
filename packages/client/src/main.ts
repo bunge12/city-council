@@ -1235,6 +1235,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     document.body.dataset["trafficPeriod"] = String(period);
     document.body.dataset["trafficFrom"] = String(state.traffic.from);
     document.body.dataset["trafficColourMs"] = (performance.now() - start).toFixed(1);
+    // And what the overlay's average took to take in the landing (M5.7-02), before the colours were written.
+    document.body.dataset["trafficAverageMs"] = mirror.trafficAverageMs.toFixed(1);
   };
   useUi.subscribe((now, before) => {
     if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
