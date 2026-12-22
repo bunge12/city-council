@@ -53,7 +53,7 @@
 import { ROAD_BUILD, type RoadType } from "./balance";
 import { roadTypeAt, roadTypeById, roadTypeOf, type RoadTypeTable } from "./types";
 import { bridgeDeckLevel } from "./bridge";
-import { HIGHWAY_SIDE, RING_GROUND, RING_HIGHWAY, SAME_LEVEL_HIGHWAYS, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, isRingType, rampProblem, ringJunctionBroken, sampleGround, snapToGrid, splitSegment, standingArms, type Sample } from "./build";
+import { HIGHWAY_SIDE, RING_GROUND, SAME_LEVEL_HIGHWAYS, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, standingArms, type Sample } from "./build";
 import { sameLevelHighwaysBroken } from "./same-level";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
@@ -676,25 +676,20 @@ function upgradeJoinProblem(net: RoadNetwork, segments: number[], sections: (Sec
   });
   const touched = new Set<number>();
   for (const ends of reaches.values()) for (const node of ends) touched.add(node);
-  const counted = (t: number) => isHighwayType(net, t) || isHighwayRampType(net, t) || isRingType(net, t);
+  const counted = (t: number) => isHighwayType(net, t) || isHighwayRampType(net, t);
   if (!counted(type.index) && ![...reaches.keys()].some((seg) => counted(net.segType[seg] ?? 0))) {
-    // Neither to nor from a highway, a highway ramp or a ring: the counts the rules read do not change.
+    // Neither to nor from a highway or a highway ramp: the counts the rules read do not change.
     return null;
   }
   for (const node of touched) {
     let highways = 0;
-    let ramps = 0;
     let others = 0;
-    let rings = 0;
     for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
       if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
       const t = reaches.get(seg)?.includes(node) ? type.index : (net.segType[seg] ?? 0);
       if (isHighwayType(net, t)) highways++;
-      else if (isHighwayRampType(net, t)) ramps++;
-      else others++;
-      if (isRingType(net, t)) rings++;
+      else if (!isHighwayRampType(net, t)) others++;
     }
-    if (ringJunctionBroken(rings, highways + ramps)) return RING_HIGHWAY;
     if (highwayJunctionBroken(highways, others)) return HIGHWAY_SIDE;
     // Nor may an upgrade make two highways meet at one level where they did not (M5.6-14): a junction that already broke the rule,
     // in a city saved before it, keeps its upgrades.
