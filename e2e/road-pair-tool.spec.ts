@@ -320,3 +320,47 @@ test("a pair refused on one side, and a street across a 2 m median pair at stree
     await attach(page, testInfo, "the same crossing from above", true);
   });
 });
+
+test("a curved pair of one-way highways carried on from an earlier pair joins both roads end to end", async ({ page }, testInfo) => {
+  await openCity(page, serialize(city()), { query: "webgl&heldclock", name: "Pair carried on" });
+  await look(page, 4420, 4640, 820);
+  await page.keyboard.press("KeyR");
+  await page.keyboard.press("Shift+KeyJ");
+  await page.keyboard.press("KeyT");
+  await pair(page, true);
+
+  await test.step("a straight pair north with a 2 m median", async () => {
+    await clickAt(page, 4400, 4680);
+    await hoverAt(page, 4400, 4580);
+    await gap(page, 2);
+    await expect(page.locator("#road-readout")).toHaveAttribute("data-ok", "true");
+    await clickAt(page, 4400, 4580);
+    await stepUntil(page, async () => (await segmentsOf(page, "highwayOneWay")).length === 2);
+  });
+
+  await test.step("a curved pair started on the right-hand road's end carries both roads on", async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("KeyY");
+    // The north ends of the first pair; the east one is the right-hand road's.
+    const ends = (await segmentsOf(page, "highwayOneWay")).map((r) => (r.az < r.bz ? { x: r.ax, z: r.az } : { x: r.bx, z: r.bz }));
+    const east = ends.reduce((a, b) => (b.x > a.x ? b : a));
+    await clickAt(page, east.x, east.z);
+    await clickAt(page, 4400, 4460);
+    await hoverAt(page, 4520, 4370);
+    await expect(page.locator("#road-readout")).toHaveAttribute("data-ok", "true");
+    await attach(page, testInfo, "the preview of a curved pair carried on from the ends of a straight pair");
+    await clickAt(page, 4520, 4370);
+    await stepUntil(page, async () => (await segmentsOf(page, "highwayOneWay")).length === 4);
+    // Each new road starts where an old one ends: no free end is left at the joint.
+    const roads = await segmentsOf(page, "highwayOneWay");
+    const key = (x: number, z: number) => `${Math.round(x * 10)},${Math.round(z * 10)}`;
+    const seen = new Map<string, number>();
+    for (const r of roads) for (const k of [key(r.ax, r.az), key(r.bx, r.bz)]) seen.set(k, (seen.get(k) ?? 0) + 1);
+    expect([...seen.values()].filter((n) => n === 2)).toHaveLength(2);
+    for (const end of ends) expect(seen.get(key(end.x, end.z))).toBe(2);
+    await away(page);
+    await attach(page, testInfo, "the two pairs built, joined end to end", true);
+    await look(page, 4400, 4580, 90, 1.2);
+    await attach(page, testInfo, "the joint at street zoom", true);
+  });
+});
