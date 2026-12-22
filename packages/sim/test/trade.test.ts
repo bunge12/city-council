@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES } from "../src/buildings/balance";
 import { BUILDING_ALIVE } from "../src/buildings/buildings";
+import { jobsByKind } from "../src/buildings/jobs";
 import { NO_HOME, POP_ALIVE } from "../src/pops/pops";
 import { NETWORK_ROAD, NODE_ALIVE, SEG_ALIVE } from "../src/roads/network";
 import { roadTypeIndex } from "../src/roads/balance";
@@ -23,6 +24,8 @@ const RATES = TRAFFIC_BALANCE.chain.perJob.values;
 const PLANT = BUILDING_TYPES.findIndex((t) => t.makes === "materials");
 const FACTORY = BUILDING_TYPES.findIndex((t) => t.makes === "goods");
 const SHOP = BUILDING_TYPES.findIndex((t) => t.zone === "commercial");
+/** A mixed building at density 3, whose jobs are half shop and half office. */
+const TOWER = BUILDING_TYPES.findIndex((t) => t.zone === "mixed" && t.density === 3);
 const STREET = roadTypeIndex("street");
 /** The row of the grid the zones are on, in the middle of the map. */
 const ROW = TRAFFIC_ZONES_PER_SIDE / 2;
@@ -33,6 +36,7 @@ interface Place {
   plant?: number;
   factory?: number;
   shop?: number;
+  tower?: number;
   island?: boolean;
 }
 
@@ -75,6 +79,7 @@ function town(places: readonly Place[], outside = true, travelSeconds?: number):
       [PLANT, place.plant ?? 0],
       [FACTORY, place.factory ?? 0],
       [SHOP, place.shop ?? 0],
+      [TOWER, place.tower ?? 0],
     ] as const) {
       if (people === 0) continue;
       const id = buildingType.length;
@@ -242,13 +247,35 @@ describe("the daily balance on hand-built zones (#948)", () => {
     const b = loads(20, RATES.factoryTakes);
     expect(a + b).toBeGreaterThan(made);
     // Each asked the plant for its whole need, the only plant in reach.
-    expect(figure(balance, "materials", "local", 9)).toBe(Math.floor((a * made) / (a + b)));
-    expect(figure(balance, "materials", "local", 12)).toBe(Math.floor((b * made) / (a + b)));
-    expect(figure(balance, "materials", "local", 9) / a).toBeCloseTo(figure(balance, "materials", "local", 12) / b, 3);
+    // Each cut by the same ratio, to within the thousandth the rounding leaves, and the plant taken whole.
+    expect(Math.abs(figure(balance, "materials", "local", 9) - (a * made) / (a + b))).toBeLessThanOrEqual(1);
+    expect(Math.abs(figure(balance, "materials", "local", 12) - (b * made) / (a + b))).toBeLessThanOrEqual(1);
+    expect(figure(balance, "materials", "local", 9) + figure(balance, "materials", "local", 12)).toBe(made);
     expect(figure(balance, "materials", "imported", 9)).toBe(a - figure(balance, "materials", "local", 9));
     expect(figure(balance, "materials", "supplied", 10)).toBe(made);
     expect(figure(balance, "materials", "exported")).toBe(0);
     expectBalanced(balance);
+  });
+
+  it("leaves nothing exported at a maker asked for more than it makes, however the cut rounds", () => {
+    // Three factories whose cut shares each round down.
+    const balance = balanceOf([
+      { col: 9, factory: 7 },
+      { col: 10, plant: 1 },
+      { col: 11, factory: 11 },
+      { col: 12, factory: 13 },
+    ]);
+    expect(figure(balance, "materials", "supplied", 10)).toBe(loads(1, RATES.plantMakes));
+    expect(figure(balance, "materials", "exported")).toBe(0);
+    expectBalanced(balance);
+  });
+
+  it("counts only the shop jobs of a mixed building as taking goods, not its offices", () => {
+    const people = 40;
+    const shopJobs = jobsByKind(BUILDING_TYPES[TOWER] as (typeof BUILDING_TYPES)[number], people).commercial;
+    expect(shopJobs).toBeLessThan(people);
+    const balance = balanceOf([{ col: 20, tower: people }]);
+    expect(figure(balance, "goods", "need", 20)).toBe(loads(shopJobs, RATES.shopTakes));
   });
 
   it("splits a need over the plants in reach by what each makes and the drive, the largest share taking what rounding left", () => {

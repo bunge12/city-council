@@ -21,7 +21,8 @@
 //    rounded down to a whole thousandth of a load and the largest share,
 //    the lower zone id on a tie, taking what the rounding left.
 // 2. A zone of plants asked for more than it makes cuts every taker by the
-//    same ratio, each cut share rounded down. What a factory still needs is
+//    same ratio, each cut share rounded down and what that leaves given to
+//    its takers in order, so a short maker is taken whole. What a factory still needs is
 //    imported, and what a plant has left is exported. A zone whose road
 //    reaches no outside connection neither imports nor exports: its need
 //    left is unmet and what it has left is unsold. There is no second
@@ -42,6 +43,7 @@
 import { BUILDING_TYPES } from "../buildings/balance";
 import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
 import { NONE } from "../roads/network";
+import { kindsOf } from "../stats/stats";
 import { TRAFFIC_BALANCE } from "./balance";
 import { LOAD_UNITS, TRADE_FIGURES, TRADE_FLOWS, type TradeFlow } from "./trade-figures";
 import { findShops, nearest, onPiece, peopleWorking, piecesOf, shopZonesOf, travelZonesOf, weighed, zonePiecesOf, type TripsInput, type ZonePieces } from "./trips";
@@ -128,13 +130,33 @@ function settle(reach: Reach, made: Float64Array, need: Float64Array, out: Float
     for (let k = first; k < pairAsk.length; k++) asked[pairMaker[k] ?? 0] = (asked[pairMaker[k] ?? 0] ?? 0) + (pairAsk[k] ?? 0);
   }
 
-  // A maker asked for more than it makes cuts every taker by the same ratio.
+  // A maker asked for more than it makes cuts every taker by the same ratio,
+  // rounded down; what the rounding left goes to its takers in pair order,
+  // each up to what it asked, so a maker that is short is taken whole.
+  const pairGot = new Float64Array(pairAsk.length);
+  const left = new Float64Array(TRAFFIC_ZONES);
+  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((asked[z] ?? 0) > (made[z] ?? 0)) left[z] = made[z] ?? 0;
   for (let k = 0; k < pairAsk.length; k++) {
     const m = pairMaker[k] ?? 0;
     const ask = pairAsk[k] ?? 0;
     const has = made[m] ?? 0;
     const wanted = asked[m] ?? 0;
     const got = wanted > has ? Math.floor((ask * has) / wanted) : ask;
+    pairGot[k] = got;
+    if (wanted > has) left[m] = (left[m] ?? 0) - got;
+  }
+  for (let k = 0; k < pairAsk.length; k++) {
+    const m = pairMaker[k] ?? 0;
+    const rest = left[m] ?? 0;
+    if (rest <= 0) continue;
+    const room = (pairAsk[k] ?? 0) - (pairGot[k] ?? 0);
+    const more = room < rest ? room : rest;
+    pairGot[k] = (pairGot[k] ?? 0) + more;
+    left[m] = rest - more;
+  }
+  for (let k = 0; k < pairAsk.length; k++) {
+    const m = pairMaker[k] ?? 0;
+    const got = pairGot[k] ?? 0;
     const t = offset + (pairTaker[k] ?? 0) * TRADE_FIGURES;
     out[t + LOCAL] = (out[t + LOCAL] ?? 0) + got;
     const s = offset + m * TRADE_FIGURES;
@@ -197,7 +219,8 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
     const role = ROLE[buildingType[id] ?? 0] ?? 0;
     if (role === MAKES_MATERIALS) plantJobs[zone] = (plantJobs[zone] ?? 0) + people;
     else if (role === MAKES_GOODS) factoryJobs[zone] = (factoryJobs[zone] ?? 0) + people;
-    else if (role === TAKES_GOODS) shopJobs[zone] = (shopJobs[zone] ?? 0) + people;
+    // A mixed building's office workers, at density 3, take no goods: only its shop jobs, as the tax counts them.
+    else if (role === TAKES_GOODS) shopJobs[zone] = (shopJobs[zone] ?? 0) + (kindsOf(buildingType[id] ?? 0, people)?.commercial ?? 0);
   }
   const thousandths = (jobs: Float64Array, rate: number): Float64Array => Float64Array.from(jobs, (j) => round(j * rate * LOAD_UNITS));
 

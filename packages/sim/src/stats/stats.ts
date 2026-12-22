@@ -626,6 +626,7 @@ export function statsDeltaProblem(delta: StatsDelta): string | null {
   if (!(delta.tradeSamples instanceof Int32Array) || delta.tradeSamples.length !== (delta.samples.length / STAT_TOTALS.length) * TRADE_SERIES.length) {
     return "the statistics delta's trade samples are not a row for each sample";
   }
+  for (const share of delta.tradeSamples) if (share < 0 || share > 1000) return "the statistics delta's trade samples are not shares of 0 to 1,000 thousandths";
   if (!isRecord(delta.totals)) return "the statistics delta's totals are not an object";
   for (const [name, value] of Object.entries(delta.totals)) {
     if (!TOTAL_NAMES.has(name)) return `the statistics delta names an unknown total "${name}"`;
