@@ -625,6 +625,7 @@ const roadTool = new RoadToolController({
   planEnds: targetPlanEnds,
   // Declared below; only called on a click, long after both exist.
   makeInterchange: (payload) => interchangeTool.makeFor(payload),
+  interchangeFits: (payload) => interchangeTool.fitsFor(payload),
 });
 
 const gridTool = new GridToolController({
