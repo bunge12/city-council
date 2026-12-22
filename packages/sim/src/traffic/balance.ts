@@ -13,8 +13,13 @@ import { TERRAIN_BALANCE, mapSize } from "../terrain/terrain";
 export const PERIODS = ["morningPeak", "midday", "eveningPeak", "night"] as const;
 export type Period = (typeof PERIODS)[number];
 
-/** The kinds of trip a period has a share of. */
-export const TRIP_KINDS = ["commuteOut", "commuteHome", "shopping", "freight"] as const;
+/**
+ * The kinds of trip a period has a share of. A commute to or from a job in
+ * a factory or a materials plant, an industrial building, goes by the
+ * industry shares, its shifts (M5.7-09); every other commute by
+ * `commuteOut` and `commuteHome`.
+ */
+export const TRIP_KINDS = ["commuteOut", "commuteHome", "industryCommuteOut", "industryCommuteHome", "shopping", "freight"] as const;
 export type TripKind = (typeof TRIP_KINDS)[number];
 
 /** A pop's wealth levels, as `pops.wealth` stores them: 0 low, 1 medium, 2 high (pops/pops.ts). */
