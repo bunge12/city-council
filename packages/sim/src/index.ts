@@ -49,6 +49,7 @@ export {
   trafficFreight,
   trafficHolds,
   trafficLoad,
+  loadOf,
   trafficRoadVolume,
   trafficRoutedTime,
   trafficIndex,
