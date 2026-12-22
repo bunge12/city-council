@@ -41,7 +41,7 @@ import { roadTypeById, roadTypeOf } from "./types";
 /** The interchange balance file, as the generator reads it. */
 export interface InterchangeBalance {
   find: { radius: number };
-  fit: { maxCosine: number; straightness: number; sampleStep: number; margin: number };
+  fit: { maxCosine: number; straightness: number; sampleStep: number; margin: number; throughRadius: number };
   diamond: { leave: number; land: number; departure: number; min: number; max: number };
   trumpet: {
     land: number;
@@ -556,6 +556,236 @@ export function readJunction(net: RoadNetwork, x: number, z: number): Interchang
 }
 
 type Pt = { x: number; z: number };
+
+/**
+ * A through highway's centre line either way from a T's junction, sampled
+ * about every two metres: the distance along it from the junction, negative
+ * against the frame's `e`, and each sample's place, the level of the
+ * segment it lies on and that segment's tightest curve radius. A T's ramps
+ * are laid out along it, so a gently curved through highway takes them as a
+ * straight one does (#930).
+ */
+interface CentreLine {
+  s: number[];
+  x: number[];
+  z: number[];
+  level: number[];
+  radius: number[];
+  /** Which side of the line the curve there turns toward: 1 the frame's n, -1 away from it, 0 straight. */
+  turn: number[];
+}
+
+/** How far each way from the junction a centre line is read: past the longest slip ramp's reach and its margin. */
+const CENTRE_REACH = 1500;
+
+/** The least cosine between two pieces of a through highway at a joint that a T's frame carries on across: about 3 degrees. */
+const JOINT_COSINE = 0.9986;
+
+/** The through highway's centre line at junction `j`, read `reach` each way, `e` the frame's way along it. */
+function centreLine(net: RoadNetwork, j: InterchangeJunction, e: Pt, reach: number): CentreLine {
+  const side = (sign: number): CentreLine => {
+    const out: CentreLine = { s: [], x: [], z: [], level: [], radius: [], turn: [] };
+    const tangentAt = (q: Quad, t: number): Pt => ({ x: 2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), z: 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz) });
+    // Where the walk starts: the junction's place on a segment, and which end of it lies ahead.
+    let seg: number;
+    let t: number;
+    let forward: boolean;
+    const [s0, s1] = j.through;
+    if (j.node < 0 && s0 === s1) {
+      seg = s0;
+      const q = segmentQuad(net, seg);
+      t = nearestOnQuad(q, j.x, j.z).t;
+      const d = tangentAt(q, t);
+      forward = (d.x * e.x + d.z * e.z) * sign > 0;
+    } else {
+      // At a node, the one of the two whose way out of it runs `sign` along e.
+      const leaving = (g: number): Pt => {
+        const q = segmentQuad(net, g);
+        const fromA = Math.abs(q.ax - j.x) + Math.abs(q.az - j.z) <= Math.abs(q.bx - j.x) + Math.abs(q.bz - j.z);
+        const d = tangentAt(q, fromA ? 0 : 1);
+        return fromA ? d : { x: -d.x, z: -d.z };
+      };
+      const l0 = leaving(s0);
+      seg = (l0.x * e.x + l0.z * e.z) * sign > 0 ? s0 : s1;
+      const q = segmentQuad(net, seg);
+      forward = Math.abs(q.ax - j.x) + Math.abs(q.az - j.z) <= Math.abs(q.bx - j.x) + Math.abs(q.bz - j.z);
+      t = forward ? 0 : 1;
+    }
+    let walked = 0;
+    let px = j.x;
+    let pz = j.z;
+    for (let guard = 0; guard < 256 && walked < reach; guard++) {
+      const q = segmentQuad(net, seg);
+      const level = flatLevel(net, seg);
+      const radius = minRadius(q);
+      // The way it turns walked toward +s: a left turn walked one way is a right turn the other. The frame's n is e turned left.
+      const bend = (q.cx - q.ax) * (q.bz - q.cz) - (q.cz - q.az) * (q.bx - q.cx);
+      const turn = Math.sign(bend) * (forward ? 1 : -1) * sign;
+      const left = forward ? 1 - t : t;
+      const steps = Math.max(1, Math.ceil((curveLength(q.ax, q.az, q.cx, q.cz, q.bx, q.bz) * left) / 2));
+      for (let k = 1; k <= steps && walked < reach; k++) {
+        const at = quadPoint(q, forward ? t + (left * k) / steps : t - (left * k) / steps);
+        walked += Math.sqrt((at.x - px) * (at.x - px) + (at.z - pz) * (at.z - pz));
+        px = at.x;
+        pz = at.z;
+        out.s.push(sign * walked);
+        out.x.push(at.x);
+        out.z.push(at.z);
+        out.level.push(level);
+        out.radius.push(radius);
+        out.turn.push(turn);
+      }
+      // On through the node at its end: the highway segment that carries on straightest.
+      const node = (forward ? net.segB[seg] : net.segA[seg]) ?? -1;
+      if (!isNode(net, node)) break;
+      const d = tangentAt(q, forward ? 1 : 0);
+      const din = forward ? d : { x: -d.x, z: -d.z };
+      let best = -1;
+      let bestCos = 0;
+      for (const g of segmentsAt(net, node)) {
+        if (g === seg || net.segNetwork[g] !== NETWORK_ROAD || kindOf(net, g) !== "highway") continue;
+        const gq = segmentQuad(net, g);
+        const fromA = net.segA[g] === node;
+        const gd = tangentAt(gq, fromA ? 0 : 1);
+        const out2 = fromA ? gd : { x: -gd.x, z: -gd.z };
+        const l = Math.sqrt(out2.x * out2.x + out2.z * out2.z) * Math.sqrt(din.x * din.x + din.z * din.z);
+        const cos = l > 0 ? (out2.x * din.x + out2.z * din.z) / l : 0;
+        if (cos > bestCos) {
+          bestCos = cos;
+          best = g;
+        }
+      }
+      // A joint sharper than a few degrees is a corner no ramp can follow: the line stops there.
+      if (best < 0 || bestCos < JOINT_COSINE) break;
+      forward = net.segA[best] === node;
+      t = forward ? 0 : 1;
+      seg = best;
+    }
+    return out;
+  };
+  const ahead = side(1);
+  const behind = side(-1);
+  const here = flatLevel(net, j.through[0]);
+  const r0 = Math.min(minRadius(segmentQuad(net, j.through[0])), minRadius(segmentQuad(net, j.through[1])));
+  // At a node the two halves must carry on into each other, as at any joint: a corner there is a curve too tight for the ramps.
+  const a1 = ahead.x.length > 0 ? norm((ahead.x[0] ?? 0) - j.x, (ahead.z[0] ?? 0) - j.z) : null;
+  const b1 = behind.x.length > 0 ? norm(j.x - (behind.x[0] ?? 0), j.z - (behind.z[0] ?? 0)) : null;
+  const corner = a1 !== null && b1 !== null && a1.x * b1.x + a1.z * b1.z < JOINT_COSINE;
+  return {
+    s: [...behind.s.reverse(), 0, ...ahead.s],
+    x: [...behind.x.reverse(), j.x, ...ahead.x],
+    z: [...behind.z.reverse(), j.z, ...ahead.z],
+    level: [...behind.level.reverse(), here, ...ahead.level],
+    radius: [...behind.radius.reverse(), corner ? 0 : r0, ...ahead.radius],
+    turn: [...behind.turn.reverse(), 0, ...ahead.turn],
+  };
+}
+
+/** Whether every sample of centre line `c` lies within a centimetre of the straight line through `j` along `e`, with no corner. */
+function onLine(c: CentreLine, j: Pt, e: Pt): boolean {
+  for (let k = 0; k < c.s.length; k++) if (Math.abs(((c.x[k] ?? 0) - j.x) * -e.z + ((c.z[k] ?? 0) - j.z) * e.x) > 0.01) return false;
+  return c.radius.every((r) => r > 0);
+}
+
+/** The place `s` along centre line `c`, and the unit way along it there; null past either end. */
+function alongCentre(c: CentreLine, s: number): { x: number; z: number; tx: number; tz: number } | null {
+  const last = c.s.length - 1;
+  if (last < 1 || s < (c.s[0] ?? 0) || s > (c.s[last] ?? 0)) return null;
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if ((c.s[mid] ?? 0) <= s) lo = mid;
+    else hi = mid;
+  }
+  const s0 = c.s[lo] ?? 0;
+  const s1 = c.s[hi] ?? 0;
+  const u = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
+  const ax = c.x[lo] ?? 0;
+  const az = c.z[lo] ?? 0;
+  const dx = (c.x[hi] ?? 0) - ax;
+  const dz = (c.z[hi] ?? 0) - az;
+  const l = Math.sqrt(dx * dx + dz * dz);
+  return { x: ax + u * dx, z: az + u * dz, tx: l > 0 ? dx / l : 0, tz: l > 0 ? dz / l : 0 };
+}
+
+/** A world point in a frame laid along centre line `c`: x along it, z across toward the frame's n. Null past its ends. */
+function fromCentre(c: CentreLine, p: Pt): Pt | null {
+  const at = alongCentre(c, p.x);
+  if (at === null) return null;
+  // The frame's n is e turned a quarter, the same way: e = (n.z, -n.x).
+  return { x: at.x - p.z * at.tz, z: at.z + p.z * at.tx };
+}
+
+/** World point `w` in the frame laid along centre line `c`: its distance along the line from the junction and across it. */
+function toCentre(c: CentreLine, w: Pt): Pt {
+  let best = { s: 0, d2: Infinity, x: 0, z: 0, tx: 0, tz: 0 };
+  for (let k = 0; k + 1 < c.s.length; k++) {
+    const ax = c.x[k] ?? 0;
+    const az = c.z[k] ?? 0;
+    const dx = (c.x[k + 1] ?? 0) - ax;
+    const dz = (c.z[k + 1] ?? 0) - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 === 0) continue;
+    const u = Math.max(0, Math.min(1, ((w.x - ax) * dx + (w.z - az) * dz) / l2));
+    const x = ax + u * dx;
+    const z = az + u * dz;
+    const d2 = (w.x - x) * (w.x - x) + (w.z - z) * (w.z - z);
+    if (d2 < best.d2) {
+      const l = Math.sqrt(l2);
+      best = { s: (c.s[k] ?? 0) + u * ((c.s[k + 1] ?? 0) - (c.s[k] ?? 0)), d2, x, z, tx: dx / l, tz: dz / l };
+    }
+  }
+  return { x: best.s, z: (w.x - best.x) * -best.tz + (w.z - best.z) * best.tx };
+}
+
+/**
+ * Why ramp pieces laid out along centre line `c` would fold, or null: a
+ * point on the inside of a curve must lie within half the curve's radius of
+ * the line, or the frame squeezes the ramps there into kinks.
+ */
+function centreFolds(c: CentreLine, pieces: readonly Piece[]): string | null {
+  for (const piece of pieces) {
+    for (const p of piece.control ? [piece.from, piece.control, piece.to] : [piece.from, piece.to]) {
+      if (p.z === 0) continue;
+      // The sample nearest p along the line.
+      let lo = 0;
+      let hi = c.s.length - 1;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if ((c.s[mid] ?? 0) <= p.x) lo = mid;
+        else hi = mid;
+      }
+      for (const k of [lo, hi]) {
+        const turn = c.turn[k] ?? 0;
+        if (turn === 0 || Math.sign(p.z) !== turn) continue;
+        if (2 * Math.abs(p.z) > (c.radius[k] ?? Infinity)) return "The through highway curves too tightly toward the ramps on its inside for the interchange to fit";
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Why a T's ramps cannot join the through highway along centre line `c`
+ * between `from` and `to` along it, or null when they can: it runs on that
+ * far, on the junction's level up to `flat` from it, never tighter than
+ * fit.throughRadius, and within the map.
+ */
+function centreProblem(c: CentreLine, from: number, to: number, flat: number, level: number): string | null {
+  const first = c.s[0] ?? 0;
+  const last = c.s[c.s.length - 1] ?? 0;
+  if (from < first || to > last) return `The through highway does not run on for ${Math.ceil(from < first ? -from : to)} m from the junction, which the interchange needs`;
+  const tightest = INTERCHANGE_BALANCE.fit.throughRadius;
+  for (let k = 0; k < c.s.length; k++) {
+    const s = c.s[k] ?? 0;
+    if (s < from || s > to) continue;
+    if ((c.x[k] ?? 0) < 0 || (c.z[k] ?? 0) < 0) return "The through highway runs off the map within the interchange";
+    if (Math.abs(s) <= flat && c.level[k] !== level) return "The through highway changes level within the interchange";
+    if ((c.radius[k] ?? Infinity) < tightest) return `The through highway curves too tightly within the interchange: its ramps need a curve of at least ${tightest} m radius`;
+  }
+  return null;
+}
 /** One piece of a ramp, in the trumpet's own frame. */
 interface Piece {
   from: Pt;
@@ -595,12 +825,14 @@ const capitalFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 
 /**
  * A highway not yet built, `road`, drawn only from its start to `land` back
- * from its end along it, where a trumpet's ramps meet it: the item and that
- * point. It must run straight for those last `land` metres, within a metre,
- * as a standing ending highway must. A reason names "{noun}" for the
- * template's own name.
+ * from its end along it, where a trumpet's ramps meet it: the item, that
+ * point, and the way the highway heads there, toward the junction. Its last
+ * `land` metres are never built, so they may curve: the ramps are laid out
+ * square to the through highway from that point, whichever way the drawn
+ * highway reached the junction. A reason names "{noun}" for the template's
+ * own name.
  */
-function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInput; end: Pt } | string {
+function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInput; end: Pt; heading: Pt } | string {
   const { from, to } = road;
   const control = road.control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   const q: Quad = { ax: from.x, az: from.z, cx: control.x, cz: control.z, bx: to.x, bz: to.z };
@@ -624,20 +856,15 @@ function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInpu
   }
   const at = quadPoint(q, t);
   const end = { x: snapToGrid(at.x), z: snapToGrid(at.z) };
-  // Straight from there to the junction, within a metre.
-  const dx = to.x - end.x;
-  const dz = to.z - end.z;
-  const length = Math.sqrt(dx * dx + dz * dz);
-  for (let k = 1; k < 16; k++) {
-    const p = quadPoint(q, t + ((1 - t) * k) / 16);
-    if (Math.abs((p.x - end.x) * dz - (p.z - end.z) * dx) / length > 1) return `The new highway must run straight for its last ${land} m to end in {noun}`;
-  }
+  // The way it heads there: along the curve, toward its end.
+  const heading = norm(2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz));
+  if (!Number.isFinite(heading.x)) return "The new highway does not end on another highway";
   const item: PlanItemInput = { kind: "road", from: point(from.x, from.z), to: point(end.x, end.z), type: road.type, levels: [road.level ?? "ground", road.toLevel ?? road.level ?? "ground"] };
   if (road.control) {
     const c = subControl(q, 0, t);
     item.control = point(c.x, c.z);
   }
-  return { item, end };
+  return { item, end, heading };
 }
 
 /**
@@ -700,7 +927,15 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     far = found.far;
     farSeg = found.seg;
   }
-  const toWorld = (p: Pt): Pt => point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
+  // On a two-way through highway the frame is laid along its centre line, so the ramps follow a gentle curve; on a pair, straight.
+  const read = far > 0 ? null : centreLine(net, j, e, CENTRE_REACH);
+  // A through highway straight for the whole reach keeps the exact straight frame, so its drafts are what they always were.
+  const centre = read === null || onLine(read, j, e) ? null : read;
+  let toWorld = (p: Pt): Pt | null => {
+    if (centre === null) return point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
+    const w = fromCentre(centre, p);
+    return w === null ? null : point(w.x, w.z);
+  };
 
   // Where the ending highway is cut back to: `land` along it, through any joints, cut where the plan's own cut would fall.
   // A highway not yet built is drawn only as far as that instead.
@@ -712,6 +947,9 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     if (roadTypeById(net, j.planned)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
     const drawn = plannedStem(road, land);
     if (typeof drawn === "string") return drawn.replace("{noun}", noun);
+    // Where the ramps meet it, it must still head at the through highway as a T's highways meet: 60 to 120 degrees.
+    const there = j.hx * drawn.heading.x + j.hz * drawn.heading.z;
+    if (there > maxCosine + COSINE_SLACK || there < -maxCosine - COSINE_SLACK) return `The new highway must still head at the other at 60 to 120 degrees ${land} m before it, where ${noun}'s ramps meet it`;
     cut.push(drawn.item);
     end = drawn.end;
   }
@@ -750,7 +988,13 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     seg = next[0] ?? 0;
   }
   if (end === null) return `The ending highway is too short for ${noun}`;
-  const P = { x: (end.x - j.x) * e.x + (end.z - j.z) * e.z, z: (end.x - j.x) * n.x + (end.z - j.z) * n.z };
+  const P = centre === null ? { x: (end.x - j.x) * e.x + (end.z - j.z) * e.z, z: (end.x - j.x) * n.x + (end.z - j.z) * n.z } : toCentre(centre, end);
+  {
+    // Every ramp meets the ending highway exactly where it was cut back to, whatever the frame.
+    const laidOut = toWorld;
+    const meet = point(end.x, end.z);
+    toWorld = (p: Pt): Pt | null => (Math.abs(p.x - P.x) < 1e-9 && Math.abs(p.z - P.z) < 1e-9 ? meet : laidOut(p));
+  }
   const bWorld = norm(end.x - j.x, end.z - j.z);
 
   const right = options.loop === "right";
@@ -797,7 +1041,10 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     return { lo, hi };
   };
   const near = footprint(0);
-  const through = straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway");
+  const through =
+    centre === null
+      ? straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway")
+      : centreProblem(centre, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), j.level) ?? centreFolds(centre, Object.values(ramps).flat());
   if (through) return through;
   if (far > 0) {
     const f = footprint(-far);
@@ -815,14 +1062,89 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const items: PlanItemInput[] = [...cut];
   const names: string[] = cut.map(() => (j.planned === undefined ? "cut" : "highway"));
   for (const name of kept) {
-    for (const piece of ramps[name]) {
-      const item: PlanItemInput = { kind: "road", from: toWorld(piece.from), to: toWorld(piece.to), type: "highwayRamp", levels: piece.levels };
-      if (piece.control) item.control = toWorld(piece.control);
-      items.push(item);
-      names.push(name);
+    for (const whole of ramps[name]) {
+      const pieces = centre === null ? straightPiece(whole, toWorld) : bend(whole, toWorld, (p) => fromCentre(centre, p));
+      if (pieces === null) return "The through highway does not run on far enough for the interchange";
+      for (const piece of pieces) {
+        const item: PlanItemInput = { kind: "road", from: piece.from, to: piece.to, type: "highwayRamp", levels: piece.levels };
+        if (piece.control) item.control = piece.control;
+        items.push(item);
+        names.push(name);
+      }
     }
   }
   return { items, names };
+}
+
+/**
+ * A ramp's piece laid out in the world by `toWorld`, in world points: whole
+ * where the frame bends little across it, and otherwise
+ * halved in the frame until each half's middle lands within a metre of where
+ * the frame puts it, at most three times. A piece that climbs stays whole,
+ * as its halves would need a level between two. Null past the frame's ends.
+ */
+function bend(piece: Piece, toWorld: (p: Pt) => Pt | null, frame: (p: Pt) => Pt | null, depth = 0): Piece[] | null {
+  const from = toWorld(piece.from);
+  const to = toWorld(piece.to);
+  const mapped = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || mapped === null) return null;
+  // The control where the piece's end directions, carried into the world, meet, so pieces that met smoothly in the frame still do.
+  // Where the ends nearly line up the directions meet far off, a worse curve than the mapped control's: that one stands.
+  const meet = mapped ? tangentsMeet(piece, from, to, frame) : null;
+  const chord2 = (to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z);
+  const near = meet !== null && mapped ? (meet.x - mapped.x) * (meet.x - mapped.x) + (meet.z - mapped.z) * (meet.z - mapped.z) <= chord2 / 16 : false;
+  const control = near ? meet : mapped;
+  const laid: Piece = { from, to, levels: piece.levels };
+  if (control) laid.control = control;
+  if (depth >= 3 || piece.levels[0] !== piece.levels[1]) return [laid];
+  const c = piece.control ?? { x: (piece.from.x + piece.to.x) / 2, z: (piece.from.z + piece.to.z) / 2 };
+  const m = { x: (piece.from.x + 2 * c.x + piece.to.x) / 4, z: (piece.from.z + 2 * c.z + piece.to.z) / 4 };
+  const wanted = toWorld(m);
+  if (wanted === null) return null;
+  const wc = control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
+  const got = { x: (from.x + 2 * wc.x + to.x) / 4, z: (from.z + 2 * wc.z + to.z) / 4 };
+  if ((got.x - wanted.x) * (got.x - wanted.x) + (got.z - wanted.z) * (got.z - wanted.z) <= 1) return [laid];
+  const left = bend({ from: piece.from, control: { x: (piece.from.x + c.x) / 2, z: (piece.from.z + c.z) / 2 }, to: m, levels: piece.levels }, toWorld, frame, depth + 1);
+  const right = bend({ from: m, control: { x: (c.x + piece.to.x) / 2, z: (c.z + piece.to.z) / 2 }, to: piece.to, levels: piece.levels }, toWorld, frame, depth + 1);
+  return left === null || right === null ? null : [...left, ...right];
+}
+
+/** A ramp's piece laid out in a straight frame by `toWorld`, whole. Null past the frame's ends. */
+function straightPiece(piece: Piece, toWorld: (p: Pt) => Pt | null): Piece[] | null {
+  const from = toWorld(piece.from);
+  const to = toWorld(piece.to);
+  const control = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || control === null) return null;
+  const laid: Piece = { from, to, levels: piece.levels };
+  if (control) laid.control = control;
+  return [laid];
+}
+
+/**
+ * Where piece `p`'s end directions meet once laid out by `frame`, unsnapped,
+ * its ends at `from` and `to` in the world, or null where they do not meet
+ * ahead of both ends. Each direction is carried by the frame at its end,
+ * read over a 10 m step.
+ */
+function tangentsMeet(p: Piece, from: Pt, to: Pt, toWorld: (q: Pt) => Pt | null): Pt | null {
+  const c = p.control;
+  if (!c) return null;
+  const way = (at: Pt, d: Pt, sign: number): Pt | null => {
+    const l = Math.sqrt(d.x * d.x + d.z * d.z);
+    if (l === 0) return null;
+    const a = toWorld(at);
+    const b = toWorld({ x: at.x + (sign * 10 * d.x) / l, z: at.z + (sign * 10 * d.z) / l });
+    return a === null || b === null ? null : { x: sign * (b.x - a.x), z: sign * (b.z - a.z) };
+  };
+  const d0 = way(p.from, { x: c.x - p.from.x, z: c.z - p.from.z }, 1);
+  const d1 = way(p.to, { x: p.to.x - c.x, z: p.to.z - c.z }, -1);
+  if (d0 === null || d1 === null) return null;
+  const den = d0.x * d1.z - d0.z * d1.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const u = ((to.x - from.x) * d1.z - (to.z - from.z) * d1.x) / den;
+  const v = -((to.x - from.x) * d0.z - (to.z - from.z) * d0.x) / den;
+  if (!(u > 0) || !(v > 0)) return null;
+  return point(from.x + u * d0.x, from.z + u * d0.z);
 }
 
 /** A ramp mirrored across the frame's z axis and run the other way. */
