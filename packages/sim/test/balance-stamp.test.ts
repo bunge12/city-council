@@ -90,7 +90,8 @@ describe("the balance stamp", () => {
     // #825's third part moved it again: how far the trumpet looks for a pair's far carriageway.
     // #930 moved it again: the tightest curve a T's through highway may take under its ramps.
     // #968 moved it again: looser fit limits, with joints rounded off and how deep ramps may lie inside a curve.
-    expect(BALANCE_STAMP).toBe("714476947e2e8cf3");
+    // #947 moved it again: what each building type makes and takes, the materials plants and their share.
+    expect(BALANCE_STAMP).toBe("6eb2c421ea05fe64");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
