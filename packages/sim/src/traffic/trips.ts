@@ -257,12 +257,12 @@ export function piecesOf(input: Pick<TripsInput, "nodeFlags" | "segA" | "segB" |
 }
 
 /** By zone, the pieces of road its buildings load onto: zone `z`'s are `first[z]` up to `first[z + 1]`, ascending. */
-interface ZonePieces {
+export interface ZonePieces {
   first: Int32Array;
   piece: Int32Array;
 }
 
-function zonePiecesOf(zones: TrafficZones, nodePiece: Int32Array): ZonePieces {
+export function zonePiecesOf(zones: TrafficZones, nodePiece: Int32Array): ZonePieces {
   const first = new Int32Array(TRAFFIC_ZONES + 1);
   const out: number[] = [];
   const seen: number[] = [];
@@ -297,7 +297,7 @@ function joined(zp: ZonePieces, a: number, b: number): boolean {
 }
 
 /** Whether zone `a` loads onto the piece `piece`. */
-function onPiece(zp: ZonePieces, a: number, piece: number): boolean {
+export function onPiece(zp: ZonePieces, a: number, piece: number): boolean {
   for (let i = zp.first[a] ?? 0; i < (zp.first[a + 1] ?? 0); i++) if (zp.piece[i] === piece) return true;
   return false;
 }
@@ -305,7 +305,7 @@ function onPiece(zp: ZonePieces, a: number, piece: number): boolean {
 // --- Drive times ---------------------------------------------------------------
 
 /** The 500 m travel zone the point (x, z) is in, an off-map point in the nearest edge one. */
-function travelZoneAt(x: number, z: number): number {
+export function travelZoneAt(x: number, z: number): number {
   const clamp = (v: number): number => {
     const i = Math.floor(v / CHUNK_SIZE);
     return i < 0 ? 0 : i >= CHUNKS_PER_SIDE ? CHUNKS_PER_SIDE - 1 : i;
@@ -327,7 +327,7 @@ const LONGEST_SECONDS = NO_ROUTE_SECONDS - 1;
  * shares a travel zone with no road still reads the drive from where its
  * buildings load. A zone that joins nowhere reads its square's middle.
  */
-function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: Float64Array): Int32Array {
+export function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: Float64Array): Int32Array {
   const out = new Int32Array(TRAFFIC_ZONES);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
     let best = NO_NODE;
@@ -351,7 +351,7 @@ function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: Float64A
 }
 
 /** Free-flow seconds between travel zones `a` and `b` from the copied table, NO_ROUTE_SECONDS for none. */
-function driveSeconds(input: TripsInput, a: number, b: number): number {
+export function driveSeconds(input: TripsInput, a: number, b: number): number {
   const { travelTable, travelSources } = input;
   if (travelSources.length === 0 || travelSources[a] === NO_NODE || travelSources[b] === NO_NODE) return NO_ROUTE;
   if (a === b) return ROUTING_BALANCE.travelTimes.sameZoneSeconds;
@@ -364,7 +364,7 @@ function driveSeconds(input: TripsInput, a: number, b: number): number {
  * for: its 500 m zones measure from source nodes that may be on another
  * piece of road than the zones' own buildings load onto.
  */
-function straightSeconds(x1: number, z1: number, x2: number, z2: number): number {
+export function straightSeconds(x1: number, z1: number, x2: number, z2: number): number {
   const dx = x2 - x1;
   const dz = z2 - z1;
   const seconds = round(Math.sqrt(dx * dx + dz * dz) * STREET_SECONDS_PER_METRE);
@@ -422,13 +422,13 @@ if (TRAFFIC_ZONES > ID_BITS || 2 * (TRAFFIC_ZONES_PER_SIDE - 1) * (TRAFFIC_ZONES
 const SECONDS_BITS = ID_BITS * DISTANCE_BITS;
 
 /** One kind's nearest shop zones for an origin: up to `keep` ranks, nearest first. */
-interface Nearest {
+export interface Nearest {
   readonly longest: number;
   readonly rank: Float64Array;
   count: number;
 }
 
-function nearest(longest: number, keep: number): Nearest {
+export function nearest(longest: number, keep: number): Nearest {
   return { longest, rank: new Float64Array(keep), count: 0 };
 }
 
@@ -449,14 +449,14 @@ function wouldTake(n: Nearest, seconds: number, rank: number): boolean {
 }
 
 /** The shop zones, ascending, each with its travel zone and its place on the grid. */
-interface ShopZones {
+export interface ShopZones {
   zone: Int32Array;
   travel: Int32Array;
   column: Int32Array;
   rowOf: Int32Array;
 }
 
-function shopZonesOf(zones: readonly number[], travelOf: Int32Array): ShopZones {
+export function shopZonesOf(zones: readonly number[], travelOf: Int32Array): ShopZones {
   return {
     zone: Int32Array.from(zones),
     travel: Int32Array.from(zones, (z) => travelOf[z] ?? 0),
@@ -470,7 +470,7 @@ function shopZonesOf(zones: readonly number[], travelOf: Int32Array): ShopZones 
  * nearest shop zones within each one's longest drive that a road joins to
  * it, in one pass over the shop zones.
  */
-function findShops(input: TripsInput, zones: TrafficZones, zp: ZonePieces, travelOf: Int32Array, o: number, shops: ShopZones, shop: Nearest | null, cargo: Nearest | null): void {
+export function findShops(input: TripsInput, zones: TrafficZones, zp: ZonePieces, travelOf: Int32Array, o: number, shops: ShopZones, shop: Nearest | null, cargo: Nearest | null): void {
   if (shop) shop.count = 0;
   if (cargo) cargo.count = 0;
   const { travelTable, travelSources } = input;
@@ -508,7 +508,7 @@ function findShops(input: TripsInput, zones: TrafficZones, zp: ZonePieces, trave
 }
 
 /** `n`'s shop zones in ascending id, each with its weight: its shop workers times `jobWeight` of the drive. */
-function weighed(n: Nearest, shopWorkers: Float64Array): { dest: number[]; weight: number[] } {
+export function weighed(n: Nearest, shopWorkers: Float64Array): { dest: number[]; weight: number[] } {
   const ranks = [...n.rank.subarray(0, n.count)];
   const dest = ranks.map((r) => r % ID_BITS).sort((a, b) => a - b);
   const seconds = new Map(ranks.map((r) => [r % ID_BITS, Math.floor(r / SECONDS_BITS)]));
@@ -561,6 +561,22 @@ function transpose(pairs: PairCounts): PairCounts {
   return { first, to, count };
 }
 
+/** By pop, its workers if it has a job, and by building, the people working there: what the trips and the daily balance (trade.ts) count as jobs. */
+export function peopleWorking(input: Pick<TripsInput, "popFlags" | "popWork" | "popSize" | "popChildren" | "buildingFlags">): { popWorkers: Float64Array; working: Float64Array } {
+  const { popFlags, popWork, popSize, popChildren, buildingFlags } = input;
+  const popWorkers = new Float64Array(popFlags.length);
+  const working = new Float64Array(buildingFlags.length);
+  for (let p = 0; p < popFlags.length; p++) {
+    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const work = popWork[p] ?? NO_WORK;
+    if (work === NO_WORK) continue;
+    const workers = workersFor(popSize[p] ?? 0, popChildren[p] ?? 0);
+    popWorkers[p] = workers;
+    working[work] = (working[work] ?? 0) + workers;
+  }
+  return { popWorkers, working };
+}
+
 /** The traffic zones of the city `input` was copied from: what `tripsOf` builds, for assignment (#477) to build once and pass in. */
 export function tripZonesOf(input: TripsInput): TrafficZones {
   return buildTrafficZonesFrom(input, { placed: input.lotPlaced, x: input.lotX, z: input.lotZ, firstSeg: input.lotFirstSeg });
@@ -577,20 +593,10 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const nodePiece = piecesOf(input);
   const zp = zonePiecesOf(zones, nodePiece);
   const zoneOf = zones.buildingZone;
-  const { popFlags, popHome, popWork, popSize, popChildren, popWealth, buildingFlags, buildingType } = input;
+  const { popFlags, popHome, popWork, popSize, popWealth, buildingFlags, buildingType } = input;
   const dropped = new Float64Array(TRIP_CLASSES.length);
 
-  // Each pop's workers, and the people working at each building.
-  const popWorkers = new Float64Array(popFlags.length);
-  const working = new Float64Array(buildingFlags.length);
-  for (let p = 0; p < popFlags.length; p++) {
-    if (((popFlags[p] ?? 0) & POP_ALIVE) === 0) continue;
-    const work = popWork[p] ?? NO_WORK;
-    if (work === NO_WORK) continue;
-    const workers = workersFor(popSize[p] ?? 0, popChildren[p] ?? 0);
-    popWorkers[p] = workers;
-    working[work] = (working[work] ?? 0) + workers;
-  }
+  const { popWorkers, working } = peopleWorking(input);
 
   // --- Commutes: workers by home zone and work zone, the pops in id order.
   const commuteHome = new Int32Array(popFlags.length).fill(NO_ZONE);
