@@ -155,6 +155,10 @@ interface CityRun {
   snapshotBytes: number;
   generateMs: number;
   loadMs: number;
+  /** The same city saved as version 50, before M5.6's widths (#812): the migration and the pass over every lot, then the derived data. */
+  oldSaveLoadMs: number;
+  /** The buildings that pass took away: none on a city built at the new widths. */
+  oldSaveRemoved: number;
   stepMeanMs: number;
   worstStepMs: number;
   worstStepTick: number;
@@ -221,6 +225,14 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   const state = deserialize(bytes).state;
   prepareDerived(state);
   const loadMs = performance.now() - t0;
+  // The same city as a save written before M5.6's widths (M5.6-18): its loader also checks every building still fits its lot.
+  const oldBytes = serialize({ ...state, version: 50 });
+  collect();
+  const t1 = performance.now();
+  const old = deserialize(oldBytes);
+  prepareDerived(old.state);
+  const oldSaveLoadMs = performance.now() - t1;
+  const oldSaveRemoved = old.removedForWidths;
   collect();
 
   const systems = new Map<string, SystemTimes>();
@@ -292,6 +304,8 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
     snapshotBytes: bytes.byteLength,
     generateMs,
     loadMs,
+    oldSaveLoadMs,
+    oldSaveRemoved,
     stepMeanMs: total / ticks,
     worstStepMs: worst,
     worstStepTick: worstTick,
@@ -884,6 +898,7 @@ function table(runs: readonly CityRun[]): string {
     row("Snapshot", runs.map((r) => `${mb(r.snapshotBytes)} MB`)),
     row("Generate, ms", runs.map((r) => `${Math.round(r.generateMs)}`)),
     row("Load (read and derive), ms", runs.map((r) => `${Math.round(r.loadMs)}`)),
+    row("Load as a version 50 save, ms (buildings taken)", runs.map((r) => `${Math.round(r.oldSaveLoadMs)} (${r.oldSaveRemoved})`)),
     row("Step, mean ms", runs.map((r) => `${round(r.stepMeanMs)}`)),
     row("Worst tick, ms", runs.map((r) => `${round(r.worstStepMs)} (tick ${r.worstStepTick})`)),
     "",
