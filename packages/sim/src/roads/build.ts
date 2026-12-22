@@ -1471,6 +1471,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   let groundLength = 0;
   let bridgeLength = 0;
   let tunnelLength = 0;
+  let landBridgeLength = 0;
   let rampPieceLength = 0;
   for (let i = 0; i < stops.length; i++) {
     const here = stopEnd(stops, i);
@@ -1494,6 +1495,7 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
       } else if (levels[i - 1] === LEVEL_BRIDGE || levels[i - 1] === LEVEL_VIADUCT) {
         if (pieceLength > type.bridge.maxLength) return { ok: false, reason: bridgeTooLong(type, pieceLength) };
         bridgeLength += pieceLength;
+        if (levels[i - 1] === LEVEL_VIADUCT) landBridgeLength += pieceLength;
       } else if (levels[i - 1] === LEVEL_BORE) tunnelLength += pieceLength;
       else groundLength += pieceLength;
       pieces.push(piece);
@@ -1540,9 +1542,10 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   const price = type.buildCostPerMetre;
   const cost = Math.round(
     groundLength * price * levelCostMultiplier(flat, type) +
-      bridgeLength * price * type.bridge.costMultiplier +
+      (bridgeLength - landBridgeLength) * price * type.bridge.costMultiplier +
       rampPieceLength * price * segmentCostMultiplier(level, levelTo, type) +
-      tunnelLength * price * levelCostMultiplier(LEVEL_BORE, type),
+      tunnelLength * price * levelCostMultiplier(LEVEL_BORE, type) +
+      landBridgeLength * price * levelCostMultiplier(LEVEL_VIADUCT, type),
   );
   const ramp = rampLevels ? rampPlan(net, terrain, type, pieces[rampLevels.piece] as PlannedSegment, level, levelTo, rampLevels.piece) : null;
   return { ok: true, plan: { type, control, stops, levels, level, levelTo, ramp, auto: input.auto, length, bridgeLength, tunnelLength, cost } };

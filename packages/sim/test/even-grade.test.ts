@@ -5,6 +5,7 @@ import {
   LEVEL_GROUND,
   LEVEL_VIADUCT,
   ROAD_LEVELS,
+  ROAD_LEVEL_COSTS,
   ROAD_TYPES,
   heightAlong,
   heightAt,
@@ -158,14 +159,16 @@ describe("a road on Auto through a hill", () => {
 });
 
 describe("a road on Auto over a valley", () => {
-  it("becomes ground, a bridge and ground, priced as a bridge", () => {
+  it("becomes ground, a bridge and ground, priced as a land bridge, under a water bridge", () => {
     const net = createRoadNetwork();
     const p = plan(net, VALLEY, payload([304, 512], [720, 512]));
     expect(p.levels).toEqual([LEVEL_GROUND, LEVEL_VIADUCT, LEVEL_GROUND]);
     expect(p.bridgeLength).toBeGreaterThan(150);
     expect(p.tunnelLength).toBe(0);
     const ground = p.length - p.bridgeLength;
-    expect(p.cost).toBe(Math.round(ground * street.buildCostPerMetre + p.bridgeLength * street.buildCostPerMetre * street.bridge.costMultiplier));
+    expect(p.cost).toBe(Math.round(ground * street.buildCostPerMetre + p.bridgeLength * street.buildCostPerMetre * ROAD_LEVEL_COSTS.landBridge.multiplier));
+    expect(ROAD_LEVEL_COSTS.landBridge.multiplier).toBeLessThan(street.bridge.costMultiplier);
+    expect(ROAD_LEVEL_COSTS.landBridge.multiplier).toBeLessThan(ROAD_LEVEL_COSTS.tunnel.multiplier);
     const segs = buildRoad(net, VALLEY, p);
     const bridge = segs[1] ?? -1;
     expect(net.segLevelA[bridge]).toBe(LEVEL_VIADUCT);

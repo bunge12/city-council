@@ -52,7 +52,7 @@
     "placeholder": true
   },
   "levelCosts": {
-    "_about": "What a metre of road costs off the ground (M5-06), as a multiple of the same road on the ground: its build cost, its demolition and so its upkeep, which follows the build cost (PRD, \"Overpasses, underpasses and tunnels\"). `elevated` is both elevated levels. A bridge keeps its own type's `bridge.costMultiplier`. Placeholders until priced with a dated primary source (PRD, \"Still to price\").",
+    "_about": "What a metre of road costs off the ground (M5-06), as a multiple of the same road on the ground: its build cost, its demolition and so its upkeep, which follows the build cost (PRD, \"Overpasses, underpasses and tunnels\"). `elevated` is both elevated levels. `landBridge` is the bridge an Auto road builds over the ground (#967). A water bridge keeps its own type's `bridge.costMultiplier`. Placeholders until priced with a dated primary source (PRD, \"Still to price\").",
     "elevated": {
       "multiplier": 3,
       "sourceYear": 2026,
@@ -68,6 +68,12 @@
       "sourceUrl": "https://tunnelsmanual.piarc.org/en/node/1139",
       "placeholder": true,
       "note": "Arup's review of large bored tunnels gives $200M to $700M a mile of twin bore, far more again than this for a six-lane highway; ten times is the low, general figure."
+    },
+    "landBridge": {
+      "multiplier": 5,
+      "sourceYear": 2026,
+      "source": "Placeholder (#967). The bridge an Auto road builds over a valley or low ground, priced apart from a water bridge, which keeps its type's `bridge.costMultiplier`. Set between the elevated level's 3, since a valley bridge stands on taller piers over longer spans, and the tunnel's 10, since the PIARC manual above puts a tunnel well over a bridge of the same length. Not yet from a dated primary source.",
+      "placeholder": true
     }
   },
   "widthClasses": {

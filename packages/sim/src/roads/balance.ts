@@ -194,6 +194,8 @@ export interface RoadLevelCostBalance {
   /** Both elevated levels. */
   elevated: LevelCostBalance;
   tunnel: LevelCostBalance;
+  /** The bridge an Auto road builds over the ground, a valley's (#967). */
+  landBridge: LevelCostBalance;
 }
 
 /** Plan mode's limits (M5-01). */
@@ -404,7 +406,7 @@ function checkLevelCosts(costs: unknown, toYear: number, errors: string[]): void
     errors.push("levelCosts is missing");
     return;
   }
-  for (const key of ["elevated", "tunnel"] as const) {
+  for (const key of ["elevated", "tunnel", "landBridge"] as const) {
     const cost = costs[key];
     const where = `levelCosts.${key}`;
     if (!isRecord(cost)) {

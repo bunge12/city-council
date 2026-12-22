@@ -79,14 +79,15 @@ export function levelOffset(level: number): number {
 /**
  * How many times a metre of `type` on the ground a metre of it at `level`
  * costs to build, to take up and so to keep (M5-06): a bridge's type's own
- * multiplier, `levelCosts` in roads.json for the elevated levels and a
- * tunnel, and 1 on the ground.
+ * multiplier, `levelCosts` in roads.json for the elevated levels, a
+ * tunnel and an Auto road's bridge (#967), and 1 on the ground.
  */
 export function levelCostMultiplier(level: number, type: Pick<RoadType, "bridge">): number {
   switch (level) {
     case LEVEL_BRIDGE:
-    case LEVEL_VIADUCT:
       return type.bridge.costMultiplier;
+    case LEVEL_VIADUCT:
+      return ROAD_LEVEL_COSTS.landBridge.multiplier;
     case LEVEL_TUNNEL:
     case LEVEL_BORE:
       return ROAD_LEVEL_COSTS.tunnel.multiplier;
