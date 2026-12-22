@@ -216,7 +216,7 @@ export function labCity(): SimState {
     road(state, { x: BRIDGE.x0, z: BRIDGE.z }, { x: BRIDGE.x1, z: BRIDGE.z }, "street");
     placeCityHallNear(state, GATE.x, DOWNTOWN.z1 + 40);
     while (state.tick < GROWN_DAYS * DAY) step(state);
-    // Built once the city has grown (M5.6-17), so the rest of it grows as it did before.
+    // Built once the city has grown (M5.6-17), so the rest of it grows as it did before then (the kind drawn for industry since M5.7-05 moves every draw after it).
     roundabout(state);
     interchange(state);
     // The building site: a street zoned last, stepped until its first building is a third of the way up.

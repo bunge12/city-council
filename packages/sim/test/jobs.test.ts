@@ -49,7 +49,7 @@ describe("jobs per building", () => {
       industrial: [0.3, 0.5, 0.8],
       mixed: [0.8, 1.5, 6],
     };
-    const through: Record<string, number> = { "big-box-centre": 0.6, "regional-mall": 1.5, "distribution-centre": 0.3, "heavy-plant": 0.5 };
+    const through: Record<string, number> = { "big-box-centre": 0.6, "regional-mall": 1.5, "distribution-centre": 0.3, "heavy-plant": 0.5, steelworks: 0.4 };
     for (const t of BUILDING_TYPES) {
       expect(t.jobsPerCell, t.id).toBe(t.throughLot ? through[t.id] : rates[t.zone]?.[t.density - 1]);
     }

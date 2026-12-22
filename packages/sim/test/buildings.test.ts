@@ -159,7 +159,8 @@ describe("building types", () => {
     for (const zone of ["commercial", "office", "industrial", "mixed"]) {
       for (const density of [1, 2, 3]) {
         // Through-lot types (M2-14) come on top, on lots no strip holds alone.
-        const types = BUILDING_TYPES.filter((t) => t.zone === zone && t.density === density && !t.throughLot);
+        // Materials plants (M5.7-05) grow on the same lots as factories, so they are counted apart, below.
+        const types = BUILDING_TYPES.filter((t) => t.zone === zone && t.density === density && !t.throughLot && t.makes !== "materials");
         expect(types.length, `${zone} ${density}`).toBeGreaterThanOrEqual(3);
         expect(types.length, `${zone} ${density}`).toBeLessThanOrEqual(4);
         expect(types.every((t) => t.proposal === true)).toBe(true);
@@ -174,6 +175,86 @@ describe("building types", () => {
       ["low-tower", false],
       ["high-tower", false],
     ]);
+  });
+});
+
+describe("the chain (M5.7-05)", () => {
+  const industrial = BUILDING_TYPES.filter((t) => t.zone === "industrial");
+  /** The lot shapes, as "width x depth", the types `types` take at `density`, through-lots apart. */
+  const shapes = (types: readonly (typeof BUILDING_TYPES)[number][], density: number, through: boolean): Set<string> => {
+    const out = new Set<string>();
+    for (const t of types) {
+      if (t.density !== density || (t.throughLot ?? false) !== through) continue;
+      for (let w = t.width[0]; w <= t.width[1]; w++) for (let d = t.depth[0]; d <= t.depth[1]; d++) out.add(`${w} x ${d}`);
+    }
+    return out;
+  };
+
+  it("gives every industrial type a kind, a shop or mixed building goods to take, and homes and offices nothing", () => {
+    for (const t of BUILDING_TYPES) {
+      if (t.zone === "industrial") {
+        expect(["materials", "goods"], t.id).toContain(t.makes);
+        expect(t.takes, t.id).toBe(t.makes === "goods" ? "materials" : undefined);
+      } else if (t.zone === "commercial" || t.zone === "mixed") {
+        expect([t.makes, t.takes], t.id).toEqual([undefined, "goods"]);
+      } else {
+        expect([t.makes, t.takes], t.id).toEqual([undefined, undefined]);
+      }
+    }
+  });
+
+  it("keeps the eleven industrial types a saved city may hold factories, and appends the plants after them", () => {
+    const before = ["workshop", "yard-depot", "small-factory", "light-industrial-unit", "warehouse", "medium-factory", "tank-farm", "processing-plant", "large-factory", "distribution-centre", "heavy-plant"];
+    expect(industrial.filter((t) => t.makes === "goods").map((t) => t.id)).toEqual(before);
+    const lastFactory = Math.max(...industrial.filter((t) => t.makes === "goods").map((t) => t.index));
+    // The last type before M5.7 is the heavy plant, at 47: a building stores its type by its place.
+    expect(lastFactory).toBe(47);
+    for (const t of industrial.filter((p) => p.makes === "materials")) expect(t.index, t.id).toBeGreaterThan(lastFactory);
+  });
+
+  it("gives every density a plant and a factory, a plant for every lot a factory takes, and plant jobs in the factories' range", () => {
+    for (const density of [1, 2, 3]) {
+      const factories = industrial.filter((t) => t.makes === "goods" && t.density === density);
+      const plants = industrial.filter((t) => t.makes === "materials" && t.density === density);
+      expect(factories.length, `I${density}`).toBeGreaterThan(0);
+      expect(plants.length, `I${density}`).toBeGreaterThan(0);
+      for (const through of [false, true]) {
+        const plantShapes = shapes(plants, density, through);
+        for (const shape of shapes(factories, density, through)) expect(plantShapes.has(shape), `I${density} ${shape}${through ? " through" : ""}`).toBe(true);
+      }
+      const rates = factories.map((t) => t.jobsPerCell);
+      for (const t of plants) {
+        expect(t.jobsPerCell, t.id).toBeGreaterThanOrEqual(Math.min(...rates));
+        expect(t.jobsPerCell, t.id).toBeLessThanOrEqual(Math.max(...rates));
+        expect(t.proposal, t.id).toBe(true);
+      }
+    }
+    expect(BUILDINGS_BALANCE.plantShare).toBe(0.5);
+  });
+
+  it("lets a plant take a factory's lot shape, but not two types of one kind", () => {
+    const types = buildingsJson.types.map((t) => ({ ...t }));
+    const sawmill = types.findIndex((t) => t.id === "sawmill");
+    expect(checkBuildingsBalance({ ...buildingsJson, types })).toEqual([]);
+    // The gravel yard takes 1 to 2 wide; a sawmill reaching down to 2 wide meets it.
+    types[sawmill] = { ...(types[sawmill] as (typeof types)[number]), width: [2, 4] };
+    const errors = checkBuildingsBalance({ ...buildingsJson, types });
+    expect(errors.length).toBeGreaterThan(0);
+    for (const e of errors) expect(e).toMatch(/"sawmill" and "gravel-yard" both take a 2 x \d lot in industrial density 1 and make materials/);
+  });
+
+  it("refuses an industrial type with no kind, a factory taking nothing, a plant taking something, and a home in the chain", () => {
+    const patched = (id: string, patch: Record<string, unknown>, drop: string[] = []) => {
+      const types = buildingsJson.types.map((t) => (t.id === id ? Object.fromEntries(Object.entries({ ...t, ...patch }).filter(([k]) => !drop.includes(k))) : t));
+      return checkBuildingsBalance({ ...buildingsJson, types });
+    };
+    expect(patched("workshop", {}, ["makes", "takes"])).toEqual([expect.stringMatching(/industrial and must say what it makes/)]);
+    expect(patched("workshop", {}, ["takes"])).toEqual([expect.stringMatching(/makes goods and must take materials/)]);
+    expect(patched("sawmill", { takes: "goods" })).toEqual([expect.stringMatching(/makes materials and takes in nothing/)]);
+    expect(patched("sawmill", { makes: "steel" })).toEqual([expect.stringMatching(/makes must be one of materials, goods/)]);
+    expect(patched("corner-store", {}, ["takes"])).toEqual([expect.stringMatching(/commercial and must take goods/)]);
+    expect(patched("apartments", { takes: "goods" })).toEqual([expect.stringMatching(/outside the chain/)]);
+    expect(checkBuildingsBalance({ ...buildingsJson, plantShare: 1.5 })).toEqual(["plantShare must be a number from 0 to 1"]);
   });
 });
 

@@ -2,7 +2,7 @@
 // who is in a building, from its row in each state.
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, type BuildingInfo } from "@city-council/sim";
-import { buildingLines, minutesText, shipsFreight, trafficLine, useName } from "../src/ui/BuildingReadout";
+import { buildingLines, industryKind, minutesText, shipsFreight, trafficLine, useName } from "../src/ui/BuildingReadout";
 
 /** A building row as the mirror gives it, of type `typeId`, in use unless `over` says otherwise. */
 function row(typeId: string, over: Partial<BuildingInfo> = {}): BuildingInfo {
@@ -112,6 +112,14 @@ describe("the building readout's lines (issue M3-17)", () => {
   it("puts thousands separators in large figures", () => {
     const b = row(mixed?.id ?? "", { residents: 1200, jobs: 54 });
     expect(buildingLines(b, { people: 1191, filled: 48 }).detail).toMatch(/ · 1,191\/1,200 residents · 48\/54 jobs$/);
+  });
+
+  it("says whether an industrial building is a materials plant or a factory (M5.7-05)", () => {
+    expect(buildingLines(row("sawmill", { zone: 4, residents: 0, jobs: 4 }), { people: 0, filled: 3 }).detail).toBe("Industrial I1 (2 × 4 lot) · Materials plant · 3/4 jobs");
+    expect(buildingLines(row("small-factory", { zone: 4, residents: 0, jobs: 4 }), { people: 0, filled: 4 }).detail).toBe("Industrial I1 (2 × 4 lot) · Factory · 4/4 jobs");
+    // An abandoned plant still says what it was.
+    expect(buildingLines(row("steelworks", { zone: 4, residents: 0, jobs: 0, abandoned: true })).detail).toBe("Industrial I3 (2 × 4 lot) · Materials plant");
+    for (const t of BUILDING_TYPES) expect(industryKind(t.index) !== null, t.id).toBe(t.zone === "industrial");
   });
 
   it("names the state for the data attribute", () => {
