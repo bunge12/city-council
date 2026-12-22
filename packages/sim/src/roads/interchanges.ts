@@ -578,6 +578,9 @@ interface CentreLine {
 /** How far each way from the junction a centre line is read: past the longest slip ramp's reach and its margin. */
 const CENTRE_REACH = 1500;
 
+/** The least cosine between two pieces of a through highway at a joint that a T's frame carries on across: about 3 degrees. */
+const JOINT_COSINE = 0.9986;
+
 /** The through highway's centre line at junction `j`, read `reach` each way, `e` the frame's way along it. */
 function centreLine(net: RoadNetwork, j: InterchangeJunction, e: Pt, reach: number): CentreLine {
   const side = (sign: number): CentreLine => {
@@ -652,7 +655,8 @@ function centreLine(net: RoadNetwork, j: InterchangeJunction, e: Pt, reach: numb
           best = g;
         }
       }
-      if (best < 0) break;
+      // A joint sharper than a few degrees is a corner no ramp can follow: the line stops there.
+      if (best < 0 || bestCos < JOINT_COSINE) break;
       forward = net.segA[best] === node;
       t = forward ? 0 : 1;
       seg = best;
@@ -663,14 +667,24 @@ function centreLine(net: RoadNetwork, j: InterchangeJunction, e: Pt, reach: numb
   const behind = side(-1);
   const here = flatLevel(net, j.through[0]);
   const r0 = Math.min(minRadius(segmentQuad(net, j.through[0])), minRadius(segmentQuad(net, j.through[1])));
+  // At a node the two halves must carry on into each other, as at any joint: a corner there is a curve too tight for the ramps.
+  const a1 = ahead.x.length > 0 ? norm((ahead.x[0] ?? 0) - j.x, (ahead.z[0] ?? 0) - j.z) : null;
+  const b1 = behind.x.length > 0 ? norm(j.x - (behind.x[0] ?? 0), j.z - (behind.z[0] ?? 0)) : null;
+  const corner = a1 !== null && b1 !== null && a1.x * b1.x + a1.z * b1.z < JOINT_COSINE;
   return {
     s: [...behind.s.reverse(), 0, ...ahead.s],
     x: [...behind.x.reverse(), j.x, ...ahead.x],
     z: [...behind.z.reverse(), j.z, ...ahead.z],
     level: [...behind.level.reverse(), here, ...ahead.level],
-    radius: [...behind.radius.reverse(), r0, ...ahead.radius],
+    radius: [...behind.radius.reverse(), corner ? 0 : r0, ...ahead.radius],
     turn: [...behind.turn.reverse(), 0, ...ahead.turn],
   };
+}
+
+/** Whether every sample of centre line `c` lies within a centimetre of the straight line through `j` along `e`, with no corner. */
+function onLine(c: CentreLine, j: Pt, e: Pt): boolean {
+  for (let k = 0; k < c.s.length; k++) if (Math.abs(((c.x[k] ?? 0) - j.x) * -e.z + ((c.z[k] ?? 0) - j.z) * e.x) > 0.01) return false;
+  return c.radius.every((r) => r > 0);
 }
 
 /** The place `s` along centre line `c`, and the unit way along it there; null past either end. */
@@ -914,7 +928,9 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     farSeg = found.seg;
   }
   // On a two-way through highway the frame is laid along its centre line, so the ramps follow a gentle curve; on a pair, straight.
-  const centre = far > 0 ? null : centreLine(net, j, e, CENTRE_REACH);
+  const read = far > 0 ? null : centreLine(net, j, e, CENTRE_REACH);
+  // A through highway straight for the whole reach keeps the exact straight frame, so its drafts are what they always were.
+  const centre = read === null || onLine(read, j, e) ? null : read;
   let toWorld = (p: Pt): Pt | null => {
     if (centre === null) return point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
     const w = fromCentre(centre, p);
@@ -1027,7 +1043,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const near = footprint(0);
   const through =
     centre === null
-      ? straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, "near carriageway")
+      ? straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway")
       : centreProblem(centre, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), j.level) ?? centreFolds(centre, Object.values(ramps).flat());
   if (through) return through;
   if (far > 0) {
@@ -1047,7 +1063,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const names: string[] = cut.map(() => (j.planned === undefined ? "cut" : "highway"));
   for (const name of kept) {
     for (const whole of ramps[name]) {
-      const pieces = bend(whole, toWorld);
+      const pieces = centre === null ? straightPiece(whole, toWorld) : bend(whole, toWorld, (p) => fromCentre(centre, p));
       if (pieces === null) return "The through highway does not run on far enough for the interchange";
       for (const piece of pieces) {
         const item: PlanItemInput = { kind: "road", from: piece.from, to: piece.to, type: "highwayRamp", levels: piece.levels };
@@ -1062,16 +1078,22 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
 
 /**
  * A ramp's piece laid out in the world by `toWorld`, in world points: whole
- * where the frame is straight or bends little across it, and otherwise
+ * where the frame bends little across it, and otherwise
  * halved in the frame until each half's middle lands within a metre of where
  * the frame puts it, at most three times. A piece that climbs stays whole,
  * as its halves would need a level between two. Null past the frame's ends.
  */
-function bend(piece: Piece, toWorld: (p: Pt) => Pt | null, depth = 0): Piece[] | null {
+function bend(piece: Piece, toWorld: (p: Pt) => Pt | null, frame: (p: Pt) => Pt | null, depth = 0): Piece[] | null {
   const from = toWorld(piece.from);
   const to = toWorld(piece.to);
-  const control = piece.control ? toWorld(piece.control) : undefined;
-  if (from === null || to === null || control === null) return null;
+  const mapped = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || mapped === null) return null;
+  // The control where the piece's end directions, carried into the world, meet, so pieces that met smoothly in the frame still do.
+  // Where the ends nearly line up the directions meet far off, a worse curve than the mapped control's: that one stands.
+  const meet = mapped ? tangentsMeet(piece, from, to, frame) : null;
+  const chord2 = (to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z);
+  const near = meet !== null && mapped ? (meet.x - mapped.x) * (meet.x - mapped.x) + (meet.z - mapped.z) * (meet.z - mapped.z) <= chord2 / 16 : false;
+  const control = near ? meet : mapped;
   const laid: Piece = { from, to, levels: piece.levels };
   if (control) laid.control = control;
   if (depth >= 3 || piece.levels[0] !== piece.levels[1]) return [laid];
@@ -1082,9 +1104,47 @@ function bend(piece: Piece, toWorld: (p: Pt) => Pt | null, depth = 0): Piece[] |
   const wc = control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   const got = { x: (from.x + 2 * wc.x + to.x) / 4, z: (from.z + 2 * wc.z + to.z) / 4 };
   if ((got.x - wanted.x) * (got.x - wanted.x) + (got.z - wanted.z) * (got.z - wanted.z) <= 1) return [laid];
-  const left = bend({ from: piece.from, control: { x: (piece.from.x + c.x) / 2, z: (piece.from.z + c.z) / 2 }, to: m, levels: piece.levels }, toWorld, depth + 1);
-  const right = bend({ from: m, control: { x: (c.x + piece.to.x) / 2, z: (c.z + piece.to.z) / 2 }, to: piece.to, levels: piece.levels }, toWorld, depth + 1);
+  const left = bend({ from: piece.from, control: { x: (piece.from.x + c.x) / 2, z: (piece.from.z + c.z) / 2 }, to: m, levels: piece.levels }, toWorld, frame, depth + 1);
+  const right = bend({ from: m, control: { x: (c.x + piece.to.x) / 2, z: (c.z + piece.to.z) / 2 }, to: piece.to, levels: piece.levels }, toWorld, frame, depth + 1);
   return left === null || right === null ? null : [...left, ...right];
+}
+
+/** A ramp's piece laid out in a straight frame by `toWorld`, whole. Null past the frame's ends. */
+function straightPiece(piece: Piece, toWorld: (p: Pt) => Pt | null): Piece[] | null {
+  const from = toWorld(piece.from);
+  const to = toWorld(piece.to);
+  const control = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || control === null) return null;
+  const laid: Piece = { from, to, levels: piece.levels };
+  if (control) laid.control = control;
+  return [laid];
+}
+
+/**
+ * Where piece `p`'s end directions meet once laid out by `frame`, unsnapped,
+ * its ends at `from` and `to` in the world, or null where they do not meet
+ * ahead of both ends. Each direction is carried by the frame at its end,
+ * read over a 10 m step.
+ */
+function tangentsMeet(p: Piece, from: Pt, to: Pt, toWorld: (q: Pt) => Pt | null): Pt | null {
+  const c = p.control;
+  if (!c) return null;
+  const way = (at: Pt, d: Pt, sign: number): Pt | null => {
+    const l = Math.sqrt(d.x * d.x + d.z * d.z);
+    if (l === 0) return null;
+    const a = toWorld(at);
+    const b = toWorld({ x: at.x + (sign * 10 * d.x) / l, z: at.z + (sign * 10 * d.z) / l });
+    return a === null || b === null ? null : { x: sign * (b.x - a.x), z: sign * (b.z - a.z) };
+  };
+  const d0 = way(p.from, { x: c.x - p.from.x, z: c.z - p.from.z }, 1);
+  const d1 = way(p.to, { x: p.to.x - c.x, z: p.to.z - c.z }, -1);
+  if (d0 === null || d1 === null) return null;
+  const den = d0.x * d1.z - d0.z * d1.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const u = ((to.x - from.x) * d1.z - (to.z - from.z) * d1.x) / den;
+  const v = -((to.x - from.x) * d0.z - (to.z - from.z) * d0.x) / den;
+  if (!(u > 0) || !(v > 0)) return null;
+  return point(from.x + u * d0.x, from.z + u * d0.z);
 }
 
 /** A ramp mirrored across the frame's z axis and run the other way. */
