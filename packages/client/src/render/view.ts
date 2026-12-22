@@ -52,7 +52,7 @@ import { swayCentre, swayShown } from "./trees";
 import { framePixelRatio, type Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
-import { createRoadLayer, type RoadLayer, type RoadStats } from "./road-meshes";
+import { createRoadLayer, type JunctionMarks, type RoadLayer, type RoadStats } from "./road-meshes";
 import { surfaceHeightAt } from "./terrain-chunks";
 import { createTerrainLods } from "./terrain-lod";
 import { createTerrainMaterial } from "./terrain-material";
@@ -106,6 +106,8 @@ export interface View {
   decorCounts(): { trees: number; grass: number };
   /** Hydrants and parked cars drawn now (M5.5-10): the street band only, at Balanced and High. */
   streetPropCounts(): { hydrants: number; parkedCars: number };
+  /** The gores, painted gores, ring islands and yield ends of the roads shown, counted over the whole network (M5.6-18). */
+  junctionMarks(): JunctionMarks;
   /** Draws a road network from scratch, as after a snapshot. Call after `showTerrain`. */
   showRoads(net: RoadNet): void;
   /** Redraws what a delta's changed road rows touch. Returns the chunks rebuilt. */
@@ -767,6 +769,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     decorCounts: () => terrainRoot?.decor.counts() ?? { trees: 0, grass: 0 },
     streetPropCounts: () => terrainRoot?.props.counts() ?? { hydrants: 0, parkedCars: 0 },
+    junctionMarks: () => terrainRoot?.roads.junctionMarks() ?? { gores: 0, paintedGores: 0, islands: 0, yieldEnds: 0 },
     showRoads(net) {
       if (!terrainRoot) return;
       terrainRoot.roads.show(net);

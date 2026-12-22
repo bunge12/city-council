@@ -109,6 +109,14 @@ export const M5_5_STATE = state(
 );
 
 /**
+ * For the M5.6 walkthrough (#829): the M5.5 walkthrough's switch, every frame
+ * drawn as a player's page draws it and every demand bar held full, as the
+ * walkthrough city was grown, so step 3's lots build within days and step 16
+ * replays the whole log under the same hold.
+ */
+export const M5_6_STATE = M5_5_STATE;
+
+/**
  * For the M5 walkthrough's plan town (#487, steps 1 to 5): the page as a
  * player has it, with every demand bar held at `PLAN_PANEL_DEMAND` as the
  * plan panel's walkthrough holds them, so houses grow in the plan's path
