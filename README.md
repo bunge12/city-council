@@ -90,13 +90,14 @@ M5.5, the look, is done. The city looks real in daylight, with no change to the 
 - One style for the interface: a type scale, Lucide icons and one panel style
 - A look lab that draws fixed scenes at every preset on both backends, so each change to the look shows before and after
 
-M5.6, interchange and roundabout tools, is in progress. Its [spec](docs/milestones/M5_6.md) has eighteen issues:
+M5.6, interchange and roundabout tools, is done:
 
 - Every road 12 m, 18 m or 24 m wide and made of 3 m slots, and a road builder where the player fills the slots to make road types of their own
 - Widening a road buys the buildings beside it, shown with their price before the click, and an upgrade within a road's width takes none
 - A large avenue, a 3-lane one-way and a one-way highway, and a tool that draws two parallel roads in one stroke
-- One click drafts a diamond, trumpet, directional T or cloverleaf where a highway meets another road, as a plan with its cost
-- One click replaces a ground junction with a roundabout, a real ring of road that clogs when overloaded
+- One click drafts a diamond, trumpet, directional T or cloverleaf where a highway meets another road, as a plan with its cost, and a highway drawn to end on another at the same level becomes a trumpet
+- One click replaces a ground junction with a roundabout, a real ring of road with an island and yield lines that clogs when overloaded
+- Everything built is ordinary road: the road, upgrade and bulldoze tools and undo work on every piece
 
 ## Roadmap
 
@@ -111,7 +112,7 @@ Fourteen milestones, built in order. There are no dates. The full table, with th
 | M4 | Economy | Done |
 | M5 | Traffic | Done |
 | M5.5 | Look | Done |
-| M5.6 | Interchange and roundabout tools | In progress |
+| M5.6 | Interchange and roundabout tools | Done |
 | M6 | Public transport: buses | |
 | M7 | Rail transport | |
 | M8 | Services | |
@@ -163,8 +164,7 @@ The interface's icons are from [Lucide](https://lucide.dev), ISC licensed, throu
 ## Read more
 
 - The plan and every design decision: [docs/PRD.md](docs/PRD.md)
-- The milestone in progress: [M5.6](docs/milestones/M5_6.md)
-- The milestones so far: [M5.5](docs/milestones/M5_5.md), [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
+- The milestones so far: [M5.6](docs/milestones/M5_6.md), [M5.5](docs/milestones/M5_5.md), [M5](docs/milestones/M5.md), [M4](docs/milestones/M4.md), [M3](docs/milestones/M3.md), [M2](docs/milestones/M2.md), [M1](docs/milestones/M1.md) and [M0](docs/milestones/M0.md)
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 MIT licensed.
