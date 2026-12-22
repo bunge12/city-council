@@ -187,7 +187,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
-| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
+| M5.6 ✓ | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -2010,23 +2010,23 @@ Nothing is added to the shape of state and the snapshot version stays.
 
 Not in the first version: continuous mode, since two straight pairs meeting at a kink need mitred joints and continuous mode builds each segment before it knows the next; tapers where a two-way road splits into a pair; turning an existing road into a pair; planted medians; and anything that changes traffic, since a one-way pair already routes as two one-ways.
 
-**Open.** A street crossing a narrow pair passes two junctions, so it pays two delays where a four-lane avenue costs one. The proposal is to leave it until delay by turn lands (see "Deeper traffic"). Two junctions 10 m apart may also draw overlapping polygons, which the issue checks against M5.5-07's road surfaces.
+**Answered at the close-out (#829).** A street crossing a narrow pair passes two junctions, so it pays two delays where a four-lane avenue costs one. It is left that way until delay by turn lands (see "Deeper traffic"). How two junctions a few metres apart draw is left to M5.5-07's junction surfaces, and no issue was found with them in M5.6.
 
 #### Issues and exit test
 
 About eleven issues. With the seven under "Road widths and the road builder" they are the eighteen issues of [`M5_6.md`](milestones/M5_6.md), which orders them, widths first, and holds the exit test in steps.
 
 - [x] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet (#823; the unbuilt road input moves to the "Make interchange" issue)
-- [ ] The interchange tool: hover, the draft in plan mode, the handles
-- [ ] The same-level T: cutting the ending highway back, under or over, and the "Make interchange" offer in the road tool
-- [ ] The directional T and the cloverleaf
-- [ ] The roundabout road type, its junction type and delay
-- [ ] The roundabout generator and tool
-- [ ] Islands, gores and markings in the M5.5 look
-- [ ] Widening a road takes the buildings beside it, shown before the click (#705)
-- [ ] The large avenue, the 3-lane one-way and the one-way highway (#703)
-- [ ] The parallel road tool (#704)
-- [ ] A walkthrough and replay fixtures for each template, and the close-out
+- [x] The interchange tool: hover, the draft in plan mode, the handles
+- [x] The same-level T: cutting the ending highway back, under or over, and the "Make interchange" offer in the road tool
+- [x] The directional T and the cloverleaf
+- [x] The roundabout road type, its junction type and delay
+- [x] The roundabout generator and tool
+- [x] Islands, gores and markings in the M5.5 look
+- [x] Widening a road takes the buildings beside it, shown before the click (#705)
+- [x] The large avenue, the 3-lane one-way and the one-way highway (#703)
+- [x] The parallel road tool (#704)
+- [x] A walkthrough and replay fixtures for each template, and the close-out
 
 **Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back. A highway splits into two one-way highways at a merge, and an avenue over capacity upgraded to a large avenue carries more and shortens the commutes on it. One stroke of the parallel road tool draws a curved one-way pair with a 6 m median, its arrows running opposite ways, and one undo takes both roads back.
 
@@ -2121,7 +2121,7 @@ As built in #813: a type in `roads.json` is now only an id, a name, a class and 
 - The builder is a panel that shows the cross-section. The player picks a class, fills the slots from the list, and names the type. The panel shows lanes, capacity and price a metre as the slots change.
 - A type cannot be edited once it is saved. An edit would upgrade every road built with it for free. To change a road, the player makes a new type and upgrades to it.
 - A type no road, plan or undo uses can be deleted.
-- A city holds at most 32 custom types. The number is a proposal.
+- A city holds at most 32 custom types. Kept at the close-out (#829): the step that applies a `CreateRoadType` with 31 already made takes under 0.1 ms on the 30,000 segment city, and a segment's type byte has room for them above the base of 64.
 - Custom types belong to the city, so every player in a shared city sees and can build them.
 
 **Upgrades**
@@ -2167,9 +2167,51 @@ As built in #818, part 2 (the pickers). The road tray, which the road tool, the 
 - [ ] Build bar grouped by class, and an upgrade tool that says when an upgrade takes no lots
 - [ ] Walkthrough: build a two-lane road on 18 m, grow buildings beside it, upgrade it to four lanes, lose no building
 
-**Open**
+**Answered at the close-out (#829)**
 
-- Prices for sidewalk, shoulder, median, parking and verge slots have no source yet. The first issue finds them or marks them as placeholders.
+- Slot prices. The lane, highway lane and ramp lane carry sourced prices; sidewalk, shoulder, median, parking and verge are placeholders, marked so in `roads.json` (#813). Each built-in type's price and upkeep stayed within a tenth of what it was, and `pnpm balance` on the standard cities shows the road upkeep line about a tenth higher after ten years, from the wider roads (see "M5.6 exit numbers").
+- Sidewalks and zoning, narrowing and two highways on one level were decided on 15 December 2026 (#830): see "What the sim reads from a road type", "Widening takes the lots beside it" and "Two highways on one level, once the tool exists".
+
+#### What M5.6 decided
+
+The decisions [M5_6.md](milestones/M5_6.md) left to the milestone, and those the project owner made along the way, as the milestone made them:
+
+- **The tray goes by width.** Decided on 17 December 2026 (#819). The road tray's tabs are the three width classes, and every type sits under its own class: the rings and the player's own types too, with no Ring or Custom tab. The tray's left column has one row each for Action, Level, Shape, Tools and Snapping.
+- **The directional T is two hooks on two levels.** Decided on 17 December 2026 (#826), with no ramp crossing another, rather than a compact one on three levels.
+- **A building in an interchange's way is taken.** Decided on 21 December 2026 (#825). A plan takes and pays for the buildings on its ground, so a building never blocks a level or a template.
+- **A highway may end on a roundabout.** Decided on 22 December 2026 (#927). A highway, a one-way highway or a ramp may end on a ring, and the generator takes it as an arm. A highway through a ring node is still refused.
+- **Undo across levels.** Found at the close-out (#938). The undo's check for a road in the way compared plan shapes only, so a raised road bulldozed over a street, and every interchange built from its plan, could not be undone. It compares the two surfaces' heights where the shapes cross since #939, as `planRoad` does.
+- **The walkthrough's city.** The M5.6 walkthrough (`e2e/m5-6-walkthrough.spec.ts`) opens a city built in Node from commands on the same-level T save the client's tests use, so step 10 has a highway that ends on another at one level. It grows houses along a street from the north outside connection, since a street with no way out gets no residents. Money is compared through the month's ledger or with the game paused, since a city with people earns tax every tick. Step 16 replays the log the page added to the save. On the development container it took 2.5 minutes on WebGL 2 and 9 on software WebGPU, so each backend is one test on a runner of its own.
+- **Replay fixtures.** Each template has one: `interchange-templates` (a diamond, and a directional T, with an undo), `make-interchange` and `make-interchange-levels` (the trumpet, over and under), `cloverleaf` and `roundabout`, with `custom-road-types`, `widening` and `road-pair`.
+
+#### M5.6 exit numbers
+
+**M5.6 exit numbers** (issue M5.6-18, #829).
+
+The commands' steps, on the 30,000 segment city of the sim's bench, against the 20 ms tick, from the development container. A `CreateRoadType` with 31 custom types already made takes 0.08 ms. The step that builds a whole cloverleaf from its plan, 36 items, takes 11.7 ms; it is reported and not held, since the slowest runners take twice as long, and the plan build at the size of a grid holds the plans' budget. A `BuildRoadPair` across a grid, a widening at the cap of 500 buildings and a plan as large as a grid were held by their own benches when they landed. The interchange generator on hover takes 6.2 ms where a cloverleaf fits, against the tool's 16 ms frame.
+
+Opening each scale city: in Node, reading the bytes and building the derived data took 4.4, 6.0 and 5.1 s on the 50,000, 200,000 and 500,000 cities, and the same city as a version 50 save, which runs the migration and checks every lot, 5.3, 5.9 and 6.0 s. In the browser on CI's runners the cities opened in 8.9 to 12.4 s. Both are inside the 30 s target.
+
+The scale checkpoints on the three scale cities, at each preset, from one run of the perf project on #934's pull request, on GitHub's runners drawing in software at 1280 x 720, as at M5.5:
+
+| Draw calls, triangles | 50,000 | 200,000 | 500,000 | Budget |
+| --- | --- | --- | --- | --- |
+| Low, street band | 222, 0.42M | 254, 0.41M | 311, 0.40M | 500, 1M |
+| Low, district band | 246, 0.58M | 245, 0.58M | 246, 0.57M | 500, 1M |
+| Low, city band | 942, 0.28M | 954, 0.32M | 970, 0.36M | 1,000, 1M |
+| Balanced, street band | 263, 0.92M | 296, 0.95M | 357, 0.86M | 1,500, 3M |
+| Balanced, district band | 301, 0.82M | 299, 0.81M | 300, 0.78M | 1,500, 3M |
+| Balanced, city band | 943, 0.28M | 955, 0.32M | 971, 0.36M | 1,500, 3M |
+| High, street band | 275, 0.98M | 308, 1.01M | 369, 0.91M | 2,000, 5M |
+| High, district band | 548, 1.61M | 571, 1.75M | 312, 0.78M | 2,000, 5M |
+| High, city band | 955, 0.28M | 967, 0.32M | 983, 0.36M | 2,000, 5M |
+50,000 Low open 8877 switch None passes 2 1 rt 31.3 page 141.3 worker 70.7
+
+Every figure is inside its budget. The closest is the city band at Low, 942 to 954 draw calls of 1,000, as at M5.5. The street band at Balanced and High reads about a third of M5.5's figures with the same meshes by layer; why was not traced. Passes and full-screen passes were 2 and 1 at Low, 5 and 2 at Balanced and 18 and 14 at High, as before. Render target memory at this window was 31.3, 175 and 219 MB, the page's JS heap 141 to 184 MB and the sim worker's 71 to 78 MB. Switching from Low took 7.2 to 10.2 s to Balanced and 6.3 to 10.6 s to High.
+
+`pnpm balance` on the standard cities against the run before M5.6 (at 2b142ec, with #841's fix to the balance runs' bulldozing so `industry-lost` runs past year 5): after ten years every city's people are within 3%. The roads' upkeep is about a tenth higher, $12M a year where it was $11M, from the wider roads. `industry-lost` ends at 9,950 people where it had 10,241, so it no longer reaches the 10,000 milestone, its density 3 and its grant, and its treasury ends $32M lower. Wider streets leave fewer lots, so no issue was opened.
+
+The whole look lab was drawn on WebGL 2 at every preset, and its road and downtown scenes on software WebGPU, for the project owner to approve: [look lab, M5.6](https://claude.ai/artifact/EfmZZyCgYLRhwhpC83E2by).
 
 ### M6 Public transport: buses
 
