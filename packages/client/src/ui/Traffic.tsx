@@ -140,19 +140,19 @@ function WayChip({ dir }: { dir: number }) {
 }
 
 /**
- * One way's figures as a readout line: "Teal way: 2,100 cars today, 1,950
- * on average over the last 5 days, of 1,800 it can carry, 108%: over
- * capacity". The share and step are the average's, as the overlay colours
- * the road (M5.7-02).
+ * One way's figures as the readout gives them, in two lines so the readout
+ * stays narrow: "Teal way: 2,100 cars today, 1,950 on average over the last
+ * 5 days" and "of 1,800 it can carry, 108%: over capacity". The share and
+ * step are the average's, as the overlay colours the road (M5.7-02).
  */
-export function wayLine(way: TrafficWay, named: boolean): string {
+export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const lead = named ? `${wayLabel(way.dir)}: ` : "";
-  if (way.volume === null) return `${lead}no figures yet. Carries up to ${formatCars(way.capacity)} cars`;
+  if (way.volume === null) return [`${lead}no figures yet`, `carries up to ${formatCars(way.capacity)} cars`];
   const average = way.average ?? way.volume;
   const ratio = trafficRatio(average, way.capacity);
   const label = (way.step ?? trafficStep(ratio)).label;
-  if (way.days <= 1) return `${lead}${formatCars(way.volume)} cars today of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`;
-  return `${lead}${formatCars(way.volume)} cars today, ${formatCars(average)} on average over ${averageOver(way.days)}, of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`;
+  const cars = way.days <= 1 ? `${formatCars(way.volume)} cars today` : `${formatCars(way.volume)} cars today, ${formatCars(average)} on average over ${averageOver(way.days)}`;
+  return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
 }
 
 export function TrafficReadout() {
@@ -181,7 +181,11 @@ export function TrafficReadout() {
       </div>
       {hover.ways.map((w) => (
         <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
-          {named && <WayChip dir={w.dir} />}{wayLine(w, named)}
+          <div>
+            {named && <WayChip dir={w.dir} />}
+            {wayLines(w, named)[0]}
+          </div>
+          <div className="way-load">{wayLines(w, named)[1]}</div>
         </div>
       ))}
     </div>

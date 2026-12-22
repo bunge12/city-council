@@ -9,7 +9,7 @@ import { TRAFFIC_SCALE } from "../src/render/config";
 import { trafficRgb } from "../src/render/traffic-colours";
 import { TrafficAverage, stepWithMargin } from "../src/protocol/traffic-average";
 import { segmentWays, trafficColours } from "../src/protocol/traffic-load";
-import { wayLine } from "../src/ui/Traffic";
+import { wayLines } from "../src/ui/Traffic";
 
 const MORNING = 0;
 const MIDDAY = 1;
@@ -280,7 +280,7 @@ describe("the traffic overlay's average of the last few game days", () => {
     expect(ways[0]?.days).toBe(3);
     const first = ways[0];
     if (!first) throw new Error("the avenue has no ways");
-    const line = wayLine(first, true);
+    const line = wayLines(first, true).join(" ");
     expect(line).toContain(`${Math.round(cap * 1.4).toLocaleString("en-US")} cars today`);
     expect(line).toContain(`${Math.round(cap * 1.2).toLocaleString("en-US")} on average over the last 3 days`);
     expect(line).toContain("120%: over capacity");
