@@ -203,7 +203,10 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   const readings: Record<string, AmbienceReport> = {};
 
   await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {
-    await look(page, (AVENUE.from.x + AVENUE.to.x) / 2, AVENUE.from.z + 40, 220);
+    // Over the avenue's west half, between the homes and the gate, where the morning's commutes all drive (cars-town.ts,
+    // `volumes`). Its middle, east of the gate, carries fewer: since the materials plants (#947) the town grows otherwise
+    // and the cars drawn there fell to one.
+    await look(page, 5420, AVENUE.from.z + 40, 220);
     await expect.poll(() => dataset(page, "zoomBand")).toBe("street");
     // The cars fill the view once the sim has answered about it. The cars spec waits for as many. Under the chromium
     // project's cheap frames the motion clock stands, and a still view fills only from its answer's spawn tries, so
