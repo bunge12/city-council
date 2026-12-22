@@ -14,7 +14,8 @@ import { describe, expect, it } from "vitest";
 import {
   BALANCE_STAMP,
   TIME_BALANCE,
-  buildingCount,
+  buildingIdLimit,
+  isBuilding,
   createState,
   creditMilestones,
   draftInterchange,
@@ -52,11 +53,14 @@ const until = (state: SimState, tick: number) => {
   while (state.tick < tick) step(state);
 };
 
-/** The ramps standing, by count. */
-function ramps(state: SimState): number {
+/** The ramps standing with an end within `r` metres of `at`, by count. */
+function rampsNear(state: SimState, at: { x: number; z: number }, r = 800): number {
   const net = state.roads;
+  const near = (node: number) => Math.abs((net.nodeX[node] ?? 0) - at.x) <= r && Math.abs((net.nodeZ[node] ?? 0) - at.z) <= r;
   let n = 0;
-  for (let s = 0; s < segmentIdLimit(net); s++) if (isSegment(net, s) && roadTypeOf(net, net.segType[s] ?? 0)?.kind === "highwayRamp") n++;
+  for (let s = 0; s < segmentIdLimit(net); s++) {
+    if (isSegment(net, s) && roadTypeOf(net, net.segType[s] ?? 0)?.kind === "highwayRamp" && (near(net.segA[s] ?? 0) || near(net.segB[s] ?? 0))) n++;
+  }
   return n;
 }
 
@@ -107,8 +111,8 @@ function playInterchanges(): SimState {
   return state;
 }
 
-/** The houses standing before the widening and after it, from the last live session. */
-let houses = { before: 0, after: 0 };
+/** The houses standing before the widening, and how many of those were gone the tick it applied, from the last live session. */
+let houses = { before: 0, gone: 0 };
 
 /** A street of houses on seed 2026, grown for twelve days, then widened to an avenue whole. */
 function playWidening(): SimState {
@@ -125,10 +129,17 @@ function playWidening(): SimState {
   const onStreet = (node: number) => net.nodeZ[node] === 4600 && (net.nodeX[node] ?? 0) >= 4200 && (net.nodeX[node] ?? 0) <= 4392;
   for (let s = 0; s < segmentIdLimit(net); s++) if (isSegment(net, s) && onStreet(net.segA[s] ?? -1) && onStreet(net.segB[s] ?? -1)) segments.push(s);
   expect(segments.length).toBeGreaterThan(0);
-  const before = buildingCount(state.buildings);
+  const b = state.buildings;
+  const standing = () => {
+    const out = new Set<string>();
+    for (let id = 0; id < buildingIdLimit(b); id++) if (isBuilding(b, id)) out.add(`${id}@${b.builtAt[id]}`);
+    return out;
+  };
+  const before = standing();
   send("UpgradeRoad", { segments, type: "avenue" }, "p2");
   until(state, state.tick + 1);
-  houses = { before, after: buildingCount(state.buildings) };
+  const after = standing();
+  houses = { before: before.size, gone: [...before].filter((k) => !after.has(k)).length };
   until(state, 13 * DAY);
   return state;
 }
@@ -161,8 +172,9 @@ describe("replay fixture interchange-templates", () => {
       "p1 BuildPlan",
       "p2 Undo",
     ]);
-    // The diamond's four ramps are gone again; the directional T's stand.
-    expect(ramps(state)).toBeGreaterThanOrEqual(4);
+    // The undo took the diamond's ramps back; the directional T's stand.
+    expect(rampsNear(state, DIAMOND)).toBe(0);
+    expect(rampsNear(state, TEE)).toBeGreaterThanOrEqual(4);
   });
 
   it("matches the same commands played live", () => {
@@ -188,6 +200,6 @@ describe("replay fixture widening", () => {
   it("matches the same commands played live, where the widening took houses", () => {
     expect(hashState(playWidening())).toBe((wideningJson as ReplayFixture).hash);
     expect(houses.before).toBeGreaterThan(0);
-    expect(houses.after).toBeLessThan(houses.before);
+    expect(houses.gone).toBeGreaterThan(0);
   });
 });
