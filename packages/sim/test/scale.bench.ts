@@ -52,7 +52,7 @@ import { buildRoadGrid, checkRoadGrid } from "../src/roads/grid";
 import { endJournal, isSegment, reverseOps, segmentCount, startJournal, type NetworkOp, type RoadNetwork } from "../src/roads/network";
 import { roadIndexOf } from "../src/roads/spatial";
 import { diamondInterchange } from "../src/roads/interchange";
-import { ROAD_BUILD } from "../src/roads/balance";
+import { ROAD_BUILD, ROAD_CUSTOM_TYPES } from "../src/roads/balance";
 import { terrainOf } from "../src/terrain/cache";
 import { buildCellIndex, settleCells, stepCells, syncCells } from "../src/zoning/cell-index";
 
@@ -713,4 +713,115 @@ test("BuildPlan on a plan as large as a grid at the cap", async ({ bench, annota
   const report = { items: items.length, construction: once.construction.total, meanMs: round(result.latency.mean), worstMs: round(result.latency.max) };
   await annotate(JSON.stringify(report, null, 2), "M5-03 BuildPlan at the grid cap");
   hold("plans.build-step", name, { mean: result.latency.mean });
+}, 600_000);
+
+/** A medium road of the player's own: a boulevard with parking. */
+const BENCH_SLOTS = ["sidewalk", "parking", "lane-backward", "lane-forward", "parking", "sidewalk"];
+
+/**
+ * The commands of M5.6 not timed above, on the city: the step that applies a
+ * `CreateRoadType` with the table one short of its cap, since each one copies
+ * the whole table into a new one, and the step that builds a cloverleaf from
+ * its plan, with the generator's draft on hover beside it. The cloverleaf
+ * sits where a gap row crosses a gap column, the first such crossing out from
+ * the middle of the map where its highways can be built: one on elevated level
+ * 1 along the row and one on elevated level 2 down the column, on a copy of the
+ * city. Each run's undo or delete puts the city back, untimed.
+ */
+test("CreateRoadType and a cloverleaf on the 30,000 segment city", async ({ bench, annotate }) => {
+  const city = loadScaleCity().state;
+  prepareDerived(city);
+  const blocks = blockIndexOf(city.roads);
+  // The type commands have no applyIfValid: validate, then apply, as the step does.
+  const send = (type: string, payload: unknown) => {
+    const def = COMMANDS[type];
+    const command = { seq: 0, playerId: "bench", type, payload };
+    if (!def) throw new Error(`no command ${type}`);
+    const reason = def.applyIfValid ? def.applyIfValid(city, command) : def.validate(city, command);
+    if (reason !== null) throw new Error(`${type}: ${reason}`);
+    if (!def.applyIfValid) def.apply(city, command);
+  };
+  const time = async (name: string, fn: () => void, afterEach: () => void, iterations = 10): Promise<number> => {
+    collect();
+    const result = await bench(name, { writeResult: `bench-results/scale-${name.replace(/[^a-z0-9]+/gi, "-")}.json`, async: false, afterEach }, fn).run({
+      iterations,
+      time: 0,
+      warmupIterations: 1,
+      warmupTime: 0,
+    });
+    return result.latency.mean;
+  };
+  const meanMs: Record<string, number> = {};
+
+  const max = ROAD_CUSTOM_TYPES.max;
+  for (let k = 1; k < max; k++) send("CreateRoadType", { name: `Bench ${k}`, class: "medium", slots: BENCH_SLOTS });
+  expect(city.roads.types.typeName.filter((n) => n !== "").length).toBe(max - 1);
+  const create = `the step that applies a CreateRoadType, ${max - 1} custom types already made`;
+  let made = max - 1;
+  meanMs[create] = await time(
+    create,
+    () => {
+      send("CreateRoadType", { name: "Bench last", class: "medium", slots: BENCH_SLOTS });
+      made++;
+    },
+    () => send("DeleteRoadType", { type: `custom:${made}` }),
+  );
+
+  // Where a gap row crosses a gap column: the gap row carries a highway on elevated level 1 and the gap column one on
+  // elevated level 2 over it, each coming down to the ground short of the next tile: streets cross both gaps between
+  // tiles, so neither highway can stay on the ground. The first crossing, from the middle of
+  // the map out, where all four roads can be built: some gap columns cross water, and the inlet's bridges are too low.
+  const gapAt = (k: number) => LINE + k * (SPAN + 2 * LINE) + SPAN + LINE;
+  const roadsAt = (x: number, z: number) => [
+    { from: { x: x - 700, z }, to: { x: x - 600, z }, type: "highway", level: "ground", toLevel: "elevated1" },
+    { from: { x: x - 600, z }, to: { x: x + 600, z }, type: "highway", level: "elevated1", toLevel: "elevated1" },
+    { from: { x: x + 700, z }, to: { x: x + 600, z }, type: "highway", level: "ground", toLevel: "elevated1" },
+    { from: { x, z: z - 700 }, to: { x, z: z - 600 }, type: "highway", level: "ground", toLevel: "elevated1" },
+    { from: { x, z: z - 600 }, to: { x, z: z - 500 }, type: "highway", level: "elevated1", toLevel: "elevated2" },
+    { from: { x, z: z - 500 }, to: { x, z: z + 500 }, type: "highway", level: "elevated2", toLevel: "elevated2" },
+    { from: { x, z: z + 600 }, to: { x, z: z + 500 }, type: "highway", level: "elevated1", toLevel: "elevated2" },
+    { from: { x, z: z + 700 }, to: { x, z: z + 600 }, type: "highway", level: "ground", toLevel: "elevated1" },
+  ];
+  const order = [7, 6, 8, 5, 9, 4, 10, 3, 11];
+  const site = order.flatMap((col) => order.map((row) => ({ x: gapAt(col), z: gapAt(row) }))).find((c) => roadsAt(c.x, c.z).every((p) => planRoad(city.roads, terrain, p).ok));
+  if (!site) throw new Error("no gap crossing on the scale city takes a cloverleaf's highways");
+  const { x, z } = site;
+  for (const payload of roadsAt(x, z)) send("BuildRoad", payload);
+  const draft = draftInterchange(city, x, z, { template: "cloverleaf" });
+  if (!draft.ok) throw new Error(`no cloverleaf fits on the scale city's highways: ${draft.reason}`);
+  const hover = "draftInterchange where a cloverleaf fits";
+  meanMs[hover] = await time(hover, () => void draftInterchange(city, x, z, { template: "cloverleaf" }), () => {}, 30);
+  send("CreatePlan", { name: "Cloverleaf" });
+  const plan = city.plans.planFlags.length - 1;
+  send("AddPlanItems", { plan, items: draft.items });
+  const preview = previewPlan(city, plan);
+  if (!preview.ok) throw new Error(preview.reason);
+  const flagged = preview.items.find((i) => i.reason !== null);
+  if (flagged) throw new Error(`a cloverleaf item is refused: ${String(flagged.reason)}`);
+  const segments = segmentCount(city.roads);
+  const build = "the step that applies a BuildPlan of a whole cloverleaf";
+  meanMs[build] = await time(
+    build,
+    () => {
+      // The undo puts the plan's items back under new ids, so each run reads them again.
+      send("BuildPlan", { plan, items: planItems(city.plans, plan) });
+      blockById(blocks, 0);
+      stepCells(city);
+    },
+    () => {
+      send("Undo", {});
+      blockById(blocks, 0);
+      stepCells(city);
+    },
+  );
+  expect(segmentCount(city.roads)).toBe(segments);
+  const report = {
+    cloverleaf: { x, z, items: draft.items.length, netCost: preview.netCost },
+    meanMs: Object.fromEntries(Object.entries(meanMs).map(([k, v]) => [k, round(v)])),
+  };
+  await annotate(JSON.stringify(report, null, 2), "M5.6-18 new commands");
+  hold("scale.step", create, { mean: meanMs[create] });
+  // The cloverleaf's build is reported, not held: 11.7 ms on the development container leaves too little room under the
+  // tick for the slowest runners, and the step that builds a plan as large as a grid at the cap holds the plans' budget.
+  hold("interchange.draft", hover, { mean: meanMs[hover] });
 }, 600_000);
