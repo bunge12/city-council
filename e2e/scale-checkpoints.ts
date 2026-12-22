@@ -250,6 +250,8 @@ async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
   const landedFrom = await page.evaluate(() => window.cityCouncil.mirror.state?.traffic.from ?? -1);
   expect(landedFrom, "no assignment landed in the 4x run").toBeGreaterThanOrEqual(0);
   const colourMs = Number(await page.evaluate(() => document.body.dataset["trafficColourMs"] ?? "NaN"));
+  // What the overlay's average of the last few game days took to take in the landing before those colours (M5.7-02).
+  const averageMs = Number(await page.evaluate(() => document.body.dataset["trafficAverageMs"] ?? "NaN"));
   const overlayShowMs: number[] = [];
   for (let run = 0; run < 2; run++) {
     overlayShowMs.push(
@@ -298,5 +300,5 @@ async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
   });
   expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
   await page.evaluate(async () => (await window.cityCouncil.view).setPreset("low"));
-  return { landedFrom, colourMs, overlayShowMs, breakdown, street: { cars, frameMs: streetFrameMs } };
+  return { landedFrom, colourMs, averageMs, overlayShowMs, breakdown, street: { cars, frameMs: streetFrameMs } };
 }

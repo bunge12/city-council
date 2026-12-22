@@ -507,7 +507,7 @@ export interface TrafficHover {
 }
 
 function sameWays(a: readonly TrafficWay[], b: readonly TrafficWay[]): boolean {
-  return a.length === b.length && a.every((w, i) => w.dir === b[i]?.dir && w.bound === b[i]?.bound && w.volume === b[i]?.volume && w.capacity === b[i]?.capacity);
+  return a.length === b.length && a.every((w, i) => w.dir === b[i]?.dir && w.bound === b[i]?.bound && w.volume === b[i]?.volume && w.capacity === b[i]?.capacity && w.average === b[i]?.average && w.days === b[i]?.days && w.step === b[i]?.step);
 }
 
 /**

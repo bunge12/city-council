@@ -115,6 +115,7 @@ import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
 import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
+import { TrafficAverage } from "./traffic-average";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 import { noteShownRoadTypes } from "./road-types-shown";
@@ -229,6 +230,10 @@ export class SimMirror {
   /** The blocks' outlines for `budgetAt`, read again on the first look after the roads change. */
   private outlines: { roads: number; list: BlockOutline[] } | null = null;
   private roadsSeen = 0;
+  /** The traffic overlay's average of the last few game days (M5.7-02): the page's alone, started again with each snapshot. */
+  readonly trafficAverage = new TrafficAverage();
+  /** Milliseconds the average last took to take in a landing. */
+  trafficAverageMs = 0;
 
   constructor(transport: ClientTransport, playerId: string) {
     this.transport = transport;
@@ -612,12 +617,19 @@ export class SimMirror {
   /** The land value of the zoning cell at (x, z), its parts, and the type of road it fronts, or null where there is no cell. */
   /** Every segment's traffic colour in period `period` on this copy (issue #482, traffic-colours.ts), into `out` when it is large enough. Null before the first snapshot. */
   trafficColours(period: number, out?: Float32Array): { colours: Float32Array; segments: number } | null {
-    return this.current ? trafficColours(this.current, period, out) : null;
+    return this.current ? trafficColours(this.current, period, out, this.trafficAverage) : null;
+  }
+
+  /** Adds a landing's day to the overlay's average, or starts it again on a new copy of the city. */
+  private observeTraffic(): void {
+    if (!this.current) return;
+    const start = performance.now();
+    if (this.trafficAverage.observe(this.current)) this.trafficAverageMs = performance.now() - start;
   }
 
   /** Each way segment `seg` is driven in period `period` on this copy, with its name, cars and capacity, A to B first (#568). */
   segmentWays(seg: number, period: number): TrafficWay[] {
-    return this.current ? segmentWays(this.current, seg, period) : [];
+    return this.current ? segmentWays(this.current, seg, period, this.trafficAverage) : [];
   }
 
   /** Seconds to drive segment `seg` in period `period` in direction `dir`, congested as the last assignment left it, and with no traffic (issue #482, #568). */
@@ -973,6 +985,7 @@ export class SimMirror {
         this.logFrom = message.logFrom;
         this.deltaSeq = message.deltaSeq;
         this.awaitingSnapshot = false;
+        this.observeTraffic();
         this.notify({ kind: "snapshot" });
         return;
       case "delta": {
@@ -1147,7 +1160,10 @@ export class SimMirror {
     if (delta.milestones) state.milestones = delta.milestones.slice();
     if (delta.plans) state.plans = delta.plans;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
-    if (delta.traffic) state.traffic = applyTrafficDelta(state.traffic, delta.traffic);
+    if (delta.traffic) {
+      state.traffic = applyTrafficDelta(state.traffic, delta.traffic);
+      this.observeTraffic();
+    }
     if (undo) state.undo = undo;
     state.rng.set(delta.rng);
     state.centre = { ...delta.centre };

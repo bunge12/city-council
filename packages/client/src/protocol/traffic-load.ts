@@ -6,8 +6,9 @@
 // the figures; nothing here changes them.
 
 import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, isRoadSegment, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
-import type { TrafficStep } from "../render/config";
+import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
+import type { TrafficAverage } from "./traffic-average";
 
 /** What a road segment carries in one period and direction, as the readouts give it. Null where the sim has no figures for it yet. */
 export interface SegmentLoad {
@@ -39,8 +40,14 @@ export interface TrafficWay {
   dir: number;
   /** "northbound", "eastbound", "southbound" or "westbound", by the way from one end to the other; "one way" is not said, the road type says it. */
   bound: string;
+  /** Cars today: the figures the city holds for the period. */
   volume: number | null;
   capacity: number;
+  /** The average cars over the last `days` game days the page has seen (M5.7-02), null with no figures. */
+  average: number | null;
+  days: number;
+  /** The step the overlay shows this way in, by the average and its margin, null with no figures. */
+  step: TrafficStep | null;
 }
 
 /** The compass way, as a road sign gives it, of a road running (dx, dz): north is toward z 0, the map's top edge. */
@@ -49,8 +56,13 @@ export function boundOf(dx: number, dz: number): string {
   return dz < 0 ? "northbound" : "southbound";
 }
 
-/** Each way segment `seg` is driven in `period`, A to B first: two for a two-way road, one for a one-way. Empty for no road. */
-export function segmentWays(state: Readonly<SimState>, seg: number, period: number): TrafficWay[] {
+/**
+ * Each way segment `seg` is driven in `period`, A to B first: two for a
+ * two-way road, one for a one-way. Empty for no road. With `average`, each
+ * way's average and the step it is shown in come from it; without, they are
+ * today's figures.
+ */
+export function segmentWays(state: Readonly<SimState>, seg: number, period: number, average?: TrafficAverage): TrafficWay[] {
   if (!isRoadSegment(state.roads, seg)) return [];
   const net = state.roads;
   const a = net.segA[seg] ?? 0;
@@ -60,7 +72,17 @@ export function segmentWays(state: Readonly<SimState>, seg: number, period: numb
   const out: TrafficWay[] = [];
   for (let dir = 0; dir < (isOneWay(state, seg) ? 1 : TRAFFIC_DIRECTIONS); dir++) {
     const load = segmentLoad(state, seg, period, dir);
-    out.push({ dir, bound: dir === FORWARD ? boundOf(dx, dz) : boundOf(-dx, -dz), volume: load ? load.volume : null, capacity: trafficCapacity(net, seg, period, dir) });
+    const bound = dir === FORWARD ? boundOf(dx, dz) : boundOf(-dx, -dz);
+    const capacity = trafficCapacity(net, seg, period, dir);
+    if (!load) {
+      out.push({ dir, bound, volume: null, capacity, average: null, days: 0, step: null });
+      continue;
+    }
+    const mean = average ? average.volume(seg, period, dir) : load.volume;
+    const days = average ? average.daysKept(seg, period) : 1;
+    // Before the page has kept a day of it, the step of today's figure.
+    const step = (average ? average.step(seg, period, dir) : null) ?? load.step;
+    out.push({ dir, bound, volume: load.volume, capacity, average: mean ?? load.volume, days: mean === null ? 1 : days, step });
   }
   return out;
 }
@@ -86,23 +108,34 @@ export function headingDirection(state: Readonly<SimState>, seg: number, heading
  * direction from A to B first, four floats each: linear RGB and 1, or all 0
  * where the road's own colour shows, for a direction with no figures, no
  * cars in the period, or no road at all. A one-way's one direction colours
- * both its texels, so the whole road shows it. Written into `out` when it is
- * large enough, and a new array otherwise. Returns the array and the
- * segments written.
+ * both its texels, so the whole road shows it. With `average`, each
+ * direction is coloured by the step the average shows it in (M5.7-02), and
+ * by today's figures where it has kept no day; without, by today's figures.
+ * Written into `out` when it is large enough, and a new array otherwise.
+ * Returns the array and the segments written.
  */
-export function trafficColours(state: Readonly<SimState>, period: number, out?: Float32Array): { colours: Float32Array; segments: number } {
+export function trafficColours(state: Readonly<SimState>, period: number, out?: Float32Array, average?: TrafficAverage): { colours: Float32Array; segments: number } {
   const segments = state.roads.segFlags.length;
   const size = segments * TRAFFIC_DIRECTIONS * 4;
   const colours = out && out.length >= size ? out : new Float32Array(size);
   colours.fill(0, 0, size);
+  const steps = TRAFFIC_SCALE.steps;
   for (let seg = 0; seg < segments; seg++) {
     const oneWay = isRoadSegment(state.roads, seg) && isOneWay(state, seg);
     for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) {
-      const load = segmentLoad(state, seg, period, oneWay ? FORWARD : dir);
+      const way = oneWay ? FORWARD : dir;
+      const load = segmentLoad(state, seg, period, way);
+      if (!load) continue;
+      const mean = average ? average.volume(seg, period, way) : null;
       // A road no car uses keeps its own colour too, so a town with no trips yet is not painted green when its first routing lands.
-      if (!load || load.volume <= 0) continue;
-      const rgb = trafficRgb(load.ratio);
-      colours.set([rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0, 1], (seg * TRAFFIC_DIRECTIONS + dir) * 4);
+      if ((mean ?? load.volume) <= 0) continue;
+      const shown = mean === null ? -1 : (average?.stepIndex(seg, period, way) ?? -1);
+      const rgb = shown >= 0 ? trafficRgb(steps[shown]?.from ?? 0) : trafficRgb(load.ratio);
+      const at = (seg * TRAFFIC_DIRECTIONS + dir) * 4;
+      colours[at] = rgb[0] ?? 0;
+      colours[at + 1] = rgb[1] ?? 0;
+      colours[at + 2] = rgb[2] ?? 0;
+      colours[at + 3] = 1;
     }
   }
   return { colours, segments };
