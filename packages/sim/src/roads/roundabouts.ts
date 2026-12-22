@@ -253,8 +253,9 @@ function onFrom(net: RoadNetwork, junction: number, link: Link, r: number, taken
   if (at.length > 2) return { final: `Another junction is too close to this one for a ring of ${r} m: the ring would cover it or leave less than ${ROAD_BUILD.minLength} m of road before it` };
   const seg = at[0] === link.seg ? (at[1] as number) : (at[0] as number);
   if (taken.has(seg)) return { final: "A road loops back to this junction: a ring cannot meet it twice" };
+  // An arm may run on through a joint into more of its own kind: a street into a street, a ramp into a ramp.
   const kind = roadTypeOf(net, net.segType[seg] ?? 0)?.kind;
-  if (net.segNetwork[seg] !== NETWORK_ROAD || kind === "highway" || kind === "highwayRamp" || kind === "roundabout") {
+  if (net.segNetwork[seg] !== NETWORK_ROAD || kind === "roundabout" || kind !== roadTypeOf(net, net.segType[link.seg] ?? 0)?.kind) {
     return { final: `${name} at the junction turns into another kind of road too close to it for a ring of ${r} m` };
   }
   const fromA = net.segA[seg] === far;
@@ -399,7 +400,6 @@ export function draftRoundabout(state: SimState, x: number, z: number, options: 
   const segs = roadsAt(net, node);
   if (segs.length < 3 || segs.length > 5) return refuse(`A roundabout replaces a junction of three to five roads: ${segs.length === 1 ? "this is the end of a road" : `${segs.length} roads meet here`}`);
   const types = segs.map((s) => roadTypeOf(net, net.segType[s] ?? 0));
-  if (types.some((t) => t?.kind === "highway" || t?.kind === "highwayRamp")) return refuse("A roundabout cannot join a highway or a highway ramp");
   if (types.some((t) => t?.kind === "roundabout")) return refuse("This junction is on a roundabout already");
   if (segs.some((s) => (net.segA[s] === node ? net.segLevelA[s] : net.segLevelB[s]) !== LEVEL_GROUND)) return refuse("A roundabout stays on the ground: this junction is raised or lowered");
   if (segs.some((s) => net.segA[s] === net.segB[s])) return refuse("A road loops back to this junction: a ring cannot meet it twice");
