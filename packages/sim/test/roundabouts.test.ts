@@ -6,8 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILDING_TYPES,
+  HIGHWAY_SIDE,
   RING_GROUND,
-  RING_HIGHWAY,
   RING_NOT_CUSTOM,
   ROAD_TYPES,
   cellAt,
@@ -217,23 +217,42 @@ describe("a ring node with an arm", () => {
     }
   });
 
-  it("takes the ring's junction type even where the arm is a road with signals, and no highway or ramp may join it", () => {
+  it("takes the ring's junction type even where the arm is a road with signals", () => {
     const state = city();
     drawRing(state, "roundabout2");
     arm(state, 0, SMALLEST, "avenue");
     arm(state, Math.PI, SMALLEST, "street");
     const net = state.roads;
     expect(junctionTypeOf(net, nodeNear(net, on(CX, CZ, SMALLEST, 0)))).toBe("roundabout");
-    // A highway or a ramp from the ring's free node, or one ended on an arm's node at the ring.
+  });
+
+  it("is joined by a highway, a one-way highway or a ramp that ends on it, built, upgraded to or put back by undo (#927)", () => {
     for (const type of ["highway", "highwayOneWay", "highwayRamp"]) {
-      expect(refused(state, "BuildRoad", { from: on(CX, CZ, SMALLEST, Math.PI / 2), to: on(CX, CZ, 400, Math.PI / 2), type }), type).toBe(RING_HIGHWAY);
-      expect(refused(state, "BuildRoad", { from: on(CX, CZ, 400, -Math.PI / 2), to: on(CX, CZ, SMALLEST, -Math.PI / 2), type }), type).toBe(RING_HIGHWAY);
+      const state = city();
+      drawRing(state, "roundabout2");
+      arm(state, Math.PI, SMALLEST, "street");
+      // One leaving the ring's free node, one ending on it, as an off-ramp and an on-ramp would.
+      ok(state, "BuildRoad", { from: on(CX, CZ, SMALLEST, Math.PI / 2), to: on(CX, CZ, 400, Math.PI / 2), type });
+      ok(state, "BuildRoad", { from: on(CX, CZ, 400, -Math.PI / 2), to: on(CX, CZ, SMALLEST, -Math.PI / 2), type });
+      const net = state.roads;
+      for (const t of [Math.PI / 2, -Math.PI / 2]) expect(junctionTypeOf(net, nodeNear(net, on(CX, CZ, SMALLEST, t))), type).toBe("roundabout");
+      // In by one, round the ring and out by the other, and out by the street.
+      const graph = routingGraphOf(net);
+      const into = nodeNear(net, on(CX, CZ, 400, -Math.PI / 2));
+      expect(findRoute(graph, into, nodeNear(net, on(CX, CZ, 400, Math.PI / 2))).ok, type).toBe(true);
+      expect(findRoute(graph, into, nodeNear(net, on(CX, CZ, 150, Math.PI))).ok, type).toBe(true);
+      // A street arm upgraded to one is no different.
+      ok(state, "UpgradeRoad", { segments: segmentsOf(net, ["street"]), type });
     }
-    // Nor may an arm be upgraded to one.
-    const avenue = segmentsOf(net, ["avenue"]);
-    expect(refused(state, "UpgradeRoad", { segments: avenue, type: "highway" })).toBe(RING_HIGHWAY);
-    // The ring's far side, away from any arm, is still a free node a street may join.
-    ok(state, "BuildRoad", { from: on(CX, CZ, SMALLEST, Math.PI / 2), to: on(CX, CZ, 150, Math.PI / 2), type: "street" });
+  });
+
+  it("is not passed through by a highway: one ending on a ring node may not carry on from it", () => {
+    const state = city();
+    drawRing(state, "roundabout2");
+    const at = on(CX, CZ, SMALLEST, Math.PI / 2);
+    ok(state, "BuildRoad", { from: on(CX, CZ, 400, Math.PI / 2), to: at, type: "highway" });
+    // On across the ring's middle, as a highway at grade through a roundabout would run.
+    expect(refused(state, "BuildRoad", { from: at, to: on(CX, CZ, 400, -Math.PI / 2), type: "highway" })).toBe(HIGHWAY_SIDE);
   });
 });
 
@@ -274,17 +293,18 @@ describe("a ring piece anywhere but a ring node with one arm", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("is not joined by a ramp an undo puts back", () => {
+  it("is joined by a ramp an undo puts back", () => {
     const state = city();
     // One player's ramp ends on a street's end where a ring will be, then goes. Another player draws the ring
-    // through that node. The first undoes the removal, which would put the ramp back on the ring.
+    // through that node. The first undoes the removal, which puts the ramp back on the ring.
     const p = on(CX, CZ, SMALLEST, Math.PI / 2);
     ok(state, "BuildRoad", { from: { x: CX, z: CZ }, to: p, type: "street" });
     const before = new Set(segmentsOf(state.roads, ["highwayRamp"]));
     ok(state, "BuildRoad", { from: p, to: on(CX, CZ, 200, Math.PI / 2), type: "highwayRamp" });
     ok(state, "BulldozeRoad", { segments: segmentsOf(state.roads, ["highwayRamp"]).filter((seg) => !before.has(seg)) });
     drawRing(state, "roundabout1", SMALLEST, 8, CX, CZ, "p2");
-    expect(refused(state, "Undo", {})).toBe(RING_HIGHWAY);
+    ok(state, "Undo", {});
+    expect(segmentsOf(state.roads, ["highwayRamp"]).length).toBeGreaterThan(before.size);
   });
 });
 

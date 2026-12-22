@@ -88,7 +88,11 @@ import {
   nodeBelow,
   propsWithin,
   tileMesh,
+  entersRing,
+  goreOutline,
   junctionAt,
+  liveNode,
+  liveRoadSegment,
   neighbourhood,
   roadMask,
   type Junction,
@@ -115,6 +119,14 @@ export interface RoadStats {
   /** Chunks with their sidewalks and street lights built, and the street lights in them. */
   streetChunks: number;
   lamps: number;
+}
+
+/** What `RoadLayer.junctionMarks` counts. */
+export interface JunctionMarks {
+  gores: number;
+  paintedGores: number;
+  islands: number;
+  yieldEnds: number;
 }
 
 export interface RoadLayer {
@@ -150,6 +162,11 @@ export interface RoadLayer {
   decorMask(chunk: number): Uint8Array | null;
   /** The trees on the islands of the rings whose centre is in `chunk` (ring-islands.ts, M5.6-17), or null if none. */
   islandTrees(chunk: number): DecorInstances | null;
+  /**
+   * The marks the network's junctions carry, counted over all of it, for tests: the gores where a ramp meets a road,
+   * those painted (`goreOutline`), the islands inside rings, and the road ends that give way to a ring with yield teeth.
+   */
+  junctionMarks(): JunctionMarks;
   /**
    * Each segment's traffic colours (issue #482): two texels a segment id, the direction from A to B first (#568), four floats each,
    * linear RGB and how much it covers the road's own colour, for the first
@@ -1052,6 +1069,23 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         decks.push(...side.decks);
       }
       return { runs, decks };
+    },
+    junctionMarks() {
+      const marks: JunctionMarks = { gores: 0, paintedGores: 0, islands: 0, yieldEnds: 0 };
+      if (!net) return marks;
+      const segs: number[] = [];
+      for (let s = 0; s < net.segFlags.length; s++) if (liveRoadSegment(net, s)) segs.push(s);
+      marks.islands = ringIslandsAmong(net, segs).length;
+      for (let node = 0; node < net.nodeX.length; node++) {
+        if (!liveNode(net, node)) continue;
+        if (entersRing(net, node)) marks.yieldEnds++;
+        const j = junctionAt(net, node);
+        for (const g of j?.gores ?? []) {
+          marks.gores++;
+          if (j && goreOutline(net, j, g)) marks.paintedGores++;
+        }
+      }
+      return marks;
     },
     islandTrees(chunk) {
       if (!net) return null;

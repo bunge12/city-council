@@ -2015,9 +2015,13 @@ describe("snapshots with a road network", () => {
     const beforePairReach = { ...withTypes, balance: "cedb8f1d2628978d" } as SimState;
     expect(digest(serialize(beforePairReach))).toBe("27568:75a4d11bb7c931df");
     expect(digest(serializeDetached(beforePairReach))).toBe("27544:66e4c7787c5b3085");
+    // The tightest curve a T's through highway may take under its ramps (#930) moved it again.
+    const beforeThroughRadius = { ...withTypes, balance: "0035d94766c09666" } as SimState;
+    expect(digest(serialize(beforeThroughRadius))).toBe("27568:a7b7b16b1496395a");
+    expect(digest(serializeDetached(beforeThroughRadius))).toBe("27544:ca1a7f152d8bb107");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("27568:a7b7b16b1496395a");
-    expect(digest(serializeDetached(withTypes))).toBe("27544:ca1a7f152d8bb107");
+    expect(digest(serialize(withTypes))).toBe("27568:6be0b6c06246adca");
+    expect(digest(serializeDetached(withTypes))).toBe("27544:d5d1c71267acf295");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

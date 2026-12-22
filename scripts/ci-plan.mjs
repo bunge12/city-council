@@ -43,7 +43,7 @@ const read = (path) => readFileSync(join(rootDir, path), "utf8");
 // and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number. A
 // milestone between two others has a fractional number, as M5.5 has: ids
 // and file names write its dot as a dash (`milestoneId`).
-export const NEWEST_MILESTONE = 5.5;
+export const NEWEST_MILESTONE = 5.6;
 
 /** A milestone as runner ids write it: `5` for M5, `5-5` for M5.5. */
 export const milestoneId = (milestone) => String(milestone).replace(".", "-");
@@ -72,6 +72,10 @@ export const WALKTHROUGHS = [
   // Steps 1 to 8 became two (#909): with the GPU watchdog off (#906) they
   // need about 28 minutes on an EPYC 7763, over the 26 of a test's limit.
   { milestone: 5.5, spec: "m5-5-walkthrough.spec.ts", webgpu: ["M5.5 walkthrough on WebGPU, the presets and the houses", "M5.5 walkthrough on WebGPU, downtown, the factories, the highway and the shore", "M5.5 walkthrough on WebGPU, life and the bands", "M5.5 walkthrough on WebGPU, a building site, the interface and the reload"], webgl: "M5.5 walkthrough on WebGL", webglMinutes: 15 },
+  // M5.6 (#829): one city, four interchanges and a roundabout drafted and built, a reload and a version 50 save.
+  // 2.5 minutes on WebGL 2 and 9.1 on software WebGPU on a 4-core container: the WebGL 2 figure doubled for the
+  // slowest runners. WebGPU stays one test: doubled, it is inside its 26-minute limit.
+  { milestone: 5.6, spec: "m5-6-walkthrough.spec.ts", webgpu: "M5.6 walkthrough on WebGPU", webgl: "M5.6 walkthrough on WebGL", webglMinutes: 5 },
 ];
 
 /** A runner's minutes when it names none, the e2e job's limit before #558. */
@@ -148,6 +152,10 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // gives each a runner of its own (`splitTests`), with M4's and M5's limits.
   { id: "walkthrough-m5-5-webgpu", milestone: 5.5, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m5-5-webgl", milestone: 5.5, backends: ["webgl"], timeout: 80, limit: 68 },
+  // The M5.6 walkthrough (#829) opens the walkthrough city, drafts and builds four interchanges and a roundabout
+  // with the clock held, reloads, and opens a version 50 save. Each backend on a runner of its own, with M5.5's limits.
+  { id: "walkthrough-m5-6-webgpu", milestone: 5.6, backends: ["webgpu"], timeout: 80, limit: 68 },
+  { id: "walkthrough-m5-6-webgl", milestone: 5.6, backends: ["webgl"], timeout: 80, limit: 68 },
 ];
 
 /** A title as a regular expression that matches only it. Playwright's -g ignores case. */

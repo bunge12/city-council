@@ -96,6 +96,7 @@ import {
   type ScaleCity,
   type ScaleEconomy,
   type ScaleCityResidents,
+  type SimState,
   type SystemTimer,
 } from "@city-council/sim";
 import { holdDemandBars } from "../src/protocol/held-demand";
@@ -155,6 +156,10 @@ interface CityRun {
   snapshotBytes: number;
   generateMs: number;
   loadMs: number;
+  /** The same city saved as version 50, before M5.6's widths (#812): the migration and the pass over every lot, then the derived data. */
+  oldSaveLoadMs: number;
+  /** The buildings that pass took away: none on a city built at the new widths. */
+  oldSaveRemoved: number;
   stepMeanMs: number;
   worstStepMs: number;
   worstStepTick: number;
@@ -212,6 +217,21 @@ function warmUp(city: Generated): number {
   return buildingCount(state.buildings) - before;
 }
 
+/**
+ * How long `state` takes to open from a save written before M5.6's widths
+ * (M5.6-18), as version 50: its loader also checks that every building still
+ * fits its lot. Only the figures come back, so the copy is collected before
+ * any tick is timed.
+ */
+function oldSaveLoad(state: SimState): { ms: number; removed: number } {
+  const bytes = serialize({ ...state, version: 50 });
+  collect();
+  const t0 = performance.now();
+  const old = deserialize(bytes);
+  prepareDerived(old.state);
+  return { ms: performance.now() - t0, removed: old.removedForWidths };
+}
+
 /** Loads `city` from its bytes as a city file opens and runs it for `ticks`, every system timed, its jobs on `runner`. */
 function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   const { residents, bytes, totals, generateMs } = city;
@@ -221,6 +241,7 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
   const state = deserialize(bytes).state;
   prepareDerived(state);
   const loadMs = performance.now() - t0;
+  const { ms: oldSaveLoadMs, removed: oldSaveRemoved } = oldSaveLoad(state);
   collect();
 
   const systems = new Map<string, SystemTimes>();
@@ -292,6 +313,8 @@ function runCity(city: Generated, runner: JobRunner, ticks = TICKS): CityRun {
     snapshotBytes: bytes.byteLength,
     generateMs,
     loadMs,
+    oldSaveLoadMs,
+    oldSaveRemoved,
     stepMeanMs: total / ticks,
     worstStepMs: worst,
     worstStepTick: worstTick,
@@ -884,6 +907,7 @@ function table(runs: readonly CityRun[]): string {
     row("Snapshot", runs.map((r) => `${mb(r.snapshotBytes)} MB`)),
     row("Generate, ms", runs.map((r) => `${Math.round(r.generateMs)}`)),
     row("Load (read and derive), ms", runs.map((r) => `${Math.round(r.loadMs)}`)),
+    row("Load as a version 50 save, ms (buildings taken)", runs.map((r) => `${Math.round(r.oldSaveLoadMs)} (${r.oldSaveRemoved})`)),
     row("Step, mean ms", runs.map((r) => `${round(r.stepMeanMs)}`)),
     row("Worst tick, ms", runs.map((r) => `${round(r.worstStepMs)} (tick ${r.worstStepTick})`)),
     "",

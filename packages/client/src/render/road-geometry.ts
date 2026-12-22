@@ -4597,7 +4597,7 @@ function zebra(mesh: Mesh, f: SegPath, p: Piece, span: readonly [number, number]
 }
 
 /** Whether node `node` is where a road joins a ring and gives way to it. */
-function entersRing(net: RoadNet, node: number): boolean {
+export function entersRing(net: RoadNet, node: number): boolean {
   // Most nodes touch no ring, and finding that out is cheaper than the junction's type.
   if (node === NONE || !liveNode(net, node) || !roadSegmentsAt(net, node).some((s) => isRingSeg(net, s))) return false;
   // A ring's own junction, or a node where more roads meet it, at which the sim counts the ring as the priority road.

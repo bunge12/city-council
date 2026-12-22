@@ -11,7 +11,6 @@ import {
   NO_JUNCTION,
   createState,
   fundCity,
-  roadTypeIndex,
   createBareState,
   deserialize,
   draftRoundabout,
@@ -27,7 +26,7 @@ import {
   type SimState,
 } from "../src/index";
 import { junctionTypeOf } from "../src/roads/junctions";
-import { NONE, addNode, addSegment, isNode, isSegment, nodeIdLimit, segmentIdLimit, segmentsAt, type RoadNetwork } from "../src/roads/network";
+import { NONE, isNode, isSegment, nodeIdLimit, segmentIdLimit, segmentsAt, type RoadNetwork } from "../src/roads/network";
 import { findRoute, routingGraphOf } from "../src/roads/routing";
 import { roadTypeOf } from "../src/roads/types";
 import { nextInt } from "../src/rng";
@@ -301,6 +300,29 @@ describe("what a roundabout refuses", () => {
     expect(draftRoundabout(junction(FOUR), X + 1000, Z)).toEqual({ ok: false, reason: NO_JUNCTION });
   });
 
+  it("takes a highway ramp or a highway that ends at the junction as an arm, in its own direction", () => {
+    // A ramp coming off a highway to end at a T of streets, as at a motorway exit in Europe, and a highway ending there.
+    for (const type of ["highwayRamp", "highwayOneWay", "highway"]) {
+      const arms: ArmSpec[] = [...T, { deg: 270, type, inward: true }];
+      const state = junction(arms);
+      const d = draft(state);
+      // The ring's lanes follow the widest road: three for a highway, one for a ramp.
+      expect(d.lanes, type).toBe(type === "highway" ? 3 : type === "highwayOneWay" ? 2 : 1);
+      buildDraft(state, d);
+      expectRing(state, d, 4);
+      const ends = armEnds(state.roads, arms);
+      const oneWay = type === "highway" ? [] : [ends[3] as number];
+      everyTurn(state, ends, oneWay);
+    }
+  });
+
+  it("refuses an arm that runs on through a joint into another kind of road before it clears the ring", () => {
+    // A street ending 30 m out on a ramp's end: the ring would cut the street, and the ramp would be its arm.
+    const state = junction([{ deg: 0 }, { deg: 90 }, { deg: 180 }, { deg: 270, length: 30 }]);
+    ok(state, command("BuildRoad", { from: toward(270, 230), to: toward(270, 30), type: "highwayRamp" }));
+    expect(draftRoundabout(state, X, Z, { radius: 30 })).toEqual({ ok: false, reason: "A street at the junction turns into another kind of road too close to it for a ring of 30 m" });
+  });
+
   it("refuses a junction of two roads and one of six, each with its reason", () => {
     const two = junction([{ deg: 0 }, { deg: 90 }]);
     expect(draftRoundabout(two, X, Z)).toEqual({ ok: false, reason: "A roundabout replaces a junction of three to five roads: 2 roads meet here" });
@@ -308,16 +330,7 @@ describe("what a roundabout refuses", () => {
     expect(draftRoundabout(six, X, Z)).toEqual({ ok: false, reason: "A roundabout replaces a junction of three to five roads: 6 roads meet here" });
   });
 
-  it("refuses a junction with a highway, and one on a raised road", () => {
-    // A highway through a crossroads of streets cannot be built today: laid straight into the network, as an old city might hold one.
-    const highway = city();
-    const net = highway.roads;
-    const centre = addNode(net, X, Z, 0);
-    for (const [deg, type] of [[0, "highway"], [90, "street"], [180, "highway"], [270, "street"]] as const) {
-      const p = toward(deg, 200);
-      addSegment(net, addNode(net, p.x, p.z, 0), centre, { type: roadTypeIndex(type) });
-    }
-    expect(draftRoundabout(highway, X, Z)).toEqual({ ok: false, reason: "A roundabout cannot join a highway or a highway ramp" });
+  it("refuses a junction on a raised road", () => {
     // Four streets meeting at elevated level 1, each climbing from the ground 120 m out.
     const raised = city();
     for (const deg of [0, 90, 180, 270]) {
