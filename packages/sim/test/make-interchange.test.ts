@@ -190,6 +190,16 @@ describe("Make interchange for a highway not yet built", () => {
     buildDraft(state, draft(state, road));
   });
 
+  it.each([250, -250])("drafts a trumpet for a new highway ending on a pair of one-way highways along a curve (%d m control offset), and builds it (#930)", (off) => {
+    const state = credited(funded(createBareState(2026)));
+    ok(state, command("BuildRoadPair", { from: { x: X - 800, z: Z - off / 2 }, control: { x: X, z: Z + off / 2 }, to: { x: X + 800, z: Z - off / 2 }, type: "highwayOneWay", gap: 6 }));
+    // The near carriageway's centre line: the pair's gap halved and half a one-way highway's 12 m, south of the curve's middle.
+    const road: BuildRoadPayload = { from: { x: X, z: Z + 1200 }, to: { x: X, z: Z + 9 }, type: "highway" };
+    const d = draft(state, road);
+    expect(d.template).toBe("trumpet");
+    buildDraft(state, d);
+  });
+
   it("refuses a new highway that runs along the other where the ramps would meet it, with its reason", () => {
     // Square to the other where it meets it, but running along it 250 m back.
     const along: BuildRoadPayload = { from: { x: X + 1200, z: Z + 300 }, control: { x: X, z: Z + 300 }, to: { x: X, z: Z }, type: "highway" };

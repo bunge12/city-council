@@ -24,6 +24,8 @@ declare const window: {
   };
 };
 
+declare const document: { body: { dataset: Record<string, string | undefined> } };
+
 test.use({ viewport: { width: 1280, height: 800 } });
 test.setTimeout(150_000);
 
@@ -155,4 +157,75 @@ test("a curved highway drawn to end on another near its bend takes Make intercha
   await look(page, X + 120, Z + 60, 450);
   await frames(page, 6);
   await attach(page, testInfo, "the trumpet built, at street zoom");
+});
+
+// Issue #964: a raised highway curving gently over a straight street. The
+// interchange tool refused the crossing for a highway not straight for 351 m;
+// now the diamond's ramps follow the curve.
+
+/** The curved stretch's control point is this far south of its chord, so the curve passes half that south of it at the street. */
+const SAG = 300;
+
+/** A raised highway west to east, curving south between X - 500 and X + 500, over a street north to south along X. */
+function crossingCity(): SimState {
+  const state = createState(SEED);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  run(state, 1, "BuildRoad", { from: { x: X - 900, z: Z }, to: { x: X - 500, z: Z }, type: "highway", level: "ground", toLevel: "elevated1" });
+  run(state, 2, "BuildRoad", { from: { x: X - 500, z: Z }, control: { x: X, z: Z + SAG }, to: { x: X + 500, z: Z }, type: "highway", level: "elevated1", toLevel: "elevated1" });
+  run(state, 3, "BuildRoad", { from: { x: X + 500, z: Z }, to: { x: X + 900, z: Z }, type: "highway", level: "elevated1", toLevel: "ground" });
+  run(state, 4, "BuildRoad", { from: { x: X, z: Z - 500 }, to: { x: X, z: Z + 800 }, type: "street" });
+  return state;
+}
+
+/** The curved stretch's z at x. */
+const curveZ = (x: number) => {
+  const t = (x - (X - 500)) / 1000;
+  return Z + 2 * t * (1 - t) * SAG;
+};
+
+test("a raised highway curving gently over a street takes a diamond whose ramps follow the curve (#964)", async ({ page }, testInfo) => {
+  await openCity(page, serialize(crossingCity()), { query: "webgl&heldclock", name: "Diamond on a curve" });
+  const at = { x: X, z: Z + SAG / 2 };
+  await look(page, at.x, at.z, 1100);
+  await page.keyboard.press("Shift+KeyI");
+  await expect(page.locator("#interchange-tool")).toHaveAttribute("aria-pressed", "true");
+  const p = await screenAt(page, at.x, at.z);
+  await page.mouse.move(p.x - 30, p.y - 30);
+  await page.mouse.move(p.x, p.y, { steps: 4 });
+  await frames(page, 3);
+  await attach(page, testInfo, "hovering where the curved highway crosses the street");
+  await expect(page.locator("#interchange-readout")).toHaveAttribute("data-kind", "draft");
+  await expect(page.locator("#interchange-readout")).toHaveAttribute("data-template", "diamond");
+
+  await page.mouse.click(p.x, p.y);
+  const draft = page.locator("#interchange-draft");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-current", "true");
+  await expect(draft).toHaveAttribute("data-template", "diamond");
+  // The leave handle sits on the curve, where the ramp leaves it, and the land handle on the street.
+  const handles = await page.evaluate(() => JSON.parse(document.body.dataset["interchangeHandles"] ?? "[]") as { which: string; x: number; z: number }[]);
+  const leave = handles.find((h) => h.which === "leave");
+  const land = handles.find((h) => h.which === "land");
+  expect(leave && Math.abs(leave.z - curveZ(leave.x))).toBeLessThan(3);
+  expect(land && Math.abs(land.x - X)).toBeLessThan(3);
+  await page.mouse.move(10, 10);
+  await frames(page, 3);
+  await attach(page, testInfo, "the diamond drafted along the curve");
+
+  await page.locator("#interchange-build").click();
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.cityCouncil.advance(1));
+      return built(page, RAMP);
+    })
+    .toBeGreaterThanOrEqual(4);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(10, 10);
+  await look(page, at.x, at.z, 1100);
+  await frames(page, 6);
+  await attach(page, testInfo, "the diamond built along the curve");
+  await look(page, at.x + 80, at.z + 40, 450);
+  await frames(page, 6);
+  await attach(page, testInfo, "the diamond built, at street zoom");
 });

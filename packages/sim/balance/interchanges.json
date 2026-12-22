@@ -5,7 +5,7 @@
     "radius": 40
   },
   "fit": {
-    "_about": "When a template fits. Both roads must meet between 60 and 120 degrees: the cosine of the angle between them is at most maxCosine either way (cos 60 = 0.5). Near straight: every point sampled along a road through the footprint, every sampleStep metres, is within straightness of the straight line through the crossing. margin is how far past the outermost ramp the roads must run straight. A T's through highway (a trumpet's or a directional T's, not a pair of one-way highways) need not be straight: the ramps are laid out along its centre line, so it may curve, never tighter than throughRadius metres within the footprint and its margin. A starting value to tune.",
+    "_about": "When a template fits. Both roads must meet between 60 and 120 degrees: the cosine of the angle between them is at most maxCosine either way (cos 60 = 0.5). Near straight: every point sampled along a road through the footprint, every sampleStep metres, is within straightness of the straight line through the crossing. margin is how far past the outermost ramp the roads must run straight. Since #930 and #964 no road need be straight: the ramps are laid out along each road's centre line (at a crossing, blended between the two), so a road may curve, never tighter than throughRadius metres within the footprint and its margin. The straightness rule now holds only for the far carriageway of a pair, measured beside the near one's centre line. A starting value to tune.",
     "maxCosine": 0.5,
     "straightness": 2,
     "sampleStep": 20,
