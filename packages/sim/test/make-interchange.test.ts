@@ -164,12 +164,38 @@ describe("Make interchange for a highway not yet built", () => {
     expect(!result.ok && result.reason).toMatch(/new highway is too short/);
   });
 
-  it("refuses a new highway that curves into its end, with its reason", () => {
-    // Square to the other where it meets it, but bending away well inside the ramps' reach.
+  it("drafts a new highway that curves into its end, and builds it", () => {
+    // Its last stretch is never built, so it may curve: the ramps meet it where it is drawn to, square to the other.
+    const state = through();
     const curved: BuildRoadPayload = { from: { x: X + 600, z: Z + 1200 }, control: { x: X, z: Z + 300 }, to: { x: X, z: Z }, type: "highway" };
-    const result = draftInterchange(through(), X, Z, { road: curved });
+    const d = draft(state, curved);
+    const first = d.items[0];
+    expect(first?.kind === "road" && first.control).toBeTruthy();
+    buildDraft(state, d);
+    routes(state, curved.from);
+  });
+
+  it("drafts a curved new highway at elevated level 1 ending on a raised highway just before it bends, and builds it", () => {
+    // The spot that was refused (#930): both raised, the new highway curving in, the other bending north 60 m past the junction.
+    const state = credited(funded(createBareState(2026)));
+    const level = "elevated1";
+    const k = Math.round(300 * (Math.SQRT2 - 1));
+    const at45 = { x: Math.round(X + 60 + 300 * Math.SQRT1_2), z: Math.round(Z - 300 * (1 - Math.SQRT1_2)) };
+    ok(state, command("BuildRoad", { from: { x: X - 1500, z: Z }, to: { x: X + 60, z: Z }, type: "highway", level }));
+    ok(state, command("BuildRoad", { from: { x: X + 60, z: Z }, control: { x: X + 60 + k, z: Z }, to: at45, type: "highway", level }));
+    ok(state, command("BuildRoad", { from: at45, to: { x: at45.x + 900, z: at45.z - 900 }, type: "highway", level }));
+    ok(state, command("BuildRoad", { from: { x: X - 10, z: Z + 1200 }, to: { x: X - 10, z: Z + 280 }, type: "highway", level }));
+    const road: BuildRoadPayload = { from: { x: X - 10, z: Z + 280 }, control: { x: X + 12, z: Z + 140 }, to: { x: X, z: Z }, type: "highway", level };
+    for (const template of ["trumpet", "directionalT"] as const) expect(draft(state, road, { template }).template).toBe(template);
+    buildDraft(state, draft(state, road));
+  });
+
+  it("refuses a new highway that runs along the other where the ramps would meet it, with its reason", () => {
+    // Square to the other where it meets it, but running along it 250 m back.
+    const along: BuildRoadPayload = { from: { x: X + 1200, z: Z + 300 }, control: { x: X, z: Z + 300 }, to: { x: X, z: Z }, type: "highway" };
+    const result = draftInterchange(through(), X, Z, { road: along });
     expect(result.ok).toBe(false);
-    expect(!result.ok && result.reason).toMatch(/must run straight/);
+    expect(!result.ok && result.reason).toMatch(/must still head at the other at 60 to 120 degrees 250 m before it/);
   });
 
   it("refuses a road that is not a highway, a highway ending nowhere, a one-way highway and a cloverleaf", () => {
