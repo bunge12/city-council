@@ -169,12 +169,17 @@ export function RoadReadout() {
       {reason !== null && (
         <div className="reason" id="road-reason">
           {/* The sim's reason names the road tool; drawing with it already, the offer below says the rest. */}
-          {offersInterchange(preview) ? "Two highways may not meet at one level." : reason}
+          {preview.interchange && !preview.pair ? "Two highways may not meet at one level." : reason}
         </div>
       )}
       {offersInterchange(preview) && (
         <div className="offer" id="road-make-interchange">
           Click: Make interchange, with ramps in place of the junction
+        </div>
+      )}
+      {preview.interchange && !preview.pair && typeof preview.interchangeWhy === "string" && (
+        <div className="reason" id="road-no-interchange">
+          No interchange fits here: {preview.interchangeWhy}
         </div>
       )}
     </div>

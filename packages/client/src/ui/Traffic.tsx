@@ -1,6 +1,6 @@
 import { CUSTOM_TYPE_BASE } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
-import { TRAFFIC_SCALE } from "../render/config";
+import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
 import { formatDuration } from "../tools/route-tool";
 import { useServices, useSim } from "./hooks";
@@ -102,15 +102,24 @@ export function TrafficLegend() {
  * tool is: its type, and its cars and capacity in the period picked. The
  * figures are on data attributes too, for tests.
  */
-/** The way of `ways` with the most cars for its capacity, the first on a tie, or null where none has figures: what a readout's data attributes give. */
-function fullerWay(ways: readonly TrafficWay[]): (TrafficWay & { volume: number; ratio: number }) | null {
-  let best: (TrafficWay & { volume: number; ratio: number }) | null = null;
+/**
+ * The way of `ways` with the most cars for its capacity on average, the
+ * first on a tie, or null where none has figures: what a readout's data
+ * attributes give. `volume` is today's, `step` the one the overlay shows.
+ */
+function fullerWay<W extends TrafficWay>(ways: readonly W[]): (W & { volume: number; average: number; step: TrafficStep; ratio: number }) | null {
+  let best: (W & { volume: number; average: number; step: TrafficStep; ratio: number }) | null = null;
   for (const w of ways) {
-    if (w.volume === null) continue;
-    const ratio = trafficRatio(w.volume, w.capacity);
-    if (!best || ratio > best.ratio) best = { ...w, volume: w.volume, ratio };
+    if (w.volume === null || w.average === null || w.step === null) continue;
+    const ratio = trafficRatio(w.average, w.capacity);
+    if (!best || ratio > best.ratio) best = { ...w, volume: w.volume, average: w.average, step: w.step, ratio };
   }
   return best;
+}
+
+/** "the last 5 days", or "today" while the page has seen only one. */
+export function averageOver(days: number): string {
+  return days > 1 ? `the last ${days} days` : "today";
 }
 
 /**
@@ -130,12 +139,20 @@ function WayChip({ dir }: { dir: number }) {
   return <span className="swatch way-chip" style={{ background: hex(colours[dir] ?? colours[0]) }} />;
 }
 
-/** One way's figures as a readout line: "Teal way: 2,100 cars of 1,800 it can carry, 117%: over capacity". */
-function wayLine(way: TrafficWay, named: boolean): string {
+/**
+ * One way's figures as the readout gives them, in two lines so the readout
+ * stays narrow: "Teal way: 2,100 cars today, 1,950 on average over the last
+ * 5 days" and "of 1,800 it can carry, 108%: over capacity". The share and
+ * step are the average's, as the overlay colours the road (M5.7-02).
+ */
+export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const lead = named ? `${wayLabel(way.dir)}: ` : "";
-  if (way.volume === null) return `${lead}no figures yet. Carries up to ${formatCars(way.capacity)} cars`;
-  const ratio = trafficRatio(way.volume, way.capacity);
-  return `${lead}${formatCars(way.volume)} cars of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${trafficStep(ratio).label}`;
+  if (way.volume === null) return [`${lead}no figures yet`, `carries up to ${formatCars(way.capacity)} cars`];
+  const average = way.average ?? way.volume;
+  const ratio = trafficRatio(average, way.capacity);
+  const label = (way.step ?? trafficStep(ratio)).label;
+  const cars = way.days <= 1 ? `${formatCars(way.volume)} cars today` : `${formatCars(way.volume)} cars today, ${formatCars(average)} on average over ${averageOver(way.days)}`;
+  return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
 }
 
 export function TrafficReadout() {
@@ -152,8 +169,10 @@ export function TrafficReadout() {
       role="status"
       data-segment={String(hover.segment)}
       data-volume={fuller ? String(fuller.volume) : ""}
+      data-average={fuller ? String(fuller.average) : ""}
+      data-days={fuller ? String(fuller.days) : ""}
       data-capacity={String(fuller?.capacity ?? hover.ways[0]?.capacity ?? 0)}
-      data-step={fuller ? trafficStep(fuller.ratio).label : ""}
+      data-step={fuller ? fuller.step.label : ""}
       data-bound={fuller?.bound ?? ""}
       style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}
     >
@@ -162,7 +181,11 @@ export function TrafficReadout() {
       </div>
       {hover.ways.map((w) => (
         <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
-          {named && <WayChip dir={w.dir} />}{wayLine(w, named)}
+          <div>
+            {named && <WayChip dir={w.dir} />}
+            {wayLines(w, named)[0]}
+          </div>
+          <div className="way-load">{wayLines(w, named)[1]}</div>
         </div>
       ))}
     </div>
@@ -230,8 +253,9 @@ function RouteNote({ routes, ways }: { routes: TrafficRoutes; ways: { dir: numbe
 
 /**
  * The traffic panel (issue #482): opened by clicking a road with the
- * traffic overlay on. Its cars, capacity and time in the period picked, as
- * the overlay colours it, and where its traffic comes from and goes to, by
+ * traffic overlay on. Its cars today and on average over the last few game
+ * days (M5.7-02), capacity and time in the period picked, the share full by
+ * the average as the overlay colours it, and where its traffic comes from and goes to, by
  * zone, from the sim's `segmentTrips`: the last day's routing of the
  * period, which the colours blend with the days before. The zones listed
  * are marked on the map. Waits while the sim worker answers.
@@ -247,7 +271,8 @@ export function TrafficPanel() {
   const state = mirror.state;
   if (segment === null || !state) return null;
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
-  const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.volume === null ? null : trafficRatio(w.volume, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
+  const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.average === null ? null : trafficRatio(w.average, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
+  const days = Math.max(1, ...ways.map((w) => w.days));
   const fuller = fullerWay(ways);
   const wayName = (w: { dir: number }) => (ways.length > 1 ? wayLabel(w.dir) : "One way");
   const roads = state.roads;
@@ -267,7 +292,7 @@ export function TrafficPanel() {
       data-segment={String(segment)}
       data-period={String(period)}
       data-status={current?.status ?? "waiting"}
-      data-step={fuller ? trafficStep(fuller.ratio).label : ""}
+      data-step={fuller ? fuller.step.label : ""}
       aria-busy={current?.status !== "done"}
     >
       <header>
@@ -291,10 +316,18 @@ export function TrafficPanel() {
         </thead>
         <tbody>
           <tr>
-            <th scope="row">Cars</th>
+            <th scope="row">Cars today</th>
             {ways.map((w) => (
               <td key={w.dir} className="traffic-volume" data-dir={String(w.dir)} data-volume={w.volume === null ? "" : String(w.volume)}>
                 {w.volume === null ? "no figures yet" : formatCars(w.volume)}
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">On average, {averageOver(days)}</th>
+            {ways.map((w) => (
+              <td key={w.dir} className="traffic-average" data-dir={String(w.dir)} data-average={w.average === null ? "" : String(w.average)} data-days={String(w.days)}>
+                {w.average === null ? "-" : formatCars(w.average)}
               </td>
             ))}
           </tr>
@@ -307,14 +340,14 @@ export function TrafficPanel() {
             ))}
           </tr>
           <tr>
-            <th scope="row">Full</th>
+            <th scope="row">Full on average</th>
             {ways.map((w) => (
-              <td key={w.dir} className="traffic-share" data-dir={String(w.dir)} data-step={w.ratio === null ? "" : trafficStep(w.ratio).label}>
-                {w.ratio === null ? (
+              <td key={w.dir} className="traffic-share" data-dir={String(w.dir)} data-step={w.step === null ? "" : w.step.label}>
+                {w.ratio === null || w.step === null ? (
                   "-"
                 ) : (
                   <>
-                    <span className="swatch" style={{ background: hex(trafficStep(w.ratio).colour) }} /> {formatShare(w.ratio)}, {trafficStep(w.ratio).label}
+                    <span className="swatch" style={{ background: hex(w.step.colour) }} /> {formatShare(w.ratio)}, {w.step.label}
                   </>
                 )}
               </td>

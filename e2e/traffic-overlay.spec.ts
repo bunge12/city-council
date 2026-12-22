@@ -29,6 +29,7 @@ type Vec3 = readonly [number, number, number];
 declare const window: {
   cityCouncil: {
     advance(steps: number): Promise<number>;
+    mirror: { state: { roads: { segFlags: ArrayLike<number> } } | null; segmentWays(seg: number, period: number): { dir: number; volume: number | null; capacity: number }[] };
     view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void };
@@ -265,4 +266,85 @@ test("the traffic overlay finds the avenue over capacity and a back street free,
   const report = { overlayOn: times, overlayOff: off };
   writeFileSync(testInfo.outputPath("frame-times.json"), JSON.stringify(report, null, 2));
   await testInfo.attach("frame times at Low, ms", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
+});
+
+// M5.7-02: the overlay colours each road by the average of its last few
+// game days, so a road near a step keeps its colour while the day's figure
+// crosses the step and back. With the clock held, the test lands a game day
+// at a time and reads, after each landing, every road's step by today's
+// figure and the step it is drawn in. The road whose day's figure crosses a
+// step most often is drawn in one colour throughout, and the readout over it
+// gives today's figure and the average.
+test("a road near a step keeps one colour over several game days, and the readout gives today's figure and the average", async ({ page }, testInfo) => {
+  const { bytes, state } = trafficTownFile();
+  await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Traffic town", timeout: 120_000 });
+  await page.keyboard.press("Digit7");
+  await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#traffic-period-0")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => page.evaluate(async () => (await window.cityCouncil.view).trafficShown())).toBe(true);
+
+  // Each road's way in the morning peak, by its segment and direction: its step by today's figure and the step it is drawn in, after each landing.
+  const today: Record<string, string[]> = {};
+  const drawn: Record<string, string[]> = {};
+  const DAYS = TRAFFIC_SCALE.average.days + 2;
+  for (let day = 0; day < DAYS; day++) {
+    const before = await page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1));
+    await page.evaluate((steps) => window.cityCouncil.advance(steps), TIME_BALANCE.ticksPerDay);
+    await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1))).toBeGreaterThan(before);
+    const read = await page.evaluate(async (steps) => {
+      const linear = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+      const view = await window.cityCouncil.view;
+      const mirror = window.cityCouncil.mirror;
+      const segs = mirror.state?.roads.segFlags.length ?? 0;
+      const out: [string, string, string][] = [];
+      for (let seg = 0; seg < segs; seg++) {
+        for (const way of mirror.segmentWays(seg, 0)) {
+          if (way.volume === null || way.volume <= 0) continue;
+          const ratio = way.capacity > 0 ? way.volume / way.capacity : 0;
+          let plain = steps[0]?.label ?? "";
+          for (const s of steps) if (ratio >= s.from) plain = s.label;
+          const texel = view.trafficTexel(seg, way.dir);
+          const shown = texel && texel[3] !== 0 ? (steps.find((s) => linear(s.colour).every((v, k) => Math.abs(v - (texel[k] ?? 0)) < 1e-5))?.label ?? "unknown") : "none";
+          out.push([`${seg}:${way.dir}`, plain, shown]);
+        }
+      }
+      return out;
+    }, TRAFFIC_SCALE.steps);
+    for (const [key, plain, shown] of read) {
+      (today[key] ??= []).push(plain);
+      (drawn[key] ??= []).push(shown);
+    }
+  }
+  const changes = (list: readonly string[]) => list.reduce((n, s, i) => (i > 0 && s !== list[i - 1] ? n + 1 : n), 0);
+  const keys = Object.keys(today).filter((k) => today[k]?.length === DAYS);
+  // The road whose day's figure crossed a step most often, the lowest id on a tie.
+  const swinging = keys.reduce<string | null>((best, k) => (best === null || changes(today[k] ?? []) > changes(today[best] ?? []) ? k : best), null);
+  expect(swinging, "no road was routed every day").not.toBe(null);
+  const [seg, dir] = (swinging ?? "0:0").split(":").map(Number) as [number, number];
+  const flipsToday = keys.reduce((n, k) => n + changes(today[k] ?? []), 0);
+  const flipsDrawn = keys.reduce((n, k) => n + changes(drawn[k] ?? []), 0);
+  const report = { days: DAYS, ways: keys.length, flipsByTodaysFigure: flipsToday, flipsDrawn, road: swinging, today: today[swinging ?? ""], drawn: drawn[swinging ?? ""] };
+  writeFileSync(testInfo.outputPath("colour-flips.json"), JSON.stringify(report, null, 2));
+  await testInfo.attach("colour changes over the game days", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
+  expect(changes(today[swinging ?? ""] ?? []), "no road's figure crossed a step").toBeGreaterThan(1);
+  expect(new Set(drawn[swinging ?? ""]).size, `segment ${seg} way ${dir} changed colour: ${drawn[swinging ?? ""]?.join(", ")}`).toBe(1);
+  // Across the town the colours change far less often than the day's figures do.
+  expect(flipsDrawn).toBeLessThan(flipsToday / 2);
+
+  // The readout over that road gives today's figure and the average of the days the page has seen.
+  const mid = middleOf(state, seg);
+  await look(page, mid.x, mid.z + 60, 320);
+  const at = await screen(page, mid.x, mid.z);
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  const readout = page.locator("#traffic-readout");
+  await expect(readout).toHaveAttribute("data-segment", String(seg));
+  const line = readout.locator(`.detail[data-dir="${dir}"]`);
+  await expect(line).toContainText("cars today");
+  await expect(line).toContainText(`on average over the last ${TRAFFIC_SCALE.average.days} days`);
+  const average = Number(await readout.getAttribute("data-average"));
+  const volume = Number(await readout.getAttribute("data-volume"));
+  expect(average).toBeGreaterThan(0);
+  expect(volume).toBeGreaterThan(0);
+  expect(await readout.getAttribute("data-days")).toBe(String(TRAFFIC_SCALE.average.days));
+  await attach(page, testInfo, "7 the readout over a road near a step: today's figure and the average");
 });

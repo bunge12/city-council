@@ -89,8 +89,9 @@ describe("the balance stamp", () => {
     // #826's second part moved it again: the directional T's sweeping ramps.
     // #825's third part moved it again: how far the trumpet looks for a pair's far carriageway.
     // #930 moved it again: the tightest curve a T's through highway may take under its ramps.
+    // #968 moved it again: looser fit limits, with joints rounded off and how deep ramps may lie inside a curve.
     // #967 moved it again: roads.json's levels gained Auto's tunnel depth and bridge height, and levelCosts a land bridge's price.
-    expect(BALANCE_STAMP).toBe("f286bcb09a89eab1");
+    expect(BALANCE_STAMP).toBe("4cb7698ec5ff4400");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
