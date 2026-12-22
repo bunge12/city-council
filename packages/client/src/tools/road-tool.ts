@@ -48,9 +48,12 @@
 // there.
 
 import {
+  AUTO_LEVEL,
   BUILD_LEVELS,
+  LEVEL_BORE,
   LEVEL_BRIDGE,
   LEVEL_GROUND,
+  LEVEL_VIADUCT,
   NONE,
   levelOffset,
   rampLength,
@@ -58,6 +61,7 @@ import {
   SAME_LEVEL_HIGHWAYS,
   ROAD_WIDTH_CLASSES,
   curveLength,
+  heightAt,
   pairEndNear,
   parallelPair,
   planRoad,
@@ -121,6 +125,7 @@ export const LEVEL_LABELS: Readonly<Record<string, string>> = {
   ground: "Ground",
   elevated1: "Elevated 1",
   elevated2: "Elevated 2",
+  [AUTO_LEVEL]: "Auto",
 };
 
 /** The sim's number for a level key, the ground for one it does not know. */
@@ -132,6 +137,8 @@ export function levelValue(level: string): number {
 export interface PreviewPiece extends PreviewSpan {
   levelA: number;
   levelB: number;
+  /** A bridge or tunnel on an even grade (#967): its surface height at each end, metres. */
+  line?: { hA: number; hB: number; length: number };
 }
 
 /** How a road would be built, or why it would be refused. */
@@ -168,6 +175,8 @@ export interface RoadPreview {
   bridges: PreviewSpan[];
   /** Metres of `length` that would be bridge. */
   bridgeLength: number;
+  /** Metres of `length` that would be tunnel on an even grade, from the Auto level (#967). */
+  tunnelLength: number;
   /** The level at the start and at the end, the sim's numbers. They differ on a ramp (M5-08). */
   level: number;
   levelTo: number;
@@ -238,6 +247,11 @@ function onGrid(p: BuildPoint): BuildPoint {
  */
 export function roadPayload(from: BuildPoint, to: BuildPoint, type: string, control: BuildPoint | null, level: string, toLevel: string = level): BuildRoadPayload {
   const payload: BuildRoadPayload = control ? { from, to, type, control } : { from, to, type };
+  // Auto at either end builds the whole road on an even grade (#967).
+  if (level === AUTO_LEVEL || toLevel === AUTO_LEVEL) {
+    payload.level = AUTO_LEVEL;
+    return payload;
+  }
   if (level !== "ground") payload.level = level;
   if (toLevel !== level) payload.toLevel = toLevel;
   return payload;
@@ -287,6 +301,7 @@ export function previewRoad(
       junctions: [],
       bridges: [],
       bridgeLength: 0,
+      tunnelLength: 0,
       level: levelA,
       levelTo: levelB,
       pieces: refusedPieces(a, b, c, length, levelA, levelB, type),
@@ -295,7 +310,7 @@ export function previewRoad(
       newCells: null,
     };
   }
-  const { stops, length, cost, levels, bridgeLength, ramp } = result.plan;
+  const { stops, length, cost, levels, bridgeLength, tunnelLength, ramp } = result.plan;
   const first = stops[0];
   const last = stops[stops.length - 1];
   if (!first || !last) throw new Error("a road plan has at least two stops");
@@ -312,8 +327,13 @@ export function previewRoad(
     const span = { from: { x: a.x, z: a.z }, to: { x: b.x, z: b.z }, control: c };
     // The ramp's piece runs from the start's level to the end's.
     const levelB = ramp && ramp.piece === i ? result.plan.levelTo : pieceLevel;
-    pieces.push({ ...span, levelA: pieceLevel, levelB });
-    if (pieceLevel === LEVEL_BRIDGE) bridges.push(span);
+    if (pieceLevel === LEVEL_VIADUCT || pieceLevel === LEVEL_BORE) {
+      // A bridge or tunnel on an even grade (#967) runs straight between the heights of its ends, which stand on the ground.
+      const h = (stop: typeof a): number => (stop.node !== NONE ? (net.nodeHeight[stop.node] ?? 0) : heightAt(terrain, stop.x, stop.z));
+      const pieceLength = c ? curveLength(a.x, a.z, c.x, c.z, b.x, b.z) : Math.hypot(b.x - a.x, b.z - a.z);
+      pieces.push({ ...span, levelA: pieceLevel, levelB, line: { hA: h(a), hB: h(b), length: pieceLength } });
+    } else pieces.push({ ...span, levelA: pieceLevel, levelB });
+    if (pieceLevel === LEVEL_BRIDGE || pieceLevel === LEVEL_VIADUCT) bridges.push(span);
   });
   const clears = clearsOf ? clearsOf(result.plan) : null;
   const { price, refusal } = priceOf ? priceOf(cost, clears, type.index) : { price: cost, refusal: null };
@@ -331,6 +351,7 @@ export function previewRoad(
     junctions,
     bridges,
     bridgeLength,
+    tunnelLength,
     level: result.plan.level,
     levelTo: result.plan.levelTo,
     pieces,
@@ -471,7 +492,17 @@ function roadShapes(p: RoadPreview, look: PreviewShape["look"]): PreviewShape[] 
     const mine = left.filter((j) => (j.x === piece.to.x && j.z === piece.to.z) || (i === 0 && j.x === piece.from.x && j.z === piece.from.z));
     for (const j of mine) left.splice(left.indexOf(j), 1);
     const shape: PreviewShape = { ...span(piece), width: p.type.width, look, junctions: mine, bridges: bridge && !refused ? [span(piece)] : [] };
-    if (a !== 0 || b !== 0) {
+    if (piece.line) {
+      // A bridge or tunnel on an even grade (#967): along its line, on pillars over the ground or dashed under it.
+      shape.profile = [
+        { s: 0, height: piece.line.hA },
+        { s: piece.line.length, height: piece.line.hB },
+      ];
+      if (piece.levelA === LEVEL_VIADUCT) {
+        shape.pillars = true;
+        if (!refused) shape.bridges = [span(piece)];
+      } else shape.buried = true;
+    } else if (a !== 0 || b !== 0) {
       const profile = isRamp && p.ramp && p.ramp.piece === i ? p.ramp.profile : null;
       if (profile) shape.profile = profile.map((q) => ({ s: q.s, height: q.height }));
       else shape.raise = { a, b };
@@ -756,6 +787,22 @@ export class RoadToolController {
   stepLevel(by: number): void {
     const s = this.host.get();
     const roadLevel = steppedLevel(s.roadLevel, by);
+    if (s.tool === "road") {
+      this.host.set({ roadLevel, roadNote: null });
+      return;
+    }
+    this.host.set({ tool: "road", roadLevel, roadNote: null, ...IDLE });
+  }
+
+  /**
+   * The Auto button (#967): the road is built on an even grade between its
+   * ends, with tunnels and bridges where that line leaves the ground, or
+   * back on the ground when Auto is on already. Turns the road tool on,
+   * and while a road is being drawn makes the whole road Auto.
+   */
+  toggleAuto(): void {
+    const s = this.host.get();
+    const roadLevel = s.roadLevel === AUTO_LEVEL ? "ground" : AUTO_LEVEL;
     if (s.tool === "road") {
       this.host.set({ roadLevel, roadNote: null });
       return;

@@ -46,6 +46,10 @@ import {
   CHUNKS_PER_SIDE,
   CHUNK_SIZE,
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
+  evenGradeHeight,
+  isSpanLevel,
   LEVEL_GROUND,
   LEVEL_TUNNEL,
   NETWORK_ROAD,
@@ -120,6 +124,7 @@ export function cutLift(net: RoadNet, seg: number, s: number, t0: number, t1: nu
 
 /** Whether segment `seg` is off the ground at either end and not a bridge: an elevated road, a tunnel or a ramp. */
 export function isRaised(net: RoadNet, seg: number): boolean {
+  // A bridge or tunnel on an even grade (#967) is drawn as a deck at its line, as an elevated road is.
   const a = net.segLevelA[seg] ?? LEVEL_GROUND;
   const b = net.segLevelB[seg] ?? LEVEL_GROUND;
   return a !== LEVEL_BRIDGE && (a !== LEVEL_GROUND || b !== LEVEL_GROUND);
@@ -137,7 +142,7 @@ export function nodeLift(net: RoadNet, node: number): number {
     if (level === -1) level = here;
     else if (level !== here) return 0;
   }
-  return level === -1 || level === LEVEL_BRIDGE ? 0 : levelOffset(level);
+  return level === -1 || isSpanLevel(level) ? 0 : levelOffset(level);
 }
 
 /** Road segments at `node`, in list order. */
@@ -2432,9 +2437,8 @@ export function buildRoadChunk(
         if (chunkAt(p.x, p.z) === chunk && top - ROADS.bridges.deckDepth > ground) pier(surface, f, t, top, ground);
       }
     }
-    // A portal where a road goes down into a tunnel meets the ground (M5-09).
-    const mouth = below ? portalAt(net, seg, f.length, t0, t1) : null;
-    if (mouth) {
+    // A portal where a road goes down into a tunnel meets the ground (M5-09), and at each end of a tunnel on an even grade (#967).
+    for (const mouth of below ? portalsAt(net, seg, f.length, t0, t1) : []) {
       const p = f.point(mouth.t);
       if (chunkAt(p.x, p.z) === chunk) {
         const reach = coverReach(f.length, mouth.t, mouth.facing, (t) => groundUnder(t) - deckAt(t));
@@ -2545,7 +2549,13 @@ export function buildRoadChunk(
  * the rest as outlines, so the road layer keeps them in meshes of their own.
  */
 export function isBelow(net: RoadNet, seg: number): boolean {
-  return net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL;
+  return net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL || net.segLevelA[seg] === LEVEL_BORE;
+}
+
+/** Whether segment `seg` is a bridge or a tunnel on an even grade (#967), built on the road tool's Auto level. */
+export function isEvenGrade(net: RoadNet, seg: number): boolean {
+  const level = net.segLevelA[seg];
+  return level === LEVEL_VIADUCT || level === LEVEL_BORE;
 }
 
 /** Whether the junction at `node` is drawn below the ground: every road meeting there is in a tunnel. */
@@ -2717,6 +2727,8 @@ export function roadHeightAlong(net: RoadNet, terrain: Terrain, f: SegPath, deck
   const hA = net.nodeHeight[a] ?? 0;
   const hB = net.nodeHeight[b] ?? 0;
   if (net.segLevelA[seg] === LEVEL_BRIDGE) return (t) => bridgeDeckHeight(hA, hB, f.length, t, deck, f.type.maxSlope);
+  // A bridge or tunnel on an even grade runs straight between its nodes' heights (#967).
+  if (isEvenGrade(net, seg)) return (t) => evenGradeHeight(hA, hB, f.length, t);
   const ramp = net.segLevelA[seg] !== net.segLevelB[seg];
   const t0 = cut ? cut.t0 : ramp ? trimAt(junctionAt(net, a), seg) : 0;
   const t1 = cut ? cut.t1 : ramp ? f.length - trimAt(junctionAt(net, b), seg) : f.length;
@@ -2825,7 +2837,7 @@ export function buildStreetChunk(
       }
     }
     // No lights in a tunnel.
-    if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
+    if (isBelow(net, seg)) continue;
     // None in front of a tunnel's portal at either end, which would stand in its opening.
     const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
     const from = (cross.a ? cross.a[1] : t0) + ROADS.lamps.clear + mouthClear(net.segA[seg] ?? NONE);
@@ -4282,6 +4294,20 @@ function clipToPolygon(a: XZ, b: XZ, polygon: readonly XZ[]): [XZ, XZ] | null {
  * faces, toward node B (1) or toward node A (-1). Null for a tunnel all the
  * way along, or a road that never goes under.
  */
+export function portalsAt(net: RoadNet, seg: number, length: number, t0: number, t1: number): { t: number; facing: 1 | -1 }[] {
+  // A tunnel on an even grade leaves the ground at both its ends, where the junctions are cut (#967).
+  if (net.segLevelA[seg] === LEVEL_BORE) {
+    const from = t1 - t0 > 1e-6 ? t0 : 0;
+    const to = t1 - t0 > 1e-6 ? t1 : length;
+    return [
+      { t: from, facing: -1 },
+      { t: to, facing: 1 },
+    ];
+  }
+  const one = portalAt(net, seg, length, t0, t1);
+  return one ? [one] : [];
+}
+
 export function portalAt(net: RoadNet, seg: number, length: number, t0: number, t1: number): { t: number; facing: 1 | -1 } | null {
   const a = levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND);
   const b = levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND);

@@ -453,7 +453,7 @@ export { ROAD_KIND_UNLOCKS } from "./progression/balance";
 export { EDGE_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { EdgeKind, LaneDirection, LaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";
-export { HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, SAME_LEVEL_HIGHWAYS, isRingType, planRoad, snapToGrid } from "./roads/build";
+export { AUTO_LEVEL, HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, SAME_LEVEL_HIGHWAYS, isRingType, planRoad, snapToGrid } from "./roads/build";
 export { bridgeDeckHeight, bridgeDeckLevel, bridgeRamps } from "./roads/bridge";
 export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, subQuad } from "./roads/curve";
 export type { Box, Quad, QuadNearest } from "./roads/curve";
@@ -495,12 +495,14 @@ export type {
   UpgradeRoadPayload,
 } from "./roads/edit";
 export {
+  LEVEL_BORE,
   LEVEL_BRIDGE,
   LEVEL_COUNT,
   LEVEL_ELEVATED_1,
   LEVEL_ELEVATED_2,
   LEVEL_GROUND,
   LEVEL_TUNNEL,
+  LEVEL_VIADUCT,
   NETWORK_PATH,
   NETWORK_RAIL,
   NETWORK_ROAD,
@@ -510,18 +512,23 @@ export {
   SEG_ALIVE,
   SEG_FIXED,
   curveLength,
+  isSpanLevel,
 } from "./roads/network";
 export type { RoadNetwork } from "./roads/network";
 export {
   BUILD_LEVELS,
   LEVELS_ALL,
+  LEVELS_BORE,
   LEVELS_BRIDGE,
   LEVELS_ELEVATED_1,
   LEVELS_ELEVATED_2,
   LEVELS_GROUND,
+  LEVELS_SPAN,
   LEVELS_SURFACE,
   LEVELS_TUNNEL,
+  LEVELS_VIADUCT,
   clearanceReason,
+  evenGradeHeight,
   heightAlong,
   levelCostMultiplier,
   levelName,

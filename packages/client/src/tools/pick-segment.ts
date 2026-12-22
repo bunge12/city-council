@@ -32,6 +32,9 @@
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
+  evenGradeHeight,
   LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
@@ -76,6 +79,10 @@ export function drawnHeight(net: RoadNet, terrain: Terrain, path: SegPath, s: nu
     const hA = net.nodeHeight[net.segA[seg] ?? 0] ?? 0;
     const hB = net.nodeHeight[net.segB[seg] ?? 0] ?? 0;
     return bridgeDeckHeight(hA, hB, path.length, s, bridgeDeckLevel(terrain.waterLevel), path.type.maxSlope);
+  }
+  // A bridge or tunnel on an even grade, at its line between its nodes (#967).
+  if (net.segLevelA[seg] === LEVEL_VIADUCT || net.segLevelA[seg] === LEVEL_BORE) {
+    return evenGradeHeight(net.nodeHeight[net.segA[seg] ?? 0] ?? 0, net.nodeHeight[net.segB[seg] ?? 0] ?? 0, path.length, s);
   }
   const p = path.point(s);
   return heightAt(terrain, p.x, p.z) + (isRaised(net, seg) ? levelLift(net, seg, s, path.length) : 0);

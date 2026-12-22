@@ -2,6 +2,7 @@ import {
   AssignedRoutes,
   ROAD_LEVELS,
   bridgeDeckLevel,
+  evenGradeHeight,
   connectionEnd,
   createState,
   deserialize,
@@ -79,7 +80,7 @@ import { draftOutlines, planItemAt, planOutlines, type PlanOutline } from "./ren
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import { isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
+import { isEvenGrade, isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
 import { createRouteLineLayer } from "./render/route-lines";
 import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
@@ -1406,8 +1407,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (ground && isRaised(net, seg)) {
       // Twice: the height along the road is taken where the last guess fell, which a ramp changes as it goes.
       const length = segPath(net, seg).length;
+      // A bridge or tunnel on an even grade stands at its line, not a height over the ground (#967).
+      const line = isEvenGrade(net, seg) ? [net.nodeHeight[net.segA[seg] ?? 0] ?? 0, net.nodeHeight[net.segB[seg] ?? 0] ?? 0] : null;
       for (let k = 0; k < 2; k++) {
-        at = rig.pickLevel(p.x, p.y, ground.y + levelLift(net, seg, t * length, length)) ?? at;
+        const y = line ? evenGradeHeight(line[0] ?? 0, line[1] ?? 0, length, t * length) : ground.y + levelLift(net, seg, t * length, length);
+        at = rig.pickLevel(p.x, p.y, y) ?? at;
         t = alongSegment(net, seg, at.x, at.z);
       }
     }

@@ -22,13 +22,16 @@ import { roadTypeOf } from "./types";
 import { bridgeDeckHeight, bridgeDeckLevel } from "./bridge";
 import { isStraight, segmentQuad, subQuad, type Quad } from "./curve";
 import {
+  LEVEL_BORE,
   LEVEL_BRIDGE,
   LEVEL_ELEVATED_1,
   LEVEL_ELEVATED_2,
   LEVEL_GROUND,
   LEVEL_TUNNEL,
+  LEVEL_VIADUCT,
   NONE,
   curveLength,
+  isSpanLevel,
   type RoadNetwork,
 } from "./network";
 import { heightAt, type Terrain } from "../terrain/terrain";
@@ -39,10 +42,14 @@ export const LEVELS_BRIDGE = 1 << LEVEL_BRIDGE;
 export const LEVELS_TUNNEL = 1 << LEVEL_TUNNEL;
 export const LEVELS_ELEVATED_1 = 1 << LEVEL_ELEVATED_1;
 export const LEVELS_ELEVATED_2 = 1 << LEVEL_ELEVATED_2;
-/** Everything on the ground's surface: ground roads, and bridges, whose bank nodes sit on the ground. */
-export const LEVELS_SURFACE = LEVELS_GROUND | LEVELS_BRIDGE;
+export const LEVELS_VIADUCT = 1 << LEVEL_VIADUCT;
+export const LEVELS_BORE = 1 << LEVEL_BORE;
+/** The spans: bridges over water, and bridges and tunnels on an even grade (#967). */
+export const LEVELS_SPAN = LEVELS_BRIDGE | LEVELS_VIADUCT | LEVELS_BORE;
+/** Everything on the ground's surface: ground roads, and the spans, whose end nodes sit on the ground. */
+export const LEVELS_SURFACE = LEVELS_GROUND | LEVELS_SPAN;
 /** Every level. */
-export const LEVELS_ALL = LEVELS_GROUND | LEVELS_BRIDGE | LEVELS_TUNNEL | LEVELS_ELEVATED_1 | LEVELS_ELEVATED_2;
+export const LEVELS_ALL = LEVELS_GROUND | LEVELS_SPAN | LEVELS_TUNNEL | LEVELS_ELEVATED_1 | LEVELS_ELEVATED_2;
 
 /**
  * The names a BuildRoad payload uses for the levels a road can be built at.
@@ -78,8 +85,10 @@ export function levelOffset(level: number): number {
 export function levelCostMultiplier(level: number, type: Pick<RoadType, "bridge">): number {
   switch (level) {
     case LEVEL_BRIDGE:
+    case LEVEL_VIADUCT:
       return type.bridge.costMultiplier;
     case LEVEL_TUNNEL:
+    case LEVEL_BORE:
       return ROAD_LEVEL_COSTS.tunnel.multiplier;
     case LEVEL_ELEVATED_1:
     case LEVEL_ELEVATED_2:
@@ -100,7 +109,7 @@ export function levelCostMultiplier(level: number, type: Pick<RoadType, "bridge"
  * level is buried for the part below the ground and raised for the rest.
  */
 export function segmentCostMultiplier(levelA: number, levelB: number, type: Pick<RoadType, "bridge">): number {
-  if (levelA === levelB || levelA === LEVEL_BRIDGE || levelB === LEVEL_BRIDGE) return levelCostMultiplier(levelA, type);
+  if (levelA === levelB || isSpanLevel(levelA) || isSpanLevel(levelB)) return levelCostMultiplier(levelA, type);
   const a = levelOffset(levelA);
   const b = levelOffset(levelB);
   const low = a < b ? a : b;
@@ -136,7 +145,10 @@ export function levelName(level: number): string {
     case LEVEL_ELEVATED_2:
       return "elevated level 2";
     case LEVEL_BRIDGE:
+    case LEVEL_VIADUCT:
       return "a bridge";
+    case LEVEL_BORE:
+      return "a tunnel";
     default:
       return "the ground";
   }
@@ -204,12 +216,14 @@ export function segmentShape(net: RoadNetwork, seg: number): LevelledShape {
 export function heightAlong(terrain: Terrain, shape: LevelledShape, u: number): number {
   const { q } = shape;
   const bridge = shape.levelA === LEVEL_BRIDGE;
-  const ramp = !bridge && shape.levelA !== shape.levelB;
+  const graded = shape.levelA === LEVEL_VIADUCT || shape.levelA === LEVEL_BORE;
+  const ramp = !bridge && !graded && shape.levelA !== shape.levelB;
   let s = shape.length * u;
-  if ((bridge || (ramp && u < 1)) && !isStraight(q) && u > 0) {
+  if ((bridge || graded || (ramp && u < 1)) && !isStraight(q) && u > 0) {
     const part = subQuad(q, 0, u);
     s = curveLength(part.ax, part.az, part.cx, part.cz, part.bx, part.bz);
   }
+  if (graded) return evenGradeHeight(shape.hA, shape.hB, shape.length, s);
   if (bridge) {
     const grade = shape.grade;
     return bridgeDeckHeight(shape.hA, shape.hB, shape.length, s, bridgeDeckLevel(terrain.waterLevel), grade);
@@ -225,13 +239,26 @@ export function heightAlong(terrain: Terrain, shape: LevelledShape, u: number): 
   return heightAt(terrain, x, z) + offsetA + (offsetB - offsetA) * share;
 }
 
+/**
+ * Height of a bridge or tunnel on an even grade (#967) at `s` metres along
+ * it from node A: the straight line between its nodes' heights `hA` and
+ * `hB` over its `length`.
+ */
+export function evenGradeHeight(hA: number, hB: number, length: number, s: number): number {
+  if (s <= 0 || length <= 0) return hA;
+  if (s >= length) return hB;
+  return hA + ((hB - hA) * s) / length;
+}
+
 /** A short description of a segment with these end levels, for a reason a player reads. */
 export function levelWords(levelA: number, levelB: number = levelA): string {
   if (levelA !== levelB) return "a ramp";
   switch (levelA) {
     case LEVEL_BRIDGE:
+    case LEVEL_VIADUCT:
       return "a bridge";
     case LEVEL_TUNNEL:
+    case LEVEL_BORE:
       return "a tunnel";
     case LEVEL_ELEVATED_1:
     case LEVEL_ELEVATED_2:

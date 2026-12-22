@@ -72,7 +72,7 @@ import { highwayJunctionBroken, isHighwayRampType, isHighwayType } from "./roads
 import { hullBox, isStraight, quadMeetings, quadPoint, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
   LEVEL_COUNT,
-  LEVEL_BRIDGE,
+  halfSpan,
   NETWORK_PATH,
   NETWORK_ROAD,
   NONE,
@@ -794,7 +794,7 @@ function isRow(value: unknown): boolean {
   if (!["tA", "tB"].every((k) => (anchor[k] as number) >= 0 && (anchor[k] as number) <= 1)) return false;
   if ((value["network"] as number) > NETWORK_PATH) return false;
   if ((value["levelA"] as number) >= LEVEL_COUNT || (value["levelB"] as number) >= LEVEL_COUNT) return false;
-  if ((value["levelA"] === LEVEL_BRIDGE) !== (value["levelB"] === LEVEL_BRIDGE)) return false;
+  if (halfSpan(value["levelA"] as number, value["levelB"] as number)) return false;
   if (value["network"] === NETWORK_ROAD && !isRoadType(value["type"])) return false;
   return value["a"] !== value["b"] && ((value["flags"] as number) & SEG_ALIVE) !== 0;
 }
