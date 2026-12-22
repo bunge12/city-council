@@ -30,6 +30,16 @@ export function placeLabel(trip: number): string {
   return trip === TRIP_SHOPPING ? "Shop" : "Workplace";
 }
 
+/** What a car that stands for no pop is doing, in words (#946). */
+export const QUEUED_LABEL = "Queued in traffic";
+
+/**
+ * Who is in a car that stands for no pop (#946). Every other car on screen
+ * stands for a real pop; on a road far over capacity the trips the client
+ * was given are too few to draw the queue, and the rest of it are these.
+ */
+export const NO_POP_LABEL = "No one in particular: drawn to fill the queue on this road";
+
 /** Where a car on `trip` is going, in words. */
 export function goingLabel(trip: number): string {
   if (trip === TRIP_HOME) return "Driving home from work";
@@ -117,6 +127,18 @@ function Progress({ progress, arrived }: { progress: CarProgress | null; arrived
 }
 
 function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress | null; arrived: boolean }) {
+  if (car.noPop) {
+    return (
+      <dl>
+        <dt>Who</dt>
+        <dd id="car-pop" data-pop={String(car.pop)} data-no-pop="true">
+          {NO_POP_LABEL}
+        </dd>
+        <dt>Going</dt>
+        <dd id="car-going">{car.going}</dd>
+      </dl>
+    );
+  }
   const { origin, destination } = tripEnds(car);
   return (
     <dl>
@@ -149,7 +171,7 @@ export function CarPanel() {
       </div>
       <Rows car={car} progress={progress} arrived={arrived} />
       {/* Once it has arrived the progress row says so, and there is nothing left to follow. */}
-      {arrived ? null : (
+      {arrived || car.noPop ? null : (
         <div className="actions">
           <button type="button" id="car-follow" aria-pressed={following}
             onClick={(e) => {

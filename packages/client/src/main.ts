@@ -145,12 +145,12 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
-import { createTrafficCars, type Car, type CarsReport, type Stretch } from "./cars/traffic-cars";
+import { createTrafficCars, standsForNoPop, type Car, type CarsReport, type Stretch } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
-import { goingLabel, tripEnds } from "./ui/CarPanel";
+import { QUEUED_LABEL, goingLabel, tripEnds } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -511,11 +511,12 @@ function driveCars(seconds: number): void {
 
 /** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
 function carCard(car: Car): CarCard {
+  if (standsForNoPop(car)) return { id: car.id, pop: car.pop, size: 0, trip: car.trip, home: -1, place: -1, homeDensity: null, homeName: "", placeName: "", going: QUEUED_LABEL, noPop: true };
   const name = (id: number): string => {
     const b = mirror.building(id);
     return b ? buildingLines(b).title : "Gone";
   };
-  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
+  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip), noPop: false };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -2327,7 +2328,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       endPins = null;
     } else {
       const key = `${panel.car.id}|${mirrorVersion}`;
-      if (endPins?.key !== key) {
+      if (panel.car.noPop) {
+        // A car that stands for no pop has no trip ends to pin (#946).
+        endPins = { key, pins: [] };
+      } else if (endPins?.key !== key) {
         const { origin, destination } = tripEnds(panel.car);
         endPins = { key, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
       }
@@ -2343,7 +2347,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
-      routePoints = carRouteLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
+      // A car that stands for no pop drives a trip's route that is not its own, so none is drawn for it (#946).
+      routePoints = carRouteLayer.show(() => ({ lines: panel.car?.noPop ? [] : [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
       carRouteLayer.hideBefore(distanceAt(car.path, car.seconds));
     } else {
       carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
@@ -2954,6 +2959,8 @@ declare global {
       driveCars: (seconds: number) => void;
       /** Takes every car off and starts their picks again from the seed, so the next view fills as it would on a city just opened. */
       resetCars: () => void;
+      /** Drops every trip the view was given, so a queue's next cars stand for no pop (#946). */
+      dropCarTrips: () => void;
       /** The cues the sound engine was asked to play, oldest first, and what became of each (issue M3-02). */
       sound: {
         cues: () => CueRecord[];
@@ -2998,4 +3005,5 @@ window.cityCouncil = {
   motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),
   driveCars,
   resetCars: () => trafficCars.reset(),
+  dropCarTrips: () => trafficCars.dropTrips(),
 };
