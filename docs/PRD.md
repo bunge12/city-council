@@ -2213,7 +2213,7 @@ Every figure is inside its budget. The closest is the city band at Low, 942 to 9
 
 `pnpm balance` on the standard cities against the run before M5.6 (at 2b142ec, with #841's fix to the balance runs' bulldozing so `industry-lost` runs past year 5): after ten years every city's people are within 3%. The roads' upkeep is about a tenth higher, $12M a year where it was $11M, from the wider roads. `industry-lost` ends at 9,950 people where it had 10,241, so it no longer reaches the 10,000 milestone, its density 3 and its grant, and its treasury ends $32M lower. Wider streets leave fewer lots, so no issue was opened.
 
-The whole look lab was drawn on WebGL 2 at every preset, and its road and downtown scenes on software WebGPU, for the project owner to approve: [look lab, M5.6](https://claude.ai/artifact/EfmZZyCgYLRhwhpC83E2by).
+The whole look lab was drawn on WebGL 2 at every preset, and its road and downtown scenes on software WebGPU, and the project owner approved it: [look lab, M5.6](https://claude.ai/artifact/EfmZZyCgYLRhwhpC83E2by).
 
 ### M6 Public transport: buses
 
