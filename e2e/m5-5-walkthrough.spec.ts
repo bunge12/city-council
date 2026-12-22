@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { PRESETS, VISUAL_FEATURES, featureState, type Preset, type VisualFeature } from "../packages/client/src/render/config";
+import { CONSTRUCTION, PRESETS, VISUAL_FEATURES, featureState, type Preset, type VisualFeature } from "../packages/client/src/render/config";
 import budgets from "../packages/client/src/render/frame-budgets.json" with { type: "json" };
 import { PROTOCOL_VERSION, SNAPSHOT_VERSION, TIME_BALANCE, deserialize, generateTerrain, hashState, heightAt, replayFrom, type LogEntry } from "../packages/sim/src/index";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
@@ -567,9 +567,13 @@ async function siteInterfaceAndReload(w: Walk): Promise<void> {
         return n;
       }, area);
     };
+    // In steps of a third of the construction, 40 ticks, so the first building seen is at most a third of the way up
+    // and still going up 40 ticks on, whenever in the day it started. Steps of a whole day could find one 99 ticks in, done 40 ticks later:
+    // which it was turned on how the lab city grew, and a change elsewhere in it (#929) made it one that finished.
+    const STEP = CONSTRUCTION.ticks / 3;
     let rising = 0;
-    for (let day = 0; day < 30 && rising === 0; day++) {
-      await page.evaluate((n) => window.cityCouncil.advance(n), DAY);
+    for (let at = 0; at < 30 * DAY && rising === 0; at += STEP) {
+      await page.evaluate((n) => window.cityCouncil.advance(n), STEP);
       rising = await risingOnStreet();
     }
     expect(rising, "a building went up on the new street within 30 game days").toBeGreaterThan(0);
