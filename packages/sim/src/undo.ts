@@ -63,10 +63,13 @@ import {
   readJournals,
   type ZoneValue,
 } from "./zoning/zone-undo";
-import { ROAD_BUILD } from "./roads/balance";
+import { ROAD_BUILD, ROAD_LEVELS } from "./roads/balance";
+import { heightAlong, type LevelledShape } from "./roads/levels";
+import { terrainOf } from "./terrain/cache";
+import type { Terrain } from "./terrain/terrain";
 import { isTypeNumber, roadTypeOf } from "./roads/types";
 import { highwayJunctionBroken, isHighwayRampType, isHighwayType } from "./roads/build";
-import { hullBox, isStraight, quadsMeetAwayFrom, type Quad } from "./roads/curve";
+import { hullBox, isStraight, quadMeetings, quadPoint, quadsMeetAwayFrom, type Quad } from "./roads/curve";
 import {
   LEVEL_COUNT,
   LEVEL_BRIDGE,
@@ -321,7 +324,7 @@ export function planUndo(state: SimState, playerId: string): UndoPlanResult {
   if (record.type !== ZONE_CELLS) {
     if (record.took > 0) return { ok: false, reason: tookReason(record.took) };
     const reason =
-      rehearse(state.roads, record.ops) ??
+      rehearse(state.roads, terrainOf(state.seed), record.ops) ??
       clearsBuildings(state, record.ops) ??
       takesBuiltGround(state, record.ops) ??
       (record.built ? builtUndoProblem(state.plans, record.built) : null) ??
@@ -574,18 +577,18 @@ function unpaint(state: SimState, record: UndoRecord): void {
  * Runs the reverse of `ops` on an overlay of the rows it touches and returns
  * the first reason it cannot apply, or null.
  */
-function rehearse(net: RoadNetwork, ops: readonly NetworkOp[]): string | null {
+function rehearse(net: RoadNetwork, terrain: Terrain, ops: readonly NetworkOp[]): string | null {
   // Rows the rehearsal changed: a segment's row, or null once it is gone; a
-  // node's position, or null once it is gone.
+  // node's position and ground height, or null once it is gone.
   const segs = new Map<number, SegmentRow | null>();
-  const nodes = new Map<number, { x: number; z: number } | null>();
+  const nodes = new Map<number, { x: number; z: number; height: number } | null>();
   const segAt = (id: number): SegmentRow | null => {
     if (segs.has(id)) return segs.get(id) ?? null;
     return isSegment(net, id) ? readSegment(net, id) : null;
   };
-  const nodeAt = (id: number): { x: number; z: number } | null => {
+  const nodeAt = (id: number): { x: number; z: number; height: number } | null => {
     if (nodes.has(id)) return nodes.get(id) ?? null;
-    return isNode(net, id) ? { x: net.nodeX[id] ?? 0, z: net.nodeZ[id] ?? 0 } : null;
+    return isNode(net, id) ? { x: net.nodeX[id] ?? 0, z: net.nodeZ[id] ?? 0, height: net.nodeHeight[id] ?? 0 } : null;
   };
   // Whether any segment joins `node` once the rehearsed changes are made. An
   // id in the node's list may since stand for something else, as when a
@@ -614,7 +617,7 @@ function rehearse(net: RoadNetwork, ops: readonly NetworkOp[]): string | null {
         nodes.set(op.id, null);
         break;
       case "removeNode":
-        nodes.set(op.id, { x: op.x, z: op.z });
+        nodes.set(op.id, { x: op.x, z: op.z, height: op.height });
         break;
       case "addSeg": {
         const row = segAt(op.id);
@@ -631,7 +634,8 @@ function rehearse(net: RoadNetwork, ops: readonly NetworkOp[]): string | null {
         // back only between the nodes it stood between.
         if (a.x !== op.ax || a.z !== op.az || b.x !== op.bx || b.z !== op.bz) return CHANGED;
         const shape: Quad = { ax: a.x, az: a.z, cx: op.row.cx, cz: op.row.cz, bx: b.x, bz: b.z };
-        const other = blocking(net, shape, op.row, segAt, restored);
+        const levelled = levelledRow(net, op.row, shape, a.height, b.height);
+        const other = blocking(net, terrain, levelled, op.row, segAt, restored);
         if (other !== null) {
           // A road that joins a junction this undo would take away gets in
           // the way of what it puts back there: say which.
@@ -696,17 +700,26 @@ function highwayProblem(net: RoadNetwork, segs: ReadonlyMap<number, SegmentRow |
   return null;
 }
 
+/** The levelled shape of segment row `row` with plan shape `q`, its end nodes' ground heights `hA` and `hB`. */
+function levelledRow(net: RoadNetwork, row: SegmentRow, q: Quad, hA: number, hB: number): LevelledShape {
+  return { q, levelA: row.levelA, levelB: row.levelB, hA, hB, length: row.length, grade: roadTypeOf(net, row.type)?.maxSlope ?? 1 };
+}
+
 /**
- * A live segment that a segment put back with `shape` between nodes `row.a`
- * and `row.b` would meet anywhere but at a node they share, or null.
+ * A live segment that a segment put back with `mine` between nodes `row.a`
+ * and `row.b` would meet anywhere but at a node they share, or null. Two
+ * roads whose surfaces are at least `levels.clearance` apart where their
+ * shapes cross pass with no junction, as `planRoad` lets them (#938).
  */
 function blocking(
   net: RoadNetwork,
-  shape: Quad,
+  terrain: Terrain,
+  mine: LevelledShape,
   row: SegmentRow,
   segAt: (id: number) => SegmentRow | null,
   restored: ReadonlySet<number>,
 ): SegmentRow | null {
+  const shape = mine.q;
   const box = hullBox(shape);
   for (const other of segmentsInBox(roadIndexOf(net), box.minX, box.minZ, box.maxX, box.maxZ, NETWORKS_ALL)) {
     if (restored.has(other)) continue;
@@ -726,9 +739,36 @@ function blocking(
     };
     // Two straight segments that share a node meet only there.
     if (shared.length > 0 && isStraight(shape) && isStraight(otherShape)) continue;
-    if (quadsMeetAwayFrom(shape, otherShape, shared)) return live;
+    if (!quadsMeetAwayFrom(shape, otherShape, shared)) continue;
+    const theirs = levelledRow(net, live, otherShape, net.nodeHeight[live.a] ?? 0, net.nodeHeight[live.b] ?? 0);
+    if (!passesClear(terrain, mine, theirs, shared)) return live;
   }
   return null;
+}
+
+/** Shared ends closer than this, in metres, are where two roads meet at a node, not a crossing. */
+const AT_SHARED = 1e-3;
+
+/**
+ * Whether two roads whose shapes meet away from their shared nodes `shared`
+ * pass each other with `levels.clearance` between their surfaces at every
+ * crossing. Two roads each at one level running along each other pass when
+ * the levels differ; one that changes level along another is taken to meet it.
+ */
+function passesClear(terrain: Terrain, mine: LevelledShape, theirs: LevelledShape, shared: readonly { x: number; z: number }[]): boolean {
+  const met = quadMeetings(mine.q, theirs.q);
+  if (met.along) {
+    const flat = (s: LevelledShape) => s.levelA === s.levelB;
+    return flat(mine) && flat(theirs) && mine.levelA !== theirs.levelA;
+  }
+  const clearance = ROAD_LEVELS.clearance;
+  for (const m of met.at) {
+    const at = quadPoint(mine.q, m.t);
+    if (shared.some((e) => (at.x - e.x) * (at.x - e.x) + (at.z - e.z) * (at.z - e.z) <= AT_SHARED * AT_SHARED)) continue;
+    const gap = heightAlong(terrain, mine, m.t) - heightAlong(terrain, theirs, m.u);
+    if ((gap < 0 ? -gap : gap) < clearance) return false;
+  }
+  return true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

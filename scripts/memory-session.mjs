@@ -9,12 +9,21 @@ import { captureMemory } from "../e2e/memory-capture.ts";
 
 const gpu = process.argv[2] === "webgpu";
 assert(["webgl2", "webgpu"].includes(process.argv[2]));
+const scale = process.env.MEMORY_RESIDENTS === undefined ? null : Number(process.env.MEMORY_RESIDENTS);
+assert(scale === null || [0, 50000, 200000, 500000].includes(scale));
 const short = process.argv.includes("--smoke");
 const url = process.env.BASE_URL || "http://localhost:4173/";
 const size = { width: Number(process.env.WIDTH || 1280), height: Number(process.env.HEIGHT || 720) };
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
 const { town, edit } = await (async () => {
   try {
+    if (scale !== null) {
+      const { createState, deserialize, serialize } = await vite.ssrLoadModule("/packages/sim/src/index.ts");
+      const { scaleCityFile } = await vite.ssrLoadModule("/e2e/scale-city-files.ts");
+      const state = scale === 0 ? createState(1) : deserialize(scaleCityFile(scale).bytes).state;
+      state.speed = 0;
+      return { town: Buffer.from(serialize(state)) };
+    }
     const { trafficTownFile } = await vite.ssrLoadModule("/e2e/traffic-town.ts");
     const { serialize, segmentEnds, segmentTypeId } = await vite.ssrLoadModule("/packages/sim/src/index.ts");
     const { state, street } = trafficTownFile();
@@ -35,6 +44,12 @@ const browser = await chromium.launch({
   ] : [])] : [],
 });
 try {
+  await run();
+} finally {
+  await browser.close();
+}
+
+async function run() {
   const page = await browser.newPage({ viewport: size });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -131,6 +146,19 @@ try {
       return view.lighting().preset;
     }, value), value);
   }
+  if (scale !== null) {
+    report({ stage: "fixture", scale, preset: "low", fileBytes: town.byteLength });
+    const poll = setInterval(() => void rss().catch(e => errors.push(e.message)), 1000);
+    try {
+      await load("TownScale");
+      const warm = await tour("warm");
+      for (let i = 1; i <= 2; i++) assert.equal((await tour("repeat-" + i)).tick, warm.tick);
+      report({ stage: "complete", tours: 3 });
+    } finally {
+      clearInterval(poll);
+    }
+    return;
+  }
   const first = await load("TownControl");
   const timer = setInterval(() => void rss().catch(e => errors.push(e.message)), 1000);
   try {
@@ -172,6 +200,4 @@ try {
   } finally {
     clearInterval(timer);
   }
-} finally {
-  await browser.close();
 }

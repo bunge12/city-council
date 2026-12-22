@@ -486,16 +486,49 @@ function tee(layout: Tee, state: SimState = city()): SimState {
   return state;
 }
 
+/**
+ * A highway from the west running straight to 60 m past (X, Z), then
+ * turning a quarter circle of `radius` metres, north for a positive radius,
+ * south toward the ending highway for a negative one, as two 45 degree
+ * pieces and on; the ending highway comes from the south.
+ */
+/** Where `bent(radius)`'s through highway ends past its turn. */
+const BENT_END = (radius: number) => {
+  const r = Math.abs(radius);
+  const north = radius > 0 ? -1 : 1;
+  return { x: X + 60 + r, z: Z + north * r + north * 800 };
+};
+
+function bent(radius: number): SimState {
+  const state = city();
+  const r = Math.abs(radius);
+  const north = radius > 0 ? -1 : 1;
+  const k = r * (Math.SQRT2 - 1);
+  const a = { x: X + 60, z: Z };
+  // The circle's centre, and the turn's points at 45 and 90 degrees with the control points between.
+  const cz = Z - north * -r;
+  const at45 = { x: Math.round(X + 60 + r * Math.SQRT1_2), z: Math.round(cz - north * r * Math.SQRT1_2) };
+  const at90 = { x: X + 60 + r, z: cz };
+  const build = (from: { x: number; z: number }, to: { x: number; z: number }, control?: { x: number; z: number }) =>
+    ok(state, command("BuildRoad", { from, to, type: "highway", ...(control ? { control } : {}) }), `the highway from ${from.x},${from.z} to ${to.x},${to.z}`);
+  build({ x: X - 1500, z: Z }, a);
+  build(a, at45, { x: Math.round(X + 60 + k), z: Z });
+  build(at45, at90, { x: at90.x, z: Math.round(Z + north * (r - k)) });
+  build(at90, BENT_END(radius));
+  beforeTheRule(() => build({ x: X, z: Z }, { x: X, z: Z + 1200 }));
+  return state;
+}
+
 /** A one-way highway's width, metres. */
 const PAIR_WIDTH = ROAD_TYPES.find((t) => t.id === "highwayOneWay")?.width ?? 0;
 
 /** Builds a trumpet's draft and checks every turn it promises routes: each way along the through highway onto the ending one, and back. */
-function buildTrumpet(state: SimState, d: InterchangeDraft, angle: number, level = "ground"): void {
+function buildTrumpet(state: SimState, d: InterchangeDraft, angle: number, level = "ground", ends?: { x: number; z: number }[]): void {
   buildDraft(state, d);
   const net = state.roads;
   const rad = (angle * Math.PI) / 180;
   const out = level === "ground" ? 1500 : 1900;
-  const through = [nodeNear(net, X - out, Z), nodeNear(net, X + out, Z)];
+  const through = (ends ?? [{ x: X - out, z: Z }, { x: X + out, z: Z }]).map((p) => nodeNear(net, p.x, p.z));
   const reach = level === "ground" ? 1200 : 1600;
   const ending = nodeNear(net, Math.round(X + reach * Math.cos(rad)), Math.round(Z + reach * Math.sin(rad)));
   for (const n of [...through, ending]) expect(n).not.toBe(NONE);
@@ -550,11 +583,27 @@ describe("a trumpet drafted where a highway ends on another", () => {
     buildTrumpet(state, d, 90, "elevated1");
   });
 
-  it("refuses at 45 degrees, on a curved through highway, and where no highway ends on another, with the reason", () => {
+  it("refuses at 45 degrees, on a through highway curving too tightly, and where no highway ends on another, with the reason", () => {
     expect(draftInterchange(tee({ angle: 45 }), X, Z)).toEqual({ ok: false, reason: "The highways meet at less than 60 degrees: a trumpet needs them to meet at 60 to 120" });
-    const curved = draftInterchange(tee({ angle: 90, bend: 120 }), X, Z + 60, { land: 200 });
-    expect(curved.ok ? "" : curved.reason).toMatch(/through highway is not straight/);
+    const tight = bent(150);
+    const curved = draftInterchange(tight, X, Z);
+    expect(curved.ok ? "" : curved.reason).toMatch(/through highway curves too tightly within the interchange: its ramps need a curve of at least 200 m radius/);
+    const inside = draftInterchange(bent(-250), X, Z);
+    expect(inside.ok ? "" : inside.reason).toBe("The through highway curves too tightly toward the ramps on its inside for the interchange to fit");
     expect(draftInterchange(city(), X, Z, { template: "trumpet" })).toEqual({ ok: false, reason: "No highway ends on another here" });
+  });
+
+  it.each([
+    [250, "away from"],
+    [400, "away from"],
+    [-600, "toward"],
+  ])("lays a trumpet and a directional T along a through highway curving at %d m radius %s the ending one, and builds them", (radius) => {
+    for (const template of ["trumpet", "directionalT"] as const) {
+      const state = bent(radius);
+      const d = draft(state, { template });
+      expect(d.template).toBe(template);
+      buildTrumpet(state, d, 90, "ground", [{ x: X - 1500, z: Z }, BENT_END(radius)]);
+    }
   });
 
   it("refuses a one-way highway, and a cut-back too close for the ramps across to climb", () => {

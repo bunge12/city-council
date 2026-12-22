@@ -19,3 +19,5 @@ Each line in `test-results/memory-<backend>-<timestamp>.jsonl` records a checkpo
 - Play opens another copy under a new save ID, resumes the clock, bulldozes a street and builds one. Each tour toggles the traffic overlay and resizes the viewport. The final sample follows five seconds without input. Check population and drawn buildings for changes before attributing growth to retention.
 - On Linux, `rendererBytes` is the largest renderer RSS in the isolated browser. `peakRendererBytes` is the highest sample since the last checkpoint, polling every second. Short spikes may be missed. The first baseline excludes initial navigation. Elsewhere both fields are null.
 - `worstGapMs` is the maximum animation frame interval since the previous reading in that document. Navigation resets the counter. The forced flush and the two frames around it are excluded. These gaps include shader compilation and CPU scheduling. Use [the capture notes](memory-capture.md) to interpret worker, buffer and graphics estimates. Never add these figures to RSS.
+
+For paused scale fixtures and the separate CI allocation limits, see [memory regression checks](memory-budgets.md).
