@@ -138,6 +138,8 @@ export function screenDistance(net: RoadNet, terrain: Terrain, seg: number, view
 
 /** Whether segment `seg` is a raised road with a deck drawn above the ground: elevated, or a ramp up to it. Not a bridge or a tunnel. */
 function hasDeck(net: RoadNet, seg: number): boolean {
+  // A bridge on an even grade (#967) stands on piers too.
+  if (net.segLevelA[seg] === LEVEL_VIADUCT) return true;
   return isRaised(net, seg) && (levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND) > 0 || levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND) > 0);
 }
 

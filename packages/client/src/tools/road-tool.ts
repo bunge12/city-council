@@ -247,11 +247,13 @@ function onGrid(p: BuildPoint): BuildPoint {
  */
 export function roadPayload(from: BuildPoint, to: BuildPoint, type: string, control: BuildPoint | null, level: string, toLevel: string = level): BuildRoadPayload {
   const payload: BuildRoadPayload = control ? { from, to, type, control } : { from, to, type };
-  // Auto at either end builds the whole road on an even grade (#967).
-  if (level === AUTO_LEVEL || toLevel === AUTO_LEVEL) {
+  // Auto at the end being placed builds the whole road on an even grade (#967), from the ground.
+  if (toLevel === AUTO_LEVEL) {
     payload.level = AUTO_LEVEL;
     return payload;
   }
+  // A road started on Auto and stepped to another level before its end is placed starts on the ground.
+  if (level === AUTO_LEVEL) level = "ground";
   if (level !== "ground") payload.level = level;
   if (toLevel !== level) payload.toLevel = toLevel;
   return payload;
@@ -359,6 +361,19 @@ export function previewRoad(
     clears,
     newCells: cellsOf ? cellsOf(result.plan) : null,
   };
+}
+
+/**
+ * Why the road being drawn cannot go on Auto (#967), or null: it is drawn
+ * from the ground, as one road, and built now. Plan mode and the Parallel
+ * tool do not take it yet, and a road started off the ground cannot end on it.
+ */
+export function autoRefusal(s: Pick<RoadToolState, "roadLevel" | "roadStartLevel" | "roadPair" | "roadMode">, planning: boolean): string | null {
+  if (s.roadLevel !== AUTO_LEVEL) return null;
+  if (pairing(s)) return "Parallel roads cannot be built on Auto yet: turn Parallel or Auto off";
+  if (planning) return "A plan cannot hold a road on Auto yet: turn the Plan switch or Auto off";
+  if (s.roadStartLevel !== AUTO_LEVEL && s.roadStartLevel !== "ground") return "A road on Auto starts on the ground: start it again, or pick its level with Lower and Raise";
+  return null;
 }
 
 /** Which side of the drawn direction a road of a pair is on, as the sim names it in a refusal. */
@@ -976,6 +991,11 @@ export class RoadToolController {
     const world = this.host.world();
     if (s.tool !== "road" || !s.roadStart || !cursor || !world) return null;
     if (s.roadMode === "curved" && !s.roadControl) return null;
+    const auto = autoRefusal(s, this.host.plan?.planning() ?? false);
+    if (auto !== null) {
+      const refused = previewRoad(world.net, world.terrain, s.roadStart, cursor, s.roadType, s.roadControl, "ground", "ground");
+      return { ...refused, ok: false, reason: auto, cost: 0, price: 0, refusal: null, junctions: [], bridges: [], bridgeLength: 0, tunnelLength: 0, ramp: null, clears: null, newCells: null };
+    }
     if (pairing(s)) {
       const payload = pairPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel, s.roadPairGap, s.roadPairSwap);
       return previewPair(world.net, world.terrain, payload, world.pair ?? null, world.newCells ?? null);

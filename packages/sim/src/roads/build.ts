@@ -1804,6 +1804,15 @@ function placeEvenGrade(
   const lastSpan = joinedSpans[joinedSpans.length - 1];
   if (lastSpan && total - get(lastSpan.b).s < minLength) lastSpan.b = n;
 
+  // A tunnel must stay under the ground and a bridge over it. Joining stretches
+  // across a short gap, or a rough stretch bridged or tunnelled whole, can
+  // leave one that would come out into the open or run into a hill.
+  for (const span of joinedSpans) {
+    for (let k = span.a + 1; k < span.b; k++) {
+      const out = span.level === LEVEL_BORE ? g(k) >= ROAD_LEVELS.autoBridgeHeight : g(k) <= -ROAD_LEVELS.autoTunnelDepth;
+      if (out) return "On Auto the road would leave the ground and meet it again too close together to build: move an end";
+    }
+  }
   // The ground road's junctions, dropping those inside a tunnel or bridge.
   const middle = crossings(net, start, end, road, curved, LEVEL_GROUND);
   if (typeof middle === "string") return middle;
@@ -1821,13 +1830,14 @@ function placeEvenGrade(
   // Each end of a tunnel or bridge: a junction within the minimum length of it, or a new node.
   const used = new Set<PlanStop>();
   const made = new Map<number, PlanStop>();
-  const endAt = (k: number): PlanStop => {
+  // Only a junction between `lo` and `hi` along the road, so a span's ends never cross.
+  const endAt = (k: number, lo: number, hi: number): PlanStop => {
     const known = made.get(k);
     if (known) return known;
     let best: PlanStop | null = null;
     if (k !== 0 && k !== n) {
       for (const stop of middle) {
-        if (used.has(stop) || !near(stop, k)) continue;
+        if (used.has(stop) || !near(stop, k) || !(stop.t > lo && stop.t < hi)) continue;
         if (!best || distance(stop.x, stop.z, get(k).x, get(k).z) < distance(best.x, best.z, get(k).x, get(k).z)) best = stop;
       }
     }
@@ -1836,7 +1846,15 @@ function placeEvenGrade(
     made.set(k, stop);
     return stop;
   };
-  const placed = joinedSpans.map((span) => ({ a: endAt(span.a), b: endAt(span.b), level: span.level }));
+  const placed: { a: PlanStop; b: PlanStop; level: number }[] = [];
+  for (let k = 0; k < joinedSpans.length; k++) {
+    const span = joinedSpans[k] as { a: number; b: number; level: number };
+    const before = placed[placed.length - 1];
+    const a = endAt(span.a, before ? before.b.t - 1e-9 : 0, get(span.b).tau);
+    const after = joinedSpans[k + 1];
+    const b = endAt(span.b, a.t, after ? get(after.a).tau + 1e-9 : 1);
+    placed.push({ a, b, level: span.level });
+  }
   const inside = (t: number): boolean => placed.some((p) => t > p.a.t && t < p.b.t);
   const extra = [...made.values()].filter((stop) => stop !== start && stop !== end && !used.has(stop));
   const stops = orderStops(start, end, [...middle.filter((stop) => used.has(stop) || !inside(stop.t)), ...extra], curved);

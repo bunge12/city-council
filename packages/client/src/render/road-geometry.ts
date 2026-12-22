@@ -2162,7 +2162,7 @@ function mergeArrows(mesh: Mesh, net: RoadNet, terrain: Terrain, j: Junction): v
   if (j.taper === undefined) return;
   const wideSeg = j.segs[1 - j.taper] ?? 0;
   const narrowType = roadTypeOf(net, j.segs[j.taper] ?? 0);
-  if (net.segLevelA[wideSeg] === LEVEL_BRIDGE || narrowType.oneWay || j.type.oneWay) return;
+  if (net.segLevelA[wideSeg] === LEVEL_BRIDGE || isEvenGrade(net, wideSeg) || narrowType.oneWay || j.type.oneWay) return;
   const path = segPath(net, wideSeg);
   const fromA = net.segA[wideSeg] === j.node;
   const raised = isRaised(net, wideSeg);
@@ -2434,7 +2434,11 @@ export function buildRoadChunk(
         const ground = heightAt(terrain, p.x, p.z);
         const top = deckAt(t);
         // A pier only where the deck stands above the ground: none under a tunnel or a ramp's foot.
-        if (chunkAt(p.x, p.z) === chunk && top - ROADS.bridges.deckDepth > ground) pier(surface, f, t, top, ground);
+        if (chunkAt(p.x, p.z) === chunk && top - ROADS.bridges.deckDepth > ground) {
+          pier(surface, f, t, top, ground);
+          // A bridge on an even grade (#967) can stand in water too, and its piers leave a wake as a bridge's do.
+          if (ground < terrain.waterLevel) wakes.push(p.x, p.z, pierRadius(f));
+        }
       }
     }
     // A portal where a road goes down into a tunnel meets the ground (M5-09), and at each end of a tunnel on an even grade (#967).

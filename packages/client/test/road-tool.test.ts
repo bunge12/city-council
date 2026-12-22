@@ -29,6 +29,7 @@ import {
   ROAD_GONE,
   ROAD_LEVELS_ORDER,
   RoadToolController,
+  autoRefusal,
   laneLines,
   previewRoad,
   previewShapes,
@@ -950,9 +951,22 @@ describe("the Auto level (#967)", () => {
   // Seed 2026 has a hill from (3000, 4800) to (3000, 5100), too steep to drive over, and a valley from (1700, 2500) to (2000, 2500).
   const net = createBareState(SEED).roads;
 
-  it("sends one Auto level for the whole road, whichever end was on it", () => {
+  it("sends one Auto level for a road finished on Auto, and the ground for one only started on it", () => {
     expect(roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "auto")).toEqual({ from: { x: 0, z: 0 }, to: { x: 100, z: 0 }, type: "street", level: "auto" });
     expect(roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "ground", "auto").level).toBe("auto");
+    const startedOnAuto = roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "auto", "elevated1");
+    expect(startedOnAuto.level).not.toBe("auto");
+    expect(startedOnAuto.toLevel).toBe("elevated1");
+  });
+
+  it("refuses Auto in the preview with Parallel, with the Plan switch, or after a start off the ground", () => {
+    const base = { roadLevel: "auto", roadStartLevel: "ground", roadPair: false, roadMode: "straight" } as const;
+    expect(autoRefusal(base, false)).toBeNull();
+    expect(autoRefusal({ ...base, roadStartLevel: "auto" }, false)).toBeNull();
+    expect(autoRefusal({ ...base, roadLevel: "ground" }, true)).toBeNull();
+    expect(autoRefusal(base, true)).toMatch(/plan/i);
+    expect(autoRefusal({ ...base, roadPair: true }, false)).toMatch(/Parallel/);
+    expect(autoRefusal({ ...base, roadStartLevel: "elevated1" }, false)).toMatch(/starts on the ground/);
   });
 
   it("previews a tunnel through the hill, dashed under the ground along its line", () => {
