@@ -229,3 +229,78 @@ test("a raised highway curving gently over a street takes a diamond whose ramps 
   await frames(page, 6);
   await attach(page, testInfo, "the diamond built, at street zoom");
 });
+
+// Issue #968: Artur drew a raised highway to end on another right where that
+// one turns. The road tool offered Make interchange, and the click refused it:
+// the through highway's two pieces meet at a small corner at the junction, and
+// a corner read as a curve of 0 m. Now joints are rounded off, and the offer
+// shows only where an interchange fits.
+
+/** Raised highways: one west to east that turns 15 degrees north at (X, Z) and curves on north east, and one from the south ending short of it. */
+function cornerCity(corner: "gentle" | "sharp"): SimState {
+  const state = createState(SEED);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  const level = "elevated1";
+  run(state, 1, "BuildRoad", { from: { x: X - 900, z: Z }, to: { x: X - 500, z: Z }, type: "highway", level: "ground", toLevel: level });
+  run(state, 2, "BuildRoad", { from: { x: X - 500, z: Z }, to: { x: X, z: Z }, type: "highway", level, toLevel: level });
+  if (corner === "gentle") {
+    run(state, 3, "BuildRoad", { from: { x: X, z: Z }, control: { x: X + 193, z: Z - 52 }, to: { x: X + 330, z: Z - 190 }, type: "highway", level, toLevel: level });
+    run(state, 4, "BuildRoad", { from: { x: X + 330, z: Z - 190 }, to: { x: X + 700, z: Z - 560 }, type: "highway", level, toLevel: level });
+  } else run(state, 3, "BuildRoad", { from: { x: X, z: Z }, to: { x: X + 500, z: Z - 400 }, type: "highway", level, toLevel: level });
+  run(state, 5, "BuildRoad", { from: { x: X + 30, z: Z + 1300 }, to: { x: X + 30, z: Z + 900 }, type: "highway", level: "ground", toLevel: level });
+  run(state, 6, "BuildRoad", { from: { x: X + 30, z: Z + 900 }, to: { x: X + 30, z: Z + 450 }, type: "highway", level, toLevel: level });
+  return state;
+}
+
+/** Draws a straight raised highway from the southern highway's end to (X, Z), and leaves the pointer resting on (X, Z). */
+async function drawToJunction(page: Page): Promise<{ x: number; y: number }> {
+  await page.keyboard.press("KeyR");
+  await page.keyboard.press("KeyJ");
+  await page.keyboard.press("KeyT");
+  await page.keyboard.press("Digit5");
+  await expect(page.locator("#road-type-highway")).toHaveAttribute("aria-pressed", "true");
+  const a = await screenAt(page, X + 30, Z + 450);
+  expect(a.y).toBeLessThan(530);
+  const b = await screenAt(page, X, Z);
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await frames(page, 3);
+  return b;
+}
+
+test("a raised highway drawn to end where another turns a corner takes Make interchange, and the offer shows only where one fits (#968)", async ({ page }, testInfo) => {
+  await openCity(page, serialize(cornerCity("gentle")), { query: "webgl&heldclock", name: "Make interchange at a corner" });
+  await look(page, X, Z + 300, 1100);
+  const b = await drawToJunction(page);
+  await attach(page, testInfo, "drawn to end where the other highway turns: Make interchange offered");
+  await expect(page.locator("#road-make-interchange")).toBeVisible();
+  await page.mouse.click(b.x, b.y);
+  const draft = page.locator("#interchange-draft");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-current", "true");
+  await page.mouse.move(10, 10);
+  await frames(page, 3);
+  await attach(page, testInfo, "the interchange drafted at the corner");
+  await page.locator("#interchange-build").click();
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.cityCouncil.advance(1));
+      return built(page, RAMP);
+    })
+    .toBeGreaterThanOrEqual(4);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(10, 10);
+  await look(page, X, Z + 100, 1100);
+  await frames(page, 6);
+  await attach(page, testInfo, "built at the corner");
+});
+
+test("where no interchange fits, the road tool says why instead of offering one (#968)", async ({ page }, testInfo) => {
+  await openCity(page, serialize(cornerCity("sharp")), { query: "webgl&heldclock", name: "No interchange at a sharp corner" });
+  await look(page, X, Z + 300, 1100);
+  await drawToJunction(page);
+  await attach(page, testInfo, "drawn to end at a 39 degree corner: no offer, the reason instead");
+  await expect(page.locator("#road-no-interchange")).toContainText("No interchange fits here: The through highway turns a corner of more than 30 degrees");
+  await expect(page.locator("#road-make-interchange")).toHaveCount(0);
+});

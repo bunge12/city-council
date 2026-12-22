@@ -366,14 +366,14 @@ function InterchangeDraftSection({ version }: { version: number }) {
         ) : null,
       )}
       {draft.template === "trumpet" && (
-        <div className="actions interchange-loop" role="group" aria-label="Loop side" data-loop={draft.loop ?? "left"}>
+        <div className="actions interchange-loop" role="group" aria-label="Loop side" data-loop={interchangeTool.loopShown()}>
           <span>Loop on the</span>
           {(["left", "right"] as const).map((side) => (
             <button
               key={side}
               type="button"
               id={`interchange-loop-${side}`}
-              aria-pressed={(draft.loop ?? "left") === side}
+              aria-pressed={interchangeTool.loopShown() === side}
               disabled={busy}
               title={`The loop on the ${side} of the ending highway, seen from it facing the junction`}
               onClick={() => interchangeTool.setLoop(side)}

@@ -122,7 +122,7 @@
     "look-lab-high-webgpu-2.spec.ts": 2681,
     "look-lab-low.spec.ts": 1160,
     "look-lab-scale.spec.ts": 365,
-    "make-interchange-curves.spec.ts": 55,
+    "make-interchange-curves.spec.ts": 85,
     "make-interchange.spec.ts": 38,
     "money.spec.ts": 39,
     "more-road-types.spec.ts": 83,

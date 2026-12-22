@@ -298,6 +298,21 @@ describe("a diamond drafted on the roads the player drew", () => {
     expect(ramps(state.roads).length).toBeGreaterThanOrEqual(4);
   });
 
+  it("drafts a second diamond 1 km along a highway that has one, and refuses a second at the same crossing (#968)", () => {
+    // A raised highway over two streets 1 km apart.
+    const state = city();
+    ok(state, command("BuildRoad", { from: { x: X - 1400, z: Z }, to: { x: X - 1000, z: Z }, type: "highway", level: "ground", toLevel: "elevated1" }));
+    ok(state, command("BuildRoad", { from: { x: X - 1000, z: Z }, to: { x: X + 1600, z: Z }, type: "highway", level: "elevated1", toLevel: "elevated1" }));
+    ok(state, command("BuildRoad", { from: { x: X + 1600, z: Z }, to: { x: X + 2000, z: Z }, type: "highway", level: "elevated1", toLevel: "ground" }));
+    for (const sx of [0, 1000]) ok(state, command("BuildRoad", { from: { x: X + sx, z: Z - 600 }, to: { x: X + sx, z: Z + 600 }, type: "street" }));
+    buildDraft(state, draft(state));
+    expect(draftInterchange(state, X, Z)).toEqual({ ok: false, reason: "Ramps already join the highway or the road at this crossing" });
+    const next = draft(state, {}, X + 1000, Z);
+    expect(next.template).toBe("diamond");
+    buildDraft(state, next);
+    expect(ramps(state.roads)).toHaveLength(8);
+  });
+
   it("refuses at 45 degrees, and away from any crossing, with the reason", () => {
     expect(draftInterchange(crossing({ angle: 45 }), X, Z)).toEqual({ ok: false, reason: "The highway and the road meet at less than 60 degrees: a diamond needs them to cross at 60 to 120" });
     expect(draftInterchange(crossing({ angle: 90 }), X + 200, Z + 200)).toEqual({ ok: false, reason: "There is no highway here" });
@@ -332,9 +347,14 @@ describe("a diamond drafted on the roads the player drew", () => {
     expect(ramps(state.roads)).toHaveLength(4);
   });
 
-  it("refuses where the highway changes level too close to the crossing", () => {
-    const result = draftInterchange(crossing({ angle: 90, flat: 250 }), X, Z);
-    expect(result.ok ? "" : result.reason).toMatch(/highway changes level/);
+  it("falls back to its shortest ramps where the highway changes level too close to the crossing for its own, and refuses lengths that do not fit (#968)", () => {
+    const state = crossing({ angle: 90, flat: 250 });
+    const d = draft(state);
+    expect([d.leave, d.land]).toEqual([INTERCHANGE_BALANCE.diamond.min, INTERCHANGE_BALANCE.diamond.min]);
+    const asked = draftInterchange(state, X, Z, { leave: 300 });
+    expect(asked.ok ? "" : asked.reason).toMatch(/highway changes level/);
+    buildDraft(state, d);
+    expect(ramps(state.roads)).toHaveLength(4);
   });
 
   it("refuses a one-way road", () => {
@@ -602,10 +622,11 @@ describe("a trumpet drafted where a highway ends on another", () => {
 
   it("refuses at 45 degrees, on a through highway curving too tightly, and where no highway ends on another, with the reason", () => {
     expect(draftInterchange(tee({ angle: 45 }), X, Z)).toEqual({ ok: false, reason: "The highways meet at less than 60 degrees: a trumpet needs them to meet at 60 to 120" });
-    const tight = bent(150);
+    const tight = bent(80);
     const curved = draftInterchange(tight, X, Z);
-    expect(curved.ok ? "" : curved.reason).toMatch(/through highway curves too tightly within the interchange: its ramps need a curve of at least 200 m radius/);
-    const inside = draftInterchange(bent(-250), X, Z);
+    expect(curved.ok ? "" : curved.reason).toMatch(/through highway curves too tightly within the interchange: its ramps need a curve of at least 100 m radius/);
+    // With the loop and the cut back the player chose, the generator tries no other.
+    const inside = draftInterchange(bent(-130), X, Z, { loop: "left", land: 250 });
     expect(inside.ok ? "" : inside.reason).toBe("The through highway curves too tightly toward the ramps on its inside for the interchange to fit");
     expect(draftInterchange(city(), X, Z, { template: "trumpet" })).toEqual({ ok: false, reason: "No highway ends on another here" });
   });
@@ -641,7 +662,9 @@ describe("a trumpet drafted where a highway ends on another", () => {
       ok(state, command("BuildRoad", { from: { x: X, z: Z }, to: { x: X, z: Z + 100 }, type: "highway" }));
       ok(state, command("BuildRoad", { from: { x: X, z: Z + 100 }, control: { x: X, z: Z + 250 }, to: { x: X + 400, z: Z + 250 }, type: "highway" }));
     });
-    const result = draftInterchange(state, X, Z);
+    // Left to itself the generator cuts back shorter, to 150 m, where it still heads square enough; at 250 m it does not.
+    expect(draft(state).land).toBe(INTERCHANGE_BALANCE.trumpet.min);
+    const result = draftInterchange(state, X, Z, { land: 250 });
     expect(result.ok ? "" : result.reason).toMatch(/ending highway must still head at the through highway at 60 to 120 degrees/);
   });
 
@@ -664,8 +687,10 @@ describe("a trumpet drafted where a highway ends on another", () => {
   });
 
   it("refuses an ending highway too short to cut back, or with a junction inside the trumpet", () => {
-    const short = draftInterchange(tee({ angle: 90, length: 200 }), X, Z);
-    expect(short.ok ? "" : short.reason).toMatch(/too short for a trumpet/);
+    // Too short for its own cut back, it takes the shortest (#968); shorter still, it is refused with what that needs.
+    expect(draft(tee({ angle: 90, length: 200 })).land).toBe(INTERCHANGE_BALANCE.trumpet.min);
+    const short = draftInterchange(tee({ angle: 90, length: 150 }), X, Z);
+    expect(short.ok ? "" : short.reason).toMatch(/too short for a trumpet: it needs 160 m/);
     const state = tee({ angle: 90 });
     beforeTheRule(() => ok(state, command("BuildRoad", { from: { x: X, z: Z + 150 }, to: { x: X + 600, z: Z + 150 }, type: "highway" })));
     const joined = draftInterchange(state, X, Z);
@@ -873,7 +898,8 @@ describe("a trumpet's level across the through highway (M5.6-14)", () => {
     const neither = tee({ angle: 90 });
     street(neither, Z - 30, "elevated1");
     street(neither, Z - 45, "tunnel");
-    const refused = draftInterchange(neither, X, Z);
+    // With the loop and the cut back given, as the panel sends them once the player sets them: left to itself the generator would move the loop.
+    const refused = draftInterchange(neither, X, Z, { loop: "left", land: 250 });
     expect(refused.ok ? "" : refused.reason).toMatch(/cannot be built: /);
     expect(draftInterchange(neither, X, Z, { cross: "under" }).ok).toBe(false);
   });
