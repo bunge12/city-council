@@ -1133,9 +1133,10 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
 /**
  * Each period's age once `output` has landed (M5.7-10): one more for each
  * period it routed, the rest as they were. A road changed since its job
- * started, on its start tick too, as a stamp on it reads, leaves every age
- * at zero, where the change put it: the pass did not see the new road, so
- * the first job that does blends at the starting share. Read on the last
+ * started leaves every age at zero, where the change put it: the pass did
+ * not see the new road, so the next job blends at the starting share. A
+ * change on the start tick itself, which the job did see, counts the same,
+ * as its stamp makes the segment read empty: one more pass at the start. Read on the last
  * part's tick, fixed when the job started, so a late worker changes nothing.
  */
 function blendAged(old: Readonly<TrafficState>, output: AssignmentOutput): Float64Array {

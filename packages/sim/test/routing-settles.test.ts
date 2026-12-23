@@ -125,20 +125,21 @@ describe("routing that settles on the commute town (#952)", () => {
     const state = cloneState(town);
     for (let d = 0; d < 10; d++) morningLanding(state);
     expect(state.traffic.blendAge[MORNING_PEAK]).toBeGreaterThanOrEqual(HOLD + 3);
-    // Built early on day 10, before its job starts, which then sees it.
+    // Built early in the next game day, before its job starts, which then sees it.
     while (state.tick % DAY >= START - 2) step(state);
     send(state, "BuildRoad", { from: BYPASS_NORTH, to: BYPASS_SOUTH, type: "avenue" });
     expect(state.tick % DAY).toBeLessThan(START);
     expect(Array.from(state.traffic.blendAge)).toEqual([0, 0, 0, 0]);
     const bypass = straight(state, BYPASS_NORTH.x);
-    // Day 9's job, in flight, lands on day 10 without it.
+    // The day before's job, in flight, lands without it.
     morningLanding(state);
     expect(roadLoad(state, bypass)).toBe(0);
-    // The jobs of days 10, 11 and 12, which land by day 13.
+    // The jobs of the day it was built and the two after, which land by the third day after.
     for (let d = 0; d < 3; d++) morningLanding(state);
     expect(Math.floor(state.tick / DAY) - Math.floor(state.traffic.blendFrom / DAY)).toBe(3);
     const byDay13 = roadLoad(state, bypass);
-    for (let d = 0; d < 12; d++) morningLanding(state);
+    // Settled: a month on, the floor's moves left well under the tenth of capacity a day they started at.
+    for (let d = 0; d < 30; d++) morningLanding(state);
     const settled = roadLoad(state, bypass);
     expect(settled).toBeGreaterThan(0.5);
     expect(byDay13 / settled, `${byDay13.toFixed(3)} of ${settled.toFixed(3)}`).toBeGreaterThan(0.75);

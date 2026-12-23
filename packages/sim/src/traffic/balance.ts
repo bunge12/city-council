@@ -249,7 +249,8 @@ function isPowerOfTwoStep(v: unknown): boolean {
 function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): string[] {
   return [
     ...valueProblems(a["blendShare"], { min: 0, max: 1, aboveMin: true }, "assignment.blendShare"),
-    ...valueProblems(a["blendHold"], { min: 0, max: 1000, whole: true }, "assignment.blendHold"),
+    // At least 1, so the first pass after a road change blends at the starting share.
+    ...valueProblems(a["blendHold"], { min: 1, max: 1000, whole: true }, "assignment.blendHold"),
     // Above 0, so a pass always moves the figures, and at most the starting share, which the share only shrinks from.
     ...valueProblems(a["blendFloor"], { min: 0, max: (a["blendShare"] as { value?: number } | undefined)?.value ?? 1, aboveMin: true }, "assignment.blendFloor"),
     // Not the day's first tick: a stamp of 0 means a segment no command has touched, which must read older than the first job's start.

@@ -228,7 +228,7 @@ function TrafficBlend() {
           </li>
         ))}
       </ul>
-      <span>{from < 0 ? "No road change since the city was opened from an older save" : `Last started again by a road change on tick ${from}`}</span>
+      <span>{from < 0 ? "No road change recorded: none built yet, or none since an older save was opened" : `Last started again by a road change on tick ${from}`}</span>
     </div>
   );
 }
