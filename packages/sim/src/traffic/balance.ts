@@ -75,9 +75,8 @@ export interface TrafficBalance {
     shoppingPerHousehold: SourcedValues<WealthLevel>;
     /** People in a household, for a pop larger than one: it shops as its people over this many households (#476). */
     peoplePerHousehold: SourcedValue;
-    freightPerJob: SourcedValues<"factory" | "office">;
-    /** The share of a workplace's freight that goes to the outside connections, the rest to shops (#476). */
-    freightOutsideShare: SourcedValue;
+    /** An office's freight trips a day a person working there, all to shops. Factories and plants ship what the daily balance moves (`chain`, M5.7-07). */
+    freightPerJob: SourcedValues<"office">;
     peoplePerCar: SourcedValues<"commute" | "shopping">;
   };
   /** The BPR curve, t = t0 x (1 + alpha x (v/c)^beta), with beta 4. */
@@ -213,13 +212,12 @@ function tripProblems(t: Record<string, unknown>): string[] {
   return [
     ...valueProblems(t["commutesPerWorker"], RATE, "trips.commutesPerWorker"),
     ...valuesProblems(t["shoppingPerHousehold"], WEALTH_LEVELS, RATE, "trips.shoppingPerHousehold"),
-    ...valuesProblems(t["freightPerJob"], ["factory", "office"], RATE, "trips.freightPerJob"),
+    ...valuesProblems(t["freightPerJob"], ["office"], RATE, "trips.freightPerJob"),
     // A car carries at least its driver.
     ...valuesProblems(t["peoplePerCar"], ["commute", "shopping"], { min: 1 }, "trips.peoplePerCar"),
     // A household holds at least one person.
     ...valueProblems(t["peoplePerHousehold"], { min: 1 }, "trips.peoplePerHousehold"),
-    ...valueProblems(t["freightOutsideShare"], { min: 0, max: 1 }, "trips.freightOutsideShare"),
-    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "peoplePerHousehold", "freightPerJob", "freightOutsideShare", "peoplePerCar"], "trips"),
+    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "peoplePerHousehold", "freightPerJob", "peoplePerCar"], "trips"),
   ];
 }
 

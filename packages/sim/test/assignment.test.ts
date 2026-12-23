@@ -43,17 +43,17 @@ function emptyClass(): ClassTrips {
 
 /** A trip table of commutes alone. */
 function commutes(c: ClassTrips): TripTable {
-  return { commute: c, shopping: emptyClass(), freight: emptyClass(), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
 }
 
 /** A trip table of freight alone. */
 function freightOnly(c: ClassTrips): TripTable {
-  return { commute: emptyClass(), shopping: emptyClass(), freight: c, droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: emptyClass(), shopping: emptyClass(), freight: c, freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
 }
 
 /** A trip table of shopping alone, with `unserved` cars a day in thousandths that found no shop. */
 function shoppingOnly(c: ClassTrips, unserved = 0): TripTable {
-  return { commute: emptyClass(), shopping: c, freight: emptyClass(), droppedCars: new Float64Array(3), unservedCars: Float64Array.of(0, unserved, 0) };
+  return { commute: emptyClass(), shopping: c, freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: Float64Array.of(0, unserved, 0) };
 }
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */
@@ -163,7 +163,10 @@ describe("assignment on a hand-built network (#477)", () => {
     // In state by zone and period: only the morning peak's; another zone ships nothing.
     expect(state.traffic.freightFree[from * P + MORNING]).toBe(work.output.freightFree[from]);
     expect(state.traffic.freightFree[from * P + 1]).toBe(0);
-    expect(zoneFreightDelay(state.traffic, from + 1)).toBe(1);
+    // The zone that receives it reads the same delay (M5.7-07), and a zone that ships and receives nothing none.
+    expect(work.output.freightCongested[from + 1]).toBe(work.output.freightCongested[from]);
+    expect(zoneFreightDelay(state.traffic, from + 1)).toBe(zoneFreightDelay(state.traffic, from));
+    expect(zoneFreightDelay(state.traffic, from + 2)).toBe(1);
     // Commutes alone carry no freight to time.
     expect(day(state, commutes(onePair(from, trafficZoneAt(375, 125), 9000))).output.freightFree[from]).toBe(0);
   });

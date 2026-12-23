@@ -120,7 +120,10 @@ async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<vo
  * the street and district bands light it on the road surface, at Low as at
  * Balanced. On the development container Balanced put 82,581, 203,657 and
  * 975 there at 1280 by 800, and Low the same to a pixel (#657); at 960 by 600
- * Low put 46,625, 114,937 and 467, and Balanced 46,854, 115,945 and 467 (#769). Zoning from the city band
+ * Low put 46,625, 114,937 and 467, and Balanced 46,854, 115,945 and 467 (#769). Since freight comes from the
+ * daily balance (#949), the town of offices and homes trades nothing and its offices' freight goes only to shops,
+ * which it has none of, so the avenue in from the stub carries no traffic and only the link avenue between the
+ * districts is coloured: 133 pixels at Low and at Balanced, so traffic must put at least 100. Zoning from the city band
  * and traffic from the district band put none there at either preset, so
  * they are not counted: Balanced matching Low's none checks nothing, and
  * each view costs seconds of rendering on a slow runner (#737).
@@ -128,7 +131,7 @@ async function attach(testInfo: TestInfo, name: string, png: Buffer): Promise<vo
 const OVERLAYS = [
   { name: "zoning", toggle: (page: Page) => page.keyboard.press("k"), on: "zoning", heights: [900], least: 20_000 },
   { name: "land value", toggle: async (page: Page) => (await overlayButton(page, "landValue")).click(), on: "landValue", heights: [900, 3200], least: 20_000 },
-  { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", heights: [3200], least: 300 },
+  { name: "traffic", toggle: (page: Page) => page.keyboard.press("Digit7"), on: "traffic", heights: [3200], least: 100 },
 ] as const;
 
 /**

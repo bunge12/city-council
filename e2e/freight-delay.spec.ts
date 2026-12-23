@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { ROAD_TYPES, TIME_BALANCE, cityFreightDelay, createState, creditMilestones, generateTerrain, heightAt, step, submit, type Command, type SimState } from "../packages/sim/src/index";
+import { ROAD_TYPES, TIME_BALANCE, TRAFFIC_BALANCE, cityFreightDelay, createState, creditMilestones, generateTerrain, heightAt, step, submit, type Command, type SimState } from "../packages/sim/src/index";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 import { frames, openCity, settle } from "./helpers";
 
@@ -13,8 +13,11 @@ import { frames, openCity, settle } from "./helpers";
 // grown for a month with every bar held full. The town is small, so the
 // avenue's capacity is cut, while it is built in Node, to what a city's
 // traffic would leave its freight: the factories' freight to the
-// connection crawls along it. It then runs three game weeks on its own
-// bars, so they read the delay, and opens paused.
+// connection crawls along it. Its plants and factories would come near to
+// supplying its shops and each other, and send little over the avenue
+// (M5.7-07), so while it is built they make three times what the chain
+// gives a job, and export the rest. It then runs three game weeks on its
+// own bars, so they read the delay, and opens paused.
 
 const SEED = 2026;
 const DAY = TIME_BALANCE.ticksPerDay;
@@ -56,6 +59,10 @@ function buildCity(): SimState {
   if (!avenue) throw new Error("no avenue");
   const capacity = avenue.capacityPerLane;
   avenue.capacityPerLane = 0.1;
+  const rates = TRAFFIC_BALANCE.chain.perJob.values;
+  const made = { plantMakes: rates.plantMakes, factoryMakes: rates.factoryMakes };
+  rates.plantMakes = 3 * made.plantMakes;
+  rates.factoryMakes = 3 * made.factoryMakes;
   try {
     holdDemand(FULL_DEMAND, () => {
       for (let k = 0; k < 30 * DAY; k++) step(state);
@@ -63,6 +70,7 @@ function buildCity(): SimState {
     for (let k = 0; k < 21 * DAY; k++) step(state);
   } finally {
     avenue.capacityPerLane = capacity;
+    Object.assign(rates, made);
   }
   apply(state, "SetSpeed", { speed: 0 });
   return state;

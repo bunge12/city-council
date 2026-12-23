@@ -371,7 +371,9 @@ describe("routing long trips by group (#478)", () => {
     const expected = new Float64Array(pass.length);
     let near = 0;
     let long = 0;
-    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+    let imports = 0;
+    // Freight's rows go on past the zones', for its imports from the outside connections.
+    for (let o = 0; o < work.table.freight.first.length - 1; o++) {
       const cars = new Map<number, number>();
       for (const c of TRIP_CLASSES) {
         const t = work.table[c];
@@ -379,7 +381,8 @@ describe("routing long trips by group (#478)", () => {
       }
       for (const [d, c] of cars) {
         if (d === o || c === 0) continue;
-        if (nearTrip(work, o, d)) near++;
+        if (o >= OUTSIDE_DESTINATION) imports++;
+        else if (nearTrip(work, o, d)) near++;
         else long++;
         // Each segment in the direction the route drives it (#568): from the node before it.
         const route = pairRoute(work, cost, o, d);
@@ -392,6 +395,7 @@ describe("routing long trips by group (#478)", () => {
     // Both kinds are in the town: its own streets near, the outside connection's stub long.
     expect(near).toBeGreaterThan(0);
     expect(long).toBeGreaterThan(0);
+    expect(imports).toBeGreaterThan(0);
     // Trips inside one zone go on its own streets, apart from any route: take them out of the pass.
     const inside = new Float64Array(pass.length);
     for (let o = 0; o < TRAFFIC_ZONES; o++) {
@@ -411,6 +415,39 @@ describe("routing long trips by group (#478)", () => {
     // The pass is by edge, `2 * seg` from A to B and `2 * seg + 1` back.
     expect(pass.length % 2).toBe(0);
     for (let e = 0; e < pass.length; e++) expect((pass[e] ?? 0) - (inside[e] ?? 0), `edge ${e}`).toBeCloseTo(expected[e] ?? 0, 6);
+  });
+
+  it("loads an import onto the connection's stub inbound and an export outbound (M5.7-07)", () => {
+    const state = cloneState(town);
+    const r = state.roads;
+    const work = prepareAssignment(assignmentInput(state, [MORNING]));
+    const o = work.zones.buildingZone.find((z, id) => z >= 0 && (state.buildings.flags[id] ?? 0) !== 0) as number;
+    // The north connection, whose stub the town's street starts from.
+    const c = state.connections.reduce((best, n, k) => (Math.hypot((r.nodeX[n] ?? 0) - STUB.x, (r.nodeZ[n] ?? 0) - STUB.z) < Math.hypot((r.nodeX[state.connections[best] ?? 0] ?? 0) - STUB.x, (r.nodeZ[state.connections[best] ?? 0] ?? 0) - STUB.z) ? k : best), 0);
+    const node = state.connections[c] ?? -1;
+    const stub = [...Array(r.segFlags.length).keys()].find((s) => isSegment(r, s) && (r.segA[s] === node || r.segB[s] === node)) ?? -1;
+    expect(stub).toBeGreaterThanOrEqual(0);
+    // By edge, `2 * seg + dir`: away from the connection's node is in.
+    const inward = 2 * stub + (r.segA[stub] === node ? 0 : 1);
+    const outward = 2 * stub + (r.segA[stub] === node ? 1 : 0);
+    /** The freight table holding one pair, `loads` thousandths in every period. */
+    const one = (from: number, to: number, loads: number): typeof work.table => {
+      const rows = TRAFFIC_ZONES + state.connections.length;
+      const first = new Int32Array(rows + 1);
+      for (let z = from + 1; z <= rows; z++) first[z] = 1;
+      const none = { first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) };
+      return { commute: none, shopping: none, freight: { first, to: Int32Array.of(to), cars: new Uint32Array(P).fill(loads) }, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+    };
+    work.table = one(OUTSIDE_DESTINATION + c, o, 7000);
+    const imported = passOf(work).freight;
+    expect(imported[inward]).toBe(7000);
+    expect(imported[outward]).toBe(0);
+    // The zone that receives it times it: its delay reads inbound freight.
+    expect(work.output.freightFree[o]).toBeGreaterThan(0);
+    work.table = one(o, OUTSIDE_DESTINATION + c, 5000);
+    const exported = passOf(work).freight;
+    expect(exported[outward]).toBe(5000);
+    expect(exported[inward]).toBe(0);
   });
 
   it("starts a long trip's route at its own zone and ends it at its destination", () => {

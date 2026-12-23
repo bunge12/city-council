@@ -49,12 +49,27 @@ import { LOAD_UNITS, TRADE_FIGURES, TRADE_FLOWS, type TradeFlow } from "./trade-
 import { findShops, nearest, onPiece, peopleWorking, piecesOf, shopZonesOf, travelZonesOf, weighed, zonePiecesOf, type TripsInput, type ZonePieces } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, type TrafficZones } from "./zones";
 
-/** What the balance gives: each zone's figures, and the city's, laid out as trade-figures.ts says. */
+/**
+ * One thing's loads from makers in the city to takers in it: by link, the
+ * maker's zone, the taker's zone and the loads a day in whole thousandths,
+ * none of them 0. In the order the balance settles them: by taker zone,
+ * then maker zone, both ascending. A zone's own makers are a link from it
+ * to itself.
+ */
+export interface TradeLinks {
+  from: Int32Array;
+  to: Int32Array;
+  loads: Float64Array;
+}
+
+/** What the balance gives: each zone's figures, and the city's, laid out as trade-figures.ts says, and the loads between zones that the trip table carries as freight (trips.ts, M5.7-07). */
 export interface TradeBalance {
   /** By zone, `TRADE_FIGURES` each (`tradeIndex`). */
   zones: Float64Array;
   /** The city's: every zone's added up. */
   totals: Float64Array;
+  /** By thing in `TRADE_GOODS` order: its loads from makers to takers in the city. Each zone's `local` is its links in added up, and its `supplied` its links out. */
+  links: TradeLinks[];
 }
 
 /** A building type's place in the chain. */
@@ -94,7 +109,7 @@ interface Reach {
  * both in whole thousandths, local first, then trade. Writes the thing's
  * eight figures of each zone into `out` from `offset` on.
  */
-function settle(reach: Reach, made: Float64Array, need: Float64Array, out: Float64Array, offset: number): void {
+function settle(reach: Reach, made: Float64Array, need: Float64Array, out: Float64Array, offset: number): TradeLinks {
   const B = TRAFFIC_BALANCE;
   const makers: number[] = [];
   for (let z = 0; z < TRAFFIC_ZONES; z++) if ((made[z] ?? 0) > 0) makers.push(z);
@@ -154,9 +169,17 @@ function settle(reach: Reach, made: Float64Array, need: Float64Array, out: Float
     pairGot[k] = (pairGot[k] ?? 0) + more;
     left[m] = rest - more;
   }
+  const linkFrom: number[] = [];
+  const linkTo: number[] = [];
+  const linkLoads: number[] = [];
   for (let k = 0; k < pairAsk.length; k++) {
     const m = pairMaker[k] ?? 0;
     const got = pairGot[k] ?? 0;
+    if (got > 0) {
+      linkFrom.push(m);
+      linkTo.push(pairTaker[k] ?? 0);
+      linkLoads.push(got);
+    }
     const t = offset + (pairTaker[k] ?? 0) * TRADE_FIGURES;
     out[t + LOCAL] = (out[t + LOCAL] ?? 0) + got;
     const s = offset + m * TRADE_FIGURES;
@@ -180,6 +203,7 @@ function settle(reach: Reach, made: Float64Array, need: Float64Array, out: Float
       out[f + UNSOLD] = left;
     }
   }
+  return { from: Int32Array.from(linkFrom), to: Int32Array.from(linkTo), loads: Float64Array.from(linkLoads) };
 }
 
 /**
@@ -228,7 +252,7 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
   const figures = new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES);
   // Raw materials first: the goods a factory makes follow what it got.
   const materialsNeed = thousandths(factoryJobs, rates.factoryTakes);
-  settle(reach, thousandths(plantJobs, rates.plantMakes), materialsNeed, figures, 0);
+  const materials = settle(reach, thousandths(plantJobs, rates.plantMakes), materialsNeed, figures, 0);
   const goodsFull = thousandths(factoryJobs, rates.factoryMakes);
   const goodsMade = new Float64Array(TRAFFIC_ZONES);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
@@ -239,9 +263,9 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
     // Whole thousandths times whole thousandths stay exact, so a factory that got all it needs makes all it can.
     goodsMade[z] = want > 0 ? Math.floor((full * got) / want) : full;
   }
-  settle(reach, goodsMade, thousandths(shopJobs, rates.shopTakes), figures, FLOWS);
+  const goods = settle(reach, goodsMade, thousandths(shopJobs, rates.shopTakes), figures, FLOWS);
 
   const totals = new Float64Array(TRADE_FIGURES);
   for (let z = 0; z < TRAFFIC_ZONES; z++) for (let i = 0; i < TRADE_FIGURES; i++) totals[i] = (totals[i] ?? 0) + (figures[z * TRADE_FIGURES + i] ?? 0);
-  return { zones: figures, totals };
+  return { zones: figures, totals, links: [materials, goods] };
 }

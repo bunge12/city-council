@@ -2078,9 +2078,13 @@ describe("snapshots with a road network", () => {
     const beforeIndustryKind = { ...withoutLastIndustry(withTypes, 53), balance: "a85df77a741cf837" } as SimState;
     expect(digest(serialize(beforeIndustryKind))).toBe("28224:2ca51ee40b1a0519");
     expect(digest(serializeDetached(beforeIndustryKind))).toBe("28200:384f212daf0b3ef1");
+    // Freight trips from the balance (#949) moved it again, with traffic.json's freight rates: with #948's stamp put back, the bytes are main's.
+    const beforeFreightTrips = { ...withTypes, balance: "284605784577cf8f" } as SimState;
+    expect(digest(serialize(beforeFreightTrips))).toBe("28272:c165f8afe46f82e5");
+    expect(digest(serializeDetached(beforeFreightTrips))).toBe("28248:da81e481f3678279");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("28272:c165f8afe46f82e5");
-    expect(digest(serializeDetached(withTypes))).toBe("28248:da81e481f3678279");
+    expect(digest(serialize(withTypes))).toBe("28272:654a07b2487687b2");
+    expect(digest(serializeDetached(withTypes))).toBe("28248:904561a66c2dde4b");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

@@ -53,6 +53,8 @@ async function askAboutTrips(): Promise<void> {
   }
   expect(pairs.size).toBeGreaterThan(0);
   expect(loaded.length).toBeGreaterThan(0);
+  // Imports start at an outside connection (M5.7-07): the copy routes them as the sim does too.
+  expect([...pairs.values()].some(([o]) => o >= OUTSIDE_DESTINATION), "an import").toBe(true);
   const inSim = new AssignedRoutes(state);
   const onMirror = new AssignedRoutes(copy());
   for (const [o, d, period] of pairs.values()) {

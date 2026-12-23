@@ -230,7 +230,7 @@ export function zoneFreightDelay(traffic: Readonly<TrafficState>, zone: number):
   return free > 0 && congested > free ? congested / free : 1;
 }
 
-/** The city's freight delay (#480): every zone's freight time at congested times over its time at free-flow times, weighted by freight. 1 with none. */
+/** The city's freight delay (#480): every zone's freight time at congested times over its time at free-flow times, weighted by freight. 1 with none. A trip between two zones is in both, the one that ships it and the one that receives it (M5.7-07), so it weighs twice what an import or an export does. */
 export function cityFreightDelay(traffic: Readonly<TrafficState>): number {
   let congested = 0;
   let free = 0;

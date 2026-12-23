@@ -81,7 +81,7 @@ import { shopJobsByZone } from "../economy/tax";
 import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
-import { tradeOf } from "./trade";
+import { tradeOf, type TradeBalance } from "./trade";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -373,6 +373,8 @@ export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64A
 export interface AssignmentWork extends Router {
   input: RoutedInput;
   table: TripTable;
+  /** The day's balance the table's freight came from, where the table was built here: null in a part on another worker, which is handed the table. */
+  trade: TradeBalance | null;
   /** By zone: its own streets are `ownFirst[z]` up to `ownFirst[z + 1]` in `ownSeg`, ascending, each with its share of the zone's length. */
   ownFirst: Int32Array;
   ownSeg: Int32Array;
@@ -388,7 +390,9 @@ export interface AssignmentWork extends Router {
 export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }): AssignmentWork {
   const input = routedFigures(given);
   const zones = built?.zones ?? tripZonesOf(input);
-  const table = built?.table ?? tripsOf(input, zones);
+  // The freight comes from the day's balance, worked out once here for both.
+  const trade = built ? null : tradeOf(input, zones);
+  const table = built?.table ?? tripsOf(input, zones, trade ?? undefined);
   const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
   const delay = junctionDelays(input as unknown as RoadNetwork);
@@ -438,6 +442,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     ...routerOf(input, zones, delay),
     input,
     table,
+    trade,
     ownFirst,
     ownSeg: Int32Array.from(own),
     ownShare: Float64Array.from(share),
@@ -488,10 +493,10 @@ function zoneOfDestination(work: Router, d: number): number {
   return d >= OUTSIDE_DESTINATION ? (work.connectionZone[d - OUTSIDE_DESTINATION] ?? NO_ZONE) : d;
 }
 
-/** Whether destination `d` is near origin zone `o`: within `nearZones` zones of it along both axes. */
+/** Whether destination `d` is near origin zone `o`: within `nearZones` zones of it along both axes. A trip from an outside connection is routed from it alone, and is never near. */
 export function nearTrip(work: Router, o: number, d: number): boolean {
   const z = zoneOfDestination(work, d);
-  if (z === NO_ZONE) return false;
+  if (z === NO_ZONE || o >= OUTSIDE_DESTINATION) return false;
   const dr = Math.floor(z / TRAFFIC_ZONES_PER_SIDE) - Math.floor(o / TRAFFIC_ZONES_PER_SIDE);
   const dc = (z % TRAFFIC_ZONES_PER_SIDE) - (o % TRAFFIC_ZONES_PER_SIDE);
   const r = TRAFFIC_BALANCE.assignment.nearZones.value;
@@ -708,6 +713,29 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
     }
     if (anyLong) walker.done?.(search);
   }
+  // 3. Imports (M5.7-07): each outside connection's trips, by one search from its node as a truck arrives there.
+  for (let c = 0; c < input.connections.length; c++) {
+    const node = input.connections[c] ?? NONE;
+    const row = originRow(work, OUTSIDE_DESTINATION + c, period, scratch);
+    if (node === NONE || row.to.length === 0) continue;
+    startAtConnection(local, node);
+    for (const d of row.to) if (d < OUTSIDE_DESTINATION) local.aimAt(input, zones, d);
+    local.go(work.rows, cost);
+    walker.searched?.(local);
+    for (let k = 0; k < row.to.length; k++) {
+      const d = row.to[k] ?? 0;
+      if (d >= OUTSIDE_DESTINATION) continue;
+      const arrive = arrivalNode(local, zones, input, d);
+      if (arrive !== NONE) walker.route(OUTSIDE_DESTINATION + c, d, row.cars[k] ?? 0, row.freight[k] ?? 0, local, arrive, null, NONE);
+    }
+    walker.done?.(local);
+  }
+}
+
+/** Begins `search` from an outside connection's node, at no start time: where an import arrives on the map. */
+function startAtConnection(search: ZoneSearch, node: number): void {
+  search.begin();
+  search.start(node, 0);
 }
 
 /**
@@ -753,14 +781,21 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
         }
       }
     },
-    route: (o, _d, cars, freight, local, node, group, arrive) => {
+    route: (o, d, cars, freight, local, node, group, arrive) => {
       local.load(node, cars, freight);
       group?.load(arrive, cars, freight);
       if (freight === 0) return;
       const atTimes = local.stepsTo(node) + (group ? group.stepsTo(arrive) : 0);
       const atFree = local.freeStepsTo(node, segFree, work.delay) + (group ? group.freeStepsTo(arrive, segFree, work.delay) : 0);
-      congested[o] = (congested[o] ?? 0) + freight * atTimes;
-      free[o] = (free[o] ?? 0) + freight * atFree;
+      // The zone that ships it and the zone that receives it, each where it is a zone (M5.7-07).
+      if (o < TRAFFIC_ZONES) {
+        congested[o] = (congested[o] ?? 0) + freight * atTimes;
+        free[o] = (free[o] ?? 0) + freight * atFree;
+      }
+      if (d < TRAFFIC_ZONES) {
+        congested[d] = (congested[d] ?? 0) + freight * atTimes;
+        free[d] = (free[d] ?? 0) + freight * atFree;
+      }
     },
     done: (search) => search.carry(pass, passFreight),
   });
@@ -822,6 +857,16 @@ export interface PairRoute {
 export function pairRoute(router: Router, cost: Float64Array, origin: number, destination: number): PairRoute | null {
   const { graph, zones, search, local, rows } = router;
   if (destination === origin) return null;
+  if (origin >= OUTSIDE_DESTINATION) {
+    // An import, from its connection's node alone, as `routePairs` routes it.
+    const start = graph.connections[origin - OUTSIDE_DESTINATION] ?? NONE;
+    if (start === NONE || destination >= OUTSIDE_DESTINATION) return null;
+    startAtConnection(local, start);
+    local.aimAt(graph, zones, destination);
+    local.go(rows, cost);
+    const node = arrivalNode(local, zones, graph, destination);
+    return node === NONE ? null : { ...local.routeTo(node), steps: local.stepsTo(node) };
+  }
   const alone = (): PairRoute | null => {
     local.begin();
     local.startFrom(zones, origin);
@@ -874,7 +919,7 @@ export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick
  * the copy is whole: never in a part on another worker.
  */
 export function countTrade(work: AssignmentWork): void {
-  const { zones, totals } = tradeOf(work.input, work.zones);
+  const { zones, totals } = work.trade ?? tradeOf(work.input, work.zones);
   work.output.trade = zones;
   work.output.tradeTotals = totals;
 }
@@ -957,6 +1002,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     for (const c of TRIP_CLASSES) for (const key of CLASS_FIELDS) shared[`${c}.${key}`] = table[c][key].slice();
     shared["table.droppedCars"] = table.droppedCars.slice();
     shared["table.unservedCars"] = table.unservedCars.slice();
+    shared["table.freightMaterials"] = table.freightMaterials.slice();
     for (const key of PERIOD_FIGURES) shared[`in.${key}`] = pickPeriods(input[key], n, ks, 2);
     shared["in.start"] = input.start.slice();
     shared["in.periods"] = Float64Array.from(ks, (k) => input.periods[k] ?? 0);
@@ -970,7 +1016,12 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     for (const key of LEFT_OUT) input[key] = new Uint8Array(0);
     const zones = Object.fromEntries(ZONE_FIELDS.map((key) => [key, arrays[`zones.${key}`]])) as unknown as TrafficZones;
     const classes = Object.fromEntries(TRIP_CLASSES.map((c) => [c, Object.fromEntries(CLASS_FIELDS.map((key) => [key, arrays[`${c}.${key}`]]))])) as unknown as Record<(typeof TRIP_CLASSES)[number], ClassTrips>;
-    const table: TripTable = { ...classes, droppedCars: arrays["table.droppedCars"] as Float64Array, unservedCars: arrays["table.unservedCars"] as Float64Array };
+    const table: TripTable = {
+      ...classes,
+      freightMaterials: arrays["table.freightMaterials"] as Uint32Array,
+      droppedCars: arrays["table.droppedCars"] as Float64Array,
+      unservedCars: arrays["table.unservedCars"] as Float64Array,
+    };
     const work = prepareAssignment(input as unknown as RoutedInput, { zones, table });
     for (let k = 0; k < work.input.periods.length; k++) assignPeriod(work, k);
     const { output } = work;

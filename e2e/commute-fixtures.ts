@@ -1,8 +1,9 @@
 // The commute town of the statistics walkthrough (#485): on seed 2026 a
 // street runs from the north outside connection's stub to a grid of homes,
 // and an avenue runs `AVENUE_LENGTH` south from the homes to a grid of
-// offices, shops and factories, so every commute and every factory's
-// freight drives along it. Built in Node with commands, grown for a month
+// offices, shops and factories, so every commute drives along it, and the
+// freight its plants and factories trade through the connection
+// (M5.7-07). Built in Node with commands, grown for a month
 // with every bar held full, then run on its own bars to the next month's
 // sample on clear roads. The avenue's capacity is then cut, as a city's
 // traffic would leave it, for `congestedDays` game days, so the commutes

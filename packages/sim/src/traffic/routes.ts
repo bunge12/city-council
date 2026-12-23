@@ -53,7 +53,7 @@ import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePai
 import { roadTypeOf } from "../roads/types";
 import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
-import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
+import { NO_ZONE, buildTrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -77,13 +77,16 @@ function checkPeriod(period: unknown): string | null {
 
 /**
  * Null when `origin` to `destination` in `period` is a pair of zones `state`
- * can be asked about, or what is wrong with it. An origin is a traffic zone;
- * a destination a zone or `OUTSIDE_DESTINATION + k` for outside connection k.
+ * can be asked about, or what is wrong with it. Either end is a traffic
+ * zone or `OUTSIDE_DESTINATION + k` for outside connection k, an import
+ * starting at one (M5.7-07), but not both: no trip goes from one connection
+ * to another.
  */
 export function checkZonePair(state: Readonly<SimState>, origin: unknown, destination: unknown, period: unknown): string | null {
-  if (!whole(origin) || origin < 0 || origin >= TRAFFIC_ZONES) return `the origin must be a traffic zone from 0 to ${TRAFFIC_ZONES - 1}`;
   const most = OUTSIDE_DESTINATION + state.connections.length;
+  if (!whole(origin) || origin < 0 || origin >= most) return `the origin must be a traffic zone or an outside connection, from 0 to ${most - 1}`;
   if (!whole(destination) || destination < 0 || destination >= most) return `the destination must be a traffic zone or an outside connection, from 0 to ${most - 1}`;
+  if (origin >= OUTSIDE_DESTINATION && destination >= OUTSIDE_DESTINATION) return "the origin and the destination cannot both be outside connections";
   return checkPeriod(period);
 }
 

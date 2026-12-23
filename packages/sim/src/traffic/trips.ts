@@ -32,15 +32,23 @@
 //   (`jobWeight`). The share is the expected one, with no draw from the
 //   generator. Cars are trips over `peoplePerCar.shopping`, spread over the
 //   periods by `periods.share.shopping`.
-// - Freight. Each factory makes `freightPerJob.factory` trips a day for each
-//   person working there, and each office `freightPerJob.office`, almost
-//   none. `freightOutsideShare` of them go to the outside connections, split
-//   by the weight of the drive to each, and the rest to the shop zones,
-//   split as shopping is with freight's own longest drive. Each part goes
-//   where it goes or is counted, so a factory whose road reaches no outside
-//   connection ships only its shops' part (M4 made such a factory produce
-//   nothing; #480 reads its freight). A freight trip is one vehicle, spread
-//   over the periods by `periods.share.freight`.
+// - Freight (M5.7-07). Every flow of the day's balance (trade.ts) is
+//   freight, one trip for each truck load: raw materials from a zone of
+//   materials plants to a zone of factories, goods from a zone of factories
+//   to a zone of shops, exports from the zone that made them to an outside
+//   connection and imports from an outside connection to the zone that
+//   takes them. Exports and imports split between the connections the
+//   zone's road reaches by the weight of the drive to each, each share
+//   rounded down and the largest taking what that leaves. Each office
+//   makes `freightPerJob.office` trips a day for each person working
+//   there, almost none, outside the balance: they go to the shop zones,
+//   split as shopping is with freight's own longest drive, or are counted.
+//   A pair adds up every flow on it by the day, in whole thousandths, and
+//   then spreads the day over the periods by `periods.share.freight`, the
+//   period with the largest share taking what the rounding leaves, so the
+//   trips add up to the balance's flows exactly (`FreightLoads`). Each pair
+//   keeps the part of its loads that carries raw materials
+//   (`freightMaterials`); the rest carries goods.
 //
 // Jobs here are people working, not the jobs a building offers: a shop or a
 // factory nobody works at is closed, draws no shoppers and ships nothing.
@@ -58,8 +66,8 @@
 // (one-ways joining both ways, as in roads/outside.ts) holds a join of each
 // zone that buildings load onto (zones.ts). A trip with none, from a zone no
 // road joins or between pieces of road that do not meet, is dropped and
-// counted, by class, in cars a day (`droppedCars`). Shopping and freight
-// for shops from a zone a road joins, with no shop zone within the longest
+// counted, by class, in cars a day (`droppedCars`). Shopping and an
+// office's freight from a zone a road joins, with no shop zone within the longest
 // drive on its road, has nowhere to go: it is counted apart
 // (`unservedCars`), so a new town with no shops yet does not read as cut off. A trip inside one zone stays on the
 // zone's own row, for assignment to load onto the local streets.
@@ -69,7 +77,11 @@
 // car, whole numbers (`CAR_UNITS`). Each figure is rounded once from a sum
 // taken in a fixed order, so every host gives the same bytes and adds them
 // up the same. A freight destination of `TRAFFIC_ZONES + k` is outside
-// connection `k`. A pair whose four periods all round to nothing is left out.
+// connection `k`, and the freight table has a row for each connection after
+// the zones', its imports. A pair whose four periods all round to nothing is
+// left out. The balance's flows are joined by road by its own rules, so the
+// table drops none of its freight. A pair joined only against a one-way
+// has no route in assignment, an import as any other trip.
 //
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products, division and
 // `Math.floor`.
@@ -86,6 +98,8 @@ import { ROUTING_BALANCE } from "../roads/routing";
 import type { SimState } from "../state";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-times";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { LOAD_UNITS, TRADE_GOODS, tradeIndex } from "./trade-figures";
+import { tradeOf, type TradeBalance } from "./trade";
 import { NO_ZONE, STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, buildTrafficZonesFrom, zoneLotsOf, type TrafficZones } from "./zones";
 
 /** The classes of trip, each a table of its own. */
@@ -95,8 +109,11 @@ export type TripClass = (typeof TRIP_CLASSES)[number];
 /** A table's cars are whole thousandths of a car. */
 export const CAR_UNITS = 1000;
 
-/** A freight destination of `OUTSIDE_DESTINATION + k` is outside connection `k`. */
+/** A freight destination of `OUTSIDE_DESTINATION + k` is outside connection `k`, and so is a freight origin. */
 export const OUTSIDE_DESTINATION = TRAFFIC_ZONES;
+
+// A load of the daily balance is one freight trip, both in thousandths.
+if (LOAD_UNITS !== CAR_UNITS) throw new RangeError("trips: a load and a car must be counted in the same units");
 
 /** What `tripsInput` copies out of state: plain typed arrays, so it moves to a worker by transfer. */
 export interface TripsInput extends JobData {
@@ -148,7 +165,10 @@ export interface ClassTrips {
 export interface TripTable {
   commute: ClassTrips;
   shopping: ClassTrips;
+  /** Its rows go on past the zones': origin `OUTSIDE_DESTINATION + k` is outside connection `k`, whose trips are imports. */
   freight: ClassTrips;
+  /** By freight pair: of its loads a day, in thousandths, those that carry raw materials; the rest carry goods, an office's freight included (M5.7-07). */
+  freightMaterials: Uint32Array;
   /** By class in `TRIP_CLASSES` order: cars a day, in thousandths, with no route. */
   droppedCars: Float64Array;
   /** By class: cars a day, in thousandths, from a zone a road joins with no shop zone within the longest drive. A commute always has its workplace. */
@@ -209,10 +229,10 @@ export const SHIFT_WORK = Uint8Array.from(BUILDING_ZONE, (z) => (z === "industri
 /** By building type: its density. */
 const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
 
-/** By building type: freight trips a day for each person working there. */
-function freightRates(): Float64Array {
+/** By building type: an office's freight trips a day for each person working there, outside the daily balance; 0 for every other type. */
+function officeFreightRates(): Float64Array {
   const r = TRAFFIC_BALANCE.trips.freightPerJob.values;
-  return Float64Array.from(BUILDING_ZONE, (z) => (z === "industrial" ? r.factory : z === "office" ? r.office : 0));
+  return Float64Array.from(BUILDING_ZONE, (z) => (z === "office" ? r.office : 0));
 }
 
 /** `x` rounded to the nearest whole number, halves up; `x` is at least 0. */
@@ -416,6 +436,70 @@ function rowWriter(most: number): RowWriter {
   };
 }
 
+/**
+ * Freight by the day, as it is found, then laid out as a class's table. A
+ * pair's loads add up over every flow that puts some on it, in whole
+ * thousandths, which sum exactly in any order; then the day is spread over
+ * the periods by `share`, each period's part rounded down and the period
+ * with the largest share, the earlier on a tie, taking what that leaves.
+ * So a pair's periods add up to its day exactly and nothing rounds away.
+ */
+class FreightLoads {
+  private origin: number[] = [];
+  private dest: number[] = [];
+  private loads: number[] = [];
+  private materials: number[] = [];
+
+  /** Adds `loads` a day from `origin` to `dest`, both whole thousandths, `materials` of them raw materials. */
+  add(origin: number, dest: number, loads: number, materials: number): void {
+    if (!(loads > 0)) return;
+    this.origin.push(origin);
+    this.dest.push(dest);
+    this.loads.push(loads);
+    this.materials.push(materials);
+  }
+
+  /** The table, with rows for `origins` origins, and by pair its raw materials a day. */
+  table(origins: number, share: readonly number[]): { trips: ClassTrips; materials: Uint32Array } {
+    const { origin, dest, loads, materials } = this;
+    const n = origin.length;
+    // Every destination is below `origins`, so the key orders by origin, then destination.
+    const key = Float64Array.from({ length: n }, (_, i) => (origin[i] ?? 0) * origins + (dest[i] ?? 0));
+    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => (key[a] ?? 0) - (key[b] ?? 0) || a - b);
+    let largest = 0;
+    for (let p = 1; p < share.length; p++) if ((share[p] ?? 0) > (share[largest] ?? 0)) largest = p;
+    const first = new Int32Array(origins + 1);
+    const to: number[] = [];
+    const cars: number[] = [];
+    const carried: number[] = [];
+    let row = 0;
+    for (let i = 0; i < n; ) {
+      const k = key[order[i] ?? 0] ?? 0;
+      const o = origin[order[i] ?? 0] ?? 0;
+      const d = dest[order[i] ?? 0] ?? 0;
+      let day = 0;
+      let raw = 0;
+      for (; i < n && key[order[i] ?? 0] === k; i++) {
+        day += loads[order[i] ?? 0] ?? 0;
+        raw += materials[order[i] ?? 0] ?? 0;
+      }
+      while (row < o) first[++row] = to.length;
+      to.push(d);
+      carried.push(raw);
+      let given = 0;
+      const at = cars.length;
+      for (let p = 0; p < share.length; p++) {
+        const c = p === largest ? 0 : Math.floor(day * (share[p] ?? 0));
+        cars.push(c);
+        given += c;
+      }
+      cars[at + largest] = day - given;
+    }
+    while (row < origins) first[++row] = to.length;
+    return { trips: { first, to: Int32Array.from(to), cars: Uint32Array.from(cars) }, materials: Uint32Array.from(carried) };
+  }
+}
+
 // A shop zone's place in an origin's nearest, packed in one number so the
 // smaller is the nearer: its drive in seconds, then its straight distance in
 // zone sides squared, then its id. Each part fits its bits on the 48 by 48
@@ -598,7 +682,7 @@ export function tripZonesOf(input: TripsInput): TrafficZones {
  * `input`, which it does not change: the same input gives the same bytes on
  * every host and every run.
  */
-export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(input)): TripTable {
+export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(input), trade?: TradeBalance): TripTable {
   const B = TRAFFIC_BALANCE;
   const nodePiece = piecesOf(input);
   const zp = zonePiecesOf(zones, nodePiece);
@@ -726,8 +810,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (zone === NO_ZONE) droppedShopTrips += trips;
     else shopTrips[zone] = (shopTrips[zone] ?? 0) + trips;
   }
-  const freightRate = freightRates();
-  const freightTrips = new Float64Array(TRAFFIC_ZONES);
+  const freightRate = officeFreightRates();
+  const officeFreight = new Float64Array(TRAFFIC_ZONES);
   const shopWorkers = new Float64Array(TRAFFIC_ZONES);
   for (let id = 0; id < buildingFlags.length; id++) {
     if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
@@ -740,7 +824,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       dropped[2] = (dropped[2] ?? 0) + freight;
       continue;
     }
-    freightTrips[zone] = (freightTrips[zone] ?? 0) + freight;
+    officeFreight[zone] = (officeFreight[zone] ?? 0) + freight;
     if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
   }
   dropped[1] = droppedShopTrips / B.trips.peoplePerCar.values.shopping;
@@ -749,30 +833,20 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const travelOf = travelZonesOf(zones, input.nodeX, input.nodeZ);
   const shopZones = shopZonesOf(shopZoneList, travelOf);
 
-  // The outside connections: each one's piece of road and travel zone.
-  const { connections } = input;
-  const connectionPiece = Int32Array.from(connections, (n) => nodePiece[n] ?? NONE);
-  const connectionTravel = Int32Array.from(connections, (n) => travelZoneAt(input.nodeX[n] ?? 0, input.nodeZ[n] ?? 0));
-
   const keep = B.sparse.destinationsPerOrigin.value;
   const longest = B.sparse.longestDriveSeconds.values;
   const shoppingShare = PERIODS.map((p) => B.periods.share.shopping[p]);
-  const freightShare = PERIODS.map((p) => B.periods.share.freight[p]);
-  const outsideShare = B.trips.freightOutsideShare.value;
   const shopping = rowWriter(TRAFFIC_ZONES * keep);
-  const freight = rowWriter(TRAFFIC_ZONES * (keep + connections.length));
   const row: { dest: number; cars: number[] }[] = [];
-  const emit = (writer: RowWriter, o: number): void => {
-    for (const { dest, cars } of row) writer.add(o, dest, cars[0] ?? 0, cars[1] ?? 0, cars[2] ?? 0, cars[3] ?? 0);
-    row.length = 0;
-  };
+  // Freight goes by the day, in whole thousandths, and is spread over the periods once each pair has all of it.
+  const freightLoads = new FreightLoads();
 
   const shopNear = nearest(longest.shopping, keep);
   const cargoNear = nearest(longest.freight, keep);
   const unserved = new Float64Array(TRIP_CLASSES.length);
   for (let o = 0; o < TRAFFIC_ZONES; o++) {
     const trips = shopTrips[o] ?? 0;
-    const vehicles = freightTrips[o] ?? 0;
+    const vehicles = officeFreight[o] ?? 0;
     if (trips <= 0 && vehicles <= 0) continue;
     // A zone no road joins has no route anywhere; one with a road and no shop in reach has nowhere to go.
     const roaded = (zp.first[o + 1] ?? 0) > (zp.first[o] ?? 0);
@@ -783,51 +857,103 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       if (weight.some((w) => w > 0)) addSplit(row, dest, weight, cars, shoppingShare);
       else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
-      emit(shopping, o);
+      for (const { dest: d, cars: c } of row) shopping.add(o, d, c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0);
+      row.length = 0;
     }
-
     if (vehicles > 0) {
-      const shops = weighed(cargoNear, shopWorkers);
-      const outDest: number[] = [];
-      const outWeight: number[] = [];
-      const from = travelOf[o] ?? 0;
-      for (let k = 0; k < connections.length; k++) {
-        if (!onPiece(zp, o, connectionPiece[k] ?? NONE)) continue;
-        // Joined by road: the table's drive, or where it has none, the straight one.
-        const table = driveSeconds(input, from, connectionTravel[k] ?? 0);
-        const node = connections[k] ?? 0;
-        const seconds = table !== NO_ROUTE ? table : straightSeconds(zones.centreX[o] ?? 0, zones.centreZ[o] ?? 0, input.nodeX[node] ?? 0, input.nodeZ[node] ?? 0);
-        outDest.push(OUTSIDE_DESTINATION + k);
-        outWeight.push(jobWeight(seconds));
-      }
-      // Each part goes where it goes or is counted: a factory cut off from outside loses its outside share.
-      const outside = vehicles * outsideShare;
-      const toShop = vehicles - outside;
-      if (shops.weight.some((w) => w > 0)) addSplit(row, shops.dest, shops.weight, toShop, freightShare);
-      else if (roaded) unserved[2] = (unserved[2] ?? 0) + toShop;
-      else dropped[2] = (dropped[2] ?? 0) + toShop;
-      if (outWeight.length > 0) addSplit(row, outDest, outWeight, outside, freightShare);
-      else dropped[2] = (dropped[2] ?? 0) + outside;
-      emit(freight, o);
+      // An office's freight, outside the balance, all goes to its shops.
+      const { dest, weight } = weighed(cargoNear, shopWorkers);
+      let total = 0;
+      for (const w of weight) total += w;
+      if (total > 0) for (let i = 0; i < dest.length; i++) freightLoads.add(o, dest[i] ?? 0, round((vehicles * (weight[i] ?? 0) * CAR_UNITS) / total), 0);
+      else if (roaded) unserved[2] = (unserved[2] ?? 0) + vehicles;
+      else dropped[2] = (dropped[2] ?? 0) + vehicles;
     }
   }
+
+  // --- Freight from the daily balance (trade.ts, M5.7-07): every load a truck, so a load is a trip.
+  const { connections } = input;
+  const connectionPiece = Int32Array.from(connections, (n) => nodePiece[n] ?? NONE);
+  const connectionTravel = Int32Array.from(connections, (n) => travelZoneAt(input.nodeX[n] ?? 0, input.nodeZ[n] ?? 0));
+  const balance = trade ?? tradeOf(input, zones);
+  const outWeight = new Float64Array(connections.length);
+  /** Fills `outWeight` with the weight of the drive from zone `z` to each connection its road reaches, 0 for the rest; their sum. */
+  const weighConnections = (z: number): number => {
+    let total = 0;
+    const from = travelOf[z] ?? 0;
+    for (let k = 0; k < connections.length; k++) {
+      outWeight[k] = 0;
+      if (!onPiece(zp, z, connectionPiece[k] ?? NONE)) continue;
+      // Joined by road: the table's drive, or where it has none, the straight one.
+      const table = driveSeconds(input, from, connectionTravel[k] ?? 0);
+      const node = connections[k] ?? 0;
+      const seconds = table !== NO_ROUTE ? table : straightSeconds(zones.centreX[z] ?? 0, zones.centreZ[z] ?? 0, input.nodeX[node] ?? 0, input.nodeZ[node] ?? 0);
+      outWeight[k] = jobWeight(seconds);
+      total += outWeight[k] ?? 0;
+    }
+    return total;
+  };
+  const shares = new Float64Array(connections.length);
+  /** Splits `loads` over the connections by `outWeight`, whose sum is `total`: each share rounded down and the largest, the lower connection on a tie, taking what that leaves, so they add up to `loads`. */
+  const splitOutside = (loads: number, total: number): void => {
+    let given = 0;
+    let largest = -1;
+    for (let k = 0; k < connections.length; k++) {
+      const share = (outWeight[k] ?? 0) > 0 ? Math.floor((loads * (outWeight[k] ?? 0)) / total) : 0;
+      shares[k] = share;
+      given += share;
+      if ((outWeight[k] ?? 0) > 0 && (largest < 0 || share > (shares[largest] ?? 0))) largest = k;
+    }
+    if (largest >= 0) shares[largest] = (shares[largest] ?? 0) + (loads - given);
+  };
+  for (let g = 0; g < TRADE_GOODS.length; g++) {
+    const isMaterials = TRADE_GOODS[g] === "materials";
+    const links = balance.links[g];
+    if (links) {
+      for (let k = 0; k < links.loads.length; k++) {
+        const loads = links.loads[k] ?? 0;
+        freightLoads.add(links.from[k] ?? 0, links.to[k] ?? 0, loads, isMaterials ? loads : 0);
+      }
+    }
+    const good = TRADE_GOODS[g] ?? "goods";
+    for (let z = 0; z < TRAFFIC_ZONES; z++) {
+      const imported = balance.zones[tradeIndex(z, good, "imported")] ?? 0;
+      const exported = balance.zones[tradeIndex(z, good, "exported")] ?? 0;
+      if (imported <= 0 && exported <= 0) continue;
+      // The balance trades only where a road reaches a connection, so the weights are never all 0; were they, the loads are counted dropped.
+      const total = weighConnections(z);
+      if (!(total > 0)) {
+        dropped[2] = (dropped[2] ?? 0) + (imported + exported) / CAR_UNITS;
+        continue;
+      }
+      if (imported > 0) {
+        splitOutside(imported, total);
+        for (let k = 0; k < connections.length; k++) if ((shares[k] ?? 0) > 0) freightLoads.add(OUTSIDE_DESTINATION + k, z, shares[k] ?? 0, isMaterials ? (shares[k] ?? 0) : 0);
+      }
+      if (exported > 0) {
+        splitOutside(exported, total);
+        for (let k = 0; k < connections.length; k++) if ((shares[k] ?? 0) > 0) freightLoads.add(z, OUTSIDE_DESTINATION + k, shares[k] ?? 0, isMaterials ? (shares[k] ?? 0) : 0);
+      }
+    }
+  }
+  const { trips: freight, materials: freightMaterials } = freightLoads.table(TRAFFIC_ZONES + connections.length, PERIODS.map((p) => B.periods.share.freight[p]));
 
   dropped[1] = round((dropped[1] ?? 0) * CAR_UNITS);
   dropped[2] = round((dropped[2] ?? 0) * CAR_UNITS);
   for (let c = 0; c < unserved.length; c++) unserved[c] = round((unserved[c] ?? 0) * CAR_UNITS);
-  return { commute: commutes.done(), shopping: shopping.done(), freight: freight.done(), droppedCars: dropped, unservedCars: unserved };
+  return { commute: commutes.done(), shopping: shopping.done(), freight, freightMaterials, droppedCars: dropped, unservedCars: unserved };
 }
 
 /** Bytes the table's arrays hold. */
 export function tripTableBytes(table: TripTable): number {
-  let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength;
+  let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength + table.freightMaterials.byteLength;
   for (const c of TRIP_CLASSES) bytes += table[c].first.byteLength + table[c].to.byteLength + table[c].cars.byteLength;
   return bytes;
 }
 
 /** The table's arrays as one flat object, for a job's output or a byte comparison. */
 export function tripTableData(table: TripTable): JobData {
-  const data: JobData = { droppedCars: table.droppedCars, unservedCars: table.unservedCars };
+  const data: JobData = { droppedCars: table.droppedCars, unservedCars: table.unservedCars, freightMaterials: table.freightMaterials };
   for (const c of TRIP_CLASSES) {
     data[`${c}First`] = table[c].first;
     data[`${c}To`] = table[c].to;

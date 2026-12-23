@@ -408,7 +408,7 @@ function onePair(from: number, to: number, cars: number): ClassTrips {
 
 function commutes(c: ClassTrips): TripTable {
   const none = (): ClassTrips => ({ first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) });
-  return { commute: c, shopping: none(), freight: none(), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: none(), freight: none(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
 }
 
 function workOn(state: SimState, table: TripTable): AssignmentWork {
