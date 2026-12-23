@@ -2070,13 +2070,17 @@ describe("snapshots with a road network", () => {
     const beforeTradeBalance = { ...v52Shape, balance: "a882eb365ba4f4b3" } as SimState;
     expect(digest(serialize(beforeTradeBalance))).toBe("27568:05d7cb0c27f03a6d");
     expect(digest(serializeDetached(beforeTradeBalance))).toBe("27544:86b7214c6b6fdfbf");
-    // The grower's margin in buildings.json and the kind built last, version 54 (#948), moved it again: with the daily balance's stamp and version 53's shape put back, the bytes are those of the balance's first half.
-    const beforeIndustryKind = { ...withoutLastIndustry(withTypes, 53), balance: "218eef20ae7bd615" } as SimState;
-    expect(digest(serialize(beforeIndustryKind))).toBe("28224:a97d78ad0045285f");
-    expect(digest(serializeDetached(beforeIndustryKind))).toBe("28200:8abc84ce8727a962");
+    // Shift times for factory and plant commutes (#951) moved it again.
+    const beforeShifts = { ...withoutLastIndustry(withTypes, 53), balance: "218eef20ae7bd615" } as SimState;
+    expect(digest(serialize(beforeShifts))).toBe("28224:a97d78ad0045285f");
+    expect(digest(serializeDetached(beforeShifts))).toBe("28200:8abc84ce8727a962");
+    // The grower's margin in buildings.json and the kind built last, version 54 (#948), moved it again: with #951's stamp and version 53's shape put back, the bytes are main's.
+    const beforeIndustryKind = { ...withoutLastIndustry(withTypes, 53), balance: "a85df77a741cf837" } as SimState;
+    expect(digest(serialize(beforeIndustryKind))).toBe("28224:2ca51ee40b1a0519");
+    expect(digest(serializeDetached(beforeIndustryKind))).toBe("28200:384f212daf0b3ef1");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("28272:2810330f0fe06f0e");
-    expect(digest(serializeDetached(withTypes))).toBe("28248:0bb502ac6907b6aa");
+    expect(digest(serialize(withTypes))).toBe("28272:c165f8afe46f82e5");
+    expect(digest(serializeDetached(withTypes))).toBe("28248:da81e481f3678279");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
