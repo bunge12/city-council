@@ -223,8 +223,8 @@ export interface View {
   smoke(): SmokeStats | null;
   /** The trailers and containers drawn now in industrial yards (M5.7-16). */
   yardGoodsCounts(): { trailers: number; containers: number };
-  /** Buildings' jobs filled or their zones' trade figures changed: the trailers, containers and smoke follow them (M5.7-16). */
-  refreshFreight(): void;
+  /** Buildings' jobs filled in `chunks`, or every chunk's trade figures with none given, changed: the trailers, containers and smoke follow them (M5.7-16). */
+  refreshFreight(chunks?: readonly number[]): void;
   /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
   gpuTime(): GpuTimeReport;
   /**
@@ -951,8 +951,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     water: () => terrainRoot?.water.look() ?? null,
     smoke: () => terrainRoot?.smoke.stats() ?? null,
     yardGoodsCounts: () => terrainRoot?.yard.counts() ?? { trailers: 0, containers: 0 },
-    refreshFreight() {
-      terrainRoot?.yard.refresh();
+    refreshFreight(chunks) {
+      terrainRoot?.yard.refresh(chunks);
+      // The stacks of a building whose jobs filled went to or from none light or go out now, not at the next look round.
+      if (terrainRoot?.smoke.update(camera.position.x, camera.position.z, 0, true)) dirty = true;
     },
     gpuTime: () => gpuTimer.report(),
     gpuTrouble: () => [...gpuTrouble],

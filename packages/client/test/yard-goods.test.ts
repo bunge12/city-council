@@ -125,14 +125,19 @@ describe("a building's freight", () => {
     expect(buildingLoads(state(typeIndex("single-family-home")), 10, 0, 100, 100)).toBe(0);
   });
 
-  it("drops what its zone could not sell or get in a city cut off from the outside", () => {
+  it("drops what its zone could not sell, and makes goods only from the raw materials it got", () => {
     const trade = new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES);
     const zone = trafficZoneAt(100, 100);
     trade[tradeIndex(zone, "goods", "made")] = 4000;
     trade[tradeIndex(zone, "goods", "unsold")] = 3000;
     trade[tradeIndex(zone, "materials", "need")] = 2000;
-    trade[tradeIndex(zone, "materials", "unmet")] = 2000;
-    expect(buildingLoads(state(factory, trade), 10, 0, 100, 100)).toBeCloseTo(10 * rates.factoryMakes * 0.25, 9);
+    trade[tradeIndex(zone, "materials", "unmet")] = 1000;
+    expect(buildingLoads(state(factory, trade), 10, 0, 100, 100)).toBeCloseTo(10 * (rates.factoryMakes * 0.5 * 0.25 + rates.factoryTakes * 0.5), 9);
+    // A zone with a balance that made nothing and got nothing ships nothing: its factories stand idle for want of materials.
+    const none = new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES);
+    none[tradeIndex(zone, "materials", "need")] = 2000;
+    none[tradeIndex(zone, "materials", "unmet")] = 2000;
+    expect(buildingLoads(state(factory, none), 10, 0, 100, 100)).toBe(0);
   });
 });
 

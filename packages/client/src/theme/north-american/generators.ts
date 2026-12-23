@@ -993,7 +993,8 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking", me
   if (metal && yard && v.front === "doors") {
     const deep = Math.min(2.4, (lot.w / 2 - 1 - x1) * 0.4);
     loadingDock(b, x1, deep, z0 + 2, z1 - 2);
-    if (deep >= 1.2) yardGoods(b, x1 + deep, lot.w / 2 - 1, z0 + 2, z1 - 2);
+    // Only where the dock is drawn: `loadingDock` leaves out one too shallow or too short.
+    if (deep >= 1.2 && z1 - z0 - 4 >= 6) yardGoods(b, x1 + deep, lot.w / 2 - 1, z0 + 2, z1 - 2);
   } else if (metal) {
     // No yard: the trailers wait along the back wall, where the lot leaves room behind the shed.
     backTrailers(b, x0, x1, -lot.d / 2 + 1, z0);
