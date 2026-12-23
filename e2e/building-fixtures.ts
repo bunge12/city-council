@@ -95,8 +95,8 @@ export function finishConstruction(state: SimState): void {
   state.jobs = { ...state.jobs, flight: [] };
 }
 
-/** Where the pairs start, picked so every type finds a lot on the fixture's streets. */
-const PAIRS_FROM = 0;
+/** Where the pairs start, picked so every type finds a lot on the fixture's streets. From 0 the tank farm found none once the materials plants (M5.7-05) shared the I3 sides. */
+const PAIRS_FROM = 5;
 
 /** The zoned road fixture with buildings of every type along its streets. */
 export function builtFixtureCity(): { bytes: Buffer; state: SimState; counts: number[]; buildings: number } {

@@ -25,8 +25,8 @@ import {
 import { submit } from "./seen-ends";
 import { removeBuilding } from "../src/buildings/buildings";
 import { candidateSets } from "../src/buildings/candidates";
-import { grow } from "../src/buildings/grower";
-import { freeFrontage, lotOptions } from "../src/buildings/lots";
+import { grow, ofOneKind } from "../src/buildings/grower";
+import { freeFrontage, lotOptions, type Lot } from "../src/buildings/lots";
 import { segmentBuildings } from "../src/buildings/where";
 import { nextInt, seedRng } from "../src/rng";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
@@ -233,6 +233,48 @@ describe("density 2 and 3 strips", () => {
     const all = buildings(state);
     expect(all.length).toBe(1);
     expect(["low-tower", "high-tower"]).toContain(typeId(all[0]?.type ?? -1));
+  });
+});
+
+describe("materials plants and factories (M5.7-05)", () => {
+  holdEach();
+  it("picks plants by the share and factories otherwise where both fit, with one draw, and draws nothing where one kind fits", () => {
+    const rng = seedRng(SEED);
+    const lot = (id: string) => ({ type: BUILDING_TYPES.findIndex((t) => t.id === id) }) as Lot;
+    const both = [lot("small-factory"), lot("workshop"), lot("sawmill"), lot("gravel-yard")];
+    let plants = 0;
+    const draws = 10_000;
+    for (let k = 0; k < draws; k++) {
+      const kept = ofOneKind(rng, both);
+      expect(new Set(kept.map((l) => BUILDING_TYPES[l.type]?.makes)).size).toBe(1);
+      expect(kept.length).toBe(2);
+      if (BUILDING_TYPES[kept[0]?.type ?? 0]?.makes === "materials") plants++;
+    }
+    expect(Math.abs(plants / draws - BUILDINGS_BALANCE.plantShare)).toBeLessThan(0.02);
+    const before = rng.slice();
+    const factories = [lot("small-factory"), lot("workshop")];
+    expect(ofOneKind(rng, factories)).toBe(factories);
+    const homes = [lot("single-family-home"), lot("plex")];
+    expect(ofOneKind(rng, homes)).toBe(homes);
+    expect(rng).toEqual(before);
+  });
+
+  it("grows both on an industrial street left to grow, near the share, at every density", () => {
+    const state = street(60);
+    zone(state, "industrial", 1, 0, 20, 5, "both");
+    zone(state, "industrial", 2, 20, 20, 6, "both");
+    zone(state, "industrial", 3, 40, 20, 6, "both");
+    runDays(state, 40);
+    const all = buildings(state);
+    expect(all.length).toBeGreaterThan(30);
+    const plants = all.filter((b) => BUILDING_TYPES[b.type]?.makes === "materials");
+    expect(plants.length / all.length).toBeGreaterThan(0.3);
+    expect(plants.length / all.length).toBeLessThan(0.7);
+    for (const density of [1, 2, 3]) {
+      const here = all.filter((b) => b.density === density).map((b) => BUILDING_TYPES[b.type]?.makes);
+      expect(here, `I${density}`).toContain("materials");
+      expect(here, `I${density}`).toContain("goods");
+    }
   });
 });
 

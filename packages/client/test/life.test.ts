@@ -65,6 +65,31 @@ describe("where smoke and steam rise", () => {
   });
 });
 
+describe("materials plants' stacks and vents (M5.7-05)", () => {
+  const plants = BUILDING_TYPES.filter((t) => t.makes === "materials").map((t) => t.id);
+
+  it("gives every plant three models or more, and some smoke or steam to each type", () => {
+    expect(plants.length).toBeGreaterThanOrEqual(3);
+    for (const id of plants) {
+      expect(theme.modelCount(id), id).toBeGreaterThanOrEqual(3);
+      expect(spotsOf(id).some((m) => (m.spots?.length ?? 0) > 0), id).toBe(true);
+    }
+  });
+
+  it("lets smoke rise from the tops of stacks and steam from roof vents, nowhere low", () => {
+    for (const id of plants) {
+      for (const { spots } of spotsOf(id)) {
+        for (let k = 0; spots && k < spots.length; k += SMOKE_SPOT_STRIDE) {
+          const kind = spots[k + 3];
+          expect([SMOKE_KIND.smoke, SMOKE_KIND.steam], id).toContain(kind);
+          // A stack rises well over its hall; a vent stands on the hall's roof, a storey or more up.
+          expect(spots[k + 1] ?? 0, id).toBeGreaterThan(kind === SMOKE_KIND.smoke ? 15 : 5);
+        }
+      }
+    }
+  });
+});
+
 describe("the smoke layer's puffs", () => {
   /** One source in each of two chunks, in the world: x, height, z and kind. */
   const near = [CHUNK_SIZE * 10 + 5, 30, CHUNK_SIZE * 10 + 5, SMOKE_KIND.smoke];

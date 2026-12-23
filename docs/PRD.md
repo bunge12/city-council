@@ -590,8 +590,15 @@ Proposed in M2-09 as starting values, and marked `proposal` in `packages/sim/bal
 | C3 | Regional mall, on a through-lot | 9 to 12 wide, 7 to 12 deep | none |
 | I3 | Distribution centre, on a through-lot | 6 to 8 wide, 7 to 12 deep | none |
 | I3 | Heavy industrial plant, on a through-lot | 9 to 12 wide, 7 to 12 deep | none |
+| I1 | Gravel yard, a materials plant | 1 to 2 wide, 2 to 6 deep | none |
+| I1 | Sawmill, a materials plant | 3 to 4 wide, 2 to 4 deep | none |
+| I2 | Brickworks, a materials plant | 2 to 4 wide, 3 to 5 deep | none |
+| I2 | Recycling plant, a materials plant | 5 to 6 wide, 4 to 6 deep | none |
+| I3 | Cement works, a materials plant | 3 to 4 wide, 3 to 6 deep | none |
+| I3 | Smelter, a materials plant | 5 to 6 wide, 4 to 6 deep | none |
+| I3 | Steelworks, a materials plant, on a through-lot | 6 to 12 wide, 7 to 12 deep | none |
 
-The four through-lot types (M2-14) are proposals like the rest, added at the end of `buildings.json`, since a building stores its type by its place in that list.
+The four through-lot types (M2-14) are proposals like the rest, added at the end of `buildings.json`, since a building stores its type by its place in that list. The seven materials plants (M5.7-05) come after them, for the same reason, and are proposals too. A plant grows on the same lots as a factory of its density, so the rule that a lot's shape picks the type holds within one kind: the grower first picks plant or factory (see "The chain" under M5.7), then the shape picks the type. Every lot shape a factory takes, a plant of the same density takes too.
 
 #### Jobs per building
 
@@ -601,7 +608,7 @@ The four through-lot types (M2-14) are proposals like the rest, added at the end
 | --- | --- | --- | --- | --- |
 | Commercial | 1 per cell (one storey) | 2 per cell | 4 per cell | big-box centre 0.6, regional mall 1.5 |
 | Office | 3 per cell | 9 per cell | 35 per cell | none |
-| Industrial | 0.3 per cell | 0.5 per cell | 0.8 per cell | distribution centre 0.3, heavy plant 0.5 |
+| Industrial | 0.3 per cell | 0.5 per cell | 0.8 per cell | distribution centre 0.3, heavy plant 0.5, steelworks 0.4 |
 | Mixed | 0.8 per cell, shops below homes | 1.5 per cell | 6 per cell, shops and offices | none |
 
 So a corner store on a 1 × 1 lot has 1 job, a strip mall on 6 × 3 has 36, an office tower on 4 × 6 has 840, a small factory on 4 × 4 has 5, and a regional mall on 12 × 12 has 216. Residential types have none.
@@ -2247,6 +2254,8 @@ There are two things, raw materials and goods. Both are generic. There is no ore
 Offices stay out of the chain and keep their small freight figure.
 
 A materials plant is a new kind of industrial building in `buildings.json`, grown on the same industrial zone as a factory. The grower picks which to build from what the city is short of. A city that imports raw materials grows more plants, and a city that exports them grows more factories.
+
+Each type in `buildings.json` says what it `makes` and `takes`: a plant makes materials, a factory makes goods and takes materials, and a shop or mixed building takes goods. The eleven industrial types a city saved before M5.7 can hold all stay factories, and the seven plant types are appended, so no save changes and the snapshot version stays. Until the daily balance gives the grower the city's imports to choose by (M5.7-06), it builds a plant with the chance `plantShare` in `buildings.json`, a half, wherever a plant and a factory both fit, and a building that redevelops keeps its kind (M5.7-05).
 
 #### Local first, then trade
 

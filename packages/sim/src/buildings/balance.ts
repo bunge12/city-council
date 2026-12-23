@@ -31,7 +31,15 @@ export interface BuildingTypeBalance {
   oneHousehold?: boolean;
   /** True for a type that stands on a through-lot, two back-to-back strips joined (M2-14). Its depth is more than the zoning depth. */
   throughLot?: boolean;
+  /** What an industrial type makes (M5.7, PRD "The chain"): raw materials for a materials plant, goods for a factory. */
+  makes?: ChainGood;
+  /** What a type takes in: raw materials for a factory, goods for a shop or a mixed building. A plant takes nothing. */
+  takes?: ChainGood;
 }
+
+/** The two things the chain moves (M5.7): raw materials and goods, both generic. */
+export const CHAIN_GOODS = ["materials", "goods"] as const;
+export type ChainGood = (typeof CHAIN_GOODS)[number];
 
 /** The buildings balance file. */
 export interface BuildingsBalance {
@@ -43,6 +51,8 @@ export interface BuildingsBalance {
   growthPerDayMax: number;
   /** The most buildings one `BulldozeBuilding` may name (M2-11). */
   bulldozeMaxBuildings: number;
+  /** The chance the grower builds a materials plant where a plant and a factory both fit an industrial lot (M5.7-05). */
+  plantShare: number;
   /** For each kind of job, the share of its jobs at each education level (M3-01). */
   jobKinds: Record<JobKind, EducationShares>;
   /** For each zone id, densities 1 to 3 in order: the share of a building's jobs of each kind (M3-01). */
@@ -70,7 +80,31 @@ export interface BuildingType extends BuildingTypeBalance {
 }
 
 const FIELDS = ["id", "name", "zone", "density", "width", "depth", "residents", "jobsPerCell"] as const;
-const KNOWN = new Set<string>([...FIELDS, "proposal", "oneHousehold", "throughLot"]);
+const KNOWN = new Set<string>([...FIELDS, "proposal", "oneHousehold", "throughLot", "makes", "takes"]);
+
+/**
+ * What `zone` makes and takes in the chain (M5.7, PRD "The chain"):
+ * industry makes materials or goods, and a factory, which makes goods,
+ * takes materials; shops and mixed buildings take goods; homes and offices
+ * are outside it. Problems with a type's `makes` and `takes`, or none.
+ */
+function chainProblems(where: string, zone: unknown, makes: unknown, takes: unknown): string[] {
+  const errors: string[] = [];
+  const isGood = (v: unknown) => (CHAIN_GOODS as readonly unknown[]).includes(v);
+  if (makes !== undefined && !isGood(makes)) errors.push(`${where}.makes must be one of ${CHAIN_GOODS.join(", ")}`);
+  if (takes !== undefined && !isGood(takes)) errors.push(`${where}.takes must be one of ${CHAIN_GOODS.join(", ")}`);
+  if (zone === "industrial") {
+    if (makes === undefined) errors.push(`${where} is industrial and must say what it makes`);
+    else if (makes === "materials" && takes !== undefined) errors.push(`${where} makes materials and takes in nothing`);
+    else if (makes === "goods" && takes !== "materials") errors.push(`${where} makes goods and must take materials`);
+  } else if (zone === "commercial" || zone === "mixed") {
+    if (makes !== undefined) errors.push(`${where} is ${zone} and makes nothing`);
+    if (takes !== "goods") errors.push(`${where} is ${zone} and must take goods`);
+  } else if (makes !== undefined || takes !== undefined) {
+    errors.push(`${where} is outside the chain and makes and takes nothing`);
+  }
+  return errors;
+}
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
@@ -160,6 +194,7 @@ export function checkBuildingsBalance(data: unknown): string[] {
   if (!Number.isSafeInteger(perDayMax) || (perDayMax as number) < 1) errors.push("growthPerDayMax must be a whole number of at least 1");
   const most = data["bulldozeMaxBuildings"];
   if (!Number.isSafeInteger(most) || (most as number) < 1) errors.push("bulldozeMaxBuildings must be a whole number of at least 1");
+  if (!isShare(data["plantShare"])) errors.push("plantShare must be a number from 0 to 1");
   errors.push(...jobShareProblems(data));
   const deepest = ZONING_BALANCE.zoneDepthCells;
   const types = data["types"];
@@ -168,7 +203,7 @@ export function checkBuildingsBalance(data: unknown): string[] {
     return errors;
   }
   const ids = new Set<string>();
-  // Lot shapes taken, as "zone/density/width/depth", with the type that took each.
+  // Lot shapes taken, as "zone/density/kind/width/depth", with the type that took each: a plant may take a factory's.
   const shapes = new Map<string, string>();
   types.forEach((type: unknown, i) => {
     const where = `types[${i}]`;
@@ -178,7 +213,7 @@ export function checkBuildingsBalance(data: unknown): string[] {
     }
     for (const field of FIELDS) if (!(field in type)) errors.push(`${where}.${field} is missing`);
     for (const key of Object.keys(type)) if (!KNOWN.has(key) && !key.startsWith("_")) errors.push(`${where} has an unknown field "${key}"`);
-    const { id, name, zone, density, width, depth, residents, jobsPerCell, proposal, oneHousehold, throughLot } = type;
+    const { id, name, zone, density, width, depth, residents, jobsPerCell, proposal, oneHousehold, throughLot, makes, takes } = type;
     if (!isText(id)) errors.push(`${where}.id must be text`);
     else if (ids.has(id)) errors.push(`${where}.id "${id}" appears twice`);
     else ids.add(id);
@@ -213,13 +248,14 @@ export function checkBuildingsBalance(data: unknown): string[] {
     }
     if (proposal !== undefined && typeof proposal !== "boolean") errors.push(`${where}.proposal must be true or false`);
     if (oneHousehold !== undefined && typeof oneHousehold !== "boolean") errors.push(`${where}.oneHousehold must be true or false`);
+    if (zoneOk) errors.push(...chainProblems(where, zone, makes, takes));
     if (!zoneOk || !densityOk || !widthRange || !depthRange) return;
     for (let w = width[0]; w <= width[1]; w++) {
       for (let d = depth[0]; d <= depth[1]; d++) {
-        const key = `${zone as string}/${density as number}/${w}/${d}`;
+        const key = `${zone as string}/${density as number}/${String(makes ?? "")}/${w}/${d}`;
         const other = shapes.get(key);
         if (other !== undefined) {
-          errors.push(`${where} "${String(id)}" and "${other}" both take a ${w} x ${d} lot in ${zone as string} density ${density as number}`);
+          errors.push(`${where} "${String(id)}" and "${other}" both take a ${w} x ${d} lot in ${zone as string} density ${density as number}${makes === undefined ? "" : ` and make ${String(makes)}`}`);
         } else {
           shapes.set(key, String(id));
         }
@@ -260,6 +296,16 @@ for (const t of BUILDING_TYPES) {
   const byDensity = TYPES_BY_ZONE.get(t.zoneNumber) ?? new Map<number, readonly BuildingType[]>();
   TYPES_BY_ZONE.set(t.zoneNumber, byDensity);
   byDensity.set(t.density, Object.freeze([...(byDensity.get(t.density) ?? []), t]));
+}
+
+/** Whether a building of type `type`, by its place in the file, is a materials plant (M5.7-05). */
+export function isPlant(type: number): boolean {
+  return BUILDING_TYPES[type]?.makes === "materials";
+}
+
+/** Whether a building of type `type` is a factory: an industrial type that makes goods (M5.7-05). */
+export function isFactory(type: number): boolean {
+  return BUILDING_TYPES[type]?.makes === "goods";
 }
 
 /** The widest lot of any kind, in cells: how far along a strip the lot finder looks. */
