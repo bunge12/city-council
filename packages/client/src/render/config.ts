@@ -1924,6 +1924,16 @@ export const TRAFFIC_SCALE = {
   average: { days: 5, margin: 0.05 },
 } as const;
 
+/**
+ * The bottleneck list's entries on the map (M5.7-03): the stretch picked is
+ * marked by a wide ribbon in `colour` on the side of the road it is driven
+ * on, `widthPx` wide, `gapPx` off the centre line and `lift` metres above
+ * the road, so the way it is over capacity shows. A click on an entry moves
+ * the camera over it, `distancePerMetre` times its extent away and no
+ * nearer than `leastDistance` metres. Presentation only.
+ */
+export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0.6, opacity: 0.95, step: 25, leastDistance: 600, distancePerMetre: 1.4 } as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;

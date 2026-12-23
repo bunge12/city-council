@@ -8,6 +8,7 @@ import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficRoutes,
 import type { TrafficWay } from "../protocol/traffic-load";
 import { placeWhere, summariseTrips, type TripEnd } from "./traffic-trips";
 import { IconLabel, OVERLAY_ICONS } from "./icons";
+import { BottleneckButton } from "./Bottlenecks";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -25,7 +26,7 @@ export function formatShare(ratio: number): string {
 }
 
 /** A road type's name as the readouts give it: "Avenue", "One-way road". */
-function roadName(type: number): string {
+export function roadName(type: number): string {
   const shown = shownRoadType(type);
   // A custom type (#817) goes by the name its player gave it.
   if (shown && shown.index >= CUSTOM_TYPE_BASE) return shown.name;
@@ -93,6 +94,7 @@ export function TrafficLegend() {
           ? "Click a road to see where its traffic comes from and goes to."
           : "No traffic yet."}
       </p>
+      <BottleneckButton />
     </section>
   );
 }

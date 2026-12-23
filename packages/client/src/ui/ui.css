@@ -2701,3 +2701,77 @@ kbd {
   padding-left: 18px;
   color: var(--ink-soft);
 }
+
+/* The bottleneck list (M5.7-03): under the traffic legend, it gives up height before the legend does, and scrolls. */
+.traffic-legend .bottlenecks-open {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.bottleneck-list {
+  position: relative;
+  width: 260px;
+  min-height: 100px;
+  overflow-y: auto;
+  font-size: var(--text-sm);
+  flex-shrink: 1;
+}
+
+.bottleneck-list header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.bottleneck-list header h2 {
+  flex: 1 1 auto;
+}
+
+.bottleneck-list .refresh {
+  padding: 0 6px;
+  font-size: var(--text-sm);
+}
+
+.bottleneck-list .close {
+  min-width: 0;
+  padding: 0 6px;
+  line-height: 1.4;
+}
+
+.bottleneck-list ol {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: bottleneck;
+}
+
+.bottleneck-list li {
+  counter-increment: bottleneck;
+  margin: 2px 0;
+}
+
+.bottleneck-list li button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  text-align: left;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.bottleneck-list li button::before {
+  content: counter(bottleneck) ".";
+  min-width: 1.6em;
+  color: inherit;
+}
+
+.bottleneck-list li .what {
+  flex: 1 1 auto;
+}
+
+.bottleneck-list li .load {
+  white-space: nowrap;
+  font-weight: var(--weight-strong);
+}
