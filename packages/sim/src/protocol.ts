@@ -27,7 +27,7 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 48;
+export const PROTOCOL_VERSION = 49;
 
 // ---- Client to sim ----
 
@@ -378,7 +378,8 @@ export interface PlanRehearsalMessage {
 
 /**
  * The answer to an `AskSegmentTripsMessage`: `segmentTrips` on the sim's
- * state at `tick`, between two steps, or why it could not be asked.
+ * state at `tick`, between two steps, or why it could not be asked. Each
+ * pair's cars' worth, `load`, since M5.7-08 (protocol version 49).
  */
 export interface SegmentTripsMessage {
   v: typeof PROTOCOL_VERSION;
