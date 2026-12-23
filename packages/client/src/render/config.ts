@@ -1349,6 +1349,40 @@ export const CARS = {
   ],
   /** Screen pixels around a car a click still picks it within. */
   pickPixels: 10,
+  /**
+   * A road over capacity drawn as a queue (M5.7-04, #946). Spread evenly
+   * over a three hour peak, the trips on a two-lane street at 150% of
+   * capacity are about four cars per 100 m each way, where a real queue is
+   * about 14 per 100 m in each lane. From 100% of capacity upward the cars
+   * drawn on each way of a road rise from that even spread toward a full
+   * queue by `curve`, each standing for a real pop's trip. Where the trips
+   * given run out the queue stays short.
+   */
+  queue: {
+    /** Cars per 100 m in each lane of a full queue: a car's length and the gap behind it, about 7 m. */
+    perHundredMetres: 14,
+    /** The share of the way from the even spread to a full queue drawn at each load (volume over capacity), straight between the points: none at 100%, all at 300%. */
+    curve: [
+      [1, 0],
+      [1.5, 0.45],
+      [2, 0.75],
+      [3, 1],
+    ],
+    /** Most share of the preset's cap on drawn cars that queues take, filled first, worst load first. The cap does not rise. */
+    share: 0.6,
+    /** Most real metres a second any drawn car drives at least, so a road at three times capacity does not crawl at walking pace: the gap and junction rules make the queue stop and go. */
+    leastSpeed: 5,
+    /** Metres along its lane a car coming into a queue keeps from the car in front or behind, nose to nose: a car's length and the least gap, about 100 m over `perHundredMetres`. */
+    clear: 7.2,
+    /** Metres between the places a filling queue tries for its next car, back from its head. */
+    step: 1.5,
+    /** Cars a filling queue finds no room for before it is taken as full until the view is asked about again. */
+    misses: 3,
+    /** Most cars that came into a queue still on screen, anywhere, over its cars: the cars that have driven off it do not take the cap from the roads under capacity. */
+    carry: 1.25,
+    /** Real seconds before a queue whose start was taken is tried again, so a jammed queue costs no frame time. */
+    rest: 0.5,
+  },
 } as const;
 
 /**

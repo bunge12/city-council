@@ -513,7 +513,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         dirty = true;
       });
     // Buildings stand on the ground as the nearest terrain draws it, so it never comes up through a wall.
-    const buildings = buildingSource ? createBuildingLayer(scene, buildingSource, NORTH_AMERICAN, (x, z) => surfaceHeightAt(terrain, x, z, TERRAIN_LODS[0]?.segments ?? 32)) : null;
+    const buildings = buildingSource ? createBuildingLayer(scene, buildingSource, NORTH_AMERICAN, (x, z) => surfaceHeightAt(terrain, x, z, TERRAIN_LODS[0]?.segments ?? 32), terrain.seed) : null;
     buildings?.setYardDetail(featureOn("yardDetail", shownPreset, backend));
     buildingsLayer = buildings;
     // Under the zoning overlay the blocks show their zones (M5.5-14).
