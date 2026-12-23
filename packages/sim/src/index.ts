@@ -64,6 +64,8 @@ export {
 } from "./traffic/traffic";
 export type { LandedParts, TrafficDelta, TrafficPartsDelta, TrafficState } from "./traffic/traffic";
 export { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, trafficZoneAt } from "./traffic/zones";
+export { LOAD_UNITS, TRADE_FIGURES, TRADE_FLOWS, TRADE_GOODS, tradeIndex } from "./traffic/trade-figures";
+export type { TradeFlow, TradeGood } from "./traffic/trade-figures";
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriods, assignmentRoutes, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";

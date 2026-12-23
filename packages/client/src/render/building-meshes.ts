@@ -65,7 +65,7 @@ import { stillGroup } from "./still";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
-import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
+import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, CONTAINER_SPOT_STRIDE, TRAILER_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance, type PickBox } from "./building-pick";
@@ -115,6 +115,7 @@ import { facadeLook, shopSeed } from "./facades";
 import { facesUp, farRoofLook, flatRoofLook, roofCode } from "./roofs";
 import { SHADOW_UNFADED } from "./shadow-cascades";
 import { gridLine, tableNoise } from "./noise";
+import type { YardSpots } from "./yard-goods";
 
 /** Where the layer reads buildings from: the mirror's copy of state. */
 export interface BuildingSource {
@@ -128,6 +129,13 @@ export interface BuildingSource {
    * landmark is drawn at its first stage, going up from when it was placed.
    */
   landmarkLook?(type: number, builtAt: number): { stage: number; since: number };
+  /**
+   * Building `id`'s jobs filled (M5.7-16): its stacks smoke only while
+   * someone works there. Without it every stack smokes.
+   */
+  jobsFilled?(id: number): number;
+  /** Truck loads a day building `id`, its lot's middle at (x, z), ships and takes in (protocol/freight.ts), for its trailers and containers. Without it, none. */
+  loadsOf?(id: number, x: number, z: number): number;
 }
 
 /** What one form draws in the last frame: chunks, buildings and meshes, each mesh one draw call. */
@@ -271,10 +279,17 @@ export interface BuildingLayer {
    * Where smoke and steam rise from the buildings drawn in chunk `chunk`
    * (theme/model.ts, `smokeSpots`, M5.5-15), in the world:
    * `SMOKE_SPOT_STRIDE` floats each, x, the top's height, z and its
-   * `SMOKE_KIND`. None from a building still under construction. Null when
-   * none has any.
+   * `SMOKE_KIND`. None from a building still under construction, or one
+   * with no jobs filled (M5.7-16). Null when none has any.
    */
   smokeSpots(chunk: number): Float32Array | null;
+  /**
+   * The trailer and container spots of the buildings drawn in chunk `chunk` (theme/model.ts, `trailerSpots` and
+   * `containerSpots`, M5.7-16), in the world, each with its building's truck loads a day (`loadsOf`):
+   * `YARD_TRAILER_STRIDE` and `YARD_STACK_STRIDE` floats each (yard-goods.ts). None for a building still under
+   * construction. Null when no building there has a spot.
+   */
+  yardGoods(chunk: number): YardSpots | null;
   /**
    * The parking of the buildings drawn in chunk `chunk`, in the world (M5.5-10): `cars`, the spots on their drives
    * and in their bays (theme/model.ts, `carSpots` and `bayRows`), `LOT_CAR_STRIDE` floats each (street-props.ts): the building's id,
@@ -2359,8 +2374,9 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       for (const id of ids) {
         const p = placed.get(id);
         const spots = p?.model.arrays.smokeSpots;
-        // None while it rises: its stacks are not lit yet.
+        // None while it rises: its stacks are not lit yet. None while nobody works there (M5.7-16).
         if (!p || !spots || young.has(p)) continue;
+        if (source.jobsFilled && !(source.jobsFilled(id) > 0)) continue;
         const c = Math.cos(p.place.angle);
         const s = Math.sin(p.place.angle);
         for (let k = 0; k + SMOKE_SPOT_STRIDE <= spots.length; k += SMOKE_SPOT_STRIDE) {
@@ -2371,6 +2387,36 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
         }
       }
       return out.length > 0 ? Float32Array.from(out) : null;
+    },
+    yardGoods(chunk) {
+      const ids = chunks.get(chunk)?.ids;
+      if (!ids) return null;
+      const trailers: number[] = [];
+      const stacks: number[] = [];
+      for (const id of ids) {
+        const p = placed.get(id);
+        const a = p?.model.arrays;
+        if (!p || !a || (!a.trailerSpots && !a.containerSpots) || young.has(p)) continue;
+        const loads = source.loadsOf?.(id, p.place.x, p.place.z) ?? 0;
+        const c = Math.cos(p.place.angle);
+        const s = Math.sin(p.place.angle);
+        // three.js's turn about +y, as the instance's matrix turns the model; a heading from +x toward +z turns by minus the angle.
+        const wx = (x: number, z: number) => p.place.x + x * p.sx * c + z * p.sz * s;
+        const wz = (x: number, z: number) => p.place.z - x * p.sx * s + z * p.sz * c;
+        const t = a.trailerSpots;
+        for (let k = 0; t && k + TRAILER_SPOT_STRIDE <= t.length; k += TRAILER_SPOT_STRIDE) {
+          const x = t[k] ?? 0;
+          const z = t[k + 1] ?? 0;
+          trailers.push(id, wx(x, z), p.place.y, wz(x, z), (t[k + 2] ?? 0) - p.place.angle, loads);
+        }
+        const q = a.containerSpots;
+        for (let k = 0; q && k + CONTAINER_SPOT_STRIDE <= q.length; k += CONTAINER_SPOT_STRIDE) {
+          const x = q[k] ?? 0;
+          const z = q[k + 1] ?? 0;
+          stacks.push(id, wx(x, z), p.place.y, wz(x, z), (q[k + 2] ?? 0) - p.place.angle, q[k + 3] ?? 0, loads);
+        }
+      }
+      return trailers.length + stacks.length > 0 ? { trailers: Float32Array.from(trailers), stacks: Float32Array.from(stacks) } : null;
     },
     parking(chunk) {
       const ids = chunks.get(chunk)?.ids;
