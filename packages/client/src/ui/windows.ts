@@ -5,11 +5,11 @@
 // a window too, so Escape puts it away. Zoning is not: it comes and goes
 // with the tools that bring it. The car panel is a window, so Escape closes
 // it and lets a followed car go. The list of overlays that Info views opens
-// is one too (#669). Pure, so the order is checked without a page.
+// is one too (#669), and so is the bottleneck list (M5.7-03). Pure, so the order is checked without a page.
 
 /** The panels that open from a button, and the tool on the dock. */
 export type PanelId = "settings" | "city" | "stats" | "budget" | "builder" | "log" | "debug";
-export type WindowId = PanelId | "tool" | "overlay" | "car" | "info";
+export type WindowId = PanelId | "tool" | "overlay" | "car" | "info" | "bottlenecks";
 
 /** The element each panel is, by id, for focus and the buttons that control it. */
 export const PANEL_ELEMENTS: Record<PanelId, string> = {

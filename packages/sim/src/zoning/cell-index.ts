@@ -67,6 +67,7 @@ import type { RoadType } from "../roads/balance";
 import { roadTypesOf } from "../roads/types";
 import {
   LEVEL_TUNNEL,
+  LEVEL_BORE,
   NONE,
   NETWORK_ROAD,
   NO_TIER,
@@ -483,8 +484,8 @@ function shapeOfRow(types: RoadTypes, row: SegmentRow, ax: number, az: number, b
     from = span.from;
     reversed = span.reversed;
   }
-  // Everything but a tunnel covers the ground under it (M5-06).
-  const onSurface = (level: number) => level !== LEVEL_TUNNEL;
+  // Everything but a tunnel covers the ground under it (M5-06), on an even grade too (#967).
+  const onSurface = (level: number) => level !== LEVEL_TUNNEL && level !== LEVEL_BORE;
   const covers = onSurface(levelA) || onSurface(levelB);
   // The surface's stations go in a buffer kept between shapes: only the
   // pieces made from them are kept, and a grid at the cap lays out

@@ -1,0 +1,71 @@
+{
+  "description": "Roads on Auto (#967) on seed 2026: a street through a hill becomes one tunnel on an even grade, a street across a valley one bridge, and a third street, a tunnel then a bridge over rough ground, is taken back by its builder.",
+  "seed": 2026,
+  "untilTick": 5,
+  "treasury": 100000000,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 3000,
+          "z": 4800
+        },
+        "to": {
+          "x": 3000,
+          "z": 5100
+        },
+        "type": "street",
+        "level": "auto"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 1700,
+          "z": 2500
+        },
+        "to": {
+          "x": 2000,
+          "z": 2500
+        },
+        "type": "street",
+        "level": "auto"
+      }
+    },
+    {
+      "tick": 2,
+      "seq": 3,
+      "playerId": "p2",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 1200,
+          "z": 2700
+        },
+        "to": {
+          "x": 1500,
+          "z": 2700
+        },
+        "type": "street",
+        "level": "auto"
+      }
+    },
+    {
+      "tick": 3,
+      "seq": 4,
+      "playerId": "p2",
+      "type": "Undo",
+      "payload": {}
+    }
+  ],
+  "balance": "218eef20ae7bd615",
+  "hash": "31fd3c0b9281bc92"
+}

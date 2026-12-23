@@ -165,6 +165,14 @@ export interface RoadLevelBalance {
   elevated2: number;
   /** Least height between two road surfaces that cross without a junction. */
   clearance: number;
+  /**
+   * A road built on Auto (#967) runs on an even grade between its ends. A
+   * stretch of it becomes a tunnel where the grade line runs at least this
+   * far under the ground somewhere along it, metres, positive.
+   */
+  autoTunnelDepth: number;
+  /** ... and a bridge where it runs at least this far above the ground, metres. */
+  autoBridgeHeight: number;
   sourceYear: number;
   source: string;
   sourceUrl?: string;
@@ -186,6 +194,8 @@ export interface RoadLevelCostBalance {
   /** Both elevated levels. */
   elevated: LevelCostBalance;
   tunnel: LevelCostBalance;
+  /** The bridge an Auto road builds over the ground, a valley's (#967). */
+  landBridge: LevelCostBalance;
 }
 
 /** Plan mode's limits (M5-01). */
@@ -384,6 +394,8 @@ function checkLevels(levels: unknown, errors: string[]): void {
     errors.push("levels.elevated2 must be a number above levels.elevated1");
   }
   if (!isPositive(clearance)) errors.push("levels.clearance must be a positive number");
+  if (!isPositive(levels["autoTunnelDepth"])) errors.push("levels.autoTunnelDepth must be a positive number");
+  if (!isPositive(levels["autoBridgeHeight"])) errors.push("levels.autoBridgeHeight must be a positive number");
   if (!isYear(levels["sourceYear"])) errors.push("levels.sourceYear is missing");
   if (typeof levels["source"] !== "string" || levels["source"] === "") errors.push("levels.source is missing");
 }
@@ -394,7 +406,7 @@ function checkLevelCosts(costs: unknown, toYear: number, errors: string[]): void
     errors.push("levelCosts is missing");
     return;
   }
-  for (const key of ["elevated", "tunnel"] as const) {
+  for (const key of ["elevated", "tunnel", "landBridge"] as const) {
     const cost = costs[key];
     const where = `levelCosts.${key}`;
     if (!isRecord(cost)) {

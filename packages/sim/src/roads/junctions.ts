@@ -24,7 +24,7 @@
 
 import type { RoadNumbers } from "./balance";
 import { roadTypeFlags } from "./types";
-import { LEVEL_GROUND, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
+import { LEVEL_BORE, LEVEL_GROUND, LEVEL_VIADUCT, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
 import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
 import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
 import { DerivedCache } from "../derived-cache";
@@ -71,7 +71,8 @@ export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
     allPriority &&= priority[type] === 1 || roundabout[type] === 1;
     if (roundabout[type] === 1) rings++;
     const level = net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg];
-    ground &&= level === LEVEL_GROUND;
+    // A bridge or tunnel on an even grade ends on the ground, so its junction is one there (#967).
+    ground &&= level === LEVEL_GROUND || level === LEVEL_VIADUCT || level === LEVEL_BORE;
   }
   return junctionOf(roads, allMerge, ground, anySignal, allPriority, rings);
 }

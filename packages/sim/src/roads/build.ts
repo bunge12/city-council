@@ -74,8 +74,11 @@ import {
   type LevelledShape,
 } from "./levels";
 import {
+  LEVEL_BORE,
   LEVEL_BRIDGE,
   LEVEL_GROUND,
+  LEVEL_VIADUCT,
+  isSpanLevel,
   segmentAtLevel,
   NETWORK_ROAD,
   NODE_FIXED,
@@ -142,7 +145,16 @@ export interface BuildRoadPayload {
    * from `level` the road is a ramp (issue #471). `level` if left out.
    */
   toLevel?: string;
+  /**
+   * With `level` "auto" (#967), and no `toLevel` or "auto", the road runs on
+   * an even grade between its two ends on the ground instead of draping
+   * over it: tunnels where that line is deep under the ground, bridges where
+   * it is high above it, ground road elsewhere (`placeEvenGrade`).
+   */
 }
+
+/** The `level` a BuildRoad payload names for a road on an even grade (#967). */
+export const AUTO_LEVEL = "auto";
 
 /**
  * A stop along a planned road: one of its ends, or a junction on the way.
@@ -189,10 +201,14 @@ export interface RoadPlan {
   levelTo: number;
   /** The road's ramp, or null when both ends are at one level. */
   ramp: RampPlan | null;
+  /** Whether the road was drawn on Auto, on an even grade between its ends (#967). */
+  auto: boolean;
   /** Plan length of the new road in metres, every piece added up. */
   length: number;
-  /** The part of `length` that is bridge, metres. */
+  /** The part of `length` that is bridge, over water or on an even grade, metres. */
   bridgeLength: number;
+  /** The part of `length` that is tunnel on an even grade, metres (#967). */
+  tunnelLength: number;
   /** Whole 2026 dollars, charged to the construction line on the tick the command applies (M4-03). */
   cost: number;
 }
@@ -259,19 +275,22 @@ export function readLevel(level: unknown, fallback: number): number | string {
   return BUILD_LEVELS[level] ?? fallback;
 }
 
-function readPayload(payload: unknown): (BuildRoadPayload & { levelValue: number; levelToValue: number }) | string {
+function readPayload(payload: unknown): (BuildRoadPayload & { levelValue: number; levelToValue: number; auto: boolean }) | string {
   if (typeof payload !== "object" || payload === null) return "BuildRoad needs a start, an end and a road type";
   const p = payload as Record<string, unknown>;
   if (!isPoint(p["from"]) || !isPoint(p["to"])) return "BuildRoad needs a start and an end, each with a finite x and z";
   if (typeof p["type"] !== "string") return "BuildRoad needs a road type";
-  const levelValue = readLevel(p["level"], LEVEL_GROUND);
+  // A road on an even grade starts and ends on the ground (#967).
+  const auto = p["level"] === AUTO_LEVEL;
+  if (auto && p["toLevel"] !== undefined && p["toLevel"] !== AUTO_LEVEL) return "A road built on Auto ends on Auto too";
+  const levelValue = auto ? LEVEL_GROUND : readLevel(p["level"], LEVEL_GROUND);
   if (typeof levelValue === "string") return levelValue;
-  const levelToValue = readLevel(p["toLevel"], levelValue);
+  const levelToValue = auto ? LEVEL_GROUND : readLevel(p["toLevel"], levelValue);
   if (typeof levelToValue === "string") return levelToValue;
   const control = p["control"];
-  if (control === undefined) return { from: p["from"], to: p["to"], type: p["type"], levelValue, levelToValue };
+  if (control === undefined) return { from: p["from"], to: p["to"], type: p["type"], levelValue, levelToValue, auto };
   if (!isPoint(control)) return "A curved road's control point needs a finite x and z";
-  return { from: p["from"], to: p["to"], type: p["type"], control, levelValue, levelToValue };
+  return { from: p["from"], to: p["to"], type: p["type"], control, levelValue, levelToValue, auto };
 }
 
 function onMap(terrain: Terrain, x: number, z: number): boolean {
@@ -1149,7 +1168,10 @@ function levelProblem(
   // Every level but the road's own. A ramp with the road's level at one end
   // still has another level's bit, so it is kept. A road with a ramp asks
   // for every level, since its ramp meets them all.
-  const filter = ramp ? LEVELS_ALL : LEVELS_ALL & ~(1 << level);
+  // A bridge or tunnel on an even grade (#967) splits nothing either, so it
+  // too meets every level, its own road's included.
+  const graded = levels.some((l) => l === LEVEL_VIADUCT || l === LEVEL_BORE);
+  const filter = ramp || graded ? LEVELS_ALL : LEVELS_ALL & ~(1 << level);
   // One query over the box round every piece, which on a city mostly on the
   // road's own level finds nothing, then each piece in order.
   const shapes = pieces.map(plannedQuad);
@@ -1168,8 +1190,11 @@ function levelProblem(
   if (near.length === 0) return null;
   for (let i = 0; i < pieces.length; i++) {
     const s = pieces[i] as PlannedSegment;
-    const isRamp = ramp !== null && i === ramp.piece;
     const pieceLevel = levels[i] ?? level;
+    // A ramp, and a bridge or tunnel on an even grade, split nothing, so each is met with every segment near it.
+    const isRamp = (ramp !== null && i === ramp.piece) || pieceLevel === LEVEL_VIADUCT || pieceLevel === LEVEL_BORE;
+    const levelA = ramp !== null && i === ramp.piece ? ramp.levelA : pieceLevel;
+    const levelB = ramp !== null && i === ramp.piece ? ramp.levelB : pieceLevel;
     const q = shapes[i] as Quad;
     const box = boxes[i] as { minX: number; minZ: number; maxX: number; maxZ: number };
     let mine: LevelledShape | null = null;
@@ -1195,7 +1220,7 @@ function levelProblem(
         // A ramp running along another road changes height along it, so
         // the gap is read at each end of the stretch they share: between
         // the ends it changes evenly, the ground under both being the same.
-        mine ??= isRamp ? plannedShape(net, terrain, type, s, ramp.levelA, ramp.levelB) : plannedShape(net, terrain, type, s, pieceLevel, pieceLevel);
+        mine ??= plannedShape(net, terrain, type, s, levelA, levelB);
         const theirs = segmentShape(net, seg);
         const ends = [q.ax, q.az, q.bx, q.bz, other.ax, other.az, other.bx, other.bz];
         for (let k = 0; k < ends.length; k += 2) {
@@ -1216,7 +1241,7 @@ function levelProblem(
         // grid step off its line, so the road can cross the line that close
         // to the end: that meeting is the join (#823).
         if (shared.some((e) => nearEnd(at.x, at.z, e.x, e.z))) continue;
-        mine ??= isRamp ? plannedShape(net, terrain, type, s, ramp.levelA, ramp.levelB) : plannedShape(net, terrain, type, s, pieceLevel, pieceLevel);
+        mine ??= plannedShape(net, terrain, type, s, levelA, levelB);
         const gap = heightAlong(terrain, mine, m.t) - heightAlong(terrain, segmentShape(net, seg), m.u);
         if ((gap < 0 ? -gap : gap) >= clearance) continue;
         return clearanceReason(gap, net.segLevelA[seg] ?? LEVEL_GROUND, net.segLevelB[seg] ?? LEVEL_GROUND);
@@ -1401,7 +1426,8 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   const rampAtEnd = level !== levelTo && type.kind === "highwayRamp" && onHighwayAt(net, start, level);
   const flat = rampAtEnd ? level : levelTo;
   let bridged: { stops: PlanStop[]; levels: number[] } | string;
-  if (level === levelTo) {
+  if (input.auto) bridged = placeEvenGrade(net, terrain, type, start, end, road, control);
+  else if (level === levelTo) {
     const middle = crossings(net, start, end, road, curved, level);
     if (typeof middle === "string") return { ok: false, reason: middle };
     bridged = placeBridges(terrain, type, orderStops(start, end, middle, curved), control, level);
@@ -1444,13 +1470,17 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   let length = 0;
   let groundLength = 0;
   let bridgeLength = 0;
+  let tunnelLength = 0;
+  let landBridgeLength = 0;
   let rampPieceLength = 0;
   for (let i = 0; i < stops.length; i++) {
     const here = stopEnd(stops, i);
     if (i > 0) {
       const back = stopEnd(stops, i - 1);
       const isRamp = rampLevels !== null && i - 1 === rampLevels.piece;
-      const piece: PlannedSegment = { a: back, b: here, control: pieceControl(stops, control, i), layer: isRamp ? RAMP : flat };
+      // A bridge or tunnel on an even grade splits nothing, as a ramp does (#967).
+      const graded = levels[i - 1] === LEVEL_VIADUCT || levels[i - 1] === LEVEL_BORE;
+      const piece: PlannedSegment = { a: back, b: here, control: pieceControl(stops, control, i), layer: isRamp || graded ? RAMP : flat };
       const pieceLength = piece.control ? quadLength(plannedQuad(piece)) : distance(back.x, back.z, here.x, here.z);
       if (pieceLength < ROAD_BUILD.minLength) return { ok: false, reason: stops.length === 2 ? SHORT_ROAD : SHORT_PIECE };
       if (back.node !== NONE && here.node !== NONE && joined(net, back.node, here.node)) {
@@ -1462,10 +1492,12 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
         const short = rampTooShort(type, level, levelTo, pieceLength);
         if (short !== null) return { ok: false, reason: short };
         rampPieceLength = pieceLength;
-      } else if (levels[i - 1] === LEVEL_BRIDGE) {
+      } else if (levels[i - 1] === LEVEL_BRIDGE || levels[i - 1] === LEVEL_VIADUCT) {
         if (pieceLength > type.bridge.maxLength) return { ok: false, reason: bridgeTooLong(type, pieceLength) };
         bridgeLength += pieceLength;
-      } else groundLength += pieceLength;
+        if (levels[i - 1] === LEVEL_VIADUCT) landBridgeLength += pieceLength;
+      } else if (levels[i - 1] === LEVEL_BORE) tunnelLength += pieceLength;
+      else groundLength += pieceLength;
       pieces.push(piece);
     }
     const splits = stops[i]?.splits ?? [];
@@ -1487,12 +1519,20 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   if (tangled(net, planned, removed)) return { ok: false, reason: TANGLED };
   const passing = levelProblem(net, terrain, type, pieces, levels, removed, flat, rampLevels);
   if (passing !== null) return { ok: false, reason: passing };
+  // A bridge or tunnel on an even grade runs straight between its nodes' heights.
+  for (let i = 0; i < pieces.length; i++) {
+    if (levels[i] !== LEVEL_VIADUCT && levels[i] !== LEVEL_BORE) continue;
+    const shape = plannedShape(net, terrain, type, pieces[i] as PlannedSegment, LEVEL_VIADUCT, LEVEL_VIADUCT);
+    const rise = shape.hB > shape.hA ? shape.hB - shape.hA : shape.hA - shape.hB;
+    const steep = shape.length > 0 ? tooSteep(type, rise / shape.length) : null;
+    if (steep !== null) return { ok: false, reason: steep };
+  }
   // Only the new road's ground is checked. A split piece follows the line of
   // the segment it came from to within a few metres, and that was checked
   // when it was built. A bridge's ramps were checked when its banks were
   // placed.
   for (let i = 0; i < pieces.length; i++) {
-    if (levels[i] === LEVEL_BRIDGE) continue;
+    if (isSpanLevel(levels[i] ?? LEVEL_GROUND)) continue;
     const ground = groundProblem(terrain, type, plannedQuad(pieces[i] as PlannedSegment));
     if (ground !== null) return { ok: false, reason: ground };
   }
@@ -1502,11 +1542,13 @@ export function planRoad(net: RoadNetwork, terrain: Terrain, payload: unknown): 
   const price = type.buildCostPerMetre;
   const cost = Math.round(
     groundLength * price * levelCostMultiplier(flat, type) +
-      bridgeLength * price * type.bridge.costMultiplier +
-      rampPieceLength * price * segmentCostMultiplier(level, levelTo, type),
+      (bridgeLength - landBridgeLength) * price * type.bridge.costMultiplier +
+      rampPieceLength * price * segmentCostMultiplier(level, levelTo, type) +
+      tunnelLength * price * levelCostMultiplier(LEVEL_BORE, type) +
+      landBridgeLength * price * levelCostMultiplier(LEVEL_VIADUCT, type),
   );
   const ramp = rampLevels ? rampPlan(net, terrain, type, pieces[rampLevels.piece] as PlannedSegment, level, levelTo, rampLevels.piece) : null;
-  return { ok: true, plan: { type, control, stops, levels, level, levelTo, ramp, length, bridgeLength, cost } };
+  return { ok: true, plan: { type, control, stops, levels, level, levelTo, ramp, auto: input.auto, length, bridgeLength, tunnelLength, cost } };
 }
 
 /** What the tool shows of a ramp: its ends, its length and grade, and its height along it (`RampPlan`). */
@@ -1622,6 +1664,210 @@ function placeRampAtEnd(
   // The stretch's parameter is the road's up to `t`.
   for (const stop of placed.stops) stop.t = stop.t * t;
   return { stops: [...placed.stops, end], levels: [...placed.levels, levelA] };
+}
+
+/** Why a road on Auto cannot hold its even grade, for a player. */
+export function evenGradeTooSteep(type: RoadType, grade: number): string {
+  return `Too steep for Auto: an even grade between the ends would be ${percent(grade)}, and the ${type.name.toLowerCase()} limit is ${percent(type.maxSlope)}`;
+}
+
+/**
+ * The stops and the level of each piece of a road built on Auto (#967), or
+ * the reason it cannot be built. The road runs on an even grade from its
+ * start to its end, both on the ground: the straight line, by distance along
+ * it, between the ground heights at its two ends. The ground is sampled
+ * where `groundProblem` samples it, and the road is cut where that line
+ * crosses the ground. A stretch between two crossings where the line runs
+ * at least `autoTunnelDepth` under the ground becomes one tunnel on an even
+ * grade (LEVEL_BORE), and one where it runs at least `autoBridgeHeight`
+ * above it, or over water, one bridge on an even grade (LEVEL_VIADUCT). The
+ * rest stays on the ground, follows the ground, and crosses and joins roads
+ * there as any ground road does. A tunnel or bridge splits nothing: the
+ * crossings that fall inside it are dropped, and the roads there are held to
+ * the clearance rule instead (`levelProblem`).
+ *
+ * Each tunnel or bridge ends on a node on the ground at the sample nearest
+ * the crossing, or at a junction the road makes within the minimum length
+ * of it, so the portal or abutment can stand at a junction. A stretch of
+ * ground shorter than the minimum length between two of them joins them:
+ * two of a kind become one, and a tunnel and a bridge meet at one node. One
+ * shorter than the minimum length at an end of the road takes the end in.
+ * Over water the line must stand `bridgeClearance` over it: no tunnels
+ * under water.
+ */
+function placeEvenGrade(
+  net: RoadNetwork,
+  terrain: Terrain,
+  type: RoadType,
+  start: PlanStop,
+  end: PlanStop,
+  road: Quad,
+  control: BuildPoint | null,
+): { stops: PlanStop[]; levels: number[] } | string {
+  const curved = control !== null;
+  const minLength = ROAD_BUILD.minLength;
+  const smp = sampleGround(terrain, road);
+  const n = smp.length - 1;
+  const get = (k: number): Sample => smp[k] as Sample;
+  if (get(0).wet || get(n).wet) return END_IN_WATER;
+  const height = (stop: PlanStop): number => (stop.node !== NONE ? (net.nodeHeight[stop.node] ?? 0) : heightAt(terrain, stop.x, stop.z));
+  const hS = height(start);
+  const hE = height(end);
+  const total = get(n).s;
+  const rise = hE > hS ? hE - hS : hS - hE;
+  const length = quadLength(road);
+  if (length > 0 && rise / length > type.maxSlope) return evenGradeTooSteep(type, rise / length);
+  // How far the line runs above the ground (or the water) at each sample.
+  const water = terrain.waterLevel;
+  const gap = smp.map((p) => hS + (total > 0 ? ((hE - hS) * p.s) / total : 0) - (p.wet ? water : p.h));
+  const g = (k: number): number => gap[k] ?? 0;
+  const size = (k: number): number => (g(k) < 0 ? -g(k) : g(k));
+
+  // The stretches between crossings where the line is deep or high enough.
+  const spans: { a: number; b: number; level: number }[] = [];
+  let i = 1;
+  while (i < n) {
+    const sign = g(i) > 0 ? 1 : g(i) < 0 ? -1 : 0;
+    if (sign === 0) {
+      i++;
+      continue;
+    }
+    let j = i;
+    let peak = 0;
+    let wet = false;
+    while (j < n && (sign > 0 ? g(j) > 0 : g(j) < 0)) {
+      if (size(j) > peak) peak = size(j);
+      if (get(j).wet) wet = true;
+      j++;
+    }
+    // Samples i to j - 1 are on one side of the line.
+    const level = sign > 0 ? (peak >= ROAD_LEVELS.autoBridgeHeight || wet ? LEVEL_VIADUCT : NONE) : peak >= ROAD_LEVELS.autoTunnelDepth ? LEVEL_BORE : NONE;
+    if (wet && level !== LEVEL_VIADUCT) return "On Auto the road would run under the water: build it on the ground or raise it to bridge the water";
+    if (level !== NONE) {
+      // Each end at whichever sample beside the crossing is nearer the line.
+      const a = i - 1 > 0 && size(i - 1) > size(i) ? i : i - 1;
+      const b = j < n && size(j) > size(j - 1) ? j - 1 : j;
+      spans.push({ a, b, level });
+    }
+    i = j;
+  }
+  for (const span of spans) {
+    for (let k = span.a + 1; k < span.b; k++) {
+      if (!get(k).wet) continue;
+      const over = g(k);
+      if (over < ROAD_BUILD.bridgeClearance) {
+        return `On Auto the road would pass only ${Math.round(over * 10) / 10} m over the water, and a bridge needs ${ROAD_BUILD.bridgeClearance} m`;
+      }
+    }
+  }
+  // A stretch left on the ground that is itself too steep to drive, the
+  // line close to it but the ground rough, is bridged or tunnelled too: by
+  // which side of the line most of it lies on.
+  const steepSpans: { a: number; b: number; level: number }[] = [];
+  const groundRun = (a: number, b: number): void => {
+    let steep = false;
+    let side = 0;
+    for (let k = a; k < b && !steep; k++) {
+      const run = get(k + 1).s - get(k).s;
+      const rise = get(k + 1).h - get(k).h;
+      if (run > 0 && (rise < 0 ? -rise : rise) > type.maxSlope * run) steep = true;
+    }
+    if (!steep) return;
+    for (let k = a; k <= b; k++) side += g(k);
+    steepSpans.push({ a, b, level: side > 0 ? LEVEL_VIADUCT : LEVEL_BORE });
+  };
+  let from = 0;
+  for (const span of spans) {
+    if (span.a > from) groundRun(from, span.a);
+    from = span.b;
+  }
+  if (from < n) groundRun(from, n);
+  spans.push(...steepSpans);
+  spans.sort((p, q) => p.a - q.a);
+  // Join what lies too close together, and take in an end too close to one.
+  const joinedSpans: { a: number; b: number; level: number }[] = [];
+  for (const span of spans) {
+    const last = joinedSpans[joinedSpans.length - 1];
+    if (last && get(span.a).s - get(last.b).s < minLength) {
+      if (last.level === span.level) {
+        last.b = span.b;
+        continue;
+      }
+      // A tunnel and a bridge meet at the sample between them nearest the line.
+      let best = last.b < span.a ? last.b : span.a;
+      const hi = last.b < span.a ? span.a : last.b;
+      for (let k = best; k <= hi; k++) if (size(k) < size(best)) best = k;
+      last.b = best;
+      span.a = best;
+    }
+    joinedSpans.push({ ...span });
+  }
+  const first = joinedSpans[0];
+  if (first && get(first.a).s < minLength) first.a = 0;
+  const lastSpan = joinedSpans[joinedSpans.length - 1];
+  if (lastSpan && total - get(lastSpan.b).s < minLength) lastSpan.b = n;
+
+  // A tunnel must stay under the ground and a bridge over it. Joining stretches
+  // across a short gap, or a rough stretch bridged or tunnelled whole, can
+  // leave one that would come out into the open or run into a hill.
+  for (const span of joinedSpans) {
+    for (let k = span.a + 1; k < span.b; k++) {
+      const out = span.level === LEVEL_BORE ? g(k) >= ROAD_LEVELS.autoBridgeHeight : g(k) <= -ROAD_LEVELS.autoTunnelDepth;
+      if (out) return "On Auto the road would leave the ground and meet it again too close together to build: move an end";
+    }
+  }
+  // The ground road's junctions, dropping those inside a tunnel or bridge.
+  const middle = crossings(net, start, end, road, curved, LEVEL_GROUND);
+  if (typeof middle === "string") return middle;
+  const point = (k: number): PlanStop => {
+    if (k === 0) return start;
+    if (k === n) return end;
+    const sample = get(k);
+    if (curved) {
+      const p = quadPoint(road, sample.tau);
+      return newStop(p.x, p.z, sample.tau);
+    }
+    return newStop(snapToGrid(sample.x), snapToGrid(sample.z), sample.tau);
+  };
+  const near = (stop: PlanStop, k: number): boolean => distance(stop.x, stop.z, get(k).x, get(k).z) < minLength;
+  // Each end of a tunnel or bridge: a junction within the minimum length of it, or a new node.
+  const used = new Set<PlanStop>();
+  const made = new Map<number, PlanStop>();
+  // Only a junction between `lo` and `hi` along the road, so a span's ends never cross.
+  const endAt = (k: number, lo: number, hi: number): PlanStop => {
+    const known = made.get(k);
+    if (known) return known;
+    let best: PlanStop | null = null;
+    if (k !== 0 && k !== n) {
+      for (const stop of middle) {
+        if (used.has(stop) || !near(stop, k) || !(stop.t > lo && stop.t < hi)) continue;
+        if (!best || distance(stop.x, stop.z, get(k).x, get(k).z) < distance(best.x, best.z, get(k).x, get(k).z)) best = stop;
+      }
+    }
+    if (best) used.add(best);
+    const stop = best ?? point(k);
+    made.set(k, stop);
+    return stop;
+  };
+  const placed: { a: PlanStop; b: PlanStop; level: number }[] = [];
+  for (let k = 0; k < joinedSpans.length; k++) {
+    const span = joinedSpans[k] as { a: number; b: number; level: number };
+    const before = placed[placed.length - 1];
+    const a = endAt(span.a, before ? before.b.t - 1e-9 : 0, get(span.b).tau);
+    const after = joinedSpans[k + 1];
+    const b = endAt(span.b, a.t, after ? get(after.a).tau + 1e-9 : 1);
+    placed.push({ a, b, level: span.level });
+  }
+  const inside = (t: number): boolean => placed.some((p) => t > p.a.t && t < p.b.t);
+  const extra = [...made.values()].filter((stop) => stop !== start && stop !== end && !used.has(stop));
+  const stops = orderStops(start, end, [...middle.filter((stop) => used.has(stop) || !inside(stop.t)), ...extra], curved);
+  const levels: number[] = [];
+  for (let k = 1; k < stops.length; k++) {
+    const mid = ((stops[k - 1] as PlanStop).t + (stops[k] as PlanStop).t) / 2;
+    const span = placed.find((p) => mid > p.a.t && mid < p.b.t);
+    levels.push(span ? span.level : LEVEL_GROUND);
+  }
+  return { stops, levels };
 }
 
 /** Whether `stop`, the start of a road at `level`, is on a highway at that level: at a node one meets there, or splitting one. */

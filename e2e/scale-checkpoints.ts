@@ -23,7 +23,8 @@ import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../pac
 // some: the overlay's colours as the page writes them on a landing, its
 // first and later showing, the segment breakdown the traffic panel asks the
 // worker for on the busiest road, and the cars and frame time at street
-// level, at Balanced, with the city running at 1x.
+// level, at Balanced, with the city running at 1x. Since M5.7-03 it also
+// times the bottleneck list drawn up for each period.
 //
 // Each city has a spec file of its own, scale-checkpoints-<residents>.spec.ts,
 // which declares its test and calls scaleCheckpoints. The three take about
@@ -62,6 +63,7 @@ declare const window: {
       state: { tick: number; traffic: { from: number; volume: Float64Array } } | null;
       stats: { timings: readonly SystemTiming[] };
       segmentTrips(segment: number, period: number): Promise<{ result: { ok: boolean } }>;
+      bottlenecks(period: number): readonly unknown[];
     };
     view: Promise<{ renderer: unknown; trafficShown(): boolean; setPreset(preset: string): Promise<void> }>;
     cars(): { target: number; cars: readonly unknown[] };
@@ -286,6 +288,21 @@ async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
     }
     return { segment, cars: Math.round(volume[busiest] ?? 0), ms };
   });
+  // The bottleneck list (M5.7-03), drawn up for each period as its button does, three times: the page's own clock, on the main thread.
+  const bottlenecks = await page.evaluate(() => {
+    const out: { period: number; entries: number; ms: number[] }[] = [];
+    for (let period = 0; period < 4; period++) {
+      const ms: number[] = [];
+      let entries = 0;
+      for (let run = 0; run < 3; run++) {
+        const t0 = performance.now();
+        entries = window.cityCouncil.mirror.bottlenecks(period).length;
+        ms.push(Math.round((performance.now() - t0) * 10) / 10);
+      }
+      out.push({ period, entries, ms });
+    }
+    return out;
+  });
   // Street level, at Balanced, with the city running at 1x so the cars drive.
   const street = bands.find((b) => b.band === "street");
   if (!street) throw new Error("no street band");
@@ -300,5 +317,5 @@ async function trafficFigures(page: Page, bands: ReturnType<typeof bandPoses>) {
   });
   expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
   await page.evaluate(async () => (await window.cityCouncil.view).setPreset("low"));
-  return { landedFrom, colourMs, averageMs, overlayShowMs, breakdown, street: { cars, frameMs: streetFrameMs } };
+  return { landedFrom, colourMs, averageMs, overlayShowMs, breakdown, bottlenecks, street: { cars, frameMs: streetFrameMs } };
 }
