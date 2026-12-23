@@ -1,4 +1,4 @@
-import { simInfo, type JobReport } from "@city-council/sim";
+import { TRAFFIC_PERIODS, blendShareOf, simInfo, type JobReport } from "@city-council/sim";
 import { useEffect, useState } from "react";
 import { blocksReadout } from "../tools/block-overlay";
 import { routeReadout } from "../tools/route-tool";
@@ -9,6 +9,7 @@ import { TickRateMeter } from "./rate";
 import { CAMERA_KEYS, SHORTCUTS } from "./shortcuts";
 import { VISUAL_FEATURES, featureState, type Backend, type FeatureState, type Preset, type VisualFeature } from "../render/config";
 import { presetLabel } from "../render/presets";
+import { PERIOD_LABELS } from "../render/traffic-colours";
 import { useGraphics, usePanelOrder, useUi, useViewReadout, type GraphicsState } from "./store";
 
 const READOUT_MS = 250;
@@ -203,6 +204,35 @@ function BackgroundJobs() {
   );
 }
 
+/**
+ * One period's blend as the debug panel lists it (M5.7-10): its age, the
+ * passes of it blended since the blend last started again, and the share
+ * of the next pass that age blends in, as the sim works it out.
+ */
+export function blendLine(period: number, age: number): string {
+  const share = blendShareOf(age);
+  return `${PERIOD_LABELS[period] ?? `Period ${period}`}: age ${age}, next pass blended at ${(share * 100).toFixed(1)}%`;
+}
+
+/** Each period's blend, and the tick of the road change that last started it again. */
+function TrafficBlend() {
+  const ages = useSim((s) => s?.traffic.blendAge ?? null);
+  const from = useSim((s) => s?.traffic.blendFrom ?? -1);
+  if (ages === null) return <span>-</span>;
+  return (
+    <div id="traffic-blend" className="timings" data-from={String(from)}>
+      <ul>
+        {Array.from({ length: TRAFFIC_PERIODS }, (_, p) => (
+          <li key={p} data-period={String(p)} data-age={String(ages[p] ?? 0)}>
+            {blendLine(p, ages[p] ?? 0)}
+          </li>
+        ))}
+      </ul>
+      <span>{from < 0 ? "No road change since the city was opened from an older save" : `Last started again by a road change on tick ${from}`}</span>
+    </div>
+  );
+}
+
 /** The route tool: a button to pick two points, and the route between them or why there is none. */
 function RouteTool() {
   const { routeTool } = useServices();
@@ -282,6 +312,10 @@ export function DebugPanel() {
         <dt>Background jobs</dt>
         <dd>
           <BackgroundJobs />
+        </dd>
+        <dt>Traffic blend</dt>
+        <dd>
+          <TrafficBlend />
         </dd>
         <dt>Log entries</dt>
         <dd id="sim-log-length">{logLength}</dd>

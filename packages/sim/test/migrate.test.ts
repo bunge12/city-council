@@ -18,7 +18,7 @@ import { withoutLoans } from "./before-loans";
 import { credited } from "./credited";
 import { creditedFor } from "../src/progression/milestones";
 import { createJobs } from "../src/jobs/jobs";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, trafficIndex, trafficVolume } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, landedPeriods, noBlendAge, trafficIndex, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
@@ -74,6 +74,10 @@ function withNoCommutes(state: SimState): SimState {
 
 function older(state: SimState, version: number, ...drop: (keyof SimState)[]): { version: number } & Record<string, unknown> {
   const gone: string[] = [...drop];
+  // Before version 56 no city kept each period's age or its last road change
+  // (M5.7-10, #952), and its migration gives every age at zero and no
+  // change. `state` gets the same in place.
+  if (version < 56) withNoBlendAge(state);
   // Before version 50 nothing kept when the travel rebuild started or whether
   // it was dirty (#605), and its migration gives -1, not dirty and no graph.
   // `state` gets the same in place.
@@ -314,6 +318,12 @@ function withoutZones(undo: SimState["undo"]): SimState["undo"] {
     });
 }
 
+/** Gives `state`, in place, the blend the version 56 migration gives a city saved before it (#952): every age at zero, no road change. Returns it. */
+function withNoBlendAge(state: SimState): SimState {
+  state.traffic = { ...state.traffic, ...noBlendAge() };
+  return state;
+}
+
 /** `state` as a version 12 save of it migrates to. */
 function asMigrated(state: SimState): SimState {
   return {
@@ -389,7 +399,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(55);
+    expect(SNAPSHOT_VERSION).toBe(56);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -702,6 +712,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v20 = older(structuredClone(withOldMoney(state)), 20);
     v20["growth"] = { quota: 40, day: 2, deadline: 30, free: 48, used: 3 };
     const migrated = migrateState(v20);
@@ -725,6 +736,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v26 = older(structuredClone(withOldMoney(state)), 26);
     expect("travelLast" in v26).toBe(false);
     const migrated = migrateState(v26);
@@ -752,6 +764,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v24 = older(structuredClone(withOldMoney(state)), 24);
     expect("displaced" in (v24["pops"] as object)).toBe(false);
     const migrated = migrateState(v24);
@@ -775,6 +788,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v23 = older(structuredClone(withOldMoney(state)), 23);
     expect("statusSince" in (v23["buildings"] as object)).toBe(false);
     const migrated = migrateState(v23);
@@ -803,6 +817,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v22 = older(structuredClone(withOldMoney(state)), 22);
     expect("daysLow" in (v22["pops"] as object)).toBe(false);
     const migrated = migrateState(v22);
@@ -943,6 +958,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v29 = older(structuredClone(state), 29);
     expect("budget" in v29).toBe(false);
     expect("money" in (v29["stats"] as object)).toBe(false);
@@ -987,6 +1003,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v30 = older(structuredClone(state), 30);
     expect("logSpent" in v30).toBe(false);
     for (const record of v30["undo"] as Record<string, unknown>[]) expect("spent" in record).toBe(false);
@@ -1017,6 +1034,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v31 = older(structuredClone(state), 31);
     const saved = v31["demand"] as Record<string, { value: number; parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) {
@@ -1049,6 +1067,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v32 = older(structuredClone(state), 32);
     // The city the migration means: this one with the rates at their defaults.
     withNoCharges(state);
@@ -1073,6 +1092,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v33 = older(structuredClone(state), 33);
     expect("expropriations" in v33).toBe(false);
     const migrated = migrateState(v33);
@@ -1094,6 +1114,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v34 = older(structuredClone(state), 34);
     const demand = v34["demand"] as Record<string, { parts: Record<string, number> }>;
     for (const bar of DEMAND_BARS) expect("tax" in (demand[bar]?.parts ?? {})).toBe(false);
@@ -1126,6 +1147,7 @@ describe("migrateState", () => {
     withNoCommutes(state);
     // The tick the travel rebuild started on, which the version 50 migration gives as -1 (#605).
     state.travelStart = -1;
+    withNoBlendAge(state);
     const v35 = older(structuredClone(state), 35);
     expect("displacedBy" in (v35["pops"] as object)).toBe(false);
     const migrated = migrateState(v35);

@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -331,6 +331,15 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // toward its target a day at a time, as every part does. Opening such a
   // save says once that its factories now import (`TRADE_COSTS_VERSION`).
   54: (old) => ({ ...old, version: 55, demand: demandWithImports(old["demand"]) }),
+  // Version 56 (M5.7-10, #952) gives each period an age, the passes of it
+  // blended since the blend last started again, and the tick of the last
+  // road change, which starts it again. A city saved before starts every
+  // age at zero with no road change, so its next passes blend at the
+  // starting share, as every pass before did.
+  // A migration before it ran today's `createTraffic`, which holds them
+  // already: taken out, they go back at the end, where a city made today
+  // holds them.
+  55: (old) => ({ ...old, version: 56, traffic: { ...withoutKeys(old["traffic"], ["blendAge", "blendFrom"]), ...noBlendAge() } }),
 };
 
 /**

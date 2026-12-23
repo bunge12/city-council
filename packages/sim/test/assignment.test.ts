@@ -6,7 +6,7 @@ import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
-import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, blendShareOf, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { TRADE_FIGURES } from "../src/traffic/trade-figures";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
@@ -25,6 +25,12 @@ const F = TRAFFIC_FIGURES;
 const ONE_WAY = roadTypeIndex("oneWay");
 const MORNING = 0;
 const SHARE = TRAFFIC_BALANCE.assignment.blendShare.value;
+/** The share of a steady pass's load in a period's volumes after `passes` passes blended from empty, the first at age 0 (#952). */
+const loaded = (passes: number): number => {
+  let kept = 1;
+  for (let age = 0; age < passes; age++) kept *= 1 - blendShareOf(age);
+  return 1 - kept;
+};
 const ALPHA = TRAFFIC_BALANCE.congestion.alpha;
 const MORNING_HOURS = TRAFFIC_BALANCE.periods.hours.morningPeak;
 
@@ -238,8 +244,8 @@ describe("assignment on a hand-built network (#477)", () => {
     for (let k = 0; k < 4; k++) day(state, table);
     const east0 = trafficVolume(state, seg, MORNING, FORWARD);
     const west0 = trafficVolume(state, seg, MORNING, BACKWARD);
-    expect(east0).toBeCloseTo(9000 * (1 - (1 - SHARE) ** 4), 6);
-    expect(west0).toBeCloseTo(300 * (1 - (1 - SHARE) ** 4), 6);
+    expect(east0).toBeCloseTo(9000 * loaded(4), 6);
+    expect(west0).toBeCloseTo(300 * loaded(4), 6);
     // East is over its half of the lanes and slow; west is nearly empty and nearly free-flow.
     expect(east0).toBeGreaterThan(capacity(STREET));
     expect(trafficTime(state, seg, MORNING, FORWARD)).toBe(bpr(t0, east0, capacity(STREET)));
@@ -278,7 +284,7 @@ describe("assignment on a hand-built network (#477)", () => {
     const n = trafficVolume(state, northMiddle, MORNING, FORWARD);
     const s = trafficVolume(state, southMiddle, MORNING, FORWARD);
     // Every car is on one route or the other, and each carries a good share.
-    expect(n + s).toBeCloseTo(cars * (1 - (1 - SHARE) ** 13), 6);
+    expect(n + s).toBeCloseTo(cars * loaded(13), 6);
     expect(n / (n + s)).toBeGreaterThan(0.3);
     expect(s / (n + s)).toBeGreaterThan(0.3);
   });

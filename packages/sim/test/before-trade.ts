@@ -8,12 +8,31 @@
 type Loose = Record<string, unknown>;
 
 /**
+ * `state` with each period's age and the tick of the last road change,
+ * which version 56 (M5.7-10, #952) added to the traffic, taken out, at
+ * `version`. Leaves a state whose traffic has neither as it is.
+ */
+export function withoutBlendAge<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const traffic = out["traffic"];
+  if (traffic && typeof traffic === "object") {
+    const t: Loose = { ...(traffic as Loose) };
+    delete t["blendAge"];
+    delete t["blendFrom"];
+    out["traffic"] = t;
+  }
+  return out as T;
+}
+
+/**
  * `state` with the industrial bar's `imports` part, which version 55
  * (M5.7-14, #956) put in place of `goodsNeeded`, named `goodsNeeded` again
  * at 0, at `version`. Leaves a state whose bar has no `imports` part as it is.
+ * What version 56 added is taken out too (`withoutBlendAge`).
  */
 export function withoutImports<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...withoutBlendAge(state as Loose) };
   if (version !== undefined) out["version"] = version;
   const demand = out["demand"] as Record<string, { value: number; parts: Record<string, number> }> | undefined;
   const industrial = demand?.["industrial"];

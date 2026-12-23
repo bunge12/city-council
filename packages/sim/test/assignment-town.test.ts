@@ -14,7 +14,7 @@ import { historyOf } from "../src/stats/stats";
 import { isMonthStart } from "../src/calendar";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { CARS_PER_TRUCK, FORWARD, TRAFFIC_DIRECTIONS, applyTrafficDelta, checkTraffic, trafficDelta, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
+import { CARS_PER_TRUCK, FORWARD, TRAFFIC_DIRECTIONS, applyTrafficDelta, blendShareOf, checkTraffic, trafficDelta, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, PARTS, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 import { roadNoiseSets } from "../src/buildings/where";
@@ -121,7 +121,10 @@ describe("assignment in a town (#477)", () => {
     }
     expect(changes[0]).toBeGreaterThan(0);
     for (let k = 1; k < changes.length; k++) expect(changes[k], `day ${k + 1}: ${changes.join(", ")}`).toBeLessThan(changes[k - 1] as number);
-    expect(changes.at(-1) as number).toBeLessThan((changes[0] as number) / 10);
+    // The town has run for weeks since its last road change, so each pass blends at the floor (#952), and with the routes fixed each day closes that share of what is left.
+    expect(state.traffic.blendAge[MORNING]).toBeGreaterThan(TRAFFIC_BALANCE.assignment.blendHold.value + 10);
+    const floor = TRAFFIC_BALANCE.assignment.blendFloor.value;
+    for (let k = 1; k < changes.length; k++) expect((changes[k] as number) / (changes[k - 1] as number), `day ${k + 1}`).toBeCloseTo(1 - floor, 6);
   });
 
   it("moves traffic off the old route onto a bypass over the next game days", () => {
@@ -476,7 +479,7 @@ describe("routing long trips by group (#478)", () => {
       work.table = one(kind, loads);
       const pass = passOf(work);
       blendPeriod(work, 0, pass.cars, pass.freight);
-      return { pass, output: work.output };
+      return { pass, output: work.output, work };
     };
     const cars = routed("commute", 4000_000);
     const trucks = routed("freight", 2000_000);
@@ -494,8 +497,8 @@ describe("routing long trips by group (#478)", () => {
     // A road the trucks fill past capacity is one the same number of cars only half fills.
     const half = routed("commute", 2000_000);
     for (const e of loaded) expect(half.pass.cars[e]).toBe((trucks.pass.cars[e] ?? 0) / 2);
-    // The blended figures from the same volumes before: the volume in cars' worth alike, the freight in trucks, a blend share of 2,000 more.
-    const share = TRAFFIC_BALANCE.assignment.blendShare.value;
+    // The blended figures from the same volumes before: the volume in cars' worth alike, the freight in trucks, a blend share of 2,000 more, at the share the period's age gives (#952).
+    const share = blendShareOf(cars.work.input.blendAge[0] as number);
     for (const e of loaded) {
       const i = figureIndex(e >> 1, 0, e & 1, 1);
       expect(trucks.output.volume[i]).toBe(cars.output.volume[i]);

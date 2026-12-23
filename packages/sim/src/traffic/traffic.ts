@@ -34,6 +34,13 @@
 // stamps. A check that builds and takes back outside a command, as a plan's
 // preview does, stamps nothing either.
 //
+// Each period also has an age (M5.7-10): the passes of it blended since a
+// command last changed a road. The job blends its pass at `blendShareOf`
+// the age as it was on its start tick, a half at first and less as the
+// figures age, so near-equal routes stop taking turns. The stamps' watch
+// starts every age again with the tick of the change, `blendFrom`, and a
+// landing whose job started at or before it leaves them at zero.
+//
 // Everything here is plain typed arrays (CLAUDE.md rule 7). The stamps are
 // replaced, never changed in place. A landing writes the figures into the
 // arrays it finds where they still fit (assign.ts), and always into a new
@@ -116,6 +123,18 @@ export interface TrafficState {
    */
   periodFrom: Float64Array;
   /**
+   * By period (M5.7-10): the passes of it blended since the blend last
+   * started again, its age. The next job blends its pass of the period at
+   * `blendShareOf` this age. A landing adds one for each period it routed,
+   * unless a road changed since its job started.
+   */
+  blendAge: Float64Array;
+  /**
+   * The tick of the last command that changed a road, which started every
+   * period's age again (M5.7-10): -1 for none since version 56.
+   */
+  blendFrom: number;
+  /**
    * By segment, period and direction (`trafficIndex`): cars' worth in the
    * period, the pass blended into the volumes before it. A truck counts as
    * `CARS_PER_TRUCK` cars (M5.7-08), so this is what fills a road: the BPR
@@ -187,7 +206,32 @@ export function createTraffic(segments: number): TrafficState {
     routed: new Float64Array(0),
     ...noZoneFigures(),
     ...noTradeFigures(),
+    ...noBlendAge(),
   };
+}
+
+/** Every period's age at zero, and no road change since (M5.7-10): a new city's, and a save's from before version 56. */
+export function noBlendAge(): Pick<TrafficState, "blendAge" | "blendFrom"> {
+  return { blendAge: new Float64Array(TRAFFIC_PERIODS), blendFrom: -1 };
+}
+
+/**
+ * The share of a pass blended into a period's volumes whose age is `age`
+ * (M5.7-10, PRD "Traffic that settles and queues"): `blendShare` while the
+ * age is under `blendHold`, then half as much each pass after, a quarter,
+ * an eighth and so on from a starting half, never under `blendFloor`. Two
+ * near-equal routes that took turns carrying a whole pass's load then move
+ * a little less each day, and a city that grows with no road change still
+ * loads its new trips at the floor's pace. Read from the balance on each
+ * call, so a test may change one. Halving is exact (CLAUDE.md rule 6).
+ */
+export function blendShareOf(age: number): number {
+  const a = TRAFFIC_BALANCE.assignment;
+  let share = a.blendShare.value;
+  const floor = a.blendFloor.value;
+  // Halved once a pass from the hold on, until it reaches the floor: a few dozen times at most.
+  for (let k = a.blendHold.value; k <= age && share > floor; k++) share *= 0.5;
+  return share > floor ? share : floor;
 }
 
 /** The per-zone figures before any job landed (#480). */
@@ -448,7 +492,8 @@ export function endTrafficWatch(state: SimState, applied: boolean): void {
     const stamp = new Float64Array(Math.max(old.length, segmentIdLimit(state.roads)));
     stamp.set(old);
     for (const id of watch.touched) if (id < stamp.length) stamp[id] = state.tick;
-    state.traffic = { ...state.traffic, stamp };
+    // A road changed: every period's blend starts again (M5.7-10).
+    state.traffic = { ...state.traffic, stamp, blendAge: new Float64Array(TRAFFIC_PERIODS), blendFrom: state.tick };
   }
   watch.touched.clear();
 }
@@ -460,7 +505,7 @@ const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
 const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
 /** The figures by zone that land with a job's last part: those above, and the daily balance's (M5.7-06), checked apart. */
 type ZoneFigure = keyof typeof ZONE_FIGURES | "trade";
-const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade", "trade", "tradeTotals"];
+const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", "blendAge", "blendFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade", "trade", "tradeTotals"];
 
 /**
  * Null when `value` is traffic a city at `tick` can hold, or what is wrong
@@ -487,6 +532,8 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
     if (f !== -1 && (!Number.isSafeInteger(f) || f < 0 || f > (from as number))) return "a period is from a tick that is not -1 or one up to the traffic's";
   }
   if (from !== -1 && !periodFrom.includes(from as number)) return "no period is from the job its traffic is from";
+  const blend = blendProblem(t["blendAge"], t["blendFrom"], tick);
+  if (blend !== null) return blend;
   let length = -1;
   for (const key of PER_PERIOD) {
     const array = t[key];
@@ -508,6 +555,17 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
   const trade = tradeProblem(t["trade"], t["tradeTotals"]);
   if (trade !== null) return trade;
   if (from === -1 && (t["trade"] as Float64Array).length !== 0) return "it has figures from no job";
+  return null;
+}
+
+/** Null when `blendAge` and `blendFrom` are each period's age and the tick of the last road change, at `tick` (M5.7-10), or what is wrong with them. */
+function blendProblem(blendAge: unknown, blendFrom: unknown, tick: number): string | null {
+  if (!(blendAge instanceof Float64Array) || blendAge.length !== TRAFFIC_PERIODS) return "its periods' ages are not a Float64Array of one a period";
+  for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+    const age = blendAge[p] as number;
+    if (!Number.isSafeInteger(age) || age < 0) return "a period's age is not a whole number of at least 0";
+  }
+  if (blendFrom !== -1 && (!Number.isSafeInteger(blendFrom) || (blendFrom as number) < 0 || (blendFrom as number) > tick)) return "the tick of its last road change is not -1 or a tick up to this one";
   return null;
 }
 
@@ -547,8 +605,10 @@ export interface TrafficDelta {
   /** Segment ids whose stamp changed, ascending, and their stamps. */
   stampIds: Int32Array;
   stampTicks: Float64Array;
+  /** Each period's age and the tick of the last road change (M5.7-10, protocol version 50), when either changed since. */
+  blend?: Pick<TrafficState, "blendAge" | "blendFrom">;
   /** Every per-period figure and `from`, when a job landed since and the parts below cannot carry it. */
-  landed?: Omit<TrafficState, "stamp">;
+  landed?: Omit<TrafficState, "stamp" | "blendAge" | "blendFrom">;
   /** The parts of a landing landed since, when `landed` is not sent. */
   parts?: TrafficPartsDelta;
 }
@@ -624,9 +684,11 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
   const newArrays = sent.volume !== now.volume || sent.freight !== now.freight || sent.time !== now.time || sent.routed !== now.routed;
   const whole = newArrays || landedParts === "whole" || (moved && landedParts === null);
   const partly = whole ? null : landedParts;
-  if (ids.length === 0 && !whole && partly === null && sent.stamp.length === now.stamp.length) return undefined;
+  const blended = sent.blendAge !== now.blendAge || sent.blendFrom !== now.blendFrom;
+  if (ids.length === 0 && !whole && partly === null && !blended && sent.stamp.length === now.stamp.length) return undefined;
   const stampIds = Int32Array.from(ids);
   const delta: TrafficDelta = { stampLength: now.stamp.length, stampIds, stampTicks: Float64Array.from(stampIds, (id) => now.stamp[id] ?? 0) };
+  if (blended) delta.blend = { blendAge: now.blendAge.slice(), blendFrom: now.blendFrom };
   if (whole) {
     // State's own arrays, not copies: a host does not move them, so postMessage copies them on its way, before the next landing writes into them (#478).
     delta.landed = {
@@ -701,9 +763,10 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
     stamp.set(traffic.stamp.length > delta.stampLength ? traffic.stamp.subarray(0, delta.stampLength) : traffic.stamp);
     delta.stampIds.forEach((id, i) => (stamp[id] = delta.stampTicks[i] ?? 0));
   }
-  if (delta.landed) return { stamp, ...delta.landed };
+  const blend = delta.blend ?? { blendAge: traffic.blendAge, blendFrom: traffic.blendFrom };
+  if (delta.landed) return { stamp, ...blend, ...delta.landed };
   const p = delta.parts;
-  if (!p) return { ...traffic, stamp };
+  if (!p) return { ...traffic, stamp, ...blend };
   const { volume, freight, time, routed } = traffic;
   const segs = p.size / TRAFFIC_FIGURES;
   let at = 0;
@@ -717,7 +780,7 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
       at += TRAFFIC_FIGURES;
     }
   }
-  return { ...traffic, stamp, ...(p.zones ?? {}) };
+  return { ...traffic, stamp, ...blend, ...(p.zones ?? {}) };
 }
 
 /**
@@ -727,14 +790,20 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
  */
 export function checkTrafficDelta(delta: unknown, tick: number, current?: Readonly<TrafficState>): string | null {
   if (typeof delta !== "object" || delta === null) return "it is not an object";
-  const { stampLength, stampIds, stampTicks, landed, parts } = delta as Record<string, unknown>;
+  const { stampLength, stampIds, stampTicks, landed, parts, blend } = delta as Record<string, unknown>;
   if (!Number.isSafeInteger(stampLength) || (stampLength as number) < 0) return "its stamp length is not a whole number";
   if (!(stampIds instanceof Int32Array) || !(stampTicks instanceof Float64Array) || stampIds.length !== stampTicks.length) return "its stamps are malformed";
   for (const id of stampIds) if (id < 0 || id >= (stampLength as number)) return "a stamp's id is out of range";
   for (const s of stampTicks) if (!Number.isSafeInteger(s) || s < 0 || s > tick) return "a stamp is not a tick up to this one";
   if (landed !== undefined && parts !== undefined) return "it has both a whole landing and parts of one";
+  if (blend !== undefined) {
+    if (typeof blend !== "object" || blend === null) return "its blend is not an object";
+    const b = blend as Record<string, unknown>;
+    const problem = blendProblem(b["blendAge"], b["blendFrom"], tick);
+    if (problem !== null) return problem;
+  }
   // A whole landing's figures may come before `from` moves, while a city's first landing is landing in parts (#592).
-  if (landed !== undefined) return checkTraffic({ stamp: new Float64Array(0), ...(landed as object) }, tick, true);
+  if (landed !== undefined) return checkTraffic({ stamp: new Float64Array(0), ...noBlendAge(), ...(landed as object) }, tick, true);
   if (parts === undefined) return null;
   return checkPartsDelta(parts, tick, current);
 }
@@ -764,5 +833,5 @@ function checkPartsDelta(value: unknown, tick: number, current: Readonly<Traffic
   if (zones === undefined) return null;
   if (typeof zones !== "object" || zones === null) return "its zones' figures are not an object";
   const empty = new Float64Array(0);
-  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, ...(zones as object) }, tick, true);
+  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
 }
