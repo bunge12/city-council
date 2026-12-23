@@ -339,7 +339,8 @@ test("a road near a step keeps one colour over several game days, and the readou
   const readout = page.locator("#traffic-readout");
   await expect(readout).toHaveAttribute("data-segment", String(seg));
   const line = readout.locator(`.detail[data-dir="${dir}"]`);
-  await expect(line).toContainText("cars today");
+  // "cars today", or "trucks today" on a road with trucks (M5.7-08): the traffic town has no freight now, but say both.
+  await expect(line).toContainText(/(cars|trucks?) today/);
   await expect(line).toContainText(`on average over the last ${TRAFFIC_SCALE.average.days} days`);
   const average = Number(await readout.getAttribute("data-average"));
   const volume = Number(await readout.getAttribute("data-volume"));

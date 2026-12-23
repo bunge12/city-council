@@ -115,9 +115,16 @@ export interface TrafficState {
    * city says landed.
    */
   periodFrom: Float64Array;
-  /** By segment, period and direction (`trafficIndex`): cars in the period, the pass blended into the volumes before it. */
+  /**
+   * By segment, period and direction (`trafficIndex`): cars' worth in the
+   * period, the pass blended into the volumes before it. A truck counts as
+   * `CARS_PER_TRUCK` cars (M5.7-08), so this is what fills a road: the BPR
+   * curve, the overlay, road noise and land value's congestion read it. A
+   * save from before M5.7-08 holds vehicles here, which the blend of each
+   * landing turns into cars' worth over a few game days.
+   */
   volume: Float64Array;
-  /** By segment, period and direction: the freight part of `volume`, in vehicles, blended apart (#480). */
+  /** By segment, period and direction: the trucks among `volume`, in vehicles, not cars' worth, blended apart (#480). */
   freight: Float64Array;
   /** By segment, period and direction: seconds to travel the segment that way, from that direction's `volume` with the BPR curve. A junction's delay is not in it. */
   time: Float64Array;
@@ -256,19 +263,45 @@ export function trafficHolds(traffic: Readonly<TrafficState>, seg: number): bool
   return traffic.from >= 0 && (seg + 1) * TRAFFIC_FIGURES <= traffic.volume.length && trafficStamp(traffic, seg) < traffic.from;
 }
 
-/** Cars on live road segment `seg` in period `period` driving it in direction `dir`, as the last assignment left them: 0 for one changed since its job started. */
+/** Cars' worth on live road segment `seg` in period `period` driving it in direction `dir`, as the last assignment left them, a truck `CARS_PER_TRUCK` cars (M5.7-08): 0 for one changed since its job started. */
 export function trafficVolume(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
   return trafficHolds(state.traffic, seg) ? (state.traffic.volume[trafficIndex(seg, period, dir)] ?? 0) : 0;
 }
 
-/** Cars on live road segment `seg` in period `period`, both directions together: what makes its noise (M5-17). */
+/** Cars' worth on live road segment `seg` in period `period`, both directions together: what makes its noise (M5-17), so a truck makes as much as `CARS_PER_TRUCK` cars (M5.7-08). */
 export function trafficRoadVolume(state: Readonly<SimState>, seg: number, period: number): number {
   return trafficVolume(state, seg, period, FORWARD) + trafficVolume(state, seg, period, BACKWARD);
 }
 
-/** The freight part of `trafficVolume`. */
+/** The trucks among `trafficVolume`, counted as vehicles, not cars' worth. */
 export function trafficFreight(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
   return trafficHolds(state.traffic, seg) ? (state.traffic.freight[trafficIndex(seg, period, dir)] ?? 0) : 0;
+}
+
+/** Cars' worth of road a truck takes (traffic.json `trips.carsPerTruck`, M5.7-08): a whole number. */
+export const CARS_PER_TRUCK = TRAFFIC_BALANCE.trips.carsPerTruck.value;
+
+/**
+ * The cars' worth of road `vehicles` take, `freight` of them trucks: each
+ * truck takes `CARS_PER_TRUCK` cars' worth (M5.7-08). Whole thousandths in,
+ * whole thousandths out.
+ */
+export function carsWorth(vehicles: number, freight: number): number {
+  return vehicles + (CARS_PER_TRUCK - 1) * freight;
+}
+
+/**
+ * The vehicles behind `volume` cars' worth, `freight` of them trucks: each
+ * truck once, not as the cars' worth it takes. Never below the trucks, for
+ * a save from before M5.7-08 whose volume still counts vehicles.
+ */
+export function vehiclesOf(volume: number, freight: number): number {
+  return Math.max(freight, volume - (CARS_PER_TRUCK - 1) * freight);
+}
+
+/** The vehicles on live road segment `seg` in period `period` driving it in direction `dir`, cars and trucks once each: what the client draws (M5.7-08). */
+export function trafficVehicles(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return vehiclesOf(trafficVolume(state, seg, period, dir), trafficFreight(state, seg, period, dir));
 }
 
 /** Seconds to travel live road segment `seg` in period `period` in direction `dir`: the congested time, or the free-flow time for one changed since its job started. */

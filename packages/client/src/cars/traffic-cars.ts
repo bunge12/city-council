@@ -68,6 +68,7 @@ import {
   routingGraphOf,
   trafficCapacity,
   trafficTime,
+  trafficVehicles,
   trafficVolume,
   type AssignedRoute,
   type BuildingInfo,
@@ -521,6 +522,17 @@ export function viewRadiusFor(height: number): number {
   return Math.min(CARS.mostViewRadius, Math.max(CARS.viewRadius, height * CARS.radiusPerHeight));
 }
 
+/**
+ * The vehicles on live road segment `seg` at any moment of `period`, both
+ * ways: each way's flow times its seconds to cross, over the period's
+ * seconds (#568). Vehicles, not the volume's cars' worth, so a truck counts
+ * once and a road of trucks draws as many as it did before a truck counted
+ * as two cars (M5.7-08).
+ */
+export function vehiclesAtOnce(state: SimState, seg: number, period: number): number {
+  return (trafficVehicles(state, seg, period, FORWARD) * trafficTime(state, seg, period, FORWARD) + trafficVehicles(state, seg, period, BACKWARD) * trafficTime(state, seg, period, BACKWARD)) / periodSeconds(period);
+}
+
 /** Seconds of a period, for turning its volume into vehicles on a road at once. */
 function periodSeconds(period: number): number {
   const name = PERIODS[period] ?? "morningPeak";
@@ -563,8 +575,10 @@ export function queueShare(load: number): number {
 
 /** One way along a road as the period's traffic loads it. */
 export interface WayFigures {
-  /** Vehicles the period sends along it, and the game seconds each takes to cross it. */
+  /** Vehicles the period sends along it, a truck once, and the game seconds each takes to cross it. */
   volume: number;
+  /** Its volume in cars' worth, a truck as `CARS_PER_TRUCK` cars (M5.7-08), which its load reads; `volume` where left out. */
+  worth?: number;
   seconds: number;
   /** Vehicles it can carry in the period. */
   capacity: number;
@@ -589,7 +603,7 @@ export function drawnOnWay(w: WayFigures): { spread: number; drawn: number; full
   const full = (CARS.queue.perHundredMetres * w.metres * w.lanes) / 100;
   const atOnce = w.periodSeconds > 0 ? (w.volume * w.seconds) / w.periodSeconds : 0;
   const spread = Math.min(full, atOnce * w.share);
-  const load = w.capacity > 0 ? w.volume / w.capacity : 0;
+  const load = w.capacity > 0 ? (w.worth ?? w.volume) / w.capacity : 0;
   const drawn = load >= 1 ? spread + (full - spread) * queueShare(load) : spread;
   return { spread, drawn, full, load };
 }
@@ -1094,13 +1108,16 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       let weight = 0;
       let busy = 0;
       for (const dir of [FORWARD, BACKWARD]) {
-        const volume = trafficVolume(s, seg, period, dir);
-        if (!(volume > 0)) continue;
+        // Cars' worth fills the road; the vehicles, a truck once, are what is drawn (M5.7-08).
+        const worth = trafficVolume(s, seg, period, dir);
+        if (!(worth > 0)) continue;
+        const volume = trafficVehicles(s, seg, period, dir);
         // Flow times the seconds to cross (#568): the vehicles on the road at any moment of the period.
         const seconds = trafficTime(s, seg, period, dir);
         busy += (volume * seconds) / per;
         const way = drawnOnWay({
           volume,
+          worth,
           seconds,
           capacity: trafficCapacity(net as unknown as RoadNetwork, seg, period, dir),
           // Only the length in view: a queue stands where it is seen, and a long road's whole queue would not fit there.

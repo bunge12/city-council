@@ -138,6 +138,13 @@ describe("colours the shaders tell apart", () => {
     expect(distanceSq(linearRgb(ROADS.sidewalks.top), linearRgb(ROADS.sidewalks.kerb))).toBeGreaterThan(1e-3);
   });
 
+  it("keeps lane paint distinct even at the bright end of the asphalt range", () => {
+    const brightest = Math.max(...roads.map(luminance)) * (1 + ROAD_LOOK.asphaltToneRange / 2);
+    for (const paint of [ROADS.markings.white, ROADS.markings.yellow]) {
+      expect(luminance(linearRgb(paint))).toBeGreaterThan(2 * brightest);
+    }
+  });
+
   it("sidewalks are lighter than every road", () => {
     const top = luminance(linearRgb(ROADS.sidewalks.top));
     for (const r of roads) expect(top).toBeGreaterThan(luminance(r) * 1.5);

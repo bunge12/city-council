@@ -78,6 +78,8 @@ export interface TrafficBalance {
     /** An office's freight trips a day a person working there, all to shops. Factories and plants ship what the daily balance moves (`chain`, M5.7-07). */
     freightPerJob: SourcedValues<"office">;
     peoplePerCar: SourcedValues<"commute" | "shopping">;
+    /** The cars' worth of road a truck, a freight trip, takes (M5.7-08): a whole number, so a road's load stays in whole thousandths of a car. */
+    carsPerTruck: SourcedValue;
   };
   /** The BPR curve, t = t0 x (1 + alpha x (v/c)^beta), with beta 4. */
   congestion: Sourced & { alpha: number; beta: number };
@@ -217,7 +219,9 @@ function tripProblems(t: Record<string, unknown>): string[] {
     ...valuesProblems(t["peoplePerCar"], ["commute", "shopping"], { min: 1 }, "trips.peoplePerCar"),
     // A household holds at least one person.
     ...valueProblems(t["peoplePerHousehold"], { min: 1 }, "trips.peoplePerHousehold"),
-    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "peoplePerHousehold", "freightPerJob", "peoplePerCar"], "trips"),
+    // A truck takes at least a car's room, and a whole number of cars' worth keeps the loads exact.
+    ...valueProblems(t["carsPerTruck"], { min: 1, whole: true }, "trips.carsPerTruck"),
+    ...unknownKeys(t, ["commutesPerWorker", "shoppingPerHousehold", "peoplePerHousehold", "freightPerJob", "peoplePerCar", "carsPerTruck"], "trips"),
   ];
 }
 

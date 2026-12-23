@@ -48,6 +48,7 @@ import type { LitMaterial } from "./materials";
 import { createWater, waterTime, type Water, type WaterLook } from "./water";
 import { cloudsShown, motionTime } from "./clouds";
 import { createSmoke, type Smoke, type SmokeStats } from "./smoke";
+import { createYardGoodsLayer, type YardGoodsLayer } from "./yard-goods-meshes";
 import { swayCentre, swayShown } from "./trees";
 import { framePixelRatio, type Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
@@ -220,6 +221,10 @@ export interface View {
   water(): WaterLook | null;
   /** The smoke and steam drawn now (M5.5-15), or null before a map. */
   smoke(): SmokeStats | null;
+  /** The trailers and containers drawn now in industrial yards (M5.7-16). */
+  yardGoodsCounts(): { trailers: number; containers: number };
+  /** Buildings' jobs filled in `chunks`, or every chunk's trade figures with none given, changed: the trailers, containers and smoke follow them (M5.7-16). */
+  refreshFreight(chunks?: readonly number[]): void;
   /** The GPU's time for a frame and for its full-screen passes, averaged over a few seconds (gpu-timer.ts), or why it is not measured. */
   gpuTime(): GpuTimeReport;
   /**
@@ -387,6 +392,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     props: StreetPropLayer;
     parts: BuildingPartLayer;
     smoke: Smoke;
+    yard: YardGoodsLayer;
     water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -422,6 +428,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.decor.setVisible(!underground);
     root.props.setVisible(!underground);
     root.parts.setVisible(!underground);
+    root.yard.setVisible(!underground);
     root.water.setUnderground(underground);
   }
 
@@ -517,6 +524,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     // Smoke and steam from the stacks and vents near the camera (M5.5-15).
     const smoke = createSmoke(scene, (chunk) => buildings?.smokeSpots(chunk) ?? null);
     smoke.setShown(featureOn("smoke", shownPreset, backend));
+    // Trailers and containers in the industrial yards near the camera, at every preset (M5.7-16).
+    const yard = createYardGoodsLayer(terrain.seed, scene, (chunk) => buildings?.yardGoods(chunk) ?? null);
+    yard.setBand(band);
 
     terrainRoot = {
       terrain,
@@ -527,6 +537,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       props,
       parts,
       smoke,
+      yard,
       water,
       roads,
       cells,
@@ -535,6 +546,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         buildings?.dispose();
         parts.dispose();
         smoke.dispose();
+        yard.dispose();
         cells?.dispose();
         decor.dispose();
         props.dispose();
@@ -595,6 +607,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       const moved = terrainRoot?.props.refresh(new Set(lots.flatMap(neighbourhood))) ?? [];
       // A building that came, went or finished rising changes the parts of the chunk it is drawn in.
       terrainRoot?.parts.refresh(lots);
+      terrainRoot?.yard.refresh(lots);
       terrainRoot?.decor.refresh(new Set([...lots, ...moved]));
     }
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
@@ -605,6 +618,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
     terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
     terrainRoot?.parts.update(camera.position.x, camera.position.z, flush ? Infinity : BUILDING_PARTS.buildBudgetMs);
+    if (terrainRoot?.yard.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs)) dirty = true;
     // A building that came or went may light a stack or put one out: the layer looks again every few seconds.
     if (terrainRoot?.smoke.update(camera.position.x, camera.position.z, flush ? Infinity : seconds)) dirty = true;
   }
@@ -618,6 +632,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (root.roads.pending() > 0) return false;
     if (root.props.pending() > 0) return false;
     if (root.parts.pending() > 0) return false;
+    if (root.yard.pending() > 0) return false;
     const cells = root.cells?.stats();
     return !cells?.visible || cells.pending === 0;
   }
@@ -815,6 +830,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.cells?.setBand(next);
       terrainRoot?.props.setBand(next);
       terrainRoot?.parts.setBand(next);
+      terrainRoot?.yard.setBand(next);
       terrainRoot?.decor.setBand(next);
     },
     setUnderground(on) {
@@ -934,6 +950,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     pipeline: () => frame.report(),
     water: () => terrainRoot?.water.look() ?? null,
     smoke: () => terrainRoot?.smoke.stats() ?? null,
+    yardGoodsCounts: () => terrainRoot?.yard.counts() ?? { trailers: 0, containers: 0 },
+    refreshFreight(chunks) {
+      terrainRoot?.yard.refresh(chunks);
+      // The stacks of a building whose jobs filled went to or from none light or go out now, not at the next look round.
+      if (terrainRoot?.smoke.update(camera.position.x, camera.position.z, 0, true)) dirty = true;
+    },
     gpuTime: () => gpuTimer.report(),
     gpuTrouble: () => [...gpuTrouble],
     settled,

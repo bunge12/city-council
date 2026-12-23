@@ -18,14 +18,16 @@ describe("the pairs the map draws through a road", () => {
     destination: Int32Array.of(40, OUTSIDE_DESTINATION + 1, 40, 10, 30, 10),
     cars: Float64Array.of(5, 20, 7, 3, 50, 7),
     freight: Float64Array.of(0, 2, 0, 0, 0, 0),
+    // Cars' worth: the two trucks count as two cars each (M5.7-08).
+    load: Float64Array.of(5, 22, 7, 3, 50, 7),
     dir: Uint8Array.of(0, 1, 0, 1, 0, 1),
   };
 
-  it("lists the pairs with a route, the most cars first, ties by origin, and leaves out a trip inside one zone", () => {
+  it("lists the pairs with a route, the most cars' worth first, ties by origin, and leaves out a trip inside one zone", () => {
     const { pairs, routable } = busiestPairs(trips, 10);
     expect(routable).toBe(5);
     expect(pairs.map((p) => [p.origin, p.destination, p.dir, p.cars])).toEqual([
-      [10, OUTSIDE_DESTINATION + 1, BACKWARD, 20],
+      [10, OUTSIDE_DESTINATION + 1, BACKWARD, 22],
       [12, 40, FORWARD, 7],
       [40, 10, BACKWARD, 7],
       [10, 40, FORWARD, 5],

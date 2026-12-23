@@ -54,7 +54,7 @@ import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { roadTypeOf } from "../roads/types";
-import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
+import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, buildTrafficZones } from "./zones";
 
@@ -185,16 +185,21 @@ export function assignedRoute(state: Readonly<SimState>, origin: number, destina
 
 /**
  * The pairs whose route in the last pass crosses a segment, by origin then
- * destination ascending, then direction, with their cars, the freight part
- * of them and the direction they drive it (#568): `FORWARD`, from node A to
- * node B, or `BACKWARD`.
+ * destination ascending, then direction, with their vehicles, the trucks
+ * among them, the cars' worth they load the road with, a truck as
+ * `CARS_PER_TRUCK` cars (M5.7-08), and the direction they drive it (#568):
+ * `FORWARD`, from node A to node B, or `BACKWARD`.
  */
 export interface SegmentTrips {
   ok: true;
   origin: Int32Array;
   destination: Int32Array;
+  /** Vehicles, cars and trucks each once. */
   cars: Float64Array;
+  /** Trucks among `cars`. */
   freight: Float64Array;
+  /** Cars' worth: `cars` with each truck counted as `CARS_PER_TRUCK` cars, as the pass loads it. */
+  load: Float64Array;
   dir: Uint8Array;
 }
 
@@ -213,7 +218,7 @@ function routedInput(state: SimState, period: number): RoutedInput {
  * times the last pass routed on, with its search. A trip inside one zone is
  * on the segment when it is one of the zone's own streets, with its share
  * of them by length, as the pass loads it. So while the pops and the city
- * are as the pass found them, the cars add up to the segment's volume in
+ * are as the pass found them, the cars' worth adds up to the segment's volume in
  * that pass, each direction's pairs to that direction's (#568), before the
  * blend: not the blended volume the city has. A trip inside one zone goes
  * half each way on a two-way street and all from A to B on a one-way, as the
@@ -232,12 +237,14 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   const destination: number[] = [];
   const cars: number[] = [];
   const freight: number[] = [];
+  const load: number[] = [];
   const dirs: number[] = [];
   const add = (o: number, d: number, c: number, f: number, dir: number): void => {
     origin.push(o);
     destination.push(d);
     cars.push(c / CAR_UNITS);
     freight.push(f / CAR_UNITS);
+    load.push(carsWorth(c, f) / CAR_UNITS);
     dirs.push(dir);
   };
   const oneWay = roadTypeOf(input, input.segType[segment] ?? 0)?.oneWay === true;
@@ -277,6 +284,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
     destination: Int32Array.from(order, (i) => destination[i] ?? 0),
     cars: Float64Array.from(order, (i) => cars[i] ?? 0),
     freight: Float64Array.from(order, (i) => freight[i] ?? 0),
+    load: Float64Array.from(order, (i) => load[i] ?? 0),
     dir: Uint8Array.from(order, (i) => dirs[i] ?? 0),
   };
 }
