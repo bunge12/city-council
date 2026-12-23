@@ -17,7 +17,7 @@
     "note": "The 2022 NHTS Summary of Travel Trends has the share of trips starting by time of day. M5-10 could not reach it from the development container. The tuning pass, issue #486, takes the shares from it. For the industry shares, the BLS release \"Workers on Flexible and Shift Schedules in May 2004\" (Table 5, shift usually worked by industry, from the CPS supplement, the last to ask) gives the share of full-time manufacturing workers on evening, night and rotating shifts. M5.7-09 could not reach bls.gov from the development container, so the split of 70, 18 and 12 is a placeholder to check against it: https://www.bls.gov/news.release/flex.t05.htm"
   },
   "trips": {
-    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in an office, almost none (M5.md), all of them to shops. Factories and materials plants ship what the daily balance moves, a trip for each truck load (`chain`, M5.7-07). `peoplePerHousehold` turns a pop of more people than that into households for the shopping rate. `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
+    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in an office, almost none (M5.md), all of them to shops. Factories and materials plants ship what the daily balance moves, a trip for each truck load (`chain`, M5.7-07). `peoplePerHousehold` turns a pop of more people than that into households for the shopping rate. `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle, a truck, which loads a road as `carsPerTruck` cars (M5.7-08). Every trip drives in M5.",
     "commutesPerWorker": {
       "value": 1,
       "sourceYear": 2026,
@@ -44,6 +44,13 @@
       "source": "Placeholder. Almost no truck trips for an office, as M5.md asks. Until M5.7-07 a factory job made 0.3 a day here; factories and plants now ship what the daily balance moves (`chain`).",
       "placeholder": true,
       "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the tuning pass, issue #486, checks this against it."
+    },
+    "carsPerTruck": {
+      "value": 2,
+      "sourceYear": 2016,
+      "source": "Highway Capacity Manual, 6th edition (Transportation Research Board, 2016), Exhibit 12-25: a heavy vehicle on a general segment of level terrain takes the room of 2.0 passenger cars (3.0 on rolling terrain). A freight trip loads its route at this many cars' worth, so a road of trucks fills at this fraction of the trips a road of cars does (M5.7-08). The game has no grades yet, so every road is level. Must be a whole number, so a road's load stays in whole thousandths of a car.",
+      "sourceUrl": "https://www.nationalacademies.org/read/27895/chapter/9",
+      "note": "Read from NCHRP's 2024 guide \"Reliability and Quality of Service Evaluation Methods for Rural Highways\", which reproduces the exhibit; the HCM itself is sold, not free to read."
     },
     "peoplePerCar": {
       "values": { "commute": 1.1, "shopping": 1.8 },

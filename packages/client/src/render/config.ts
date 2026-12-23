@@ -684,6 +684,8 @@ export const ROAD_LOOK = {
   wheels: { lane: 3, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
   /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
   tint: 0.3,
+  /** Peak-to-peak variation in linear asphalt brightness over the wear grid (about 22 m). */
+  asphaltToneRange: 0.32,
   /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */
   roughness: { asphalt: 0.62, tar: 0.45 },
   /**
@@ -1137,6 +1139,25 @@ export const CLOUDS = {
   shadow: 0.42,
   lit: [0.97, 0.97, 0.98],
   shade: [0.62, 0.66, 0.74],
+} as const;
+
+/**
+ * The trailers and shipping containers in industrial yards (M5.7-16, render/yard-goods.ts): a building stands
+ * `trailersPerLoad` trailers and `containersPerLoad` containers for each truck load a day it ships and takes in
+ * (protocol/freight.ts), up to the spots its model names, a dice of its own deciding the last one. Built in chunks
+ * within `buildWithin` metres of the camera and drawn within `drawWithin`, in the street band only, at every preset.
+ * A trailer is a white box on dark wheels; a container takes one of `containerPaints`. Colours are sRGB. The rates
+ * are a look, not a figure anything reads: a 40-foot trailer stands about half a day at a dock, and a yard keeps
+ * about half a day's boxes.
+ */
+export const YARD_LOOK = {
+  trailersPerLoad: 0.5,
+  containersPerLoad: 0.6,
+  buildWithin: 650,
+  drawWithin: 500,
+  redrawEvery: 20,
+  trailer: { body: 0xe8e8e4, frame: 0x2b2b2d, paints: [0xe8e8e4, 0xd9dde2, 0xc9372c, 0x2f5d8c, 0xf0f0ec] },
+  containerPaints: [0xb03a2e, 0x2e6f9e, 0x3f7f3a, 0xd08a2c, 0x7a7d82, 0x8c3b6e, 0xc8c3b4, 0x1f4e79],
 } as const;
 
 /**

@@ -121,6 +121,7 @@ import { budgetByte } from "../render/cell-geometry";
 import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
 import { bottlenecks, type Bottleneck } from "./bottlenecks";
 import { TrafficAverage } from "./traffic-average";
+import { buildingLoads } from "./freight";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
 import { noteShownRoadTypes } from "./road-types-shown";
@@ -285,6 +286,11 @@ export class SimMirror {
   /** `buildingPeople` and `jobsFilled` as the sim's planners take them, so a preview prices clearing a building as the command will (M4-09). */
   readonly peopleIn = (id: number): number => this.buildingPeople(id);
   readonly filledIn = (id: number): number => this.jobsFilled(id);
+
+  /** Truck loads a day building `id`, its lot's middle at (x, z), ships and takes in (M5.7-16, freight.ts). 0 before the first snapshot. */
+  buildingLoads(id: number, x: number, z: number): number {
+    return this.current ? buildingLoads(this.current, this.jobsFilled(id), id, x, z) : 0;
+  }
 
   /**
    * Why no newcomer would move into home `id` today, as the sim's

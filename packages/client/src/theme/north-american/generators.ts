@@ -15,7 +15,7 @@
 // factories on a concrete yard, towers on a paved plaza, each with a grass
 // verge along the sidewalk broken where a drive comes in.
 
-import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SMOKE_SPOT_STRIDE, SOLID_STRIDE, STEP_CODE, SURFACE, WALL_PARTS, WALL_STRIDE, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
+import { BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, CONTAINER_SPOT_STRIDE, FACADE, MATERIAL_SURFACE, ModelBuilder, ROOF_STRIDE, SHOP_SURFACE, SMOKE_SPOT_STRIDE, SOLID_STRIDE, STEP_CODE, SURFACE, TRAILER_SPOT_STRIDE, WALL_PARTS, WALL_STRIDE, YARD_GOODS, type Facade, type FacadeKind, type ModelArrays, type Surface } from "../model";
 import { landmarkTypeId } from "../theme";
 
 /** The lot a model is built for, in metres: x from -w/2 to w/2 along the road, z from -d/2 at the back to d/2 at the road. */
@@ -438,6 +438,17 @@ function mirrored(m: ModelArrays): ModelArrays {
     bayRows[k + 1] = -x0;
     bayRows[k + 3] = Math.PI - (bayRows[k + 3] ?? 0);
   }
+  // A trailer's front and a stack's doors turned over the same way.
+  const facing = (list: Float32Array | undefined, stride: number) => {
+    const out = list?.slice();
+    for (let k = 0; out && k + stride <= out.length; k += stride) {
+      out[k] = -(out[k] ?? 0);
+      out[k + 2] = Math.PI - (out[k + 2] ?? 0);
+    }
+    return out;
+  };
+  const trailerSpots = facing(m.trailerSpots, TRAILER_SPOT_STRIDE);
+  const containerSpots = facing(m.containerSpots, CONTAINER_SPOT_STRIDE);
   const driveMouths = m.driveMouths?.slice();
   for (let k = 0; driveMouths && k + 2 < driveMouths.length; k += 3) {
     const x0 = driveMouths[k] ?? 0;
@@ -457,7 +468,7 @@ function mirrored(m: ModelArrays): ModelArrays {
   const roofs = turned(m.roofs, ROOF_STRIDE);
   const solids = turned(m.solids, SOLID_STRIDE);
   const walls = turned(m.walls, WALL_STRIDE);
-  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(smokeSpots ? { smokeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}) };
+  return { ...m, positions, normals, indices, ...(roofs ? { roofs } : {}), ...(solids ? { solids } : {}), ...(walls ? { walls } : {}), ...(treeSpots ? { treeSpots } : {}), ...(smokeSpots ? { smokeSpots } : {}), ...(carSpots ? { carSpots } : {}), ...(bayRows ? { bayRows } : {}), ...(driveMouths ? { driveMouths } : {}), ...(trailerSpots ? { trailerSpots } : {}), ...(containerSpots ? { containerSpots } : {}) };
 }
 
 /** A detached house with a yard, often a porch, a garage on a drive and trees. */
@@ -979,7 +990,15 @@ export function shed(lot: Lot, v: ShedVariant, ground: LotGround = "parking", me
     b.box(o0, x0 + ow, BASE_TOP, BASE_TOP + 7.6, z1 - 6, z1 + 1, WALL, null, facade(FACADE.windows, 2.6, 3.8));
     flatRoof(b, o0, x0 + ow, z1 - 6, z1 + 1, BASE_TOP + 7.8, 0.2);
   }
-  if (metal && yard && v.front === "doors") loadingDock(b, x1, Math.min(2.4, (lot.w / 2 - 1 - x1) * 0.4), z0 + 2, z1 - 2);
+  if (metal && yard && v.front === "doors") {
+    const deep = Math.min(2.4, (lot.w / 2 - 1 - x1) * 0.4);
+    loadingDock(b, x1, deep, z0 + 2, z1 - 2);
+    // Only where the dock is drawn: `loadingDock` leaves out one too shallow or too short.
+    if (deep >= 1.2 && z1 - z0 - 4 >= 6) yardGoods(b, x1 + deep, lot.w / 2 - 1, z0 + 2, z1 - 2);
+  } else if (metal) {
+    // No yard: the trailers wait along the back wall, where the lot leaves room behind the shed.
+    backTrailers(b, x0, x1, -lot.d / 2 + 1, z0);
+  }
   for (let k = 0; k < v.chimneys; k++) {
     const cx = x1 - 3 - k * 4;
     b.prism(cx, z0 + 3, 0.9, top, top + v.height * 1.4 + 4, 8, TRIM, TRIM);
@@ -1010,6 +1029,35 @@ function factory(lot: Lot, v: ShedVariant, ground: LotGround): ModelArrays {
 function loadingDock(b: ModelBuilder, x: number, deep: number, z0: number, z1: number): void {
   if (deep < 1.2 || z1 - z0 < 6) return;
   b.box(x, x + deep, -BASE_DEPTH, 1.2, z0, z1, STEP_CODE, STEP_CODE);
+}
+
+/**
+ * The trailers at a factory's loading dock and the stacks of containers in its yard beyond them (M5.7-16): a
+ * trailer alongside the dock, its front toward the road, every trailer's length from z0 to z1, then rows of stacks
+ * along the yard out to x1. The spots go in the order they fill: trailers from the front, then each row of
+ * stacks from the dock out.
+ */
+function yardGoods(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): void {
+  const { trailer, container, gap } = YARD_GOODS;
+  if (x1 - x0 < trailer.wide + 2 * gap) return;
+  const tx = x0 + gap + trailer.wide / 2;
+  const fits = Math.floor((z1 - z0 + gap) / (trailer.long + gap));
+  for (let k = 0; k < fits; k++) b.trailerSpot(tx, z1 - trailer.long / 2 - k * (trailer.long + gap), Math.PI / 2);
+  // Rows of stacks beyond the trailers' lane, each a container wide, along z.
+  let cx = tx + trailer.wide / 2 + 2 * gap + container.wide / 2;
+  for (let row = 0; cx + container.wide / 2 <= x1 && row < 2; row++, cx += container.wide + gap) {
+    const stacks = Math.floor((z1 - z0 + gap) / (container.long + gap));
+    for (let k = 0; k < stacks; k++) b.containerSpot(cx, z0 + container.long / 2 + k * (container.long + gap), Math.PI / 2, container.tiers);
+  }
+}
+
+/** Trailers along a shed's back wall at z1, in the strip back to z0, from x0 to x1, nose to tail (M5.7-16). */
+function backTrailers(b: ModelBuilder, x0: number, x1: number, z0: number, z1: number): void {
+  const { trailer, gap } = YARD_GOODS;
+  if (z1 - z0 < trailer.wide + 2 * gap) return;
+  const z = z1 - gap - trailer.wide / 2;
+  const fits = Math.floor((x1 - x0 + gap) / (trailer.long + gap));
+  for (let k = 0; k < fits; k++) b.trailerSpot(x1 - trailer.long / 2 - k * (trailer.long + gap), z, 0);
 }
 
 export interface TanksVariant {
@@ -1113,6 +1161,12 @@ export function plant(lot: Lot, v: PlantVariant): ModelArrays {
       b.smokeSpot(vx, top + 1.8, vz, "steam");
     }
   }
+  // Trailers wait beside the hall, where it leaves the front of the yard open (M5.7-16).
+  if (x1 - hx1 >= YARD_GOODS.trailer.wide + 2 * YARD_GOODS.gap) {
+    const { trailer, gap } = YARD_GOODS;
+    const fits = Math.floor((hz1 - hz0 + gap) / (trailer.long + gap));
+    for (let k = 0; k < fits; k++) b.trailerSpot(hx1 + gap + trailer.wide / 2, hz1 - trailer.long / 2 - k * (trailer.long + gap), Math.PI / 2);
+  }
   // The stacks rise from the hall's back edge: the highest things on the lot.
   for (let k = 0; k < v.stacks; k++) {
     const sx = x0 + 2 + k * 3.5;
@@ -1130,6 +1184,9 @@ export function plant(lot: Lot, v: PlantVariant): ModelArrays {
   const perRow = Math.max(1, Math.min(Math.ceil(items.length / rows), Math.floor((x1 - x0) / 4)));
   const slot = (x1 - x0) / perRow;
   const rowDepth = span / rows;
+  // Trailers along the back of the yard, where the back row's silos, tower and heaps leave room (M5.7-16).
+  const reach = Math.min(slot, rowDepth) * 0.4 * (items.includes("heap") ? 1.1 : 1);
+  backTrailers(b, x0, x1, back - 0.5, back + rowDepth / 2 - reach);
   for (let k = 0; k < Math.min(items.length, perRow * rows); k++) {
     const cx = x0 + slot * ((k % perRow) + 0.5);
     const cz = back + rowDepth * (Math.floor(k / perRow) + 0.5);

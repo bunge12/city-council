@@ -1,4 +1,4 @@
-import { CUSTOM_TYPE_BASE } from "@city-council/sim";
+import { CUSTOM_TYPE_BASE, vehiclesOf } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
@@ -18,6 +18,28 @@ const OFFSET = 18;
 /** Whole cars, with thousands marked. */
 export function formatCars(cars: number): string {
   return Math.round(cars).toLocaleString("en-US");
+}
+
+/** "1 car", "0 cars", "1,900 cars": a whole count and its noun. */
+function counted(n: number, noun: string): string {
+  return `${formatCars(n)} ${Math.round(n) === 1 ? noun : `${noun}s`}`;
+}
+
+/** Whether `trucks` shows as at least one when rounded, so the readouts name trucks apart. */
+export function hasTrucks(trucks: number | null): trucks is number {
+  return trucks !== null && Math.round(trucks) > 0;
+}
+
+/**
+ * Cars and trucks apart (M5.7-08): "1,900 cars, 100 trucks". Just the cars
+ * where no truck rounds to one: "2,100 cars". Artur asked on PR 980 for the
+ * cars' worth to stay out of it.
+ */
+export function carsAndTrucks(volume: number, trucks: number | null, when = ""): string {
+  const at = when === "" ? "" : ` ${when}`;
+  if (!hasTrucks(trucks)) return `${formatCars(volume)} cars${at}`;
+  const cars = vehiclesOf(volume, trucks) - trucks;
+  return `${counted(cars, "car")}, ${counted(trucks, "truck")}${at}`;
 }
 
 /** Volume over capacity as a whole percentage. */
@@ -145,7 +167,10 @@ function WayChip({ dir }: { dir: number }) {
  * One way's figures as the readout gives them, in two lines so the readout
  * stays narrow: "Teal way: 2,100 cars today, 1,950 on average over the last
  * 5 days" and "of 1,800 it can carry, 108%: over capacity". The share and
- * step are the average's, as the overlay colours the road (M5.7-02).
+ * step are the average's, as the overlay colours the road (M5.7-02). On a
+ * road with trucks the cars and trucks are said apart (M5.7-08): "Teal way:
+ * 1,900 cars, 100 trucks today, 2,050 on average over the last 5 days". The
+ * average and the share are the road's cars' worth, a truck as two cars.
  */
 export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const lead = named ? `${wayLabel(way.dir)}: ` : "";
@@ -153,7 +178,8 @@ export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const average = way.average ?? way.volume;
   const ratio = trafficRatio(average, way.capacity);
   const label = (way.step ?? trafficStep(ratio)).label;
-  const cars = way.days <= 1 ? `${formatCars(way.volume)} cars today` : `${formatCars(way.volume)} cars today, ${formatCars(average)} on average over ${averageOver(way.days)}`;
+  const today = carsAndTrucks(way.volume, way.trucks, "today");
+  const cars = way.days <= 1 ? today : `${today}, ${formatCars(average)} on average over ${averageOver(way.days)}`;
   return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
 }
 
@@ -171,6 +197,7 @@ export function TrafficReadout() {
       role="status"
       data-segment={String(hover.segment)}
       data-volume={fuller ? String(fuller.volume) : ""}
+      data-trucks={fuller ? String(fuller.trucks ?? 0) : ""}
       data-average={fuller ? String(fuller.average) : ""}
       data-days={fuller ? String(fuller.days) : ""}
       data-capacity={String(fuller?.capacity ?? hover.ways[0]?.capacity ?? 0)}
@@ -275,6 +302,8 @@ export function TrafficPanel() {
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
   const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.average === null ? null : trafficRatio(w.average, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
   const days = Math.max(1, ...ways.map((w) => w.days));
+  // Trucks on either way: their row shows, and the cars row counts cars alone (M5.7-08).
+  const trucked = ways.some((w) => hasTrucks(w.trucks));
   const fuller = fullerWay(ways);
   const wayName = (w: { dir: number }) => (ways.length > 1 ? wayLabel(w.dir) : "One way");
   const roads = state.roads;
@@ -321,10 +350,20 @@ export function TrafficPanel() {
             <th scope="row">Cars today</th>
             {ways.map((w) => (
               <td key={w.dir} className="traffic-volume" data-dir={String(w.dir)} data-volume={w.volume === null ? "" : String(w.volume)}>
-                {w.volume === null ? "no figures yet" : formatCars(w.volume)}
+                {w.volume === null ? "no figures yet" : formatCars(trucked ? vehiclesOf(w.volume, w.trucks ?? 0) - (w.trucks ?? 0) : w.volume)}
               </td>
             ))}
           </tr>
+          {trucked && (
+            <tr>
+              <th scope="row">Trucks today</th>
+              {ways.map((w) => (
+                <td key={w.dir} className="traffic-trucks" data-dir={String(w.dir)} data-trucks={w.trucks === null ? "" : String(w.trucks)}>
+                  {w.volume === null || w.trucks === null ? "-" : formatCars(w.trucks)}
+                </td>
+              ))}
+            </tr>
+          )}
           <tr>
             <th scope="row">On average, {averageOver(days)}</th>
             {ways.map((w) => (
@@ -392,9 +431,9 @@ export function TrafficPanel() {
             const trips = summary.ways[w.dir];
             if (!trips) return null;
             return (
-              <div key={w.dir} className="traffic-way-trips" id={`traffic-trips-${w.dir}`} data-dir={String(w.dir)} data-cars={String(trips.cars)}>
+              <div key={w.dir} className="traffic-way-trips" id={`traffic-trips-${w.dir}`} data-dir={String(w.dir)} data-cars={String(trips.cars)} data-trucks={String(trips.trucks)}>
                 <h3>
-                  {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}, {formatCars(trips.cars)} cars
+                  {ways.length > 1 && <WayChip dir={w.dir} />}{wayName(w)}, {carsAndTrucks(trips.cars, trips.trucks)}
                 </h3>
                 <TripEnds title="Comes from" kind="traffic-origins" ends={trips.origins.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.origins.length - listed)} />
                 <TripEnds title="Goes to" kind="traffic-destinations" ends={trips.destinations.slice(0, listed)} total={trips.cars} at={at} more={Math.max(0, trips.destinations.length - listed)} />

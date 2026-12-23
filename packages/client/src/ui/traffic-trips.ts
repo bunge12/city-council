@@ -2,7 +2,9 @@
 // sim's `segmentTrips` answer, the pairs of zones whose route crosses the
 // segment in the last pass with their cars, summed by origin and by
 // destination, each direction apart (#568), for the traffic panel and the
-// marks on the map. A destination may be an outside connection rather than
+// marks on the map. Cars here are cars' worth, a truck as `CARS_PER_TRUCK`
+// cars (M5.7-08), so they add up to the road's volume; the trucks are
+// counted beside them. A destination may be an outside connection rather than
 // a zone.
 
 import { OUTSIDE_DESTINATION, TRAFFIC_DIRECTIONS, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type SegmentTrips } from "@city-council/sim";
@@ -10,7 +12,7 @@ import { OUTSIDE_DESTINATION, TRAFFIC_DIRECTIONS, TRAFFIC_ZONES_PER_SIDE, TRAFFI
 /** A zone, or an outside connection by its index in `state.connections`. */
 export type TripPlace = { kind: "zone"; zone: number } | { kind: "outside"; connection: number };
 
-/** One place on one side of the segment and the cars it sends or takes. */
+/** One place on one side of the segment and the cars' worth it sends or takes. */
 export interface TripEnd {
   place: TripPlace;
   cars: number;
@@ -20,17 +22,19 @@ export interface TripEnd {
 export interface WayTrips {
   /** `FORWARD`, from the segment's node A to its node B, or `BACKWARD`. */
   dir: number;
-  /** Cars over the direction's pairs: its volume in the last pass. */
+  /** Cars' worth over the direction's pairs: its volume in the last pass. */
   cars: number;
+  /** Trucks among them, each once. */
+  trucks: number;
   origins: TripEnd[];
   destinations: TripEnd[];
 }
 
 /** The segment's trips: over both directions, and each direction's apart, A to B first (#568). */
 export interface TripSummary {
-  /** Cars over every pair: the segment's volume both ways in the last pass. */
+  /** Cars' worth over every pair: the segment's volume both ways in the last pass. */
   cars: number;
-  /** Of them, freight vehicles. */
+  /** Trucks among them, each once. */
   freight: number;
   /** Pairs in the answer, a pair once a direction it drives. */
   pairs: number;
@@ -59,10 +63,12 @@ export function summariseTrips(trips: SegmentTrips): TripSummary {
   const from = Array.from({ length: TRAFFIC_DIRECTIONS }, () => new Map<number, number>());
   const to = Array.from({ length: TRAFFIC_DIRECTIONS }, () => new Map<number, number>());
   const wayCars = new Array<number>(TRAFFIC_DIRECTIONS).fill(0);
+  const wayTrucks = new Array<number>(TRAFFIC_DIRECTIONS).fill(0);
   let cars = 0;
   let freight = 0;
   for (let i = 0; i < trips.origin.length; i++) {
-    const c = trips.cars[i] ?? 0;
+    const c = trips.load[i] ?? 0;
+    const truckCount = trips.freight[i] ?? 0;
     const o = trips.origin[i] ?? 0;
     const d = placeKey(destinationPlace(trips.destination[i] ?? 0));
     const dir = trips.dir[i] ?? 0;
@@ -70,12 +76,13 @@ export function summariseTrips(trips: SegmentTrips): TripSummary {
     const t = to[dir];
     if (!f || !t) continue;
     cars += c;
-    freight += trips.freight[i] ?? 0;
+    freight += truckCount;
     wayCars[dir] = (wayCars[dir] ?? 0) + c;
+    wayTrucks[dir] = (wayTrucks[dir] ?? 0) + truckCount;
     f.set(o, (f.get(o) ?? 0) + c);
     t.set(d, (t.get(d) ?? 0) + c);
   }
-  const ways = from.map((f, dir) => ({ dir, cars: wayCars[dir] ?? 0, origins: ranked(f), destinations: ranked(to[dir] ?? new Map<number, number>()) }));
+  const ways = from.map((f, dir) => ({ dir, cars: wayCars[dir] ?? 0, trucks: wayTrucks[dir] ?? 0, origins: ranked(f), destinations: ranked(to[dir] ?? new Map<number, number>()) }));
   return { cars, freight, pairs: trips.origin.length, ways };
 }
 
@@ -131,7 +138,7 @@ export function placeWhere(p: TripPlace, x: number, z: number, connectionAt: (co
   return p.kind === "outside" ? `${placeLabel(p)}, ${way}` : way;
 }
 
-/** A pair of zones whose route crosses the segment one way, and its cars. */
+/** A pair of zones whose route crosses the segment one way, and its cars' worth. */
 export interface PairOnRoad {
   origin: number;
   destination: number;
@@ -144,7 +151,7 @@ export interface PairOnRoad {
  * The routes through the segment the map draws (#621): of `trips`, the pairs
  * with a route of their own, up to `most` each way it is driven, so a
  * road full one way and nearly empty the other still shows both. The most
- * cars first, ties by origin, destination and direction. A trip inside one
+ * cars' worth first, ties by origin, destination and direction. A trip inside one
  * zone has no route, as the pass shares it over the zone's own streets, so
  * none is listed. With `routable`, the number of pairs that have a route,
  * listed or not.
@@ -154,7 +161,7 @@ export function busiestPairs(trips: SegmentTrips, most: number): { pairs: PairOn
   for (let i = 0; i < trips.origin.length; i++) {
     const origin = trips.origin[i] ?? 0;
     const destination = trips.destination[i] ?? 0;
-    const cars = trips.cars[i] ?? 0;
+    const cars = trips.load[i] ?? 0;
     if (origin === destination || cars <= 0) continue;
     all.push({ origin, destination, dir: trips.dir[i] ?? 0, cars });
   }
