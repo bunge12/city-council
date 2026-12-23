@@ -17,7 +17,7 @@
     "note": "The 2022 NHTS Summary of Travel Trends has the share of trips starting by time of day. M5-10 could not reach it from the development container. The tuning pass, issue #486, takes the shares from it. For the industry shares, the BLS release \"Workers on Flexible and Shift Schedules in May 2004\" (Table 5, shift usually worked by industry, from the CPS supplement, the last to ask) gives the share of full-time manufacturing workers on evening, night and rotating shifts. M5.7-09 could not reach bls.gov from the development container, so the split of 70, 18 and 12 is a placeholder to check against it: https://www.bls.gov/news.release/flex.t05.htm"
   },
   "trips": {
-    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in a factory and in an office: offices ship almost none (M5.md). `peoplePerHousehold` turns a pop of more people than that into households for the shopping rate. `freightOutsideShare` is the share of the freight that goes to the outside connections, the rest going to shops. `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
+    "_about": "How many trips the city makes a game day (#476). `commutesPerWorker` is the commutes out a worker with a job makes a day; each comes home again the same day, so it is also the commutes home. `shoppingPerHousehold` is the shopping trips a household makes a day, by its wealth. `freightPerJob` is the freight trips a day for each job in an office, almost none (M5.md), all of them to shops. Factories and materials plants ship what the daily balance moves, a trip for each truck load (`chain`, M5.7-07). `peoplePerHousehold` turns a pop of more people than that into households for the shopping rate. `peoplePerCar` divides people's trips into cars, for commutes and for shopping; a freight trip is one vehicle. Every trip drives in M5.",
     "commutesPerWorker": {
       "value": 1,
       "sourceYear": 2026,
@@ -39,18 +39,11 @@
       "sourceUrl": "https://www.census.gov/quickfacts/fact/table/US/HSD310217"
     },
     "freightPerJob": {
-      "values": { "factory": 0.3, "office": 0.02 },
+      "values": { "office": 0.02 },
       "sourceYear": 2026,
-      "source": "Placeholder. About one truck trip a day for every three factory jobs, and almost none for an office, as M5.md asks.",
+      "source": "Placeholder. Almost no truck trips for an office, as M5.md asks. Until M5.7-07 a factory job made 0.3 a day here; factories and plants now ship what the daily balance moves (`chain`).",
       "placeholder": true,
-      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the tuning pass, issue #486, checks these against it."
-    },
-    "freightOutsideShare": {
-      "value": 0.5,
-      "sourceYear": 2026,
-      "source": "Placeholder. Half of a workplace's freight leaves the city through the outside connections and half goes to its shops (#476).",
-      "placeholder": true,
-      "note": "The FHWA Freight Analysis Framework splits truck tonnage into flows within a region and flows into and out of it; the tuning pass, issue #486, sets the share from it."
+      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the tuning pass, issue #486, checks this against it."
     },
     "peoplePerCar": {
       "values": { "commute": 1.1, "shopping": 1.8 },
@@ -122,9 +115,9 @@
     "perJob": {
       "values": { "plantMakes": 0.3, "factoryTakes": 0.3, "factoryMakes": 0.3, "shopTakes": 0.1 },
       "sourceYear": 2026,
-      "source": "Placeholder (M5.7-06). A factory job makes the goods it ships today, `trips.freightPerJob.factory`, a truck load for every three jobs. The other three are set so a city with the scale cities' job mix, with industry split evenly between plants and factories, is near balance: a plant job makes what a factory job takes, and the shop jobs take about what the factory jobs make.",
+      "source": "Placeholder (M5.7-06). A factory job makes the goods it shipped before M5.7-07, when `trips.freightPerJob` gave a factory job 0.3 truck trips a day: a truck load for every three jobs. The other three are set so a city with the scale cities' job mix, with industry split evenly between plants and factories, is near balance: a plant job makes what a factory job takes, and the shop jobs take about what the factory jobs make.",
       "placeholder": true,
-      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry, as for freightPerJob; the balance runs of issue 18 (#960) set these."
+      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry; the balance runs of issue 18 (#960) set these."
     }
   },
   "sparse": {

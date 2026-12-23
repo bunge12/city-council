@@ -51,14 +51,17 @@ test("the trip table on the scale city of 500,000 residents", async ({ bench, an
     for (let k = 0; k < table[c].to.length; k++) for (let p = 0; p < PERIODS.length; p++) sums[p] = (sums[p] ?? 0) + (table[c].cars[k * PERIODS.length + p] ?? 0) / 1000;
     cars[c] = sums.map((v) => Math.round(v));
   }
+  // Exports to the outside connections, and imports from them, whose rows follow the zones' (M5.7-07).
   let freightOutsidePairs = 0;
   for (const d of table.freight.to) if (d >= OUTSIDE_DESTINATION) freightOutsidePairs++;
+  const freightImportPairs = table.freight.to.length - (table.freight.first[OUTSIDE_DESTINATION] ?? 0);
   let inputBytes = 0;
   for (const a of Object.values(input)) inputBytes += a.byteLength;
   const report = {
     residents: RESIDENTS,
     pairs,
     freightOutsidePairs,
+    freightImportPairs,
     carsByPeriod: { periods: PERIODS, ...cars },
     droppedCarsPerDay: [...table.droppedCars].map((v) => Math.round(v / 1000)),
     unservedCarsPerDay: [...table.unservedCars].map((v) => Math.round(v / 1000)),

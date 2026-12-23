@@ -95,7 +95,8 @@ describe("the balance stamp", () => {
     // #948 moved it again: the chain's rates a job in traffic.json.
     // #951 moved it again: commute shares of their own for factory and plant jobs, their shifts.
     // #948's second half moved it again: the grower's margin between plants and factories in buildings.json replaced their share.
-    expect(BALANCE_STAMP).toBe("284605784577cf8f");
+    // #949 moved it again: traffic.json lost freight's outside share and a factory's freight rate, which the daily balance's flows replace.
+    expect(BALANCE_STAMP).toBe("7175673aa4acbccc");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

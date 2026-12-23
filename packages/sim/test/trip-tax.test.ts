@@ -11,6 +11,7 @@ import { assignmentOn } from "./assignment-switch";
 import { DAY, GATE, SPACING, STUB, grownTown, segmentNear, send, untilLanded } from "./assignment-quarter";
 import { holdDemand } from "./demand-helper";
 import { withValue } from "./with-value";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { replayFrom } from "../src/replay";
 
 /** Segment `seg`'s time at midday in its slower direction (#568). */
@@ -70,7 +71,10 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
   // congested city the avenue's capacity is cut to what a city's traffic
   // would leave its freight: the clear city keeps the capacity the balance
   // has. Each runs nine landings, every period routed twice, on the same
-  // town.
+  // town. Its plants and factories would come near to supplying its shops
+  // and each other, and trade little through the connection (M5.7-07): here
+  // they make ten times what the chain gives a job, so most of what they
+  // make is exported over the avenue.
   let clear: SimState;
   let congested: SimState;
   let clearTax: number[];
@@ -81,10 +85,12 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
     link = segmentNear(town, STUB, GATE);
     clear = cloneState(town);
     congested = cloneState(town);
-    clearTax = runCollecting(clear, 9);
     const avenue = ROAD_TYPES.find((t) => t.id === "avenue");
     if (!avenue) throw new Error("no avenue");
-    congestedTax = withValue(avenue, "capacityPerLane", 0.1, () => runCollecting(congested, 9));
+    const rates = TRAFFIC_BALANCE.chain.perJob.values;
+    const exporting = <T>(body: () => T): T => withValue(rates, "plantMakes", 10 * rates.plantMakes, () => withValue(rates, "factoryMakes", 10 * rates.factoryMakes, body));
+    clearTax = exporting(() => runCollecting(clear, 9));
+    congestedTax = exporting(() => withValue(avenue, "capacityPerLane", 0.1, () => runCollecting(congested, 9)));
   }, 300_000);
 
   it("congests the road out, and reads the factories' freight as slower there than on the clear route", () => {

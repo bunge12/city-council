@@ -45,12 +45,14 @@ function noTrips(): ClassTrips {
   return { first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) };
 }
 
-/** A table of one pair, `cars` thousandths of a car in every period. */
+/** A table of one pair, `cars` thousandths of a car in every period: a commute, or an import from an outside connection, which only freight has. */
 function onePair(origin: number, destination: number, cars: number): TripTable {
-  const first = new Int32Array(TRAFFIC_ZONES + 1);
-  for (let z = origin + 1; z <= TRAFFIC_ZONES; z++) first[z] = 1;
+  const rows = TRAFFIC_ZONES + town.connections.length;
+  const first = new Int32Array(rows + 1);
+  for (let z = origin + 1; z <= rows; z++) first[z] = 1;
   const pair: ClassTrips = { first, to: Int32Array.of(destination), cars: new Uint32Array(P).fill(cars) };
-  return { commute: pair, shopping: noTrips(), freight: noTrips(), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  if (origin >= OUTSIDE_DESTINATION) return { commute: noTrips(), shopping: noTrips(), freight: pair, freightMaterials: new Uint32Array(1), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: pair, shopping: noTrips(), freight: noTrips(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
 }
 
 /** Every pair of different zones with cars in `period` in the job's table, ascending. */
@@ -59,7 +61,8 @@ function pairsWithCars(period: number): [number, number][] {
   const pairs = new Map<string, [number, number]>();
   for (const c of TRIP_CLASSES) {
     const t = table[c];
-    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+    // Freight's rows go on past the zones', for its imports.
+    for (let o = 0; o < t.first.length - 1; o++) {
       for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) {
         const d = t.to[i] ?? 0;
         if (d !== o && (t.cars[i * P + period] ?? 0) > 0) pairs.set(`${o}:${d}`, [o, d]);
@@ -196,6 +199,9 @@ describe("assignedRoute (#489)", () => {
     expect(assignedRoute(fresh, a, b, MORNING)).toBeNull();
     expect(() => assignedRoute(town, -1, 0, MORNING)).toThrow(/origin/);
     expect(() => assignedRoute(town, 0, OUTSIDE_DESTINATION + town.connections.length, MORNING)).toThrow(/destination/);
+    expect(() => assignedRoute(town, OUTSIDE_DESTINATION + town.connections.length, 0, MORNING)).toThrow(/origin/);
+    // No trip runs from one outside connection to another (M5.7-07).
+    expect(() => assignedRoute(town, OUTSIDE_DESTINATION, OUTSIDE_DESTINATION, MORNING)).toThrow(/both be outside/);
     expect(() => assignedRoute(town, 0, 1, P)).toThrow(/period/);
   });
 });
@@ -243,6 +249,48 @@ describe("segmentTrips (#489)", () => {
       .filter(([o, d]) => routes.route(o, d, MORNING)?.segments.includes(busiest))
       .map(([o, d]) => `${o}:${d}`);
     expect([...listed].sort()).toEqual(crossing.sort());
+  });
+
+  it("lists the imports in from an outside connection on its stub one way, and the exports out to it the other (M5.7-07)", () => {
+    const r = town.roads;
+    const pairs = pairsWithCars(MORNING);
+    const imports = pairs.filter(([o]) => o >= OUTSIDE_DESTINATION);
+    expect(imports.length).toBeGreaterThan(0);
+    const [o] = imports[0] as [number, number];
+    const node = town.connections[o - OUTSIDE_DESTINATION] ?? -1;
+    // The stub: the road segment at the connection's node.
+    const stub = [...Array(segmentIdLimit(r)).keys()].find((s) => isRoadSegment(r, s) && (r.segA[s] === node || r.segB[s] === node)) ?? -1;
+    expect(stub).toBeGreaterThanOrEqual(0);
+    const answer = segmentTrips(town, stub, MORNING);
+    if (!answer.ok) throw new Error(answer.reason);
+    // Away from the connection's node is in, toward it out.
+    const inward = r.segA[stub] === node ? 0 : 1;
+    let inCars = 0;
+    let outCars = 0;
+    answer.origin.forEach((from, i) => {
+      if (from >= OUTSIDE_DESTINATION) {
+        expect(answer.dir[i], `${from} to ${answer.destination[i]}`).toBe(inward);
+        // An import is freight, every vehicle of it.
+        expect(answer.freight[i]).toBe(answer.cars[i]);
+        inCars += answer.cars[i] ?? 0;
+      }
+      if ((answer.destination[i] ?? 0) >= OUTSIDE_DESTINATION) {
+        expect(answer.dir[i]).toBe(1 - inward);
+        outCars += answer.cars[i] ?? 0;
+      }
+    });
+    expect(inCars).toBeGreaterThan(0);
+    expect(outCars).toBeGreaterThan(0);
+    // An import's route starts at the connection's node, on the stub.
+    const route = assignedRoute(town, o, imports[0]?.[1] ?? 0, MORNING);
+    expect(route?.nodes[0]).toBe(node);
+    expect(route?.segments[0]).toBe(stub);
+    // No pop drives an import: the pair's cars are all freight.
+    const pops = tripPops(town, o, imports[0]?.[1] ?? 0, MORNING, 5);
+    if (!pops.ok) throw new Error(pops.reason);
+    expect(pops.pop.length).toBe(0);
+    expect(pops.cars).toBeGreaterThan(0);
+    expect(pops.freight).toBe(pops.cars);
   });
 
   it("refuses what is not a road or a period, and asks nothing before an assignment landed", () => {
