@@ -1,6 +1,6 @@
 // The statistics panel's series reader and axis (issue M3-16).
 import { describe, expect, it } from "vitest";
-import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
+import { HISTORY_LENGTH, LINE, MONEY_SERIES, STAT_TOTALS, TRADE_SERIES, formatMoneyFull, TIME_BALANCE, createState, createStats, historyOf, sampleCount, step, yearDays, type StatsState } from "@city-council/sim";
 import { STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById } from "../src/ui/stat-series";
 
 /** Statistics whose population history holds `months` samples, sample m being 1000 + m, written as the sim writes them. */
@@ -81,7 +81,8 @@ describe("the series list", () => {
     const internal = ["residentSatisfaction", "workersUnemployedNew", "commuteSeconds", "commuteWorkers"];
     // And the money (M4-15): the treasury, income and expenses, one entry each. Tax income is the credit limit's, already in income.
     const money = ["treasury", "income", "expenses"];
-    expect([...ids].sort()).toEqual([...STAT_TOTALS.filter((t) => !internal.includes(t)), ...money, "averageCommute"].sort());
+    // And the trade series (M5.7-17): the shares of raw materials and goods imported, one entry each.
+    expect([...ids].sort()).toEqual([...STAT_TOTALS.filter((t) => !internal.includes(t)), ...money, "averageCommute", ...TRADE_SERIES].sort());
     expect(money.every((m) => (MONEY_SERIES as readonly string[]).includes(m))).toBe(true);
   });
 

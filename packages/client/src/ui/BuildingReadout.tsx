@@ -1,6 +1,7 @@
 import { BUILDINGS_BALANCE, BUILDING_TYPES, LANDMARKS, ZONING_BALANCE, type BuildingGround, type BuildingInfo, type HomeCommute } from "@city-council/sim";
 import { formatMoneyShort } from "./format";
 import { useBuildingHover } from "./store";
+import { TRADE_HINT, chainRole } from "./trade-lines";
 
 /** Offset of the readout from the pointer, CSS pixels. */
 const OFFSET = 18;
@@ -23,6 +24,12 @@ export interface Occupants {
   freightDelay?: number;
   /** What the imports take from its tax a year, the sim's `buildingImportCut` on the mirror (M5.7-14). Left out where not known. */
   importCut?: number;
+  /**
+   * Where its traffic zone's raw materials or goods come from, or go to,
+   * as `supplyLine` says it (M5.7-17), or null where it says nothing. Left
+   * out where not known.
+   */
+  supply?: string | null;
   /** Its pops' average commute, asked of the sim (#485). Left out until the sim has answered for this building. */
   commute?: HomeCommute;
 }
@@ -184,7 +191,9 @@ export function groundLine(ground: BuildingGround | null): string | null {
  * type, zone and density, lot size in cells, who is in it and, when it is
  * not in ordinary use, its state (issue M3-17). When its ground is zoned
  * for something else, or zoned up, a line says so (M3-14). Then what it is
- * worth and its yearly tax (M4-16). The bulldozer shows the same but the
+ * worth and its yearly tax (M4-16). A factory, a shop and a materials plant
+ * say where their area's supply comes from or goes (M5.7-17), and that a
+ * click opens the trade panel. The bulldozer shows the same but the
  * money line, since its tag prices the building (issue 116). The numbers are on data attributes too, for
  * tests.
  */
@@ -220,6 +229,7 @@ export function BuildingReadout() {
       data-why={o.why ?? ""}
       data-value={String(b.value)}
       data-tax={o.tax === undefined ? "" : String(o.tax)}
+      data-supply={o.supply ?? ""}
       data-import-cut={o.importCut === undefined ? "" : String(o.importCut)}
       data-freight-delay={o.freightDelay === undefined || !shipsFreight(b.type) ? "" : String(o.freightDelay)}
       data-commute={o.commute ? String(o.commute.seconds) : ""}
@@ -239,9 +249,19 @@ export function BuildingReadout() {
           {traffic}
         </div>
       ) : null}
+      {o.supply ? (
+        <div className="traffic supply" id="building-supply">
+          {o.supply}
+        </div>
+      ) : null}
       <div className="money" id="building-money">
         {moneyLine(b, o)}
       </div>
+      {!b.landmark && !b.abandoned && chainRole(b.type) ? (
+        <div className="hint" id="building-trade-hint">
+          {TRADE_HINT}
+        </div>
+      ) : null}
       {hover.plan ? (
         <div className="state plan-take" id="building-plan" data-compensation={String(hover.plan.compensation)}>
           {hover.plan.name} takes it · {formatMoneyShort(hover.plan.compensation)} compensation

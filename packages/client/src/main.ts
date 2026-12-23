@@ -114,6 +114,7 @@ import {
   setBlockLabels,
   setBudgetHover,
   setBuildingHover,
+  useBuildingHover,
   setBulldozeHover,
   setEditHover,
   setLandValueHover,
@@ -152,6 +153,7 @@ import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
+import { chainRole, supplyOf } from "./ui/trade-lines";
 import { goingLabel, tripEnds } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
@@ -1501,12 +1503,19 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (seg >= 0) return;
     }
     // With no tool on, a click on a landmark opens the budget panel (M4-17): City Hall is where the budget lives. Not while the underground view hides it.
+    // A click on a building in the chain opens the trade panel (M5.7-17).
     if (useUi.getState().tool === null && !useUi.getState().underground) {
       const pointer = controls.pointer();
       const id = pointer ? buildingAtPointer(pointer) : -1;
       const picked = id >= 0 ? mirror.building(id) : hit ? mirror.buildingAt(hit.x, hit.z) : null;
       if (picked?.landmark) {
         setPanel("budget", true);
+        return;
+      }
+      // A click on a factory, a shop or a materials plant opens the trade panel (M5.7-17), as its readout says: the building the readout shows, where it shows one.
+      const read = useBuildingHover.getState().hover?.building ?? picked;
+      if (read && !read.landmark && !read.abandoned && chainRole(read.type)) {
+        setPanel("trade", true);
         return;
       }
     }
@@ -2145,6 +2154,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         tax: mirror.buildingTax(id),
         freightDelay: mirror.buildingFreightDelay(id),
         importCut: mirror.buildingImportCut(id),
+        supply: b.landmark || b.abandoned ? null : supplyOf(b.type, mirror.buildingTrade(id)),
         ...(commute ? { commute } : {}),
       };
       // The same object while nothing changed, so the readout is not drawn again every tick.
@@ -2155,6 +2165,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         next.tax === occupants.tax &&
         next.freightDelay === occupants.freightDelay &&
         next.importCut === occupants.importCut &&
+        next.supply === occupants.supply &&
         next.commute?.seconds === occupants.commute?.seconds &&
         next.commute?.workers === occupants.commute?.workers;
       if (!same) occupants = next;
