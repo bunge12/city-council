@@ -63,6 +63,7 @@ import {
   upgradeClears,
   buildingTaxPerYear,
   buildingFreightDelay,
+  buildingImportCut,
   type BuildingGround,
   type UpgradePlan,
   type Refusal,
@@ -754,6 +755,15 @@ export class SimMirror {
    */
   buildingTax(id: number): number {
     return this.current ? buildingTaxPerYear(this.current, id, this.filledIn, this.peopleIn) : 0;
+  }
+
+  /**
+   * What the imports take from building `id`'s tax a year, the sim's
+   * `buildingImportCut` with the jobs filled the copy counts (M5.7-14), from
+   * the daily balance the deltas carry. 0 before the first snapshot.
+   */
+  buildingImportCut(id: number): number {
+    return this.current ? buildingImportCut(this.current, id, this.filledIn) : 0;
   }
 
   /**

@@ -22,6 +22,8 @@ import {
 } from "../src/index";
 import { nextFloat, nextInt, seedRng } from "../src/rng";
 import { zeroTotals, type StatTotals } from "../src/stats/stats";
+import { importedShare } from "../src/demand/demand";
+import { TRADE_FIGURES, tradeIndex } from "../src/traffic/trade-figures";
 import growthJson from "./fixtures/replay/growth.json";
 import type { ReplayFixture } from "./replay-helper";
 import { holdDemand, setBars } from "./demand-helper";
@@ -140,6 +142,34 @@ describe("each bar's sign", () => {
     expect(demandTargets({ totals: totals(office), segmentsOutside: 0 }).industrial["outsideRoute"]).toBe(0);
   });
 
+  it("raises industry with the share of raw materials and goods the city brings in, and nothing before a balance (M5.7-14)", () => {
+    const set = { ...city(2000, 1000, 0), jobsCommercial: 300, filledCommercial: 300 };
+    const part = (imports?: number): number => demandTargets({ totals: totals(set), segmentsOutside: 10, ...(imports === undefined ? {} : { imports }) }).industrial["imports"] ?? 0;
+    expect(part()).toBe(0);
+    expect(part(0)).toBe(0);
+    expect(part(0.5)).toBeCloseTo(DEMAND_BALANCE.industrial.imports / 2, 9);
+    expect(part(1)).toBeCloseTo(DEMAND_BALANCE.industrial.imports, 9);
+    // Shop jobs alone no longer ask for factories: only what is imported does.
+    expect(bars(set).industrial).toBe(0);
+    // Without a road out, the route part takes it away.
+    const cut = demandTargets({ totals: totals(set), segmentsOutside: 0, imports: 1 });
+    expect(target(cut, "industrial")).toBeCloseTo(0, 9);
+  });
+
+  it("reads the share imported over both things' needs together, unmet ones counted as imported", () => {
+    const t = new Float64Array(TRADE_FIGURES);
+    expect(importedShare(new Float64Array(0))).toBe(0);
+    expect(importedShare(t)).toBe(0);
+    t[tradeIndex(0, "goods", "need")] = 3000;
+    t[tradeIndex(0, "goods", "imported")] = 3000;
+    expect(importedShare(t)).toBe(1);
+    t[tradeIndex(0, "materials", "need")] = 1000;
+    t[tradeIndex(0, "materials", "unmet")] = 0;
+    t[tradeIndex(0, "goods", "imported")] = 1000;
+    t[tradeIndex(0, "goods", "unmet")] = 1000;
+    expect(importedShare(t)).toBe(0.5);
+  });
+
   it("lets open office jobs hold industry down, so a dense city leans on offices", () => {
     const base = { ...city(4000, 2000, 300), jobsCommercial: 400, filledCommercial: 400 };
     const without = bars(base).industrial;
@@ -161,7 +191,7 @@ describe("each bar's sign", () => {
     expect(slow.industrial["unemployedWorkers"]).toBe(clear.industrial["unemployedWorkers"]);
     // Without a road out the route part takes away what the rest add, freight's part among them.
     const cut = demandTargets({ totals: t, segmentsOutside: 0, freightDelay: 1.25 });
-    const others = (cut.industrial["unemployedWorkers"] ?? 0) + (cut.industrial["goodsNeeded"] ?? 0) + (cut.industrial["openOfficeJobs"] ?? 0) + (cut.industrial["freightDelay"] ?? 0);
+    const others = (cut.industrial["unemployedWorkers"] ?? 0) + (cut.industrial["imports"] ?? 0) + (cut.industrial["openOfficeJobs"] ?? 0) + (cut.industrial["freightDelay"] ?? 0);
     expect(cut.industrial["outsideRoute"]).toBeCloseTo(-others, 9);
   });
 
@@ -357,7 +387,7 @@ describe("review cases", () => {
     const demand = createDemand();
     const parts = demand.industrial.parts;
     parts["unemployedWorkers"] = 1e308;
-    parts["goodsNeeded"] = 1e308;
+    parts["imports"] = 1e308;
     parts["openOfficeJobs"] = -1e308;
     parts["outsideRoute"] = -1e308;
     expect(checkDemand(demand)).toMatch(/far off the bar/);

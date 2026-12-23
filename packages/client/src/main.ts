@@ -2177,6 +2177,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         why: mirror.whyNoNewcomers(id),
         tax: mirror.buildingTax(id),
         freightDelay: mirror.buildingFreightDelay(id),
+        importCut: mirror.buildingImportCut(id),
         ...(commute ? { commute } : {}),
       };
       // The same object while nothing changed, so the readout is not drawn again every tick.
@@ -2186,6 +2187,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         next.why === occupants.why &&
         next.tax === occupants.tax &&
         next.freightDelay === occupants.freightDelay &&
+        next.importCut === occupants.importCut &&
         next.commute?.seconds === occupants.commute?.seconds &&
         next.commute?.workers === occupants.commute?.workers;
       if (!same) occupants = next;

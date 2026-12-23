@@ -129,7 +129,7 @@ export function blockBudgetsWith(state: SimState, people: ArrayLike<number>, fil
   }
   const land = homes.length > 0 ? buildingValues(state, homes) : new Float64Array(0);
   const reach = outsideReachByNode(state);
-  const terms: BusinessTaxTerms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false };
+  const terms: BusinessTaxTerms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false, materialsShare: 0, goodsShare: 0, soldShare: 0 };
   const chunks = buildingChunks(state);
   const where = lotsWhere(state);
   let h = 0;

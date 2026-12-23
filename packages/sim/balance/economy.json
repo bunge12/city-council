@@ -135,7 +135,19 @@
       "placeholder": true,
       "source": "Placeholder, to tune in #486. A factory's freight delay is its freight's time on its routes at the congested times over the time at free-flow times (#480). Up to this delay its output is not cut; past it the output is this over the delay, so freight twice as slow as this ships half."
     },
-    "source": "Business tax follows activity (PRD, \"M4 Economy\" and \"M5 Traffic\"). Since M5-16 (#480) a shop's sales are its share of the city's shopping trips times the residents' spending: what their spending power keeps busy (demand.json, `shopJobsPerSpending`) at `salesPerJob` dollars a shop job, M4's sales once a city has the shops it needs. A shop job sells at most `salesPerJob`. An office's output is `outputPerJob.office` for each office job filled, as in M4. A factory's output is `outputPerJob.industrial` for each job filled, only while its road reaches an outside connection, and cut by its freight's delay past `freightDelayThreshold`. The rates stay as M4 set them."
+    "importCut": {
+      "factory": {
+        "share": 0.3,
+        "source": "Placeholder, to tune in M5.7-18 (#960). The share of its output a factory loses when it imports all of its raw materials (M5.7-14): it makes 70% of its output's value at 0.3, and a factory importing half loses half as much. No source read; it stands in for the margin a firm gives up buying its inputs from far away.",
+        "placeholder": true
+      },
+      "shop": {
+        "share": 0.3,
+        "source": "Placeholder, to tune in M5.7-18 (#960). The share of its sales a shop loses when it imports all of its goods (M5.7-14), as the factory's. No source read.",
+        "placeholder": true
+      }
+    },
+    "source": "Business tax follows activity (PRD, \"M4 Economy\" and \"M5 Traffic\"). Since M5-16 (#480) a shop's sales are its share of the city's shopping trips times the residents' spending: what their spending power keeps busy (demand.json, `shopJobsPerSpending`) at `salesPerJob` dollars a shop job, M4's sales once a city has the shops it needs. A shop job sells at most `salesPerJob`. An office's output is `outputPerJob.office` for each office job filled, as in M4. A factory's output is `outputPerJob.industrial` for each job filled, cut by its freight's delay past `freightDelayThreshold`. Since M5.7-14 a factory is also cut on the share of its raw materials that came from outside the city, `importCut.factory` times that share, and a shop's sales on the share of its goods that did, `importCut.shop` times it, both by traffic zone from the last daily balance. In a city whose road reaches no outside connection the need nothing met is cut as an import is. Exports earn what output earns: a factory or a materials plant whose road reaches an outside connection earns on all it makes. One whose road reaches none earns only on what takers in the city took of what its zone made: what nothing took earns nothing, so a factory cut off earns on what local shops take, and nothing before the first balance lands. A plant takes nothing in and is not cut. The rates stay as M4 set them."
   },
   "value": {
     "perSquareMetre": {

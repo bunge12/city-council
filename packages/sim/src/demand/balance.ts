@@ -26,15 +26,13 @@ export interface DemandBalance {
   residential: { openJobs: number; unemployment: number; satisfaction: number; commute: number; tax: number };
   commercial: { spendingPower: number; availableWorkers: number; shopSurplus: number; freightDelay: number; tax: number };
   office: { educatedWorkers: number; serviceBuyers: number; tax: number };
-  industrial: { unemployedWorkers: number; goodsNeeded: number; openOfficeJobs: number; freightDelay: number; tax: number };
+  industrial: { unemployedWorkers: number; imports: number; openOfficeJobs: number; freightDelay: number; tax: number };
   /** What one resident at each wealth level counts for in spending power. Weights of 0 or more, not shares: they need not add to 1. */
   spendingByWealth: Record<EducationLevel, number>;
   /** Shop jobs one unit of spending power keeps busy. */
   shopJobsPerSpending: number;
   /** Office jobs each resident, and each shop or factory job, buys the services of. */
   officeJobsPerBuyer: number;
-  /** Factory jobs each shop job needs the goods of. */
-  factoryJobsPerShopJob: number;
   /** The least the residential bar reads while the city is small. */
   outsidePull: { bar: number; untilResidents: number };
   /** Residents a game year with the residential bar at 100 (M3-08). */
@@ -92,7 +90,7 @@ const BARS: Readonly<Record<string, Readonly<Record<string, NumberRule>>>> = {
   residential: { openJobs: RAISES, unemployment: LOWERS, satisfaction: RAISES, commute: LOWERS, tax: LOWERS },
   commercial: { spendingPower: RAISES, availableWorkers: RAISES, shopSurplus: LOWERS, freightDelay: LOWERS, tax: LOWERS },
   office: { educatedWorkers: RAISES, serviceBuyers: RAISES, tax: LOWERS },
-  industrial: { unemployedWorkers: RAISES, goodsNeeded: RAISES, openOfficeJobs: LOWERS, freightDelay: LOWERS, tax: LOWERS },
+  industrial: { unemployedWorkers: RAISES, imports: RAISES, openOfficeJobs: LOWERS, freightDelay: LOWERS, tax: LOWERS },
 };
 
 const TOP: Readonly<Record<string, NumberRule>> = {
@@ -108,7 +106,6 @@ const TOP: Readonly<Record<string, NumberRule>> = {
   openJobsMin: { min: 0, whole: true },
   shopJobsPerSpending: { min: 0, max: 10 },
   officeJobsPerBuyer: { min: 0, max: 10 },
-  factoryJobsPerShopJob: { min: 0, max: 10 },
 };
 
 /**

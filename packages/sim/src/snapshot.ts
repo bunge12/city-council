@@ -60,7 +60,7 @@ import { replaysUnderThisBalance } from "./balance-stamp";
 import { checkDemand } from "./demand/demand";
 import { Fnv64 } from "./hash";
 import { checkLogSpent, isLogEntry, type LogEntry } from "./log";
-import { migrateState, WIDTHS_VERSION } from "./migrate";
+import { migrateState, TRADE_COSTS_VERSION, WIDTHS_VERSION } from "./migrate";
 import { removeBuildingsOffTheirLots } from "./buildings/upkeep";
 import { RNG_WORDS } from "./rng";
 import { checkConnections } from "./roads/connections";
@@ -131,6 +131,12 @@ export interface Snapshot {
    * M5.6 left their lots no room (#812). Always 0 for a save made since.
    */
   removedForWidths: number;
+  /**
+   * True for a city with shop, factory or plant jobs saved before imports cost a
+   * share of what factories and shops earn (M5.7-14, `TRADE_COSTS_VERSION`),
+   * so opening it can say so once. Always false for a save made since.
+   */
+  savedBeforeImportCosts: boolean;
 }
 
 type TypedArray =
@@ -888,7 +894,9 @@ export function deserialize(bytes: Uint8Array): Snapshot {
   }
   checkState(state as unknown as Record<string, unknown>, pagedLog, header);
   const removedForWidths = header.stateVersion < WIDTHS_VERSION ? removeBuildingsOffTheirLots(state) : 0;
-  return { header, state, pagedLog: (pagedLog ?? []) as LogEntry[], logDetached, removedForWidths };
+  const totals = state.stats.totals;
+  const savedBeforeImportCosts = header.stateVersion < TRADE_COSTS_VERSION && ((totals["jobsIndustrial"] ?? 0) > 0 || (totals["jobsCommercial"] ?? 0) > 0);
+  return { header, state, pagedLog: (pagedLog ?? []) as LogEntry[], logDetached, removedForWidths, savedBeforeImportCosts };
 }
 
 /**

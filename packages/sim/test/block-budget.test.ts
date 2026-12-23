@@ -64,7 +64,7 @@ function cityTax(state: SimState): number {
   const b = state.buildings;
   const index = popIndexOf(state);
   const reach = outsideReachByNode(state);
-  const terms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false };
+  const terms = { rates: state.budget.taxRates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: false, materialsShare: 0, goodsShare: 0, soldShare: 0 };
   const where = lotsWhere(state);
   const out: TaxByLine = [0, 0, 0, 0];
   let total = 0;
