@@ -80,12 +80,12 @@ import { draftOutlines, planItemAt, planOutlines, type PlanOutline } from "./ren
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import { isEvenGrade, isRaised, levelLift, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
+import { isEvenGrade, isRaised, levelLift, liveRoadSegment, roadHeightAlong, segPath, type RoadNet } from "./render/road-geometry";
 import { createRouteLineLayer } from "./render/route-lines";
 import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
-import { BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -126,6 +126,7 @@ import {
   setTrafficHover,
   setTrafficRoutes,
   setTrafficSegment,
+  useBottlenecks,
   setTrafficTrips,
   setViewReadout,
   setZoneHover,
@@ -676,6 +677,7 @@ mirror.subscribe((update) => {
 let controlsShift: () => boolean = () => false;
 /** Puts the camera's target at (x, z), once the camera is up (startCamera). */
 let panCameraTo: (x: number, z: number) => void = () => {};
+let fitCameraTo: (extent: number) => void = () => {};
 const zoneTool = new ZoneToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -819,6 +821,11 @@ const services: AppServices = {
     // Going to a place lets a followed car go, as moving the camera by hand does.
     useCarPanel.setState({ following: false });
     panCameraTo(x / (corners.length / 2), z / (corners.length / 2));
+  },
+  showPlace(x, z, extent) {
+    useCarPanel.setState({ following: false });
+    panCameraTo(x, z);
+    fitCameraTo(extent);
   },
 };
 const uiRoot = document.getElementById("ui");
@@ -1326,6 +1333,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const controls = createCameraControls(canvas, rig, view.scene);
   controlsShift = () => controls.shiftHeld();
   panCameraTo = (x, z) => rig.pan(x - rig.pose.target.x, z - rig.pose.target.z);
+  // Far enough out to see a stretch of `extent` metres whole, and no nearer than a few blocks; the rig's limits apply.
+  fitCameraTo = (extent) => rig.zoom(Math.max(BOTTLENECK_LOOK.leastDistance, extent * BOTTLENECK_LOOK.distancePerMetre) / rig.pose.distance);
   const v = new Vector3();
   let lastSnap: Snap | null = null;
   const hooks: CameraHooks = {
@@ -2067,6 +2076,36 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     setTrafficRoutes({ segment: trips.segment, period: trips.period, tick: trips.tick, listed: pairs.length, drawn: routeLines.length, routable, astray, unrouted });
     return routeLines;
   };
+  // The bottleneck list's entry picked (M5.7-03): its stretch drawn along its roads, on the side it is driven, until
+  // another is picked or the list closes. Worked out again when the pick or the copy's roads change.
+  const bottleneckLayer = createRouteLineLayer(view.scene, { name: "bottleneck mark", opacity: BOTTLENECK_LOOK.opacity, gapPx: BOTTLENECK_LOOK.gapPx, lift: BOTTLENECK_LOOK.lift });
+  let markFor: unknown = null;
+  let markRoads = -1;
+  let markLines: RouteLine[] = [];
+  const bottleneckMark = (): { lines: RouteLine[]; key: string; at: { x: number; z: number } | null } => {
+    const list = useBottlenecks.getState().list;
+    const entry = list && list.picked !== null ? (list.entries[list.picked] ?? null) : null;
+    const state = mirror.state;
+    if (entry !== markFor || roadsVersion !== markRoads) {
+      markFor = entry;
+      markRoads = roadsVersion;
+      markLines = [];
+      // A road of the stretch removed, split or rebuilt since the list was drawn up, its id perhaps now another road's: nothing to mark.
+      const net0 = state?.roads as RoadNet | undefined;
+      const same = (seg: number, i: number): boolean => {
+        if (!net0 || !liveRoadSegment(net0, seg) || !entry) return false;
+        const a = entry.nodes[i];
+        const b = entry.nodes[i + 1];
+        return (net0.segA[seg] === a && net0.segB[seg] === b) || (net0.segA[seg] === b && net0.segB[seg] === a);
+      };
+      if (entry && state && entry.segments.every(same)) {
+        const net = state.roads as RoadNet;
+        const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
+        markLines.push({ points: routeCentreLine(net, entry, (f) => roadHeightAlong(net, hooks.terrain, f, deck), BOTTLENECK_LOOK.step), colour: BOTTLENECK_LOOK.colour, widthPx: BOTTLENECK_LOOK.widthPx });
+      }
+    }
+    return { lines: markLines, key: entry && markLines.length > 0 ? `${entry.segments.join(",")}:${markRoads}` : "", at: entry?.centre ?? null };
+  };
   // Who is in the building under the pointer (issue M3-17), looked up again when the copy changes, as people come and go every tick.
   // With its yearly tax (M4-16), which moves with who works there and with the rates.
   // With its freight delay, from the copy, and a home's average commute, asked of the sim, which holds the pops (#485):
@@ -2670,6 +2709,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const routesScale = routeRoads && linesNow.length > 0 ? scaleAt(((routeRoads.nodeX[routeA] ?? 0) + (routeRoads.nodeX[routeB] ?? 0)) / 2, ((routeRoads.nodeZ[routeA] ?? 0) + (routeRoads.nodeZ[routeB] ?? 0)) / 2) : 1;
     routeLayer.show(linesNow, routesScale, tripsNow?.status === "done" ? `${tripsNow.segment}:${tripsNow.period}:${tripsNow.tick}:${routesRoads}:${linesNow.length}` : "");
     document.body.dataset["trafficRoutes"] = String(linesNow.length);
+    const mark = bottleneckMark();
+    bottleneckLayer.show(mark.lines, mark.at ? scaleAt(mark.at.x, mark.at.z) : 1, mark.key);
+    // The segments marked, for tests.
+    document.body.dataset["bottleneckMarked"] = mark.key.split(":")[0] ?? "";
     const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;

@@ -5,7 +5,7 @@
 // each, for the road shaders (road-meshes.ts). The sim's assignment wrote
 // the figures; nothing here changes them.
 
-import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, isRoadSegment, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
 import type { TrafficAverage } from "./traffic-average";
@@ -115,22 +115,28 @@ export function headingDirection(state: Readonly<SimState>, seg: number, heading
  * Returns the array and the segments written.
  */
 export function trafficColours(state: Readonly<SimState>, period: number, out?: Float32Array, average?: TrafficAverage): { colours: Float32Array; segments: number } {
-  const segments = state.roads.segFlags.length;
+  const net = state.roads;
+  const segments = net.segFlags.length;
   const size = segments * TRAFFIC_DIRECTIONS * 4;
   const colours = out && out.length >= size ? out : new Float32Array(size);
   colours.fill(0, 0, size);
-  const steps = TRAFFIC_SCALE.steps;
-  for (let seg = 0; seg < segments; seg++) {
-    const oneWay = isRoadSegment(state.roads, seg) && isOneWay(state, seg);
+  const traffic = state.traffic;
+  const { volume, stamp: stamps, from } = traffic;
+  if (from < 0) return { colours, segments };
+  // `trafficHolds`, read once a segment.
+  const covered = Math.floor(volume.length / TRAFFIC_FIGURES);
+  const stepRgb = TRAFFIC_SCALE.steps.map((s) => trafficRgb(s.from));
+  for (let seg = 0; seg < segments && seg < covered; seg++) {
+    if ((seg < stamps.length ? (stamps[seg] ?? 0) : 0) >= from || !isRoadSegment(net, seg)) continue;
+    const oneWay = isOneWay(state, seg);
     for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) {
       const way = oneWay ? FORWARD : dir;
-      const load = segmentLoad(state, seg, period, way);
-      if (!load) continue;
       const mean = average ? average.volume(seg, period, way) : null;
+      const cars = mean ?? (volume[trafficIndex(seg, period, way)] ?? 0);
       // A road no car uses keeps its own colour too, so a town with no trips yet is not painted green when its first routing lands.
-      if ((mean ?? load.volume) <= 0) continue;
+      if (cars <= 0) continue;
       const shown = mean === null ? -1 : (average?.stepIndex(seg, period, way) ?? -1);
-      const rgb = shown >= 0 ? trafficRgb(steps[shown]?.from ?? 0) : trafficRgb(load.ratio);
+      const rgb = (shown >= 0 ? stepRgb[shown] : undefined) ?? trafficRgb(loadOf(net, seg, period, way, cars));
       const at = (seg * TRAFFIC_DIRECTIONS + dir) * 4;
       colours[at] = rgb[0] ?? 0;
       colours[at + 1] = rgb[1] ?? 0;
