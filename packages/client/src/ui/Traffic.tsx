@@ -31,15 +31,15 @@ export function hasTrucks(trucks: number | null): trucks is number {
 }
 
 /**
- * Cars and trucks apart, with the cars' worth they take (M5.7-08): "1,900
- * cars and 100 trucks (2,100 cars' worth)". Just the cars where no truck
- * rounds to one: "2,100 cars".
+ * Cars and trucks apart (M5.7-08): "1,900 cars, 100 trucks". Just the cars
+ * where no truck rounds to one: "2,100 cars". Artur asked on PR 980 for the
+ * cars' worth to stay out of it.
  */
 export function carsAndTrucks(volume: number, trucks: number | null, when = ""): string {
   const at = when === "" ? "" : ` ${when}`;
   if (!hasTrucks(trucks)) return `${formatCars(volume)} cars${at}`;
   const cars = vehiclesOf(volume, trucks) - trucks;
-  return `${counted(cars, "car")} and ${counted(trucks, "truck")}${at} (${formatCars(volume)} cars' worth)`;
+  return `${counted(cars, "car")}, ${counted(trucks, "truck")}${at}`;
 }
 
 /** Volume over capacity as a whole percentage. */
@@ -168,10 +168,9 @@ function WayChip({ dir }: { dir: number }) {
  * stays narrow: "Teal way: 2,100 cars today, 1,950 on average over the last
  * 5 days" and "of 1,800 it can carry, 108%: over capacity". The share and
  * step are the average's, as the overlay colours the road (M5.7-02). On a
- * road with trucks the cars and trucks are said apart, with the cars' worth
- * that fills the road beside them (M5.7-08): "Teal way: 1,900 cars and 100
- * trucks today (2,100 cars' worth), 1,950 cars' worth on average over the
- * last 5 days".
+ * road with trucks the cars and trucks are said apart (M5.7-08): "Teal way:
+ * 1,900 cars, 100 trucks today, 2,050 on average over the last 5 days". The
+ * average and the share are the road's cars' worth, a truck as two cars.
  */
 export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const lead = named ? `${wayLabel(way.dir)}: ` : "";
@@ -180,8 +179,7 @@ export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const ratio = trafficRatio(average, way.capacity);
   const label = (way.step ?? trafficStep(ratio)).label;
   const today = carsAndTrucks(way.volume, way.trucks, "today");
-  const worth = hasTrucks(way.trucks) ? " cars' worth" : "";
-  const cars = way.days <= 1 ? today : `${today}, ${formatCars(average)}${worth} on average over ${averageOver(way.days)}`;
+  const cars = way.days <= 1 ? today : `${today}, ${formatCars(average)} on average over ${averageOver(way.days)}`;
   return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
 }
 
@@ -304,7 +302,7 @@ export function TrafficPanel() {
   // Each way the road is driven has its own cars, capacity and time (#568): a column each, the fuller leading the panel's data attributes.
   const ways = mirror.segmentWays(segment, period).map((w) => ({ ...w, ratio: w.average === null ? null : trafficRatio(w.average, w.capacity), times: mirror.segmentTimes(segment, period, w.dir) }));
   const days = Math.max(1, ...ways.map((w) => w.days));
-  // Trucks on either way: their rows show, and the cars' worth is said apart from the cars (M5.7-08).
+  // Trucks on either way: their row shows, and the cars row counts cars alone (M5.7-08).
   const trucked = ways.some((w) => hasTrucks(w.trucks));
   const fuller = fullerWay(ways);
   const wayName = (w: { dir: number }) => (ways.length > 1 ? wayLabel(w.dir) : "One way");
@@ -362,17 +360,6 @@ export function TrafficPanel() {
               {ways.map((w) => (
                 <td key={w.dir} className="traffic-trucks" data-dir={String(w.dir)} data-trucks={w.trucks === null ? "" : String(w.trucks)}>
                   {w.volume === null || w.trucks === null ? "-" : formatCars(w.trucks)}
-                </td>
-              ))}
-            </tr>
-          )}
-          {/* The volume, which fills the road and which the average and the share full read (M5.7-08). */}
-          {trucked && (
-            <tr>
-              <th scope="row">Cars' worth today</th>
-              {ways.map((w) => (
-                <td key={w.dir} className="traffic-worth" data-dir={String(w.dir)}>
-                  {w.volume === null ? "-" : formatCars(w.volume)}
                 </td>
               ))}
             </tr>

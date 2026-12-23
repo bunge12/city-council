@@ -128,8 +128,8 @@ test("the industrial and commercial bars say freight stuck in traffic holds them
 
 // M5.7-08 (#950): a truck counts as two cars on the road. The avenue to the
 // connection carries the town's exports, so its readout and its traffic
-// panel say cars and trucks apart, with the cars' worth that fills it.
-test("the traffic readout and panel say a freight road's cars and trucks apart, with the cars' worth beside them", async ({ page }, info) => {
+// panel say cars and trucks apart.
+test("the traffic readout and panel say a freight road's cars and trucks apart", async ({ page }, info) => {
   test.setTimeout(240_000);
   const city = cityOnce();
   const MORNING = 0;
@@ -167,15 +167,14 @@ test("the traffic readout and panel say a freight road's cars and trucks apart, 
   await expect(readout).toHaveAttribute("data-segment", String(seg));
   const line = readout.locator(`.detail[data-dir="${dir}"]`);
   await expect(line).toContainText(`${Math.round(most).toLocaleString("en-US")} truck`);
-  await expect(line).toContainText(`(${Math.round(volume).toLocaleString("en-US")} cars' worth)`);
+  await expect(line).not.toContainText("worth");
   await shot(page, info, "3-readout-cars-and-trucks");
 
-  // The panel: a row for the trucks and one for the cars' worth, which the share full reads.
+  // The panel: a row for the trucks, and the cars row counts cars alone.
   await page.mouse.click(at.x, at.y);
   const panel = page.locator("#traffic-panel");
   await expect(panel).toHaveAttribute("data-status", "done", { timeout: 60_000 });
   await expect(panel.locator(`.traffic-trucks[data-dir="${dir}"]`)).toHaveText(Math.round(most).toLocaleString("en-US"));
-  await expect(panel.locator(`.traffic-worth[data-dir="${dir}"]`)).toHaveText(Math.round(volume).toLocaleString("en-US"));
   await expect(panel.locator(`.traffic-volume[data-dir="${dir}"]`)).toHaveText(Math.round(Math.max(most, volume - (CARS_PER_TRUCK - 1) * most) - most).toLocaleString("en-US"));
   // The panel's ways list where the road's traffic comes from and goes to, by the trips as they are now.
   await expect(panel.locator(`#traffic-trips-${dir} h3`)).toBeVisible();

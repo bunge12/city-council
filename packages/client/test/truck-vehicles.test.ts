@@ -55,12 +55,12 @@ describe("a truck counts as two cars (M5.7-08)", () => {
     expect(drawnOnWay({ ...way, volume: 300 }).load).toBe(0.75);
   });
 
-  it("says cars and trucks apart in the readout, with the cars' worth beside them", () => {
+  it("says cars and trucks apart in the readout, without the cars' worth (Artur, PR 980)", () => {
     expect(carsAndTrucks(2100, 0, "today")).toBe("2,100 cars today");
-    expect(carsAndTrucks(2100, 100, "today")).toBe("1,900 cars and 100 trucks today (2,100 cars' worth)");
-    expect(carsAndTrucks(2, 1)).toBe("0 cars and 1 truck (2 cars' worth)");
+    expect(carsAndTrucks(2100, 100, "today")).toBe("1,900 cars, 100 trucks today");
+    expect(carsAndTrucks(2, 1)).toBe("0 cars, 1 truck");
     const [line] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 100, capacity: 1800, average: 1950, days: 5, step: null }, true);
-    expect(line).toContain("1,900 cars and 100 trucks today (2,100 cars' worth), 1,950 cars' worth on average over the last 5 days");
+    expect(line).toContain("1,900 cars, 100 trucks today, 1,950 on average over the last 5 days");
     const [plain] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 0, capacity: 1800, average: 1950, days: 5, step: null }, true);
     expect(plain).toContain("2,100 cars today, 1,950 on average over the last 5 days");
   });
