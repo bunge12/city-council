@@ -1336,8 +1336,8 @@ export const CARS = {
    * capacity are about four cars per 100 m each way, where a real queue is
    * about 14 per 100 m in each lane. From 100% of capacity upward the cars
    * drawn on each way of a road rise from that even spread toward a full
-   * queue by `curve`, and the cars the trips given cannot fill stand for no
-   * pop.
+   * queue by `curve`, each standing for a real pop's trip. Where the trips
+   * given run out the queue stays short.
    */
   queue: {
     /** Cars per 100 m in each lane of a full queue: a car's length and the gap behind it, about 7 m. */
@@ -1363,10 +1363,6 @@ export const CARS = {
     carry: 1.25,
     /** Real seconds before a queue whose start was taken is tried again, so a jammed queue costs no frame time. */
     rest: 0.5,
-    /** Roads a car that stands for no pop drives on past the queue, straight ahead, so it does not vanish at the queue's head. */
-    runOn: 3,
-    /** Two roads at a node this near to straight on (cosine) carry such a car on. */
-    runOnCos: 0.7,
   },
 } as const;
 

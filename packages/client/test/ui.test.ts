@@ -295,7 +295,7 @@ describe("the order Escape closes windows in (issue #332)", () => {
   it("counts the car panel as a window, so Escape closes it and lets a followed car go", () => {
     useUi.setState({ windows: [], statsOpen: false, tool: null, overlay: null });
     setPanel("stats", true);
-    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "Driving to work", noPop: false };
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "Driving to work" };
     showCar(car);
     useCarPanel.setState({ following: true });
     expect(escapeTarget(useUi.getState().windows)).toBe("car");
@@ -326,7 +326,7 @@ describe("the order Escape closes windows in (issue #332)", () => {
   });
 
   it("names a car's origin and destination in the order it drives between them", () => {
-    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "", noPop: false };
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "" };
     expect(tripEnds(car)).toMatchObject({ origin: { building: 1, role: "home", label: "Home" }, destination: { building: 2, role: "place", label: "Workplace" } });
     expect(tripEnds({ ...car, trip: TRIP_HOME })).toMatchObject({ origin: { building: 2, label: "Workplace" }, destination: { building: 1, label: "Home" } });
     expect(tripEnds({ ...car, trip: TRIP_SHOPPING })).toMatchObject({ origin: { building: 1 }, destination: { building: 2, label: "Shop" } });

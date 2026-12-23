@@ -1,11 +1,11 @@
 // M5.7-04 (#946): a road over capacity is drawn as a queue. The cars drawn on
 // each way of a road at 80%, 100%, 150% and 300% of capacity at each preset,
 // the least speed, the order the queues are filled in under the preset's
-// cap, and, over the traffic town with too few trips given, the cars that
-// stand for no pop making up the rest without any pop past `mostPerPop`.
+// cap, and, over the traffic town with too few trips given, a queue that
+// stays short with every car a real pop and none past `mostPerPop`.
 import { describe, expect, it } from "vitest";
 import { BACKWARD, FORWARD, ROAD_TYPES, TRAFFIC_BALANCE, terrainOf, type TripPopsMany } from "@city-council/sim";
-import { NO_POP, createTrafficCars, drawnOnWay, shareInView, drawnSpeed, drivesWay, fillQueues, queueShare, standsForNoPop, type CarsView, type QueueWant } from "../src/cars/traffic-cars";
+import { createTrafficCars, drawnOnWay, shareInView, drawnSpeed, drivesWay, fillQueues, queueShare, type CarsView, type QueueWant } from "../src/cars/traffic-cars";
 import { pieceSpeed } from "../src/render/car-path";
 import { CARS, CAR_COUNTS, type Preset } from "../src/render/config";
 import { SimHost } from "../src/protocol/host";
@@ -137,7 +137,7 @@ async function settle(): Promise<void> {
 }
 
 describe("a queue the trips given cannot fill (#946)", () => {
-  it("is made up with cars that stand for no pop, and no pop shows as more cars than mostPerPop allows", async () => {
+  it("stays short, every car standing for a pop, and no pop shows as more cars than mostPerPop allows", async () => {
     // The town's streets carry little, so their capacity is cut for the test: the figures stay the sim's, and the
     // client reads them as far over capacity, as it would on a jammed street.
     const was = street.capacityPerLane;
@@ -177,22 +177,16 @@ describe("a queue the trips given cannot fill (#946)", () => {
         const queued = report.queues.reduce((sum, q) => sum + q.want, 0);
         expect(queued).toBeLessThanOrEqual(Math.floor(CARS.queue.share * CAR_COUNTS.balanced.most));
         expect(report.target).toBeLessThanOrEqual(CAR_COUNTS.balanced.most);
-        const list = cars.cars();
-        const ghosts = list.filter((c) => standsForNoPop(c));
-        const real = list.filter((c) => !standsForNoPop(c));
-        expect(ghosts.length).toBeGreaterThan(0);
+        const real = cars.cars();
         expect(real.length).toBeGreaterThan(0);
-        for (const g of ghosts) {
-          expect(g.pop).toBe(NO_POP);
-          expect(g.home).toBe(-1);
-          expect(g.place).toBe(-1);
-        }
-        // The queues have cars on them, and no pop past its limit.
+        // Every car is a pop the sim gave; a queue the trips cannot fill stays short.
+        for (const c of real) expect(c.pop).toBeGreaterThanOrEqual(0);
         expect(report.queues.some((q) => q.have > 1)).toBe(true);
+        expect(report.queues.some((q) => q.have < q.want)).toBe(true);
         const per = new Map<number, { n: number; size: number }>();
         for (const c of real) per.set(c.pop, { n: (per.get(c.pop)?.n ?? 0) + 1, size: c.size });
         for (const [pop, { n, size }] of per) expect(n, `pop ${pop}`).toBeLessThanOrEqual(Math.min(CARS.mostPerPop, Math.max(1, size)));
-        console.log(`queues: ${report.queues.map((q) => `seg ${q.seg} way ${q.dir} at ${(100 * q.load).toFixed(0)}%: ${q.have} of ${q.want}`).join("; ")}; ${ghosts.length} of ${list.length} cars stand for no pop`);
+        console.log(`queues: ${report.queues.map((q) => `seg ${q.seg} way ${q.dir} at ${(100 * q.load).toFixed(0)}%: ${q.have} of ${q.want}`).join("; ")}; ${real.length} cars`);
       });
     } finally {
       type.capacityPerLane = was;

@@ -11,9 +11,8 @@ import { middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town
 // and the spec stands the cars' clock still, so the cars that come in are
 // the same on any runner. With the camera over the avenue the spec counts
 // the cars driving north on its middle 100 m in the morning, then in the
-// evening, and finds more in the morning. Then it opens the card of a car
-// that stands for no pop, which says so and offers no home, no workplace
-// and no follow.
+// evening, and finds more in the morning. Every car in the queue stands for
+// a real pop, and the card of one shows its home and workplace.
 
 interface Stretch {
   seg: number;
@@ -33,8 +32,6 @@ declare const window: {
     cars(): { asks: number; asking: boolean; filled: boolean; target: number; queues: { seg: number; dir: number; load: number; want: number; have: number }[]; cars: QueueCar[] };
     freezeClock(at?: number): void;
     resetCars(): void;
-    dropCarTrips(): void;
-    driveCars(seconds: number): void;
   };
 };
 
@@ -42,7 +39,7 @@ const SHOTS = "test-results/queues";
 const EVENING = 2;
 
 /** The cars on 100 m of the avenue around its middle, driving it the way `dir`, once the view has filled. */
-async function carsOnAvenue(page: Page, avenue: number, dir: number, mid: { x: number; z: number }): Promise<{ count: number; noPop: number[]; report: { target: number; queues: { seg: number; dir: number; load: number; want: number; have: number }[] } }> {
+async function carsOnAvenue(page: Page, avenue: number, dir: number, mid: { x: number; z: number }): Promise<{ count: number; onIds: number[]; noPop: number[]; report: { target: number; queues: { seg: number; dir: number; load: number; want: number; have: number }[] } }> {
   await page.evaluate(() => window.cityCouncil.resetCars());
   await page.waitForFunction(() => {
     const c = window.cityCouncil.cars();
@@ -56,13 +53,13 @@ async function carsOnAvenue(page: Page, avenue: number, dir: number, mid: { x: n
         const s = c.stretches.find((t) => t.seg === seg && Math.abs(t.to - t.from) > 1);
         return !!s && (s.to > s.from ? 0 : 1) === way;
       });
-      return { count: on.length, noPop: report.cars.filter((c) => c.pop === -1).map((c) => c.id), report: { target: report.target, queues: report.queues } };
+      return { count: on.length, onIds: on.map((c) => c.id), noPop: report.cars.filter((c) => c.pop < 0).map((c) => c.id), report: { target: report.target, queues: report.queues } };
     },
     [avenue, dir, mid.x, mid.z] as const,
   );
 }
 
-test("an avenue far over capacity is drawn as a queue, and a car that stands for no pop says so (#946)", async ({ page }, testInfo) => {
+test("an avenue far over capacity is drawn as a queue of cars that each stand for a pop (#946)", async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   mkdirSync(SHOTS, { recursive: true });
   const { bytes, state, avenue } = trafficTownFile();
@@ -94,35 +91,26 @@ test("an avenue far over capacity is drawn as a queue, and a car that stands for
   console.log(`queues: ${morning.count} cars north on the avenue's middle 100 m in the morning at ${(100 * (queue?.load ?? 0)).toFixed(0)}% (queue ${queue?.have} of ${queue?.want}), ${evening.count} in the evening at ${(100 * (ratioOf(state, avenue, EVENING, north) ?? 0)).toFixed(0)}%`);
   expect(morning.count).toBeGreaterThan(evening.count);
 
-  await test.step("the card of a car that stands for no pop says so, with no home, workplace or follow", async () => {
+  await test.step("every car in the queue stands for a pop, and its card shows its home and workplace", async () => {
     await page.keyboard.press("Digit7");
     await page.locator("#traffic-period-0").click();
     await page.keyboard.press("Digit7");
     const again = await carsOnAvenue(page, avenue, north, mid);
-    // With the trips it was given dropped, the cars that come into the queue as it moves stand for no pop.
-    await page.evaluate(() => window.cityCouncil.dropCarTrips());
-    const noPop = async () => page.evaluate(() => window.cityCouncil.cars().cars.filter((c) => c.pop === -1).map((c) => c.id));
-    for (let k = 0; k < 60 && (await noPop()).length < 2; k++) await page.evaluate(() => window.cityCouncil.driveCars(1));
     expect(again.count).toBeGreaterThan(0);
-    const ids = await noPop();
-    expect(ids.length, "cars that stand for no pop came into the queue").toBeGreaterThan(0);
+    expect(again.noPop, "no car stands for no pop").toEqual([]);
     let opened = false;
-    for (const id of ids.slice(0, 8)) {
+    for (const id of again.onIds.slice(0, 8)) {
       const car = await clickCar(page, id);
-      if (car && car.pop === -1) {
+      if (car && car.seg === avenue) {
         opened = true;
         break;
       }
     }
-    expect(opened, "a car that stands for no pop was clicked").toBe(true);
-    const panel = page.locator("#car-panel");
-    await expect(panel).toBeVisible();
-    await expect(page.locator("#car-pop")).toHaveAttribute("data-no-pop", "true");
-    await expect(page.locator("#car-pop")).toContainText("drawn to fill the queue");
-    await expect(page.locator("#car-origin")).toHaveCount(0);
-    await expect(page.locator("#car-destination")).toHaveCount(0);
-    await expect(page.locator("#car-follow")).toHaveCount(0);
-    await page.screenshot({ path: `${SHOTS}/no-pop-card.png` });
-    await testInfo.attach("the card of a car that stands for no pop", { path: `${SHOTS}/no-pop-card.png`, contentType: "image/png" });
+    expect(opened, "a car in the queue was clicked").toBe(true);
+    await expect(page.locator("#car-panel")).toBeVisible();
+    await expect(page.locator("#car-origin")).toHaveCount(1);
+    await expect(page.locator("#car-destination")).toHaveCount(1);
+    await page.screenshot({ path: `${SHOTS}/queued-car-card.png` });
+    await testInfo.attach("the card of a car in the queue", { path: `${SHOTS}/queued-car-card.png`, contentType: "image/png" });
   });
 });

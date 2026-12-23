@@ -677,8 +677,6 @@ export interface CarCard {
   placeName: string;
   /** Where it is going, in words. */
   going: string;
-  /** Whether it stands for no pop: a car drawn to fill a queue the trips given could not (#946). Its card offers no home, no workplace and no follow. */
-  noPop: boolean;
 }
 
 /** How far the car is along its route from origin to destination, in metres, or null when the car is gone. */

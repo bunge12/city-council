@@ -35,9 +35,9 @@
 // A road over capacity is drawn as a queue (M5.7-04, #946). Each way along a
 // road in view at or past its capacity gets the cars `drawnOnWay` gives it,
 // rising toward a full queue as the load rises, filled first from the
-// preset's cap and placed on the way itself. They stand for the trips of
-// the asked segment that drive it that way, and once those are spent for
-// no pop (`NO_POP`), which their card says. Every drawn car keeps
+// preset's cap and placed on the way itself. Every one stands for a real
+// pop: a trip the sim gave for any asked segment whose route drives the way.
+// Where those run out the queue stays short. Every drawn car keeps
 // `CARS.queue.leastSpeed`, so a queue stops and goes rather than crawls.
 
 import {
@@ -419,8 +419,6 @@ interface Queue extends QueueWant {
   /** The source's trips found to drive it this way, and those looked at. */
   drivers: CarTrip[];
   seen: Set<CarTrip>;
-  /** The pieces a car standing for no pop drives on it, once worked out. */
-  ghost: PathPiece[] | null;
   /** Cars the fill found no room for on it, which it stops trying after `CARS.queue.misses`. */
   misses: number;
   /** The junctions' clock until which it is not tried again, after a try found its way's start taken. */
@@ -467,14 +465,6 @@ export function viewRadiusFor(height: number): number {
 function periodSeconds(period: number): number {
   const name = PERIODS[period] ?? "morningPeak";
   return TRAFFIC_BALANCE.periods.hours[name] * 3600;
-}
-
-/** The pop a car stands for when it stands for none: one drawn to fill a queue the trips given cannot (#946). */
-export const NO_POP = -1;
-
-/** Whether `car` stands for no pop. Its card says so and offers no home, no workplace and no follow. */
-export function standsForNoPop(car: Pick<CarTrip, "pop">): boolean {
-  return car.pop === NO_POP;
 }
 
 /**
@@ -1085,7 +1075,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       queues = [];
       ways.forEach((w, i) => {
         const want = allotted[i] ?? 0;
-        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === w.seg) ?? null, drivers: [], seen: new Set(), ghost: null, misses: 0, restUntil: -1 });
+        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === w.seg) ?? null, drivers: [], seen: new Set(), misses: 0, restUntil: -1 });
       });
       const queued = queues.reduce((sum, q) => sum + q.want, 0);
       // The rest come in along their routes, from the trips of the segments with cars under capacity.
@@ -1114,7 +1104,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   /** Cars on screen standing for each pop. */
   function perPop(): Map<number, number> {
     const m = new Map<number, number>();
-    for (const c of list) if (!standsForNoPop(c)) m.set(c.pop, (m.get(c.pop) ?? 0) + 1);
+    for (const c of list) m.set(c.pop, (m.get(c.pop) ?? 0) + 1);
     return m;
   }
 
@@ -1182,7 +1172,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     for (const seg of path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
     shapes.set(car, shaped);
     list.push(car);
-    if (!standsForNoPop(trip)) shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
+    shown.set(trip.pop, (shown.get(trip.pop) ?? 0) + 1);
   }
 
   /** The way car `c` drives the segment it is on, FORWARD or BACKWARD, or -1 off the stretches it was given. */
@@ -1219,61 +1209,6 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return { on, came };
   }
 
-  /**
-   * The pieces a car that stands for no pop drives along queue `q`: those of a trip found to drive it, or where none
-   * was, its road the queue's way and on straight ahead for up to `CARS.queue.runOn` roads, so it does not vanish
-   * at the head of the queue.
-   */
-  function ghostPieces(state: ReadonlyDeep<SimState>, q: Queue): PathPiece[] {
-    if (q.ghost) return q.ghost;
-    const known = q.drivers[0];
-    const found = known ? tripPieces(state, known) : null;
-    if (found && found.pieces.length > 0) {
-      q.ghost = found.pieces;
-      return q.ghost;
-    }
-    const net = state.roads as RoadNet;
-    const s = state as unknown as SimState;
-    const piece = (seg: number, dir: number): PathPiece => {
-      const length = segPath(net, seg).length;
-      return { seg, from: dir === FORWARD ? 0 : length, to: dir === FORWARD ? length : 0, speed: drawnSpeed(net.segLength[seg] ?? 0, trafficTime(s, seg, period, dir)) };
-    };
-    const pieces = [piece(q.seg, q.dir)];
-    let seg = q.seg;
-    let dir = q.dir;
-    for (let k = 0; k < CARS.queue.runOn; k++) {
-      const f = segPath(net, seg);
-      const end = f.frame(dir === FORWARD ? f.length : 0);
-      const hx = dir === FORWARD ? end.dx : -end.dx;
-      const hz = dir === FORWARD ? end.dz : -end.dz;
-      const node = dir === FORWARD ? (net.segB[seg] ?? 0) : (net.segA[seg] ?? 0);
-      const j = junctionOf(net, node);
-      let best = -1;
-      let bestDir = FORWARD;
-      let bestCos: number = CARS.queue.runOnCos;
-      for (const next of j?.segs ?? []) {
-        if (next === seg || !liveRoadSegment(net, next)) continue;
-        const nextDir = net.segA[next] === node ? FORWARD : BACKWARD;
-        const type = roadTypeOf(net as unknown as RoadNetwork, net.segType[next] ?? 0);
-        if (!type || directionLanes(type, nextDir) <= 0) continue;
-        const g = segPath(net, next);
-        const away = g.frame(nextDir === FORWARD ? 0 : g.length);
-        const cos = nextDir === FORWARD ? hx * away.dx + hz * away.dz : -(hx * away.dx + hz * away.dz);
-        if (cos > bestCos) {
-          best = next;
-          bestDir = nextDir;
-          bestCos = cos;
-        }
-      }
-      if (best < 0) break;
-      pieces.push(piece(best, bestDir));
-      seg = best;
-      dir = bestDir;
-    }
-    q.ghost = pieces;
-    return pieces;
-  }
-
   /** Whether no car on screen is in the lane at `at` within `CARS.queue.clear` of it, ahead or behind, nor on top of it. */
   function clearInLane(at: CarPlace): boolean {
     const hx = Math.cos(at.heading);
@@ -1290,16 +1225,19 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   }
 
   /**
-   * Puts one car on queue `q`'s way (#946): standing for a trip of the asked segment found to drive it, at most
-   * `CARS.mostPerPop` cars to a pop, or once there is none, for no pop. While the view fills the queue builds back
-   * from its head, in the first clear place in the car's lane; after that a car comes in where the way starts,
-   * behind the queue, so none appears on a stretch being watched. "none" when there was no room for it, and
-   * "checking" when it has looked at some of the segment's trips and found none yet, and will look at more.
+   * Puts one car on queue `q`'s way (#946), standing for a trip the sim gave for an asked segment whose route
+   * drives the way, at most `CARS.mostPerPop` cars to a pop. While the view fills the queue builds back from its
+   * head, in the first clear place in the car's lane; after that a car comes in where the way starts, behind the
+   * queue, so none appears on a stretch being watched. "none" when there was no room for it, "checking" when it
+   * has looked at some of the trips and found none yet and will look at more, and "dry" when no trip given is
+   * left for it: then the queue stays short, since every car on screen stands for a real pop.
    */
-  function spawnQueued(state: ReadonlyDeep<SimState>, q: Queue, x: number, z: number, radius: number, shown: Map<number, number>): "placed" | "none" | "checking" {
+  function spawnQueued(state: ReadonlyDeep<SimState>, q: Queue, x: number, z: number, radius: number, shown: Map<number, number>): "placed" | "none" | "checking" | "dry" {
     const open = (t: CarTrip) => (shown.get(t.pop) ?? 0) < Math.min(CARS.mostPerPop, Math.max(1, t.size));
     let candidates = q.drivers.filter(open);
-    const trips = q.source?.trips ?? [];
+    // Its own segment's trips first, then every other asked segment's: a route through a busy road in view often
+    // runs on over the jammed roads beside it, which were not asked about themselves.
+    const trips = [...(q.source?.trips ?? []), ...sources.filter((src) => src !== q.source).flatMap((src) => src.trips)];
     // A route takes milliseconds on a big city: a few trips looked at a try.
     for (let i = 0, looked = 0; candidates.length === 0 && i < trips.length && looked < 4; i++) {
       const t = trips[i] as CarTrip;
@@ -1312,26 +1250,16 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         if (open(t)) candidates = [t];
       }
     }
-    let trip: CarTrip;
-    let pieces: readonly PathPiece[];
-    let cut = 0;
-    const chosen = candidates[Math.floor(random() * candidates.length)];
-    if (chosen) {
-      const f = tripPieces(state, chosen);
-      if (!f) return "none";
-      trip = chosen;
-      pieces = f.pieces;
-      cut = f.cut;
-    } else {
-      if (trips.some((t) => !q.seen.has(t))) return "checking";
-      trip = { pop: NO_POP, trip: -1, size: 0, home: -1, place: -1, origin: -1, destination: -1, period };
-      pieces = ghostPieces(state, q);
-    }
+    const trip = candidates[Math.floor(random() * candidates.length)];
+    if (!trip) return trips.some((t) => !q.seen.has(t)) ? "checking" : "dry";
+    const found = tripPieces(state, trip);
+    if (!found) return "none";
+    const { pieces, cut } = found;
     const terrain = host.terrain();
     if (!terrain || pieces.length === 0) return "none";
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const path = carPath(net, pieces as PathPiece[], (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return "none";
     // The metres along the path on the queue's way in view; its first, where the way starts.
     const r2 = radius * radius;
@@ -1482,6 +1410,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         if (counted && frozenTries <= 0) break;
         if (qi >= 0) {
           const got = spawnQueued(state, queues[qi] as Queue, view.x, view.z, radius, shown);
+          if (got === "dry") {
+            // No trip given is left for it: its place goes back to the cars that come in along their routes.
+            owed -= short[qi] ?? 0;
+            short[qi] = 0;
+            continue;
+          }
           if (got === "placed") {
             short[qi] = (short[qi] ?? 1) - 1;
             owed--;
@@ -1556,7 +1490,6 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       // A queue on a road gone stops; the rest find their cars' routes again on the roads as they are now (#946).
       queues = queues.filter((q) => liveRoadSegment(net, q.seg));
       for (const q of queues) {
-        q.ghost = null;
         q.drivers = [];
         q.seen.clear();
       }
