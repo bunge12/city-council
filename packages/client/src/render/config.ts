@@ -2147,6 +2147,8 @@ export const BUILDING_PARTS = {
     gravel: { grainMetres: 0.18, grain: 0.22, mottleMetres: 2.5, mottle: 0.1 },
     membrane: { sheetMetres: 1.8, seam: 0.035, seamDark: 0.12, stainMetres: 9, stain: 0.12 },
     tar: { patchMetres: 4, patch: 0.16 },
+    /** A repair sheet and its flashing, metres. Fade with the metres covered by a pixel. */
+    repair: { halfWidth: 2.8, halfDepth: 1.8, flashing: 0.26, fadeStart: 0.6, fadeEnd: 1.8 },
   },
   kits: { buildWithin: 560, drawWithin: 440, fade: 110 },
   facade: { buildWithin: 330, drawWithin: 260, fade: 80 },
@@ -2274,6 +2276,7 @@ export const FACADES = {
    */
   shop: {
     stripes: 8,
+    hem: 0.24,
     cream: 0xf1e9d6,
     seam: 0.008,
     seamDark: 0.35,

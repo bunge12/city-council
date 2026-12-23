@@ -17,7 +17,7 @@
 // The gravel is the vertical slice's (M5.5-02),
 // which drew it on every flat roof with `?look=slice`.
 
-import { Fn, If, clamp, float, fwidth, normalWorld, select, smoothstep, uniform, vec3 } from "three/tsl";
+import { Fn, If, abs, clamp, float, fract, fwidth, max, mix, normalWorld, select, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import { Color, type Node } from "three/webgpu";
 import { BUILDING_PARTS } from "./config";
 import { hashId } from "./building-tint";
@@ -79,7 +79,7 @@ export interface RoofSurface {
  * read per vertex) at `lot`, the fragment's place on its lot in metres, dulled by `dull` for a building out of use.
  * In the physically based shader only.
  */
-export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2, base: RoofSurface, dull: (colour: V3) => V3 = (c) => c): RoofSurface {
+export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2, seed: F, trim: V3, base: RoofSurface, dull: (colour: V3) => V3 = (c) => c): RoofSurface {
   const finishes = theme.roofs.finishes;
   if (finishes.length === 0) return base;
   const R = BUILDING_PARTS.roofs;
@@ -115,8 +115,19 @@ export function flatRoofLook(theme: Theme, code: F, flat: Node<"bool">, lot: V2,
       const T = R.tar;
       const patch = smoothstep(0.55, 0.62, tableNoise(lot.mul(1 / T.patchMetres)).w);
       const tar = tint.mul(float(1).sub(patch.mul(T.patch)));
-      // Dulled as the rest of a vacant or abandoned building is.
-      out.assign(dull(select(kind.lessThan(0.5), gravel, select(kind.lessThan(1.5), membrane, tar))));
+      const surface = select(kind.lessThan(0.5), gravel, select(kind.lessThan(1.5), membrane, tar));
+      // A rectangular repair on some roofs. Place it in lot metres with the
+      // building's existing seed. Filter both edges of the trim together.
+      const P = R.repair;
+      const pick = fract(vec2(0.137, 0.319).mul(seed));
+      const offset = abs(lot.sub(pick.sub(0.5).mul(12)));
+      const edge = max(offset.x.sub(P.halfWidth), offset.y.sub(P.halfDepth));
+      const aa = max(px.mul(0.5), 0.001);
+      const sheet = smoothstep(aa.negate(), aa, edge.negate());
+      const inside = smoothstep(aa.negate(), aa, edge.negate().sub(P.flashing));
+      const visible = float(1).sub(smoothstep(P.fadeStart, P.fadeEnd, px)).mul(select(pick.x.lessThan(0.6), 1, 0));
+      const repaired = surface.mul(float(1).sub(inside.mul(visible).mul(0.22)));
+      out.assign(dull(mix(repaired, trim, sheet.sub(inside).mul(visible).mul(0.7))));
     });
     return out;
   })() as unknown as V3;

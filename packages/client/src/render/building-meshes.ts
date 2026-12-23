@@ -810,7 +810,7 @@ function buildingMaterial(theme: Theme, tick: Node<"float">): LitMaterial {
   const look = withFacade(theme, pattern, mix(pattern.colour, bays, painted), finish, own, facade.w, facade.y, sign, buildingSeed, material.doors, balcony);
   // Flat roofs in gravel, membrane or tar at Balanced and High (M5.5-13).
   const flatRoof = isSurface(surface, SURFACE.roof).and(facesUp());
-  const roofed = flatRoofLook(theme, parts.roof, flatRoof, lot, look, (c) => dulled(c, parts.use));
+  const roofed = flatRoofLook(theme, parts.roof, flatRoof, lot, buildingSeed, trim, look, (c) => dulled(c, parts.use));
   m.colorNode = roofed.colour;
   // The glass's painted sky gives way to the sky's own light where the materials are physically based.
   m.emissiveNode = pattern.emissive.mul(fakedLight);

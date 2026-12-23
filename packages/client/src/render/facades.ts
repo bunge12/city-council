@@ -433,7 +433,10 @@ export function facadeLook(i: FacadeInput): FacadeLook {
             // Box-filtered, the stripes settle to half cream before they are under a pixel.
             const stripe = pulse(stripeU, float(0), float(0.5), fw.x.mul(S.stripes)).mul(pick3.striped);
             const base = i.dull(pick(i.shops.awnings, pick3.awning));
-            const canvas = mix(base, i.dull(lin(S.cream)), stripe);
+            // Bind striped awnings in their solid colour and plain ones in cream.
+            const hem = pulse(v, float(0), float(S.hem), fw.y).mul(detail);
+            const cream = mix(stripe, float(1).sub(pick3.striped), hem);
+            const canvas = mix(base, i.dull(lin(S.cream)), cream);
             const seam = gridLineD(i.cellU, fw.x, 1, S.seam);
             colour.assign(canvas.mul(float(1).sub(seam.mul(S.seamDark))).mul(mix(float(S.foot), float(1), clamp(v, 0, 1))));
             rough.assign(float(S.canvasRoughness));
