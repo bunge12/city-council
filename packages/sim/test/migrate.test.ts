@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { withoutTrade } from "./before-trade";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
@@ -356,7 +357,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(52);
+    expect(SNAPSHOT_VERSION).toBe(53);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1182,7 +1183,9 @@ describe("migrateState", () => {
     step(state);
     // A version 48 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
     const output = runAssignment(assignmentInput(state, [2]));
-    const { start, periods, ...rest } = output;
+    // A version 48 output has no balance: version 53 adds it (#948).
+    const { start, periods, trade, tradeTotals, ...rest } = output;
+    void [trade, tradeTotals];
     const old = { start, period: periods, ...rest };
     const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };
     const v48 = { ...state, version: 48, jobs: { ...state.jobs, next: 1, flight: [job] } };
@@ -1191,7 +1194,10 @@ describe("migrateState", () => {
     const landed = migrated.jobs.flight[0]?.output as Record<string, Float64Array>;
     expect(Object.keys(landed)).toEqual(Object.keys(output));
     expect(landed["periods"]).toEqual(Float64Array.of(2));
-    for (const key of Object.keys(output)) expect(landed[key], key).toBe((old as Record<string, Float64Array>)[key === "periods" ? "period" : key]);
+    for (const key of Object.keys(output)) {
+      if (key === "trade" || key === "tradeTotals") expect(landed[key]?.length, key).toBe(0);
+      else expect(landed[key], key).toBe((old as Record<string, Float64Array>)[key === "periods" ? "period" : key]);
+    }
     expect(checkAssignmentOutput(landed, job.start)).toBeNull();
     // Other jobs, and a city with none in flight, are left as they were.
     const sum = { id: 1, kind: "sum", start: 3, land: 4, output: { sum: Uint32Array.of(9) } };
@@ -1290,13 +1296,14 @@ describe("migrateState", () => {
     const job = { id: 0, kind: "assignment", start, land, output };
     const { travelStart, travelDirty, travelGraph, ...beforeRebuild } = state;
     void [travelStart, travelDirty, travelGraph];
-    const v47 = withoutPeriodFrom({ ...beforeRebuild, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } });
+    const v47 = withoutTrade(withoutPeriodFrom({ ...beforeRebuild, version: 47, jobs: { ...state.jobs, next: 1, flight: [job] } }));
     const migrated = migrateState(v47);
     // Version 49 names the one period in a list and adds which job routed each period, none (#569).
     const { period, ...rest } = output;
     const periodFrom = new Float64Array(TRAFFIC_PERIODS).fill(-1);
     // Version 50 (#605) adds the rebuild's start, -1, and no dirty rebuild.
-    expect(migrated).toEqual({ ...v47, version: 52, travelStart: -1, travelDirty: false, travelGraph: null, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
+    // Version 53 (#948) adds the daily balance, empty, and an empty one to the job's output.
+    expect(withoutTrade(migrated, 52)).toEqual({ ...v47, version: 52, travelStart: -1, travelDirty: false, travelGraph: null, traffic: { ...v47.traffic, periodFrom }, jobs: { ...v47.jobs, flight: [{ ...job, output: { periods: period, ...rest } }] } });
     expect(checkBackgroundJobs(migrated.jobs, migrated.tick)).toBe(null);
     // Nothing lands before that tick, and the whole of it lands on it.
     while (migrated.tick < land) step(migrated);
@@ -1317,9 +1324,9 @@ describe("migrateState", () => {
     const { travelStart, travelDirty, travelGraph, ...rest } = state;
     void [travelStart, travelDirty, travelGraph];
     // Saved by a build before #605 while a rebuild ran.
-    const v49 = { ...rest, version: 49, travelReadyAt: state.tick + 50 };
+    const v49 = withoutTrade({ ...rest, version: 49, travelReadyAt: state.tick + 50 });
     const migrated = migrateState(v49);
-    expect(migrated).toEqual({ ...v49, version: 52, travelStart: -1, travelDirty: false, travelGraph: null });
+    expect(withoutTrade(migrated, 52)).toEqual({ ...v49, version: 52, travelStart: -1, travelDirty: false, travelGraph: null });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
     // A road a few ticks on, past any start steps, marks it dirty: the ready tick holds.
     for (let k = 0; k < 4; k++) step(migrated);

@@ -207,6 +207,8 @@ describe("the assignment job in a worker thread (#477)", () => {
       const inline = runJob("assignment", assignmentInput(state, periods));
       expect(bytes(outputs.at(-1) as JobData)).toEqual(bytes(inline));
       expect((inline["volume"] as Float64Array).some((v) => v > 0)).toBe(true);
+      // The day's balance rides in the same output (#948).
+      expect((inline["tradeTotals"] as Float64Array).some((v) => v > 0)).toBe(true);
     }
   });
 });

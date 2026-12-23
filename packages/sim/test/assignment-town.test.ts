@@ -6,10 +6,14 @@ import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
-import { OUTSIDE_DESTINATION, TRIP_CLASSES } from "../src/traffic/trips";
+import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf } from "../src/traffic/trips";
+import { tradeOf } from "../src/traffic/trade";
+import { tradeIndex, tradeSample } from "../src/traffic/trade-figures";
+import { historyOf } from "../src/stats/stats";
+import { isMonthStart } from "../src/calendar";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { FORWARD, TRAFFIC_DIRECTIONS, checkTraffic, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
+import { FORWARD, TRAFFIC_DIRECTIONS, applyTrafficDelta, checkTraffic, trafficDelta, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, PARTS, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 import { roadNoiseSets } from "../src/buildings/where";
@@ -51,6 +55,30 @@ describe("assignment in a town (#477)", () => {
       } else expect(morning(state, p), `period ${p}`).toEqual(before[p]);
     }
     expect(landedPeriods(state.traffic)).toEqual(routed);
+  });
+
+  it("lands the day's balance with its last part, worked out from the copy the job took, and the month's sample keeps its shares (#948)", () => {
+    const state = cloneState(town);
+    toStartTick(state);
+    const expected = tradeOf(assignmentInput(state), tripZonesOf(assignmentInput(state)));
+    const before = state.traffic;
+    untilLanded(state);
+    expect(Array.from(state.traffic.trade)).toEqual(Array.from(expected.zones));
+    expect(Array.from(state.traffic.tradeTotals)).toEqual(Array.from(expected.totals));
+    // The town's factories need raw materials and its shops goods.
+    expect(state.traffic.tradeTotals[tradeIndex(0, "materials", "need")]).toBeGreaterThan(0);
+    expect(state.traffic.tradeTotals[tradeIndex(0, "goods", "need")]).toBeGreaterThan(0);
+    expect(checkTraffic(state.traffic, state.tick)).toBeNull();
+    // A host sends them with the last part.
+    const delta = trafficDelta(before, state.traffic, "whole");
+    expect(delta?.landed?.trade).toBe(state.traffic.trade);
+    expect(applyTrafficDelta(before, delta as NonNullable<typeof delta>).tradeTotals).toBe(state.traffic.tradeTotals);
+    // The next month's sample keeps the shares of the last balance landed.
+    while (!isMonthStart(state.tick)) step(state);
+    const shares = tradeSample(state.traffic.tradeTotals);
+    step(state);
+    expect(historyOf(state.stats, "materialsImported").at(-1)).toBe(shares.materialsImported);
+    expect(historyOf(state.stats, "goodsImported").at(-1)).toBe(shares.goodsImported);
   });
 
   it("keeps, by period, the job that last routed it, as each output named its periods, whatever the schedule gives its day (#569)", () => {
@@ -194,7 +222,7 @@ describe("assignment in a town (#477)", () => {
     step(base);
     const job = base.jobs.flight.find((j) => j.kind === "assignment") as NonNullable<(typeof base.jobs.flight)[number]>;
     // As a city's first landing leaves it part way: the parts in the arrays, no job's start in `from` yet, no zones' figures.
-    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, periodFrom: new Float64Array(P).fill(-1), shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0) } });
+    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, periodFrom: new Float64Array(P).fill(-1), shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0), trade: new Float64Array(0), tradeTotals: new Float64Array(0) } });
     while (base.tick < job.land + 1) step(base);
     expect(() => deserialize(serialize(noJob(base)))).not.toThrow();
     // Before the land tick's step, or with no job, figures from no job are damage.

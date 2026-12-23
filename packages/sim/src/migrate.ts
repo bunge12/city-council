@@ -1,7 +1,7 @@
 import { createBuildings } from "./buildings/buildings";
 import { TIME_BALANCE } from "./calendar";
 import { NO_LEAVING, createPops } from "./pops/pops";
-import { STAT_TOTALS, emptyMoney, recountTotals, statsFor } from "./stats/stats";
+import { STAT_TOTALS, emptyMoney, emptyTrade, recountTotals, statsFor } from "./stats/stats";
 import { ECONOMY, ECONOMY_SLIDERS } from "./economy/balance";
 import { chargesAtDefaults, noLoans } from "./economy/budget";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "./demand/demand";
@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -306,7 +306,50 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 52 (M5.6-06, #817) adds the city's custom road types, a table
   // on the road network, empty in every older city.
   51: (old) => ({ ...old, version: 52, roads: { ...(old["roads"] as Record<string, unknown>), types: createRoadTypeTable() } }),
+  // Version 53 (M5.7-06, #948) adds the daily balance. The traffic gains
+  // each zone's figures and the city's, empty until the first landing
+  // fills them, and the statistics a history of the shares imported, a 0
+  // for each month already sampled. An assignment in flight, whose output
+  // a save stores, gives an empty balance when it lands: it was started
+  // before there was one to work out.
+  52: (old) => ({
+    ...old,
+    version: 53,
+    stats: statsWithTrade(old["stats"]),
+    traffic: { ...withoutKeys(old["traffic"], ["trade", "tradeTotals"]), ...noTradeFigures() },
+    jobs: jobsWithTrade(old["jobs"]),
+  }),
 };
+
+/**
+ * `value`, an object, without `keys`. A migration before version 53 ran
+ * today's `createTraffic` or `statsFor`, which hold the daily balance's
+ * fields already: taken out, they go back at the end, where a city made
+ * today holds them.
+ */
+function withoutKeys(value: unknown, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  for (const key of keys) Reflect.deleteProperty(out, key);
+  return out;
+}
+
+/** Version 52 statistics with version 53's history of the shares imported, a 0 for each month sampled (#948). */
+function statsWithTrade(value: unknown): Record<string, unknown> {
+  const stats = withoutKeys(value, ["trade"]);
+  return { ...stats, trade: emptyTrade((stats["history"] as Record<string, Int32Array>)["population"]?.length ?? 0) };
+}
+
+/** Version 52 jobs with version 53's: an assignment's output gains an empty balance (#948). */
+export function jobsWithTrade(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...(j.output as object), ...noTradeFigures() } };
+  });
+  return { ...jobs, flight };
+}
 
 /** The first snapshot version with M5.6's road widths (#812). A save from before it loses the buildings whose lots no longer fit. */
 export const WIDTHS_VERSION = 51;
