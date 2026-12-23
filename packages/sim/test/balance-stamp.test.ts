@@ -91,7 +91,8 @@ describe("the balance stamp", () => {
     // #930 moved it again: the tightest curve a T's through highway may take under its ramps.
     // #968 moved it again: looser fit limits, with joints rounded off and how deep ramps may lie inside a curve.
     // #947 moved it again: what each building type makes and takes, the materials plants and their share.
-    expect(BALANCE_STAMP).toBe("6eb2c421ea05fe64");
+    // #967 moved it again: roads.json's levels gained Auto's tunnel depth and bridge height, and levelCosts a land bridge's price.
+    expect(BALANCE_STAMP).toBe("a882eb365ba4f4b3");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

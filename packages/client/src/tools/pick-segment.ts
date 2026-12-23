@@ -32,6 +32,9 @@
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
+  evenGradeHeight,
   LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
@@ -76,6 +79,10 @@ export function drawnHeight(net: RoadNet, terrain: Terrain, path: SegPath, s: nu
     const hA = net.nodeHeight[net.segA[seg] ?? 0] ?? 0;
     const hB = net.nodeHeight[net.segB[seg] ?? 0] ?? 0;
     return bridgeDeckHeight(hA, hB, path.length, s, bridgeDeckLevel(terrain.waterLevel), path.type.maxSlope);
+  }
+  // A bridge or tunnel on an even grade, at its line between its nodes (#967).
+  if (net.segLevelA[seg] === LEVEL_VIADUCT || net.segLevelA[seg] === LEVEL_BORE) {
+    return evenGradeHeight(net.nodeHeight[net.segA[seg] ?? 0] ?? 0, net.nodeHeight[net.segB[seg] ?? 0] ?? 0, path.length, s);
   }
   const p = path.point(s);
   return heightAt(terrain, p.x, p.z) + (isRaised(net, seg) ? levelLift(net, seg, s, path.length) : 0);
@@ -131,6 +138,8 @@ export function screenDistance(net: RoadNet, terrain: Terrain, seg: number, view
 
 /** Whether segment `seg` is a raised road with a deck drawn above the ground: elevated, or a ramp up to it. Not a bridge or a tunnel. */
 function hasDeck(net: RoadNet, seg: number): boolean {
+  // A bridge on an even grade (#967) stands on piers too.
+  if (net.segLevelA[seg] === LEVEL_VIADUCT) return true;
   return isRaised(net, seg) && (levelOffset(net.segLevelA[seg] ?? LEVEL_GROUND) > 0 || levelOffset(net.segLevelB[seg] ?? LEVEL_GROUND) > 0);
 }
 

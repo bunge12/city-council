@@ -3,6 +3,7 @@
 // standing in for the UI store.
 import { describe, expect, it } from "vitest";
 import {
+  LEVEL_BORE,
   LEVEL_ELEVATED_1,
   LEVEL_GROUND,
   LEVEL_TUNNEL,
@@ -28,6 +29,7 @@ import {
   ROAD_GONE,
   ROAD_LEVELS_ORDER,
   RoadToolController,
+  autoRefusal,
   laneLines,
   previewRoad,
   previewShapes,
@@ -942,5 +944,48 @@ describe("level preview geometry (M5-08)", () => {
     const n = plain.positions.length;
     const centre = ((plain.positions[n - 5] ?? 0) + (plain.positions[n - 2] ?? 0)) / 2;
     expect(centre).toBeCloseTo(g(4400) + 7.5 + 0.6, 1);
+  });
+});
+
+describe("the Auto level (#967)", () => {
+  // Seed 2026 has a hill from (3000, 4800) to (3000, 5100), too steep to drive over, and a valley from (1700, 2500) to (2000, 2500).
+  const net = createBareState(SEED).roads;
+
+  it("sends one Auto level for a road finished on Auto, and the ground for one only started on it", () => {
+    expect(roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "auto")).toEqual({ from: { x: 0, z: 0 }, to: { x: 100, z: 0 }, type: "street", level: "auto" });
+    expect(roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "ground", "auto").level).toBe("auto");
+    const startedOnAuto = roadPayload({ x: 0, z: 0 }, { x: 100, z: 0 }, "street", null, "auto", "elevated1");
+    expect(startedOnAuto.level).not.toBe("auto");
+    expect(startedOnAuto.toLevel).toBe("elevated1");
+  });
+
+  it("refuses Auto in the preview with Parallel, with the Plan switch, or after a start off the ground", () => {
+    const base = { roadLevel: "auto", roadStartLevel: "ground", roadPair: false, roadMode: "straight" } as const;
+    expect(autoRefusal(base, false)).toBeNull();
+    expect(autoRefusal({ ...base, roadStartLevel: "auto" }, false)).toBeNull();
+    expect(autoRefusal({ ...base, roadLevel: "ground" }, true)).toBeNull();
+    expect(autoRefusal(base, true)).toMatch(/plan/i);
+    expect(autoRefusal({ ...base, roadPair: true }, false)).toMatch(/Parallel/);
+    expect(autoRefusal({ ...base, roadStartLevel: "elevated1" }, false)).toMatch(/starts on the ground/);
+  });
+
+  it("previews a tunnel through the hill, dashed under the ground along its line", () => {
+    const p = previewRoad(net, terrain, { x: 3000, z: 4800 }, { x: 3000, z: 5100 }, "street", null, "auto");
+    expect(p.ok).toBe(true);
+    expect(p.tunnelLength).toBeGreaterThan(250);
+    const tunnel = p.pieces.find((piece) => piece.levelA === LEVEL_BORE);
+    expect(tunnel?.line).toBeDefined();
+    const shapes = previewShapes(p, "ok");
+    expect(shapes.some((s) => s.buried === true && s.profile !== undefined)).toBe(true);
+    expect(buildPreviewGeometry(terrain, shapes).positions.length).toBeGreaterThan(0);
+  });
+
+  it("previews a bridge over the valley on pillars, marked as a bridge", () => {
+    const p = previewRoad(net, terrain, { x: 1700, z: 2500 }, { x: 2000, z: 2500 }, "street", null, "auto");
+    expect(p.ok).toBe(true);
+    expect(p.bridgeLength).toBeGreaterThan(250);
+    expect(p.bridges.length).toBe(1);
+    const shapes = previewShapes(p, "ok");
+    expect(shapes.some((s) => s.pillars === true && s.profile !== undefined && s.bridges.length === 1)).toBe(true);
   });
 });

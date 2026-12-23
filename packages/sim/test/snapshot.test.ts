@@ -2027,9 +2027,13 @@ describe("snapshots with a road network", () => {
     const beforePlants = { ...withTypes, balance: "714476947e2e8cf3" } as SimState;
     expect(digest(serialize(beforePlants))).toBe("27568:698ca795480f59b5");
     expect(digest(serializeDetached(beforePlants))).toBe("27544:81e92f72d52827be");
+    // Auto's tunnel depth, bridge height and land bridge price (#967) moved it again.
+    const beforeAutoLevel = { ...withTypes, balance: "6eb2c421ea05fe64" } as SimState;
+    expect(digest(serialize(beforeAutoLevel))).toBe("27568:67cb20f8ec63c0fb");
+    expect(digest(serializeDetached(beforeAutoLevel))).toBe("27544:6aa5f644c5602031");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("27568:67cb20f8ec63c0fb");
-    expect(digest(serializeDetached(withTypes))).toBe("27544:6aa5f644c5602031");
+    expect(digest(serialize(withTypes))).toBe("27568:05d7cb0c27f03a6d");
+    expect(digest(serializeDetached(withTypes))).toBe("27544:86b7214c6b6fdfbf");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
