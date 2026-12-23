@@ -148,7 +148,9 @@ test("the traffic readout and panel say a freight road's cars and trucks apart",
   const volume = trafficVolume(city, seg, MORNING, dir);
   // The volume is in cars' worth: at least the trucks' two cars each.
   expect(volume).toBeGreaterThanOrEqual(CARS_PER_TRUCK * most - 1e-9);
-  await openCity(page, city, { query: "webgl", name: "freight road" });
+  // No cars drawn: trucks drive this road (M5.7-15), and a click on one
+  // would open its card instead of the road's panel.
+  await openCity(page, city, { query: "webgl&nocars", name: "freight road" });
   const r = city.roads;
   const a = r.segA[seg] ?? 0;
   const b = r.segB[seg] ?? 0;
