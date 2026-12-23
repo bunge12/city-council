@@ -613,7 +613,7 @@ for (const variant of [
       info.annotations.push({ type: "step 10", description: `commute part ${part}; monthly average commutes ${averages.map((a) => Math.round(a)).join(", ")} s; now ${Math.round(await commuteNow(page))} s` });
     });
 
-    await test.step("12, on the overloaded avenue. at street level, the cars driving it north in the morning peak go no faster than its congested speed, well under its free-flow speed", async () => {
+    await test.step("12, on the overloaded avenue. at street level, the cars driving it north in the morning peak go no faster than its congested speed or the least speed drawn cars keep, well under its free-flow speed", async () => {
       // M5 review (#652): the cars town's avenue is not congested, so this part of step 12 is shown here.
       const length = city.state.roads.segLength[link] ?? 0;
       const free = freeFlowTime(city.state.roads, link, true);
@@ -626,12 +626,15 @@ for (const variant of [
       const tops = async () => page.evaluate(([seg, f]) => window.cityCouncil.cars().cars.flatMap((c) => c.cruise.filter((k) => k.seg === seg && k.forward === f).map((k) => k.speed)), [link, forward] as const);
       await expect.poll(async () => (await tops()).length, { timeout: 60_000 }).toBeGreaterThan(0);
       const seen = await tops();
-      // None faster than the congested speed; at least one up to it, so the limit is the congestion and not a turn.
-      for (const top of seen) expect(top).toBeLessThanOrEqual(slow * 1.001);
-      expect(Math.max(...seen)).toBeGreaterThan(0.9 * slow);
+      // None faster than the congested speed, or the least speed a drawn car keeps (#946) where that is the higher;
+      // at least one up to it, so the limit is the congestion and not a turn. Still well under the free-flow speed.
+      const limit = Math.max(slow, CARS.queue.leastSpeed);
+      for (const top of seen) expect(top).toBeLessThanOrEqual(limit * 1.001);
+      expect(Math.max(...seen)).toBeGreaterThan(0.9 * limit);
       expect(slow).toBeLessThan(fast / 1.1);
+      expect(limit).toBeLessThan(fast / 1.1);
       await shot(page, info, dir, "12-cars-slow-on-the-overloaded-avenue");
-      info.annotations.push({ type: "step 12, the avenue", description: `${seen.length} cars north on it, top ${Math.max(...seen).toFixed(1)} m/s against ${slow.toFixed(1)} congested and ${fast.toFixed(1)} free` });
+      info.annotations.push({ type: "step 12, the avenue", description: `${seen.length} cars north on it, top ${Math.max(...seen).toFixed(1)} m/s against ${slow.toFixed(1)} congested, ${CARS.queue.leastSpeed} least and ${fast.toFixed(1)} free` });
     });
 
     await test.step("14, the avenue. with the land value overlay on, ground beside the overloaded avenue is worth less for its traffic and noise", async () => {

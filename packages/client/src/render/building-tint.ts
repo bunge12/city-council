@@ -1,10 +1,6 @@
-// A building's colours (issue M2-12, PRD "Art direction"): one wall, one
-// roof and one trim colour from its type's palette, picked by its id and
-// nothing else. Two players, and the same player after a reload, see the
-// same building in the same colours. Nothing here may draw a random number:
-// Math.random would give every page its own street.
-//
-// Ids are reused, so a new building on an old id takes the old colours.
+// Ids pick individual colours and materials. At placement, nearby buildings
+// also share a palette bias from the map seed and their lot centres (#859).
+// Camera position and build order never enter that choice.
 
 import { ROOF_MATERIALS, WALL_MATERIALS, type Palette, type RoofMaterial, type WallMaterial } from "../theme/theme";
 
@@ -25,20 +21,58 @@ export interface Tint {
   material: number;
 }
 
-/**
- * The wall, roof and trim colours of building `id`, as sRGB hex, from `palette`, and its materials
- * (`materialsFor`). A brick wall takes one of the palette's brick reds in place of a wall colour, so a
- * brick house is red at every preset and from every distance; the others keep the wall colour (M5.5-12).
- */
-export function tintFor(id: number, palette: Palette): Tint {
+// A smooth field across several blocks. Rotate the 300 m grid away from
+// the street axes and sample in world metres so chunk edges never enter it.
+function fade(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function anchor(x: number, z: number, seed: number): number {
+  return hashId(seed ^ Math.imul(x, 0x85ebca6b) ^ Math.imul(z, 0xc2b2ae35));
+}
+
+/** Keep 60% of each building's own sRGB colour. The four nearby anchors
+ * pick from the same material family, so brick stays brick and single-colour
+ * landmarks stay unchanged. Round only once, after interpolation. */
+function localColour(base: number, colours: readonly number[], shift: number, a: number, b: number, c: number, d: number, u: number, v: number): number {
+  if (colours.length < 2) return base;
+  const pick = (h: number) => colours[(h >>> shift) % colours.length] ?? base;
+  const nw = pick(a), ne = pick(b), sw = pick(c), se = pick(d);
+  let result = 0;
+  for (let bit = 0; bit <= 16; bit += 8) {
+    const top = ((nw >>> bit) & 255) * (1 - u) + ((ne >>> bit) & 255) * u;
+    const bottom = ((sw >>> bit) & 255) * (1 - u) + ((se >>> bit) & 255) * u;
+    const local = top * (1 - v) + bottom * v;
+    result |= Math.round(((base >>> bit) & 255) * 0.6 + local * 0.4) << bit;
+  }
+  return result;
+}
+
+/** Without a lot, return the individual palette picks before neighbourhood blending. */
+export function tintFor(id: number, palette: Palette, lot?: { x: number; z: number }, seed = 0): Tint {
   const h = hashId(id);
-  // Each surface takes its pick from other bits, so the three do not move together.
   const m = materialsFor(id, palette);
   const bricks = palette.materials?.brick ?? [];
-  const wall = m.wall === "brick" && bricks.length > 0 ? (bricks[(h >>> 5) % bricks.length] ?? 0) : (palette.wall[h % palette.wall.length] ?? 0);
+  const brick = m.wall === "brick" && bricks.length > 0;
+  const walls = brick ? bricks : palette.wall;
+  const wall = walls[(brick ? h >>> 5 : h) % walls.length] ?? 0;
   const roof = palette.roof[(h >>> 11) % palette.roof.length] ?? 0;
   const trim = palette.trim[(h >>> 21) % palette.trim.length] ?? 0;
-  return { wall, roof, trim, material: packMaterials(m) };
+  const material = packMaterials(m);
+  if (!lot) return { wall, roof, trim, material };
+
+  const x = (0.8 * lot.x + 0.6 * lot.z) / 300;
+  const z = (0.8 * lot.z - 0.6 * lot.x) / 300;
+  const i = Math.floor(x), j = Math.floor(z);
+  const u = fade(x - i), v = fade(z - j);
+  const a = anchor(i, j, seed), b = anchor(i + 1, j, seed);
+  const c = anchor(i, j + 1, seed), d = anchor(i + 1, j + 1, seed);
+  return {
+    wall: localColour(wall, walls, 0, a, b, c, d, u, v),
+    roof: localColour(roof, palette.roof, 11, a, b, c, d, u, v),
+    trim: localColour(trim, palette.trim, 21, a, b, c, d, u, v),
+    material,
+  };
 }
 
 /** A building's materials (M5.5-12): what its walls and its pitched roofs are built of. */
@@ -60,7 +94,7 @@ function weighted(weights: readonly number[], k: number): number {
 
 /**
  * The materials of building `id` (M5.5-12), by its palette's weights: siding, brick or stucco walls and shingled or
- * metal pitched roofs. From a hash of the id alone, as its colours are, and hashed apart from them, so two players,
+ * metal pitched roofs. The material hash uses the id alone, independently of colour, so two players,
  * and the same player after a reload, see the same house, and a house keeps its brick whatever model its variant
  * picks. A palette without materials gives siding and shingles, which only a house's surfaces draw (theme/model.ts,
  * `MATERIAL_CODES`).
@@ -91,8 +125,8 @@ export const LOOKS = STYLES * SEEDS;
 /**
  * Building `id`'s look (issue #137): the shape of its windows, `look %
  * STYLES`, and the seed its panes vary by and its glass tint is picked
- * with, `floor(look / STYLES)`. From the id alone, as its colours are, but
- * hashed apart from them, so a look does not go with a wall colour. The seed
+ * with, `floor(look / STYLES)`. From the id alone, hashed separately from the colours,
+ * so a look does not go with a wall colour. The seed
  * is the index of its glass tint in the theme's `glassTints`, one for each
  * seed, so a palette's `glass` lists the seeds its buildings may take
  * (M5.5-12): offices and shops dark green and blue glass, homes lighter.
