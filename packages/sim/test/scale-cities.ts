@@ -17,6 +17,9 @@ import {
   type ScaleCityResidents,
 } from "../src/index";
 import { loadScaleCity } from "./scale-fixture";
+import { isFactory, isPlant } from "../src/buildings/balance";
+import { buildingJobs } from "../src/buildings/jobs";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 
 /** M3-20: "a population within 5 percent of its target". */
 const WITHIN = 0.05;
@@ -50,6 +53,18 @@ export function checkCity(city: GeneratedScaleCity, residents: ScaleCityResident
     const cap = POPS_BALANCE.popSizeCap[(state.buildings.density[p.home[id] ?? 0] ?? 1) - 1] ?? 0;
     if ((p.size[id] ?? 0) > cap) throw new Error(`pop ${id} holds ${p.size[id]}, over its home's cap of ${cap}`);
   }
+  // Materials plants and factories both, the plants' jobs making within 5% of the raw materials the factories' jobs take (#948).
+  const rates = TRAFFIC_BALANCE.chain.perJob.values;
+  let made = 0;
+  let taken = 0;
+  for (let id = 0; id < state.buildings.flags.length; id++) {
+    if (!state.buildings.flags[id]) continue;
+    const type = state.buildings.type[id] ?? 0;
+    if (isPlant(type)) made += buildingJobs(state.buildings, id) * rates.plantMakes;
+    else if (isFactory(type)) taken += buildingJobs(state.buildings, id) * rates.factoryTakes;
+  }
+  expect(taken).toBeGreaterThan(0);
+  expect(Math.abs(made - taken) / taken, `plants make ${made} a day, factories take ${taken}`).toBeLessThan(0.05);
   // Generated paused and unpaused again, so it runs once opened.
   expect(state.speed).toBe(1);
 }

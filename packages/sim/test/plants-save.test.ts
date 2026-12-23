@@ -15,8 +15,8 @@ import fixture from "./fixtures/snapshots/v52-industry.json";
 describe("a version 52 save with industry (M5.7-05)", () => {
   const bytes = new Uint8Array(gunzipSync(Buffer.from(fixture.gzip, "base64")));
 
-  it("was written at version 52: plants needed no new version, and the daily balance the next (#948)", () => {
-    expect(SNAPSHOT_VERSION).toBe(53);
+  it("was written at version 52: plants needed no new version, and the daily balance the next two (#948)", () => {
+    expect(SNAPSHOT_VERSION).toBe(54);
     expect(fixture.stateVersion).toBe(52);
   });
 

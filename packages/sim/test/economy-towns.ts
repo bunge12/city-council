@@ -95,6 +95,17 @@ export function compactTown(state: SimState): SimState {
 /** The first town a new city lays on its grant: the compact town. */
 export const firstTown = compactTown;
 
+/**
+ * A town of shops and factories (M5.7-06): the street in and one quarter
+ * with three blocks of industry among the homes and two of shops, at
+ * density 1, so its factories need raw materials its plants can make.
+ */
+export function industryTown(state: SimState): SimState {
+  streetIn(state);
+  quarter(state, GATE.x - 2 * SPACING, GATE.z, ["rcrr", "rirr", "rrir", "crri"]);
+  return state;
+}
+
 /** The compact town's job blocks as one row of blocks. */
 const JOBS_ROW = ["ccooo"];
 

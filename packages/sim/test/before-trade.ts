@@ -2,14 +2,22 @@
 // the traffic or in an assignment's output in flight, and no history of the
 // shares imported in the statistics. For the migration and snapshot tests,
 // which check that an older save loads to the same city with only that
-// added.
+// added. Version 54 (#948's second half) added the kind of industry the
+// grower built last, so a state before version 53 has none of that either.
 
 type Loose = Record<string, unknown>;
 
-/** `state` with what version 53 added taken out, at `version`. Leaves a state that has none of it as it is. */
-export function withoutTrade<T extends object>(state: T, version?: number): T {
+/** `state` with the kind of industry built last, which version 54 added, taken out, at `version`. */
+export function withoutLastIndustry<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(state as Loose) };
   if (version !== undefined) out["version"] = version;
+  delete out["lastIndustry"];
+  return out as T;
+}
+
+/** `state` with what versions 53 and 54 added taken out, at `version`. Leaves a state that has none of it as it is. */
+export function withoutTrade<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...withoutLastIndustry(state as Loose, version) };
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {
     const t: Loose = { ...(traffic as Loose) };

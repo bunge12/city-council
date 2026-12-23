@@ -92,7 +92,8 @@ describe("the balance stamp", () => {
     // #968 moved it again: looser fit limits, with joints rounded off and how deep ramps may lie inside a curve.
     // #947 moved it again: what each building type makes and takes, the materials plants and their share.
     // #948 moved it again: the chain's rates a job in traffic.json.
-    expect(BALANCE_STAMP).toBe("38560943b2ca5c58");
+    // #948's second half moved it again: the grower's margin between plants and factories in buildings.json replaced their share.
+    expect(BALANCE_STAMP).toBe("ef257ffad72ae600");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

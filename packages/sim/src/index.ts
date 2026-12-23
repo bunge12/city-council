@@ -11,7 +11,7 @@ export function simInfo(): { name: string; tickMs: number } {
 
 export { SNAPSHOT_VERSION, SPEEDS, captureState, createBareState, createCaptureBuffers, createState } from "./state";
 export type { CaptureBuffers } from "./state";
-export type { SimState, Speed } from "./state";
+export type { IndustryKind, SimState, Speed } from "./state";
 export { COMMANDS, MAX_PENDING_COMMANDS, submit, validateCommand } from "./commands";
 export type { Command, CommandDef, CommandResult, DroppedCommand } from "./commands";
 export { BACKGROUND_SYSTEM, BUILDINGS_SYSTEM, CELLS_SYSTEM, COMMANDS_SYSTEM, SYSTEMS, TRAVEL_SYSTEM, step } from "./step";

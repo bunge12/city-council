@@ -51,8 +51,8 @@ export interface BuildingsBalance {
   growthPerDayMax: number;
   /** The most buildings one `BulldozeBuilding` may name (M2-11). */
   bulldozeMaxBuildings: number;
-  /** The chance the grower builds a materials plant where a plant and a factory both fit an industrial lot (M5.7-05). */
-  plantShare: number;
+  /** How far apart the shares of raw materials and goods the city did not make must be for the grower to change the kind of industry it builds (M5.7-06, grower.ts `industryKind`). */
+  industryKindMargin: number;
   /** For each kind of job, the share of its jobs at each education level (M3-01). */
   jobKinds: Record<JobKind, EducationShares>;
   /** For each zone id, densities 1 to 3 in order: the share of a building's jobs of each kind (M3-01). */
@@ -194,7 +194,7 @@ export function checkBuildingsBalance(data: unknown): string[] {
   if (!Number.isSafeInteger(perDayMax) || (perDayMax as number) < 1) errors.push("growthPerDayMax must be a whole number of at least 1");
   const most = data["bulldozeMaxBuildings"];
   if (!Number.isSafeInteger(most) || (most as number) < 1) errors.push("bulldozeMaxBuildings must be a whole number of at least 1");
-  if (!isShare(data["plantShare"])) errors.push("plantShare must be a number from 0 to 1");
+  if (!isShare(data["industryKindMargin"])) errors.push("industryKindMargin must be a number from 0 to 1");
   errors.push(...jobShareProblems(data));
   const deepest = ZONING_BALANCE.zoneDepthCells;
   const types = data["types"];

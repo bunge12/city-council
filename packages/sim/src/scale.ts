@@ -12,7 +12,7 @@
 // a curve too tight where the terrain cuts a grid) are skipped. Everything
 // is laid out from fixed numbers, so every run builds the same city.
 
-import { BUILDING_TYPES, type BuildingType } from "./buildings/balance";
+import { BUILDING_TYPES, isFactory, isPlant, type BuildingType } from "./buildings/balance";
 import { buildingCount } from "./buildings/buildings";
 import { buildingJobs, jobsByKind } from "./buildings/jobs";
 import { TIME_BALANCE } from "./calendar";
@@ -24,6 +24,7 @@ import { prepareTravelTimes, travelTimesReady } from "./travel-times";
 import { findCentre, nextMonth } from "./landvalue/land-value";
 import { roadPieceByNode, segmentsReachingOutside } from "./roads/outside";
 import { growOne } from "./buildings/grower";
+import { TRAFFIC_BALANCE } from "./traffic/balance";
 import { submit, type Command } from "./commands";
 import { isStraight, segmentQuad } from "./roads/curve";
 import { LEVEL_BRIDGE, LEVEL_GROUND, NONE, isNode, isSegment, nextSegmentAt, nodeIdLimit, otherEnd, segmentCount, segmentIdLimit, type RoadNetwork } from "./roads/network";
@@ -31,7 +32,7 @@ import { DIAMOND, diamondInterchange } from "./roads/interchange";
 import type { BuildRoadPayload } from "./roads/build";
 import { BUILD_LEVELS, rampLength } from "./roads/levels";
 import { ROAD_TYPES, roadTypeIndex, type RoadType } from "./roads/balance";
-import { createState, type SimState } from "./state";
+import { createState, type IndustryKind, type SimState } from "./state";
 import { fundCity } from "./economy/budget";
 import { creditMilestones } from "./progression/milestones";
 import { step } from "./step";
@@ -351,9 +352,14 @@ export function growScaleCity(city: ScaleCity, target = SCALE_BUILDINGS): ScaleT
   let zonedCells = 0;
   for (let k = 0; k < state.cells.zone.length; k++) if ((state.cells.zone[k] ?? 0) > 0) zonedCells++;
   let misses = 0;
+  const industry = industryTally(state);
   while (buildingCount(state.buildings) < target && misses < FULL_AFTER_MISSES) {
-    if (growOne(state) < 0) misses++;
-    else misses = 0;
+    const id = growOne(state, 0, industry.kind());
+    if (id < 0) misses++;
+    else {
+      misses = 0;
+      industry.add(id);
+    }
   }
   return { zoneCommands, zonedCells, buildings: buildingCount(state.buildings), misses: buildingCount(state.buildings) < target ? misses : 0 };
 }
@@ -688,6 +694,7 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
     jobs.industrial += byKind.industrial;
   };
 
+  const industry = industryTally(state);
   const side = ZONING_BALANCE.maxRectSide;
   for (const { i, j } of squaresFromMiddle(mapSize(terrainOf(state.seed)))) {
     const zone = behind();
@@ -699,8 +706,9 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
     zoneCommands++;
     const zoneNumber = zoneIds.indexOf(zone) + 1;
     while ((progress[zone]?.() ?? 1) < 1) {
-      const id = growOne(state, zoneNumber);
+      const id = growOne(state, zoneNumber, industry.kind());
       if (id < 0) break;
+      industry.add(id);
       add(id);
     }
   }
@@ -758,5 +766,29 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
       joins,
       interchanges,
     },
+  };
+}
+
+/**
+ * The kind of industry the scale generator grows next where a plant and a
+ * factory both fit (M5.7-06). The grower chooses by the daily balance, and
+ * no balance lands while a scale city goes up with nobody living in it, so
+ * the generator chooses from the jobs it has grown instead: a plant while
+ * the plants' jobs make fewer raw materials than the factories' jobs take
+ * (`chain.perJob` in traffic.json), otherwise a factory. That keeps a
+ * generated city's industry near its own materials balance with no draw.
+ */
+function industryTally(state: SimState): { add: (id: number) => void; kind: () => IndustryKind } {
+  const rates = TRAFFIC_BALANCE.chain.perJob.values;
+  const b = state.buildings;
+  let plantJobs = 0;
+  let factoryJobs = 0;
+  return {
+    add: (id) => {
+      const type = b.type[id] ?? 0;
+      if (isPlant(type)) plantJobs += buildingJobs(b, id);
+      else if (isFactory(type)) factoryJobs += buildingJobs(b, id);
+    },
+    kind: () => (plantJobs * rates.plantMakes < factoryJobs * rates.factoryTakes ? "plant" : "factory"),
   };
 }

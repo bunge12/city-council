@@ -788,7 +788,7 @@ function missingRoadType(roads: RoadNetwork, plans: PlanState, undo: readonly Un
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -828,6 +828,7 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   const demandProblem = checkDemand(demand);
   if (demandProblem !== null) throw corrupt(`its demand bars are malformed: ${demandProblem}`);
   if (!Number.isSafeInteger(redevelopedToday) || (redevelopedToday as number) < 0) throw corrupt("its count of buildings redeveloped today is not a whole number");
+  if (lastIndustry !== "plant" && lastIndustry !== "factory") throw corrupt("the kind of industry it built last is not a plant or a factory");
   const lastProblem = checkTravelLast(travelLast, tick as number);
   if (lastProblem !== null) throw corrupt(`its last travel-time table is malformed: ${lastProblem}`);
   const budgetProblem = checkBudget(budget);
