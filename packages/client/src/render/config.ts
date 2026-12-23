@@ -1402,6 +1402,12 @@ export const VEHICLE_MODELS: readonly { name: string; length: number; accel: num
 
 /** The model index of truck model `k` of `TRUCKS.models`. */
 export const TRUCK_MODEL = CARS.models.length;
+/** The tractor trailer's model, drawn as a tractor and a trailer apart. */
+export const TRACTOR_TRAILER = TRUCK_MODEL + TRUCKS.models.findIndex((m) => m.name === "tractor trailer");
+/** The trailer's mesh in the car layer, after one for each of `VEHICLE_MODELS`, a tractor trailer's being its tractor's. */
+export const TRAILER_MESH = VEHICLE_MODELS.length;
+/** Half the length of the longest car, metres: how much room a car about to come in is given before its model is drawn. */
+export const LONGEST_CAR_HALF = Math.max(...CARS.models.map((m) => m.length)) / 2;
 
 /**
  * A route drawn on the roads (#619): a blue core on a white casing, like a

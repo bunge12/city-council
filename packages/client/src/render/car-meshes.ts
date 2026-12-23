@@ -21,7 +21,7 @@
 import { attribute, clamp, dot, float, mix, normalView, positionViewDirection, pow, select, smoothstep, varying, vec3, vec4 } from "three/tsl";
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, InstancedBufferAttribute, InstancedMesh, Object3D, type Scene } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { CARS, CAR_COUNTS, CAR_LOOK, MATERIALS, TRUCKS } from "./config";
+import { CARS, CAR_COUNTS, CAR_LOOK, MATERIALS, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS } from "./config";
 import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
 import type { CarPaint } from "../theme/theme";
 
@@ -61,12 +61,10 @@ const CAPACITY = Math.max(...Object.values(CAR_COUNTS).map((c) => c.most));
  */
 export const DRAWN_MODELS: readonly { name: string; length: number; width: number; height: number }[] = [
   ...CARS.models,
-  TRUCKS.models[0],
-  { name: "tractor", ...TRUCKS.tractor },
+  ...TRUCKS.models.map((m, k) => (TRUCK_MODEL + k === TRACTOR_TRAILER ? { name: "tractor", ...TRUCKS.tractor } : m)),
   { name: "trailer", ...TRUCKS.trailer },
 ];
-/** The trailer's mesh in `DRAWN_MODELS`. */
-export const TRAILER_MESH = DRAWN_MODELS.length - 1;
+if (DRAWN_MODELS.length !== VEHICLE_MODELS.length + 1 || DRAWN_MODELS[TRAILER_MESH]?.name !== "trailer") throw new Error("car meshes: one mesh for each vehicle model, then the trailer's");
 
 /** Low's truck parts (M5.7-15): boxes, as Low's cars are. A box truck is a cab before a cargo box, a tractor a hood before a cab, a trailer one box on its wheels. */
 function flatTruckGeometry(name: string, length: number, width: number, height: number): BufferGeometry {

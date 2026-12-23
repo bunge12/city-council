@@ -6,10 +6,10 @@
 import { describe, expect, it } from "vitest";
 import { OUTSIDE_DESTINATION, createState, isRoadSegment, roadTypeOf, step, submit, terrainOf, type RoadNetwork, type SimState } from "@city-council/sim";
 import { createTrafficCars, halfLength, isTruck, keepGaps, vehicleParts, type Car, type CarsView } from "../src/cars/traffic-cars";
-import { DRAWN_MODELS, TRAILER_MESH, type CarDraw } from "../src/render/car-meshes";
+import { DRAWN_MODELS, type CarDraw } from "../src/render/car-meshes";
 import { carPath, placeAt, secondsAt, type CarPath, type CarPlace } from "../src/render/car-path";
 import { liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
-import { CARS, CAR_COUNTS, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../src/render/config";
+import { CARS, CAR_COUNTS, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../src/render/config";
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
@@ -191,7 +191,7 @@ describe("a truck on its path (M5.7-15)", () => {
     const path = street();
     const out: CarDraw[] = [];
     const scratch: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
-    const semi = TRUCK_MODEL + 1;
+    const semi = TRACTOR_TRAILER;
     const whole = VEHICLE_MODELS[semi]?.length ?? 0;
     expect(whole).toBe(TRUCKS.models[1].length);
     expect(vehicleParts(path, 300, semi, 2, out, 0, scratch)).toBe(2);
@@ -213,14 +213,14 @@ describe("a truck on its path (M5.7-15)", () => {
   it("pulls away and brakes more gently than a car, and is spaced by its whole length", () => {
     const path = street();
     const car = vehicle(1, 0, path, 100);
-    const truck = vehicle(2, TRUCK_MODEL + 1, path, 200);
+    const truck = vehicle(2, TRACTOR_TRAILER, path, 200);
     keepGaps([car, truck], 0.1);
     expect(car.rate).toBeGreaterThan(0);
     expect(truck.rate).toBeLessThan(car.rate);
     expect(truck.rate / car.rate).toBeCloseTo(TRUCKS.accel / CARS.accel, 6);
     // A car behind a stopped truck stops at the least gap from the truck's back, half the truck's length behind its middle.
-    const stopped = vehicle(3, TRUCK_MODEL + 1, path, 400);
-    const behind = vehicle(4, 0, path, 400 - halfLength(TRUCK_MODEL + 1) - halfLength(0) - CARS.minGap + 0.5);
+    const stopped = vehicle(3, TRACTOR_TRAILER, path, 400);
+    const behind = vehicle(4, 0, path, 400 - halfLength(TRACTOR_TRAILER) - halfLength(0) - CARS.minGap + 0.5);
     behind.rate = 1;
     keepGaps([stopped, behind], 0.1);
     expect(behind.rate).toBe(0);

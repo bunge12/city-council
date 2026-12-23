@@ -80,9 +80,9 @@ import {
   NO_PLACE,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { CARS, CAR_COUNTS, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
+import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
 import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
-import { TRAILER_MESH, type CarDraw } from "../render/car-meshes";
+import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
 import { drawnVehicles, generator, pickPairs, pickWeighted } from "./pick";
@@ -199,7 +199,7 @@ export interface Car extends CarTrip {
   queue?: number;
 }
 
-/** A key for truck `j` given on `origin` to `destination`, below 0 and no other truck's (M5.7-15). */
+/** A key for truck `j` given on `origin` to `destination`, below 0 and no other truck's (M5.7-15). `j` is under `TRIP_POPS_LIMIT`, 100, and a pair's zones under 65,536. */
 export function truckKey(origin: number, destination: number, j: number): number {
   return -1 - ((origin * 65536 + destination) * 128 + j);
 }
@@ -332,7 +332,9 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
     c.stoppedAt = -1;
     const crossings = c.path.crossings;
     let i = c.crossing;
-    while (i < crossings.length && (crossings[i]?.exit ?? 0) <= d) i++;
+    // A truck has left a junction once its back has (M5.7-15), so the roads across wait for its trailer; a car by its middle, as ever.
+    const back = isTruck(c.model) ? d - halfLength(c.model) : d;
+    while (i < crossings.length && (crossings[i]?.exit ?? 0) <= back) i++;
     if (i !== c.crossing) {
       c.crossing = i;
       c.queued = -1;
@@ -777,7 +779,7 @@ export function vehicleParts(path: CarPath, metres: number, model: number, paint
     } else out[k] = { x, y, z, heading, model: mesh, paint };
   };
   const placeAlong = (m: number) => placeAt(path, secondsAt(path, m), scratch);
-  if (model !== TRUCK_MODEL + 1) {
+  if (model !== TRACTOR_TRAILER) {
     placeAlong(metres);
     write(at, scratch.x, scratch.y, scratch.z, scratch.heading, model);
     return 1;
@@ -1232,8 +1234,14 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!s) return false;
     const isOpen = (t: CarTrip) => (shown.get(standsFor(t)) ?? 0) < Math.min(CARS.mostPerPop, Math.max(1, t.size));
     // A truck by freight's share of the vehicles on the segment's pairs (M5.7-15); a segment with no freight draws as before.
-    const truck = s.freight > 0 && random() * (s.cars + s.freight) < s.freight;
-    const open = s.trips.filter((t) => !!t.truck === truck && isOpen(t));
+    const wanted = s.freight > 0 && random() * (s.cars + s.freight) < s.freight;
+    // With none of that kind free, the other: a try spent on nothing would leave a still view short.
+    let truck = wanted;
+    let open = s.trips.filter((t) => !!t.truck === truck && isOpen(t));
+    if (open.length === 0 && s.freight > 0) {
+      truck = !wanted;
+      open = s.trips.filter((t) => !!t.truck === truck && isOpen(t));
+    }
     // Trucks by their pair's freight; a pop's car, as ever, any of those open.
     const trip = truck ? open[pickWeighted(open.map((t) => t.truck?.weight ?? 0), random())] : open[Math.floor(random() * open.length)];
     if (!trip) return false;
@@ -1272,11 +1280,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const fromLot = filling <= 0 && inside[0] === 0;
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     let seconds = -1;
+    const half = trip.truck ? halfLength(truckModel(trip)) : LONGEST_CAR_HALF;
     for (let attempt = 0; attempt < (fromLot ? 1 : 4) && seconds < 0; attempt++) {
       const metres = filling > 0 ? (inside[Math.floor(random() * inside.length)] ?? 0) : fromLot ? 0 : (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0);
       const t = secondsAt(path, metres);
       placeAt(path, t, at);
-      if (clearAt(at.x, at.z)) seconds = t;
+      if (clearAt(at.x, at.z, half)) seconds = t;
     }
     if (seconds < 0) return false;
     addCar(net, trip, pieces, found.cut, path, at, seconds, shown);
@@ -1285,7 +1294,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
 
   /** Puts a car standing for `trip` on screen, `seconds` along `path`, at `at`. */
   function addCar(net: RoadNet, trip: CarTrip, pieces: readonly PathPiece[], cut: number, path: CarPath, at: CarPlace, seconds: number, shown: Map<number, number>, queue = -1): void {
-    const model = trip.truck ? TRUCK_MODEL + Math.max(0, pickWeighted(TRUCKS.models.map((m) => m.share), random())) : Math.max(0, pickWeighted(CARS.models.map((m) => m.share), random()));
+    const model = trip.truck ? truckModel(trip) : Math.max(0, pickWeighted(CARS.models.map((m) => m.share), random()));
     const paint = Math.floor(random() * NORTH_AMERICAN.carPaints.length);
     const stretches = pieces.map(({ seg, from, to }) => ({ seg, from, to }));
     const car: Car = { ...trip, id: nextId++, path, stretches, cut, seconds, model, paint, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields(), queue };
@@ -1330,17 +1339,23 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return { on, came };
   }
 
-  /** Whether no car on screen is in the lane at `at` within `CARS.queue.clear` of it, ahead or behind, nor on top of it. */
-  function clearInLane(at: CarPlace): boolean {
+  /**
+   * Whether no car on screen is in the lane at `at` within `CARS.queue.clear` of it, ahead or behind, nor on top of
+   * it; a truck, or a vehicle coming in next to one, within both their half lengths and the least gap (M5.7-15).
+   * `half` is the half length of the one coming in.
+   */
+  function clearInLane(at: CarPlace, half: number): boolean {
     const hx = Math.cos(at.heading);
     const hz = Math.sin(at.heading);
     for (const c of list) {
+      // Two cars keep the queue's own spacing, as before trucks.
+      const room = isTruck(c.model) || half > LONGEST_CAR_HALF ? Math.max(CARS.queue.clear, half + halfLength(c.model) + CARS.minGap) : CARS.queue.clear;
       const dx = c.at.x - at.x;
       const dz = c.at.z - at.z;
-      if (Math.abs(dx) > CARS.queue.clear + 3 || Math.abs(dz) > CARS.queue.clear + 3) continue;
+      if (Math.abs(dx) > room + 3 || Math.abs(dz) > room + 3) continue;
       if (dx * dx + dz * dz < 9) return false;
       if (Math.abs(c.at.y - at.y) > 3) continue;
-      if (Math.abs(dx * hx + dz * hz) < CARS.queue.clear && Math.abs(dz * hx - dx * hz) < CARS.laneTolerance) return false;
+      if (Math.abs(dx * hx + dz * hz) < room && Math.abs(dz * hx - dx * hz) < CARS.laneTolerance) return false;
     }
     return true;
   }
@@ -1392,11 +1407,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (dx * dx + dz * dz <= r2) on.push(on.length === 0 ? (path.dist[i - 1] ?? 0) : (path.dist[i] ?? 0));
     }
     if (on.length === 0) return "none";
+    const half = trip.truck ? halfLength(truckModel(trip)) : LONGEST_CAR_HALF;
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     const tryAt = (metres: number): boolean => {
       const t = secondsAt(path, metres);
       placeAt(path, t, at);
-      if (!clearInLane(at)) return false;
+      if (!clearInLane(at, half)) return false;
       addCar(net, trip, pieces, cut, path, at, t, shown, queueKey(q.seg, q.dir));
       return true;
     };
@@ -1408,15 +1424,28 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return "none";
   }
 
-  /** Whether no car on screen is within `CARS.spawnClear` of (x, z). */
-  function clearAt(x: number, z: number): boolean {
-    const r2 = CARS.spawnClear * CARS.spawnClear;
+  /**
+   * Whether no car on screen is within `CARS.spawnClear` of (x, z), nor a vehicle within both their half lengths and
+   * the least gap of a truck there (M5.7-15). `half` is the half length of the one coming in.
+   */
+  function clearAt(x: number, z: number, half: number): boolean {
     for (const c of list) {
+      const room = Math.max(CARS.spawnClear, half + halfLength(c.model) + CARS.minGap);
       const dx = c.at.x - x;
       const dz = c.at.z - z;
-      if (dx * dx + dz * dz < r2) return false;
+      if (dx * dx + dz * dz < room * room) return false;
     }
     return true;
+  }
+
+  /**
+   * The model truck `trip` is drawn as, by its key's hash, so it is known before the truck is placed and costs no
+   * draw from the cars' generator (M5.7-15).
+   */
+  function truckModel(trip: CarTrip): number {
+    const key = trip.truck?.key ?? 0;
+    const u = (Math.imul(key ^ 0x9e3779b9, 0x85ebca6b) >>> 0) / 4294967296;
+    return TRUCK_MODEL + Math.max(0, pickWeighted(TRUCKS.models.map((m) => m.share), u));
   }
 
   /** Whether every road car `car` has still to drive is there, in the shape its path was worked out on. */
@@ -1570,7 +1599,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       let n = 0;
       for (const c of list) {
         // A tractor trailer is two parts along its path (M5.7-15); every other vehicle is drawn where it is.
-        if (c.model === TRUCK_MODEL + 1) n += vehicleParts(c.path, distanceAt(c.path, c.seconds), c.model, c.paint, drawList, n, partPlace);
+        if (c.model === TRACTOR_TRAILER) n += vehicleParts(c.path, distanceAt(c.path, c.seconds), c.model, c.paint, drawList, n, partPlace);
         else drawList[n++] = { x: c.at.x, y: c.at.y, z: c.at.z, heading: c.at.heading, model: c.model, paint: c.paint };
       }
       drawList.length = n;
