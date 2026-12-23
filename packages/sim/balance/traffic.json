@@ -117,6 +117,16 @@
       "source": "Design figure (#569), from its measurement. All four periods every day would need four free cores on the Low class to fit the 2.475 s window at 4x: on the 500,000 city a day of four took 1.29 to 1.66 s on the development container held to two cores, 2.6 to 3.3 s at the Low class's speed, and 0.79 s on four free cores. Three a day put one period on each worker the Low class's eight threads give the job, the trip table and one period on the worker that took it, about 0.73 s in the same loaded run in which one period took 0.93; on four threads, two periods on it, 1.1 s on a quiet container. Midday and night change least from day to day, so they share the third slot."
     }
   },
+  "chain": {
+    "_about": "The daily balance (M5.7-06, PRD \"Local first, then trade\"): what the chain moves a game day, in truck loads, for each person working (jobs here are people working, as in the trip table, so an empty building makes and takes nothing). `perJob.plantMakes` is the raw materials a materials plant job makes, `factoryTakes` the raw materials a factory job takes, `factoryMakes` the goods a factory job makes, and `shopTakes` the goods a job in a shop or a mixed building takes. A factory makes its goods in proportion to the raw materials it got, local and imported. The balance runs once a game day in the assignment job; trade.ts says how.",
+    "perJob": {
+      "values": { "plantMakes": 0.3, "factoryTakes": 0.3, "factoryMakes": 0.3, "shopTakes": 0.1 },
+      "sourceYear": 2026,
+      "source": "Placeholder (M5.7-06). A factory job makes the goods it ships today, `trips.freightPerJob.factory`, a truck load for every three jobs. The other three are set so a city with the scale cities' job mix, with industry split evenly between plants and factories, is near balance: a plant job makes what a factory job takes, and the shop jobs take about what the factory jobs make.",
+      "placeholder": true,
+      "note": "The Quick Response Freight Manual (FHWA, 2nd edition 2007) gives truck trips per employee by industry, as for freightPerJob; the balance runs of issue 18 (#960) set these."
+    }
+  },
   "sparse": {
     "_about": "What keeps the trip table sparse (#476). A shopping or freight trip goes no further than `longestDriveSeconds` of free-flow drive, and each origin zone keeps at most `destinationsPerOrigin` destination zones for each kind of trip. A commute goes where the pop's job is, so it has no cut-off.",
     "longestDriveSeconds": {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CUSTOM_TYPE_BASE, ROAD_KIND_UNLOCKS, ROAD_TYPES, customTypeRows, roadTypesOf, type RoadType } from "@city-council/sim";
+import { AUTO_LEVEL, CUSTOM_TYPE_BASE, ROAD_KIND_UNLOCKS, ROAD_TYPES, customTypeRows, roadTypesOf, type RoadType } from "@city-council/sim";
 import { GUIDES, PAIR_GAPS } from "../tools/config";
 import { DRAW_MODES, LEVEL_LABELS, PAIR_NOT_CONTINUOUS, ROAD_LEVELS_ORDER, pairGapMetres, type DrawMode } from "../tools/road-tool";
 import { GridPanel } from "./GridPanel";
@@ -246,6 +246,16 @@ export function RoadTray() {
               onClick={() => roadTool.stepLevel(1)}
             >
               Raise <kbd>5</kbd>
+            </button>
+            <button
+              type="button"
+              id="road-level-auto"
+              aria-pressed={roadLevel === AUTO_LEVEL}
+              disabled={!ready}
+              title="Auto: the road runs on one even grade from where it starts to where it ends instead of following the ground. Where that line runs deep under a hill it becomes a tunnel, and where it runs high over a valley or water a bridge. Lower or Raise leaves Auto."
+              onClick={() => roadTool.toggleAuto()}
+            >
+              Auto
             </button>
           </span>
         </OptionRow>

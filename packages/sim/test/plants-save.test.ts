@@ -1,23 +1,29 @@
 // M5.7-05: materials plants are new types appended to buildings.json, so a
 // city saved before them opens with every building the type it was, and its
-// factories stay factories. No snapshot version moved for them.
+// factories stay factories. No snapshot version moved for them. Version 53
+// (M5.7-06, #948) added the daily balance: the save opens with its figures
+// empty, and the first landing fills them.
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { BUILDING_TYPES, SNAPSHOT_VERSION, deserialize, hashState } from "../src/index";
+import { BUILDING_TYPES, SNAPSHOT_VERSION, deserialize, hashState, step } from "../src/index";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { TRADE_FIGURES, tradeIndex } from "../src/traffic/trade-figures";
+import { TRAFFIC_ZONES } from "../src/traffic/zones";
+import { withoutTrade } from "./before-trade";
 import fixture from "./fixtures/snapshots/v52-industry.json";
 
 describe("a version 52 save with industry (M5.7-05)", () => {
   const bytes = new Uint8Array(gunzipSync(Buffer.from(fixture.gzip, "base64")));
 
-  it("is still the version the sim writes: plants needed no new version", () => {
-    expect(SNAPSHOT_VERSION).toBe(52);
+  it("was written at version 52: plants needed no new version, and the daily balance the next (#948)", () => {
+    expect(SNAPSHOT_VERSION).toBe(53);
     expect(fixture.stateVersion).toBe(52);
   });
 
   it("opens with every building the type it was, every industrial one a factory", () => {
     const { state, header } = deserialize(bytes);
     expect(header.stateVersion).toBe(52);
-    expect(hashState(state)).toBe(fixture.hash);
+    expect(hashState(withoutTrade(state, 52))).toBe(fixture.hash);
     const b = state.buildings;
     const types: Record<string, string> = {};
     for (let id = 0; id < b.flags.length; id++) if (b.flags[id]) types[String(id)] = BUILDING_TYPES[b.type[id] ?? 0]?.id ?? "?";
@@ -25,5 +31,23 @@ describe("a version 52 save with industry (M5.7-05)", () => {
     const industrial = Object.values(types).filter((id) => BUILDING_TYPES.find((t) => t.id === id)?.zone === "industrial");
     expect(new Set(industrial).size).toBeGreaterThan(3);
     for (const id of industrial) expect(BUILDING_TYPES.find((t) => t.id === id)?.makes, id).toBe("goods");
+  });
+
+  it("opens with the daily balance empty, and its first landing fills it (#948)", () => {
+    const { state } = deserialize(bytes);
+    expect(state.traffic.trade.length).toBe(0);
+    expect(state.traffic.tradeTotals.length).toBe(0);
+    const history = state.stats.history["population"]?.length ?? 0;
+    expect(state.stats.trade.materialsImported).toEqual(new Int32Array(history));
+    const day = 100;
+    const lastPart = TRAFFIC_BALANCE.assignment.startTick.value + TRAFFIC_BALANCE.assignment.landAfterTicks.value;
+    // Past the next job's last part.
+    const until = (Math.floor(state.tick / day) + 1) * day + lastPart + 1;
+    while (state.tick < until) step(state);
+    expect(state.traffic.trade.length).toBe(TRAFFIC_ZONES * TRADE_FIGURES);
+    expect(state.traffic.tradeTotals.length).toBe(TRADE_FIGURES);
+    // The street has factories and no homes, so nobody works in them, and an empty factory needs and makes nothing.
+    expect(state.traffic.tradeTotals[tradeIndex(0, "materials", "need")]).toBe(0);
+    expect(state.traffic.tradeTotals[tradeIndex(0, "goods", "made")]).toBe(0);
   });
 });

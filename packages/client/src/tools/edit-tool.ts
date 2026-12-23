@@ -45,6 +45,8 @@
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
   NONE,
   roadTypeById,
   SEG_FIXED,
@@ -530,6 +532,12 @@ export function editShapes(net: RoadNet, preview: EditPreview, look: PreviewLook
     };
     if (net.segLevelA[seg] === LEVEL_BRIDGE) {
       shape.deck = { hA: net.nodeHeight[a] ?? 0, hB: net.nodeHeight[b] ?? 0, grade: type.maxSlope };
+    } else if (net.segLevelA[seg] === LEVEL_VIADUCT || net.segLevelA[seg] === LEVEL_BORE) {
+      // A bridge or tunnel on an even grade, along its line (#967).
+      shape.profile = [
+        { s: 0, height: net.nodeHeight[a] ?? 0 },
+        { s: net.segLength[seg] ?? 0, height: net.nodeHeight[b] ?? 0 },
+      ];
     } else if (isRaised(net, seg)) {
       shape.raise = { a: levelOffset(net.segLevelA[seg] ?? 0), b: levelOffset(net.segLevelB[seg] ?? 0) };
     }

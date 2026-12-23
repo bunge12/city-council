@@ -97,7 +97,7 @@ function cityHash(state: SimState): string {
     undo: [],
     cellsReadyAt: 0,
     centre: { ...state.centre, due: 0 },
-    stats: { ...state.stats, history: {}, next: 0, money: {} },
+    stats: { ...state.stats, history: {}, next: 0, money: {}, trade: {} },
     travelReadyAt: 0,
     // As are the tick the rebuild started on and whether a change came while it ran (#605).
     travelStart: 0,

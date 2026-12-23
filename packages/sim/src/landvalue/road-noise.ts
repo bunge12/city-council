@@ -32,7 +32,7 @@
 // chain for stamping on and off.
 
 import { roadAccessId, type HasRoadTypes } from "../roads/types";
-import { LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
+import { LEVEL_BORE, LEVEL_ELEVATED_1, LEVEL_ELEVATED_2, LEVEL_TUNNEL, LEVEL_VIADUCT, NETWORK_ROAD, SEG_ALIVE, segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import type { TrafficState } from "../traffic/traffic";
 import { BACKWARD, FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, assignmentLanding, isRoadSegment, loadOf, trafficIndex, trafficVolume, type AssignmentLanding } from "../traffic/traffic";
@@ -150,7 +150,7 @@ export function noiseStrength(net: HasRoadTypes, type: number, perHour: number):
 }
 
 function isElevated(level: number): boolean {
-  return level === LEVEL_ELEVATED_1 || level === LEVEL_ELEVATED_2;
+  return level === LEVEL_ELEVATED_1 || level === LEVEL_ELEVATED_2 || level === LEVEL_VIADUCT;
 }
 
 /**
@@ -168,7 +168,8 @@ function noiseOf(state: SimState, seg: number, volume: number, out: Float64Array
   const lb = net.segLevelB[seg] ?? 0;
   const tunnelA = la === LEVEL_TUNNEL;
   const tunnelB = lb === LEVEL_TUNNEL;
-  if (tunnelA && tunnelB) return 0;
+  // A tunnel on an even grade (#967) ends on the ground, so it makes none along its length.
+  if ((tunnelA && tunnelB) || la === LEVEL_BORE) return 0;
   const radius = noiseOfType(net, type).radius;
   let t0 = 0;
   let t1 = 1;

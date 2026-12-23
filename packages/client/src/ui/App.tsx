@@ -20,12 +20,13 @@ import { shortcutFor, toggledSpeed } from "./shortcuts";
 import { LandValueLegend, LandValueReadout } from "./LandValue";
 import { BudgetLegend, BudgetReadout } from "./Budget";
 import { TrafficLegend, TrafficPanel, TrafficReadout } from "./Traffic";
+import { BottleneckList } from "./Bottlenecks";
 import { BudgetPanel } from "./BudgetPanel";
 import { RoadBuilder } from "./RoadBuilder";
 import { StatsPanel } from "./StatsPanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeInfoViews, closeOverlay, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { closeInfoViews, closeOverlay, setBottlenecks, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -168,6 +169,11 @@ function useShortcuts(): void {
             document.getElementById("info-views")?.focus();
             return;
           }
+          if (top === "bottlenecks") {
+            setBottlenecks(null);
+            document.getElementById("bottlenecks-open")?.focus();
+            return;
+          }
           if (top === "car") {
             showCar(null);
             return;
@@ -204,6 +210,7 @@ function Shell() {
         <LandValueLegend />
         <BudgetLegend />
         <TrafficLegend />
+        <BottleneckList />
         <TrafficPanel />
         <PlanPanel />
         <CarPanel />

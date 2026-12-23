@@ -42,6 +42,10 @@
 //    multiplications and c the lanes that way times `capacityPerLane` over
 //    the period's hours (#568).
 //
+// Beside the trip table, `run` works out the day's balance once (trade.ts,
+// M5.7-06): what the city makes, uses, imports and exports, by zone. It
+// lands with the zones' figures on the last part.
+//
 // `apply` writes the output to every segment no command touched since the
 // job started (traffic.ts), and the rest read as empty at free-flow time
 // until the next job. It lands in `landTicks` parts, one a tick, each every
@@ -74,9 +78,10 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
+import { tradeOf } from "./trade";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -165,6 +170,13 @@ export interface AssignmentOutput extends JobData {
   /** By traffic zone and period routed, `zone * n + k`: its freight's vehicle-seconds on its routes at the times routed on, and on the same routes at free-flow times (#480). */
   freightCongested: Float64Array;
   freightFree: Float64Array;
+  /**
+   * The day's balance (M5.7-06, trade.ts): by traffic zone, `TRADE_FIGURES`
+   * each, and the city's totals, in whole thousandths of a load. Empty in
+   * the output of a job saved before version 53, which lands none.
+   */
+  trade: Float64Array;
+  tradeTotals: Float64Array;
 }
 
 /** Where the figure of segment `seg`, the `k`th of `n` periods and direction `dir` is in a job's input and output: by edge for one period, state's own order for all four. */
@@ -419,6 +431,8 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     shopTripsMade: new Float64Array(1),
     freightCongested: new Float64Array(TRAFFIC_ZONES * n),
     freightFree: new Float64Array(TRAFFIC_ZONES * n),
+    trade: new Float64Array(0),
+    tradeTotals: new Float64Array(0),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -854,10 +868,22 @@ export function arrivalNode(search: ZoneSearch, zones: TrafficZones, graph: Pick
   return best;
 }
 
+/**
+ * The day's balance into `work.output` (M5.7-06, trade.ts), from the copy
+ * the job took and its zones. Run once a job, beside the trip table, where
+ * the copy is whole: never in a part on another worker.
+ */
+export function countTrade(work: AssignmentWork): void {
+  const { zones, totals } = tradeOf(work.input, work.zones);
+  work.output.trade = zones;
+  work.output.tradeTotals = totals;
+}
+
 /** The whole job's work: the pass of each period it routes, in turn, on one input. A pure function of `input`. */
 export function runAssignment(input: AssignmentInput): AssignmentOutput {
   const work = prepareAssignment(input);
   countShopping(work);
+  countTrade(work);
   for (let k = 0; k < input.periods.length; k++) assignPeriod(work, k);
   return work.output;
 }
@@ -915,6 +941,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
   prepare: (input) => {
     const work = prepareAssignment(input as AssignmentInput);
     countShopping(work);
+    countTrade(work);
     return work;
   },
   count: (work) => work.input.periods.length,
@@ -1035,6 +1062,8 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     shopTripsMade: output.shopTripsMade[0] ?? 0,
     freightCongested,
     freightFree,
+    trade: output.trade,
+    tradeTotals: output.tradeTotals,
   };
 }
 
@@ -1177,7 +1206,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   return { volume, freight, time, routed };
 }
 
-const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree"] as const;
+const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
@@ -1208,7 +1237,7 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   }
   const made = o["shopTripsMade"] as Float64Array;
   if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
-  return null;
+  return tradeProblem(o["trade"] as Float64Array, o["tradeTotals"] as Float64Array);
 }
 
 /**

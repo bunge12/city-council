@@ -1348,6 +1348,8 @@ describe("snapshot transfer", () => {
     const statBuffers = Object.values(state.stats.history).map((value) => value.buffer);
     // One money series each, the treasury and the month's income, expenses and tax income (M4-02).
     const moneyBuffers = Object.values(state.stats.money).map((value) => value.buffer);
+    // One series each of the shares imported, raw materials and goods (M5.7-06).
+    const tradeBuffers = Object.values(state.stats.trade).map((value) => value.buffer);
     // The ledger's two months, the tax rates, the development charges (M4-08) and the loans (M4-11).
     const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer];
     expect(typedArrayBuffers(state)).toEqual([
@@ -1359,6 +1361,7 @@ describe("snapshot transfer", () => {
       ...popBuffers,
       ...statBuffers,
       ...moneyBuffers,
+      ...tradeBuffers,
       ...budgetBuffers,
       // The milestones reached (M4-12).
       state.milestones.buffer,
@@ -1370,6 +1373,7 @@ describe("snapshot transfer", () => {
       ...(state.travelBasis ? [state.travelBasis.buffer] : []),
     ]);
     expect(moneyBuffers).toHaveLength(4);
+    expect(tradeBuffers).toHaveLength(2);
     // Twenty-one building arrays, the mark of a building paid for (M4-09) among them.
     expect(buildingBuffers).toHaveLength(21);
     // Fifteen pop arrays, the days of grace (#361), the three of the displacement mark (M4-10) and the commute (M5-15) among them, and the queue of displaced pops.

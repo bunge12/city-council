@@ -38,6 +38,10 @@ export type JunctionType = (typeof JUNCTION_TYPES)[number];
 export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout"] as const;
 export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
+/** The chain's rates a job (M5.7-06): raw materials a plant job makes and a factory job takes, goods a factory job makes and a shop job takes. */
+export const CHAIN_RATES = ["plantMakes", "factoryTakes", "factoryMakes", "shopTakes"] as const;
+export type ChainRate = (typeof CHAIN_RATES)[number];
+
 /** Where a figure comes from. */
 export interface Sourced {
   source: string;
@@ -99,6 +103,10 @@ export interface TrafficBalance {
      * PERIODS. A period no day lists keeps its figures for good.
      */
     schedule: Sourced & { days: Period[][] };
+  };
+  /** The daily balance's rates (M5.7-06): truck loads a day for each person working. */
+  chain: {
+    perJob: SourcedValues<ChainRate>;
   };
   sparse: {
     longestDriveSeconds: SourcedValues<"shopping" | "freight">;
@@ -276,6 +284,10 @@ function scheduleProblems(value: unknown): string[] {
   return errors;
 }
 
+function chainProblems(c: Record<string, unknown>): string[] {
+  return [...valuesProblems(c["perJob"], CHAIN_RATES, RATE, "chain.perJob"), ...unknownKeys(c, ["perJob"], "chain")];
+}
+
 function sparseProblems(s: Record<string, unknown>): string[] {
   return [
     ...valuesProblems(s["longestDriveSeconds"], ["shopping", "freight"], { min: 0, aboveMin: true }, "sparse.longestDriveSeconds"),
@@ -315,12 +327,13 @@ function junctionProblems(j: Record<string, unknown>): string[] {
  */
 export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRAIN_BALANCE), ticksPerDay: number = time.ticksPerDay): string[] {
   if (!isRecord(data)) return ["the traffic balance is not an object"];
-  const sections = ["periods", "trips", "congestion", "assignment", "sparse", "zones", "junctions"];
+  const sections = ["periods", "trips", "congestion", "assignment", "chain", "sparse", "zones", "junctions"];
   return [
     ...section(data, "periods", periodProblems),
     ...section(data, "trips", tripProblems),
     ...section(data, "congestion", congestionProblems),
     ...section(data, "assignment", (a) => assignmentProblems(a, ticksPerDay)),
+    ...section(data, "chain", chainProblems),
     ...section(data, "sparse", sparseProblems),
     ...section(data, "zones", (z) => zoneProblems(z, width)),
     ...section(data, "junctions", junctionProblems),

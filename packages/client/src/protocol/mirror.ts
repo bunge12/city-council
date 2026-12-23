@@ -115,6 +115,7 @@ import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
 import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
+import { bottlenecks, type Bottleneck } from "./bottlenecks";
 import { TrafficAverage } from "./traffic-average";
 import { blockContaining, blockOutlines, cellChunkOf, type BlockOutline } from "./block-at";
 import type { ClientTransport } from "./transport";
@@ -630,6 +631,11 @@ export class SimMirror {
   /** Each way segment `seg` is driven in period `period` on this copy, with its name, cars and capacity, A to B first (#568). */
   segmentWays(seg: number, period: number): TrafficWay[] {
     return this.current ? segmentWays(this.current, seg, period, this.trafficAverage) : [];
+  }
+
+  /** The stretches over capacity in period `period` on this copy by the overlay's average, worst first (M5.7-03). Empty with no copy. */
+  bottlenecks(period: number): Bottleneck[] {
+    return this.current ? bottlenecks(this.current, period, this.trafficAverage) : [];
   }
 
   /** Seconds to drive segment `seg` in period `period` in direction `dir`, congested as the last assignment left it, and with no traffic (issue #482, #568). */

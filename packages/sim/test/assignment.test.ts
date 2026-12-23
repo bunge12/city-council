@@ -7,6 +7,7 @@ import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
+import { TRADE_FIGURES } from "../src/traffic/trade-figures";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
 import { segmentIdLimit } from "../src/roads/network";
@@ -370,6 +371,15 @@ describe("the traffic in state (#477)", () => {
     const { shopTripsMade, ...noMade } = { ...landed, ...zones };
     void shopTripsMade;
     expect(checkTraffic(noMade, 10)).toMatch(/no field "shopTripsMade"/);
+    // The daily balance (#948): none before a job, and whole figures whose totals are the zones' added up after.
+    const trade = new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES);
+    trade[3] = 250;
+    const tradeTotals = new Float64Array(TRADE_FIGURES);
+    tradeTotals[3] = 250;
+    expect(checkTraffic({ ...landed, ...zones, trade, tradeTotals }, 10)).toBeNull();
+    expect(checkTraffic({ ...good, trade, tradeTotals }, 10)).toMatch(/no job/);
+    expect(checkTraffic({ ...landed, ...zones, trade, tradeTotals: new Float64Array(TRADE_FIGURES) }, 10)).toMatch(/added up/);
+    expect(checkTraffic({ ...landed, ...zones, trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES).fill(-1000), tradeTotals }, 10)).toMatch(/whole numbers/);
     // A saved output from a job started on another tick is refused.
     const output = {
       start: Float64Array.of(5),
@@ -382,8 +392,15 @@ describe("the traffic in state (#477)", () => {
       shopTripsMade: Float64Array.of(0),
       freightCongested: new Float64Array(TRAFFIC_ZONES),
       freightFree: new Float64Array(TRAFFIC_ZONES),
+      trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES),
+      tradeTotals: new Float64Array(TRADE_FIGURES),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
+    // The daily balance (#948): one set a zone and the city's, whole thousandths adding up, or none, as a job saved before version 53 gives.
+    expect(checkAssignmentOutput({ ...output, trade: new Float64Array(0), tradeTotals: new Float64Array(0) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, trade: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/trade/);
+    expect(checkAssignmentOutput({ ...output, trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES).fill(0.5) }, 5)).toMatch(/whole/);
+    expect(checkAssignmentOutput({ ...output, tradeTotals: new Float64Array(TRADE_FIGURES).fill(1) }, 5)).toMatch(/added up/);
     expect(checkAssignmentOutput(output, 6)).toMatch(/job's/);
     // One to four periods, ascending (#569): a period that is not one, or one twice, is refused.
     expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(P) }, 5)).toMatch(/period/);

@@ -1,4 +1,4 @@
-import { levelOffset } from "@city-council/sim";
+import { AUTO_LEVEL, LEVEL_BORE, levelOffset } from "@city-council/sim";
 import { SNAP } from "../tools/config";
 import { LEVEL_LABELS, laneLines, levelValue, offersInterchange } from "../tools/road-tool";
 import type { Snap } from "../tools/snap";
@@ -35,6 +35,8 @@ export function levelHeight(level: string): number {
 
 /** What the readout says of the height a road is drawn at, as the level and metres from the ground under it. */
 export function formatLevelHeight(level: string): string {
+  // Auto (#967) has no one height: the road keeps an even grade from end to end.
+  if (level === AUTO_LEVEL) return "Auto, an even grade from end to end";
   const h = levelHeight(level);
   const name = LEVEL_LABELS[level] ?? level;
   if (h === 0) return `${name}, on the ground`;
@@ -87,6 +89,7 @@ export function RoadReadout() {
     );
   }
   const ramp = preview.ok ? preview.ramp : null;
+  const tunnels = preview.pieces.filter((p) => p.levelA === LEVEL_BORE).length;
   const length = `${preview.length.toFixed(0)} m`;
   const angle = snap?.angle ?? null;
   const clears = preview.ok ? formatClears(preview.clears) : null;
@@ -103,6 +106,7 @@ export function RoadReadout() {
       data-price={String(preview.price)}
       data-refusal={preview.refusal ?? ""}
       data-bridge={String(preview.bridgeLength)}
+      data-tunnel={String(preview.tunnelLength)}
       data-type={preview.type.id}
       data-width={String(preview.type.width)}
       data-lane-lines={laneLines(preview.type).join(",")}
@@ -145,6 +149,11 @@ export function RoadReadout() {
       {preview.ok && preview.bridgeLength > 0 && (
         <div className="bridge" id="road-bridge">
           {preview.bridges.length === 1 ? "Bridge" : `${preview.bridges.length} bridges`}, {preview.bridgeLength.toFixed(0)} m
+        </div>
+      )}
+      {preview.ok && preview.tunnelLength > 0 && (
+        <div className="tunnel" id="road-tunnel">
+          {tunnels === 1 ? "Tunnel" : `${tunnels} tunnels`}, {preview.tunnelLength.toFixed(0)} m
         </div>
       )}
       {preview.ok && preview.junctions.length > 0 && (

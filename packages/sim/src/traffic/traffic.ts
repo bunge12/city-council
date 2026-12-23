@@ -49,6 +49,7 @@ import type { SimState } from "../state";
 import type { JobsState } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
+import { TRADE_FIGURES, wholeFigures } from "./trade-figures";
 import { DerivedCache } from "../derived-cache";
 
 /** Periods a segment has figures for. */
@@ -146,6 +147,17 @@ export interface TrafficState {
    */
   freightCongested: Float64Array;
   freightFree: Float64Array;
+  /**
+   * The last landed day's balance (M5.7-06, trade.ts): by traffic zone,
+   * `TRADE_FIGURES` each as trade-figures.ts lays them out, the raw
+   * materials and goods its buildings needed and made, and how much of
+   * each was met or taken locally, imported, exported, unmet or unsold, in
+   * whole thousandths of a truck load a day. `tradeTotals` is the city's,
+   * every zone's added up. Both empty before any job landed one: a city
+   * saved before version 53 until its first landing.
+   */
+  trade: Float64Array;
+  tradeTotals: Float64Array;
 }
 
 /** The periods the job whose figures the city holds routed, ascending, as its output named them: none before any landed (#569). */
@@ -167,12 +179,37 @@ export function createTraffic(segments: number): TrafficState {
     time: new Float64Array(0),
     routed: new Float64Array(0),
     ...noZoneFigures(),
+    ...noTradeFigures(),
   };
 }
 
 /** The per-zone figures before any job landed (#480). */
-export function noZoneFigures(): Pick<TrafficState, ZoneFigure | "shopTripsMade"> {
+export function noZoneFigures(): Pick<TrafficState, Exclude<ZoneFigure, "trade"> | "shopTripsMade"> {
   return { shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), shopTripsMade: 0, freightCongested: new Float64Array(0), freightFree: new Float64Array(0) };
+}
+
+/** The daily balance's figures before any job landed one (M5.7-06). */
+export function noTradeFigures(): Pick<TrafficState, "trade" | "tradeTotals"> {
+  return { trade: new Float64Array(0), tradeTotals: new Float64Array(0) };
+}
+
+/**
+ * Null when `trade` and `tradeTotals` are a day's balance (M5.7-06), or
+ * what is wrong with them: both empty, or one set of figures a traffic zone
+ * and one for the city, every figure a whole number of thousandths of at
+ * least 0, and the totals the zones' added up.
+ */
+export function tradeProblem(trade: unknown, tradeTotals: unknown): string | null {
+  if (!(trade instanceof Float64Array) || !(tradeTotals instanceof Float64Array)) return "its trade figures are not Float64Arrays";
+  if (trade.length === 0 && tradeTotals.length === 0) return null;
+  if (trade.length !== TRAFFIC_ZONES * TRADE_FIGURES || tradeTotals.length !== TRADE_FIGURES) return "its trade figures are not one set a traffic zone and one for the city";
+  if (!wholeFigures(trade) || !wholeFigures(tradeTotals)) return "its trade figures are not whole numbers of at least 0";
+  for (let i = 0; i < TRADE_FIGURES; i++) {
+    let sum = 0;
+    for (let z = 0; z < TRAFFIC_ZONES; z++) sum += trade[z * TRADE_FIGURES + i] as number;
+    if (sum !== tradeTotals[i]) return "its trade totals are not its zones' added up";
+  }
+  return null;
 }
 
 /**
@@ -388,8 +425,9 @@ export function endTrafficWatch(state: SimState, applied: boolean): void {
 const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
 /** The per-zone figures (#480), and how many each holds a zone. */
 const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
-type ZoneFigure = keyof typeof ZONE_FIGURES;
-const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade"];
+/** The figures by zone that land with a job's last part: those above, and the daily balance's (M5.7-06), checked apart. */
+type ZoneFigure = keyof typeof ZONE_FIGURES | "trade";
+const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade", "trade", "tradeTotals"];
 
 /**
  * Null when `value` is traffic a city at `tick` can hold, or what is wrong
@@ -434,6 +472,9 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
   }
   const made = t["shopTripsMade"];
   if (typeof made !== "number" || !(made >= 0 && made < Infinity)) return "its shopping trips made are not a finite number of at least 0";
+  const trade = tradeProblem(t["trade"], t["tradeTotals"]);
+  if (trade !== null) return trade;
+  if (from === -1 && (t["trade"] as Float64Array).length !== 0) return "it has figures from no job";
   return null;
 }
 
@@ -493,7 +534,7 @@ export interface TrafficPartsDelta {
   time: Float64Array;
   routed: Float64Array;
   /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
-  zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade">;
+  zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade" | "tradeTotals">;
 }
 
 /** Which parts of an assignment's landing landed in the steps since a host last sent the traffic: one job's, or `whole` for anything else. */
@@ -567,6 +608,8 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
       shopTripsMade: now.shopTripsMade,
       freightCongested: now.freightCongested,
       freightFree: now.freightFree,
+      trade: now.trade,
+      tradeTotals: now.tradeTotals,
     };
   } else if (partly !== null) delta.parts = partsDelta(now, partly, moved);
   return delta;
@@ -597,7 +640,17 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
     }
   }
   const zones = moved
-    ? { from: now.from, periodFrom: now.periodFrom, shopTrips: now.shopTrips, shopWorkers: now.shopWorkers, shopTripsMade: now.shopTripsMade, freightCongested: now.freightCongested, freightFree: now.freightFree }
+    ? {
+        from: now.from,
+        periodFrom: now.periodFrom,
+        shopTrips: now.shopTrips,
+        shopWorkers: now.shopWorkers,
+        shopTripsMade: now.shopTripsMade,
+        freightCongested: now.freightCongested,
+        freightFree: now.freightFree,
+        trade: now.trade,
+        tradeTotals: now.tradeTotals,
+      }
     : undefined;
   return { parts, landed, size, ...out, ...(zones ? { zones } : {}) };
 }

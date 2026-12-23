@@ -4,7 +4,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   CHUNKS_PER_SIDE,
+  LEVEL_BORE,
   LEVEL_BRIDGE,
+  LEVEL_VIADUCT,
   LEVEL_ELEVATED_1,
   ROAD_LEVELS,
   ROAD_TYPES,
@@ -44,8 +46,11 @@ import {
   crossingsOf,
   goreChevrons,
   goreOutline,
+  isBelow,
   isRaised,
   linearRgb,
+  portalsAt,
+  roadHeightAlong,
   junctionAt,
   cutLift,
   levelLift,
@@ -2354,5 +2359,38 @@ describe("drawing street furniture near the camera only (issue 264)", () => {
     expect(n).toBe(3);
     expect(Array.from(out.subarray(0, n * PROP_STRIDE))).toEqual([0, 1, 0, 0.5, 600, 2, 0, 1, 300, 4, 300, 2]);
     expect(propsWithin(data, 5000, 5000, 600, out)).toBe(0);
+  });
+});
+
+describe("bridges and tunnels on an even grade (#967)", () => {
+  it("draws a portal at each end of a tunnel through the hill, and no street lights in it", () => {
+    const state = createBareState(SEED);
+    fundCity(state, 100_000_000);
+    build(state, [3000, 4800], [3000, 5100], "street", undefined, "auto");
+    const net = state.roads;
+    const bores = [...Array(net.segA.length).keys()].filter((s) => net.segLevelA[s] === LEVEL_BORE);
+    expect(bores).toHaveLength(1);
+    const bore = bores[0] ?? 0;
+    expect(isBelow(net, bore)).toBe(true);
+    expect(portalsAt(net, bore, segPath(net, bore).length, 0, segPath(net, bore).length)).toHaveLength(2);
+    let portals = 0;
+    for (const g of allChunks(net).values()) portals += g.portals.positions.length;
+    expect(portals).toBeGreaterThan(0);
+  });
+
+  it("draws a bridge over the valley at its line, straight between its ends", () => {
+    const state = createBareState(SEED);
+    fundCity(state, 100_000_000);
+    build(state, [1700, 2500], [2000, 2500], "street", undefined, "auto");
+    const net = state.roads;
+    const bridge = [...Array(net.segA.length).keys()].find((s) => net.segLevelA[s] === LEVEL_VIADUCT) ?? -1;
+    expect(bridge).toBeGreaterThanOrEqual(0);
+    const f = segPath(net, bridge);
+    const at = roadHeightAlong(net, terrain, f, bridgeDeckLevel(terrain.waterLevel));
+    const hA = net.nodeHeight[net.segA[bridge] ?? 0] ?? 0;
+    const hB = net.nodeHeight[net.segB[bridge] ?? 0] ?? 0;
+    expect(at(f.length / 2)).toBeCloseTo((hA + hB) / 2, 6);
+    const mid = f.point(f.length / 2);
+    expect(at(f.length / 2) - heightAt(terrain, mid.x, mid.z)).toBeGreaterThan(10);
   });
 });

@@ -128,7 +128,7 @@ describe("road network segments", () => {
     expect(() => addSegment(net, a, a, { type: 0 })).toThrow(/start and end/);
     expect(() => addSegment(net, a, b, { type: ROAD_TYPES.length })).toThrow(/road type/);
     expect(() => addSegment(net, a, b, { type: 0, network: 3 })).toThrow(/network/);
-    expect(() => addSegment(net, a, b, { type: 0, level: 5 })).toThrow(/level/);
+    expect(() => addSegment(net, a, b, { type: 0, level: 7 })).toThrow(/level/);
     expect(() => addSegment(net, a, b, { type: 0, cx: 1 })).toThrow(/cx and cz/);
     expect(segmentCount(net)).toBe(2);
   });
