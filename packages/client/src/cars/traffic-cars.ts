@@ -46,6 +46,7 @@ import {
   junctionTypeOf,
   routingGraphOf,
   trafficTime,
+  trafficVehicles,
   trafficVolume,
   type AssignedRoute,
   type BuildingInfo,
@@ -424,6 +425,17 @@ export interface TrafficCars {
 /** Metres around the point the camera looks at that count as in view, from the camera's height. */
 export function viewRadiusFor(height: number): number {
   return Math.min(CARS.mostViewRadius, Math.max(CARS.viewRadius, height * CARS.radiusPerHeight));
+}
+
+/**
+ * The vehicles on live road segment `seg` at any moment of `period`, both
+ * ways: each way's flow times its seconds to cross, over the period's
+ * seconds (#568). Vehicles, not the volume's cars' worth, so a truck counts
+ * once and a road of trucks draws as many as it did before a truck counted
+ * as two cars (M5.7-08).
+ */
+export function vehiclesAtOnce(state: SimState, seg: number, period: number): number {
+  return (trafficVehicles(state, seg, period, FORWARD) * trafficTime(state, seg, period, FORWARD) + trafficVehicles(state, seg, period, BACKWARD) * trafficTime(state, seg, period, BACKWARD)) / periodSeconds(period);
 }
 
 /** Seconds of a period, for turning its volume into vehicles on a road at once. */
@@ -822,7 +834,6 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const s = state as unknown as SimState;
     const out: { seg: number; weight: number }[] = [];
     const r2 = radius * radius;
-    const per = periodSeconds(period);
     for (let seg = 0; seg < net.segFlags.length; seg++) {
       if (!liveRoadSegment(net, seg)) continue;
       const a = net.segA[seg] ?? 0;
@@ -830,8 +841,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const mx = ((net.nodeX[a] ?? 0) + (net.nodeX[b] ?? 0)) / 2 - x;
       const mz = ((net.nodeZ[a] ?? 0) + (net.nodeZ[b] ?? 0)) / 2 - z;
       if (mx * mx + mz * mz > r2) continue;
-      // Flow times the seconds to cross, each way (#568): the vehicles on the road at any moment of the period.
-      const weight = (trafficVolume(s, seg, period, FORWARD) * trafficTime(s, seg, period, FORWARD) + trafficVolume(s, seg, period, BACKWARD) * trafficTime(s, seg, period, BACKWARD)) / per;
+      const weight = vehiclesAtOnce(s, seg, period);
       if (weight > 0) out.push({ seg, weight });
     }
     return out;

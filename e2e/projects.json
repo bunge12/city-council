@@ -100,7 +100,7 @@
     "dropped-commands.spec.ts": 56,
     "edit-tools.spec.ts": 192,
     "frame-budgets.spec.ts": 952,
-    "freight-delay.spec.ts": 33,
+    "freight-delay.spec.ts": 50,
     "frontage-ends.spec.ts": 25,
     "grid-tool.spec.ts": 250,
     "grower.spec.ts": 62,

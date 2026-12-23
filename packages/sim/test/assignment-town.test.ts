@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
+import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { deserialize, fundCity, hashState, serialize, step, type SimState } from "../src/index";
 import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
 import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf } from "../src/traffic/trips";
 import { tradeOf } from "../src/traffic/trade";
 import { tradeIndex, tradeSample } from "../src/traffic/trade-figures";
@@ -13,7 +14,7 @@ import { historyOf } from "../src/stats/stats";
 import { isMonthStart } from "../src/calendar";
 import { TRAFFIC_ZONES, zoneJoins } from "../src/traffic/zones";
 import { replayFrom } from "../src/replay";
-import { FORWARD, TRAFFIC_DIRECTIONS, applyTrafficDelta, checkTraffic, trafficDelta, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
+import { CARS_PER_TRUCK, FORWARD, TRAFFIC_DIRECTIONS, applyTrafficDelta, checkTraffic, trafficDelta, landedPeriods, trafficIndex, trafficRoadVolume, trafficStamp, trafficTime } from "../src/traffic/traffic";
 import { assignmentOn } from "./assignment-switch";
 import { BEND, DAY, GATE, LAND, MORNING, P, PARTS, SPACING, START, STUB, grownTown, morning, queue, segmentNear, send, toStartTick, untilLanded, untilPeriodLanded } from "./assignment-quarter";
 import { roadNoiseSets } from "../src/buildings/where";
@@ -377,7 +378,9 @@ describe("routing long trips by group (#478)", () => {
       const cars = new Map<number, number>();
       for (const c of TRIP_CLASSES) {
         const t = work.table[c];
-        for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) cars.set(t.to[i] ?? 0, (cars.get(t.to[i] ?? 0) ?? 0) + (t.cars[i * P + MORNING] ?? 0));
+        // A truck loads as `CARS_PER_TRUCK` cars (M5.7-08).
+        const worth = c === "freight" ? CARS_PER_TRUCK : 1;
+        for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) cars.set(t.to[i] ?? 0, (cars.get(t.to[i] ?? 0) ?? 0) + worth * (t.cars[i * P + MORNING] ?? 0));
       }
       for (const [d, c] of cars) {
         if (d === o || c === 0) continue;
@@ -402,7 +405,8 @@ describe("routing long trips by group (#478)", () => {
       let c = 0;
       for (const cl of TRIP_CLASSES) {
         const t = work.table[cl];
-        for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) if (t.to[i] === o) c += t.cars[i * P + MORNING] ?? 0;
+        const worth = cl === "freight" ? CARS_PER_TRUCK : 1;
+        for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) if (t.to[i] === o) c += worth * (t.cars[i * P + MORNING] ?? 0);
       }
       // Half each way on a two-way street, all A to B on a one-way.
       for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
@@ -448,6 +452,55 @@ describe("routing long trips by group (#478)", () => {
     const exported = passOf(work).freight;
     expect(exported[outward]).toBe(5000);
     expect(exported[inward]).toBe(0);
+  });
+
+  it("loads a truck as two cars: a road of trucks fills at half the trips a road of cars does, and the freight figure still counts trucks (M5.7-08)", () => {
+    expect(CARS_PER_TRUCK).toBe(2);
+    const state = cloneState(town);
+    const o = prepareAssignment(assignmentInput(state, [MORNING])).zones.buildingZone.find((z, id) => z >= 0 && (state.buildings.flags[id] ?? 0) !== 0) as number;
+    const r = state.roads;
+    // The north connection, whose stub the town's street starts from.
+    const c = state.connections.reduce((best, n, k) => (Math.hypot((r.nodeX[n] ?? 0) - STUB.x, (r.nodeZ[n] ?? 0) - STUB.z) < Math.hypot((r.nodeX[state.connections[best] ?? 0] ?? 0) - STUB.x, (r.nodeZ[state.connections[best] ?? 0] ?? 0) - STUB.z) ? k : best), 0);
+    /** A table of one pair from zone `o` out through connection `c`, `loads` thousandths in every period, as commutes or as freight. */
+    const one = (kind: "commute" | "freight", loads: number) => {
+      const rows = TRAFFIC_ZONES + state.connections.length;
+      const first = new Int32Array(rows + 1);
+      for (let z = o + 1; z <= rows; z++) first[z] = 1;
+      const none = { first: new Int32Array(rows + 1), to: new Int32Array(0), cars: new Uint32Array(0) };
+      const pair = { first, to: Int32Array.of(OUTSIDE_DESTINATION + c), cars: new Uint32Array(P).fill(loads) };
+      return { commute: kind === "commute" ? pair : none, shopping: none, freight: kind === "freight" ? pair : none, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+    };
+    /** The pass and the blended figures of a table, from the town's own volumes. */
+    const routed = (kind: "commute" | "freight", loads: number) => {
+      const work = prepareAssignment(assignmentInput(state, [MORNING]));
+      work.table = one(kind, loads);
+      const pass = passOf(work);
+      blendPeriod(work, 0, pass.cars, pass.freight);
+      return { pass, output: work.output };
+    };
+    const cars = routed("commute", 4000_000);
+    const trucks = routed("freight", 2000_000);
+    // The route out loads the same cars' worth, and so the same volume and times, at half the trips.
+    const loaded = [...cars.pass.cars.keys()].filter((e) => (cars.pass.cars[e] ?? 0) > 0);
+    expect(loaded.length).toBeGreaterThan(0);
+    expect([...trucks.pass.cars]).toEqual([...cars.pass.cars]);
+    expect([...trucks.output.volume]).toEqual([...cars.output.volume]);
+    expect([...trucks.output.time]).toEqual([...cars.output.time]);
+    // The freight part counts trucks, one each, not the cars' worth they take.
+    for (const e of loaded) {
+      expect(trucks.pass.freight[e]).toBe(2000_000);
+      expect(cars.pass.freight[e]).toBe(0);
+    }
+    // A road the trucks fill past capacity is one the same number of cars only half fills.
+    const half = routed("commute", 2000_000);
+    for (const e of loaded) expect(half.pass.cars[e]).toBe((trucks.pass.cars[e] ?? 0) / 2);
+    // The blended figures from the same volumes before: the volume in cars' worth alike, the freight in trucks, a blend share of 2,000 more.
+    const share = TRAFFIC_BALANCE.assignment.blendShare.value;
+    for (const e of loaded) {
+      const i = figureIndex(e >> 1, 0, e & 1, 1);
+      expect(trucks.output.volume[i]).toBe(cars.output.volume[i]);
+      expect((trucks.output.freight[i] ?? 0) - (cars.output.freight[i] ?? 0)).toBeCloseTo(share * 2000, 6);
+    }
   });
 
   it("starts a long trip's route at its own zone and ends it at its destination", () => {

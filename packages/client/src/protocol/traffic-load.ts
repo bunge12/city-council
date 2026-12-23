@@ -5,7 +5,7 @@
 // each, for the road shaders (road-meshes.ts). The sim's assignment wrote
 // the figures; nothing here changes them.
 
-import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficFreight, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
 import type { TrafficAverage } from "./traffic-average";
@@ -40,10 +40,12 @@ export interface TrafficWay {
   dir: number;
   /** "northbound", "eastbound", "southbound" or "westbound", by the way from one end to the other; "one way" is not said, the road type says it. */
   bound: string;
-  /** Cars today: the figures the city holds for the period. */
+  /** Cars' worth today, a truck as `CARS_PER_TRUCK` cars (M5.7-08): the figures the city holds for the period. */
   volume: number | null;
+  /** Trucks today among `volume`, each once, null with no figures. */
+  trucks: number | null;
   capacity: number;
-  /** The average cars over the last `days` game days the page has seen (M5.7-02), null with no figures. */
+  /** The average cars' worth over the last `days` game days the page has seen (M5.7-02), null with no figures. */
   average: number | null;
   days: number;
   /** The step the overlay shows this way in, by the average and its margin, null with no figures. */
@@ -75,14 +77,14 @@ export function segmentWays(state: Readonly<SimState>, seg: number, period: numb
     const bound = dir === FORWARD ? boundOf(dx, dz) : boundOf(-dx, -dz);
     const capacity = trafficCapacity(net, seg, period, dir);
     if (!load) {
-      out.push({ dir, bound, volume: null, capacity, average: null, days: 0, step: null });
+      out.push({ dir, bound, volume: null, trucks: null, capacity, average: null, days: 0, step: null });
       continue;
     }
     const mean = average ? average.volume(seg, period, dir) : load.volume;
     const days = average ? average.daysKept(seg, period) : 1;
     // Before the page has kept a day of it, the step of today's figure.
     const step = (average ? average.step(seg, period, dir) : null) ?? load.step;
-    out.push({ dir, bound, volume: load.volume, capacity, average: mean ?? load.volume, days: mean === null ? 1 : days, step });
+    out.push({ dir, bound, volume: load.volume, trucks: trafficFreight(state, seg, period, dir), capacity, average: mean ?? load.volume, days: mean === null ? 1 : days, step });
   }
   return out;
 }

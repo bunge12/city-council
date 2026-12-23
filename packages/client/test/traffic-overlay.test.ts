@@ -228,30 +228,35 @@ describe("where a road's traffic comes from and goes to", () => {
     destination: Int32Array.of(40, OUTSIDE_DESTINATION + 1, 40, 10),
     cars: Float64Array.of(5, 20, 7, 3),
     freight: Float64Array.of(0, 2, 0, 0),
+    // Cars' worth: the two trucks count as two cars each (M5.7-08).
+    load: Float64Array.of(5, 22, 7, 3),
     dir: Uint8Array.of(0, 1, 0, 1),
   };
 
   it("sums each direction's pairs by origin and by destination, the most cars first", () => {
     const s = summariseTrips(trips);
-    expect(s.cars).toBe(35);
+    // Cars' worth, as the road's volume counts them, and the trucks each once.
+    expect(s.cars).toBe(37);
     expect(s.freight).toBe(2);
     expect(s.pairs).toBe(4);
     const [ahead, back] = s.ways;
     expect(ahead?.dir).toBe(FORWARD);
     expect(ahead?.cars).toBe(12);
+    expect(ahead?.trucks).toBe(0);
     expect(ahead?.origins).toEqual([
       { place: { kind: "zone", zone: 12 }, cars: 7 },
       { place: { kind: "zone", zone: 10 }, cars: 5 },
     ]);
     expect(ahead?.destinations).toEqual([{ place: { kind: "zone", zone: 40 }, cars: 12 }]);
     expect(back?.dir).toBe(BACKWARD);
-    expect(back?.cars).toBe(23);
+    expect(back?.cars).toBe(25);
+    expect(back?.trucks).toBe(2);
     expect(back?.origins).toEqual([
-      { place: { kind: "zone", zone: 10 }, cars: 20 },
+      { place: { kind: "zone", zone: 10 }, cars: 22 },
       { place: { kind: "zone", zone: 30 }, cars: 3 },
     ]);
     expect(back?.destinations).toEqual([
-      { place: { kind: "outside", connection: 1 }, cars: 20 },
+      { place: { kind: "outside", connection: 1 }, cars: 22 },
       { place: { kind: "zone", zone: 10 }, cars: 3 },
     ]);
     // Every car is on one side and the other.

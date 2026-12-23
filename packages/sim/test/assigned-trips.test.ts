@@ -8,7 +8,7 @@ import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
-import { isRoadSegment } from "../src/traffic/traffic";
+import { CARS_PER_TRUCK, carsWorth, isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, buildTrafficZones } from "../src/traffic/zones";
 import { assignmentOn } from "./assignment-switch";
@@ -84,11 +84,13 @@ function loadedRoute(origin: number, destination: number, period: number): numbe
   const work = prepareAssignment(inputs[period] as AssignmentInput);
   work.table = onePair(origin, destination, CAR_UNITS);
   const cars = bySegment(passOf(work).cars);
+  // An import is a truck, which loads as `CARS_PER_TRUCK` cars (M5.7-08).
+  const loads = origin >= OUTSIDE_DESTINATION ? carsWorth(CAR_UNITS, CAR_UNITS) : CAR_UNITS;
   const route: number[] = [];
   cars.forEach((v, seg) => {
     if (v === 0) return;
     // A route never crosses a segment twice.
-    expect(v, `segment ${seg}`).toBe(CAR_UNITS);
+    expect(v, `segment ${seg}`).toBe(loads);
     route.push(seg);
   });
   return route;
@@ -207,12 +209,13 @@ describe("assignedRoute (#489)", () => {
 });
 
 describe("segmentTrips (#489)", () => {
-  it("finds pairs whose cars add up to each direction's volume in the last pass", () => {
+  it("finds pairs whose cars' worth adds up to each direction's volume in the last pass, and whose cars and trucks are each vehicle once (M5.7-08)", () => {
     // By edge, `2 * seg + dir` (#568).
     const pass = passOf(prepareAssignment(inputs[MORNING] as AssignmentInput));
     let checked = 0;
     let inside = 0;
     let backward = 0;
+    let trucked = 0;
     for (let seg = 0; seg < segmentIdLimit(town.roads); seg++) {
       if (!isRoadSegment(town.roads, seg)) continue;
       const answer = segmentTrips(town, seg, MORNING);
@@ -220,8 +223,13 @@ describe("segmentTrips (#489)", () => {
       for (let dir = 0; dir < 2; dir++) {
         const cars = answer.cars.reduce((s, c, i) => (answer.dir[i] === dir ? s + c : s), 0);
         const freight = answer.freight.reduce((s, c, i) => (answer.dir[i] === dir ? s + c : s), 0);
-        expect(cars, `segment ${seg} direction ${dir}`).toBeCloseTo((pass.cars[2 * seg + dir] ?? 0) / CAR_UNITS, 9);
-        expect(freight, `segment ${seg} direction ${dir}`).toBeCloseTo((pass.freight[2 * seg + dir] ?? 0) / CAR_UNITS, 9);
+        const load = answer.load.reduce((s, c, i) => (answer.dir[i] === dir ? s + c : s), 0);
+        const worth = (pass.cars[2 * seg + dir] ?? 0) / CAR_UNITS;
+        const trucks = (pass.freight[2 * seg + dir] ?? 0) / CAR_UNITS;
+        expect(load, `segment ${seg} direction ${dir}`).toBeCloseTo(worth, 9);
+        expect(freight, `segment ${seg} direction ${dir}`).toBeCloseTo(trucks, 9);
+        // The vehicles: each truck once, not as the cars' worth it loads.
+        expect(cars, `segment ${seg} direction ${dir}`).toBeCloseTo(worth - (CARS_PER_TRUCK - 1) * trucks, 9);
       }
       // By origin, then destination, then direction, each pair once a direction.
       const key = (i: number) => ((answer.origin[i] ?? 0) * 4096 + (answer.destination[i] ?? 0)) * 2 + (answer.dir[i] ?? 0);
@@ -229,11 +237,13 @@ describe("segmentTrips (#489)", () => {
       const cars = answer.cars.reduce((s, c) => s + c, 0);
       if (answer.dir.some((d, i) => d === 1 && (answer.cars[i] ?? 0) > 0)) backward++;
       if (cars > 0) checked++;
+      if (answer.freight.some((f) => f > 0)) trucked++;
       if (answer.origin.some((o, i) => o === answer.destination[i])) inside++;
     }
     expect(checked).toBeGreaterThan(20);
     expect(inside, "a segment that carries trips inside one zone").toBeGreaterThan(0);
     expect(backward, "a segment driven from B to A").toBeGreaterThan(0);
+    expect(trucked, "a segment that carries trucks").toBeGreaterThan(0);
   });
 
   it("lists exactly the pairs whose assigned route crosses the segment", () => {

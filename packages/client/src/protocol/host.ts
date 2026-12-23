@@ -91,7 +91,7 @@ export const MAX_DELTAS_OUT = 2;
 /** How often the worker calls `pump`, in real milliseconds. */
 export const PUMP_INTERVAL_MS = 10;
 
-/** `segmentTrips` answers a host keeps: the busiest segments in a street-level view and a panel or two (#652). About 0.4 MB each on the 500,000 city. */
+/** `segmentTrips` answers a host keeps: the busiest segments in a street-level view and a panel or two (#652). About 0.5 MB each on the 500,000 city, with its cars' worth (M5.7-08). */
 const TRIPS_KEPT = 16;
 
 /**

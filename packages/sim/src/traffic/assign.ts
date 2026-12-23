@@ -28,7 +28,9 @@
 //    the lower node on a tie; an outside connection at its node;
 // 2. puts each pair's cars, commutes, shopping and freight together, on
 //    every segment of its route, in the direction the route drives it: an
-//    all-or-nothing pass. The routes from one search form a tree, so the
+//    all-or-nothing pass. A truck, a freight trip, loads as `carsPerTruck`
+//    cars (M5.7-08), so the volume is in cars' worth and the freight part
+//    beside it counts trucks. The routes from one search form a tree, so the
 //    cars are carried back up it from each destination's node, in whole
 //    thousandths of a car, and sum exactly in any order. A trip inside one
 //    zone goes on the zone's own streets, those of a joining type on the
@@ -78,7 +80,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
@@ -740,8 +742,9 @@ function startAtConnection(search: ZoneSearch, node: number): void {
 
 /**
  * The all-or-nothing pass of the `k`th period the job routes, before the
- * blend: by edge, `2 * seg + dir`, thousandths of a car, and of them
- * freight. Whole numbers on routes, shares of them on a zone's own streets.
+ * blend: by edge, `2 * seg + dir`, thousandths of a car's worth, each truck
+ * `carsPerTruck` of them (`carsWorth`), and the trucks among them. Whole
+ * numbers on routes, shares of them on a zone's own streets.
  *
  * It also times each origin zone's freight on its routes into
  * `work.output` (#480): the route steps to where each trip arrives at the
@@ -765,7 +768,8 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
   const congested = new Float64Array(TRAFFIC_ZONES);
   const free = new Float64Array(TRAFFIC_ZONES);
   routePairs(work, period, wayCosts(work, work.input.time, k, n), {
-    inside: (o, cars, freight) => {
+    inside: (o, vehicles, freight) => {
+      const cars = carsWorth(vehicles, freight);
       for (let j = work.ownFirst[o] ?? 0; j < (work.ownFirst[o + 1] ?? 0); j++) {
         const seg = work.ownSeg[j] ?? 0;
         const share = work.ownShare[j] ?? 0;
@@ -781,7 +785,8 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
         }
       }
     },
-    route: (o, d, cars, freight, local, node, group, arrive) => {
+    route: (o, d, vehicles, freight, local, node, group, arrive) => {
+      const cars = carsWorth(vehicles, freight);
       local.load(node, cars, freight);
       group?.load(arrive, cars, freight);
       if (freight === 0) return;
@@ -1788,7 +1793,7 @@ export class ZoneSearch {
     this.inRing = inRing;
   }
 
-  /** Puts `cars` thousandths of a car, `freight` of them freight, at `node`, to carry back to the origin. */
+  /** Puts `cars` thousandths of a car's worth, and `freight` thousandths of a truck among them, at `node`, to carry back to the origin. */
   load(node: number, cars: number, freight: number): void {
     this.carsAt[node] = (this.carsAt[node] ?? 0) + cars;
     this.freightAt[node] = (this.freightAt[node] ?? 0) + freight;
