@@ -188,6 +188,23 @@ export interface ModelArrays {
    */
   driveMouths?: Float32Array;
   /**
+   * Where a trailer may stand at a loading dock or along a loading wall
+   * (M5.7-16): x and z of its middle and the way its front points, radians
+   * from +x toward +z, `TRAILER_SPOT_STRIDE` floats each, in the model's
+   * frame, in the order they fill: the first is taken first. The yard goods
+   * near the camera stand a trailer in as many as the building's freight
+   * asks for (render/yard-goods.ts).
+   */
+  trailerSpots?: Float32Array;
+  /**
+   * Where a stack of shipping containers may stand in a yard (M5.7-16): x
+   * and z of its middle, the way its doors face, radians from +x toward +z,
+   * and the most containers the stack holds, one on another,
+   * `CONTAINER_SPOT_STRIDE` floats each, in the model's frame, in the order
+   * they fill.
+   */
+  containerSpots?: Float32Array;
+  /**
    * The flat roofs a roof kit may stand on (M5.5-13): x0, x1, z0, z1 and the
    * height of the roof's top, `ROOF_STRIDE` floats each, in the model's
    * frame. The parts near the camera place each one's kit by a hash of the
@@ -249,6 +266,20 @@ export type CarSpotKind = (typeof CAR_SPOT)[keyof typeof CAR_SPOT];
 export const CAR_SPOT_STRIDE = 4;
 /** Floats per row in `bayRows`. */
 export const BAY_ROW_STRIDE = 5;
+/**
+ * The trailers and shipping containers standing in industrial yards (M5.7-16), metres: a 40-foot box trailer and a
+ * 20-foot ISO container (ISO 668), the most containers a stack holds, and the gap left round each. The models place
+ * their spots by these, and the yard goods draw them at this size (render/yard-goods-meshes.ts).
+ */
+export const YARD_GOODS = {
+  trailer: { long: 12.2, wide: 2.6, high: 4 },
+  container: { long: 6.06, wide: 2.44, high: 2.59, tiers: 2 },
+  gap: 0.6,
+} as const;
+/** Floats per spot in `trailerSpots`: x, z and the way its front points. */
+export const TRAILER_SPOT_STRIDE = 3;
+/** Floats per spot in `containerSpots`: x, z, the way its doors face and the most containers in the stack. */
+export const CONTAINER_SPOT_STRIDE = 4;
 
 /** How many bays a row of `bayRows` over x0..x1, of bays `wide` metres, holds on a lot stretched by `sx` along x: as many as its painted lines (`baysOn`). */
 export function baysAlong(x0: number, x1: number, wide: number, sx: number): number {
@@ -284,6 +315,8 @@ export class ModelBuilder {
   private readonly cars: number[] = [];
   private readonly mouths: number[] = [];
   private readonly bays: number[] = [];
+  private readonly trailers: number[] = [];
+  private readonly containers: number[] = [];
   private readonly roofList: number[] = [];
   private readonly solidList: number[] = [];
   private readonly wallList: number[] = [];
@@ -537,6 +570,16 @@ export class ModelBuilder {
     this.bays.push(Math.min(x0, x1), Math.max(x0, x1), z, heading, wide);
   }
 
+  /** A spot where a trailer may stand, centred on (x, z), its front pointing `heading` radians from +x toward +z (M5.7-16). */
+  trailerSpot(x: number, z: number, heading: number): void {
+    this.trailers.push(x, z, heading);
+  }
+
+  /** A spot in a yard where up to `tiers` shipping containers may stand one on another, centred on (x, z), along `heading` (M5.7-16). */
+  containerSpot(x: number, z: number, heading: number, tiers: number): void {
+    this.containers.push(x, z, heading, tiers);
+  }
+
   /** A drive, lane or path over x0..x1 meeting the lot's edge at z, where it reaches a road. */
   driveMouth(x0: number, x1: number, z: number): void {
     this.mouths.push(Math.min(x0, x1), Math.max(x0, x1), z);
@@ -571,6 +614,8 @@ export class ModelBuilder {
       ...(this.cars.length > 0 ? { carSpots: new Float32Array(this.cars) } : {}),
       ...(this.mouths.length > 0 ? { driveMouths: new Float32Array(this.mouths) } : {}),
       ...(this.bays.length > 0 ? { bayRows: new Float32Array(this.bays) } : {}),
+      ...(this.trailers.length > 0 ? { trailerSpots: new Float32Array(this.trailers) } : {}),
+      ...(this.containers.length > 0 ? { containerSpots: new Float32Array(this.containers) } : {}),
       ...(this.roofList.length > 0 ? { roofs: new Float32Array(this.roofList), solids: new Float32Array(this.solidList) } : {}),
       ...(this.wallList.length > 0 ? { walls: new Float32Array(this.wallList) } : {}),
     };

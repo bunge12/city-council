@@ -1112,7 +1112,21 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   });
   // Buildings come from the mirror alone too: a snapshot draws them all,
   // nearest the camera first, and a delta the chunks it changed.
-  view.setBuildingSource({ buildingsInChunk: (chunk) => mirror.buildingsInChunk(chunk), buildingChunk: (id) => mirror.buildingChunk(id), landmarkLook: (type, builtAt) => mirror.landmarkLook(type, builtAt) });
+  view.setBuildingSource({
+    buildingsInChunk: (chunk) => mirror.buildingsInChunk(chunk),
+    buildingChunk: (id) => mirror.buildingChunk(id),
+    landmarkLook: (type, builtAt) => mirror.landmarkLook(type, builtAt),
+    // An industrial building's stacks, trailers and containers follow its jobs filled and its zone's trade (M5.7-16).
+    jobsFilled: (id) => mirror.jobsFilled(id),
+    loadsOf: (id, x, z) => mirror.buildingLoads(id, x, z),
+  });
+  // Its trailers and containers are placed again when a landing moves jobs filled or the day's balance.
+  let tradeSeen: Float64Array | null = null;
+  mirror.subscribe((u) => {
+    const trade = mirror.state?.traffic.trade ?? null;
+    if (u.kind === "snapshot" || u.peopleIds.length > 0 || trade !== tradeSeen) view.refreshFreight();
+    tradeSeen = trade;
+  });
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   const buildingReadout = () => {
     const b = view.buildingStats();
