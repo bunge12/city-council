@@ -7,6 +7,7 @@ import { yearDays } from "../src/calendar";
 import { kindsOf } from "../src/stats/stats";
 import { BACKWARD, FORWARD, cityFreightDelay, trafficIndex, zoneFreightDelay } from "../src/traffic/traffic";
 import { buildingTrafficZone } from "../src/traffic/zones";
+import { outsideShare } from "../src/economy/tax";
 import { assignmentOn } from "./assignment-switch";
 import { DAY, GATE, SPACING, STUB, grownTown, segmentNear, send, untilLanded } from "./assignment-quarter";
 import { holdDemand } from "./demand-helper";
@@ -118,7 +119,10 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
     for (const id of workplaces(congested, "industrial")) {
       const filled = kindsOf(congested.buildings.type[id] ?? 0, jobsFilled(congested, id))?.industrial ?? 0;
       const delay = zoneFreightDelay(congested.traffic, buildingTrafficZone(congested, id));
-      const output = filled * ECONOMY.business.outputPerJob.industrial * (ECONOMY.business.freightDelayThreshold / delay);
+      // Cut on the share of its zone's raw materials imported, a plant not at all (M5.7-14); its road reaches outside, so it sells all it makes.
+      const plant = BUILDING_TYPES[congested.buildings.type[id] ?? 0]?.makes === "materials";
+      const imports = plant ? 1 : 1 - ECONOMY.business.importCut.factory * outsideShare(congested.traffic, buildingTrafficZone(congested, id), "materials");
+      const output = filled * ECONOMY.business.outputPerJob.industrial * (ECONOMY.business.freightDelayThreshold / delay) * imports;
       expect(buildingTaxByLine(congested, id)[I], `factory ${id}`).toBe(Math.floor(output * (congested.budget.taxRates[I] as number)));
     }
   });
@@ -148,7 +152,9 @@ describe("shops and the shopping trips they receive", () => {
       const filled = kindsOf(town.buildings.type[id] ?? 0, jobsFilled(town, id))?.commercial ?? 0;
       const perJob = shopSalesPerJob(town.traffic, buildingTrafficZone(town, id), spending);
       expect(perJob, `shop ${id}`).toBeGreaterThan(0);
-      expect(buildingTaxByLine(town, id)[C], `shop ${id}`).toBe(Math.floor(filled * perJob * (town.budget.taxRates[C] as number)));
+      // Cut on the share of its zone's goods imported (M5.7-14).
+      const imports = 1 - ECONOMY.business.importCut.shop * outsideShare(town.traffic, buildingTrafficZone(town, id), "goods");
+      expect(buildingTaxByLine(town, id)[C], `shop ${id}`).toBe(Math.floor(filled * perJob * imports * (town.budget.taxRates[C] as number)));
       sales += filled * perJob;
     }
     expect(sales).toBeLessThanOrEqual(spending * (1 + 1e-9));

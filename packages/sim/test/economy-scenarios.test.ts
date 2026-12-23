@@ -19,6 +19,14 @@
 //
 // These pin the balance numbers M4-19 tuned: a change to a rate, a price or
 // a share that moves a town across these lines fails here.
+//
+// Since M5.7-14 (#956) imports cost a share of what shops and factories
+// earn. These towns have no industry, so their shops import every good they
+// sell and lose `importCut.shop` of their sales: the milestone's "a city
+// with no industry runs on imports and earns less". Nothing else in the
+// towns moves with it, so what they would net on M4's terms is what they
+// net plus what the imports took, and that is what breaks even. M5.7-18
+// (#960) tunes the cut.
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { ECONOMY, LINE, TAX_LINES, TIME_BALANCE, isMonthStart, isUnlocked, milestonesReached, step, yearDays, type SimState } from "../src/index";
@@ -40,15 +48,24 @@ function ledgerUntil(state: SimState, until: number): Float64Array {
   return sum;
 }
 
-/** What a ledger brought in that comes back every year: tax less upkeep and other spending. */
-function recurring(ledger: Float64Array): { tax: number; net: number } {
+/**
+ * What a ledger brought in that comes back every year: tax less upkeep and
+ * other spending, and what imports took from the shops' tax (M5.7-14). The
+ * towns here have no industry, so their shops import every good they sell,
+ * and the commercial line is `1 - importCut.shop` of what it would be.
+ */
+function recurring(ledger: Float64Array): { tax: number; net: number; imports: number } {
   const at = (line: keyof typeof LINE) => ledger[LINE[line]] ?? 0;
   const tax = TAX_LINES.reduce((sum, line) => sum + at(line), 0);
-  return { tax, net: tax - at("roadUpkeep") - at("buildingUpkeep") - at("otherSpending") };
+  const cut = ECONOMY.business.importCut.shop;
+  return { tax, net: tax - at("roadUpkeep") - at("buildingUpkeep") - at("otherSpending"), imports: (at("taxCommercial") * cut) / (1 - cut) };
 }
 
+/** How far a town is from breaking even on M4's terms, with nothing cut for imports, as a share of its tax on those terms. */
+const offEvenOnM4Terms = (year: { tax: number; net: number; imports: number }): number => Math.abs(year.net + year.imports) / (year.tax + year.imports);
+
 /** Steps a town through its first game year, while it fills, and returns its second. */
-function secondYear(state: SimState): { tax: number; net: number; people: number } {
+function secondYear(state: SimState): { tax: number; net: number; imports: number; people: number } {
   ledgerUntil(state, YEAR);
   const money = recurring(ledgerUntil(state, 2 * YEAR));
   return { ...money, people: state.stats.totals["population"] ?? 0 };
@@ -70,8 +87,10 @@ describe("a compact density 1 town and the same people on cul-de-sacs (M4 exit t
     expect(Math.abs(spread.people - compact.people) / compact.people).toBeLessThan(0.03);
   });
 
-  it("has the compact town roughly break even", () => {
-    expect(Math.abs(compact.net) / compact.tax).toBeLessThan(ROUGHLY);
+  it("has the compact town roughly break even on M4's terms, and fall short by what imports take", () => {
+    expect(offEvenOnM4Terms(compact)).toBeLessThan(ROUGHLY);
+    expect(compact.imports).toBeGreaterThan(0);
+    expect(compact.net).toBeLessThan(0);
   });
 
   it("has the town on cul-de-sacs off an avenue lose money", () => {
@@ -125,6 +144,6 @@ describe("a new city on its starting grant (M4 exit test)", () => {
   });
 
   it("has the first town, all density 1, roughly break even on what it brings in every year", () => {
-    expect(Math.abs(density1Year.net) / density1Year.tax).toBeLessThan(ROUGHLY);
+    expect(offEvenOnM4Terms(density1Year)).toBeLessThan(ROUGHLY);
   });
 });

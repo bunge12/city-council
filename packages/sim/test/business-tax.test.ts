@@ -56,7 +56,7 @@ const type = (id: string): BuildingType => {
   return t;
 };
 
-const terms = (over: Partial<BusinessTaxTerms> = {}): BusinessTaxTerms => ({ rates: RATES, spending: 0, salesPerJob: SALES, freightShare: 1, reachesOutside: true, ...over });
+const terms = (over: Partial<BusinessTaxTerms> = {}): BusinessTaxTerms => ({ rates: RATES, spending: 0, salesPerJob: SALES, freightShare: 1, reachesOutside: true, materialsShare: 0, goodsShare: 0, soldShare: 1, ...over });
 const none = { commercial: 0, office: 0, industrial: 0 };
 
 describe("a business's yearly tax", () => {
@@ -75,9 +75,10 @@ describe("a business's yearly tax", () => {
     expect(businessTaxOf(type("corner-store"), none, terms())).toEqual([0, 0, 0, 0]);
   });
 
-  it("charges a factory nothing while its road does not reach outside, and a shop or office the same either way", () => {
+  it("charges a factory nothing for what it did not sell, and a shop or office the same either way", () => {
     const factory = BUILDING_TYPES.find((t) => t.zone === "industrial") as BuildingType;
-    expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ reachesOutside: false }))).toEqual([0, 0, 0, 0]);
+    expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ reachesOutside: false, soldShare: 0 }))).toEqual([0, 0, 0, 0]);
+    expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ soldShare: 0.5 }))[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * 0.5 * RATES[I]));
     const store = type("corner-store");
     expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ reachesOutside: false }))).toEqual(businessTaxOf(store, { ...none, commercial: 2 }, terms()));
   });
@@ -90,6 +91,35 @@ describe("a business's yearly tax", () => {
     expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ freightShare: 0.5 }))[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * 0.5 * RATES[I]));
     const office = BUILDING_TYPES.find((t) => t.zone === "office") as BuildingType;
     expect(businessTaxOf(office, { ...none, office: 10 }, terms({ salesPerJob: 0, freightShare: 0.5 }))[O]).toBe(Math.floor(10 * OFFICE_OUTPUT * RATES[O]));
+  });
+
+  // M5.7-14: what imports take.
+  it("cuts a factory's output on the share of its raw materials imported: none, half and all", () => {
+    const factory = BUILDING_TYPES.find((t) => t.makes === "goods") as BuildingType;
+    const cut = ECONOMY.business.importCut.factory;
+    for (const share of [0, 0.5, 1]) {
+      expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ materialsShare: share }))[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * (1 - cut * share) * RATES[I]));
+    }
+    // At the placeholder rate, a factory that imports everything makes 70% of its output's value.
+    expect(cut).toBe(0.3);
+    // Without imports, nothing is cut: what the readout compares against.
+    expect(businessTaxOf(factory, { ...none, industrial: 10 }, terms({ materialsShare: 1 }), [0, 0, 0, 0], false)[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * RATES[I]));
+  });
+
+  it("cuts a shop's sales on the share of its goods imported: none, half and all, a mixed building's too", () => {
+    const store = type("corner-store");
+    const cut = ECONOMY.business.importCut.shop;
+    for (const share of [0, 0.5, 1]) {
+      expect(businessTaxOf(store, { ...none, commercial: 2 }, terms({ goodsShare: share }))[C]).toBe(Math.floor(2 * SALES * (1 - cut * share) * RATES[C]));
+    }
+    const mixed3 = BUILDING_TYPES.find((t) => t.zone === "mixed" && t.density === 3) as BuildingType;
+    // Only the shops' sales are cut, not the offices' output.
+    expect(businessTaxOf(mixed3, { ...none, commercial: 4, office: 4 }, terms({ goodsShare: 1 }))[C]).toBe(Math.floor((4 * SALES * (1 - cut) + 4 * OFFICE_OUTPUT) * RATES[C]));
+  });
+
+  it("never cuts a materials plant for imports, which takes nothing in", () => {
+    const plant = BUILDING_TYPES.find((t) => t.makes === "materials") as BuildingType;
+    expect(businessTaxOf(plant, { ...none, industrial: 10 }, terms({ materialsShare: 1, goodsShare: 1 }))[I]).toBe(Math.floor(10 * FACTORY_OUTPUT * RATES[I]));
   });
 
   it("charges a mixed building the commercial rate on all its jobs, onto the commercial line", () => {

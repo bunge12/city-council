@@ -29,7 +29,8 @@ export interface OpenedCity {
   problem: string | null;
   /**
    * Something the player should know about a city that opened as it should:
-   * the buildings a save from before M5.6 lost to the wider roads (#812).
+   * the buildings a save from before M5.6 lost to the wider roads (#812),
+   * and that a city's factories now import raw materials (M5.7-14).
    */
   notice?: string | null;
 }
@@ -48,6 +49,25 @@ export function widthsNotice(removed: number): string | null {
     `This city was saved before, and ${one ? "1 building no longer fits" : `${removed.toLocaleString("en-US")} buildings no longer fit`} beside the wider roads, so ${one ? "it was" : "they were"} cleared at no cost. ` +
     `Anyone who lived there is looking for a new home.`
   );
+}
+
+/**
+ * What the player is told when a city with shops or industry saved before imports
+ * cost money (M5.7-14) opens for the first time since, or null. It saves
+ * at the new version, so it is said once.
+ */
+export function importsNotice(savedBefore: boolean): string | null {
+  if (!savedBefore) return null;
+  return (
+    "Imports now cost money: a shop earns less on goods its city's factories did not make, and a factory on raw materials no materials plant in the city made. " +
+    "This city was saved before, so until enough plants and factories grow it imports what it needs, and its shops and factories pay less tax. Zone more industry to make it at home."
+  );
+}
+
+/** The notices for a city as it opened, one after the other, or null when there are none. */
+export function openingNotice(removedForWidths: number, savedBeforeImportCosts: boolean): string | null {
+  const notes = [widthsNotice(removedForWidths), importsNotice(savedBeforeImportCosts)].filter((n): n is string => n !== null);
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 function reason(error: unknown): string {
@@ -159,6 +179,8 @@ interface Decoded {
   logPagesStored: number;
   /** Buildings the save lost to M5.6's wider roads as it was read (#812). */
   removedForWidths: number;
+  /** Whether it is a city with industry saved before imports cost money (M5.7-14). */
+  savedBeforeImportCosts: boolean;
 }
 
 /**
@@ -172,13 +194,14 @@ async function decode(
   bytes: Uint8Array,
 ): Promise<Decoded> {
   const snapshot = deserialize(bytes);
-  const { removedForWidths } = snapshot;
+  const { removedForWidths, savedBeforeImportCosts } = snapshot;
   if (!snapshot.logDetached)
     return {
       state: snapshot.state,
       pagedLog: snapshot.pagedLog,
       logPagesStored: 0,
       removedForWidths,
+      savedBeforeImportCosts,
     };
   const { logOffset } = snapshot.state;
   const damaged = (what: string) =>
@@ -204,6 +227,7 @@ async function decode(
     pagedLog,
     logPagesStored: count,
     removedForWidths,
+    savedBeforeImportCosts,
   };
 }
 
@@ -224,7 +248,7 @@ async function openCity(
       opening,
     );
   const opened = (
-    { removedForWidths, ...snapshot }: Decoded,
+    { removedForWidths, savedBeforeImportCosts, ...snapshot }: Decoded,
     from: LoadedFrom,
     problem: string | null,
   ): OpenedCity => ({
@@ -233,7 +257,7 @@ async function openCity(
     ...snapshot,
     from,
     problem,
-    notice: widthsNotice(removedForWidths),
+    notice: openingNotice(removedForWidths, savedBeforeImportCosts),
   });
   try {
     return opened(

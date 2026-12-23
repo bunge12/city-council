@@ -21,6 +21,8 @@ export interface Occupants {
   tax?: number;
   /** Its traffic zone's freight delay, the sim's `buildingFreightDelay` on the mirror (#485). Left out where not known. */
   freightDelay?: number;
+  /** What the imports take from its tax a year, the sim's `buildingImportCut` on the mirror (M5.7-14). Left out where not known. */
+  importCut?: number;
   /** Its pops' average commute, asked of the sim (#485). Left out until the sim has answered for this building. */
   commute?: HomeCommute;
 }
@@ -34,12 +36,17 @@ export interface Stage {
 /**
  * The money line: what a building is worth and what it pays a year in tax,
  * "Value $412K · Tax $3.1K a year" (M4-16). Tax is left out where not known.
+ * A factory or a shop whose zone imports says what the imports took from
+ * that tax, "Tax $3.1K a year, imports took $900" (M5.7-14).
  * A landmark pays no tax and is not for sale, so it gives its upkeep (M4-17).
  */
 export function moneyLine(b: BuildingInfo, occupants?: Occupants): string {
   if (b.landmark) return `Upkeep ${formatMoneyShort(LANDMARKS[b.type]?.upkeepPerYear ?? 0)} a year`;
   const value = `Value ${formatMoneyShort(b.value)}`;
-  return occupants?.tax === undefined ? value : `${value} · Tax ${formatMoneyShort(occupants.tax)} a year`;
+  if (occupants?.tax === undefined) return value;
+  const cut = occupants.importCut ?? 0;
+  const imports = cut > 0 ? `, imports took ${formatMoneyShort(cut)}` : "";
+  return `${value} · Tax ${formatMoneyShort(occupants.tax)} a year${imports}`;
 }
 
 /** What the state line says a reason for an empty home is. */
@@ -213,6 +220,7 @@ export function BuildingReadout() {
       data-why={o.why ?? ""}
       data-value={String(b.value)}
       data-tax={o.tax === undefined ? "" : String(o.tax)}
+      data-import-cut={o.importCut === undefined ? "" : String(o.importCut)}
       data-freight-delay={o.freightDelay === undefined || !shipsFreight(b.type) ? "" : String(o.freightDelay)}
       data-commute={o.commute ? String(o.commute.seconds) : ""}
       data-commute-workers={o.commute ? String(o.commute.workers) : ""}

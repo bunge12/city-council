@@ -7,9 +7,29 @@
 
 type Loose = Record<string, unknown>;
 
-/** `state` with the kind of industry built last, which version 54 added, taken out, at `version`. */
-export function withoutLastIndustry<T extends object>(state: T, version?: number): T {
+/**
+ * `state` with the industrial bar's `imports` part, which version 55
+ * (M5.7-14, #956) put in place of `goodsNeeded`, named `goodsNeeded` again
+ * at 0, at `version`. Leaves a state whose bar has no `imports` part as it is.
+ */
+export function withoutImports<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const demand = out["demand"] as Record<string, { value: number; parts: Record<string, number> }> | undefined;
+  const industrial = demand?.["industrial"];
+  if (!demand || !industrial || !("imports" in industrial.parts)) return out as T;
+  const parts: Record<string, number> = {};
+  for (const [name, part] of Object.entries(industrial.parts)) {
+    if (name === "imports") parts["goodsNeeded"] = 0;
+    else parts[name] = part;
+  }
+  out["demand"] = { ...demand, industrial: { value: industrial.value, parts } };
+  return out as T;
+}
+
+/** `state` with the kind of industry built last, which version 54 added, taken out, at `version`: what version 55 changed is taken back too (`withoutImports`). */
+export function withoutLastIndustry<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...withoutImports(state as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["lastIndustry"];
   return out as T;
