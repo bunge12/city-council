@@ -229,7 +229,7 @@ describe("the chain (M5.7-05)", () => {
         expect(t.proposal, t.id).toBe(true);
       }
     }
-    expect(BUILDINGS_BALANCE.plantShare).toBe(0.5);
+    expect(BUILDINGS_BALANCE.industryKindMargin).toBe(0.1);
   });
 
   it("lets a plant take a factory's lot shape, but not two types of one kind", () => {
@@ -254,7 +254,7 @@ describe("the chain (M5.7-05)", () => {
     expect(patched("sawmill", { makes: "steel" })).toEqual([expect.stringMatching(/makes must be one of materials, goods/)]);
     expect(patched("corner-store", {}, ["takes"])).toEqual([expect.stringMatching(/commercial and must take goods/)]);
     expect(patched("apartments", { takes: "goods" })).toEqual([expect.stringMatching(/outside the chain/)]);
-    expect(checkBuildingsBalance({ ...buildingsJson, plantShare: 1.5 })).toEqual(["plantShare must be a number from 0 to 1"]);
+    expect(checkBuildingsBalance({ ...buildingsJson, industryKindMargin: 1.5 })).toEqual(["industryKindMargin must be a number from 0 to 1"]);
   });
 });
 

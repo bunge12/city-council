@@ -319,6 +319,11 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     traffic: { ...withoutKeys(old["traffic"], ["trade", "tradeTotals"]), ...noTradeFigures() },
     jobs: jobsWithTrade(old["jobs"]),
   }),
+  // Version 54 (M5.7-06, #948) adds the kind of industry the grower built
+  // last, which it keeps building while the city's imports are balanced. A
+  // city saved before has grown its industry by a draw: it starts at a
+  // factory, which a city with no balance landed builds too.
+  53: (old) => ({ ...old, version: 54, lastIndustry: "factory" }),
 };
 
 /**

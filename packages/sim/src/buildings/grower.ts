@@ -87,12 +87,10 @@
 // every one does. Through-lots keep their place: when the end has none but
 // one fits at the cell, the grower builds that one there, as before, and a
 // through-lot is never narrowed. On industrial ground where both a
-// materials plant and a factory fit (M5.7-05), one draw from the generator
-// picks the kind among the lots left after the through-lot and room rules
-// above, plants with the chance `plantShare` (buildings.json) and factories
-// otherwise, and the lots of the other kind drop out before the draw of the
-// type; a placeholder until the daily balance chooses by the city's
-// imports (M5.7-06). A draw from the generator then picks the
+// materials plant and a factory fit (M5.7-05), the city's imports pick the
+// kind among the lots left after the through-lot and room rules above, with
+// no draw (M5.7-06, `industryKind`), and the lots of the other kind drop
+// out before the draw of the type. A draw from the generator then picks the
 // type among those left: the ones
 // whose lot reaches the back of the free ground at the cell, or every one
 // if none does, each as likely, on its largest lot, narrowed as above. So a deep R2 strip grows apartments and a
@@ -120,8 +118,9 @@ import { DEMAND_BALANCE } from "../demand/balance";
 import type { DemandState } from "../demand/demand";
 import { demandPull } from "../demand/pull";
 import { nextFloat, nextInt } from "../rng";
+import { LOAD_UNITS, tradeIndex, tradeSample } from "../traffic/trade-figures";
 import { chargeShares, payDevelopmentCharge } from "../economy/charges";
-import type { SimState } from "../state";
+import type { IndustryKind, SimState } from "../state";
 import type { CellRef } from "../zoning/cells";
 import type { System } from "../step";
 import { ZONING_BALANCE } from "../zoning/balance";
@@ -277,28 +276,26 @@ export function residentsFor(type: BuildingType, width: number, depth: number): 
  * frontage, or null when it cannot; the draw is among those that can, if
  * any. One draw either way.
  */
-function chooseLot(rng: Uint32Array, lots: readonly Lot[], free: number, leaving: (lot: Lot) => Lot | null): Lot {
+function chooseLot(rng: Uint32Array, lots: readonly Lot[], free: number, leaving: (lot: Lot) => Lot | null, kind: IndustryKind): Lot {
   const through = lots.filter((lot) => lot.backDepth > 0);
   if (through.length > 0) {
-    const kind = ofOneKind(rng, through);
-    return kind[nextInt(rng, kind.length)] as Lot;
+    const pool = ofOneKind(kind, through);
+    return pool[nextInt(rng, pool.length)] as Lot;
   }
   const room = lots.map(leaving).filter((lot): lot is Lot => lot !== null);
-  // The kind is drawn among the lots that leave room, so the rule of issue 194 still comes first (M5.7-05).
-  const fitting = ofOneKind(rng, room.length > 0 ? room : lots);
+  // The kind is picked among the lots that leave room, so the rule of issue 194 still comes first (M5.7-05).
+  const fitting = ofOneKind(kind, room.length > 0 ? room : lots);
   const reaching = fitting.filter((lot) => lot.depth === free);
   const pool = reaching.length > 0 ? reaching : fitting;
   return pool[nextInt(rng, pool.length)] as Lot;
 }
 
 /**
- * The lots of one kind among `lots` (M5.7-05): where both materials plants
- * and factories fit, one draw from the generator picks plants with the
- * chance `plantShare` and factories otherwise, as the header says. Where
- * only one kind fits, or the lots are not industrial, `lots` as they are
- * and no draw.
+ * The lots of kind `kind` among `lots` (M5.7-05, M5.7-06): where both
+ * materials plants and factories fit, those of `kind`. Where only one kind
+ * fits, or the lots are not industrial, `lots` as they are.
  */
-export function ofOneKind(rng: Uint32Array, lots: readonly Lot[]): readonly Lot[] {
+export function ofOneKind(kind: IndustryKind, lots: readonly Lot[]): readonly Lot[] {
   let plants = 0;
   let factories = 0;
   for (const lot of lots) {
@@ -306,8 +303,34 @@ export function ofOneKind(rng: Uint32Array, lots: readonly Lot[]): readonly Lot[
     else if (isFactory(lot.type)) factories++;
   }
   if (plants === 0 || factories === 0) return lots;
-  const plant = nextFloat(rng) < BUILDINGS_BALANCE.plantShare;
+  const plant = kind === "plant";
   return lots.filter((lot) => isPlant(lot.type) === plant);
+}
+
+/**
+ * Which kind of industry the grower builds next where both fit (M5.7-06,
+ * PRD "The chain"), from the last daily balance landed, with no draw.
+ * The shares are those the history keeps (`tradeSample`): of the raw
+ * materials the factories need and of the goods the shops need, the share
+ * no maker in the city met. A plant when the raw materials' share is above
+ * the goods' by more than `industryKindMargin` (buildings.json), a factory
+ * when it is below by more. A factory too when the city sends raw materials
+ * out and gets none in, so a city heavy with plants grows the factories to
+ * use them. Otherwise the kind it built last (`lastIndustry`), so the
+ * choice does not flip from one landing to the next. Before any balance
+ * landed, a factory.
+ */
+export function industryKind(state: Pick<SimState, "traffic" | "lastIndustry">): IndustryKind {
+  const totals = state.traffic.tradeTotals;
+  if (state.traffic.from < 0 || totals.length === 0) return "factory";
+  const { materialsImported, goodsImported } = tradeSample(totals);
+  const margin = Math.floor(BUILDINGS_BALANCE.industryKindMargin * LOAD_UNITS + 0.5);
+  if (materialsImported > goodsImported + margin) return "plant";
+  if (materialsImported < goodsImported - margin) return "factory";
+  const short = (totals[tradeIndex(0, "materials", "imported")] ?? 0) + (totals[tradeIndex(0, "materials", "unmet")] ?? 0);
+  const spare = (totals[tradeIndex(0, "materials", "exported")] ?? 0) + (totals[tradeIndex(0, "materials", "unsold")] ?? 0);
+  if (short === 0 && spare > 0) return "factory";
+  return state.lastIndustry;
 }
 
 /** The narrowest lot any type on one strip of `type`'s zone and density takes. */
@@ -387,9 +410,12 @@ function setAsideTried(state: SimState, ref: CellRef): void {
 /**
  * Adds one building on the free cell of zone number `zone`, or of every
  * zone for 0, the default, with the highest land value, as the header
- * says; or none when no free cell has a lot. Returns the id or -1.
+ * says; or none when no free cell has a lot. Returns the id or -1. Where
+ * a materials plant and a factory both fit, `kind` picks, or the city's
+ * imports when not given (`industryKind`): the scale generator picks its
+ * own, since it grows buildings before anyone works in them.
  */
-export function growOne(state: SimState, zone = 0): number {
+export function growOne(state: SimState, zone = 0, kind?: IndustryKind): number {
   const grid = () => landGrids(state);
   // Ground a plan stopped reserving brings back the cells set aside on it (plans/reserve.ts).
   releaseReserved(state);
@@ -402,8 +428,11 @@ export function growOne(state: SimState, zone = 0): number {
       setAsideTried(state, ref);
       continue;
     }
-    const lot = chooseLot(state.rng, options.lots, options.free, leaving);
+    const chosen = kind ?? industryKind(state);
+    const lot = chooseLot(state.rng, options.lots, options.free, leaving, chosen);
     const type = BUILDING_TYPES[lot.type] as BuildingType;
+    // Only a lot where both kinds fit was a choice: a lot only a factory fits does not move the kind kept between landings.
+    if (ofOneKind(chosen, options.lots) !== options.lots) state.lastIndustry = isPlant(lot.type) ? "plant" : "factory";
     const residents = residentsFor(type, lot.width, lot.depth);
     const variant = nextInt(state.rng, VARIANTS);
     const id = addBuilding(state, { ...lot, residents, variant });

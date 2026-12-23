@@ -24,7 +24,10 @@ import { unzonedCells, type CellState } from "./zoning/cells";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 53;
+export const SNAPSHOT_VERSION = 54;
+
+/** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
+export type IndustryKind = "plant" | "factory";
 
 /** Game speeds. The number is how many ticks run per 100 ms of real time. */
 export const SPEEDS = [0, 1, 2, 4] as const;
@@ -219,6 +222,13 @@ export interface SimState {
    * in place.
    */
   travelGraph: TravelGraph | null;
+  /**
+   * The kind of industrial building the grower built last (M5.7-06,
+   * buildings/grower.ts `industryKind`): it builds that kind again while the
+   * city's imports of raw materials and of goods are within a margin of
+   * each other. A factory in a new city.
+   */
+  lastIndustry: IndustryKind;
 }
 
 /**
@@ -295,6 +305,8 @@ export function createBareState(seed: number): SimState {
     travelStart: -1,
     travelDirty: false,
     travelGraph: null,
+    // Last, where the version 54 migration puts it.
+    lastIndustry: "factory",
   };
 }
 

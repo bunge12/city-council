@@ -10,6 +10,7 @@ import {
   ZONING_BALANCE,
   createState,
   dayQuotas,
+  isMonthStart,
   deserialize,
   growthOnTick,
   hashState,
@@ -20,12 +21,16 @@ import {
   typesFor,
   type BuildingRow,
   type Command,
+  type IndustryKind,
   type SimState,
 } from "../src/index";
 import { submit } from "./seen-ends";
 import { removeBuilding } from "../src/buildings/buildings";
 import { candidateSets } from "../src/buildings/candidates";
-import { grow, ofOneKind } from "../src/buildings/grower";
+import { grow, growOne, industryKind, ofOneKind } from "../src/buildings/grower";
+import { LOAD_UNITS, TRADE_FIGURES, tradeIndex, tradeSample, type TradeFlow, type TradeGood } from "../src/traffic/trade-figures";
+import { industryTown, newCity } from "./economy-towns";
+import { funded } from "./funds";
 import { freeFrontage, lotOptions, type Lot } from "../src/buildings/lots";
 import { segmentBuildings } from "../src/buildings/where";
 import { nextInt, seedRng } from "../src/rng";
@@ -236,46 +241,109 @@ describe("density 2 and 3 strips", () => {
   });
 });
 
-describe("materials plants and factories (M5.7-05)", () => {
+describe("materials plants and factories (M5.7-05, M5.7-06)", () => {
   holdEach();
-  it("picks plants by the share and factories otherwise where both fit, with one draw, and draws nothing where one kind fits", () => {
-    const rng = seedRng(SEED);
-    const lot = (id: string) => ({ type: BUILDING_TYPES.findIndex((t) => t.id === id) }) as Lot;
-    const both = [lot("small-factory"), lot("workshop"), lot("sawmill"), lot("gravel-yard")];
-    let plants = 0;
-    const draws = 10_000;
-    for (let k = 0; k < draws; k++) {
-      const kept = ofOneKind(rng, both);
-      expect(new Set(kept.map((l) => BUILDING_TYPES[l.type]?.makes)).size).toBe(1);
-      expect(kept.length).toBe(2);
-      if (BUILDING_TYPES[kept[0]?.type ?? 0]?.makes === "materials") plants++;
+  const lot = (id: string) => ({ type: BUILDING_TYPES.findIndex((t) => t.id === id) }) as Lot;
+  const makes = (b: { type: number }) => BUILDING_TYPES[b.type]?.makes;
+
+  /** A city whose last balance landed with these totals, as `industryKind` reads it. */
+  function landed(figures: Partial<Record<`${TradeGood}.${TradeFlow}`, number>>, lastIndustry: IndustryKind = "factory") {
+    const totals = new Float64Array(TRADE_FIGURES);
+    for (const [key, value] of Object.entries(figures)) {
+      const [good, flow] = key.split(".") as [TradeGood, TradeFlow];
+      totals[tradeIndex(0, good, flow)] = value;
     }
-    expect(Math.abs(plants / draws - BUILDINGS_BALANCE.plantShare)).toBeLessThan(0.02);
-    const before = rng.slice();
+    return { traffic: { ...createState(SEED).traffic, from: 0, tradeTotals: totals }, lastIndustry };
+  }
+
+  it("keeps the lots of the kind asked for where both fit, all of them where one kind fits, and draws nothing", () => {
+    const both = [lot("small-factory"), lot("workshop"), lot("sawmill"), lot("gravel-yard")];
+    expect(ofOneKind("plant", both).map(makes)).toEqual(["materials", "materials"]);
+    expect(ofOneKind("factory", both).map(makes)).toEqual(["goods", "goods"]);
     const factories = [lot("small-factory"), lot("workshop")];
-    expect(ofOneKind(rng, factories)).toBe(factories);
+    expect(ofOneKind("plant", factories)).toBe(factories);
     const homes = [lot("single-family-home"), lot("plex")];
-    expect(ofOneKind(rng, homes)).toBe(homes);
-    expect(rng).toEqual(before);
+    expect(ofOneKind("plant", homes)).toBe(homes);
   });
 
-  it("grows both on an industrial street left to grow, near the share, at every density", () => {
-    const state = street(60);
-    zone(state, "industrial", 1, 0, 20, 5, "both");
-    zone(state, "industrial", 2, 20, 20, 6, "both");
-    zone(state, "industrial", 3, 40, 20, 6, "both");
-    runDays(state, 40);
-    const all = buildings(state);
-    expect(all.length).toBeGreaterThan(30);
-    const plants = all.filter((b) => BUILDING_TYPES[b.type]?.makes === "materials");
-    expect(plants.length / all.length).toBeGreaterThan(0.3);
-    expect(plants.length / all.length).toBeLessThan(0.7);
-    for (const density of [1, 2, 3]) {
-      const here = all.filter((b) => b.density === density).map((b) => BUILDING_TYPES[b.type]?.makes);
-      expect(here, `I${density}`).toContain("materials");
-      expect(here, `I${density}`).toContain("goods");
-    }
+  it("builds factories before any balance has landed", () => {
+    const state = createState(SEED);
+    expect(state.lastIndustry).toBe("factory");
+    expect(industryKind(state)).toBe("factory");
+    // A balance that has not landed is empty, even with a kind built last.
+    expect(industryKind({ ...state, lastIndustry: "plant" })).toBe("factory");
   });
+
+  it("builds a plant when the raw materials imported are a larger share than the goods by more than the margin, a factory when smaller", () => {
+    const margin = BUILDINGS_BALANCE.industryKindMargin * LOAD_UNITS;
+    // Factories need 1,000 loads of raw materials and shops 1,000 of goods.
+    const short = (materials: number, goods: number, last: IndustryKind = "factory") =>
+      industryKind(landed({ "materials.need": 1000, "materials.imported": materials, "goods.need": 1000, "goods.imported": goods }, last));
+    expect(short(600, 200)).toBe("plant");
+    expect(short(200, 600)).toBe("factory");
+    expect(short(200, 600, "plant")).toBe("factory");
+    // Inside the margin it keeps the kind it built last, so it does not flip each landing.
+    expect(short(300 + margin, 300)).toBe("factory");
+    expect(short(300 + margin, 300, "plant")).toBe("plant");
+    expect(short(300 - margin, 300, "plant")).toBe("plant");
+    expect(short(301 + margin, 300)).toBe("plant");
+    expect(short(299 - margin, 300, "plant")).toBe("factory");
+    // Need nothing local met counts as imported: in a town with no road out it is unmet instead.
+    expect(industryKind(landed({ "materials.need": 1000, "materials.unmet": 900, "goods.need": 1000 }))).toBe("plant");
+  });
+
+  it("builds factories next in a town with far more plants than its factories need", () => {
+    // Plants make 5,000 loads, factories take 500 and the rest goes out: nothing comes in, and the goods are short by as little.
+    const plantHeavy = { "materials.need": 500, "materials.made": 5000, "materials.local": 500, "materials.exported": 4500, "goods.need": 1000, "goods.local": 1000 } as const;
+    expect(industryKind(landed(plantHeavy, "plant"))).toBe("factory");
+    // The same with no road out: what no factory takes is unsold.
+    expect(industryKind(landed({ ...plantHeavy, "materials.exported": 0, "materials.unsold": 4500 }, "plant"))).toBe("factory");
+    // And on a street where both fit, the grower builds factories, where a city short of raw materials builds plants.
+    const grown = (figures: Parameters<typeof landed>[0], last: IndustryKind) => {
+      const state = street(30);
+      zone(state, "industrial", 1, 0, 30, 5, "both");
+      const { traffic } = landed(figures, last);
+      state.traffic = traffic;
+      state.lastIndustry = last;
+      for (let k = 0; k < 6; k++) expect(growOne(state)).toBeGreaterThanOrEqual(0);
+      return { made: buildings(state).map(makes), last: state.lastIndustry };
+    };
+    expect(grown(plantHeavy, "plant")).toEqual({ made: Array(6).fill("goods"), last: "factory" });
+    expect(grown({ "materials.need": 1000, "materials.imported": 1000, "goods.need": 1000, "goods.local": 1000 }, "factory")).toEqual({ made: Array(6).fill("materials"), last: "plant" });
+  });
+
+  it("grows plants on a town of shops and factories until the raw materials imported fall, then holds the split for ten game years", () => {
+    const state = industryTown(funded(newCity()));
+    const counts = () => {
+      const all = buildings(state);
+      return { plants: all.filter((b) => makes(b) === "materials").length, factories: all.filter((b) => makes(b) === "goods").length };
+    };
+    // Day by day while the town fills: the first balance finds the factories importing all their raw materials, and plants follow.
+    let most = 0;
+    let plantsThen = -1;
+    for (let day = 0; day < 60; day++) {
+      runDays(state, 1);
+      const { materialsImported } = tradeSample(state.traffic.tradeTotals);
+      if (materialsImported > most) {
+        most = materialsImported;
+        plantsThen = counts().plants;
+      }
+    }
+    expect(most).toBe(LOAD_UNITS);
+    const filled = counts();
+    expect(filled.plants).toBeGreaterThan(plantsThen);
+    expect(filled.factories).toBeGreaterThan(0);
+    const { materialsImported } = tradeSample(state.traffic.tradeTotals);
+    expect(materialsImported).toBeLessThan(LOAD_UNITS / 2);
+    // Then month by month for ten game years, the split stays as it is and the grower's choice does not flip.
+    const choice = industryKind(state);
+    for (let month = 0; month < 120; month++) {
+      do step(state);
+      while (!isMonthStart(state.tick));
+      expect(counts(), `month ${month}`).toEqual(filled);
+      expect(industryKind(state), `month ${month}`).toBe(choice);
+    }
+  }, 300_000);
 });
 
 describe("building from an end of the free frontage (issue 194)", () => {
