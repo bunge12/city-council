@@ -97,7 +97,7 @@ export const PART_WORDS: Record<DemandBar, Record<string, string>> = {
   },
   industrial: {
     unemployedWorkers: "Unemployed workers",
-    goodsNeeded: "Goods shops need",
+    imports: "Goods and raw materials imported",
     openOfficeJobs: "Open office jobs",
     freightDelay: "Freight stuck in traffic",
     tax: "Industrial tax rate",

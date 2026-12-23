@@ -905,7 +905,7 @@ How the bars are worked out (M3-06). The DEMAND system runs on the first tick of
 | Office | `educatedWorkers` | medium and high education workers less office jobs filled, per worker |
 | | `serviceBuyers` | office jobs residents and businesses would buy, `officeJobsPerBuyer` for each resident and each shop or factory job, less the office jobs there are, per office job they would buy |
 | Industrial | `unemployedWorkers` | unemployed low and medium education workers per worker |
-| | `goodsNeeded` | factory jobs shops need goods from, `factoryJobsPerShopJob` to a shop job, less the factory jobs there are, per factory job they need |
+| | `imports` | of the raw materials and goods the city's factories and shops needed in the last daily balance, the share brought in from outside, imported or, where no road leads out, unmet (M5.7-14). It replaced `goodsNeeded`, which counted factory jobs against shop jobs |
 | | `openOfficeJobs` | open office jobs per worker, a weight below 0, so a dense city leans on offices |
 | | `outsideRoute` | takes away whatever the other three add up to above 0 while no road the player built reaches an outside connection |
 | Each bar, last | `homesFilling` on residential, `jobsOpen` on the others | what is already waiting: takes away a share of what the bar's other parts add above 0, the share being how near the grower is to holding the zone back. Never takes a bar below 0 (#420) |

@@ -55,6 +55,10 @@ export interface EconomyRate {
   note?: string;
 }
 
+/** What takes in from the chain and loses a share of what it earns on what it imports (M5.7-14): a factory its raw materials, a shop its goods. */
+export const IMPORT_TAKERS = ["factory", "shop"] as const;
+export type ImportTaker = (typeof IMPORT_TAKERS)[number];
+
 /** A share with where it came from. */
 export interface EconomyShare {
   share: number;
@@ -83,6 +87,7 @@ export interface EconomyBalanceFile {
     salesPerJob: EconomyPrice;
     outputPerJob: Record<BusinessOutput, EconomyPrice>;
     freightDelayThreshold: { value: number; sourceYear: number; source: string; placeholder?: boolean };
+    importCut: Record<ImportTaker, EconomyShare>;
     source: string;
     placeholder?: boolean;
   };
@@ -156,7 +161,8 @@ export interface Economy {
   developmentChargeGrowth: { shareAtMax: number };
   /** Whole 2026 dollars a year for each job filled: a shop job's sales, and an office or factory job's output (M4-06). */
   /** `freightDelayThreshold`: the freight delay, congested time over free-flow time, up to which a factory's output is not cut (#480). */
-  business: { salesPerJob: number; outputPerJob: Record<BusinessOutput, number>; freightDelayThreshold: number };
+  /** `importCut`: the share of its output a factory loses on raw materials it imports, and of its sales a shop loses on goods it imports, both at an import share of 1 (M5.7-14). */
+  business: { salesPerJob: number; outputPerJob: Record<BusinessOutput, number>; freightDelayThreshold: number; importCut: Record<ImportTaker, number> };
   value: { perSquareMetre: Record<EconomySlider, number>; landValueReference: number; landValueWeight: number };
   floorSpace: { perResident: number; perJob: Record<JobKind, number> };
   eminentDomain: {
@@ -361,7 +367,8 @@ export function checkEconomyBalance(data: unknown): string[] {
         out.push(...yearProblems(threshold, "business.freightDelayThreshold", toYear, true));
         out.push(...sourceProblems(threshold, "business.freightDelayThreshold"), ...unknownKeys(threshold, ["value", "sourceYear", ...WORDS], "business.freightDelayThreshold"));
       }
-      out.push(...sourceProblems(b, "business"), ...unknownKeys(b, ["salesPerJob", "outputPerJob", "freightDelayThreshold", ...WORDS], "business"));
+      out.push(...perSlider(b["importCut"], "business.importCut", (entry, at) => shareRecordProblems(entry, at, toYear), IMPORT_TAKERS));
+      out.push(...sourceProblems(b, "business"), ...unknownKeys(b, ["salesPerJob", "outputPerJob", "freightDelayThreshold", "importCut", ...WORDS], "business"));
       return out;
     }),
   );
@@ -487,6 +494,7 @@ export function resolveEconomy(data: unknown): Economy {
       salesPerJob: at(file.business.salesPerJob),
       outputPerJob: { office: at(file.business.outputPerJob.office), industrial: at(file.business.outputPerJob.industrial) },
       freightDelayThreshold: file.business.freightDelayThreshold.value,
+      importCut: { factory: file.business.importCut.factory.share, shop: file.business.importCut.shop.share },
     },
     value: {
       perSquareMetre: sliders(file.value.perSquareMetre, (p) => at(p)),

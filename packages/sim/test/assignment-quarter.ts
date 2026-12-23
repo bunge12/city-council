@@ -49,8 +49,13 @@ export function queue(state: SimState, type: string, payload: unknown): void {
 /** The dog-leg the detour town is reached by instead of the straight street. */
 export const BEND = { x: 6200, z: 580 };
 
-/** The town, reached from the stub by the straight street, or by a dog-leg east of it; the straight road a street unless `link` says otherwise. */
-export function grownTown(access: "direct" | "detour" = "direct", link = "street"): SimState {
+/**
+ * The town, reached from the stub by the straight street, or by a dog-leg
+ * east of it; the straight road a street unless `link` says otherwise. Its
+ * blocks are zoned from `map`, rows north to south, by the letters of
+ * `QUARTER`; any other letter leaves a block unzoned.
+ */
+export function grownTown(access: "direct" | "detour" = "direct", link = "street", map: readonly string[] = QUARTER): SimState {
   const state = credited(createState(2026));
   if (access === "direct") send(state, "BuildRoad", { from: STUB, to: GATE, type: link });
   else {
@@ -67,17 +72,22 @@ export function grownTown(access: "direct" | "detour" = "direct", link = "street
     width: SPACING - 12,
     type: "street",
   });
-  QUARTER.forEach((line, row) =>
+  map.forEach((line, row) =>
     [...line].forEach((letter, col) => {
-      const bx = x + col * SPACING;
-      const mid = z + row * SPACING + SPACING / 2;
-      send(state, "ZoneCells", { zone: LETTER[letter], density: 1, rects: [{ from: { x: bx + 3, z: mid }, to: { x: bx + SPACING - 3, z: mid }, width: SPACING - 6 }] });
+      if (LETTER[letter]) zoneBlock(state, col, row, LETTER[letter]);
     }),
   );
   holdDemand(FULL_DEMAND, () => {
     for (let k = 0; k < 30 * DAY; k++) step(state);
   });
   return state;
+}
+
+/** Zones block `col`, `row` of the town's quarter, counted from its north-west corner, with `zone` at density 1. */
+export function zoneBlock(state: SimState, col: number, row: number, zone: string): void {
+  const bx = GATE.x - 2 * SPACING + col * SPACING;
+  const mid = GATE.z + row * SPACING + SPACING / 2;
+  send(state, "ZoneCells", { zone, density: 1, rects: [{ from: { x: bx + 3, z: mid }, to: { x: bx + SPACING - 3, z: mid }, width: SPACING - 6 }] });
 }
 
 /** Steps until the step that lands the next assignment has run. */
