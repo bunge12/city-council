@@ -21,11 +21,15 @@
 import { attribute, clamp, dot, float, mix, normalView, positionViewDirection, pow, select, smoothstep, varying, vec3, vec4 } from "three/tsl";
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, InstancedBufferAttribute, InstancedMesh, Object3D, type Scene } from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { CARS, CAR_COUNTS, CAR_LOOK, MATERIALS } from "./config";
+import { CARS, CAR_COUNTS, CAR_LOOK, MATERIALS, TRUCKS } from "./config";
 import { litMaterial, setFinish, setSurface, type LitMaterial } from "./materials";
 import type { CarPaint } from "../theme/theme";
 
-/** One car to draw: where it is, the way it faces (radians from +x toward +z), its model and its paint, an index into the theme's car paints. */
+/**
+ * One car to draw: where it is, the way it faces (radians from +x toward +z), its model, an index into
+ * `DRAWN_MODELS`, and its paint, an index into the theme's car paints. A truck is one or two of them: a box
+ * truck, or a tractor and its trailer (M5.7-15).
+ */
 export interface CarDraw {
   x: number;
   y: number;
@@ -50,6 +54,47 @@ export interface CarLayer {
 
 /** The most cars any preset draws: each model's mesh holds this many. */
 const CAPACITY = Math.max(...Object.values(CAR_COUNTS).map((c) => c.most));
+
+/**
+ * The models drawn, each an instanced mesh: the cars' `CARS.models`, then the box truck, the tractor and the
+ * trailer (M5.7-15). A vehicle's model in `VEHICLE_MODELS` is its mesh here, a tractor trailer's its tractor's.
+ */
+export const DRAWN_MODELS: readonly { name: string; length: number; width: number; height: number }[] = [
+  ...CARS.models,
+  TRUCKS.models[0],
+  { name: "tractor", ...TRUCKS.tractor },
+  { name: "trailer", ...TRUCKS.trailer },
+];
+/** The trailer's mesh in `DRAWN_MODELS`. */
+export const TRAILER_MESH = DRAWN_MODELS.length - 1;
+
+/** Low's truck parts (M5.7-15): boxes, as Low's cars are. A box truck is a cab before a cargo box, a tractor a hood before a cab, a trailer one box on its wheels. */
+function flatTruckGeometry(name: string, length: number, width: number, height: number): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  const box = (x0: number, x1: number, y0: number, y1: number, w: number) => {
+    const g = new BoxGeometry(x1 - x0, y1 - y0, w);
+    g.translate((x0 + x1) / 2 - length / 2, (y0 + y1) / 2, 0);
+    parts.push(g);
+  };
+  if (name === "trailer") box(0, length, height * 0.3, height, width);
+  else if (name === "tractor") {
+    box(0, length, height * 0.15, height * 0.32, width * 0.85);
+    box(length * 0.36, length * 0.72, height * 0.15, height * 0.95, width);
+    box(length * 0.72, length, height * 0.15, height * 0.5, width * 0.85);
+  } else {
+    box(0, length * 0.72, height * 0.25, height, width);
+    box(length * 0.72, length, height * 0.15, height * 0.72, width * 0.95);
+  }
+  const merged = mergeGeometries(parts);
+  for (const g of parts) g.dispose();
+  return merged ?? new BoxGeometry(length, height, width);
+}
+
+/** Low's geometry for model `m` of `DRAWN_MODELS`: a car's body and cabin, or a truck's boxes. */
+function flatGeometry(index: number): BufferGeometry {
+  const m = DRAWN_MODELS[index] ?? (DRAWN_MODELS[0] as (typeof DRAWN_MODELS)[number]);
+  return index < CARS.models.length ? modelGeometry(m.length, m.width, m.height) : flatTruckGeometry(m.name, m.length, m.width, m.height);
+}
 
 /** A body and a cabin set back from its nose, along +x, standing on y = 0: Low's car. */
 function modelGeometry(length: number, width: number, height: number): BufferGeometry {
@@ -262,15 +307,16 @@ type LampShape = readonly [low: number, high: number, inner: number, outer: numb
  * between its stations, and a van's `box` is its cargo box up to the roof.
  */
 interface CarShape {
-  /** The rear and front axles from the tail, and the wheels' radius, of the height. */
-  axles: readonly [number, number];
+  /** The axles from the tail, a truck's three or a trailer's two at its back, and the wheels' radius, of the height. */
+  axles: readonly number[];
   wheel: number;
   body: readonly ShapeStation[];
   box?: readonly ShapeStation[];
   glass: readonly ShapeStation[];
   roof: number;
   bands: readonly GlassBand[];
-  head: LampShape;
+  /** Its head lamps, none on a trailer. */
+  head?: LampShape;
   tail: LampShape;
   /** Whether the tail lamps stand on the cargo box's back, a van's, and not on the body's. */
   tailOnBox?: boolean;
@@ -380,6 +426,88 @@ const SHAPES: Record<string, CarShape> = {
     tail: [0.3, 0.52, 0.8, 0.95],
     tailOnBox: true,
   },
+  // The trucks (M5.7-15), drawn as a camera 60 m off sees them. A box truck: a low cab-forward cab with its
+  // windshield over a short nose, the cargo box behind it to the full height, two axles.
+  "box truck": {
+    axles: [0.2, 0.84],
+    wheel: 0.13,
+    body: [
+      [0, 0.17, 0.3, 0.9],
+      [0.7, 0.17, 0.3, 0.9],
+      [0.72, 0.16, 0.5, 0.96],
+      [0.94, 0.16, 0.5, 0.96],
+      [0.99, 0.18, 0.43, 0.92],
+      [1, 0.2, 0.37, 0.86],
+    ],
+    box: [
+      [0, 0.27, 0.99, 0.98],
+      [0.006, 0.26, 1, 1],
+      [0.7, 0.26, 1, 1],
+      [0.706, 0.27, 0.99, 0.98],
+    ],
+    glass: [
+      [0.72, 0.5, 0.72, 0.94],
+      [0.82, 0.5, 0.72, 0.94],
+      [0.93, 0.49, 0.51, 0.94],
+    ],
+    roof: 0.92,
+    bands: [
+      [G, P, P],
+      [G, P, G],
+    ],
+    head: [0.3, 0.38, 0.5, 0.85],
+    tail: [0.1, 0.2, 0.75, 0.95],
+    tailOnBox: true,
+  },
+  // A conventional day cab: a long hood, the cab behind it with its side windows and a raked windshield, and the
+  // fifth wheel's deck behind the cab over two drive axles.
+  tractor: {
+    axles: [0.13, 0.29, 0.84],
+    wheel: 0.125,
+    body: [
+      [0, 0.2, 0.3, 0.82],
+      [0.34, 0.2, 0.3, 0.82],
+      [0.36, 0.16, 0.56, 0.98],
+      [0.68, 0.16, 0.56, 0.98],
+      [0.71, 0.16, 0.52, 0.92],
+      [0.95, 0.16, 0.48, 0.86],
+      [1, 0.2, 0.42, 0.8],
+    ],
+    glass: [
+      [0.36, 0.56, 0.97, 0.94],
+      [0.5, 0.56, 0.97, 0.94],
+      [0.64, 0.56, 0.97, 0.94],
+      [0.71, 0.55, 0.57, 0.92],
+    ],
+    roof: 0.9,
+    bands: [
+      [P, P, P],
+      [G, P, P],
+      [G, P, G],
+    ],
+    head: [0.3, 0.36, 0.55, 0.85],
+    tail: [0.22, 0.28, 0.6, 0.85],
+  },
+  // A 53 ft dry van: a box on a thin underframe, its two axles at the back, its front over the tractor's deck.
+  trailer: {
+    axles: [0.06, 0.14],
+    wheel: 0.12,
+    body: [
+      [0, 0.24, 0.3, 0.9],
+      [1, 0.24, 0.3, 0.9],
+    ],
+    box: [
+      [0, 0.3, 0.99, 0.99],
+      [0.003, 0.29, 1, 1],
+      [0.997, 0.29, 1, 1],
+      [1, 0.3, 0.99, 0.99],
+    ],
+    glass: [],
+    roof: 1,
+    bands: [],
+    tail: [0.12, 0.2, 0.75, 0.95],
+    tailOnBox: true,
+  },
 };
 
 /**
@@ -432,8 +560,10 @@ export function paintedCarGeometry(m: { name: string; length: number; width: num
       trim,
     );
   }
-  const [hl, hh, hi, ho] = shape.head;
-  b.lamps(nose.x + 0.006, 1, hl * H, hh * H, hi * nose.half, ho * nose.half, headLamp);
+  if (shape.head) {
+    const [hl, hh, hi, ho] = shape.head;
+    b.lamps(nose.x + 0.006, 1, hl * H, hh * H, hi * nose.half, ho * nose.half, headLamp);
+  }
   const back = box ? (box[0] as Station) : tail;
   const [tl, th, ti, to] = shape.tail;
   b.lamps((shape.tailOnBox ? back : tail).x - 0.006, -1, tl * H, th * H, ti * tail.half, to * tail.half, tailLamp);
@@ -521,9 +651,9 @@ export function writePaint(out: Float32Array, k: number, paints: readonly CarPai
   out[k * 4 + 3] = paint?.metallic ? 1 : 0;
 }
 
-/** An instanced mesh of model `model` with paint and glass, room for `capacity` cars, its `carPaint` attribute ready. */
+/** An instanced mesh of model `model` of `DRAWN_MODELS` with paint and glass, room for `capacity` cars, its `carPaint` attribute ready. */
 export function paintedCarMesh(model: number, material: LitMaterial, capacity: number): InstancedMesh {
-  const m = CARS.models[model] ?? (CARS.models[0] as (typeof CARS.models)[number]);
+  const m = DRAWN_MODELS[model] ?? (DRAWN_MODELS[0] as (typeof DRAWN_MODELS)[number]);
   const geometry = paintedCarGeometry(m);
   const paint = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   geometry.setAttribute("carPaint", paint);
@@ -537,14 +667,14 @@ export function createCarLayer(scene: Scene, paints: readonly CarPaint[]): CarLa
   const material = litMaterial();
   material.name = "cars";
   setFinish(material, MATERIALS.cars);
-  const flat = CARS.models.map((m) => {
-    const mesh = new InstancedMesh(modelGeometry(m.length, m.width, m.height), material, CAPACITY);
+  const flat = DRAWN_MODELS.map((m, i) => {
+    const mesh = new InstancedMesh(flatGeometry(i), material, CAPACITY);
     mesh.name = `cars ${m.name}`;
     mesh.setColorAt(0, new Color(0xffffff));
     return mesh;
   });
   const paintMaterial = createCarPaintMaterial();
-  const painted = CARS.models.map((_, i) => paintedCarMesh(i, paintMaterial, CAPACITY));
+  const painted = DRAWN_MODELS.map((_, i) => paintedCarMesh(i, paintMaterial, CAPACITY));
   // The painted cars stand in the scene from the start, hidden, so a switch's precompile builds their shaders.
   for (const mesh of [...flat, ...painted]) {
     mesh.count = 0;

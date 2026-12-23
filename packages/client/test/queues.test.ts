@@ -5,7 +5,7 @@
 // stays short with every car a real pop and none past `mostPerPop`.
 import { describe, expect, it } from "vitest";
 import { BACKWARD, FORWARD, ROAD_TYPES, TRAFFIC_BALANCE, terrainOf, type TripPopsMany } from "@city-council/sim";
-import { createTrafficCars, drawnOnWay, shareInView, drawnSpeed, drivesWay, fillQueues, queueShare, type CarsView, type QueueWant } from "../src/cars/traffic-cars";
+import { createTrafficCars, drawnOnWay, standsFor, shareInView, drawnSpeed, drivesWay, fillQueues, queueShare, type CarsView, type QueueWant } from "../src/cars/traffic-cars";
 import { pieceSpeed } from "../src/render/car-path";
 import { CARS, CAR_COUNTS, type Preset } from "../src/render/config";
 import { SimHost } from "../src/protocol/host";
@@ -179,12 +179,12 @@ describe("a queue the trips given cannot fill (#946)", () => {
         expect(report.target).toBeLessThanOrEqual(CAR_COUNTS.balanced.most);
         const real = cars.cars();
         expect(real.length).toBeGreaterThan(0);
-        // Every car is a pop the sim gave; a queue the trips cannot fill stays short.
-        for (const c of real) expect(c.pop).toBeGreaterThanOrEqual(0);
+        // Every car is a pop the sim gave, or a truck it gave (M5.7-15); a queue the trips cannot fill stays short.
+        for (const c of real) expect(c.pop >= 0 || c.truck !== undefined).toBe(true);
         expect(report.queues.some((q) => q.have > 1)).toBe(true);
         expect(report.queues.some((q) => q.have < q.want)).toBe(true);
         const per = new Map<number, { n: number; size: number }>();
-        for (const c of real) per.set(c.pop, { n: (per.get(c.pop)?.n ?? 0) + 1, size: c.size });
+        for (const c of real) per.set(standsFor(c), { n: (per.get(standsFor(c))?.n ?? 0) + 1, size: c.size });
         for (const [pop, { n, size }] of per) expect(n, `pop ${pop}`).toBeLessThanOrEqual(Math.min(CARS.mostPerPop, Math.max(1, size)));
         console.log(`queues: ${report.queues.map((q) => `seg ${q.seg} way ${q.dir} at ${(100 * q.load).toFixed(0)}%: ${q.have} of ${q.want}`).join("; ")}; ${real.length} cars`);
       });

@@ -1,14 +1,14 @@
 // The UI shell's pure parts: formatting, the tick rate readout, shortcuts
 // and seeds. Components themselves are checked in the Playwright walkthrough.
 import { describe, expect, it } from "vitest";
-import { TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, gameDate } from "@city-council/sim";
+import { LOAD_GOODS, LOAD_MATERIALS, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, gameDate } from "@city-council/sim";
 import { formatGameDate, formatMoneyShort, formatSpeed } from "../src/ui/format";
 import { TickRateMeter } from "../src/ui/rate";
 import { parseSeed, randomSeed } from "../src/ui/seed";
 import { DRAW_MODES, TOOL_ROAD_TYPES } from "../src/tools/road-tool";
 import { SHORTCUTS, shortcutFor, toggledSpeed, type KeyPress } from "../src/ui/shortcuts";
 import { closeOverlay, setPanel, setViewReadout, showCar, toggleOverlay, togglePanel, useCarPanel, useUi, useViewReadout } from "../src/ui/store";
-import { progressLabel, progressPercent, tripEnds, whoLabel } from "../src/ui/CarPanel";
+import { loadLabel, mapEdgeName, progressLabel, progressPercent, truckGoingLabel, tripEnds, whoLabel } from "../src/ui/CarPanel";
 import { columnOrder, escapeTarget, stacked, stackedForOverlay, stackedForTool } from "../src/ui/windows";
 
 describe("formatMoneyShort", () => {
@@ -295,7 +295,7 @@ describe("the order Escape closes windows in (issue #332)", () => {
   it("counts the car panel as a window, so Escape closes it and lets a followed car go", () => {
     useUi.setState({ windows: [], statsOpen: false, tool: null, overlay: null });
     setPanel("stats", true);
-    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "Driving to work" };
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "Driving to work", freight: null };
     showCar(car);
     useCarPanel.setState({ following: true });
     expect(escapeTarget(useUi.getState().windows)).toBe("car");
@@ -326,10 +326,26 @@ describe("the order Escape closes windows in (issue #332)", () => {
   });
 
   it("names a car's origin and destination in the order it drives between them", () => {
-    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "" };
+    const car = { id: 7, pop: 3, size: 2, trip: TRIP_TO_WORK, home: 1, place: 2, homeDensity: 1, homeName: "House", placeName: "Office", going: "", freight: null };
     expect(tripEnds(car)).toMatchObject({ origin: { building: 1, role: "home", label: "Home" }, destination: { building: 2, role: "place", label: "Workplace" } });
     expect(tripEnds({ ...car, trip: TRIP_HOME })).toMatchObject({ origin: { building: 2, label: "Workplace" }, destination: { building: 1, label: "Home" } });
     expect(tripEnds({ ...car, trip: TRIP_SHOPPING })).toMatchObject({ origin: { building: 1 }, destination: { building: 2, label: "Shop" } });
+  });
+
+  it("names a truck's load, its ends and a map edge, with no home (M5.7-15)", () => {
+    expect(loadLabel(LOAD_MATERIALS)).toBe("Raw materials");
+    expect(loadLabel(LOAD_GOODS)).toBe("Goods");
+    expect(truckGoingLabel(LOAD_GOODS, true, false)).toBe("Bringing goods into the city");
+    expect(truckGoingLabel(LOAD_GOODS, false, true)).toBe("Taking goods out of the city");
+    expect(truckGoingLabel(LOAD_MATERIALS, false, false)).toBe("Delivering raw materials");
+    // North is toward z 0.
+    expect(mapEdgeName(5592, 4, 12000)).toBe("North map edge");
+    expect(mapEdgeName(11990, 6000, 12000)).toBe("East map edge");
+    expect(mapEdgeName(6000, 11990, 12000)).toBe("South map edge");
+    expect(mapEdgeName(3, 6000, 12000)).toBe("West map edge");
+    const edge = { x: 5592, z: 4 };
+    const truck = { id: 9, pop: -1, size: 0, trip: -1, home: -1, place: -1, homeDensity: null, homeName: "", placeName: "", going: "", freight: { load: "Goods", from: { building: -1, name: "North map edge", at: edge }, to: { building: 12, name: "Corner store", at: null } } };
+    expect(tripEnds(truck)).toEqual({ origin: { building: -1, name: "North map edge", role: "from", label: "From", at: edge }, destination: { building: 12, name: "Corner store", role: "to", label: "To", at: null } });
   });
 
   it("puts the land value overlay away on Escape, back to zoning while a tool brings it", () => {

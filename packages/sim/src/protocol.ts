@@ -27,7 +27,7 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 47;
+export const PROTOCOL_VERSION = 48;
 
 // ---- Client to sim ----
 
@@ -402,7 +402,8 @@ export interface TripPopsMessage {
 
 /**
  * The answer to an `AskTripPopsManyMessage`: `tripPopsMany` on the sim's
- * state at `tick`, between two steps, or why it could not be asked.
+ * state at `tick`, between two steps, or why it could not be asked. Each
+ * pair's trucks, their buildings and loads, since M5.7-15 (protocol version 48).
  */
 export interface TripPopsManyMessage {
   v: typeof PROTOCOL_VERSION;

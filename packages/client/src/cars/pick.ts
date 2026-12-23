@@ -53,12 +53,27 @@ export function drivenCars(pairs: PairCars, i: number): number {
 }
 
 /**
- * Up to `count` different pairs, each drawn in proportion to the cars pops
- * drive on it (`drivenCars`) among those not drawn yet. Indices into
- * `pairs`, in the order drawn.
+ * The trucks a pair puts on the road (M5.7-15): its freight, unless it is a
+ * trip inside one zone, which has no route of its own. A trip to or from an
+ * outside connection is all freight.
+ */
+export function pairTrucks(pairs: PairCars, i: number): number {
+  if (pairs.origin[i] === pairs.destination[i]) return 0;
+  return Math.max(0, pairs.freight[i] ?? 0);
+}
+
+/** The vehicles a pair puts on the road that are drawn: its pops' cars and its trucks. */
+export function drawnVehicles(pairs: PairCars, i: number): number {
+  return drivenCars(pairs, i) + pairTrucks(pairs, i);
+}
+
+/**
+ * Up to `count` different pairs, each drawn in proportion to the vehicles
+ * drawn for it (`drawnVehicles`), pops' cars and trucks, among those not
+ * drawn yet. Indices into `pairs`, in the order drawn.
  */
 export function pickPairs(pairs: PairCars, count: number, random: () => number): number[] {
-  const weights = Float64Array.from({ length: pairs.origin.length }, (_, i) => drivenCars(pairs, i));
+  const weights = Float64Array.from({ length: pairs.origin.length }, (_, i) => drawnVehicles(pairs, i));
   const out: number[] = [];
   while (out.length < count) {
     const i = pickWeighted(weights, random());

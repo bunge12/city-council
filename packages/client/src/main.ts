@@ -11,6 +11,10 @@ import {
   hashState,
   hashTerrain,
   heightAt,
+  mapSize,
+  NO_PLACE,
+  TERRAIN_BALANCE,
+  OUTSIDE_DESTINATION,
   isPlan,
   planName,
   readItem,
@@ -147,12 +151,12 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
-import { createTrafficCars, type Car, type CarsReport, type Stretch } from "./cars/traffic-cars";
+import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
-import { goingLabel, tripEnds } from "./ui/CarPanel";
+import { goingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -511,13 +515,42 @@ function driveCars(seconds: number): void {
   }
 }
 
-/** What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names them. */
+/**
+ * What the car panel shows of `car`: the pop and its trip, with its buildings named as the building readout names
+ * them; or a truck's load and its ends (M5.7-15), an outside connection named as its map edge and shown at the
+ * path's end there, and an end in a zone with no building of its kind at the path's end too.
+ */
 function carCard(car: Car): CarCard {
   const name = (id: number): string => {
     const b = mirror.building(id);
     return b ? buildingLines(b).title : "Gone";
   };
-  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip) };
+  const truck = car.truck;
+  if (truck) {
+    const last = car.path.x.length - 1;
+    const end = (building: number, zone: number, k: number) => {
+      const at = { x: car.path.x[k] ?? 0, z: car.path.z[k] ?? 0 };
+      if (building !== NO_PLACE) return { building, name: name(building), at: null };
+      if (zone >= OUTSIDE_DESTINATION) return { building, name: mapEdgeName(at.x, at.z, shownTerrain ? mapSize(shownTerrain) : mapSize(TERRAIN_BALANCE)), at };
+      return { building, name: "A street in the district", at };
+    };
+    const from = end(truck.from, car.origin, 0);
+    const to = end(truck.to, car.destination, last);
+    return {
+      id: car.id,
+      pop: -1,
+      size: 0,
+      trip: car.trip,
+      home: NO_PLACE,
+      place: NO_PLACE,
+      homeDensity: null,
+      homeName: "",
+      placeName: "",
+      going: truckGoingLabel(truck.load, car.origin >= OUTSIDE_DESTINATION, car.destination >= OUTSIDE_DESTINATION),
+      freight: { load: loadLabel(truck.load), from, to },
+    };
+  }
+  return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip), freight: null };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -2375,7 +2408,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const key = `${panel.car.id}|${mirrorVersion}`;
       if (endPins?.key !== key) {
         const { origin, destination } = tripEnds(panel.car);
-        endPins = { key, pins: [lotPin(origin.building, MAP_PINS.origin), lotPin(destination.building, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
+        // A truck's end at a map edge, or with no building, is pinned at its point (M5.7-15).
+        const endPin = (end: TripEnd, colour: number): MapPin | null => (end.building < 0 && end.at ? { x: end.at.x, y: heightAt(hooks.terrain, end.at.x, end.at.z) + MAP_PINS.lotLift, z: end.at.z, colour } : lotPin(end.building, colour));
+        endPins = { key, pins: [endPin(origin, MAP_PINS.origin), endPin(destination, MAP_PINS.destination)].filter((p): p is MapPin => p !== null) };
       }
       pins.push(...endPins.pins);
     }
@@ -2890,7 +2925,7 @@ function untilMirrorAt(tick: number): Promise<number> {
 
 /** The cars on screen for tests: what the controller reports and each car's trip, place and progress. */
 interface CarsState extends CarsReport {
-  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[]; stretches: readonly Stretch[]; cut: number }[];
+  cars: { id: number; pop: number; size: number; trip: number; home: number; place: number; origin: number; destination: number; period: number; x: number; y: number; z: number; seg: number; seconds: number; duration: number; length: number; endX: number; endZ: number; leader: number; rate: number; stoppedAt: number; cruise: CarCruise[]; stretches: readonly Stretch[]; cut: number; model: number; truck: TruckTrip | null; startX: number; startZ: number; heading: number }[];
 }
 
 /** For tests (M5 review, #652): the fastest a car's path goes along one segment, one way, in real metres a second. */
@@ -2950,6 +2985,11 @@ function carsState(): CarsState {
       cruise: cruiseOf(c.path),
       stretches: c.stretches,
       cut: c.cut,
+      model: c.model,
+      truck: c.truck ?? null,
+      startX: c.path.x[0] ?? 0,
+      startZ: c.path.z[0] ?? 0,
+      heading: c.at.heading,
     })),
   };
 }

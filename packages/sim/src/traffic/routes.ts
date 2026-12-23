@@ -40,6 +40,9 @@
 //   searches. `tripPops` picks by a hash of the pop and the tick, never the
 //   sim's generator. `tripPopsMany` answers many pairs from one build of the
 //   trip table and one read of the pops, as `tripPops` answers each (#541).
+//   With the pops they give the trucks on a freight pair (M5.7-15): the
+//   building each leaves and reaches, picked by a hash of the pair, the
+//   truck and the tick, and what it carries.
 //
 // None of them writes state: asking never changes the state hash.
 
@@ -296,6 +299,11 @@ export const NO_PLACE = -1;
  * then: all of them, and the freight part, which no pop drives. By pop: its
  * id, its trip (`TRIP_TO_WORK`, `TRIP_HOME` or `TRIP_SHOPPING`), its size,
  * its home building, and its workplace or the shop it goes to.
+ *
+ * By truck, where the pair carries freight in the period (M5.7-15): the
+ * building it leaves and the one it reaches, `NO_PLACE` at an outside
+ * connection or in a zone with no building of the kind, and its load,
+ * `LOAD_MATERIALS` or `LOAD_GOODS`.
  */
 export interface TripPops {
   ok: true;
@@ -306,16 +314,38 @@ export interface TripPops {
   size: Uint8Array;
   home: Int32Array;
   place: Int32Array;
+  truckFrom: Int32Array;
+  truckTo: Int32Array;
+  truckLoad: Uint8Array;
 }
+
+/** A truck's load (M5.7-15): goods, an office's freight included, or raw materials. */
+export const LOAD_GOODS = 0;
+export const LOAD_MATERIALS = 1;
 
 /** By building type: 1 for a commercial or mixed building, which shoppers go to (trips.ts). */
 const SHOP = Uint8Array.from(BUILDING_TYPES, (t) => (t.zone === "commercial" || t.zone === "mixed" ? 1 : 0));
 const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
+/**
+ * By building type and load, the buildings that ship it and those that take
+ * it (M5.7-15, PRD "The chain"): raw materials leave a materials plant for a
+ * factory, goods leave a factory, or an office for its own freight, for a
+ * shop or a mixed building. 2 for an office, which ships goods only where
+ * its zone has no factory with people working.
+ */
+const SHIPS = [Uint8Array.from(BUILDING_TYPES, (t) => (t.makes === "goods" ? 1 : t.zone === "office" ? 2 : 0)), Uint8Array.from(BUILDING_TYPES, (t) => (t.makes === "materials" ? 1 : 0))];
+const TAKES = [Uint8Array.from(BUILDING_TYPES, (t) => (t.takes === "goods" ? 1 : 0)), Uint8Array.from(BUILDING_TYPES, (t) => (t.takes === "materials" ? 1 : 0))];
 
 /** Cars in thousandths on `origin` to `destination` in `period` in a class's table. */
 function pairCars(trips: ClassTrips, origin: number, destination: number, period: number): number {
   for (let i = trips.first[origin] ?? 0; i < (trips.first[origin + 1] ?? 0); i++) if (trips.to[i] === destination) return trips.cars[i * P + period] ?? 0;
   return 0;
+}
+
+/** The index of `origin` to `destination` in a class's table, or -1. */
+function pairIndex(trips: ClassTrips, origin: number, destination: number): number {
+  for (let i = trips.first[origin] ?? 0; i < (trips.first[origin + 1] ?? 0); i++) if (trips.to[i] === destination) return i;
+  return -1;
 }
 
 /** Cars in thousandths on all of `origin`'s row in `period`. */
@@ -346,6 +376,9 @@ function draw(a: number, b: number, tick: number, salt: number): number {
 
 const SALT_POP = 1;
 const SALT_SHOP = 2;
+const SALT_LOAD = 3;
+const SALT_FROM = 4;
+const SALT_TO = 5;
 
 /**
  * Up to `count` pops whose trip in `period` is on `origin` to
@@ -430,7 +463,9 @@ export function tripPopsMany(state: SimState, pairs: readonly (readonly [number,
     at.forEach((s, i) => {
       if (s < 0) return;
       const answer = picked[s] as TripPops;
-      answers[i] = given.has(s) ? { ...answer, pop: answer.pop.slice(), trip: answer.trip.slice(), size: answer.size.slice(), home: answer.home.slice(), place: answer.place.slice() } : answer;
+      answers[i] = given.has(s)
+        ? { ...answer, pop: answer.pop.slice(), trip: answer.trip.slice(), size: answer.size.slice(), home: answer.home.slice(), place: answer.place.slice(), truckFrom: answer.truckFrom.slice(), truckTo: answer.truckTo.slice(), truckLoad: answer.truckLoad.slice() }
+        : answer;
       given.add(s);
     });
   }
@@ -483,6 +518,9 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, origins
       size: new Uint8Array(0),
       home: new Int32Array(0),
       place: new Int32Array(0),
+      truckFrom: new Int32Array(0),
+      truckTo: new Int32Array(0),
+      truckLoad: new Uint8Array(0),
     });
     if (commuteCars > 0) commutePair.set(origin * most + destination, k);
     const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) : 0;
@@ -603,5 +641,90 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, origins
       return trips[i] === TRIP_SHOPPING ? shopFor(p, destinations[k] ?? 0) : (work[p] ?? NO_WORK);
     });
   });
+  pickTrucks(state, zoneOf, table, origins, destinations, count, answers);
   return answers;
+}
+
+/**
+ * The trucks on each pair with freight in `period` (M5.7-15), into
+ * `answers`: `count` of them, each a load of the pair's raw materials or
+ * goods by their share of its day, and a building of the kind that ships
+ * that load in the origin zone and one of the kind that takes it in the
+ * destination, each picked in proportion to the people working there with
+ * priority sampling on a draw from the pair, the truck and the tick, as
+ * shoppers find their shops. An end at an outside connection, or in a zone
+ * with no such building with people working, is `NO_PLACE`.
+ */
+function pickTrucks(state: SimState, zoneOf: Int32Array, table: TripTable, origins: readonly number[], destinations: readonly number[], count: number, answers: TripPops[]): void {
+  const most = OUTSIDE_DESTINATION + state.connections.length;
+  const tick = state.tick;
+  const zones = new Set<number>();
+  const loaded: number[] = [];
+  answers.forEach((answer, k) => {
+    if (!(answer.freight > 0)) return;
+    loaded.push(k);
+    if ((origins[k] ?? 0) < OUTSIDE_DESTINATION) zones.add(origins[k] ?? 0);
+    if ((destinations[k] ?? 0) < OUTSIDE_DESTINATION) zones.add(destinations[k] ?? 0);
+  });
+  if (loaded.length === 0) return;
+  // The people working at each building in those zones, by zone, in id order.
+  const { flags, work, size, children } = state.pops;
+  const working = new Map<number, number>();
+  for (let p = 0; p < flags.length; p++) {
+    if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
+    const w = work[p] ?? NO_WORK;
+    if (w === NO_WORK || !zones.has(zoneOf[w] ?? NO_ZONE)) continue;
+    working.set(w, (working.get(w) ?? 0) + workersFor(size[p] ?? 0, children[p] ?? 0));
+  }
+  const bf = state.buildings.flags;
+  const buildingType = state.buildings.type;
+  const inZone = new Map<number, { id: number; working: number; type: number }[]>();
+  for (const [id, people] of working) {
+    if (!(people > 0) || ((bf[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
+    const z = zoneOf[id] ?? NO_ZONE;
+    const list = inZone.get(z);
+    const entry = { id, working: people, type: buildingType[id] ?? 0 };
+    if (list) list.push(entry);
+    else inZone.set(z, [entry]);
+  }
+  for (const list of inZone.values()) list.sort((a, b) => a.id - b.id);
+  /** The building of zone `zone` picked for truck `truck` of pair `pair` among those `kind` marks, the first rank found first; `NO_PLACE` with none. */
+  const pick = (zone: number, kind: Uint8Array, pair: number, truck: number, salt: number): number => {
+    if (zone >= OUTSIDE_DESTINATION) return NO_PLACE;
+    const list = inZone.get(zone) ?? [];
+    for (const rank of [1, 2]) {
+      let best = NO_PLACE;
+      let top = -1;
+      for (const b of list) {
+        if (kind[b.type] !== rank) continue;
+        const priority = b.working / draw(pair, b.id + truck * 1048576, tick, salt);
+        if (priority > top) {
+          best = b.id;
+          top = priority;
+        }
+      }
+      if (best !== NO_PLACE) return best;
+    }
+    return NO_PLACE;
+  };
+  for (const k of loaded) {
+    const answer = answers[k] as TripPops;
+    const origin = origins[k] ?? 0;
+    const destination = destinations[k] ?? 0;
+    const i = pairIndex(table.freight, origin, destination);
+    let day = 0;
+    for (let p = 0; p < P; p++) day += table.freight.cars[i * P + p] ?? 0;
+    const materials = day > 0 ? (table.freightMaterials[i] ?? 0) / day : 0;
+    const pair = origin * most + destination;
+    answer.truckFrom = new Int32Array(count);
+    answer.truckTo = new Int32Array(count);
+    answer.truckLoad = new Uint8Array(count);
+    for (let j = 0; j < count; j++) {
+      // A draw in (0, 1]: raw materials when it falls within their share.
+      const load = draw(pair, j, tick, SALT_LOAD) <= materials ? LOAD_MATERIALS : LOAD_GOODS;
+      answer.truckLoad[j] = load;
+      answer.truckFrom[j] = pick(origin, SHIPS[load] as Uint8Array, pair, j, SALT_FROM);
+      answer.truckTo[j] = pick(destination, TAKES[load] as Uint8Array, pair, j, SALT_TO);
+    }
+  }
 }
