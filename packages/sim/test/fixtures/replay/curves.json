@@ -11,6 +11,6 @@
     { "tick": 5, "seq": 3, "playerId": "p2", "type": "BuildRoad", "payload": { "from": { "x": 4330, "z": 4430 }, "to": { "x": 4330, "z": 4518 }, "type": "street" } },
     { "tick": 6, "seq": 4, "playerId": "p1", "type": "BuildRoad", "payload": { "from": { "x": 4550, "z": 4450 }, "to": { "x": 4550, "z": 4950 }, "type": "avenue", "control": { "x": 4680, "z": 4700 } } }
   ],
-  "balance": "ef257ffad72ae600",
-  "hash": "94777656082dbac8"
+  "balance": "3487b0c1166772fd",
+  "hash": "0c41708ee03f11c8"
 }

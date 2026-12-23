@@ -53,12 +53,15 @@
 import { ROAD_BUILD, type RoadType } from "./balance";
 import { roadTypeAt, roadTypeById, roadTypeOf, type RoadTypeTable } from "./types";
 import { bridgeDeckLevel } from "./bridge";
-import { HIGHWAY_SIDE, RING_GROUND, SAME_LEVEL_HIGHWAYS, TIGHT, bridgeTooLong, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, standingArms, type Sample } from "./build";
+import { HIGHWAY_SIDE, RING_GROUND, SAME_LEVEL_HIGHWAYS, TIGHT, bridgeTooLong, evenGradeTooSteep, groundProblem, highwayJunctionBroken, isHighwayRampType, isHighwayType, rampProblem, sampleGround, snapToGrid, splitSegment, standingArms, type Sample } from "./build";
 import { sameLevelHighwaysBroken } from "./same-level";
 import { rampTooShort, segmentCostMultiplier } from "./levels";
 import { isStraight, minRadius, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import {
+  LEVEL_BORE,
   LEVEL_BRIDGE,
+  LEVEL_VIADUCT,
+  isSpanLevel,
   LEVEL_GROUND,
   addNode,
   curveLength,
@@ -309,10 +312,10 @@ function readSections(command: string, value: unknown, count: number): Section[]
   return value as Section[];
 }
 
-/** Whether a segment can be cut to edit part of it: anything but a bridge or a ramp. */
+/** Whether a segment can be cut to edit part of it: anything but a bridge, a tunnel on an even grade or a ramp. */
 export function sectionable(net: SegmentLevelsNetwork, seg: number): boolean {
-  const level = net.segLevelA[seg];
-  return level !== LEVEL_BRIDGE && level === net.segLevelB[seg];
+  const level = net.segLevelA[seg] ?? 0;
+  return !isSpanLevel(level) && level === net.segLevelB[seg];
 }
 
 /** The rows `sectionable` reads. */
@@ -560,6 +563,15 @@ function limitProblem(terrain: Terrain, net: RoadNetwork, seg: number, type: Roa
   if (radius < type.minCurveRadius) return TIGHT(type, radius);
   const level = net.segLevelA[seg] ?? LEVEL_GROUND;
   const levelB = net.segLevelB[seg] ?? LEVEL_GROUND;
+  // A bridge or tunnel on an even grade (#967) holds its grade between its nodes.
+  if (level === LEVEL_VIADUCT || level === LEVEL_BORE) {
+    const length = net.segLength[seg] ?? 0;
+    if (level === LEVEL_VIADUCT && length > type.bridge.maxLength) return bridgeTooLong(type, length);
+    const hA = net.nodeHeight[net.segA[seg] ?? 0] ?? 0;
+    const hB = net.nodeHeight[net.segB[seg] ?? 0] ?? 0;
+    const rise = hA > hB ? hA - hB : hB - hA;
+    return length > 0 && rise / length > type.maxSlope ? evenGradeTooSteep(type, rise / length) : null;
+  }
   // A road at one level, ground or not, was built with the ground check.
   if (level !== LEVEL_BRIDGE && level === levelB) return groundProblem(terrain, type, shape);
   // A ramp was too, and must be long enough for the new type's slope limit (issue #471).

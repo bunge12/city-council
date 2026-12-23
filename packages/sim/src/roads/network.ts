@@ -41,7 +41,30 @@ export const LEVEL_BRIDGE = 1;
 export const LEVEL_TUNNEL = 2;
 export const LEVEL_ELEVATED_1 = 3;
 export const LEVEL_ELEVATED_2 = 4;
-export const LEVEL_COUNT = 5;
+/**
+ * A bridge and a tunnel on an even grade, built by the road tool's Auto
+ * level (#967). Like a bridge over water, each runs between two nodes on the
+ * ground and is the same level at both ends, but its surface is the straight
+ * line between its two nodes' heights by distance along it: over a valley
+ * that is a bridge on piers, through a hill a tunnel.
+ */
+export const LEVEL_VIADUCT = 5;
+export const LEVEL_BORE = 6;
+export const LEVEL_COUNT = 7;
+
+/**
+ * Whether `level` is a span: a bridge over water, or a bridge or tunnel on an
+ * even grade. A span runs between two nodes on the ground, is that level at
+ * both ends, and is never split, so nothing joins it between its ends.
+ */
+export function isSpanLevel(level: number): boolean {
+  return level === LEVEL_BRIDGE || level === LEVEL_VIADUCT || level === LEVEL_BORE;
+}
+
+/** Whether a segment with these end levels is a span at one end only, which is never allowed. */
+export function halfSpan(levelA: number, levelB: number): boolean {
+  return (isSpanLevel(levelA) || isSpanLevel(levelB)) && levelA !== levelB;
+}
 
 /** Whether `level` is one of the level values. */
 export function isLevel(level: number): boolean {
@@ -727,7 +750,7 @@ export function addSegment(net: RoadNetwork, a: number, b: number, spec: Segment
   if (!Number.isInteger(network) || network < 0 || network >= NETWORK_COUNT) throw new RangeError(`bad network ${network}`);
   if (!isLevel(level)) throw new RangeError(`bad level ${level}`);
   if (!isLevel(levelB)) throw new RangeError(`bad level ${levelB}`);
-  if ((level === LEVEL_BRIDGE) !== (levelB === LEVEL_BRIDGE)) throw new RangeError("a bridge is a bridge at both ends");
+  if (halfSpan(level, levelB)) throw new RangeError("a bridge or a tunnel on an even grade is the same level at both ends");
   if (network === NETWORK_ROAD && roadTypeOf(net, spec.type) === undefined) throw new RangeError(`no road type ${spec.type}`);
   if ((spec.cx === undefined) !== (spec.cz === undefined)) throw new RangeError("give both cx and cz, or neither");
   const ax = net.nodeX[a] ?? 0;
@@ -1114,7 +1137,7 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
     if ((n.segNetwork[seg] ?? 0) >= NETWORK_COUNT || levelA >= LEVEL_COUNT || levelB >= LEVEL_COUNT) {
       return `segment ${seg} has a bad network or level`;
     }
-    if ((levelA === LEVEL_BRIDGE) !== (levelB === LEVEL_BRIDGE)) return `segment ${seg} is a bridge at one end only`;
+    if (halfSpan(levelA, levelB)) return `segment ${seg} is a bridge or a tunnel at one end only`;
     if (n.segNetwork[seg] === NETWORK_ROAD && roadTypeOf(n, n.segType[seg] ?? 0) === undefined) {
       return `segment ${seg} has an unknown road type`;
     }

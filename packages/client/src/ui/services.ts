@@ -76,4 +76,6 @@ export interface AppServices {
   setSound(patch: Partial<SoundSettings>): void;
   /** Moves the camera over building `id`'s lot, from the car panel's origin and destination. Nothing if the building is gone. */
   showBuilding(id: number): void;
+  /** Moves the camera over (x, z), near enough to see `extent` metres across: the bottleneck list's entries (M5.7-03). */
+  showPlace(x: number, z: number, extent: number): void;
 }

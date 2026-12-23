@@ -2062,17 +2062,21 @@ describe("snapshots with a road network", () => {
     const beforePlants = { ...v52Shape, balance: "714476947e2e8cf3" } as SimState;
     expect(digest(serialize(beforePlants))).toBe("27568:698ca795480f59b5");
     expect(digest(serializeDetached(beforePlants))).toBe("27544:81e92f72d52827be");
-    // The daily balance's rates in traffic.json (#948) moved it again: with #947's stamp and version 52's shape put back, the bytes are main's.
-    const beforeTradeBalance = { ...v52Shape, balance: "6eb2c421ea05fe64" } as SimState;
-    expect(digest(serialize(beforeTradeBalance))).toBe("27568:67cb20f8ec63c0fb");
-    expect(digest(serializeDetached(beforeTradeBalance))).toBe("27544:6aa5f644c5602031");
+    // Auto's tunnel depth, bridge height and land bridge price (#967) moved it again.
+    const beforeAutoLevel = { ...v52Shape, balance: "6eb2c421ea05fe64" } as SimState;
+    expect(digest(serialize(beforeAutoLevel))).toBe("27568:67cb20f8ec63c0fb");
+    expect(digest(serializeDetached(beforeAutoLevel))).toBe("27544:6aa5f644c5602031");
+    // The daily balance's rates in traffic.json (#948) moved it again: with #967's stamp and version 52's shape put back, the bytes are main's.
+    const beforeTradeBalance = { ...v52Shape, balance: "a882eb365ba4f4b3" } as SimState;
+    expect(digest(serialize(beforeTradeBalance))).toBe("27568:05d7cb0c27f03a6d");
+    expect(digest(serializeDetached(beforeTradeBalance))).toBe("27544:86b7214c6b6fdfbf");
     // The grower's margin in buildings.json and the kind built last, version 54 (#948), moved it again: with the daily balance's stamp and version 53's shape put back, the bytes are those of the balance's first half.
-    const beforeIndustryKind = { ...withoutLastIndustry(withTypes, 53), balance: "38560943b2ca5c58" } as SimState;
-    expect(digest(serialize(beforeIndustryKind))).toBe("28224:fb93b242d1da974e");
-    expect(digest(serializeDetached(beforeIndustryKind))).toBe("28200:c459bd572e8c28b2");
+    const beforeIndustryKind = { ...withoutLastIndustry(withTypes, 53), balance: "218eef20ae7bd615" } as SimState;
+    expect(digest(serialize(beforeIndustryKind))).toBe("28224:a97d78ad0045285f");
+    expect(digest(serializeDetached(beforeIndustryKind))).toBe("28200:8abc84ce8727a962");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("28272:4a8b0f30102bba2b");
-    expect(digest(serializeDetached(withTypes))).toBe("28248:3081a77f8f768d23");
+    expect(digest(serialize(withTypes))).toBe("28272:2810330f0fe06f0e");
+    expect(digest(serializeDetached(withTypes))).toBe("28248:0bb502ac6907b6aa");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

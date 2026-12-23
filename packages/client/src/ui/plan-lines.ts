@@ -14,6 +14,8 @@ import {
   ITEM_ROAD,
   ITEM_UPGRADE,
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
   LEVEL_ELEVATED_1,
   LEVEL_ELEVATED_2,
   LEVEL_TUNNEL,
@@ -47,6 +49,8 @@ export interface PlanLine {
 /** Words for a level a plan item is at. Ground says nothing. */
 const LEVEL_WORDS: Readonly<Record<number, string>> = {
   [LEVEL_BRIDGE]: "bridge",
+  [LEVEL_VIADUCT]: "bridge",
+  [LEVEL_BORE]: "tunnel",
   [LEVEL_TUNNEL]: "tunnel",
   [LEVEL_ELEVATED_1]: "elevated",
   [LEVEL_ELEVATED_2]: "elevated, upper",

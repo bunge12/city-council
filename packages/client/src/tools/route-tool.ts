@@ -11,6 +11,8 @@
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
   findRouteBetween,
   levelOffset,
   quadPoint,
@@ -128,6 +130,12 @@ function piece(net: RoadNet, seg: number, t0: number, t1: number): PreviewShape 
     const na = net.segA[seg] ?? 0;
     const nb = net.segB[seg] ?? 0;
     shape.deck = { hA: net.nodeHeight[na] ?? 0, hB: net.nodeHeight[nb] ?? 0, grade: roadTypeOf(net, seg).maxSlope };
+  } else if ((net.segLevelA[seg] === LEVEL_VIADUCT || net.segLevelA[seg] === LEVEL_BORE) && t0 === 0 && t1 === 1) {
+    const length = net.segLength[seg] ?? 0;
+    shape.profile = [
+      { s: 0, height: net.nodeHeight[net.segA[seg] ?? 0] ?? 0 },
+      { s: length, height: net.nodeHeight[net.segB[seg] ?? 0] ?? 0 },
+    ];
   } else if (isRaised(net, seg)) {
     const a = levelOffset(net.segLevelA[seg] ?? 0);
     const b = levelOffset(net.segLevelB[seg] ?? 0);

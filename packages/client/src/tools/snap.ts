@@ -53,6 +53,8 @@
 
 import {
   LEVEL_BRIDGE,
+  LEVEL_BORE,
+  LEVEL_VIADUCT,
   LEVEL_GROUND,
   NETWORKS_ROAD,
   NONE,
@@ -232,7 +234,7 @@ function wholeAt(net: RoadNet, seg: number, level: number): boolean {
  */
 function endsAt(net: RoadNet, seg: number, node: number, level: number): boolean {
   const here = (net.segA[seg] === node ? net.segLevelA[seg] : net.segLevelB[seg]) ?? LEVEL_GROUND;
-  return here === level || (level === LEVEL_GROUND && here === LEVEL_BRIDGE);
+  return here === level || (level === LEVEL_GROUND && (here === LEVEL_BRIDGE || here === LEVEL_VIADUCT || here === LEVEL_BORE));
 }
 
 /** The road segments at `node` that end there at `level`. */
@@ -287,7 +289,8 @@ function nearestRoadNode(net: RoadNet, x: number, z: number, r: number, skip: nu
   let bestD2 = r * r;
   const seen = new Set<number>();
   // A ground road also joins a bridge's bank node, as the sim joins it.
-  const bridges = level === LEVEL_GROUND ? roadSegmentsNear(net, x, z, r, LEVEL_BRIDGE) : [];
+  // And the end nodes of a bridge or tunnel on an even grade (#967).
+  const bridges = level === LEVEL_GROUND ? [LEVEL_BRIDGE, LEVEL_VIADUCT, LEVEL_BORE].flatMap((l) => roadSegmentsNear(net, x, z, r, l)) : [];
   for (const seg of [...roadSegmentsNear(net, x, z, r, level), ...bridges]) {
     for (const node of [net.segA[seg] ?? NONE, net.segB[seg] ?? NONE]) {
       if (node === skip || seen.has(node) || !liveNode(net, node) || !endsAt(net, seg, node, level)) continue;

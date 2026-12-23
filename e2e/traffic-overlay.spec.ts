@@ -32,7 +32,7 @@ declare const window: {
     mirror: { state: { roads: { segFlags: ArrayLike<number> } } | null; segmentWays(seg: number, period: number): { dir: number; volume: number | null; capacity: number }[] };
     view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
     camera: Promise<{
-      rig: { setPose(position: Vec3, target: Vec3): void };
+      rig: { setPose(position: Vec3, target: Vec3): void; pose: { target: { x: number; z: number }; distance: number } };
       project(x: number, y: number, z: number): { x: number; y: number };
     }>;
   };
@@ -347,4 +347,121 @@ test("a road near a step keeps one colour over several game days, and the readou
   expect(volume).toBeGreaterThan(0);
   expect(await readout.getAttribute("data-days")).toBe(String(TRAFFIC_SCALE.average.days));
   await attach(page, testInfo, "7 the readout over a road near a step: today's figure and the average");
+});
+
+// M5.7-03: the bottleneck list. Opened from the legend on the traffic town
+// after a game day, it lists the avenue between the two districts first,
+// northbound, in the morning peak. A click on it moves the camera over the
+// stretch and marks it on the map. The list stays as it was while another
+// day lands, until its refresh button is pressed, and closing it takes the
+// mark away. The evening peak lists the avenue southbound instead.
+test("the bottleneck list finds the overloaded avenue first, moves the camera to it and marks it", async ({ page }, testInfo) => {
+  const { bytes, state, avenue } = trafficTownFile();
+  const north = northboundOf(state, avenue);
+  await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Traffic town", timeout: 120_000 });
+  const before = await page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1));
+  await page.evaluate((steps) => window.cityCouncil.advance(steps), TIME_BALANCE.ticksPerDay);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1))).toBeGreaterThan(before);
+  // Somewhere away from the avenue, so the click has to move the camera.
+  const mid = middleOf(state, avenue);
+  await look(page, mid.x - 1500, mid.z + 1200, 900);
+  await page.keyboard.press("Digit7");
+  await expect(page.locator("#traffic-legend")).toBeVisible();
+
+  // The legend's button opens the list, by its button and from the keyboard.
+  const open = page.locator("#bottlenecks-open");
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  const list = page.locator("#bottleneck-list");
+  await expect(list).toBeVisible();
+  await expect(list).toHaveAttribute("data-period", "0");
+  await expect(list.locator("#bottlenecks-note")).toContainText("Morning peak, over capacity on average");
+  const entries = list.locator("li");
+  expect(await entries.count()).toBeGreaterThan(0);
+  expect(await entries.count()).toBeLessThanOrEqual(20);
+  // The avenue, northbound, is the worst.
+  const first = entries.first();
+  expect(((await first.getAttribute("data-segments")) ?? "").split(",").map(Number)).toContain(avenue);
+  await expect(first).toHaveAttribute("data-bound", "northbound");
+  const segs = ((await first.getAttribute("data-segments")) ?? "").split(",").map(Number);
+  // Its direction on the avenue's own segment is the avenue's northbound one.
+  if (segs[0] === avenue) expect(Number(await first.getAttribute("data-dir"))).toBe(north);
+  expect(Number(await first.getAttribute("data-ratio"))).toBeGreaterThan(1);
+  await expect(first).toHaveText(/^Avenue, [\d.]+ k?m northbound\d+%$/);
+  // Worst first: no entry after it scores more, by its ratio past capacity times its length.
+  const scores = await entries.evaluateAll((li) => li.map((l) => (Number(l.getAttribute("data-ratio")) - 1) * Number(l.getAttribute("data-length"))));
+  for (let i = 1; i < scores.length; i++) expect(scores[i] ?? 0).toBeLessThanOrEqual((scores[i - 1] ?? 0) + 1);
+  const ms = Number(await list.getAttribute("data-ms"));
+  await page.mouse.move(5, 400);
+  await frames(page, 4);
+  await attach(page, testInfo, "8 the bottleneck list, morning peak");
+
+  // A click on it: the camera goes over the stretch, and the stretch is marked on the map, on its northbound side.
+  await expect.poll(() => page.evaluate(() => document.body.dataset["bottleneckMarked"] ?? "")).toBe("");
+  await first.locator("button").click();
+  await expect(first.locator("button")).toHaveAttribute("aria-pressed", "true");
+  const cx = Number(await first.getAttribute("data-x"));
+  const cz = Number(await first.getAttribute("data-z"));
+  const target = await page.evaluate(async () => (await window.cityCouncil.camera).rig.pose.target);
+  expect(Math.hypot(target.x - cx, target.z - cz)).toBeLessThan(2);
+  expect(Math.hypot(target.x - mid.x, target.z - mid.z)).toBeLessThan(800);
+  await expect.poll(() => page.evaluate(() => document.body.dataset["bottleneckMarked"] ?? "")).toBe(segs.join(","));
+  await page.waitForFunction(() => document.body.dataset["buildingsPending"] === "0", null, { timeout: 120_000 });
+  await page.mouse.move(5, 400);
+  await frames(page, 4);
+  await attach(page, testInfo, "9 the avenue picked: the camera over it and the stretch marked");
+
+  // Another day lands: the list stays as it was until refresh is pressed.
+  const tick = await list.getAttribute("data-tick");
+  const landed = await page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1));
+  await page.evaluate((steps) => window.cityCouncil.advance(steps), TIME_BALANCE.ticksPerDay);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1))).toBeGreaterThan(landed);
+  await frames(page, 4);
+  await expect(list).toHaveAttribute("data-tick", tick ?? "");
+  await expect(first.locator("button")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#bottlenecks-refresh").click();
+  await expect(list).not.toHaveAttribute("data-tick", tick ?? "");
+  // A fresh list has nothing picked, and the mark goes with the pick.
+  await expect(list.locator("button[aria-pressed=true]")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.body.dataset["bottleneckMarked"] ?? "")).toBe("");
+  expect(((await entries.first().getAttribute("data-segments")) ?? "").split(",").map(Number)).toContain(avenue);
+
+  // The evening peak: the list is drawn up again for it, and the avenue, if listed, is listed southbound.
+  await page.locator("#traffic-period-2").click();
+  await expect(list).toHaveAttribute("data-period", "2");
+  await expect(list.locator("#bottlenecks-note, #bottlenecks-empty")).toContainText(/evening peak/i);
+  const evening = await entries.evaluateAll((li) => li.map((l) => ({ segs: (l.getAttribute("data-segments") ?? "").split(",").map(Number), bound: l.getAttribute("data-bound") })));
+  for (const e of evening) if (e.segs.includes(avenue)) expect(e.bound).toBe("southbound");
+
+  // At night few drive: a list with no entry says so.
+  await page.locator("#traffic-period-3").click();
+  await expect(list).toHaveAttribute("data-period", "3");
+  if ((await list.getAttribute("data-entries")) === "0") await expect(list.locator("#bottlenecks-empty")).toHaveText("No road is over capacity in the night.");
+  else await expect(list.locator("#bottlenecks-note")).toContainText("Night, over capacity");
+
+  // Picked again and closed: the list and its mark go away, and the button says so.
+  await page.locator("#traffic-period-0").click();
+  await expect(list).toHaveAttribute("data-period", "0");
+  await entries.first().locator("button").click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset["bottleneckMarked"] ?? "")).not.toBe("");
+  await list.locator(".close").click();
+  await expect(list).toHaveCount(0);
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => page.evaluate(() => document.body.dataset["bottleneckMarked"] ?? "")).toBe("");
+  // Escape closes the list before the overlay, and hands focus back to its button.
+  await open.click();
+  await expect(list).toBeVisible();
+  await entries.first().locator("button").focus();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(page.locator("#traffic-legend")).toBeVisible();
+  await expect(open).toBeFocused();
+  // Turning the overlay off closes it too.
+  await open.click();
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Digit7");
+  await expect(list).toHaveCount(0);
+  await testInfo.attach("bottleneck list drawn up, ms", { body: JSON.stringify({ ms }), contentType: "application/json" });
 });
