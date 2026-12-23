@@ -49,12 +49,32 @@
 // - An office pays the office rate on its output, its office jobs filled
 //   times `outputPerJob.office`, as in M4.
 // - A factory pays the industrial rate on its output, its jobs filled times
-//   `outputPerJob.industrial`, only while its road reaches an outside
-//   connection, read on the visit, and cut by its zone's freight delay: the
+//   `outputPerJob.industrial`, cut by its zone's freight delay: the
 //   freight's time on its routes over their free-flow time. Up to
 //   `freightDelayThreshold` in economy.json nothing is cut; past it the
 //   output is the threshold over the delay, so freight twice as slow as the
-//   threshold ships half.
+//   threshold ships half. A materials plant pays the same way.
+//
+// The daily balance (M5.7-06, traffic/trade.ts) cuts what the chain earns
+// (M5.7-14, PRD "What it does to money and demand"), read by traffic zone
+// from the last balance in state:
+//
+// - A factory's output is cut by `importCut.factory` times the share of its
+//   zone's raw materials that came from outside the city, and a shop's
+//   sales, a mixed building's included, by `importCut.shop` times the share
+//   of its zone's goods that did. A need nothing met, in a zone whose road
+//   reaches no outside connection, counts as imported, so cutting the road
+//   to the outside never raises what a building earns. A plant takes
+//   nothing in and is not cut.
+// - Exports earn what output earns. A factory or a plant whose road reaches
+//   an outside connection, read on the visit, sells all it makes: what the
+//   city does not take leaves by the connection. One whose road reaches
+//   none earns only on the share of what its zone made that takers in the
+//   city took, and what nothing took earns nothing, so a factory cut off
+//   earns on what local shops take, from the visit after the cut. Before any
+//   balance landed, and where the balance has nothing made in its zone, a
+//   building that grew since, it earns nothing while cut off, as a factory
+//   did before M5.7.
 //
 // A workplace nobody works in pays nothing. A mixed building pays the
 // residential and commercial rates (M4.md): the commercial rate on its
@@ -73,6 +93,7 @@ import { DEMAND_BALANCE } from "../demand/balance";
 import { spendingPower } from "../demand/demand";
 import { zoneFreightDelay, type TrafficState } from "../traffic/traffic";
 import { NO_ZONE, TRAFFIC_ZONES, buildingTrafficZone, trafficZoneAt } from "../traffic/zones";
+import { tradeIndex, type TradeGood } from "../traffic/trade-figures";
 import { NO_BUILDING, buildingChunks, lotCentres } from "../buildings/where";
 import { buildingValues } from "../landvalue/land-value";
 import { roadReaches } from "../pops/room";
@@ -111,8 +132,14 @@ export interface BusinessTaxTerms {
   salesPerJob: number;
   /** The share of its output a factory's freight delay leaves it, from 0 to 1 (`freightOutputShare`). */
   freightShare: number;
-  /** Whether the building's road reaches an outside connection, which a factory needs to pay. */
+  /** Whether the building's road reaches an outside connection, which a factory or plant needs to pay where the balance does not say what it sold. */
   reachesOutside: boolean;
+  /** Of the raw materials its zone's factories needed, the share from outside the city, from 0 to 1 (`outsideShare`). 0 for a plant. */
+  materialsShare: number;
+  /** Of the goods its zone's shops needed, the share from outside the city, from 0 to 1 (`outsideShare`). */
+  goodsShare: number;
+  /** Of what a factory or plant's zone made, the share that was taken, from 0 to 1 (`soldShare`). */
+  soldShare: number;
 }
 
 /**
@@ -184,6 +211,38 @@ export function shopJobsByZone(state: SimState): Float64Array {
   return out;
 }
 
+/**
+ * Of thing `good` that the buildings of traffic zone `zone` needed in the
+ * last daily balance, the share that came from outside the city: imported,
+ * or unmet in a zone whose road reaches no outside connection, which costs
+ * what an import costs (M5.7-14). 0 for a zone that needed none, and before
+ * any balance landed.
+ */
+export function outsideShare(traffic: Readonly<TrafficState>, zone: number, good: TradeGood): number {
+  if (zone === NO_ZONE || traffic.trade.length === 0) return 0;
+  const need = traffic.trade[tradeIndex(zone, good, "need")] ?? 0;
+  if (!(need > 0)) return 0;
+  const outside = (traffic.trade[tradeIndex(zone, good, "imported")] ?? 0) + (traffic.trade[tradeIndex(zone, good, "unmet")] ?? 0);
+  return outside >= need ? 1 : outside / need;
+}
+
+/**
+ * The share of what a building making thing `good` in traffic zone `zone`
+ * sells (M5.7-14): all of it while its road reaches an outside connection
+ * (`reachesOutside`), since what the city does not take is exported, and
+ * otherwise the share of what the zone made in the last daily balance that
+ * takers in the city took. 0 for a building cut off where the balance has
+ * nothing made in its zone, and before any balance landed.
+ */
+export function soldShare(traffic: Readonly<TrafficState>, zone: number, good: TradeGood, reachesOutside: boolean): number {
+  if (reachesOutside) return 1;
+  if (zone === NO_ZONE || traffic.trade.length === 0) return 0;
+  const made = traffic.trade[tradeIndex(zone, good, "made")] ?? 0;
+  if (!(made > 0)) return 0;
+  const supplied = traffic.trade[tradeIndex(zone, good, "supplied")] ?? 0;
+  return supplied >= made ? 1 : supplied <= 0 ? 0 : supplied / made;
+}
+
 /** The share of its output a factory makes with freight `delay` times as slow as at free flow: all of it up to `freightDelayThreshold`, then the threshold over the delay. */
 export function freightOutputShare(delay: number): number {
   const threshold = ECONOMY.business.freightDelayThreshold;
@@ -220,30 +279,53 @@ export function buildingFreightDelay(state: SimState, id: number): number {
   return zone === NO_ZONE ? 1 : zoneFreightDelay(state.traffic, zone);
 }
 
-/** Sets `terms.salesPerJob` and `terms.freightShare` for live building `id` from its traffic zone's figures, for its jobs `filled`: only what they need is looked up. */
+/**
+ * Sets the activity terms for live building `id` from its traffic zone's
+ * figures, for its jobs `filled`: its shops' sales a job and the share of
+ * their goods imported, and its factory's or plant's freight share, the
+ * share of its raw materials imported and the share of what it made that
+ * sold. `terms.reachesOutside` is read as set. Only what the jobs need is
+ * looked up.
+ */
 export function setActivityTerms(state: SimState, id: number, filled: Readonly<JobsFilled>, terms: BusinessTaxTerms, where: LotsWhere): void {
   terms.salesPerJob = 0;
   terms.freightShare = 1;
+  terms.goodsShare = 0;
+  terms.materialsShare = 0;
+  terms.soldShare = terms.reachesOutside ? 1 : 0;
   if (filled.commercial <= 0 && filled.industrial <= 0) return;
   const zone = zoneOfLot(where, id);
-  if (filled.commercial > 0) terms.salesPerJob = shopSalesPerJob(state.traffic, zone, terms.spending);
-  if (filled.industrial > 0 && zone !== NO_ZONE) terms.freightShare = freightOutputShare(zoneFreightDelay(state.traffic, zone));
+  if (filled.commercial > 0) {
+    terms.salesPerJob = shopSalesPerJob(state.traffic, zone, terms.spending);
+    terms.goodsShare = outsideShare(state.traffic, zone, "goods");
+  }
+  if (filled.industrial > 0 && zone !== NO_ZONE) {
+    terms.freightShare = freightOutputShare(zoneFreightDelay(state.traffic, zone));
+    const plant = BUILDING_TYPES[state.buildings.type[id] ?? 0]?.makes === "materials";
+    terms.soldShare = soldShare(state.traffic, zone, plant ? "materials" : "goods", terms.reachesOutside);
+    if (!plant) terms.materialsShare = outsideShare(state.traffic, zone, "materials");
+  }
 }
 
 /**
  * The yearly business tax, in whole dollars, of a building of `type` with
  * `filled` jobs filled, into `out` at the commercial, office and industrial
  * places; the residential place is left alone. A shop pays the commercial
- * rate on its sales, an office the office rate on its output, and a factory
- * the industrial rate on its output, cut by its freight's delay, while its
- * road reaches outside. A mixed building pays the commercial rate on all of
- * it, onto the commercial line.
+ * rate on its sales, cut on the goods it imports, an office the office rate
+ * on its output, and a factory or plant the industrial rate on its output,
+ * cut by its freight's delay and on what it did not sell, and a factory on
+ * the raw materials it imports (M5.7-14). A mixed building pays the
+ * commercial rate on all of it, onto the commercial line. Without
+ * `imports`, nothing is cut for imports: what the building would pay if
+ * its zone's needs were all met in the city.
  */
-export function businessTaxOf(type: Pick<BuildingType, "zone">, filled: JobsFilled, terms: BusinessTaxTerms, out: TaxByLine = [0, 0, 0, 0]): TaxByLine {
+export function businessTaxOf(type: Pick<BuildingType, "zone" | "makes">, filled: JobsFilled, terms: BusinessTaxTerms, out: TaxByLine = [0, 0, 0, 0], imports = true): TaxByLine {
   const b = ECONOMY.business;
-  const sales = filled.commercial * terms.salesPerJob;
+  const shopCut = imports ? 1 - b.importCut.shop * terms.goodsShare : 1;
+  const factoryCut = imports && type.makes !== "materials" ? 1 - b.importCut.factory * terms.materialsShare : 1;
+  const sales = filled.commercial * terms.salesPerJob * shopCut;
   const officeOutput = filled.office * b.outputPerJob.office;
-  const factoryOutput = terms.reachesOutside ? filled.industrial * b.outputPerJob.industrial * terms.freightShare : 0;
+  const factoryOutput = filled.industrial > 0 ? filled.industrial * b.outputPerJob.industrial * terms.freightShare * terms.soldShare * factoryCut : 0;
   const rates = terms.rates;
   if (type.zone === "mixed") {
     out[COMMERCIAL] = Math.floor((sales + officeOutput + factoryOutput) * (rates[COMMERCIAL] ?? 0));
@@ -290,7 +372,7 @@ export function buildingTaxByLine(state: SimState, id: number, out: TaxByLine = 
   const filled = jobsFilled ? jobsFilled(id) : (popIndexOf(state).filled[id] ?? 0);
   if (filled > 0) {
     const kinds = kindsOf(b.type[id] ?? 0, filled) ?? NO_JOBS;
-    const terms: BusinessTaxTerms = { rates, spending: residentsSpending(state.stats.totals), salesPerJob: 0, freightShare: 1, reachesOutside: roadReaches(state, outsideReachByNode(state), id) };
+    const terms = buildingTerms(state, id);
     setActivityTerms(state, id, kinds, terms, lotsWhere(state));
     businessTaxOf(type, kinds, terms, out);
   }
@@ -299,6 +381,45 @@ export function buildingTaxByLine(state: SimState, id: number, out: TaxByLine = 
     out[RESIDENTIAL] = residentialTaxOf(type, b.residents[id] ?? 0, lotJobs(b, id), land, rates[RESIDENTIAL] ?? 0);
   }
   return out;
+}
+
+/** The business tax terms of building `id` as the readout reads them: the city's rates and spending, and whether its road reaches outside. The activity terms are set by `setActivityTerms`. */
+function buildingTerms(state: SimState, id: number): BusinessTaxTerms {
+  return {
+    rates: state.budget.taxRates,
+    spending: residentsSpending(state.stats.totals),
+    salesPerJob: 0,
+    freightShare: 1,
+    reachesOutside: roadReaches(state, outsideReachByNode(state), id),
+    materialsShare: 0,
+    goodsShare: 0,
+    soldShare: 0,
+  };
+}
+
+/**
+ * What the imports take from building `id`'s tax a year, whole dollars
+ * (M5.7-14): its business tax if its zone's raw materials and goods were
+ * all met in the city, less what it pays. 0 for a building that takes
+ * nothing from the chain or whose zone imports nothing, and before any
+ * balance landed. `jobsFilled` as `buildingTaxByLine`'s. For the hover
+ * readout.
+ */
+export function buildingImportCut(state: SimState, id: number, jobsFilled?: JobsFilledIn): number {
+  const b = state.buildings;
+  if (!mayPay(b.flags[id] ?? 0) || state.traffic.trade.length === 0) return 0;
+  const type = BUILDING_TYPES[b.type[id] ?? 0];
+  if (!type?.takes) return 0;
+  const filled = jobsFilled ? jobsFilled(id) : (popIndexOf(state).filled[id] ?? 0);
+  if (filled <= 0) return 0;
+  const kinds = kindsOf(b.type[id] ?? 0, filled) ?? NO_JOBS;
+  const terms = buildingTerms(state, id);
+  setActivityTerms(state, id, kinds, terms, lotsWhere(state));
+  if (terms.goodsShare === 0 && terms.materialsShare === 0) return 0;
+  const paid = businessTaxOf(type, kinds, terms, [0, 0, 0, 0]);
+  const whole = businessTaxOf(type, kinds, terms, [0, 0, 0, 0], false);
+  const took = whole[1] + whole[2] + whole[3] - (paid[1] + paid[2] + paid[3]);
+  return took > 0 ? took : 0;
 }
 
 /** What building `id` pays a year in tax on every line together, in whole dollars (`buildingTaxByLine`). */
@@ -347,7 +468,7 @@ const homes: number[] = [];
 let landValues = new Float64Array(0);
 const yearly: TaxByLine = [0, 0, 0, 0];
 const due: TaxByLine = [0, 0, 0, 0];
-const sweepTerms: BusinessTaxTerms = { rates: [], spending: 0, salesPerJob: 0, freightShare: 1, reachesOutside: false };
+const sweepTerms: BusinessTaxTerms = { rates: [], spending: 0, salesPerJob: 0, freightShare: 1, reachesOutside: false, materialsShare: 0, goodsShare: 0, soldShare: 0 };
 
 /**
  * The tax system's work for one tick: each building of the day's slice

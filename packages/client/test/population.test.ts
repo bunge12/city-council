@@ -353,7 +353,7 @@ describe("the top bar's tooltips", () => {
   it("lists what pushes a bar up and down in plain words, ups first", () => {
     expect(partLines("residential", { openJobs: 40.2, unemployment: -15.4, satisfaction: 0.3, outsidePull: 0 })).toEqual(["Open jobs +40", "Unemployment -15"]);
     expect(partLines("residential", { unemployment: -15, openJobs: 40, outsidePull: 25 })).toEqual(["Open jobs +40", "Newcomers from outside +25", "Unemployment -15"]);
-    expect(partLines("industrial", { unemployedWorkers: 30, goodsNeeded: 0, openOfficeJobs: 0, outsideRoute: -30 })).toEqual(["Unemployed workers +30", "No road to an outside connection -30"]);
+    expect(partLines("industrial", { unemployedWorkers: 30, imports: 0, openOfficeJobs: 0, outsideRoute: -30 })).toEqual(["Unemployed workers +30", "No road to an outside connection -30"]);
   });
 
   it("gives the bar's name and value first, and says so when nothing pushes it", () => {
@@ -389,8 +389,8 @@ describe("the top bar's tooltips", () => {
   });
 
   it("lays the tooltip out a part a line, then the total under them", () => {
-    expect(demandTip("industrial", 7, { goodsNeeded: 32, openOfficeJobs: -5, jobsOpen: -21 })).toEqual({
-      parts: ["Goods shops need +32", "Open office jobs -5", "Factory jobs still open -21"],
+    expect(demandTip("industrial", 7, { imports: 32, openOfficeJobs: -5, jobsOpen: -21 })).toEqual({
+      parts: ["Goods and raw materials imported +32", "Open office jobs -5", "Factory jobs still open -21"],
       total: "Industrial demand +7",
       waiting: null,
     });

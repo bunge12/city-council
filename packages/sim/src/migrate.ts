@@ -324,7 +324,43 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // city saved before has grown its industry by a draw: it starts at a
   // factory, which a city with no balance landed builds too.
   53: (old) => ({ ...old, version: 54, lastIndustry: "factory" }),
+  // Version 55 (M5.7-14, #956) replaces the industrial bar's `goodsNeeded`
+  // part, which counted factory jobs against shop jobs, with `imports`,
+  // which reads what the city brings in from outside. The old part goes,
+  // the bar's value with it, and the new one starts at nothing and moves
+  // toward its target a day at a time, as every part does. Opening such a
+  // save says once that its factories now import (`TRADE_COSTS_VERSION`).
+  54: (old) => ({ ...old, version: 55, demand: demandWithImports(old["demand"]) }),
 };
+
+/**
+ * The snapshot version from which imports cost a share of what factories and
+ * shops earn (M5.7-14). A city saved before it is told so once, when it is
+ * first opened (`Snapshot.savedBeforeImportCosts`): saved again, it is at
+ * this version or later.
+ */
+export const TRADE_COSTS_VERSION = 55;
+
+/** Version 54 demand bars with the industrial bar's `goodsNeeded` part replaced by `imports`, at 0, in `DEMAND_PARTS` order, and the bar's value the sum of what is left. */
+function demandWithImports(value: unknown): Record<string, unknown> {
+  const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
+  const industrial = demand["industrial"] as { value: number; parts: Record<string, number> };
+  const parts: Record<string, number> = {};
+  for (const name of DEMAND_PARTS.industrial) parts[name] = name === "imports" ? 0 : (industrial.parts[name] ?? 0);
+  // The route and waiting parts took away what the others added with
+  // `goodsNeeded` in them: each takes away no more than what is left, as
+  // the demand system would have them, so the bar does not sit below zero
+  // for the weeks those parts take to move.
+  let others = 0;
+  for (const name of DEMAND_PARTS.industrial) if (name !== "outsideRoute" && name !== "jobsOpen") others += parts[name] ?? 0;
+  const route = parts["outsideRoute"] ?? 0;
+  if (route < 0) parts["outsideRoute"] = others > 0 ? -others : 0;
+  const above = others + (parts["outsideRoute"] ?? 0);
+  const waiting = parts["jobsOpen"] ?? 0;
+  parts["jobsOpen"] = waiting < 0 ? (above > 0 ? Math.max(waiting, -above) : 0) : 0;
+  const sum = above + (parts["jobsOpen"] ?? 0);
+  return { ...demand, industrial: { value: sum > 100 ? 100 : sum < -100 ? -100 : sum, parts } };
+}
 
 /**
  * `value`, an object, without `keys`. A migration before version 53 ran

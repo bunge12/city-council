@@ -221,4 +221,8 @@ describe("the hover readout's money line (M4-16)", () => {
   it("gives the value alone where the tax is not known", () => {
     expect(moneyLine(b, { people: 2 })).toBe(`Value ${formatMoneyShort(412_000)}`);
   });
+  it("says what imports took from a factory's or a shop's tax, and nothing when they took nothing (M5.7-14)", () => {
+    expect(moneyLine(b, { people: 0, tax: 3100, importCut: 900 })).toBe(`Value ${formatMoneyShort(412_000)} · Tax ${formatMoneyShort(3100)} a year, imports took ${formatMoneyShort(900)}`);
+    expect(moneyLine(b, { people: 0, tax: 3100, importCut: 0 })).toBe(`Value ${formatMoneyShort(412_000)} · Tax ${formatMoneyShort(3100)} a year`);
+  });
 });
