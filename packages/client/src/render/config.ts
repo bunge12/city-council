@@ -684,6 +684,8 @@ export const ROAD_LOOK = {
   wheels: { lane: 3, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
   /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
   tint: 0.3,
+  /** Peak-to-peak variation in linear asphalt brightness over the wear grid (about 22 m). */
+  asphaltToneRange: 0.32,
   /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */
   roughness: { asphalt: 0.62, tar: 0.45 },
   /**
