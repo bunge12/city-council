@@ -23,7 +23,7 @@
 //
 // A model is one of a type's generator variants at one lot width, built by
 // the theme (theme/). The sim's variant number picks the variant and the
-// building's id picks its wall, roof and trim colours (building-tint.ts), so
+// id, map seed and lot centre pick its colours (building-tint.ts), so
 // neither depends on this page. A model is built the first time a building
 // needs it, since its simplified copy is what the simple form draws. A lot deeper or
 // shallower than the model's, or bent on a curve, stretches the model back
@@ -1211,7 +1211,7 @@ function zeroStats(): Record<BuildingForm, FormStats> {
   return { full: { chunks: 0, buildings: 0, meshes: 0 }, simple: { chunks: 0, buildings: 0, meshes: 0 }, box: { chunks: 0, buildings: 0, meshes: 0 }, flat: { chunks: 0, buildings: 0, meshes: 0 } };
 }
 
-export function createBuildingLayer(parent: Object3D, source: BuildingSource, theme: Theme, height: (x: number, z: number) => number): BuildingLayer {
+export function createBuildingLayer(parent: Object3D, source: BuildingSource, theme: Theme, height: (x: number, z: number) => number, seed = 0): BuildingLayer {
   const root = stillGroup();
   root.name = "buildings";
   parent.add(root);
@@ -1757,7 +1757,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const look = lookOf(info);
     const model = modelFor(info, look.model);
     const palette = theme.palette(typeIdOf(info));
-    const tint = tintFor(info.id, palette);
+    const tint = tintFor(info.id, palette, place, seed);
     const corners = info.corners ? [...info.corners] : [];
     const lots = cornerChunks(corners);
     fileLot(info.id, lots);
