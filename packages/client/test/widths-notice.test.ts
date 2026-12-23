@@ -23,10 +23,10 @@ describe("importsNotice (M5.7-14)", () => {
     expect(openingNotice(0, false)).toBeNull();
   });
 
-  it("says the factories import their raw materials until plants grow, and what imports cost", () => {
+  it("says imports now cost shops and factories, and that zoning industry makes things at home", () => {
     const note = importsNotice(true);
-    expect(note).toContain("import their raw materials until plants grow");
-    expect(note).toContain("imports take a share of what a factory or a shop earns");
+    expect(note).toContain("Imports now cost money");
+    expect(note).toContain("its shops and factories pay less tax");
     expect(openingNotice(0, true)).toBe(note);
   });
 

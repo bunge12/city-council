@@ -346,12 +346,19 @@ function demandWithImports(value: unknown): Record<string, unknown> {
   const demand = value as Record<string, { value: number; parts: Record<string, number> }>;
   const industrial = demand["industrial"] as { value: number; parts: Record<string, number> };
   const parts: Record<string, number> = {};
-  let sum = 0;
-  for (const name of DEMAND_PARTS.industrial) {
-    const part = name === "imports" ? 0 : (industrial.parts[name] ?? 0);
-    parts[name] = part;
-    sum += part;
-  }
+  for (const name of DEMAND_PARTS.industrial) parts[name] = name === "imports" ? 0 : (industrial.parts[name] ?? 0);
+  // The route and waiting parts took away what the others added with
+  // `goodsNeeded` in them: each takes away no more than what is left, as
+  // the demand system would have them, so the bar does not sit below zero
+  // for the weeks those parts take to move.
+  let others = 0;
+  for (const name of DEMAND_PARTS.industrial) if (name !== "outsideRoute" && name !== "jobsOpen") others += parts[name] ?? 0;
+  const route = parts["outsideRoute"] ?? 0;
+  if (route < 0) parts["outsideRoute"] = others > 0 ? -others : 0;
+  const above = others + (parts["outsideRoute"] ?? 0);
+  const waiting = parts["jobsOpen"] ?? 0;
+  parts["jobsOpen"] = waiting < 0 ? (above > 0 ? Math.max(waiting, -above) : 0) : 0;
+  const sum = above + (parts["jobsOpen"] ?? 0);
   return { ...demand, industrial: { value: sum > 100 ? 100 : sum < -100 ? -100 : sum, parts } };
 }
 

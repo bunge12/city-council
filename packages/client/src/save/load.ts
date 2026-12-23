@@ -52,16 +52,15 @@ export function widthsNotice(removed: number): string | null {
 }
 
 /**
- * What the player is told when a city with industry saved before imports
+ * What the player is told when a city with shops or industry saved before imports
  * cost money (M5.7-14) opens for the first time since, or null. It saves
  * at the new version, so it is said once.
  */
 export function importsNotice(savedBefore: boolean): string | null {
   if (!savedBefore) return null;
   return (
-    "Factories now need raw materials, which materials plants make. " +
-    "This city was saved before it had any plants, so its factories import their raw materials until plants grow, " +
-    "and imports take a share of what a factory or a shop earns. Zone more industry to grow plants."
+    "Imports now cost money: a shop earns less on goods its city's factories did not make, and a factory on raw materials no materials plant in the city made. " +
+    "This city was saved before, so until enough plants and factories grow it imports what it needs, and its shops and factories pay less tax. Zone more industry to make it at home."
   );
 }
 

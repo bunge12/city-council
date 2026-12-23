@@ -351,6 +351,33 @@ const SEED_WITH_FLAT_GROUND = 2026;
 // every one of them until #478 turned it on.
 afterAll(assignmentOff());
 
+describe("the version 55 migration (#956)", () => {
+  const v54 = (parts: Record<string, number>) => {
+    const zero = { value: 0, parts: {} };
+    const value = Object.values(parts).reduce((a, b) => a + b, 0);
+    return { version: 54, demand: { residential: zero, commercial: zero, office: zero, industrial: { value, parts } } };
+  };
+  const base = { unemployedWorkers: 30, goodsNeeded: 20, openOfficeJobs: 0, freightDelay: 0, tax: 0 };
+
+  it("puts imports at 0 where goodsNeeded was, and the route part takes away no more than is left, so the bar stays at 0 with no road out", () => {
+    const state = migrateState(v54({ ...base, outsideRoute: -50, jobsOpen: 0 }) as never);
+    const industrial = state.demand.industrial;
+    expect(Object.keys(industrial.parts)).toEqual(["unemployedWorkers", "imports", "openOfficeJobs", "freightDelay", "tax", "outsideRoute", "jobsOpen"]);
+    expect(industrial.parts["imports"]).toBe(0);
+    expect(industrial.parts["outsideRoute"]).toBe(-30);
+    expect(industrial.value).toBe(0);
+  });
+
+  it("holds the waiting part to what the other parts add, so the bar never reads below 0 for it", () => {
+    const state = migrateState(v54({ ...base, outsideRoute: 0, jobsOpen: -45 }) as never);
+    expect(state.demand.industrial.parts["jobsOpen"]).toBe(-30);
+    expect(state.demand.industrial.value).toBe(0);
+    const partly = migrateState(v54({ ...base, outsideRoute: 0, jobsOpen: -10 }) as never);
+    expect(partly.demand.industrial.parts["jobsOpen"]).toBe(-10);
+    expect(partly.demand.industrial.value).toBe(20);
+  });
+});
+
 describe("migrateState", () => {
   it("upgrades a version 1 state by adding an empty activity log and an empty road network", () => {
     const v1 = {
