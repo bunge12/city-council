@@ -43,6 +43,7 @@ export type Density = "balanced" | "high";
 
 // Salts that give each kind of prop its own dice from one hash.
 const SALT_TREE = 0x2b71;
+const SALT_ROW = 0x65e3;
 const SALT_KERB = 0x6c19;
 const SALT_LOT = 0x4fd3;
 
@@ -218,14 +219,23 @@ export function placeStreetProps(
     const treeAt = verge ?? (side.sidewalk > 0 ? side.kerb + P.trees.inset : null);
     const treeSpacing = P.trees.spacing[density][f.type.class] ?? 0;
     if (treeAt !== null) {
+      // A straight planting row takes its shade from the centre line, independent
+      // of the kerb, chunk, segment id and which end was drawn first. Orient
+      // every line eastward, or southward on a north-south road.
+      const sign = (f.dx || f.dz) < 0 ? -1 : 1;
+      const offset = Math.round(sign * (f.dx * f.az - f.dz * f.ax));
+      const heading = Math.round(sign * f.dz * 1000);
+      const row = cellHash(seed, offset, heading, SALT_ROW) / 4294967296;
       for (const { t, k } of stations(run, treeSpacing, 0.5, P.clear)) {
         if (near(t, run.lamps, P.trees.fromLamp) || near(t, placed, P.trees.fromLamp)) continue;
-        const { x, z, ok } = at(t, treeAt);
+        const { c, x, z, ok } = at(t, treeAt);
         if (!ok || underDeck(decks, x, z, CROWN_REACH)) continue;
         const roll = dice(cellHash(seed, run.seg, 2 * k + (run.side > 0 ? 1 : 0), SALT_TREE));
         const height = P.trees.height.least + (P.trees.height.most - P.trees.height.least) * roll();
+        // On a bend follow the local bearing, which also survives a split.
+        const shade = f.curved ? c.dx * c.dx : row;
         // Sunk a little, so its base meets the sidewalk or the grass.
-        trees.push(x, heightAt(terrain, x, z) + (verge === null ? kerbHeight : 0) - 0.1, z, height, roll() * 2 * Math.PI, roll());
+        trees.push(x, heightAt(terrain, x, z) + (verge === null ? kerbHeight : 0) - 0.1, z, height, roll() * 2 * Math.PI, shade);
       }
     }
     const slot = P.parked.kerbSlot;

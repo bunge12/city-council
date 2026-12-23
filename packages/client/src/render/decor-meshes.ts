@@ -452,8 +452,12 @@ export function createDecorLayer(
         dummy.updateMatrix();
         first.setMatrixAt(k, dummy.matrix);
         const shade = data[o + 5] ?? 0;
-        const pick = Math.min(tints.length - 1, Math.floor(treeDie(terrain.seed, x, z, SALT_TINT) * tints.length));
-        tint.set(tints[pick] ?? 0x4b6a29).multiplyScalar(1 + CANOPY_TREES.tintSpread * (2 * shade - 1));
+        // Street trees share a palette index along the row, with individual
+        // brightness. Forest and yard trees still pick their tints individually.
+        const die = treeDie(terrain.seed, x, z, SALT_TINT);
+        const pick = Math.min(tints.length - 1, Math.floor((along ? shade : die) * tints.length));
+        const brightness = along ? die : shade;
+        tint.set(tints[pick] ?? 0x4b6a29).multiplyScalar(1 + CANOPY_TREES.tintSpread * (2 * brightness - 1));
         first.setColorAt(k, tint);
       });
       first.instanceMatrix.needsUpdate = true;

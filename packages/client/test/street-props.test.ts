@@ -69,6 +69,34 @@ function points(all: StreetProps[], kind: "trees" | "hydrants" | "kerbCars"): { 
 }
 
 describe("street props along a road", () => {
+  it("keeps one foliage shade on both sides across chunks, reversal and a new junction", () => {
+    function shades(net: RoadNet, z: number) {
+      const rows = new Set<number>();
+      let chunks = 0;
+      for (const { trees } of allProps(net)) {
+        let found = false;
+        for (let i = 0; i < trees.data.length; i += DECOR_STRIDE) {
+          // Exclude the side street at the junction.
+          if (Math.abs((trees.data[i + 2] ?? 0) - z) > 16 || Math.abs((trees.data[i] ?? 0) - 4400) < 20) continue;
+          rows.add(Math.min(2, Math.floor((trees.data[i + 5] ?? 0) * 3)));
+          found = true;
+        }
+        if (found) chunks++;
+      }
+      expect(chunks).toBeGreaterThan(1);
+      expect(rows.size).toBe(1);
+      return rows;
+    }
+    const before = shades(city([[[4150, 4450], [4650, 4450], "avenue"]]), 4450);
+    expect(shades(city([[[4650, 4450], [4150, 4450], "avenue"]]), 4450)).toEqual(before);
+    const split = city([
+      [[4150, 4450], [4650, 4450], "avenue"],
+      [[4400, 4450], [4400, 4600]],
+    ]);
+    expect(shades(split, 4450)).toEqual(before);
+    expect(shades(city([[[4150, 4600], [4650, 4600], "avenue"]]), 4600)).not.toEqual(before);
+  });
+
   it("line a street on both sidewalks, trees, hydrants and none along a kerb with no room beside the traffic", () => {
     const net = city([[[4150, 4450], [4450, 4450]]]);
     const all = allProps(net);
