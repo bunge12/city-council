@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { hashState, step, type SimState } from "../src/index";
 import { BUILDING_TYPES } from "../src/buildings/balance";
-import { NO_HOME, NO_WORK, POP_ALIVE } from "../src/pops/pops";
+import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../src/pops/pops";
+import { PERIODS, TRAFFIC_BALANCE, type Period } from "../src/traffic/balance";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
-import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
+import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
 import { isRoadSegment } from "../src/traffic/traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, buildTrafficZones } from "../src/traffic/zones";
 import { assignmentOn } from "./assignment-switch";
 import { DAY, MORNING, P, grownTown, untilLanded } from "./assignment-quarter";
@@ -318,6 +319,45 @@ describe("tripPops (#489)", () => {
       if (a.ok) answers.add(a.pop.join(","));
     }
     expect(answers.size, "the pick follows the tick").toBeGreaterThan(1);
+  });
+
+  it("gives a pair's factory and office workers in each period in the proportion the trip table gives their cars (M5.7-09)", () => {
+    // Every commuter on a pair with fewer than the limit, so the pops' cars by their workplace's shares add up to the pair's commute cars.
+    const now = tripsOf(tripsInput(town));
+    const t = TRAFFIC_BALANCE.trips;
+    const share = TRAFFIC_BALANCE.periods.share;
+    const perWorker = (t.commutesPerWorker.value * CAR_UNITS) / t.peoplePerCar.values.commute;
+    let mixed = 0;
+    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+      for (let i = now.commute.first[o] ?? 0; i < (now.commute.first[o + 1] ?? 0); i++) {
+        const d = now.commute.to[i] ?? 0;
+        if (d === o) continue;
+        const kinds = new Set<boolean>();
+        let checked = true;
+        for (let period = 0; period < P; period++) {
+          const answer = tripPops(town, o, d, period, TRIP_POPS_LIMIT);
+          if (!answer.ok) throw new Error(answer.reason);
+          // A pop that also shops on the pair is listed once, maybe as a shopper: such a pair is left out.
+          if (answer.pop.length === TRIP_POPS_LIMIT || answer.trip.some((trip) => trip === TRIP_SHOPPING)) {
+            checked = false;
+            break;
+          }
+          let cars = 0;
+          answer.pop.forEach((p, k) => {
+            const shift = BUILDING_TYPES[town.buildings.type[town.pops.work[p] ?? 0] ?? 0]?.zone === "industrial";
+            kinds.add(shift);
+            const q = PERIODS[period] as Period;
+            const s = answer.trip[k] === TRIP_TO_WORK ? (shift ? share.industryCommuteOut[q] : share.commuteOut[q]) : shift ? share.industryCommuteHome[q] : share.commuteHome[q];
+            const c = workersFor(town.pops.size[p] ?? 0, town.pops.children[p] ?? 0) * perWorker * s;
+            cars += c;
+          });
+          // The table rounds a pair's cars each way once.
+          expect(Math.abs(cars - (now.commute.cars[i * P + period] ?? 0)), `${o} to ${d} in ${PERIODS[period]}`).toBeLessThanOrEqual(1);
+        }
+        if (checked && kinds.size === 2) mixed++;
+      }
+    }
+    expect(mixed, "pairs with factory and office workers on them").toBeGreaterThan(0);
   });
 
   it("refuses a count out of range", () => {

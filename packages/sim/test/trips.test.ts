@@ -96,6 +96,8 @@ function expected(state: SimState): { commute: number[]; shopping: number[]; fre
   const p = state.pops;
   const working = new Map<number, number>();
   let workers = 0;
+  // Workers in industry commute by the industry shares (M5.7-09).
+  let shiftWorkers = 0;
   let households = 0;
   let shopTrips = 0;
   const rate = [t.shoppingPerHousehold.values.low, t.shoppingPerHousehold.values.medium, t.shoppingPerHousehold.values.high];
@@ -110,6 +112,7 @@ function expected(state: SimState): { commute: number[]; shopping: number[]; fre
     if (work === NO_WORK) continue;
     const w = workersFor(size, p.children[id] ?? 0);
     workers += w;
+    if (BUILDING_TYPES[state.buildings.type[work] ?? 0]?.zone === "industrial") shiftWorkers += w;
     working.set(work, (working.get(work) ?? 0) + w);
   }
   let factoryJobs = 0;
@@ -120,9 +123,11 @@ function expected(state: SimState): { commute: number[]; shopping: number[]; fre
     if (zone === "office") officeJobs += w;
   }
   const freightTrips = factoryJobs * t.freightPerJob.values.factory + officeJobs * t.freightPerJob.values.office;
-  const commuteCars = (workers * t.commutesPerWorker.value) / t.peoplePerCar.values.commute;
+  const perWorker = t.commutesPerWorker.value / t.peoplePerCar.values.commute;
+  const dayCars = (workers - shiftWorkers) * perWorker;
+  const shiftCars = shiftWorkers * perWorker;
   return {
-    commute: PERIODS.map((q: Period) => commuteCars * (share.commuteOut[q] + share.commuteHome[q]) * CAR_UNITS),
+    commute: PERIODS.map((q: Period) => (dayCars * (share.commuteOut[q] + share.commuteHome[q]) + shiftCars * (share.industryCommuteOut[q] + share.industryCommuteHome[q])) * CAR_UNITS),
     shopping: PERIODS.map((q: Period) => (shopTrips / t.peoplePerCar.values.shopping) * share.shopping[q] * CAR_UNITS),
     freight: PERIODS.map((q: Period) => freightTrips * share.freight[q] * CAR_UNITS),
     workers,
@@ -132,17 +137,18 @@ function expected(state: SimState): { commute: number[]; shopping: number[]; fre
   };
 }
 
-/** `body` with the commute shares set to `out` and `home`, the balance put back after. */
+/** `body` with the commute shares, a factory's and a plant's too, set to `out` and `home`, the balance put back after. */
 function withCommuteShares<T>(out: Record<Period, number>, home: Record<Period, number>, body: () => T): T {
   const share = TRAFFIC_BALANCE.periods.share;
-  const was = { out: share.commuteOut, home: share.commuteHome };
+  const was = { ...share };
   share.commuteOut = out;
   share.commuteHome = home;
+  share.industryCommuteOut = out;
+  share.industryCommuteHome = home;
   try {
     return body();
   } finally {
-    share.commuteOut = was.out;
-    share.commuteHome = was.home;
+    Object.assign(share, was);
   }
 }
 

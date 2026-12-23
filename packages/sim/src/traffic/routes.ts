@@ -52,7 +52,7 @@ import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { roadTypeOf } from "../roads/types";
 import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
@@ -352,7 +352,8 @@ const SALT_SHOP = 2;
  * A pop on the pair two ways, to work and to the shops, counts once, by
  * whichever of its trips draws the higher priority. A pop commutes on the pair when its home and its workplace
  * are in the pair's zones, either way round, and the trip table has the
- * pair's commutes; it shops on the pair when its home is in the origin and
+ * pair's commutes, its cars in the period by its workplace's shares, a
+ * factory's or a plant's shifts or the day's hours (M5.7-09); it shops on the pair when its home is in the origin and
  * the table sends the origin's shoppers to the destination, its share the
  * pair's part of the origin's shopping cars. A shopper's shop is one of the
  * destination's shops with people working, picked by their number the same
@@ -450,8 +451,9 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, origins
   const { flags, home, work, size, children, wealth } = state.pops;
   const perCommute = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
   const periodName = PERIODS[period] as (typeof PERIODS)[number];
-  const outShare = B.periods.share.commuteOut[periodName] * perCommute;
-  const homeShare = B.periods.share.commuteHome[periodName] * perCommute;
+  // A pop working in an industrial building works shifts and commutes by the industry shares, as the trip table counts it (trips.ts, M5.7-09).
+  const outShare = [B.periods.share.commuteOut[periodName] * perCommute, B.periods.share.industryCommuteOut[periodName] * perCommute];
+  const homeShare = [B.periods.share.commuteHome[periodName] * perCommute, B.periods.share.industryCommuteHome[periodName] * perCommute];
   const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
   const perHousehold = B.trips.peoplePerHousehold.value;
   const buildingType = state.buildings.type;
@@ -514,8 +516,9 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, origins
           const back = commutePair.get(wz * most + hz);
           if (out !== undefined || back !== undefined) {
             const workers = workersFor(size[p] ?? 0, children[p] ?? 0);
-            if (out !== undefined) offer(out, p, TRIP_TO_WORK, workers * outShare);
-            if (back !== undefined) offer(back, p, TRIP_HOME, workers * homeShare);
+            const shift = SHIFT_WORK[buildingType[w] ?? 0] ?? 0;
+            if (out !== undefined) offer(out, p, TRIP_TO_WORK, workers * (outShare[shift] ?? 0));
+            if (back !== undefined) offer(back, p, TRIP_HOME, workers * (homeShare[shift] ?? 0));
           }
         }
       }

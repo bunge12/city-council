@@ -2055,9 +2055,13 @@ describe("snapshots with a road network", () => {
     const beforeTradeBalance = { ...v52Shape, balance: "a882eb365ba4f4b3" } as SimState;
     expect(digest(serialize(beforeTradeBalance))).toBe("27568:05d7cb0c27f03a6d");
     expect(digest(serializeDetached(beforeTradeBalance))).toBe("27544:86b7214c6b6fdfbf");
+    // Shift times for factory and plant commutes (#951) moved it again.
+    const beforeShifts = { ...withTypes, balance: "218eef20ae7bd615" } as SimState;
+    expect(digest(serialize(beforeShifts))).toBe("28224:a97d78ad0045285f");
+    expect(digest(serializeDetached(beforeShifts))).toBe("28200:8abc84ce8727a962");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("28224:a97d78ad0045285f");
-    expect(digest(serializeDetached(withTypes))).toBe("28200:8abc84ce8727a962");
+    expect(digest(serialize(withTypes))).toBe("28224:2ca51ee40b1a0519");
+    expect(digest(serializeDetached(withTypes))).toBe("28200:384f212daf0b3ef1");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

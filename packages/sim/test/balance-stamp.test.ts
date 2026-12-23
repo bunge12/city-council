@@ -93,7 +93,8 @@ describe("the balance stamp", () => {
     // #947 moved it again: what each building type makes and takes, the materials plants and their share.
     // #967 moved it again: roads.json's levels gained Auto's tunnel depth and bridge height, and levelCosts a land bridge's price.
     // #948 moved it again: the chain's rates a job in traffic.json.
-    expect(BALANCE_STAMP).toBe("218eef20ae7bd615");
+    // #951 moved it again: commute shares of their own for factory and plant jobs, their shifts.
+    expect(BALANCE_STAMP).toBe("a85df77a741cf837");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

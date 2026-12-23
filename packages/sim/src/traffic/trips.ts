@@ -15,7 +15,10 @@
 //   home's zone to its workplace's zone, `commutesPerWorker` a day, and back.
 //   The trips out spread over the periods by `periods.share.commuteOut` and
 //   the trips home by `commuteHome`, so the morning peak's commutes are the
-//   evening peak's turned round, in a different amount. Cars are workers
+//   evening peak's turned round, in a different amount. A pop working in an
+//   industrial building, a factory or a materials plant, works shifts: its
+//   trips go by `industryCommuteOut` and `industryCommuteHome` instead,
+//   with a real share at midday and at night (M5.7-09). Cars are workers
 //   over `peoplePerCar.commute`.
 // - Shopping. Each household makes `shoppingPerHousehold` trips a day by its
 //   wealth. A pop in a density 1 home, a house's, a plex's or a corner
@@ -199,6 +202,9 @@ const BUILDING_ZONE: readonly string[] = BUILDING_TYPES.map((t) => t.zone);
 
 /** By building type: 1 for a commercial or mixed building, whose workers draw shoppers and freight. */
 const SHOP = Uint8Array.from(BUILDING_ZONE, (z) => (z === "commercial" || z === "mixed" ? 1 : 0));
+
+/** By building type: 1 for an industrial building, a factory or a materials plant, whose workers commute by the industry shares (M5.7-09). */
+export const SHIFT_WORK = Uint8Array.from(BUILDING_ZONE, (z) => (z === "industrial" ? 1 : 0));
 
 /** By building type: its density. */
 const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
@@ -531,11 +537,13 @@ function addSplit(
   }
 }
 
-/** Origin-to-destination pairs with a count each, by origin, destinations ascending. */
+/** Origin-to-destination pairs with two counts each, by origin, destinations ascending. */
 interface PairCounts {
   first: Int32Array;
   to: Int32Array;
   count: Float64Array;
+  /** The part of the pair's count on shifts, apart from `count`: workers in an industrial building. */
+  shift: Float64Array;
 }
 
 /** `pairs` turned round: rows by destination, each listing its origins ascending. */
@@ -549,16 +557,18 @@ function transpose(pairs: PairCounts): PairCounts {
   const fill = first.slice(0, TRAFFIC_ZONES);
   const to = new Int32Array(pairs.to.length);
   const count = new Float64Array(pairs.to.length);
+  const shift = new Float64Array(pairs.to.length);
   for (let o = 0; o < TRAFFIC_ZONES; o++) {
     for (let k = pairs.first[o] ?? 0; k < (pairs.first[o + 1] ?? 0); k++) {
       const d = pairs.to[k] ?? 0;
       const at = fill[d] ?? 0;
       to[at] = o;
       count[at] = pairs.count[k] ?? 0;
+      shift[at] = pairs.shift[k] ?? 0;
       fill[d] = at + 1;
     }
   }
-  return { first, to, count };
+  return { first, to, count, shift };
 }
 
 /** By pop, its workers if it has a job, and by building, the people working there: what the trips and the daily balance (trade.ts) count as jobs. */
@@ -602,6 +612,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const commuteHome = new Int32Array(popFlags.length).fill(NO_ZONE);
   const commuteWork = new Int32Array(popFlags.length);
   const commuteWorkers = new Float64Array(popFlags.length);
+  const commuteShift = new Uint8Array(popFlags.length);
   const perOrigin = new Int32Array(TRAFFIC_ZONES + 1);
   let droppedWorkers = 0;
   for (let p = 0; p < popFlags.length; p++) {
@@ -619,6 +630,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     commuteHome[p] = a;
     commuteWork[p] = b;
     commuteWorkers[p] = workers;
+    commuteShift[p] = SHIFT_WORK[buildingType[work] ?? 0] ?? 0;
     perOrigin[a + 1] = (perOrigin[a + 1] ?? 0) + 1;
   }
   for (let z = 0; z < TRAFFIC_ZONES; z++) perOrigin[z + 1] = (perOrigin[z] ?? 0) + (perOrigin[z + 1] ?? 0);
@@ -632,34 +644,47 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       fill[a] = (fill[a] ?? 0) + 1;
     }
   }
+  // By work zone, the workers on day hours and the workers on shifts, kept apart so each sum is taken in pop order alone.
   const sum = new Float64Array(TRAFFIC_ZONES);
+  const sumShift = new Float64Array(TRAFFIC_ZONES);
+  const seen = new Uint8Array(TRAFFIC_ZONES);
   const touched: number[] = [];
   const pairFirst = new Int32Array(TRAFFIC_ZONES + 1);
   const pairTo: number[] = [];
   const pairCount: number[] = [];
+  const pairShift: number[] = [];
   for (let a = 0; a < TRAFFIC_ZONES; a++) {
     touched.length = 0;
     for (let k = perOrigin[a] ?? 0; k < (perOrigin[a + 1] ?? 0); k++) {
       const p = byOrigin[k] ?? 0;
       const b = commuteWork[p] ?? 0;
-      if (sum[b] === 0) touched.push(b);
-      sum[b] = (sum[b] ?? 0) + (commuteWorkers[p] ?? 0);
+      if (seen[b] === 0) {
+        seen[b] = 1;
+        touched.push(b);
+      }
+      if (commuteShift[p] === 1) sumShift[b] = (sumShift[b] ?? 0) + (commuteWorkers[p] ?? 0);
+      else sum[b] = (sum[b] ?? 0) + (commuteWorkers[p] ?? 0);
     }
     touched.sort((x, y) => x - y);
     for (const b of touched) {
       pairTo.push(b);
       pairCount.push(sum[b] ?? 0);
+      pairShift.push(sumShift[b] ?? 0);
       sum[b] = 0;
+      sumShift[b] = 0;
+      seen[b] = 0;
     }
     pairFirst[a + 1] = pairTo.length;
   }
-  const out: PairCounts = { first: pairFirst, to: Int32Array.from(pairTo), count: Float64Array.from(pairCount) };
+  const out: PairCounts = { first: pairFirst, to: Int32Array.from(pairTo), count: Float64Array.from(pairCount), shift: Float64Array.from(pairShift) };
   const back = transpose(out);
   const commutes = rowWriter(out.to.length + back.to.length);
   {
     const perWorker = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
     const outShare = PERIODS.map((p) => B.periods.share.commuteOut[p] * perWorker * CAR_UNITS);
     const homeShare = PERIODS.map((p) => B.periods.share.commuteHome[p] * perWorker * CAR_UNITS);
+    const shiftOutShare = PERIODS.map((p) => B.periods.share.industryCommuteOut[p] * perWorker * CAR_UNITS);
+    const shiftHomeShare = PERIODS.map((p) => B.periods.share.industryCommuteHome[p] * perWorker * CAR_UNITS);
     const c = [0, 0, 0, 0];
     for (let o = 0; o < TRAFFIC_ZONES; o++) {
       // Merge the trips out of `o` with the trips home to `o`, by destination.
@@ -671,9 +696,13 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
         const di = i < iEnd ? (out.to[i] ?? 0) : Infinity;
         const dj = j < jEnd ? (back.to[j] ?? 0) : Infinity;
         const d = di < dj ? di : dj;
-        const going = di === d ? (out.count[i++] ?? 0) : 0;
-        const coming = dj === d ? (back.count[j++] ?? 0) : 0;
-        for (let p = 0; p < PERIODS.length; p++) c[p] = round(going * (outShare[p] ?? 0)) + round(coming * (homeShare[p] ?? 0));
+        const going = di === d ? (out.count[i] ?? 0) : 0;
+        const goingShift = di === d ? (out.shift[i++] ?? 0) : 0;
+        const coming = dj === d ? (back.count[j] ?? 0) : 0;
+        const comingShift = dj === d ? (back.shift[j++] ?? 0) : 0;
+        for (let p = 0; p < PERIODS.length; p++) {
+          c[p] = round(going * (outShare[p] ?? 0) + goingShift * (shiftOutShare[p] ?? 0)) + round(coming * (homeShare[p] ?? 0) + comingShift * (shiftHomeShare[p] ?? 0));
+        }
         commutes.add(o, d, c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0);
       }
     }
