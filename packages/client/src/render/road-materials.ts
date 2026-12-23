@@ -116,7 +116,10 @@ function asphalt(own: V3, lateral: F, fp: Footprint): V4 {
   const grit = tableNoise(vec2(wxz.x.mul(0.8).sub(wxz.y.mul(0.6)), wxz.x.mul(0.6).add(wxz.y.mul(0.8))).mul(14)).x;
   const broad = tableNoise(wxz.mul(0.18));
   const mottle = tableNoise(wxz.mul(0.9).add(41)).x.mul(0.65).add(tableNoise(wxz.mul(2.3).add(7)).y.mul(0.35));
-  const worn = smoothstep(0.5, 0.78, tableNoise(wxz.mul(0.045).add(71)).x);
+  // The same sample supplies independent wear and asphalt tone. World metres
+  // keep the tone continuous across junctions, chunk edges and road edits.
+  const wear = tableNoise(wxz.mul(0.045).add(71));
+  const worn = smoothstep(0.5, 0.78, wear.x);
   const g = own.r.mul(0.2126).add(own.g.mul(0.7152)).add(own.b.mul(0.0722));
   const base = mix(vec3(g, g, g), own, ROAD_LOOK.tint);
   // Wheel tracks: lanes from the centre line out; each lane's two tracks, and an oil stain between them.
@@ -127,7 +130,8 @@ function asphalt(own: V3, lateral: F, fp: Footprint): V4 {
   const trackAlong = tableNoise(vec2(wxz.x.add(wxz.y).mul(0.07), across.mul(0.5))).y.mul(0.6).add(0.4);
   const track = smoothstep(w.trackWidth / 2, w.trackWidth / 6, abs(inLane.sub(w.track))).mul(trackAlong).mul(sharp.mul(0.6).add(0.4));
   const oil = smoothstep(w.oilWidth / 2, 0, inLane).mul(broad.w.mul(0.6).add(0.4));
-  const tone = float(1)
+  const tone = float(1 - ROAD_LOOK.asphaltToneRange / 2)
+    .add(wear.y.mul(ROAD_LOOK.asphaltToneRange))
     .add(grit.sub(0.5).mul(0.18).mul(sharp))
     .add(broad.z.sub(0.5).mul(0.16))
     .add(smoothstep(0.3, 0.7, mottle).sub(0.5).mul(0.14))
