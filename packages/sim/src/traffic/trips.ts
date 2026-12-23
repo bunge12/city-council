@@ -79,8 +79,9 @@
 // up the same. A freight destination of `TRAFFIC_ZONES + k` is outside
 // connection `k`, and the freight table has a row for each connection after
 // the zones', its imports. A pair whose four periods all round to nothing is
-// left out. The balance's flows are joined by road by its own rules, so its
-// freight is never dropped.
+// left out. The balance's flows are joined by road by its own rules, so the
+// table drops none of its freight. A pair joined only against a one-way
+// has no route in assignment, an import as any other trip.
 //
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products, division and
 // `Math.floor`.
@@ -919,9 +920,12 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       const imported = balance.zones[tradeIndex(z, good, "imported")] ?? 0;
       const exported = balance.zones[tradeIndex(z, good, "exported")] ?? 0;
       if (imported <= 0 && exported <= 0) continue;
-      // The balance trades only where a road reaches a connection, so the weights are never all 0.
+      // The balance trades only where a road reaches a connection, so the weights are never all 0; were they, the loads are counted dropped.
       const total = weighConnections(z);
-      if (!(total > 0)) continue;
+      if (!(total > 0)) {
+        dropped[2] = (dropped[2] ?? 0) + (imported + exported) / CAR_UNITS;
+        continue;
+      }
       if (imported > 0) {
         splitOutside(imported, total);
         for (let k = 0; k < connections.length; k++) if ((shares[k] ?? 0) > 0) freightLoads.add(OUTSIDE_DESTINATION + k, z, shares[k] ?? 0, isMaterials ? (shares[k] ?? 0) : 0);
