@@ -20,6 +20,11 @@
 // junctions. A side whose end lands on a node, such as the free end of an
 // earlier pair, joins that node as any road does.
 //
+// Where the centre line's end sits between the free ends of an earlier
+// pair (`pairEndNear`), each side ends on the free end on its own side, so
+// a pair carries on from another whatever gap or type either was drawn
+// with. The road tool snaps the centre line there.
+//
 // Feeds command validation, so only add, subtract, multiply, divide and
 // Math.sqrt (CLAUDE.md rule 6).
 
@@ -27,7 +32,7 @@ import { ROAD_BUILD, type RoadType } from "./balance";
 import { BUILD_LEVELS } from "./levels";
 import { isPoint, nodeLevels, onNewLayer, readLevel, type BuildPoint, type BuildRoadPayload } from "./build";
 import { nearestOnQuad, quadMeetings, quadPoint, segmentQuad, straightQuad } from "./curve";
-import { LEVEL_GROUND, segmentsAt, type RoadNetwork } from "./network";
+import { LEVEL_GROUND, NETWORK_ROAD, segmentsAt, type RoadNetwork } from "./network";
 import { NETWORKS_ROAD, nearestNode, roadIndexOf, segmentsInBox } from "./spatial";
 import { roadTypeById } from "./types";
 
@@ -161,6 +166,113 @@ function endOnRoad(net: RoadNetwork, e: BuildPoint, p: BuildPoint, t: { x: numbe
   return best;
 }
 
+/** The free ends of an earlier pair, as `pairEndNear` finds them. */
+export interface PairEnd {
+  /** Halfway between the two ends. */
+  x: number;
+  z: number;
+  /** The unit direction a road carrying the pair on leaves in: out of the ends, away from the roads. */
+  dx: number;
+  dz: number;
+  /** The two end nodes. */
+  ends: [number, number];
+}
+
+/** How far apart the two free ends' outward directions may turn and still count as a pair's, as a cosine: about 10 degrees. */
+const PAIR_END_PARALLEL = 0.985;
+
+/**
+ * The road a node is the free end of at `level`, with the unit direction
+ * out of it away from the road, or null when the node is a junction, a
+ * joint or not on that level.
+ */
+function freeEnd(net: RoadNetwork, node: number, level: number): { dx: number; dz: number } | null {
+  const segs = segmentsAt(net, node);
+  if (segs.length !== 1) return null;
+  const seg = segs[0] ?? 0;
+  if (net.segNetwork[seg] !== NETWORK_ROAD) return null;
+  const atA = net.segA[seg] === node;
+  if ((atA ? net.segLevelA[seg] : net.segLevelB[seg]) !== level) return null;
+  const q = segmentQuad(net, seg);
+  // The tangent into the road at this end, toward the control point, or the far end where the two sit together.
+  const nx = atA ? q.ax : q.bx;
+  const nz = atA ? q.az : q.bz;
+  const inward = unit(q.cx - nx, q.cz - nz) ?? unit((atA ? q.bx : q.ax) - nx, (atA ? q.bz : q.az) - nz);
+  return inward ? { dx: -inward.x, dz: -inward.z } : null;
+}
+
+/**
+ * The free ends of an earlier pair whose midpoint lies within `radius` of
+ * (x, z) at `level`, the nearest such: two road ends facing the same way,
+ * side by side across that way, at most `spread` metres apart. Null when
+ * there are none. Ties go to the lower node ids, so the answer never depends
+ * on the order the index returns them in. Both ends must be of one road
+ type.
+ */
+export function pairEndNear(net: RoadNetwork, x: number, z: number, radius: number, level: number, spread: number): PairEnd | null {
+  const index = roadIndexOf(net);
+  const r = radius + spread / 2;
+  const ends: { node: number; seg: number; x: number; z: number; dx: number; dz: number }[] = [];
+  const seen = new Set<number>();
+  for (const seg of segmentsInBox(index, x - r, z - r, x + r, z + r, NETWORKS_ROAD, 1 << level)) {
+    for (const node of [net.segA[seg] ?? 0, net.segB[seg] ?? 0]) {
+      if (seen.has(node)) continue;
+      seen.add(node);
+      const out = freeEnd(net, node, level);
+      if (out) ends.push({ node, seg: segmentsAt(net, node)[0] ?? 0, x: net.nodeX[node] ?? 0, z: net.nodeZ[node] ?? 0, ...out });
+    }
+  }
+  ends.sort((p, q) => p.node - q.node);
+  let best: PairEnd | null = null;
+  let bestD2 = radius * radius;
+  for (let i = 0; i < ends.length; i++) {
+    const p = ends[i];
+    if (!p) continue;
+    for (let j = i + 1; j < ends.length; j++) {
+      const q = ends[j];
+      if (!q) continue;
+      // A pair's two roads are of one type; two streets that happen to end side by side are not a pair.
+      if (net.segType[p.seg] !== net.segType[q.seg]) continue;
+      if (p.dx * q.dx + p.dz * q.dz < PAIR_END_PARALLEL) continue;
+      const sx = q.x - p.x;
+      const sz = q.z - p.z;
+      const apart = Math.sqrt(sx * sx + sz * sz);
+      if (!(apart > 0) || apart > spread) continue;
+      const out = unit(p.dx + q.dx, p.dz + q.dz);
+      // Side by side: one end no more than the merge distance ahead of the other.
+      if (!out || Math.abs(sx * out.x + sz * out.z) > ROAD_BUILD.mergeDistance) continue;
+      const mx = (p.x + q.x) / 2;
+      const mz = (p.z + q.z) / 2;
+      const d2 = (mx - x) * (mx - x) + (mz - z) * (mz - z);
+      if (d2 > bestD2 || (best && d2 === bestD2)) continue;
+      best = { x: mx, z: mz, dx: out.x, dz: out.z, ends: [p.node, q.node] };
+      bestD2 = d2;
+    }
+  }
+  return best;
+}
+
+/** How nearly the new pair must run on from an earlier pair's ends for its sides to join them, as a cosine: within about 45 degrees. */
+const PAIR_CARRY_ON = 0.7;
+
+/**
+ * The side end of a pair whose centre end `e` sits between the free ends
+ * of an earlier pair: the end on side `s` of normal `n`, or null when `e`
+ * sits between none. `out` is the way the new pair leaves `e`: it must
+ * carry the earlier pair on, out of its ends, and not double back or turn
+ * across it, where neither end is clearly on one side.
+ */
+function endOnPair(net: RoadNetwork, e: BuildPoint, out: { x: number; z: number }, n: { x: number; z: number }, s: 1 | -1, level: number, spread: number): BuildPoint | null {
+  const found = pairEndNear(net, e.x, e.z, ROAD_BUILD.mergeDistance, level, spread);
+  if (!found || out.x * found.dx + out.z * found.dz < PAIR_CARRY_ON) return null;
+  for (const node of found.ends) {
+    const x = net.nodeX[node] ?? 0;
+    const z = net.nodeZ[node] ?? 0;
+    if (s * ((x - found.x) * n.x + (z - found.z) * n.z) > 0) return { x, z };
+  }
+  return null;
+}
+
 /**
  * The two roads of a pair drawn along `payload`'s centre line, or why there
  * is none. Reads the road type from `net`, which holds the city's own
@@ -198,10 +310,12 @@ export function parallelPair(net: RoadNetwork, payload: unknown): PairResult {
   const miter = 1 + nA.x * nB.x + nA.z * nB.z;
   if (ctrl && !(miter > 1e-6)) return { ok: false, reason: "The curve turns too far for a pair" };
   const reach = 3 * d + ROAD_BUILD.mergeDistance;
+  // An earlier pair's free ends this far apart still take this pair on: up to twice this pair's own spacing.
+  const spread = 4 * d;
 
   const side = (s: 1 | -1): { from: BuildPoint; to: BuildPoint; control: BuildPoint | null } => {
-    const from = endOnRoad(net, a, { x: a.x + s * d * nA.x, z: a.z + s * d * nA.z }, tA, reach, c.level);
-    const to = endOnRoad(net, b, { x: b.x + s * d * nB.x, z: b.z + s * d * nB.z }, tB, reach, c.toLevel);
+    const from = endOnPair(net, a, tA, nA, s, c.level, spread) ?? endOnRoad(net, a, { x: a.x + s * d * nA.x, z: a.z + s * d * nA.z }, tA, reach, c.level);
+    const to = endOnPair(net, b, { x: -tB.x, z: -tB.z }, nB, s, c.toLevel, spread) ?? endOnRoad(net, b, { x: b.x + s * d * nB.x, z: b.z + s * d * nB.z }, tB, reach, c.toLevel);
     const control = ctrl
       ? {
           x: ctrl.x + (s * d * (nA.x + nB.x)) / miter,

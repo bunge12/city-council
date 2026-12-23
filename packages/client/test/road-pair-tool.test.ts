@@ -181,4 +181,66 @@ describe("the Pair switch (M5.6-10)", () => {
       { kind: "road", from: { x: 4600, z: 4493 }, to: { x: 4200, z: 4493 }, type: "oneWay" },
     ]);
   });
+
+  it("carries a curved pair on from an earlier pair: the cursor on one road's end catches the middle of both ends, and the curve leaves straight on", async () => {
+    const { mirror, tool, tick, settle, pairs } = setup();
+    tick();
+    await settle();
+    tool.togglePair();
+    tool.pickType("oneWay");
+    tool.click({ x: 4200, z: 4500 });
+    tool.click({ x: 4400, z: 4500 });
+    for (let i = 0; i < 3; i++) {
+      tick();
+      await settle();
+    }
+    tool.pickMode("curved");
+    const fine = { metresPerPixel: 0.25, free: false };
+    // The right-hand road's end is 7 m south of the centre line: the cursor there catches the midpoint, not that end.
+    const start = tool.snap({ x: 4401, z: 4507 }, fine);
+    expect(start).toMatchObject({ kind: "node", x: 4400, z: 4500 });
+    tool.click(start);
+    // The control point is held straight on from the pair, east.
+    const control = tool.snap({ x: 4500, z: 4520 }, fine);
+    expect(control?.kind).toBe("tangent");
+    expect(control?.z).toBeCloseTo(4500, 9);
+    tool.click(control);
+    tool.click({ x: 4560, z: 4400 });
+    expect(pairs).toHaveLength(2);
+    expect(pairs[1]?.from).toEqual({ x: 4400, z: 4500 });
+    for (let i = 0; i < 3; i++) {
+      tick();
+      await settle();
+    }
+    const net = mirror.state?.roads;
+    if (!net) throw new Error("no roads");
+    // Each old road's end now joins a new road: two joints, and four free ends.
+    const degree = new Map<number, number>();
+    for (let seg = 0; seg < net.segFlags.length; seg++) {
+      if (((net.segFlags[seg] ?? 0) & SEG_ALIVE) === 0) continue;
+      for (const node of [net.segA[seg] ?? 0, net.segB[seg] ?? 0]) degree.set(node, (degree.get(node) ?? 0) + 1);
+    }
+    const counts = [...degree.values()];
+    expect(counts.filter((n) => n === 2)).toHaveLength(2);
+    expect(counts.filter((n) => n === 1)).toHaveLength(4);
+  });
+
+  it("catches the middle of an earlier pair's ends for a straight pair's end, as for its start", async () => {
+    const { tool, tick, settle } = setup();
+    tick();
+    await settle();
+    tool.togglePair();
+    tool.pickType("oneWay");
+    tool.click({ x: 4200, z: 4500 });
+    tool.click({ x: 4400, z: 4500 });
+    for (let i = 0; i < 3; i++) {
+      tick();
+      await settle();
+    }
+    tool.click({ x: 4600, z: 4500 });
+    expect(tool.snap({ x: 4399, z: 4493 }, { metresPerPixel: 0.25, free: false })).toMatchObject({ kind: "node", x: 4400, z: 4500 });
+    // With the switch off the same cursor catches the road's own end.
+    tool.togglePair();
+    expect(tool.snap({ x: 4399, z: 4493 }, { metresPerPixel: 0.25, free: false })).toMatchObject({ kind: "node", x: 4400, z: 4493 });
+  });
 });

@@ -18,6 +18,7 @@ import {
   hashState,
   isBuilding,
   NONE,
+  pairEndNear,
   pairMinGap,
   parallelPair,
   planRoad,
@@ -419,6 +420,70 @@ describe("BuildRoadPair", () => {
     let joints = 0;
     for (let node = 0; node < net.nodeX.length; node++) if (segmentsAt(net, node).length === 2) joints++;
     expect(joints).toBe(2);
+  });
+
+  it("finds an earlier pair's free ends by their midpoint, facing out of the roads, and not a lone end", () => {
+    const state = createBareState(SEED);
+    ok(state, command("BuildRoadPair", pair([4200, 4500], [4400, 4500], "oneWay", 2)));
+    const d = (widthOf("oneWay") + 2) / 2;
+    const found = pairEndNear(state.roads, 4401, 4500, ROAD_BUILD.mergeDistance, 0, 4 * d);
+    expect(found).not.toBeNull();
+    expect(found?.x).toBeCloseTo(4400, 9);
+    expect(found?.z).toBeCloseTo(4500, 9);
+    expect(found?.dx).toBeCloseTo(1, 9);
+    expect(found?.dz).toBeCloseTo(0, 9);
+    // The far end faces west.
+    expect(pairEndNear(state.roads, 4200, 4500, ROAD_BUILD.mergeDistance, 0, 4 * d)?.dx).toBeCloseTo(-1, 9);
+    // Standing on one road's end is not the pair's midpoint.
+    expect(pairEndNear(state.roads, 4400, 4500 + d, ROAD_BUILD.mergeDistance, 0, 4 * d)).toBeNull();
+    // Too far apart for the spread asked.
+    expect(pairEndNear(state.roads, 4400, 4500, ROAD_BUILD.mergeDistance, 0, d)).toBeNull();
+  });
+
+  it("takes two ends of different types for no pair, and a pair turning across the ends joins neither", () => {
+    const state = createBareState(SEED);
+    ok(state, command("BuildRoad", { from: pt(4200, 4507), to: pt(4400, 4507), type: "oneWay" }));
+    ok(state, command("BuildRoad", { from: pt(4200, 4493), to: pt(4400, 4493), type: "street" }));
+    expect(pairEndNear(state.roads, 4400, 4500, ROAD_BUILD.mergeDistance, 0, 100)).toBeNull();
+
+    const turned = createBareState(SEED);
+    ok(turned, command("BuildRoadPair", pair([4200, 4500], [4400, 4500], "oneWay", 2)));
+    // North from between the ends: square across the earlier pair, so its sides are not pulled onto the old ends.
+    const [right, left] = roadsOf(turned, pair([4400, 4500], [4400, 4300], "oneWay", 2));
+    const d = (widthOf("oneWay") + 2) / 2;
+    expect(right.from).toEqual(pt(4400 + d, 4500));
+    expect(left.to).toEqual(pt(4400 - d, 4500));
+  });
+
+  it("joins each side to the earlier pair's end on its side when the new pair has a different gap", () => {
+    const state = createBareState(SEED);
+    ok(state, command("BuildRoadPair", pair([4200, 4500], [4400, 4500], "oneWay", 2)));
+    const [right, left] = roadsOf(state, pair([4400, 4500], [4600, 4500], "oneWay", 6, { control: pt(4500, 4500) }));
+    const d = (widthOf("oneWay") + 2) / 2;
+    // The right-hand side runs forward from the old right-hand end; the left-hand one runs back to the old left-hand end.
+    expect(right.from).toEqual(pt(4400, 4500 + d));
+    expect(left.to).toEqual(pt(4400, 4500 - d));
+    ok(state, command("BuildRoadPair", pair([4400, 4500], [4600, 4500], "oneWay", 6)));
+    let joints = 0;
+    for (let node = 0; node < state.roads.nodeX.length; node++) if (segmentsAt(state.roads, node).length === 2) joints++;
+    expect(joints).toBe(2);
+  });
+
+  it("carries a curved pair of one-ways on from an earlier pair's ends, with no stubs", () => {
+    const state = createBareState(SEED);
+    ok(state, command("BuildRoadPair", pair([4400, 4900], [4400, 4700], "oneWay", 2)));
+    // North, then bending east, starting between the two free ends.
+    ok(state, command("BuildRoadPair", pair([4400, 4700], [4550, 4500], "oneWay", 2, { control: pt(4400, 4550) })));
+    const net = state.roads;
+    let ends = 0;
+    let joints = 0;
+    for (let node = 0; node < net.nodeX.length; node++) {
+      const n = segmentsAt(net, node).length;
+      if (n === 1) ends++;
+      if (n === 2) joints++;
+    }
+    expect(joints).toBe(2);
+    expect(ends).toBe(4);
   });
 
   it("splits both one-ways where a street crosses a 2 m median pair, leaving a piece over the shortest segment between them", () => {

@@ -1057,6 +1057,101 @@ export function tanks(lot: Lot, v: TanksVariant): ModelArrays {
   return b.build();
 }
 
+/** A materials plant's variant (M5.7-05): its process hall at the front and what stands in the yard behind it. */
+export interface PlantVariant {
+  /** The hall's height to its eaves, its roof, and the share of the lot's depth and width it takes. Vents stand only on a flat roof. */
+  height: number;
+  roof: "flat" | "gable";
+  deep: number;
+  across: number;
+  /** Silos in the yard, their height, and an elevator tower at the end of their row of this height, 0 for none. */
+  silos: number;
+  siloHeight: number;
+  tower: number;
+  /** Heaps of material in the yard: gravel, sand, scrap or sawdust. */
+  heaps: number;
+  /** Stacks at the back of the hall, smoke rising from each, and their height over the ground. */
+  stacks: number;
+  stackHeight: number;
+  /** Vents on a flat roof, steam rising from each. */
+  vents: number;
+  /** It stands on a through-lot (M2-14): a verge with a drive at the back road too. */
+  through?: boolean;
+}
+
+/**
+ * A materials plant (M5.7-05): a hall of ribbed metal at the front of a concrete yard, and behind it what the
+ * plant makes raw materials with: silos with an elevator tower, heaps of material, stacks with smoke rising and
+ * vents with steam. The yard's things stand in rows across the lot, two rows on a deep one, each item given an
+ * equal share of a row. A lot too shallow for a yard behind the hall keeps the hall alone.
+ */
+export function plant(lot: Lot, v: PlantVariant): ModelArrays {
+  const b = new ModelBuilder();
+  lotCover(b, lot, CONCRETE);
+  const way = entrance(-lot.w / 2 + 1, lot.w / 2 - 1, 1);
+  verge(b, lot, 1, [way]);
+  if (v.through) verge(b, lot, -1, [way]);
+  const x0 = -lot.w / 2 + 1.5;
+  const x1 = lot.w / 2 - 1.5;
+  const front = lot.d / 2 - VERGE - 2;
+  const back = -lot.d / 2 + 1.5;
+  // The hall, against the front, from the low end across its share of the width.
+  const hz1 = front;
+  const hz0 = Math.max(back, front - Math.max(6, (front - back) * v.deep));
+  const hx1 = x0 + Math.max(5, (x1 - x0) * v.across);
+  const top = BASE_TOP + v.height;
+  base(b, x0, hx1, hz0, hz1);
+  b.box(x0, hx1, BASE_TOP, top, hz0, hz1, METAL_WALL, null, facade(FACADE.doors, 7, v.height));
+  if (v.roof === "gable") b.gable(x0, hx1, hz0, hz1, top, Math.min(hx1 - x0, hz1 - hz0) * 0.12, false, METAL_ROOF, METAL_WALL, 0.3);
+  else {
+    flatRoof(b, x0, hx1, hz0, hz1, top, 0.2);
+    for (let k = 0; k < v.vents; k++) {
+      const vx = hx1 - 2 - k * 3;
+      if (vx - 0.6 < x0 + 1) break;
+      const vz = (hz0 + hz1) / 2;
+      b.box(vx - 0.6, vx + 0.6, top, top + 1.8, vz - 0.6, vz + 0.6, TRIM, TRIM);
+      b.smokeSpot(vx, top + 1.8, vz, "steam");
+    }
+  }
+  // The stacks rise from the hall's back edge: the highest things on the lot.
+  for (let k = 0; k < v.stacks; k++) {
+    const sx = x0 + 2 + k * 3.5;
+    if (sx + 0.9 > hx1 - 1) break;
+    b.prism(sx, hz0 + 1.5, 0.9, top, v.stackHeight, 8, TRIM, TRIM);
+    b.smokeSpot(sx, v.stackHeight, hz0 + 1.5, "smoke");
+  }
+  // The yard behind the hall: silos first, then the tower, then heaps, in rows across the lot.
+  const yz1 = hz0 - 2;
+  const span = yz1 - back;
+  if (span < 4) return b.build();
+  const items: ("silo" | "tower" | "heap")[] = [...Array<"silo">(v.silos).fill("silo"), ...(v.tower > 0 ? ["tower" as const] : []), ...Array<"heap">(v.heaps).fill("heap")];
+  if (items.length === 0) return b.build();
+  const rows = span >= 30 ? 2 : 1;
+  const perRow = Math.max(1, Math.min(Math.ceil(items.length / rows), Math.floor((x1 - x0) / 4)));
+  const slot = (x1 - x0) / perRow;
+  const rowDepth = span / rows;
+  for (let k = 0; k < Math.min(items.length, perRow * rows); k++) {
+    const cx = x0 + slot * ((k % perRow) + 0.5);
+    const cz = back + rowDepth * (Math.floor(k / perRow) + 0.5);
+    const r = Math.min(slot, rowDepth) * 0.4;
+    const item = items[k];
+    if (item === "silo") {
+      const rs = Math.min(r, 5);
+      b.prism(cx, cz, rs, -BASE_DEPTH, v.siloHeight, 12, TANK, ROOF);
+      b.dome(cx, cz, rs, v.siloHeight, rs * 0.35, 12, 2, ROOF);
+    } else if (item === "tower") {
+      const t = Math.min(r, 2.5);
+      base(b, cx - t, cx + t, cz - t, cz + t);
+      b.box(cx - t, cx + t, BASE_TOP, v.tower, cz - t, cz + t, METAL_WALL, null);
+      flatRoof(b, cx - t, cx + t, cz - t, cz + t, v.tower, 0.15);
+    } else {
+      // Gravel, sand, scrap or sawdust, in the dark grey of the industrial roofs, not the trim's paint.
+      b.dome(cx, cz, r * 1.1, 0, Math.min(r * 0.8, 6), 10, 3, ROOF);
+    }
+  }
+  return b.build();
+}
+
 /** A generator: the model of variant `variant` for a lot. */
 export type Generator = (lot: Lot, variant: number) => ModelArrays;
 
@@ -1122,6 +1217,21 @@ const T = (floors: number, podium: number, share: number, more: Partial<TowerVar
   crown: "flat",
   setbacks: 0,
   split: false,
+  ...more,
+});
+/** A materials plant's variant: its hall, then what stands in its yard. */
+const PL = (height: number, roof: PlantVariant["roof"], deep: number, across: number, more: Partial<PlantVariant> = {}): PlantVariant => ({
+  height,
+  roof,
+  deep,
+  across,
+  silos: 0,
+  siloHeight: 0,
+  tower: 0,
+  heaps: 0,
+  stacks: 0,
+  stackHeight: 0,
+  vents: 0,
   ...more,
 });
 const S = (height: number, roof: ShedVariant["roof"], front: ShedVariant["front"], lot: ShedVariant["lot"], more: Partial<ShedVariant> = {}): ShedVariant => ({
@@ -1410,6 +1520,44 @@ export const GENERATORS: Readonly<Record<string, { generate: Generator; models: 
   "regional-mall": of(shed, [S(16, "flat", "storefront", "front", { cover: 0.9, through: true }), S(14, "flat", "curtain", "front", { cover: 0.85, through: true }), S(18, "saw", "storefront", "front", { cover: 0.9, through: true })], "parking"),
   "distribution-centre": of(factory, [S(13, "flat", "doors", "yard", { cover: 0.85, office: true, through: true }), S(12, "flat", "doors", "front", { cover: 0.8, office: true, through: true }), S(14, "gable", "doors", "yard", { cover: 0.8, through: true })], "yard"),
   "heavy-plant": of(factory, [S(18, "saw", "doors", "yard", { chimneys: 4, office: true, through: true }), S(16, "flat", "doors", "yard", { chimneys: 3, office: true, through: true }), S(20, "gable", "doors", "none", { chimneys: 5, through: true })], "yard"),
+
+  // Materials plants (M5.7-05): a hall at the front of a yard of silos, heaps and stacks, each type with its own
+  // mix, so a plant reads apart from a factory's long shed. Stacks give smoke and roof vents steam (M5.5-15).
+  "gravel-yard": of(plant, [
+    PL(5, "gable", 0.3, 0.6, { heaps: 2 }),
+    PL(4, "flat", 0.25, 0.7, { heaps: 3, vents: 1 }),
+    PL(6, "gable", 0.3, 0.5, { silos: 1, siloHeight: 14, heaps: 1 }),
+  ]),
+  sawmill: of(plant, [
+    PL(7, "gable", 0.5, 1, { heaps: 2, stacks: 1, stackHeight: 16 }),
+    PL(6, "flat", 0.45, 0.8, { heaps: 3, vents: 2 }),
+    PL(8, "gable", 0.55, 0.9, { silos: 1, siloHeight: 15, heaps: 1, stacks: 1, stackHeight: 18 }),
+  ]),
+  brickworks: of(plant, [
+    PL(7, "flat", 0.45, 0.8, { heaps: 2, stacks: 2, stackHeight: 24, vents: 1 }),
+    PL(8, "gable", 0.5, 0.9, { heaps: 1, stacks: 1, stackHeight: 28 }),
+    PL(6, "flat", 0.4, 0.7, { heaps: 3, stacks: 1, stackHeight: 22, vents: 2 }),
+  ]),
+  "recycling-plant": of(plant, [
+    PL(10, "flat", 0.45, 0.7, { heaps: 4, vents: 2 }),
+    PL(9, "gable", 0.4, 0.8, { heaps: 3, silos: 1, siloHeight: 16 }),
+    PL(11, "flat", 0.5, 0.6, { heaps: 3, stacks: 1, stackHeight: 26, vents: 1 }),
+  ]),
+  "cement-works": of(plant, [
+    PL(9, "flat", 0.3, 0.8, { silos: 3, siloHeight: 26, tower: 34, stacks: 1, stackHeight: 32, vents: 1 }),
+    PL(8, "gable", 0.3, 0.7, { silos: 2, siloHeight: 22, tower: 30, heaps: 1 }),
+    PL(10, "flat", 0.35, 0.9, { silos: 2, siloHeight: 28, heaps: 1, stacks: 1, stackHeight: 36 }),
+  ]),
+  smelter: of(plant, [
+    PL(14, "gable", 0.45, 0.8, { stacks: 3, stackHeight: 38, silos: 1, siloHeight: 20, heaps: 2 }),
+    PL(12, "flat", 0.5, 0.9, { stacks: 2, stackHeight: 34, heaps: 3, vents: 2 }),
+    PL(15, "gable", 0.4, 0.7, { stacks: 2, stackHeight: 42, silos: 2, siloHeight: 22, tower: 28 }),
+  ]),
+  steelworks: of(plant, [
+    PL(18, "gable", 0.4, 0.8, { stacks: 4, stackHeight: 50, silos: 2, siloHeight: 26, tower: 36, heaps: 3, through: true }),
+    PL(16, "flat", 0.45, 0.9, { stacks: 3, stackHeight: 46, heaps: 4, silos: 1, siloHeight: 24, vents: 3, through: true }),
+    PL(20, "gable", 0.35, 0.7, { stacks: 5, stackHeight: 54, silos: 3, siloHeight: 28, heaps: 2, through: true }),
+  ]),
 };
 
 // Landmarks (M4-17, PRD "Landmarks"). Each kind has a generator of its own,

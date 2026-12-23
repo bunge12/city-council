@@ -34,14 +34,14 @@ import { cosDegrees, snapToGrid, type BuildRoadPayload } from "./build";
 import { BUILD_LEVELS, levelOffset } from "./levels";
 import { planSection } from "./edit";
 import { NETWORK_ROAD, curveLength, isNode, isSegment, segmentsAt, type RoadNetwork } from "./network";
-import { minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
+import { isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad, subControl, type Quad } from "./curve";
 import { NETWORKS_ROAD, roadIndexOf, segmentsInBox } from "./spatial";
 import { roadTypeById, roadTypeOf } from "./types";
 
 /** The interchange balance file, as the generator reads it. */
 export interface InterchangeBalance {
   find: { radius: number };
-  fit: { maxCosine: number; straightness: number; sampleStep: number; margin: number };
+  fit: { maxCosine: number; straightness: number; sampleStep: number; margin: number; throughRadius: number; jointCosine: number; jointDegrees: number; jointRadius: number; jointOffset: number; foldShare: number };
   diamond: { leave: number; land: number; departure: number; min: number; max: number };
   trumpet: {
     land: number;
@@ -185,6 +185,15 @@ export interface InterchangeDraft {
   cross?: TrumpetCross;
   /** For a T: for each way across, null where it clears, or why it does not. */
   crosses?: Record<TrumpetCross, string | null>;
+  /**
+   * For a T: the loop side and the cut back it was laid out with. Where the
+   * options leave them out and the generator's own do not fit, it tries the
+   * loop on the other side and the shortest cut back (#968).
+   */
+  loop?: "left" | "right";
+  land?: number;
+  /** For a diamond: how far its ramps leave the highway and land on the road, the generator's own or, where those did not fit, shorter (#968). */
+  leave?: number;
   items: PlanItemInput[];
   /** What each item is, for a label or a test's message. */
   names: string[];
@@ -223,6 +232,44 @@ function chord(net: RoadNetwork, seg: number): { ax: number; az: number; bx: num
   return { ax: net.nodeX[a] ?? 0, az: net.nodeZ[a] ?? 0, bx: net.nodeX[b] ?? 0, bz: net.nodeZ[b] ?? 0 };
 }
 
+/**
+ * Where segments `a` and `b` cross, the crossing nearest (x, z) where a
+ * curve crosses the other more than once, or null where they do not. Two
+ * straight segments are their chords; a curve is walked as 32 chords, since
+ * a curve's own chord can lie metres off the road (#930).
+ */
+function segmentsCross(net: RoadNetwork, a: number, b: number, x: number, z: number): { x: number; z: number } | null {
+  const qa = segmentQuad(net, a);
+  const qb = segmentQuad(net, b);
+  if (isStraight(qa) && isStraight(qb)) return crossingOf(chord(net, a), chord(net, b));
+  const pieces = (q: Quad) => {
+    const n = isStraight(q) ? 1 : 32;
+    const out: ReturnType<typeof chord>[] = [];
+    let prev = quadPoint(q, 0);
+    for (let k = 1; k <= n; k++) {
+      const next = quadPoint(q, k / n);
+      out.push({ ax: prev.x, az: prev.z, bx: next.x, bz: next.z });
+      prev = next;
+    }
+    return out;
+  };
+  let best: { x: number; z: number } | null = null;
+  let bestD2 = Infinity;
+  const pb = pieces(qb);
+  for (const p of pieces(qa)) {
+    for (const q of pb) {
+      const at = crossingOf(p, q);
+      if (!at) continue;
+      const d2 = (at.x - x) * (at.x - x) + (at.z - z) * (at.z - z);
+      if (d2 < bestD2) {
+        best = { x: at.x, z: at.z };
+        bestD2 = d2;
+      }
+    }
+  }
+  return best;
+}
+
 /** Where chords p and q cross, as the place along p, or null where they do not. */
 function crossingOf(p: ReturnType<typeof chord>, q: ReturnType<typeof chord>): { t: number; x: number; z: number } | null {
   const rx = p.bx - p.ax;
@@ -245,8 +292,8 @@ const flatLevel = (net: RoadNetwork, seg: number) => (net.segLevelA[seg] === net
 /**
  * The crossing of a highway and a road nearest (x, z), within the find
  * radius: a highway segment and a road segment whose lines cross on
- * different levels, each at one level there. A curved segment is read by
- * its chord here; the straightness check refuses it after.
+ * different levels, each at one level there. Where a segment curves, the
+ * crossing is where the curves cross, with their directions there.
  */
 export function readCrossing(net: RoadNetwork, x: number, z: number): InterchangeCrossing | string {
   const r = INTERCHANGE_BALANCE.find.radius;
@@ -262,7 +309,7 @@ export function readCrossing(net: RoadNetwork, x: number, z: number): Interchang
     const hc = chord(net, h);
     for (const s of roads) {
       const sc = chord(net, s);
-      const at = crossingOf(hc, sc);
+      const at = segmentsCross(net, h, s, x, z);
       if (!at) continue;
       const d2 = (at.x - x) * (at.x - x) + (at.z - z) * (at.z - z);
       if (d2 > bestD2) continue;
@@ -289,7 +336,7 @@ export function readCrossing(net: RoadNetwork, x: number, z: number): Interchang
       bestD2 = d2;
     }
   }
-  if (best) return best;
+  if (best) return onCurves(net, best);
   if (sameLevel) return "The highway and the road meet on one level here: a diamond needs one to pass over the other";
   return NO_CROSSING;
 }
@@ -346,6 +393,16 @@ function diamond(state: SimState, c: InterchangeCrossing, options: InterchangeOp
     if (!Number.isFinite(v) || v < d.min || v > d.max) return `A diamond's ramps ${name === "leave" ? "leave the highway" : "land on the road"} between ${d.min} and ${d.max} m from the crossing`;
   }
   if (roadTypeOf(net, net.segType[c.highway] ?? 0)?.oneWay) return "A diamond needs a two-way highway: half its ramps serve the other direction";
+  // Ramps already at the crossing, as an interchange built there has: shorter ones would nest inside them (#968).
+  // As far out as the generator's own diamond reaches, at most 60 degrees off square: another interchange along either road lies further.
+  const rampNear = (seg: number, reach: number) =>
+    [net.segA[seg] ?? -1, net.segB[seg] ?? -1].some(
+      (node) =>
+        isNode(net, node) &&
+        Math.sqrt(((net.nodeX[node] ?? 0) - c.x) * ((net.nodeX[node] ?? 0) - c.x) + ((net.nodeZ[node] ?? 0) - c.z) * ((net.nodeZ[node] ?? 0) - c.z)) <= reach &&
+        segmentsAt(net, node).some((g) => kindOf(net, g) === "highwayRamp"),
+    );
+  if (rampNear(c.highway, d.leave + d.land / 2 + margin) || rampNear(c.road, d.land + margin)) return "Ramps already join the highway or the road at this crossing";
   if (roadTypeOf(net, net.segType[c.road] ?? 0)?.oneWay) return "A diamond needs a two-way road under or over the highway";
   const up = LEVEL_NAMES[c.highwayLevel];
   const down = LEVEL_NAMES[c.roadLevel];
@@ -357,9 +414,15 @@ function diamond(state: SimState, c: InterchangeCrossing, options: InterchangeOp
   // shortest ramp would cross the road's line or the ramp on its other side.
   if (leave < shift + d.min) return `At this angle a diamond's ramps must leave the highway at least ${Math.ceil(shift + d.min)} m before their landing`;
   const reach = leave + shift + margin;
-  const highwayProblem = straightProblem(net, c, c.hx, c.hz, -reach, reach, leave + shift, "highway", c.highwayLevel, "highway");
+  // Either road may curve gently: the template is laid out straight and then carried along both (#930).
+  const warp = crossingWarp(net, c, { x: c.hx, z: c.hz }, { x: c.sx, z: c.sz }, kindOf(net, c.road) ?? "road", ["highway", "road"]);
+  const highwayProblem = warp
+    ? centreProblem(warp.a, -reach, reach, leave + shift, c.highwayLevel, "highway")
+    : straightProblem(net, c, c.hx, c.hz, -reach, reach, leave + shift, "highway", c.highwayLevel, "highway");
   if (highwayProblem) return highwayProblem;
-  const roadProblem = straightProblem(net, c, c.sx, c.sz, -(land + margin), land + margin, land, "road", c.roadLevel, "road");
+  const roadProblem = warp
+    ? centreProblem(warp.b, -(land + margin), land + margin, land, c.roadLevel, "road")
+    : straightProblem(net, c, c.sx, c.sz, -(land + margin), land + margin, land, "road", c.roadLevel, "road");
   if (roadProblem) return roadProblem;
 
   // The road's landing on the right of the highway's direction, and on its
@@ -424,7 +487,8 @@ function diamond(state: SimState, c: InterchangeCrossing, options: InterchangeOp
   for (const name of keep) if (!(DIAMOND_RAMPS as readonly string[]).includes(name)) return `A diamond has no ramp "${String(name)}"`;
   const names = DIAMOND_RAMPS.filter((name) => keep.includes(name));
   if (names.length === 0) return "A diamond needs at least one ramp";
-  return { items: names.map((name) => all[name]), names: [...names] };
+  const items = names.map((name) => all[name]);
+  return warp ? warpItems(items, names, warp) : { items, names: [...names] };
 }
 
 /** A trumpet ramp's name in words, for a refusal. */
@@ -556,6 +620,537 @@ export function readJunction(net: RoadNetwork, x: number, z: number): Interchang
 }
 
 type Pt = { x: number; z: number };
+
+/**
+ * A through highway's centre line either way from a T's junction, sampled
+ * about every two metres: the distance along it from the junction, negative
+ * against the frame's `e`, and each sample's place, the level of the
+ * segment it lies on and that segment's tightest curve radius. A T's ramps
+ * are laid out along it, so a gently curved through highway takes them as a
+ * straight one does (#930).
+ */
+interface CentreLine {
+  s: number[];
+  x: number[];
+  z: number[];
+  level: number[];
+  radius: number[];
+  /** Which side of the line the curve there turns toward: 1 the frame's n, -1 away from it, 0 straight. */
+  turn: number[];
+  /** The road's own centre line, where `x` and `z` round a joint's corner off (see `roundJoints`). */
+  rx: number[];
+  rz: number[];
+  /** Whether the line stops, behind and ahead, at a corner too sharp to round off rather than at the road's end or the reach. */
+  cornerEnds: [boolean, boolean];
+}
+
+/** How far each way from the junction a centre line is read: past the longest slip ramp's reach and its margin. */
+const CENTRE_REACH = 1500;
+
+/** A joint straighter than this, about a quarter of a degree, is no corner: the frame runs straight across it. */
+const STRAIGHT_JOINT = 0.99999;
+
+/** The radius of a quadratic's curve at `t`. */
+function radiusAt(q: Quad, t: number): number {
+  const ex = q.cx - q.ax;
+  const ez = q.cz - q.az;
+  const dx = q.ax - 2 * q.cx + q.bx;
+  const dz = q.az - 2 * q.cz + q.bz;
+  const cross = ex * dz - ez * dx;
+  if (cross === 0) return ex * (q.bx - q.cx) + ez * (q.bz - q.cz) > 0 ? Infinity : 0;
+  const vx = 2 * (ex + t * dx);
+  const vz = 2 * (ez + t * dz);
+  const speed = Math.sqrt(vx * vx + vz * vz);
+  return (speed * speed * speed) / (4 * (cross < 0 ? -cross : cross));
+}
+
+/** Where a centre line is read from: a node with the two segments that run on through it, or a point on one segment (node -1, both the same). */
+type CentreStart = Pick<InterchangeJunction, "node" | "x" | "z" | "through">;
+
+/** A road's centre line through `j`, read `reach` each way, `e` the frame's way along it, following segments of kind `kind`. */
+function centreLine(net: RoadNetwork, j: CentreStart, e: Pt, reach: number, kind = "highway"): CentreLine {
+  const key = `${kind}|${j.node}|${j.x}|${j.z}|${j.through[0]}|${j.through[1]}|${e.x}|${e.z}|${reach}`;
+  const kept = centreMemo?.get(key);
+  if (kept) return kept;
+  const line = readCentreLine(net, j, e, reach, kind);
+  centreMemo?.set(key, line);
+  return line;
+}
+
+/**
+ * Centre lines read during one draftInterchange call, by where and how they
+ * were read: its fallbacks lay several layouts out on one junction (#968).
+ * Null between calls, since the network may change.
+ */
+let centreMemo: Map<string, CentreLine> | null = null;
+
+function readCentreLine(net: RoadNetwork, j: CentreStart, e: Pt, reach: number, kind: string): CentreLine {
+  const side = (sign: number): CentreLine & { joints: number[]; cornerEnd: boolean } => {
+    const out: CentreLine & { joints: number[]; cornerEnd: boolean } = { s: [], x: [], z: [], level: [], radius: [], turn: [], rx: [], rz: [], cornerEnds: [false, false], joints: [], cornerEnd: false };
+    const tangentAt = (q: Quad, t: number): Pt => ({ x: 2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), z: 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz) });
+    // Where the walk starts: the junction's place on a segment, and which end of it lies ahead.
+    let seg: number;
+    let t: number;
+    let forward: boolean;
+    const [s0, s1] = j.through;
+    if (j.node < 0 && s0 === s1) {
+      seg = s0;
+      const q = segmentQuad(net, seg);
+      t = nearestOnQuad(q, j.x, j.z).t;
+      const d = tangentAt(q, t);
+      forward = (d.x * e.x + d.z * e.z) * sign > 0;
+    } else {
+      // At a node, the one of the two whose way out of it runs `sign` along e.
+      const leaving = (g: number): Pt => {
+        const q = segmentQuad(net, g);
+        const fromA = Math.abs(q.ax - j.x) + Math.abs(q.az - j.z) <= Math.abs(q.bx - j.x) + Math.abs(q.bz - j.z);
+        const d = tangentAt(q, fromA ? 0 : 1);
+        return fromA ? d : { x: -d.x, z: -d.z };
+      };
+      const l0 = leaving(s0);
+      seg = (l0.x * e.x + l0.z * e.z) * sign > 0 ? s0 : s1;
+      const q = segmentQuad(net, seg);
+      forward = Math.abs(q.ax - j.x) + Math.abs(q.az - j.z) <= Math.abs(q.bx - j.x) + Math.abs(q.bz - j.z);
+      t = forward ? 0 : 1;
+    }
+    let walked = 0;
+    let px = j.x;
+    let pz = j.z;
+    for (let guard = 0; guard < 256 && walked < reach; guard++) {
+      const q = segmentQuad(net, seg);
+      const level = flatLevel(net, seg);
+      // The way it turns walked toward +s: a left turn walked one way is a right turn the other. The frame's n is e turned left.
+      const bend = (q.cx - q.ax) * (q.bz - q.cz) - (q.cz - q.az) * (q.bx - q.cx);
+      const turn = Math.sign(bend) * (forward ? 1 : -1) * sign;
+      const left = forward ? 1 - t : t;
+      const steps = Math.max(1, Math.ceil((curveLength(q.ax, q.az, q.cx, q.cz, q.bx, q.bz) * left) / 2));
+      for (let k = 1; k <= steps && walked < reach; k++) {
+        const tk = forward ? t + (left * k) / steps : t - (left * k) / steps;
+        const at = quadPoint(q, tk);
+        const radius = radiusAt(q, tk);
+        walked += Math.sqrt((at.x - px) * (at.x - px) + (at.z - pz) * (at.z - pz));
+        px = at.x;
+        pz = at.z;
+        out.s.push(sign * walked);
+        out.x.push(at.x);
+        out.z.push(at.z);
+        out.level.push(level);
+        out.radius.push(radius);
+        out.turn.push(turn);
+      }
+      // On through the node at its end: the highway segment that carries on straightest.
+      const node = (forward ? net.segB[seg] : net.segA[seg]) ?? -1;
+      if (!isNode(net, node)) break;
+      const d = tangentAt(q, forward ? 1 : 0);
+      const din = forward ? d : { x: -d.x, z: -d.z };
+      let best = -1;
+      let bestCos = 0;
+      for (const g of segmentsAt(net, node)) {
+        if (g === seg || net.segNetwork[g] !== NETWORK_ROAD || kindOf(net, g) !== kind) continue;
+        const gq = segmentQuad(net, g);
+        const fromA = net.segA[g] === node;
+        const gd = tangentAt(gq, fromA ? 0 : 1);
+        const out2 = fromA ? gd : { x: -gd.x, z: -gd.z };
+        const l = Math.sqrt(out2.x * out2.x + out2.z * out2.z) * Math.sqrt(din.x * din.x + din.z * din.z);
+        const cos = l > 0 ? (out2.x * din.x + out2.z * din.z) / l : 0;
+        if (cos > bestCos) {
+          bestCos = cos;
+          best = g;
+        }
+      }
+      // A joint sharper than a few degrees is a corner no ramp can follow: the line stops there.
+      if (best >= 0 && bestCos < INTERCHANGE_BALANCE.fit.jointCosine) out.cornerEnd = true;
+      if (best < 0 || bestCos < INTERCHANGE_BALANCE.fit.jointCosine) break;
+      if (bestCos < STRAIGHT_JOINT) out.joints.push(sign * walked);
+      forward = net.segA[best] === node;
+      t = forward ? 0 : 1;
+      seg = best;
+    }
+    return out;
+  };
+  const ahead = side(1);
+  const behind = side(-1);
+  const here = flatLevel(net, j.through[0]);
+  const r0 = j.node < 0 ? radiusAt(segmentQuad(net, j.through[0]), nearestOnQuad(segmentQuad(net, j.through[0]), j.x, j.z).t) : Math.min(...j.through.map((g) => {
+    const q = segmentQuad(net, g);
+    return radiusAt(q, Math.abs(q.ax - j.x) + Math.abs(q.az - j.z) <= Math.abs(q.bx - j.x) + Math.abs(q.bz - j.z) ? 0 : 1);
+  }));
+  // At a node the two halves must carry on into each other, as at any joint: a corner there is a curve too tight for the ramps.
+  const a1 = ahead.x.length > 0 ? norm((ahead.x[0] ?? 0) - j.x, (ahead.z[0] ?? 0) - j.z) : null;
+  const b1 = behind.x.length > 0 ? norm(j.x - (behind.x[0] ?? 0), j.z - (behind.z[0] ?? 0)) : null;
+  const bend = a1 !== null && b1 !== null ? a1.x * b1.x + a1.z * b1.z : 1;
+  const corner = bend < INTERCHANGE_BALANCE.fit.jointCosine;
+  const x = [...behind.x.reverse(), j.x, ...ahead.x];
+  const z = [...behind.z.reverse(), j.z, ...ahead.z];
+  const line: CentreLine = {
+    s: [...behind.s.reverse(), 0, ...ahead.s],
+    x,
+    z,
+    level: [...behind.level.reverse(), here, ...ahead.level],
+    radius: [...behind.radius.reverse(), corner ? 0 : r0, ...ahead.radius],
+    turn: [...behind.turn.reverse(), 0, ...ahead.turn],
+    rx: [...x],
+    rz: [...z],
+    cornerEnds: [behind.cornerEnd, ahead.cornerEnd],
+  };
+  const joints = [...behind.joints, ...ahead.joints];
+  if (!corner && bend < STRAIGHT_JOINT) joints.push(0);
+  return joints.length > 0 ? roundJoints(line, joints) : line;
+}
+
+/**
+ * Centre line `c` with each joint at `joints` (places along it) rounded
+ * off: a road drawn as two pieces meeting at a small angle has a corner
+ * there that no frame can carry ramps round, so the frame takes a curve
+ * across it instead, a quadratic from `d` before the corner to `d` after
+ * with the corner as its control. `d` gives a curve of fit.jointRadius where
+ * that passes within fit.jointOffset of the corner, and is cut to that
+ * offset where not, to half the way to the next joint and to what is left of
+ * the line; the curve's own radius is what the checks read. A joint with no
+ * room for a curve keeps its corner, read as a radius of 0. The road itself,
+ * where a ramp meets it, stays in `rx` and `rz`.
+ */
+function roundJoints(c: CentreLine, joints: readonly number[]): CentreLine {
+  const { jointRadius, jointOffset } = INTERCHANGE_BALANCE.fit;
+  const x = [...c.x];
+  const z = [...c.z];
+  const radius = [...c.radius];
+  const turn = [...c.turn];
+  const sorted = [...joints].sort((a, b) => a - b);
+  const first = c.s[0] ?? 0;
+  const last = c.s[c.s.length - 1] ?? 0;
+  const nearest = (sj: number): number => {
+    let best = 0;
+    for (let k = 1; k < c.s.length; k++) if (Math.abs((c.s[k] ?? 0) - sj) < Math.abs((c.s[best] ?? 0) - sj)) best = k;
+    return best;
+  };
+  for (let i = 0; i < sorted.length; i++) {
+    const sj = sorted[i] ?? 0;
+    const before = alongCentre(c, sj - 4);
+    const after = alongCentre(c, sj + 4);
+    const at = alongCentre(c, sj);
+    const cos = before && after ? before.tx * after.tx + before.tz * after.tz : 1;
+    const cross = before && after ? before.tx * after.tz - before.tz * after.tx : 0;
+    const sinHalf = Math.sqrt((1 - cos) / 2);
+    // Legs of r tan(θ/2), a tenth longer since a quadratic is tightest at its middle; the middle passes d sin(θ/2) / 2 inside the corner.
+    let d = (1.1 * jointRadius * (cross < 0 ? -cross : cross)) / (1 + cos);
+    if (sinHalf > 0) d = Math.min(d, (2 * jointOffset) / sinHalf);
+    d = Math.min(d, sj - first, last - sj);
+    if (i > 0) d = Math.min(d, (sj - (sorted[i - 1] ?? 0)) / 2);
+    if (i + 1 < sorted.length) d = Math.min(d, ((sorted[i + 1] ?? 0) - sj) / 2);
+    const p0 = alongCentre(c, sj - d);
+    const p2 = alongCentre(c, sj + d);
+    if (!before || !after || !at || !p0 || !p2 || d < 2) {
+      radius[nearest(sj)] = 0;
+      continue;
+    }
+    const q: Quad = { ax: p0.x, az: p0.z, cx: at.x, cz: at.z, bx: p2.x, bz: p2.z };
+    for (let k = 0; k < c.s.length; k++) {
+      const s = c.s[k] ?? 0;
+      if (s < sj - d || s > sj + d) continue;
+      const u = (s - (sj - d)) / (2 * d);
+      const p = quadPoint(q, u);
+      x[k] = p.x;
+      z[k] = p.z;
+      radius[k] = Math.min(radius[k] ?? Infinity, radiusAt(q, u));
+      turn[k] = Math.sign(cross);
+    }
+  }
+  return { ...c, x, z, radius, turn };
+}
+
+/** Whether every sample of centre line `c` lies within a centimetre of the straight line through `j` along `e`, with no corner. */
+function onLine(c: CentreLine, j: Pt, e: Pt): boolean {
+  for (let k = 0; k < c.s.length; k++) if (Math.abs(((c.x[k] ?? 0) - j.x) * -e.z + ((c.z[k] ?? 0) - j.z) * e.x) > 0.01) return false;
+  return c.radius.every((r) => r > 0);
+}
+
+/** The place `s` along centre line `c`, and the unit way along it there; null past either end. */
+function alongCentre(c: CentreLine, s: number): { x: number; z: number; tx: number; tz: number } | null {
+  const last = c.s.length - 1;
+  if (last < 1 || s < (c.s[0] ?? 0) || s > (c.s[last] ?? 0)) return null;
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if ((c.s[mid] ?? 0) <= s) lo = mid;
+    else hi = mid;
+  }
+  const s0 = c.s[lo] ?? 0;
+  const s1 = c.s[hi] ?? 0;
+  const u = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
+  const ax = c.x[lo] ?? 0;
+  const az = c.z[lo] ?? 0;
+  const dx = (c.x[hi] ?? 0) - ax;
+  const dz = (c.z[hi] ?? 0) - az;
+  const l = Math.sqrt(dx * dx + dz * dz);
+  return { x: ax + u * dx, z: az + u * dz, tx: l > 0 ? dx / l : 0, tz: l > 0 ? dz / l : 0 };
+}
+
+/** A world point in a frame laid along centre line `c`: x along it, z across toward the frame's n. Null past its ends. */
+function fromCentre(c: CentreLine, p: Pt, onRoad = true): Pt | null {
+  if (onRoad && p.z === 0) {
+    // On the line: on the road itself, not on a joint's rounding.
+    const on = alongCentre({ ...c, x: c.rx, z: c.rz }, p.x);
+    return on === null ? null : { x: on.x, z: on.z };
+  }
+  const at = alongCentre(c, p.x);
+  if (at === null) return null;
+  // The frame's n is e turned a quarter, the same way: e = (n.z, -n.x).
+  return { x: at.x - p.z * at.tz, z: at.z + p.z * at.tx };
+}
+
+/** World point `w` in the frame laid along centre line `c`: its distance along the line from the junction and across it. */
+function toCentre(c: CentreLine, w: Pt): Pt {
+  let best = { s: 0, d2: Infinity, x: 0, z: 0, tx: 0, tz: 0 };
+  for (let k = 0; k + 1 < c.s.length; k++) {
+    const ax = c.x[k] ?? 0;
+    const az = c.z[k] ?? 0;
+    const dx = (c.x[k + 1] ?? 0) - ax;
+    const dz = (c.z[k + 1] ?? 0) - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 === 0) continue;
+    const u = Math.max(0, Math.min(1, ((w.x - ax) * dx + (w.z - az) * dz) / l2));
+    const x = ax + u * dx;
+    const z = az + u * dz;
+    const d2 = (w.x - x) * (w.x - x) + (w.z - z) * (w.z - z);
+    if (d2 < best.d2) {
+      const l = Math.sqrt(l2);
+      best = { s: (c.s[k] ?? 0) + u * ((c.s[k + 1] ?? 0) - (c.s[k] ?? 0)), d2, x, z, tx: dx / l, tz: dz / l };
+    }
+  }
+  return { x: best.s, z: (w.x - best.x) * -best.tz + (w.z - best.z) * best.tx };
+}
+
+/**
+ * Why ramp pieces laid out along centre line `c` would fold, or null: a
+ * point on the inside of a curve must lie within half the curve's radius of
+ * the line, or the frame squeezes the ramps there into kinks.
+ */
+function centreFolds(c: CentreLine, pieces: readonly Piece[]): string | null {
+  for (const piece of pieces) {
+    for (const p of piece.control ? [piece.from, piece.control, piece.to] : [piece.from, piece.to]) {
+      if (p.z === 0) continue;
+      // The sample nearest p along the line.
+      let lo = 0;
+      let hi = c.s.length - 1;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if ((c.s[mid] ?? 0) <= p.x) lo = mid;
+        else hi = mid;
+      }
+      for (const k of [lo, hi]) {
+        const turn = c.turn[k] ?? 0;
+        if (turn === 0 || Math.sign(p.z) !== turn) continue;
+        if (Math.abs(p.z) > INTERCHANGE_BALANCE.fit.foldShare * (c.radius[k] ?? Infinity)) return "The through highway curves too tightly toward the ramps on its inside for the interchange to fit";
+      }
+    }
+  }
+  return null;
+}
+
+/** Why ramps cannot follow road `what` round a corner sharper than a joint the frame rounds off. */
+const cornerWords = (what: string): string => `The ${what} turns a corner of more than ${INTERCHANGE_BALANCE.fit.jointDegrees} degrees within the interchange, which its ramps cannot follow`;
+
+/**
+ * Why a T's ramps cannot join the through highway along centre line `c`
+ * between `from` and `to` along it, or null when they can: it runs on that
+ * far, on the junction's level up to `flat` from it, never tighter than
+ * fit.throughRadius, and within the map.
+ */
+function centreProblem(c: CentreLine, from: number, to: number, flat: number, level: number, what = "through highway"): string | null {
+  const first = c.s[0] ?? 0;
+  const last = c.s[c.s.length - 1] ?? 0;
+  if ((from < first && c.cornerEnds[0]) || (to > last && c.cornerEnds[1])) return cornerWords(what);
+  if (from < first || to > last) return `The ${what} does not run on for ${Math.ceil(from < first ? -from : to)} m from the ${what === "through highway" ? "junction" : "crossing"}, which the interchange needs`;
+  const tightest = INTERCHANGE_BALANCE.fit.throughRadius;
+  for (let k = 0; k < c.s.length; k++) {
+    const s = c.s[k] ?? 0;
+    if (s < from || s > to) continue;
+    if ((c.x[k] ?? 0) < 0 || (c.z[k] ?? 0) < 0) return `The ${what} runs off the map within the interchange`;
+    if (Math.abs(s) <= flat && c.level[k] !== level) return `The ${what} changes level within the interchange`;
+    if ((c.radius[k] ?? Infinity) === 0) return cornerWords(what);
+    if ((c.radius[k] ?? Infinity) < tightest) return `The ${what} curves too tightly within the interchange: its ramps need a curve of at least ${tightest} m radius`;
+  }
+  return null;
+}
+/**
+ * The two roads of a crossing laid along their centre lines (#930): a warp
+ * that takes a point of a template laid out on two straight lines through
+ * the crossing to where it goes when they curve. Near each road a point
+ * moves with that road's frame (along it and square across it, as a T's
+ * frame does), so ramps meet it as they would a straight one; between the
+ * two the frames blend by distance. Null where both roads run straight for
+ * the whole reach, so the template stays as it always was.
+ */
+/** How far off a road, in metres, a ramp piece's middle must lie, before the warp, to be held to its side of that road. */
+const WARP_SIDE = 5;
+
+interface CrossingWarp {
+  a: CentreLine;
+  b: CentreLine;
+  /** The warped place of a point, unsnapped. */
+  at: (p: Pt) => Pt | null;
+  /** The same, with a point on a road's line kept on the rounded line rather than put on the road: for directions read across a joint. */
+  frame: (p: Pt) => Pt | null;
+  /** A point's offsets from the two straight lines, before the warp. */
+  across: (p: Pt) => [number, number];
+  /** What the two roads are called in a refusal. */
+  what: [string, string];
+}
+
+/**
+ * Crossing `c` moved to where its two roads' curves cross, with each road's
+ * direction there, the way it was drawn. A crossing is read from the
+ * segments' chords, which for a curve can lie metres off the road; a
+ * template laid along the roads needs the point on both. Two straight
+ * segments' chords are the roads, so the crossing comes back as it was.
+ */
+function onCurves(net: RoadNetwork, c: InterchangeCrossing): InterchangeCrossing {
+  const qa = segmentQuad(net, c.highway);
+  const qb = segmentQuad(net, c.road);
+  if (isStraight(qa) && isStraight(qb)) return c;
+  // Each projection onto one curve and then the other comes closer to where they cross.
+  let x = c.x;
+  let z = c.z;
+  let ta = 0;
+  let tb = 0;
+  for (let k = 0; k < 40; k++) {
+    const a = nearestOnQuad(qa, x, z);
+    const b = nearestOnQuad(qb, a.x, a.z);
+    ta = a.t;
+    tb = b.t;
+    x = b.x;
+    z = b.z;
+  }
+  const way = (q: Quad, t: number, along: Pt): Pt => {
+    const d = norm(2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz));
+    return d.x * along.x + d.z * along.z < 0 ? { x: -d.x, z: -d.z } : d;
+  };
+  const h = way(qa, ta, { x: c.hx, z: c.hz });
+  const r = way(qb, tb, { x: c.sx, z: c.sz });
+  if (![x, z, h.x, h.z, r.x, r.z].every(Number.isFinite)) return c;
+  return { ...c, x, z, hx: h.x, hz: h.z, sx: r.x, sz: r.z };
+}
+
+function crossingWarp(net: RoadNetwork, c: InterchangeCrossing, u: Pt, w: Pt, kindB: string, what: [string, string]): CrossingWarp | null {
+  const startOf = (seg: number): CentreStart => ({ node: -1, x: c.x, z: c.z, through: [seg, seg] });
+  const a = centreLine(net, startOf(c.highway), u, CENTRE_REACH, "highway");
+  const b = centreLine(net, startOf(c.road), w, CENTRE_REACH, kindB);
+  if (onLine(a, c, u) && onLine(b, c, w)) return null;
+  const nA = { x: -u.z, z: u.x };
+  const nB = { x: -w.z, z: w.x };
+  const warped = (p: Pt, onRoad: boolean): Pt | null => {
+    const rx = p.x - c.x;
+    const rz = p.z - c.z;
+    const dA = rx * nA.x + rz * nA.z;
+    const dB = rx * nB.x + rz * nB.z;
+    const d2 = dA * dA + dB * dB;
+    if (d2 === 0) return { x: c.x, z: c.z };
+    // Past a line's end (a road ending outside its own stretch of the template, which centreProblem checks) its frame is the straight one.
+    const onA = fromCentre(a, { x: rx * u.x + rz * u.z, z: dA }, onRoad) ?? p;
+    const onB = fromCentre(b, { x: rx * w.x + rz * w.z, z: dB }, onRoad) ?? p;
+    // Wholly A's frame on A's line, B's on B's, and the blend's slope is nothing on each, so a ramp meets each road as laid out.
+    const k = (dB * dB) / d2;
+    return { x: k * onA.x + (1 - k) * onB.x, z: k * onA.z + (1 - k) * onB.z };
+  };
+  const across = (p: Pt): [number, number] => {
+    const rx = p.x - c.x;
+    const rz = p.z - c.z;
+    return [rx * nA.x + rz * nA.z, rx * nB.x + rz * nB.z];
+  };
+  return { a, b, at: (p) => warped(p, true), frame: (p) => warped(p, false), across, what };
+}
+
+/** A quadratic or straight piece's point at `t`. */
+function pieceAt(piece: Piece, t: number): Pt {
+  const c = piece.control ?? { x: (piece.from.x + piece.to.x) / 2, z: (piece.from.z + piece.to.z) / 2 };
+  const s = 1 - t;
+  return { x: s * s * piece.from.x + 2 * s * t * c.x + t * t * piece.to.x, z: s * s * piece.from.z + 2 * s * t * c.z + t * t * piece.to.z };
+}
+
+/** A crossing template's items laid along warp `warp`: each road piece bent to follow it (see `bend`), each other item as it is. */
+function warpItems(items: readonly PlanItemInput[], names: readonly string[], warp: CrossingWarp): { items: PlanItemInput[]; names: string[] } | string {
+  const out: PlanItemInput[] = [];
+  const outNames: string[] = [];
+  const toWorld = (p: Pt): Pt | null => {
+    const q = warp.at(p);
+    return q === null ? null : point(q.x, q.z);
+  };
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] as PlanItemInput;
+    const name = names[i] ?? "";
+    if (item.kind !== "road") {
+      out.push(item);
+      outNames.push(name);
+      continue;
+    }
+    const levels: [string, string] = [item.levels?.[0] ?? "ground", item.levels?.[1] ?? item.levels?.[0] ?? "ground"];
+    const piece: Piece = { from: item.from, to: item.to, levels };
+    if (item.control) piece.control = item.control;
+    const pieces = bend(piece, toWorld, warp.frame, 0, true);
+    if (pieces === null) return "The roads do not run on far enough for the interchange";
+    // A ramp keeps to its side of each road. Where the two roads' frames disagree too much, as on a tight curve, the blend carries it across one.
+    const side = warp.across(pieceAt(piece, 0.5));
+    for (const laid of pieces) {
+      for (const t of [0.25, 0.5, 0.75]) {
+        const q = pieceAt(laid, t);
+        const lines = [warp.a, warp.b];
+        for (let l = 0; l < 2; l++) {
+          const before = side[l] ?? 0;
+          if (Math.abs(before) < WARP_SIDE) continue;
+          const after = toCentre(lines[l] as CentreLine, q).z;
+          if (Math.sign(after) !== Math.sign(before))
+            return `The ${warp.what[l] ?? "road"} curves too tightly here: the interchange's ramps would cross it`;
+        }
+      }
+    }
+    for (const laid of pieces) {
+      const road: PlanItemInput = { ...item, from: laid.from, to: laid.to, levels: laid.levels };
+      if (laid.control) road.control = laid.control;
+      else delete road.control;
+      out.push(road);
+      outNames.push(name);
+    }
+  }
+  return { items: out, names: outNames };
+}
+
+/**
+ * Why the far carriageway of a pair does not run `across` from centre line
+ * `c` (negative: away from the frame's n) between `from` and `to` along it,
+ * on `level` up to `flat` from the junction, or null when it does: every
+ * `sampleStep`, a highway lies within `straightness` of that place.
+ */
+function besideProblem(net: RoadNetwork, c: CentreLine, across: number, from: number, to: number, flat: number, level: number): string | null {
+  const { sampleStep, jointOffset } = INTERCHANGE_BALANCE.fit;
+  // The near line may be rounded off at a joint up to jointOffset inside the road, and the far carriageway is measured from it.
+  const straightness = INTERCHANGE_BALANCE.fit.straightness + jointOffset;
+  const index = roadIndexOf(net);
+  const steps = Math.ceil((to - from) / sampleStep);
+  for (let k = 0; k <= steps; k++) {
+    const t = from + ((to - from) * k) / steps;
+    const at = fromCentre(c, { x: t, z: across });
+    if (at === null) return "The near carriageway does not run on far enough for the interchange";
+    // A highway within `straightness` of the place, on the junction's level where the ramps join it.
+    let found = false;
+    let otherLevel = false;
+    for (const seg of segmentsInBox(index, Math.max(0, at.x - straightness), Math.max(0, at.z - straightness), at.x + straightness, at.z + straightness, NETWORKS_ROAD)) {
+      if (!isSegment(net, seg) || net.segNetwork[seg] !== NETWORK_ROAD || kindOf(net, seg) !== "highway") continue;
+      const near = nearestOnQuad(segmentQuad(net, seg), at.x, at.z);
+      if ((near.x - at.x) * (near.x - at.x) + (near.z - at.z) * (near.z - at.z) > straightness * straightness) continue;
+      if (Math.abs(t) <= flat && flatLevel(net, seg) !== level) {
+        otherLevel = true;
+        continue;
+      }
+      found = true;
+      break;
+    }
+    if (!found) return otherLevel ? "The far carriageway changes level within the interchange" : `The far carriageway does not run beside the near one for ${Math.round(Math.abs(t))} m from the junction, which the interchange needs`;
+  }
+  return null;
+}
+
 /** One piece of a ramp, in the trumpet's own frame. */
 interface Piece {
   from: Pt;
@@ -595,12 +1190,14 @@ const capitalFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 
 /**
  * A highway not yet built, `road`, drawn only from its start to `land` back
- * from its end along it, where a trumpet's ramps meet it: the item and that
- * point. It must run straight for those last `land` metres, within a metre,
- * as a standing ending highway must. A reason names "{noun}" for the
- * template's own name.
+ * from its end along it, where a trumpet's ramps meet it: the item, that
+ * point, and the way the highway heads there, toward the junction. Its last
+ * `land` metres are never built, so they may curve: the ramps are laid out
+ * square to the through highway from that point, whichever way the drawn
+ * highway reached the junction. A reason names "{noun}" for the template's
+ * own name.
  */
-function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInput; end: Pt } | string {
+function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInput; end: Pt; heading: Pt } | string {
   const { from, to } = road;
   const control = road.control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   const q: Quad = { ax: from.x, az: from.z, cx: control.x, cz: control.z, bx: to.x, bz: to.z };
@@ -624,20 +1221,15 @@ function plannedStem(road: BuildRoadPayload, land: number): { item: PlanItemInpu
   }
   const at = quadPoint(q, t);
   const end = { x: snapToGrid(at.x), z: snapToGrid(at.z) };
-  // Straight from there to the junction, within a metre.
-  const dx = to.x - end.x;
-  const dz = to.z - end.z;
-  const length = Math.sqrt(dx * dx + dz * dz);
-  for (let k = 1; k < 16; k++) {
-    const p = quadPoint(q, t + ((1 - t) * k) / 16);
-    if (Math.abs((p.x - end.x) * dz - (p.z - end.z) * dx) / length > 1) return `The new highway must run straight for its last ${land} m to end in {noun}`;
-  }
+  // The way it heads there: along the curve, toward its end.
+  const heading = norm(2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz));
+  if (!Number.isFinite(heading.x)) return "The new highway does not end on another highway";
   const item: PlanItemInput = { kind: "road", from: point(from.x, from.z), to: point(end.x, end.z), type: road.type, levels: [road.level ?? "ground", road.toLevel ?? road.level ?? "ground"] };
   if (road.control) {
     const c = subControl(q, 0, t);
     item.control = point(c.x, c.z);
   }
-  return { item, end };
+  return { item, end, heading };
 }
 
 /**
@@ -700,7 +1292,25 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     far = found.far;
     farSeg = found.seg;
   }
-  const toWorld = (p: Pt): Pt => point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
+  // The frame is laid along the through highway's centre line, so the ramps follow a gentle curve.
+  // On a pair the near carriageway's line carries the frame, and the far one runs beside it at `far`.
+  const read = centreLine(net, j, e, CENTRE_REACH);
+  // A through highway straight for the whole reach keeps the exact straight frame, so its drafts are what they always were.
+  // One that stops at a corner too sharp to round off takes the curved frame's checks, which name the corner.
+  const centre = read === null || (onLine(read, j, e) && !read.cornerEnds[0] && !read.cornerEnds[1]) ? null : read;
+  // A corner too sharp to round off at the junction itself: said first, since every other check measures from a line that is not there.
+  if (centre !== null && centre.radius[centre.s.indexOf(0)] === 0) return cornerWords("through highway");
+  let toWorld = (p: Pt): Pt | null => {
+    if (centre === null) return point(j.x + p.x * e.x + p.z * n.x, j.z + p.x * e.z + p.z * n.z);
+    const w = fromCentre(centre, p);
+    return w === null ? null : point(w.x, w.z);
+  };
+  // Whether a highway heading `head` at `at` meets the through highway as a T's highways meet, 60 to 120 degrees, measured against the through highway abreast of it.
+  const meetsThrough = (at: Pt, head: Pt): boolean => {
+    const t = centre === null ? null : alongCentre(centre, toCentre(centre, at).x);
+    const there = (t?.tx ?? j.hx) * head.x + (t?.tz ?? j.hz) * head.z;
+    return there <= maxCosine + COSINE_SLACK && there >= -maxCosine - COSINE_SLACK;
+  };
 
   // Where the ending highway is cut back to: `land` along it, through any joints, cut where the plan's own cut would fall.
   // A highway not yet built is drawn only as far as that instead.
@@ -712,12 +1322,21 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     if (roadTypeById(net, j.planned)?.oneWay) return `${what} needs two-way highways: its ramps serve both directions`;
     const drawn = plannedStem(road, land);
     if (typeof drawn === "string") return drawn.replace("{noun}", noun);
+    // Where the ramps meet it, it must still head at the through highway as a T's highways meet: 60 to 120 degrees.
+    if (!meetsThrough(drawn.end, drawn.heading)) return `The new highway must still head at the other at 60 to 120 degrees ${land} m before it, where ${noun}'s ramps meet it`;
     cut.push(drawn.item);
     end = drawn.end;
   }
   let node = j.node;
   let seg = j.ending;
   let travelled = 0;
+  // The way the ending highway heads toward the junction where it is cut back to: the ramps meet it there.
+  let heading: Pt | null = null;
+  const toward = (g: number, t: number, toA: boolean): Pt => {
+    const q = segmentQuad(net, g);
+    const d = { x: 2 * (1 - t) * (q.cx - q.ax) + 2 * t * (q.bx - q.cx), z: 2 * (1 - t) * (q.cz - q.az) + 2 * t * (q.bz - q.cz) };
+    return toA ? norm(-d.x, -d.z) : norm(d.x, d.z);
+  };
   for (let guard = 0; guard < 64 && end === null; guard++) {
     const c = chord(net, seg);
     const length = Math.sqrt((c.bx - c.ax) * (c.bx - c.ax) + (c.bz - c.az) * (c.bz - c.az));
@@ -726,10 +1345,14 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     const other = (fromA ? net.segB[seg] : net.segA[seg]) ?? -1;
     // Each stretch named with its own type: the walk may pass a joint into another highway type.
     const seen = roadTypeOf(net, net.segType[seg] ?? 0)?.id ?? "highway";
+    // The ramps meet the kept highway at this node, so only that end of it need be on the junction's level.
     if (land - travelled < ROAD_BUILD.minLength && travelled > 0) {
+      if ((fromA ? net.segLevelA[seg] : net.segLevelB[seg]) !== j.level) return "The ending highway changes level within the interchange";
       end = { x: net.nodeX[node] ?? 0, z: net.nodeZ[node] ?? 0 };
+      heading = toward(seg, fromA ? 0 : 1, fromA);
       break;
     }
+    if (flatLevel(net, seg) !== j.level) return "The ending highway changes level within the interchange";
     if (travelled + length >= land + ROAD_BUILD.minLength) {
       const u = (land - travelled) / length;
       const section: [number, number] = fromA ? [0, u] : [1 - u, 1];
@@ -739,6 +1362,7 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
       if (at === undefined) return `The ending highway cannot be cut back ${land} m from the junction`;
       cut.push({ kind: "removeRoad", segment: seg, ends, seen, section });
       end = { x: at.x, z: at.z };
+      heading = toward(seg, fromA ? u : 1 - u, fromA);
       break;
     }
     cut.push({ kind: "removeRoad", segment: seg, ends, seen });
@@ -750,8 +1374,13 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     seg = next[0] ?? 0;
   }
   if (end === null) return `The ending highway is too short for ${noun}`;
-  const P = { x: (end.x - j.x) * e.x + (end.z - j.z) * e.z, z: (end.x - j.x) * n.x + (end.z - j.z) * n.z };
-  const bWorld = norm(end.x - j.x, end.z - j.z);
+  const P = centre === null ? { x: (end.x - j.x) * e.x + (end.z - j.z) * e.z, z: (end.x - j.x) * n.x + (end.z - j.z) * n.z } : toCentre(centre, end);
+  {
+    // Every ramp meets the ending highway exactly where it was cut back to, whatever the frame.
+    const laidOut = toWorld;
+    const meet = point(end.x, end.z);
+    toWorld = (p: Pt): Pt | null => (Math.abs(p.x - P.x) < 1e-9 && Math.abs(p.z - P.z) < 1e-9 ? meet : laidOut(p));
+  }
 
   const right = options.loop === "right";
   // The widest road the ramps across pass over: on a pair, either carriageway.
@@ -797,16 +1426,22 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
     return { lo, hi };
   };
   const near = footprint(0);
-  const through = straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway");
+  const through =
+    centre === null
+      ? straightProblem(net, j, e.x, e.z, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), "highway", j.level, far > 0 ? "near carriageway" : "through highway")
+      : centreProblem(centre, near.lo - margin, near.hi + margin, Math.max(-near.lo, near.hi), j.level, far > 0 ? "near carriageway" : "through highway") ?? centreFolds(centre, Object.values(ramps).flat());
   if (through) return through;
   if (far > 0) {
     const f = footprint(-far);
     const at = { x: j.x - far * n.x, z: j.z - far * n.z };
-    const other = straightProblem(net, at, e.x, e.z, f.lo - margin, f.hi + margin, Math.max(-f.lo, f.hi), "highway", j.level, "far carriageway");
+    const other = centre === null ? straightProblem(net, at, e.x, e.z, f.lo - margin, f.hi + margin, Math.max(-f.lo, f.hi), "highway", j.level, "far carriageway") : besideProblem(net, centre, -far, f.lo - margin, f.hi + margin, Math.max(-f.lo, f.hi), j.level);
     if (other) return other;
   }
-  const stem = j.planned === undefined ? straightProblem(net, j, bWorld.x, bWorld.z, 0, land + margin, land, "highway", j.level, "ending highway") : null;
-  if (stem) return stem;
+  // A standing ending highway may curve inside the interchange, as a new one may: what is cut away is never kept (#930).
+  // Where it is cut back to it must still head at the through highway as a T's highways meet.
+  if (heading !== null && end !== null) {
+    if (!meetsThrough(end, heading)) return `The ending highway must still head at the through highway at 60 to 120 degrees ${land} m from it, where ${noun}'s ramps meet it`;
+  }
 
   const keep = options.keep ?? TRUMPET_RAMPS;
   for (const name of keep) if (!(TRUMPET_RAMPS as readonly string[]).includes(name)) return `${what} has no ramp "${String(name)}"`;
@@ -815,14 +1450,91 @@ function trumpet(state: SimState, j: InterchangeJunction, options: InterchangeOp
   const items: PlanItemInput[] = [...cut];
   const names: string[] = cut.map(() => (j.planned === undefined ? "cut" : "highway"));
   for (const name of kept) {
-    for (const piece of ramps[name]) {
-      const item: PlanItemInput = { kind: "road", from: toWorld(piece.from), to: toWorld(piece.to), type: "highwayRamp", levels: piece.levels };
-      if (piece.control) item.control = toWorld(piece.control);
-      items.push(item);
-      names.push(name);
+    for (const whole of ramps[name]) {
+      const pieces = centre === null ? straightPiece(whole, toWorld) : bend(whole, toWorld, (p) => fromCentre(centre, p, false));
+      if (pieces === null) return "The through highway does not run on far enough for the interchange";
+      for (const piece of pieces) {
+        const item: PlanItemInput = { kind: "road", from: piece.from, to: piece.to, type: "highwayRamp", levels: piece.levels };
+        if (piece.control) item.control = piece.control;
+        items.push(item);
+        names.push(name);
+      }
     }
   }
   return { items, names };
+}
+
+/**
+ * A ramp's piece laid out in the world by `toWorld`, in world points: whole
+ * where the frame bends little across it, and otherwise
+ * halved in the frame until each half's middle lands within a metre of where
+ * the frame puts it, at most three times. A piece that climbs stays whole,
+ * as its halves would need a level between two. Null past the frame's ends.
+ */
+function bend(piece: Piece, toWorld: (p: Pt) => Pt | null, frame: (p: Pt) => Pt | null, depth = 0, keepEnds = false): Piece[] | null {
+  const from = toWorld(piece.from);
+  const to = toWorld(piece.to);
+  const mapped = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || mapped === null) return null;
+  // The control where the piece's end directions, carried into the world, meet, so pieces that met smoothly in the frame still do.
+  // Where the ends nearly line up the directions meet far off, a worse curve than the mapped control's: that one stands.
+  const meet = mapped ? tangentsMeet(piece, from, to, frame) : null;
+  const chord2 = (to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z);
+  // A piece that climbs cannot be halved, so with `keepEnds` its end directions win wherever they meet: at a crossing the mapped control sits between two frames and would turn the ends.
+  const near =
+    meet !== null && mapped ? (keepEnds && piece.levels[0] !== piece.levels[1]) || (meet.x - mapped.x) * (meet.x - mapped.x) + (meet.z - mapped.z) * (meet.z - mapped.z) <= chord2 / 16 : false;
+  const control = near ? meet : mapped;
+  const laid: Piece = { from, to, levels: piece.levels };
+  if (control) laid.control = control;
+  if (depth >= 3 || piece.levels[0] !== piece.levels[1]) return [laid];
+  const c = piece.control ?? { x: (piece.from.x + piece.to.x) / 2, z: (piece.from.z + piece.to.z) / 2 };
+  const m = { x: (piece.from.x + 2 * c.x + piece.to.x) / 4, z: (piece.from.z + 2 * c.z + piece.to.z) / 4 };
+  const wanted = toWorld(m);
+  if (wanted === null) return null;
+  const wc = control ?? { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
+  const got = { x: (from.x + 2 * wc.x + to.x) / 4, z: (from.z + 2 * wc.z + to.z) / 4 };
+  if ((got.x - wanted.x) * (got.x - wanted.x) + (got.z - wanted.z) * (got.z - wanted.z) <= 1) return [laid];
+  const left = bend({ from: piece.from, control: { x: (piece.from.x + c.x) / 2, z: (piece.from.z + c.z) / 2 }, to: m, levels: piece.levels }, toWorld, frame, depth + 1, keepEnds);
+  const right = bend({ from: m, control: { x: (c.x + piece.to.x) / 2, z: (c.z + piece.to.z) / 2 }, to: piece.to, levels: piece.levels }, toWorld, frame, depth + 1, keepEnds);
+  return left === null || right === null ? null : [...left, ...right];
+}
+
+/** A ramp's piece laid out in a straight frame by `toWorld`, whole. Null past the frame's ends. */
+function straightPiece(piece: Piece, toWorld: (p: Pt) => Pt | null): Piece[] | null {
+  const from = toWorld(piece.from);
+  const to = toWorld(piece.to);
+  const control = piece.control ? toWorld(piece.control) : undefined;
+  if (from === null || to === null || control === null) return null;
+  const laid: Piece = { from, to, levels: piece.levels };
+  if (control) laid.control = control;
+  return [laid];
+}
+
+/**
+ * Where piece `p`'s end directions meet once laid out by `frame`, unsnapped,
+ * its ends at `from` and `to` in the world, or null where they do not meet
+ * ahead of both ends. Each direction is carried by the frame at its end,
+ * read over a 10 m step.
+ */
+function tangentsMeet(p: Piece, from: Pt, to: Pt, toWorld: (q: Pt) => Pt | null): Pt | null {
+  const c = p.control;
+  if (!c) return null;
+  const way = (at: Pt, d: Pt, sign: number): Pt | null => {
+    const l = Math.sqrt(d.x * d.x + d.z * d.z);
+    if (l === 0) return null;
+    const a = toWorld(at);
+    const b = toWorld({ x: at.x + (sign * 10 * d.x) / l, z: at.z + (sign * 10 * d.z) / l });
+    return a === null || b === null ? null : { x: sign * (b.x - a.x), z: sign * (b.z - a.z) };
+  };
+  const d0 = way(p.from, { x: c.x - p.from.x, z: c.z - p.from.z }, 1);
+  const d1 = way(p.to, { x: p.to.x - c.x, z: p.to.z - c.z }, -1);
+  if (d0 === null || d1 === null) return null;
+  const den = d0.x * d1.z - d0.z * d1.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const u = ((to.x - from.x) * d1.z - (to.z - from.z) * d1.x) / den;
+  const v = -((to.x - from.x) * d0.z - (to.z - from.z) * d0.x) / den;
+  if (!(u > 0) || !(v > 0)) return null;
+  return point(from.x + u * d0.x, from.z + u * d0.z);
 }
 
 /** A ramp mirrored across the frame's z axis and run the other way. */
@@ -898,9 +1610,22 @@ function farCarriageway(net: RoadNetwork, j: InterchangeJunction, n: Pt, e: Pt, 
   for (const seg of segmentsInBox(roadIndexOf(net), Math.min(line.ax, line.bx), Math.min(line.az, line.bz), Math.max(line.ax, line.bx), Math.max(line.az, line.bz), NETWORKS_ROAD)) {
     if (j.through.includes(seg) || seg === j.ending || !isSegment(net, seg) || net.segNetwork[seg] !== NETWORK_ROAD || kindOf(net, seg) !== "highway") continue;
     if (!(roadTypeOf(net, net.segType[seg] ?? 0)?.oneWay ?? false) || flatLevel(net, seg) !== j.level) continue;
-    const hit = crossingOf(line, chord(net, seg));
-    if (!hit || hit.t <= 0) continue;
-    const c = chord(net, seg);
+    // A curve is walked as 32 chords, its own chord can lie metres off it (#930); each hit read with the piece it is on.
+    const q = segmentQuad(net, seg);
+    const steps = isStraight(q) ? 1 : 32;
+    let hit: { t: number } | null = null;
+    let c = chord(net, seg);
+    for (let k = 0, prev = quadPoint(q, 0); k < steps; k++) {
+      const next = quadPoint(q, (k + 1) / steps);
+      const piece = { ax: prev.x, az: prev.z, bx: next.x, bz: next.z };
+      const at = crossingOf(line, piece);
+      if (at && at.t > 0 && (hit === null || at.t < hit.t)) {
+        hit = at;
+        c = piece;
+      }
+      prev = next;
+    }
+    if (!hit) continue;
     if ((c.bx - c.ax) * e.x + (c.bz - c.az) * e.z >= 0) {
       sameWay = true;
       continue;
@@ -1172,7 +1897,7 @@ export function readHighways(net: RoadNetwork, x: number, z: number): Interchang
       const b = near[k] ?? 0;
       if (net.segA[a] === net.segA[b] || net.segA[a] === net.segB[b] || net.segB[a] === net.segA[b] || net.segB[a] === net.segB[b]) continue;
       const bc = chord(net, b);
-      const at = crossingOf(ac, bc);
+      const at = segmentsCross(net, a, b, x, z);
       if (!at) continue;
       const d2 = (at.x - x) * (at.x - x) + (at.z - z) * (at.z - z);
       if (d2 > bestD2) continue;
@@ -1187,7 +1912,7 @@ export function readHighways(net: RoadNetwork, x: number, z: number): Interchang
       bestD2 = d2;
     }
   }
-  if (best) return best;
+  if (best) return onCurves(net, best);
   for (const seg of near) {
     for (const node of [net.segA[seg] ?? -1, net.segB[seg] ?? -1]) {
       const ndx = (net.nodeX[node] ?? 0) - x;
@@ -1314,9 +2039,11 @@ function cloverleaf(state: SimState, c: InterchangeCrossing, options: Interchang
   if (!Number.isFinite(leave) || leave < k.min || leave > k.max) return `A cloverleaf's outer ramps leave and join the highways between ${k.min} and ${k.max} m from the crossing`;
   if (leave < shortest) return `At this angle a cloverleaf's outer ramps must leave and join the highways at least ${shortest} m from the crossing, outside its loops`;
   const reach = leave + margin;
-  const aProblem = straightProblem(net, c, u.x, u.z, -reach, reach, leave, "highway", c.highwayLevel, "first highway");
+  // Either highway may curve gently: the cloverleaf is laid out straight and then carried along both (#930).
+  const warp = crossingWarp(net, c, u, w, "highway", ["first highway", "second highway"]);
+  const aProblem = warp ? centreProblem(warp.a, -reach, reach, leave, c.highwayLevel, "first highway") : straightProblem(net, c, u.x, u.z, -reach, reach, leave, "highway", c.highwayLevel, "first highway");
   if (aProblem) return aProblem;
-  const bProblem = straightProblem(net, c, w.x, w.z, -reach, reach, leave, "highway", c.roadLevel, "second highway");
+  const bProblem = warp ? centreProblem(warp.b, -reach, reach, leave, c.roadLevel, "second highway") : straightProblem(net, c, w.x, w.z, -reach, reach, leave, "highway", c.roadLevel, "second highway");
   if (bProblem) return bProblem;
 
   // Where each ramp meets a half highway, as a distance from the crossing: ends closer than a piece of highway allows share one node.
@@ -1398,7 +2125,7 @@ function cloverleaf(state: SimState, c: InterchangeCrossing, options: Interchang
       names.push(name);
     }
   }
-  return { items, names };
+  return warp ? warpItems(items, names, warp) : { items, names };
 }
 
 /**
@@ -1408,6 +2135,15 @@ function cloverleaf(state: SimState, c: InterchangeCrossing, options: Interchang
  * crossing a road on another level a diamond.
  */
 export function draftInterchange(state: SimState, x: number, z: number, options: InterchangeOptions = {}): InterchangeResult {
+  centreMemo = new Map();
+  try {
+    return draftAt(state, x, z, options);
+  } finally {
+    centreMemo = null;
+  }
+}
+
+function draftAt(state: SimState, x: number, z: number, options: InterchangeOptions): InterchangeResult {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return refuse("An interchange needs a point with a finite x and z");
   const template = options.template;
   if (template !== undefined && template !== "diamond" && template !== "trumpet" && template !== "directionalT" && template !== "cloverleaf")
@@ -1426,26 +2162,40 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
   let trumpetRefusal: string | null = null;
   if (typeof junction !== "string" && template !== "diamond" && template !== "cloverleaf") {
     // The trumpet is the default for a T; the directional T where asked for, or where the trumpet does not fit.
-    const first: TTemplate = template === "directionalT" ? "directionalT" : "trumpet";
-    const other: TTemplate = first === "trumpet" ? "directionalT" : "trumpet";
-    const drafted = draftTrumpet(state, junction, options, first);
-    if (drafted.ok) {
-      drafted.crosses = crossesOf(state, drafted, options);
-      // Whether the other fits as the generator would lay it out, not with this draft's lengths: a length dragged far does not take its button away.
-      const plain: InterchangeOptions = {};
-      if (options.cross !== undefined) plain.cross = options.cross;
-      if (options.loop !== undefined) plain.loop = options.loop;
-      if (options.road !== undefined) plain.road = options.road;
-      if (draftTrumpet(state, junction, plain, other).ok) drafted.fits = ["trumpet", "directionalT"];
-      return drafted;
+    // Where the options leave the loop side or the cut back out and the generator's own do not fit, the other side and then the shortest cut back are tried (#968).
+    const templates: TTemplate[] = template === "directionalT" ? ["directionalT"] : template === "trumpet" ? ["trumpet"] : ["trumpet", "directionalT"];
+    const loops: ("left" | "right")[] = options.loop !== undefined ? [options.loop] : ["left", "right"];
+    const t = INTERCHANGE_BALANCE.trumpet;
+    const lands = options.land !== undefined ? [options.land] : [t.land, t.min];
+    // Where none fits, the reason given is the first layout's at the shortest cut back tried: its numbers are the ones a player can still reach.
+    let first: InterchangeResult | null = null;
+    for (const land of lands) {
+      first = null;
+      for (const tried of templates) {
+        for (const loop of loops) {
+          const laid: InterchangeOptions = { ...options, loop, land };
+          const drafted = draftTrumpet(state, junction, laid, tried);
+          if (!drafted.ok) {
+            first ??= drafted;
+            continue;
+          }
+          drafted.crosses = crossesOf(state, drafted, laid);
+          drafted.loop = loop;
+          drafted.land = land;
+          // Whether the other fits as the generator would lay it out here, not with a length the player dragged: a length dragged far does not take its button away.
+          const plain: InterchangeOptions = {};
+          if (options.loop !== undefined) plain.loop = options.loop;
+          if (options.cross !== undefined) plain.cross = options.cross;
+          if (options.road !== undefined) plain.road = options.road;
+          if (options.land === undefined) plain.land = land;
+          const other: TTemplate = tried === "trumpet" ? "directionalT" : "trumpet";
+          if (draftTrumpet(state, junction, plain, other).ok) drafted.fits = ["trumpet", "directionalT"];
+          return drafted;
+        }
+      }
     }
-    if (forT) return drafted;
-    const instead = draftTrumpet(state, junction, options, other);
-    if (instead.ok) {
-      instead.crosses = crossesOf(state, instead, options);
-      return instead;
-    }
-    trumpetRefusal = drafted.reason;
+    if (forT) return first ?? refuse("No interchange fits here");
+    trumpetRefusal = first && !first.ok ? first.reason : null;
   }
   if (forT) return refuse(typeof junction === "string" ? junction : `A ${template === "trumpet" ? "trumpet" : "directional T"} needs a highway ending on another`);
   const highways = template === "diamond" ? NO_HIGHWAYS_CROSS : readHighways(state.roads, x, z);
@@ -1460,11 +2210,26 @@ export function draftInterchange(state: SimState, x: number, z: number, options:
   const crossing = readCrossing(state.roads, x, z);
   // A T junction whose trumpet did not fit, or highways whose cloverleaf did not, with no crossing beside them for a diamond: their reason is the one to give.
   if (typeof crossing === "string") return refuse(trumpetRefusal ?? cloverleafRefusal ?? crossing);
-  const laid = diamond(state, crossing, options);
-  if (typeof laid === "string") return refuse(trumpetRefusal ?? laid);
-  const rehearsed = rehearseItemInputs(state, laid.items);
-  if (rehearsed !== null) return refuse(trumpetRefusal ?? `The ${rampWords(laid.names[rehearsed.item] ?? "")} cannot be built: ${rehearsed.reason}`);
-  return { ok: true, template: "diamond", fits: ["diamond"], crossing, items: laid.items, names: laid.names };
+  // Where the options leave the lengths out and the generator's own do not fit, the shortest are tried (#968).
+  const d = INTERCHANGE_BALANCE.diamond;
+  const tries: { leave: number; land: number }[] = [{ leave: options.leave ?? d.leave, land: options.land ?? d.land }];
+  if (options.land === undefined) tries.push({ leave: options.leave ?? d.leave, land: d.min });
+  if (options.leave === undefined && options.land === undefined) tries.push({ leave: d.min, land: d.min });
+  let refusal: string | null = null;
+  for (const lengths of tries) {
+    const laid = diamond(state, crossing, { ...options, ...lengths });
+    if (typeof laid === "string") {
+      refusal ??= laid;
+      continue;
+    }
+    const rehearsed = rehearseItemInputs(state, laid.items);
+    if (rehearsed !== null) {
+      refusal ??= `The ${rampWords(laid.names[rehearsed.item] ?? "")} cannot be built: ${rehearsed.reason}`;
+      continue;
+    }
+    return { ok: true, template: "diamond", fits: ["diamond"], crossing, items: laid.items, names: laid.names, leave: lengths.leave, land: lengths.land };
+  }
+  return refuse(trumpetRefusal ?? refusal ?? "No diamond fits here");
 }
 
 /** A cloverleaf drafted at the crossing of two highways, rehearsed. */

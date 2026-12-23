@@ -21,7 +21,7 @@ import { loadReport, openCity } from "./helpers";
 // however slow the runner is (#551), and checks that paused, they stay still.
 
 type Vec3 = readonly [number, number, number];
-interface CarRow {
+export interface CarRow {
   id: number;
   pop: number;
   trip: number;
@@ -67,7 +67,7 @@ declare const window: {
 
 const TERRAIN = generateTerrain(2026);
 /** One cycle of the lights where the street meets the avenue, in car seconds: the street's phase and the avenue's, each green, amber and all-red. */
-const LIGHTS_CYCLE = 2 * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
+export const LIGHTS_CYCLE = 2 * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
 /** The step the spec drives the cars' clock in, seconds: a frame at 30 frames a second, as the unit tests drive them. */
 const DRIVE_STEP = 1 / 30;
 /** Car seconds a try of `clickStillCar` that finds no car to click drives before the next: enough for the cars in view to change. */
@@ -75,7 +75,7 @@ const EMPTY_DRIVE = 3;
 const SHOTS = "test-results/cars";
 
 /** Puts the camera `height` metres over the ground at (x, z), looking at it from the south, `back` metres south for each metre up. */
-async function lookAt(page: Page, x: number, z: number, height: number, back = 0.9): Promise<void> {
+export async function lookAt(page: Page, x: number, z: number, height: number, back = 0.9): Promise<void> {
   const y = heightAt(TERRAIN, x, z);
   await page.evaluate(
     async ({ x, y, z, height, back }) => {
@@ -96,7 +96,7 @@ async function lookAt(page: Page, x: number, z: number, height: number, back = 0
  * second on a slow runner, and a wait of a second there counted clicks that
  * opened the panel as misses until every try was spent.
  */
-async function clickCar(page: Page, id: number): Promise<CarRow | null> {
+export async function clickCar(page: Page, id: number): Promise<CarRow | null> {
   // A panel still open from an earlier click names its car until the new one opens. Read first: the
   // click must follow finding where the car is drawn at once, before it drives on.
   const before = await page.evaluate(() => document.querySelector("#car-panel")?.getAttribute("data-car") ?? null);
@@ -145,7 +145,7 @@ function fits(car: CarRow, least: number, most: number, toWork: boolean): boolea
  * page holds the clock, so the step that applies it is the spec's own: a
  * paused step moves no tick, and unpausing moves one.
  */
-async function setSpeed(page: Page, speed: number): Promise<void> {
+export async function setSpeed(page: Page, speed: number): Promise<void> {
   expect(await page.evaluate(async (speed) => {
     const settled = window.cityCouncil.sendCommand("SetSpeed", { speed });
     await window.cityCouncil.advance(1);

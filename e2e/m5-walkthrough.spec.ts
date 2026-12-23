@@ -129,7 +129,12 @@ declare const window: {
     advance(steps: number): Promise<number>;
     releaseClock(): Promise<number>;
     sound: { unlocked(): boolean; ambience(): AmbienceReport; makeTrafficLoops(): boolean };
-    mirror: { playerId: string; state: MirrorState | null; cellAt(x: number, z: number): { segment: number; status: number } | null };
+    mirror: {
+      playerId: string;
+      state: MirrorState | null;
+      cellAt(x: number, z: number): { segment: number; status: number } | null;
+      segmentWays(seg: number, period: number): { dir: number; volume: number | null; capacity: number }[];
+    };
     renderStatus(): { backend: string } | null;
     cars(): { asks: number; asking: boolean; cars: { cruise: { seg: number; forward: boolean; speed: number }[] }[] };
     view: Promise<{ trafficTexel(seg: number, dir?: number): [number, number, number, number] | null; trafficShown(): boolean }>;
@@ -340,6 +345,22 @@ function linear(hex: number): number[] {
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
   return [f((hex >> 16) & 255), f((hex >> 8) & 255), f(hex & 255)];
+}
+
+/**
+ * The step of the overlay's scale the side of segment `seg` driven in
+ * direction `dir` is on by today's figure in the morning peak, the last
+ * landing's, or "none" with no figures. The overlay draws the average of
+ * the last few game days (M5.7-02), which moves slower than a step that
+ * waits a few days for the routing to change.
+ */
+async function todayStepOf(page: Page, seg: number, dir = 0): Promise<string> {
+  const way = await page.evaluate(([s, d]) => window.cityCouncil.mirror.segmentWays(s, 0).find((w) => w.dir === d) ?? null, [seg, dir] as const);
+  if (!way || way.volume === null) return "none";
+  const ratio = way.capacity > 0 ? way.volume / way.capacity : 0;
+  let at = "none";
+  for (const s of TRAFFIC_SCALE.steps) if (ratio >= s.from) at = s.label;
+  return at;
 }
 
 /** The step of the overlay's scale the side of segment `seg` driven in direction `dir` is drawn in, by its texel, or "none" for the road's own colour. */
@@ -632,7 +653,8 @@ for (const variant of [
 
     await test.step("11. a bypass beside the avenue: as assignments land, the avenue grows lighter, the bypass carries traffic and the average commute falls", async () => {
       await look(page, (LINK.from.x + BYPASS_X) / 2, GAP_MIDDLE, 700);
-      const before = { step: await stepOf(page, link, north), commute: await commuteNow(page) };
+      // Today's figure, not the colour: the overlay draws the average of the last few game days (M5.7-02), which takes longer than the days this step waits to move off a step.
+      const before = { step: await todayStepOf(page, link, north), commute: await commuteNow(page) };
       await page.keyboard.press("KeyR");
       await page.keyboard.press("KeyX");
       await page.keyboard.press("KeyT");
@@ -644,7 +666,7 @@ for (const variant of [
       await page.keyboard.press("Digit7");
       await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "true");
       // A game day at a time, until all three hold on one day's reading.
-      const read = async () => ({ step: await stepOf(page, link, north), bypass: await stepOf(page, bypass, north), commute: await commuteNow(page) });
+      const read = async () => ({ step: await todayStepOf(page, link, north), bypass: await stepOf(page, bypass, north), commute: await commuteNow(page) });
       let now = await read();
       for (let day = 0; day < 6; day++) {
         await runTicks(page, DAY);

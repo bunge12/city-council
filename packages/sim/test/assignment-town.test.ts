@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
-import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
+import { deserialize, fundCity, hashState, serialize, step, type SimState } from "../src/index";
 import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
@@ -234,6 +234,8 @@ describe("assignment in a town (#477)", () => {
     expect(isSegment(r, split)).toBe(true);
     expect(trafficStamp(state.traffic, split)).toBe(state.tick - 1);
     const ga = ends(gone);
+    // The bulldozer pays for the buildings along it: since M5.7-05 the town's industry grows other lots, so it can cost more than the town holds.
+    fundCity(state, state.budget.treasury + 100_000_000);
     send(state, "BulldozeRoad", { segments: [gone], ends: [[r.nodeX[ga.a], r.nodeZ[ga.a], r.nodeX[ga.b], r.nodeZ[ga.b]]], types: ["street"] });
     expect(isSegment(r, gone)).toBe(false);
     // Before the land tick, the changed segment reads empty at free-flow, whatever the arrays still hold for its id.

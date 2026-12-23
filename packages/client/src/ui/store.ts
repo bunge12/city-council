@@ -28,6 +28,7 @@ import { toggledOverlay, type OverlayEntry, type OverlayId } from "./overlays";
 import { DEFAULT_PERIOD, isPeriod } from "../render/traffic-colours";
 import type { PlanItemReadout } from "./plan-lines";
 import type { TrafficWay } from "../protocol/traffic-load";
+import type { Bottleneck } from "../protocol/bottlenecks";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
 export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, RoundaboutToolState, PlanModeState {
@@ -507,7 +508,7 @@ export interface TrafficHover {
 }
 
 function sameWays(a: readonly TrafficWay[], b: readonly TrafficWay[]): boolean {
-  return a.length === b.length && a.every((w, i) => w.dir === b[i]?.dir && w.bound === b[i]?.bound && w.volume === b[i]?.volume && w.capacity === b[i]?.capacity);
+  return a.length === b.length && a.every((w, i) => w.dir === b[i]?.dir && w.bound === b[i]?.bound && w.volume === b[i]?.volume && w.capacity === b[i]?.capacity && w.average === b[i]?.average && w.days === b[i]?.days && w.step === b[i]?.step);
 }
 
 /**
@@ -692,3 +693,42 @@ export function showCar(car: CarCard | null): void {
   useCarPanel.setState({ car, following: false, arrived: false, progress: null });
   useUi.setState((s) => ({ windows: stacked(s.windows, "car", car !== null) }));
 }
+
+/**
+ * The bottleneck list (M5.7-03), opened from the traffic legend: the
+ * stretches over capacity in `period`, worst first, as they stood when the
+ * player opened the list or pressed its refresh button. It does not move
+ * as landings come in, so it never reorders under the pointer. `picked` is
+ * the entry whose stretch is marked on the map, by its place in the list.
+ * `ms` is how long the list took to draw up. Null while it is closed.
+ */
+export interface BottleneckList {
+  period: number;
+  /** The copy's tick and the average's last landing when it was drawn up. */
+  tick: number;
+  from: number;
+  /** Days the average is over, at most. */
+  days: number;
+  entries: readonly Bottleneck[];
+  picked: number | null;
+  ms: number;
+}
+
+export const useBottlenecks = create<{ list: BottleneckList | null }>(() => ({ list: null }));
+
+/** Opens the list with `list`, or closes it, and its mark, with null. */
+export function setBottlenecks(list: BottleneckList | null): void {
+  useBottlenecks.setState({ list });
+  // A window, so Escape closes it before the overlay it came from.
+  useUi.setState((s) => ({ windows: stacked(s.windows, "bottlenecks", list !== null) }));
+}
+
+/** Marks entry `index` of the open list on the map, or none with null. */
+export function pickBottleneck(index: number | null): void {
+  useBottlenecks.setState((s) => (s.list && s.list.picked !== index ? { list: { ...s.list, picked: index } } : {}));
+}
+
+// The list goes with the overlay it was opened from.
+useUi.subscribe((s, prev) => {
+  if (s.overlay !== prev.overlay && s.overlay !== "traffic" && useBottlenecks.getState().list !== null) setBottlenecks(null);
+});

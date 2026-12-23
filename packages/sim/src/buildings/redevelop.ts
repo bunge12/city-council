@@ -21,7 +21,8 @@
 //   up too (`lotOptions` with `free`): a house lot is too small for any R3
 //   type, so a tower takes in the houses beside it. Of the lots that cover
 //   every cell of its own lot, it takes the largest, then the deeper, then
-//   the first found. Every building with a cell on that lot is replaced
+//   the first found, of its own kind where one is (M5.7-05): a materials
+//   plant rebuilds as a plant and a factory as a factory. Every building with a cell on that lot is replaced
 //   together, when the new building is worth at least 1 + `margin` times
 //   what they are worth together (landvalue.json): land value at the lot's
 //   centre times the lot's cells times the density's worth. A building on
@@ -143,11 +144,15 @@ export function planRedevelopment(state: SimState, id: number, density = zonedUp
   const cols = lotColumns(index, first, b.width[id] ?? 0);
   if (!cols) return null;
   // The lot finder gives each type's largest lot holding one cell, so ask from each of the building's front cells.
-  let best: { lot: Lot; slots: number[] } | null = null;
+  const found: Lot[] = [];
   for (const col of cols) {
     const options = lotOptions(state, { segment: col.seg, side: col.side, place: col.place, depth: 0 }, false, free);
-    if (!options.ok) continue;
-    for (const lot of options.lots) {
+    if (options.ok) found.push(...options.lots);
+  }
+  /** The largest of `lots` that covers every cell of the building's own lot, then the deeper, then the first found. */
+  const largest = (lots: readonly Lot[]): { lot: Lot; slots: number[] } | null => {
+    let best: { lot: Lot; slots: number[] } | null = null;
+    for (const lot of lots) {
       const area = lot.width * lot.depth;
       if (best && (area < best.lot.width * best.lot.depth || (area === best.lot.width * best.lot.depth && lot.depth <= best.lot.depth))) continue;
       const slots = lotSlots(state, lotShapeOf(lot));
@@ -155,7 +160,11 @@ export function planRedevelopment(state: SimState, id: number, density = zonedUp
       const taken = new Set(slots);
       if (own.every((slot) => taken.has(slot))) best = { lot, slots };
     }
-  }
+    return best;
+  };
+  // A materials plant rebuilds as a plant and a factory as a factory, over every column's lots, while one of its kind covers it (M5.7-05).
+  const kind = BUILDING_TYPES[b.type[id] ?? 0]?.makes;
+  const best = (kind === undefined ? null : largest(found.filter((lot) => BUILDING_TYPES[lot.type]?.makes === kind))) ?? largest(found);
   if (!best) return null;
   const onCell = segmentBuildings(state);
   const offset = state.cells.offset;

@@ -1913,7 +1913,26 @@ export const TRAFFIC_SCALE = {
   routes: { most: 12, colours: [0x0fb5c9, 0xffffff], names: ["teal", "white"], minPx: 1.5, maxPx: 6, gapPx: 1.5, lift: 0.5, opacity: 0.75, step: 25 },
   /** The texture the road shaders read each segment's colour from is this many segments wide. */
   textureWidth: 1024,
+  /**
+   * The overlay colours each road by the average of its last `days` game
+   * days' figures for the period, each direction on its own (M5.7-02,
+   * protocol/traffic-average.ts), so it does not change colour faster than a
+   * player can act. A road moves to another step only once its average is
+   * past that step's edge by `margin`, in volume over capacity, so one
+   * sitting on an edge keeps its colour. Not state: a reload starts again.
+   */
+  average: { days: 5, margin: 0.05 },
 } as const;
+
+/**
+ * The bottleneck list's entries on the map (M5.7-03): the stretch picked is
+ * marked by a wide ribbon in `colour` on the side of the road it is driven
+ * on, `widthPx` wide, `gapPx` off the centre line and `lift` metres above
+ * the road, so the way it is over capacity shows. A click on an entry moves
+ * the camera over it, `distancePerMetre` times its extent away and no
+ * nearer than `leastDistance` metres. Presentation only.
+ */
+export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0.6, opacity: 0.95, step: 25, leastDistance: 600, distancePerMetre: 1.4 } as const;
 
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {

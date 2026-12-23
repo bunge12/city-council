@@ -174,7 +174,7 @@ Build tools show a local preview while a command is in flight, and the server's 
 
 ## Module roadmap
 
-Fourteen milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
+Fifteen milestones, built in order. Each one ends in a build you can play, and the next does not start until the exit test passes.
 
 Your list put Map & Zoning first. I split it. With free-form roads, zoning cells only exist along a road, so roads have to come before zoning. Terrain moves into the foundation milestone.
 
@@ -187,7 +187,8 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M4 ✓ | Economy | M3 | Taxes, upkeep and construction costs hit one treasury. A monthly budget panel balances. Running out of money blocks building. Allow borrowing. Demolishing an occupied building charges compensation. Property and business taxes and development charges work. The first population milestones unlock density 2 and pay grants. City Hall can be placed, and clicking it opens the budget. |
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
-| M5.6 | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
+| M5.6 ✓ | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
+| M5.7 | Goods and trade | M5, M5.6 | Materials plants make raw materials and factories turn them into goods for the city's shops. The city exports only its surplus and imports what it lacks. Trucks carry every flow, and they enter and leave at the outside connections. A city with no industry still runs, on imports, and earns less. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -589,8 +590,15 @@ Proposed in M2-09 as starting values, and marked `proposal` in `packages/sim/bal
 | C3 | Regional mall, on a through-lot | 9 to 12 wide, 7 to 12 deep | none |
 | I3 | Distribution centre, on a through-lot | 6 to 8 wide, 7 to 12 deep | none |
 | I3 | Heavy industrial plant, on a through-lot | 9 to 12 wide, 7 to 12 deep | none |
+| I1 | Gravel yard, a materials plant | 1 to 2 wide, 2 to 6 deep | none |
+| I1 | Sawmill, a materials plant | 3 to 4 wide, 2 to 4 deep | none |
+| I2 | Brickworks, a materials plant | 2 to 4 wide, 3 to 5 deep | none |
+| I2 | Recycling plant, a materials plant | 5 to 6 wide, 4 to 6 deep | none |
+| I3 | Cement works, a materials plant | 3 to 4 wide, 3 to 6 deep | none |
+| I3 | Smelter, a materials plant | 5 to 6 wide, 4 to 6 deep | none |
+| I3 | Steelworks, a materials plant, on a through-lot | 6 to 12 wide, 7 to 12 deep | none |
 
-The four through-lot types (M2-14) are proposals like the rest, added at the end of `buildings.json`, since a building stores its type by its place in that list.
+The four through-lot types (M2-14) are proposals like the rest, added at the end of `buildings.json`, since a building stores its type by its place in that list. The seven materials plants (M5.7-05) come after them, for the same reason, and are proposals too. A plant grows on the same lots as a factory of its density, so the rule that a lot's shape picks the type holds within one kind: the grower first picks plant or factory (see "The chain" under M5.7), then the shape picks the type. Every lot shape a factory takes, a plant of the same density takes too.
 
 #### Jobs per building
 
@@ -600,7 +608,7 @@ The four through-lot types (M2-14) are proposals like the rest, added at the end
 | --- | --- | --- | --- | --- |
 | Commercial | 1 per cell (one storey) | 2 per cell | 4 per cell | big-box centre 0.6, regional mall 1.5 |
 | Office | 3 per cell | 9 per cell | 35 per cell | none |
-| Industrial | 0.3 per cell | 0.5 per cell | 0.8 per cell | distribution centre 0.3, heavy plant 0.5 |
+| Industrial | 0.3 per cell | 0.5 per cell | 0.8 per cell | distribution centre 0.3, heavy plant 0.5, steelworks 0.4 |
 | Mixed | 0.8 per cell, shops below homes | 1.5 per cell | 6 per cell, shops and offices | none |
 
 So a corner store on a 1 × 1 lot has 1 job, a strip mall on 6 × 3 has 36, an office tower on 4 × 6 has 840, a small factory on 4 × 4 has 5, and a regional mall on 12 × 12 has 216. Residential types have none.
@@ -1520,6 +1528,8 @@ Per-vehicle traffic stays out. Moving 200,000 cars could run in a worker, so the
 
 Two ways to buy the assignment job more time were looked at and not taken. Landing a job two game days after it starts doubles its window, and traffic then answers a new road a day later. Capping game speed at 3x gives every budget a third more room and costs the player a quarter of the fast-forward. M5-30 fitted without either. If a later option needs room, the longer window comes first.
 
+A second round was decided on 15 December 2026, after M5 closed. It is in M5.7, under "Traffic that settles and queues" for the sim and "Traffic fixes in the client" for the client.
+
 #### Plan mode
 
 The road tool has three modes. Build lays a road now. Upgrade changes a road that exists. Plan draws changes without building them, so the whole cost is known before any money is spent.
@@ -1900,7 +1910,7 @@ The tool works on a point where a highway crosses or ends on another road. It of
 
 **Limits in the first version:**
 
-- Both roads are near straight through the template's footprint, and they meet between about 60 and 120 degrees. Outside that the tool refuses with the reason.
+- Both roads are near straight through the template's footprint, and they meet between about 60 and 120 degrees. Outside that the tool refuses with the reason. Since #930 a T's through highway may curve gently (200 m radius or wider), and its ramps follow the curve. Since #964 so may either road at a diamond or a cloverleaf, a pair of one-way highways at a T, and the cut-away end of a T's ending highway. Since #968 the curve may be as tight as 100 m and the road may turn corners of up to 30 degrees, and where the generator's own lengths do not fit it tries shorter ones and the other loop side.
 - A ramp's tightest curve is 12 m and its climb between levels 47 m, from the highway ramp type (M5-26). A trumpet needs about 380 m of the through highway on its loop's side and 340 m on the other, and reaches about 200 m beyond it (see "The trumpet's footprint, as built" below).
 - Stacks and curved approaches wait.
 - A ramp is one way and keeps to the carriageway it joins (M5-26, M5-32), so the tool must put each ramp on the side its traffic uses: one on the wrong side routes nothing the way the player meant. A junction still has no delay by turn, so a full interchange routes as the same ramps drawn by hand would. The gain in v1 is placing them right first time, and how the junction looks. It becomes a gain in traffic if delay by turn lands (see "Deeper traffic").
@@ -1917,7 +1927,13 @@ The tool works on a point where a highway crosses or ends on another road. It of
 
 **The tool's new templates, as built (M5.6-15, part 2).** At a T the panel shows two template buttons, Trumpet and Directional T, with the trumpet picked; the directional T keeps the trumpet's two handles and its ramp checkboxes. Where two highways cross on different levels the tool drafts a cloverleaf, with a checkbox for each of its eight ramps and one handle, where its first outer ramp kept leaves its highway, that moves all four outer ramps out from the crossing. A draft at a T also lays out the other template, with the generator's own lengths, to know whether it fits, so a hover or a drag there takes about twice a trumpet's time. A length dragged far does not take the other template's button away. A highway ending on another at one level is refused since M5.6-14, so a log cannot build a T that stands; the trumpet's replay fixture comes through the road tool's "Make interchange" offer instead (below).
 
-**Make interchange, as built (M5.6-14).** The generator takes a highway not yet built as an option (`road`, a `BuildRoad` payload) and reads the T where its end lands on another highway at the same level, within the build's 4 m merge distance, whether on a node where the through highway carries on or part way along it. A highway drawn from the other outward is read the other way round. The draft is a trumpet or a directional T as at a T that stands, with no cut back: its first item is the new highway, drawn from its start only as far as where the ramps meet it, so the slab is never built. The new highway must run straight, within a metre, for that last stretch (250 m by default) and be at least that plus 10 m long; a one-way highway is refused, as at a T that stands. In the road tool, a highway the preview refuses for ending on another at its level shows "Click: Make interchange" under the reason, and that click opens the interchange tool with the draft and turns the Plan switch on, as a click at a T does. Where no interchange fits, the road stays drawn with "No interchange fits here" and the generator's reason. A Parallel pair is not offered it. The replay fixture `make-interchange.json` builds a trumpet this way, as the client sends it: one `CreatePlan` carrying the items, then its build.
+**Make interchange, as built (M5.6-14).** The generator takes a highway not yet built as an option (`road`, a `BuildRoad` payload) and reads the T where its end lands on another highway at the same level, within the build's 4 m merge distance, whether on a node where the through highway carries on or part way along it. A highway drawn from the other outward is read the other way round. The draft is a trumpet or a directional T as at a T that stands, with no cut back: its first item is the new highway, drawn from its start only as far as where the ramps meet it, so the slab is never built. The new highway must be at least that last stretch (250 m by default) plus 10 m long. Until #930 it also had to run straight within a metre for that stretch, which refused a highway drawn with the Curved shape though the stretch is never built; now it may curve, as long as it still heads at the other highway at 60 to 120 degrees where the ramps meet it, since the ramps are laid out square to the through highway whichever way the new one came in. A one-way highway is refused, as at a T that stands. In the road tool, a highway the preview refuses for ending on another at its level shows "Click: Make interchange" under the reason, and that click opens the interchange tool with the draft and turns the Plan switch on, as a click at a T does. Where no interchange fits, the road stays drawn with "No interchange fits here" and the generator's reason. A Parallel pair is not offered it. The replay fixture `make-interchange.json` builds a trumpet this way, as the client sends it: one `CreatePlan` carrying the items, then its build.
+
+**A T on a curved highway, as built (#930).** A trumpet or a directional T no longer needs its through highway straight. The generator reads the through highway's centre line about every 2 m for 1.5 km either way from the junction, through joints of up to about 3 degrees (a sharper corner ends it), and lays the template's frame along it: a point the frame puts x along and z across lands x along the centre line and z out from it, square to it there. A piece's control point goes where its two end directions, carried by the frame, meet, so pieces that joined smoothly still do, and ramp pieces on one level are halved where the frame bends them more than a metre off their shape, up to three times, so a slip ramp that joins on the curve follows it. A through highway straight for the whole 1.5 km keeps the exact straight frame, so drafts there are unchanged. The through highway must run on for the footprint plus the 40 m margin, on the junction's level as far as the ramps join it, and curve no tighter than 200 m radius there (`fit.throughRadius`, a starting value). A ramp point on the inside of the curve must lie within half the curve's radius of the centre line, or the frame would squeeze the ramps into kinks, and the generator refuses with the reason. A through highway built as a pair of one-way highways keeps the straight rule, and so do the cloverleaf and the diamond.
+
+**Crossings and pairs on curves, as built (#964).** Artur drew a gently curving raised highway over a straight street and the diamond was refused for a highway not straight for 351 m. The diamond and the cloverleaf now read both roads' centre lines from the crossing, as #930 reads a T's through highway, and each checks both against the 200 m radius, the inside-of-curve rule and its level, with the reason naming the highway or the road. The crossing itself is found on the true curves (the chords stand in only where both are straight), and the template's two directions are the curves' tangents there. A ramp point the straight layout puts `dA` off the highway's line and `dB` off the road's is carried by each road's frame, and the two results are blended by `dB² / (dA² + dB²)` to the highway's: a point beside one road follows that road, and the crossing stays put. Ramp pieces are then halved where the blend bends them, as at a T. A T on a pair of one-way highways now takes the near carriageway's centre line as its frame, and the far carriageway must run beside it at the same level across the footprint, wherever it curves; the far carriageway is found along curved segments too. A T that stands, built under the old rule, may have a curved ending highway, since the plan cuts its last stretch away: it must stay on the junction's level and still head at the through highway at 60 to 120 degrees where the ramps meet it, as a new highway must for Make interchange. Where both roads are straight the exact straight layout is kept, so earlier drafts and the replay fixtures are unchanged.
+
+**Looser fit, as built (#968).** Artur drew a raised highway to end on another right where that one turns, and the road tool offered Make interchange and then refused it for a curve under 200 m. The through highway was two pieces meeting at a small corner at the junction, and the centre line read any corner as a curve of 0 m. A joint of up to 30 degrees (`fit.jointCosine`, `fit.jointDegrees`) no longer ends the line: the frame rounds it off with a curve of `fit.jointRadius` (400 m), cut short where that would pass more than `fit.jointOffset` (4 m) inside the corner, or reach half way to the next joint or past the line's end, and the checks read that curve's own radius. Ramp ends still land on the road itself. A sharper corner inside the footprint is refused by name. Each sample's radius is the curve's radius there, not the tightest point of its whole segment. `fit.throughRadius` drops to 100 m, and a ramp may lie up to `fit.foldShare` (three quarters) of the radius inside a curve, from a half. Where the player has not set them, the generator tries the other template, the loop on the other side and the shortest cut back (150 m) for a T, and the shortest leave and land (120 m) for a diamond, and the draft says which it used; the panel shows them and keeps them once the player changes anything. A diamond is refused where ramps already join either road at the crossing, since shorter ramps would otherwise nest inside a built one. The road tool now drafts before it offers Make interchange, and where none fits it says why under the road instead. These limits are starting values; the curved frame squeezes ramps on the inside of a bend, and the plan's rehearsal still refuses any ramp that would not build.
 
 **Under, over and a pair, as built (M5.6-14).** The panel shows "Ramps across: Under / Over" for a trumpet or a directional T, and "Loop on the: Left / Right" for a trumpet. Left to the generator, the ramps across go over a highway on the ground (to elevated level 1) and under a raised one (to the ground under elevated level 1, to elevated level 1 under elevated level 2, or the ground where that does not build); where the default way does not build, for a road in the way, the draft takes the other (a building in the way is taken and paid for, as by any plan, so it does not stop a level), and the button for the one that does not build is disabled with the reason. Under a highway on the ground the ramps go into tunnels. Nothing is built above elevated level 2, so over is never offered there, and highways meeting in a tunnel are refused. A through highway built as a pair of one-way highways takes a trumpet or a directional T as a two-way highway does: the ending highway meets the near carriageway, the slip ramps join it, and the two ramps for the far side cross both carriageways to the far one, the nearest one-way highway within 120 m (`trumpet.pairReach`) running the other way at the same level. A pair turned the wrong way round, a lone one-way highway and a one-way ending highway are refused with the reason. The replay fixture `make-interchange-levels.json` builds a trumpet over a raised highway and one under a pair.
 
@@ -2010,23 +2026,23 @@ Nothing is added to the shape of state and the snapshot version stays.
 
 Not in the first version: continuous mode, since two straight pairs meeting at a kink need mitred joints and continuous mode builds each segment before it knows the next; tapers where a two-way road splits into a pair; turning an existing road into a pair; planted medians; and anything that changes traffic, since a one-way pair already routes as two one-ways.
 
-**Open.** A street crossing a narrow pair passes two junctions, so it pays two delays where a four-lane avenue costs one. The proposal is to leave it until delay by turn lands (see "Deeper traffic"). Two junctions 10 m apart may also draw overlapping polygons, which the issue checks against M5.5-07's road surfaces.
+**Answered at the close-out (#829).** A street crossing a narrow pair passes two junctions, so it pays two delays where a four-lane avenue costs one. It is left that way until delay by turn lands (see "Deeper traffic"). How two junctions a few metres apart draw is left to M5.5-07's junction surfaces, and no issue was found with them in M5.6.
 
 #### Issues and exit test
 
 About eleven issues. With the seven under "Road widths and the road builder" they are the eighteen issues of [`M5_6.md`](milestones/M5_6.md), which orders them, widths first, and holds the exit test in steps.
 
 - [x] The interchange generator in the sim, with the diamond promoted from the tests, and the trumpet (#823; the unbuilt road input moves to the "Make interchange" issue)
-- [ ] The interchange tool: hover, the draft in plan mode, the handles
-- [ ] The same-level T: cutting the ending highway back, under or over, and the "Make interchange" offer in the road tool
-- [ ] The directional T and the cloverleaf
-- [ ] The roundabout road type, its junction type and delay
-- [ ] The roundabout generator and tool
-- [ ] Islands, gores and markings in the M5.5 look
-- [ ] Widening a road takes the buildings beside it, shown before the click (#705)
-- [ ] The large avenue, the 3-lane one-way and the one-way highway (#703)
-- [ ] The parallel road tool (#704)
-- [ ] A walkthrough and replay fixtures for each template, and the close-out
+- [x] The interchange tool: hover, the draft in plan mode, the handles
+- [x] The same-level T: cutting the ending highway back, under or over, and the "Make interchange" offer in the road tool
+- [x] The directional T and the cloverleaf
+- [x] The roundabout road type, its junction type and delay
+- [x] The roundabout generator and tool
+- [x] Islands, gores and markings in the M5.5 look
+- [x] Widening a road takes the buildings beside it, shown before the click (#705)
+- [x] The large avenue, the 3-lane one-way and the one-way highway (#703)
+- [x] The parallel road tool (#704)
+- [x] A walkthrough and replay fixtures for each template, and the close-out
 
 **Exit test.** On the scale city's highway, one click each drafts a diamond over a street, a trumpet where one highway ends on another at the same level, and a cloverleaf, and each builds from its plan at the cost shown. A roundabout replaces a four-way junction, lowers its delay when quiet, and shows congested on the traffic overlay when loaded past its ring's capacity. Every piece can be bulldozed and redrawn with the ordinary tools. Hovering a street of houses with the avenue picked marks every lot beside it in red with its price, and the click removes those buildings and charges that price; none is left standing moved back. A highway splits into two one-way highways at a merge, and an avenue over capacity upgraded to a large avenue carries more and shortens the commutes on it. One stroke of the parallel road tool draws a curved one-way pair with a 6 m median, its arrows running opposite ways, and one undo takes both roads back.
 
@@ -2121,7 +2137,7 @@ As built in #813: a type in `roads.json` is now only an id, a name, a class and 
 - The builder is a panel that shows the cross-section. The player picks a class, fills the slots from the list, and names the type. The panel shows lanes, capacity and price a metre as the slots change.
 - A type cannot be edited once it is saved. An edit would upgrade every road built with it for free. To change a road, the player makes a new type and upgrades to it.
 - A type no road, plan or undo uses can be deleted.
-- A city holds at most 32 custom types. The number is a proposal.
+- A city holds at most 32 custom types. Kept at the close-out (#829): the step that applies a `CreateRoadType` with 31 already made takes under 0.1 ms on the 30,000 segment city, and a segment's type byte has room for them above the base of 64.
 - Custom types belong to the city, so every player in a shared city sees and can build them.
 
 **Upgrades**
@@ -2167,9 +2183,203 @@ As built in #818, part 2 (the pickers). The road tray, which the road tool, the 
 - [ ] Build bar grouped by class, and an upgrade tool that says when an upgrade takes no lots
 - [ ] Walkthrough: build a two-lane road on 18 m, grow buildings beside it, upgrade it to four lanes, lose no building
 
+**Answered at the close-out (#829)**
+
+- Slot prices. The lane, highway lane and ramp lane carry sourced prices; sidewalk, shoulder, median, parking and verge are placeholders, marked so in `roads.json` (#813). Each built-in type's price and upkeep stayed within a tenth of what it was, and `pnpm balance` on the standard cities shows the road upkeep line about a tenth higher after ten years, from the wider roads (see "M5.6 exit numbers").
+- Sidewalks and zoning, narrowing and two highways on one level were decided on 15 December 2026 (#830): see "What the sim reads from a road type", "Widening takes the lots beside it" and "Two highways on one level, once the tool exists".
+
+#### What M5.6 decided
+
+The decisions [M5_6.md](milestones/M5_6.md) left to the milestone, and those the project owner made along the way, as the milestone made them:
+
+- **The tray goes by width.** Decided on 17 December 2026 (#819). The road tray's tabs are the three width classes, and every type sits under its own class: the rings and the player's own types too, with no Ring or Custom tab. The tray's left column has one row each for Action, Level, Shape, Tools and Snapping.
+- **The directional T is two hooks on two levels.** Decided on 17 December 2026 (#826), with no ramp crossing another, rather than a compact one on three levels.
+- **A building in an interchange's way is taken.** Decided on 21 December 2026 (#825). A plan takes and pays for the buildings on its ground, so a building never blocks a level or a template.
+- **A highway may end on a roundabout.** Decided on 22 December 2026 (#927). A highway, a one-way highway or a ramp may end on a ring, and the generator takes it as an arm. A highway through a ring node is still refused.
+- **Undo across levels.** Found at the close-out (#938). The undo's check for a road in the way compared plan shapes only, so a raised road bulldozed over a street, and every interchange built from its plan, could not be undone. It compares the two surfaces' heights where the shapes cross since #939, as `planRoad` does.
+- **The walkthrough's city.** The M5.6 walkthrough (`e2e/m5-6-walkthrough.spec.ts`) opens a city built in Node from commands on the same-level T save the client's tests use, so step 10 has a highway that ends on another at one level. It grows houses along a street from the north outside connection, since a street with no way out gets no residents. Money is compared through the month's ledger or with the game paused, since a city with people earns tax every tick. Step 16 replays the log the page added to the save. On the development container it took 2.5 minutes on WebGL 2 and 9 on software WebGPU, so each backend is one test on a runner of its own.
+- **Replay fixtures.** Each template has one: `interchange-templates` (a diamond, and a directional T, with an undo), `make-interchange` and `make-interchange-levels` (the trumpet, over and under), `cloverleaf` and `roundabout`, with `custom-road-types`, `widening` and `road-pair`.
+
+#### M5.6 exit numbers
+
+**M5.6 exit numbers** (issue M5.6-18, #829).
+
+The commands' steps, on the 30,000 segment city of the sim's bench, against the 20 ms tick, from the development container. A `CreateRoadType` with 31 custom types already made takes 0.08 ms. The step that builds a whole cloverleaf from its plan, 36 items, takes 11.7 ms; it is reported and not held, since the slowest runners take twice as long, and the plan build at the size of a grid holds the plans' budget. A `BuildRoadPair` across a grid, a widening at the cap of 500 buildings and a plan as large as a grid were held by their own benches when they landed. The interchange generator on hover takes 6.2 ms where a cloverleaf fits, against the tool's 16 ms frame.
+
+Opening each scale city: in Node, reading the bytes and building the derived data took 4.4, 6.0 and 5.1 s on the 50,000, 200,000 and 500,000 cities, and the same city as a version 50 save, which runs the migration and checks every lot, 5.3, 5.9 and 6.0 s. In the browser on CI's runners the cities opened in 8.9 to 12.4 s. Both are inside the 30 s target.
+
+The scale checkpoints on the three scale cities, at each preset, from one run of the perf project on #934's pull request, on GitHub's runners drawing in software at 1280 x 720, as at M5.5:
+
+| Draw calls, triangles | 50,000 | 200,000 | 500,000 | Budget |
+| --- | --- | --- | --- | --- |
+| Low, street band | 222, 0.42M | 254, 0.41M | 311, 0.40M | 500, 1M |
+| Low, district band | 246, 0.58M | 245, 0.58M | 246, 0.57M | 500, 1M |
+| Low, city band | 942, 0.28M | 954, 0.32M | 970, 0.36M | 1,000, 1M |
+| Balanced, street band | 263, 0.92M | 296, 0.95M | 357, 0.86M | 1,500, 3M |
+| Balanced, district band | 301, 0.82M | 299, 0.81M | 300, 0.78M | 1,500, 3M |
+| Balanced, city band | 943, 0.28M | 955, 0.32M | 971, 0.36M | 1,500, 3M |
+| High, street band | 275, 0.98M | 308, 1.01M | 369, 0.91M | 2,000, 5M |
+| High, district band | 548, 1.61M | 571, 1.75M | 312, 0.78M | 2,000, 5M |
+| High, city band | 955, 0.28M | 967, 0.32M | 983, 0.36M | 2,000, 5M |
+50,000 Low open 8877 switch None passes 2 1 rt 31.3 page 141.3 worker 70.7
+
+Every figure is inside its budget. The closest is the city band at Low, 942 to 954 draw calls of 1,000, as at M5.5. The street band at Balanced and High reads about a third of M5.5's figures with the same meshes by layer; why was not traced. Passes and full-screen passes were 2 and 1 at Low, 5 and 2 at Balanced and 18 and 14 at High, as before. Render target memory at this window was 31.3, 175 and 219 MB, the page's JS heap 141 to 184 MB and the sim worker's 71 to 78 MB. Switching from Low took 7.2 to 10.2 s to Balanced and 6.3 to 10.6 s to High.
+
+`pnpm balance` on the standard cities against the run before M5.6 (at 2b142ec, with #841's fix to the balance runs' bulldozing so `industry-lost` runs past year 5): after ten years every city's people are within 3%. The roads' upkeep is about a tenth higher, $12M a year where it was $11M, from the wider roads. `industry-lost` ends at 9,950 people where it had 10,241, so it no longer reaches the 10,000 milestone, its density 3 and its grant, and its treasury ends $32M lower. Wider streets leave fewer lots, so no issue was opened.
+
+The whole look lab was drawn on WebGL 2 at every preset, and its road and downtown scenes on software WebGPU, and the project owner approved it: [look lab, M5.6](https://claude.ai/artifact/EfmZZyCgYLRhwhpC83E2by).
+
+### M5.7 Goods and trade
+
+Industry gets a two-step chain, and the city trades only its surplus and its shortfall. Decided on 15 December 2026. Until now a factory made nothing. Its filled jobs became a dollar output and a number of freight trips, and half of those trips left the city whatever the city needed. Nothing came in, and no truck was drawn, so the map edge looked dead.
+
+#### The chain
+
+There are two things, raw materials and goods. Both are generic. There is no ore, timber or food, and no resource on the map.
+
+| Building | Takes in | Makes | Sends it to |
+| --- | --- | --- | --- |
+| Materials plant | Nothing | Raw materials | Factories, then export |
+| Factory | Raw materials | Goods | Shops, then export |
+| Shop | Goods | Sales | Residents, as today |
+
+Offices stay out of the chain and keep their small freight figure.
+
+A materials plant is a new kind of industrial building in `buildings.json`, grown on the same industrial zone as a factory. The grower picks which to build from what the city is short of. A city that imports raw materials grows more plants, and a city that exports them grows more factories.
+
+Each type in `buildings.json` says what it `makes` and `takes`: a plant makes materials, a factory makes goods and takes materials, and a shop or mixed building takes goods. The eleven industrial types a city saved before M5.7 can hold all stay factories, and the seven plant types are appended, so no save changes and the snapshot version stays. Until the daily balance gives the grower the city's imports to choose by (M5.7-06), it builds a plant with the chance `plantShare` in `buildings.json`, a half, wherever a plant and a factory both fit, and a building that redevelops keeps its kind (M5.7-05).
+
+#### Local first, then trade
+
+The sim works the balance out once a game day, in the assignment job, by traffic zone. Nothing is stored. Each day's flows balance that day.
+
+1. Each factory takes raw materials from the nearest plants by drive, as shopping picks its shops.
+2. Raw materials no factory takes are exported. Raw materials no plant supplies are imported.
+3. Each shop takes goods from the nearest factories.
+4. Goods no shop takes are exported. Goods no factory supplies are imported.
+
+Exports and imports use the outside connections, split between them by drive as freight to outside is today. `freightOutsideShare`, the placeholder half, goes away.
+
+A building whose road reaches no outside connection trades only inside the city. A factory there needs a local plant and a local shop, and makes only what they supply and take.
+
+#### What it does to money and demand
+
+A shortage costs money and never closes a building.
+
+- A factory's output is cut on the share of its raw materials that is imported.
+- A shop's sales are cut on the share of its goods that is imported.
+- Exports earn what output earns today.
+- The industrial bar rises with the goods and the raw materials the city imports. This replaces `goodsNeeded`, which counted factory jobs against shop jobs.
+- Freight delay cuts output and demand as it does today, and now counts inbound freight too.
+
+So a city with no industry runs on imports and earns less, and a city with only industry lives off exports and its road to the outside.
+
+The cuts and the rates are new numbers in `economy.json` and `traffic.json`. They are placeholders until the balance runs set them.
+
+#### Trucks
+
+Freight is drawn. A truck stands for a freight trip the way a car stands for a commute. It drives the route the assignment gave it, and the sim does not move it.
+
+- Trucks run between plants, factories and shops.
+- Export trucks drive to an outside connection and leave the map. Import trucks come in there.
+- The count follows freight volume on the roads in view, with a cap for each preset, as cars do.
+- The truck models follow M5.5's look.
+
+**A truck counts as two cars.** Until now a freight trip loaded a road as one car did. Each freight trip now takes two cars' worth of a road's capacity, in assignment and on the traffic overlay. The game has no vehicles to hold each other up, so a truck is not slower than the cars round it. The road fills sooner and everything on it slows together. Drawn trucks pull away and brake more gently than cars. The figure goes in `traffic.json` and needs a source. Two is the usual figure for level ground.
+
+#### Shifts
+
+Factory and materials plant jobs get commute times of their own in `traffic.json`, with a real share at midday and at night. Industrial streets then carry workers when the rest of the city is quiet. Shop and office jobs keep today's times.
+
+#### Life in industrial districts
+
+Industrial buildings hold few jobs for their ground, 0.3 to 0.8 a cell against an office's 3 to 35. A street of ten large factories has less than one truck on it at a time, drawn to scale. Trucks alone do not make a district look busy, so the buildings show their own activity.
+
+- Trailers parked at loading docks and containers stacked in yards. Their number follows the building's freight.
+- Steam from stacks, only while the building has jobs filled.
+
+All of it is client decoration read from figures the sim already sends. The sim does no work for it. Trailers and containers are instanced with the buildings, and steam is a shader effect. It is drawn near the camera only, as street lights are. Low gets the trailers and containers and no steam. Trucks share the cap on drawn cars, so the number of moving vehicles on screen does not grow.
+
+No forklifts or other animated yard machines. They would need work on every frame.
+
+#### What the player sees
+
+- A factory's readout says where its raw materials come from and the share imported. A shop's says the same for goods.
+- A trade panel gives a day's raw materials and goods: made, used, imported and exported.
+- The traffic overlay already counts freight, so inbound freight shows on the highway stubs.
+
+#### Traffic that settles and queues
+
+Decided on 15 December 2026. Four changes go into the traffic model. They are here because they move every traffic figure, and this milestone already runs the balance and M5's traffic checks again. They are built in this order, cheapest first. The costs are estimates from the code's structure, not measurements.
+
+| Change | What the player gets | Estimated cost |
+| --- | --- | --- |
+| Routing that settles | Parallel roads stop swapping load from one day to the next | None in routing time. One count in state. |
+| Junction delay that grows with load | A busy signal costs more than a quiet one | One pass over the junctions at each landing |
+| Queues that spill back | A jam spreads onto the roads feeding a bottleneck | One pass over the segments at each landing |
+| Delay by turn | A left turn across traffic costs more than going straight | 2 to 3 times the search time |
+
+- **Routing that settles.** Each day every trip takes the one fastest route on yesterday's times, and the result is blended with the day before at `blendShare`, a half. Two parallel roads then take turns being the fast one. On the 500,000 city a segment's load moves by up to 1.3 times its capacity from one day to the next. The blend now shrinks as a period's figures age: a half, a third, a quarter, down to a floor. A road change raises it again for a few days, so a new bypass still takes most of its load in two or three game days. The age is a count for each period in state, so the snapshot version goes up. The floor and the number of days are in `traffic.json`.
+- **Junction delay that grows with load.** A junction's delay is a fixed number of seconds for its type. It becomes that number times a factor that rises with the load on the roads entering it, by a curve in `traffic.json`. The sim works it out at each landing from the volumes it has, and the next day's routing reads it.
+- **Queues that spill back.** "Deeper traffic" under M5 prices a real queue on every segment at 10 times the job's work or more, and that is still ruled out. This is a cheaper stand-in. After a landing, one pass walks back from each segment over capacity and adds delay to the segments that feed it, in proportion to the cars each sends and fading with distance. It gives jams that grow backwards with no queue in state. Whether it reads as a real jam is checked on the scale cities before it is kept.
+- **Delay by turn.** As costed under "Deeper traffic" in M5. It moves routing from nodes to edges, and it is what turns an interchange or a one-way pair into a gain in traffic. The job takes about 450 ms of its 1,200 ms budget on the 500,000 city, so this may not fit. If it does not, a job lands two game days after it starts, as that section allows.
+
+One more was considered and is held back. Loading half of a day's trips, updating the times and loading the rest would share traffic between parallel roads within one day. It doubles the routing, and delay by turn needs the same room. It is taken only if routing that settles does not calm the overlay.
+
+#### Traffic fixes in the client
+
+Decided on 15 December 2026, after play on a city of 900,000. Three things looked wrong. The overlay changed colour faster than a player could act on it. Cars turned round in the road. A road far over capacity showed two or three cars crawling along it. Four changes in the client fix what can be fixed without the sim. Each is one issue, and none depends on the goods chain, so they can be built first.
+
+- **A car's path does not double back.** Cars on ordinary streets drive away from their lot, turn round and come back past it, sometimes at a bend where no road joins. A drawn car's path is three pieces joined end to end in `traffic-cars.ts`: the streets from its lot to the first node of its pair's route, the route, and the streets from the route's last node to the destination lot. Nothing checks whether one piece retraces the one before. The route starts at a join of the traffic zone, so a car whose lot lies along the route drives to the join and straight back. Where two pieces cover the same stretch in opposite directions, the loop is cut out, at both ends of the trip. A car that has to turn round, at a dead end or past a one-way, still does. The cause was found by reading the code and is reproduced first.
+- **The overlay shows an average.** The overlay repaints every game day, 10 seconds at 1x and 2.5 at 4x, and a road near a colour step flips from one day to the next. The client keeps, for each direction of a road and each period, the average load of the last few game days, five as a start, and the overlay colours by it. A road changes colour only when its average is clearly past a step, by a margin. A road built or changed starts its average again. The segment readout gives today's figure and the average. The days and the margin are in the client's overlay config: five days, and 0.05 of capacity past a step's edge (M5.7-02). The average is not state. An e2e step that reads an overlay colour after a landing is fixed in the same pull request.
+- **A list of bottlenecks.** A panel opened from the traffic overlay lists the roads most over capacity in the period shown, worst first, by the same average and by the length of the stretch. Neighbouring segments over capacity are one entry. A click moves the camera to the entry and marks it. The list changes only when the player opens it or asks for a fresh one. It comes after the overlay average.
+- **A road over capacity is drawn as a queue.** The client draws the cars that would be on a road at one moment if the period's trips were spread evenly over it, times 1 to 3 by preset. Over a three hour peak a two-lane street at 150% of capacity comes to about four cars per 100 m each way, where a real queue is about 14 per 100 m in each lane. The cars also drive at the congested speed, which at three times capacity is walking pace. From 100% of capacity upward the number drawn now rises with load toward a full queue, by a curve in the client's car config. Drawn cars have a least speed, and the gap and queue rules they already follow make them stop and go. Roads over capacity in view are filled first from the preset's cap. If the trips the client was given are too few to fill a road, the rest are cars that stand for no pop, and their card says so. The queue sits on the overloaded road only, until queues spill back in the sim, above.
+
+#### Not in this milestone
+
+- Kinds of goods or materials, and chains longer than two steps
+- Resources on the map
+- Stocks and warehouses
+- Prices that move
+- A way for the player to pick which industrial building grows
+- Trucks the sim tracks one by one
+
+A freight depot the player places comes in M8, with the other placed buildings. Until then every industrial job makes freight at one rate, and warehouses and distribution centres are ordinary grown buildings.
+
+#### What it costs
+
+- Business tax, both demand bars and freight volumes change, so the ten-year balance runs and M5's traffic checks are done again.
+- The daily assignment job routes more freight pairs. It is close to its time budget on the 500,000 city, and the first issue measures it.
+- State gains trade figures by traffic zone, so the snapshot version goes up with a migration.
+
+#### Issues
+
+- [ ] A car's path does not double back between its lot and its route
+- [ ] The overlay shows an average of the last few game days
+- [ ] A list of bottlenecks
+- [ ] A road over capacity is drawn as a queue
+- [ ] Materials plants: the building kind, its buildings in the theme pack, and the grower's choice between plant and factory
+- [ ] The daily balance: local supply first, then exports and imports, by traffic zone
+- [ ] Freight trips from the balance, inbound trips from the outside connections included
+- [ ] A truck counts as two cars in assignment and on the overlay
+- [ ] Shift times for factory and plant commutes
+- [ ] Routing that settles: the shrinking blend and its count in state
+- [ ] Junction delay that grows with load
+- [ ] Queues that spill back, checked on the scale cities
+- [ ] Delay by turn, measured against the job's budget
+- [ ] Money and demand: the import cuts, the new industrial bar part, `goodsNeeded` removed
+- [ ] Trucks drawn on freight routes, entering and leaving at the connections
+- [ ] Trailers, containers and steam on industrial buildings
+- [ ] Readouts and the trade panel
+- [ ] Balance runs and M5's traffic checks done again
+- [ ] Walkthrough
+
+**Exit test.** A town with shops and no industry imports all its goods, and trucks come in at the outside connection. Zoning industry lowers the imports and raises tax. A town with more industry than its shops need exports the surplus, and trucks leave at the connection. Cutting the road to the outside stops both and closes no building.
+
 **Open**
 
-- Prices for sidewalk, shoulder, median, parking and verge slots have no source yet. The first issue finds them or marks them as placeholders.
+- Whether the player should steer the split between plants and factories. The grower decides for now. A district setting in M9 is the likely place for it.
+- Whether M5.7 stays a milestone of its own or joins M9. Decided on 22 December 2026: it stays a milestone of its own and runs before M6. Its spec is [`docs/milestones/M5_7.md`](milestones/M5_7.md).
 
 ### M6 Public transport: buses
 
@@ -2398,6 +2608,18 @@ What it drives:
 - **An overlay and a click-through.** The map colours homes by satisfaction. Clicking a building lists what is pulling its residents' score up and down, which is the readable-over-realistic pillar applied to people.
 
 The city-wide average is shown as an approval rating in the top bar. It is only a summary of the pops and has no logic of its own. If council votes arrive after v1, they can read from it.
+
+#### Freight depot
+
+Decided on 15 December 2026. A freight depot is a building the player places, with the tool that places clinics and schools. It is the truck hub of the goods chain from M5.7.
+
+- Goods go from factories to the nearest depot by drive, and from the depot to shops. Imported goods come in to a depot first.
+- A shop with no depot in reach is supplied straight from factories and the outside, as in M5.7.
+- A depot has a capacity in freight trips a day. Past it, the rest goes direct.
+- Its trucks load the roads round it, so the player picks a site with good roads and away from homes. Its noise and exhaust count in pollution.
+- Warehouses and distribution centres stay ordinary grown buildings. Only the placed depot draws extra freight.
+
+The capacity, the price and the reach are new numbers in the balance files and are placeholders. Raw materials do not pass through a depot.
 
 ### M9 Utilities, districts and policies
 

@@ -68,8 +68,10 @@ function jobsPart(b: BuildingInfo, filled: number | undefined): string {
 
 /**
  * The lines the readout shows for a building: its type, then zone and
- * density with the lot size and who is in it, as
- * "Mixed M2 (6 × 6 lot) · 191/200 residents · 48/54 jobs", then its state
+ * density with the lot size, for industry whether it is a materials plant
+ * or a factory (M5.7-05), and who is in it, as
+ * "Mixed M2 (6 × 6 lot) · 191/200 residents · 48/54 jobs" or
+ * "Industrial I1 (3 × 4 lot) · Materials plant · 4/4 jobs", then its state
  * when it is not ordinary (issue M3-17). A part is left out where the
  * building offers none: no residents part for a building nobody lives in,
  * no jobs part for one with no jobs, and neither for an abandoned one,
@@ -90,6 +92,8 @@ export function buildingLines(b: BuildingInfo, occupants?: Occupants, stage?: St
   // A workplace by its type, so an abandoned one, which offers no jobs, still says it is one.
   const work = (type?.jobsPerCell ?? 0) > 0;
   const parts = [`${zone?.name ?? "?"} ${zone?.letter ?? "?"}${b.density} (${b.width} × ${b.depth} lot)`];
+  const kind = industryKind(b.type);
+  if (kind) parts.push(kind);
   if (home && !b.abandoned) parts.push(homePart(b, occupants?.people));
   if (work && !b.abandoned) parts.push(jobsPart(b, occupants?.filled));
   return {
@@ -97,6 +101,12 @@ export function buildingLines(b: BuildingInfo, occupants?: Occupants, stage?: St
     detail: parts.join(" · "),
     state: stateLine(b, home, work, occupants),
   };
+}
+
+/** What an industrial building is in the chain (M5.7-05): "Materials plant" or "Factory", or null outside industry. */
+export function industryKind(type: number): string | null {
+  const makes = BUILDING_TYPES[type]?.makes;
+  return makes === "materials" ? "Materials plant" : makes === "goods" ? "Factory" : null;
 }
 
 /** The state line, or null for a building in ordinary use. */
@@ -190,6 +200,7 @@ export function BuildingReadout() {
       data-stage={hover.stage ? String(hover.stage.stage) : ""}
       data-upkeep={b.landmark ? String(LANDMARKS[b.type]?.upkeepPerYear ?? 0) : ""}
       data-zone={String(b.zone)}
+      data-makes={b.landmark ? "" : (BUILDING_TYPES[b.type]?.makes ?? "")}
       data-density={String(b.density)}
       data-width={String(b.width)}
       data-depth={String(b.depth)}

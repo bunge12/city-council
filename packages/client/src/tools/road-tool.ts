@@ -58,6 +58,7 @@ import {
   SAME_LEVEL_HIGHWAYS,
   ROAD_WIDTH_CLASSES,
   curveLength,
+  pairEndNear,
   parallelPair,
   planRoad,
   readPlannedJunction,
@@ -68,6 +69,7 @@ import {
   type BuildRoadPayload,
   type BuildingsInTheWay,
   type CommandResult,
+  type PairEnd,
   type Quad,
   type RampPlan,
   type RoadNetwork,
@@ -77,10 +79,10 @@ import {
 } from "@city-council/sim";
 import { liveNode, roadTypeNamed, type RoadNet } from "../render/road-geometry";
 import type { PreviewShape } from "../render/road-preview-geometry";
-import { DEFAULT_GUIDES, PAIR_GAPS, type GuideId, type GuideToggles } from "./config";
+import { DEFAULT_GUIDES, PAIR_GAPS, SNAP, type GuideId, type GuideToggles } from "./config";
 import type { CellLookup } from "./cell-snap";
 import { roadItem, type PlanSink } from "./plan-mode";
-import { roadEnd, snapPoint, startSource, type Snap } from "./snap";
+import { roadEnd, snapPoint, startSource, type Snap, type SnapSource, type StartSource } from "./snap";
 
 /** The road types the tool offers, in toolbar order. The highways and the ramp open at a milestone (M5-06, M5-26, M5.6-04). */
 export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "oneWay3", "largeAvenue", "highway", "highwayOneWay", "highwayRamp", "roundabout1", "roundabout2", "roundabout3"] as const;
@@ -148,6 +150,12 @@ export interface RoadPreview {
    * the start) lands on that highway: Make interchange can take it (M5.6-14).
    */
   interchange?: boolean;
+  /**
+   * Where `interchange` is set, why the interchange generator fits none
+   * there, or null where one fits. Left out where nothing asked it (#968):
+   * the click is offered only where an interchange fits.
+   */
+  interchangeWhy?: string | null;
   /** Plan length in metres, along the curve for a curved road. */
   length: number;
   /** Build cost in whole dollars: the length times the type's price. Zero when refused. */
@@ -663,11 +671,13 @@ export interface RoadToolHost {
    * the refusal.
    */
   makeInterchange?(payload: BuildRoadPayload): string | null;
+  /** Why no interchange fits for highway `payload`, or null where one does, so a refused preview offers Make interchange only where it can (#968). */
+  interchangeFits?(payload: BuildRoadPayload): string | null;
 }
 
 /** Whether Make interchange can take a refused preview (M5.6-14): a single highway ending on another at its level. A pair is not offered it. */
 export function offersInterchange(preview: RoadPreview): boolean {
-  return !preview.ok && preview.interchange === true && !preview.pair;
+  return !preview.ok && preview.interchange === true && !preview.pair && (preview.interchangeWhy ?? null) === null;
 }
 
 /** Whether highway `payload`'s end, or its start, lands on another highway at its level, as the interchange generator reads it. */
@@ -861,7 +871,23 @@ export class RoadToolController {
       planEnds: this.host.plan?.planning() ? (this.host.planEnds?.() ?? null) : null,
       level: levelValue(s.roadLevel),
     };
+    // A pair drawn on from an earlier pair's free ends (M5.6-10): the centre
+    // line catches the point halfway between them, where the sim joins each
+    // side to the end on its own side, and not either road's own end, which
+    // would put the new pair off to one side of the old.
+    const pairNear = pairing(s) ? this.pairEndsNear(world.net, s) : null;
+    // The cursor near the midpoint or near either end catches it.
+    const pairCaught = (radius: number): PairEnd | null => {
+      const found = pairNear?.(cursor.x, cursor.z, radius + this.pairSpread(world.net, s) / 2, levelValue(s.roadLevel));
+      if (!found) return null;
+      const near = (x: number, z: number) => (x - cursor.x) * (x - cursor.x) + (z - cursor.z) * (z - cursor.z) <= radius * radius;
+      const ends = found.ends.some((node) => near(world.net.nodeX[node] ?? 0, world.net.nodeZ[node] ?? 0));
+      return ends || near(found.x, found.z) ? found : null;
+    };
+    const pairReach = view.free ? ROAD_BUILD.mergeDistance : SNAP.nodePx * view.metresPerPixel;
     if (s.roadControl) {
+      const caught = pairCaught(pairReach);
+      if (caught) return snapPoint(cursor.x, cursor.z, { ...base, start: s.roadControl, source: null, guides: s.guides }, [pairEndSource(caught)]);
       // A curve's end. The angle and length guides measure a straight road
       // from its start, which a curve's end is not, so only the points that
       // fix an end catch it: nodes, segments, guide lines and the grid. A
@@ -875,12 +901,31 @@ export class RoadToolController {
       });
     }
     const start = s.roadStart;
-    const source = start ? startSource(world.net, start, levelValue(s.roadStartLevel)) : null;
+    const startLevel = levelValue(s.roadStartLevel);
+    const startPair = start ? (pairNear?.(start.x, start.z, ROAD_BUILD.mergeDistance, startLevel) ?? null) : null;
+    const source = startPair ? pairSource(startPair) : start ? startSource(world.net, start, startLevel) : null;
     if (start && s.roadMode === "curved" && !view.free) {
-      const end = roadEnd(world.net, source);
+      const end = startPair ?? roadEnd(world.net, source);
       if (end) return tangentSnap(cursor, end, source);
     }
+    const caught = pairCaught(pairReach);
+    if (caught) return snapPoint(cursor.x, cursor.z, { ...base, start, source, guides: s.guides }, [pairEndSource(caught)]);
     return snapPoint(cursor.x, cursor.z, { ...base, start, source, guides: s.guides });
+  }
+
+  /**
+   * Finds the free ends of an earlier pair for the pair being drawn: their
+   * midpoint within a radius of a point, at a level. Ends up to twice this
+   * pair's spacing apart count, as the sim's `parallelPair` takes them.
+   */
+  private pairEndsNear(net: RoadNet, s: RoadToolState): (x: number, z: number, radius: number, level: number) => PairEnd | null {
+    const spread = this.pairSpread(net, s);
+    return (x, z, radius, level) => pairEndNear(net as unknown as RoadNetwork, x, z, radius, level, spread);
+  }
+
+  /** How far apart an earlier pair's free ends may be for the pair being drawn to carry on from them: twice its own spacing, as in the sim. */
+  private pairSpread(net: RoadNet, s: RoadToolState): number {
+    return 2 * (roadTypeNamed(net, s.roadType).width + pairGapMetres(s.roadPairGap));
   }
 
   /**
@@ -896,7 +941,7 @@ export class RoadToolController {
       const payload = pairPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel, s.roadPairGap, s.roadPairSwap);
       return previewPair(world.net, world.terrain, payload, world.pair ?? null, world.newCells ?? null);
     }
-    return previewRoad(
+    const preview = previewRoad(
       world.net,
       world.terrain,
       s.roadStart,
@@ -909,6 +954,10 @@ export class RoadToolController {
       world.newCells ?? null,
       world.price ?? null,
     );
+    // Make interchange is offered only where the generator fits one; elsewhere the preview says why not (#968).
+    if (preview.interchange && this.host.interchangeFits)
+      preview.interchangeWhy = this.host.interchangeFits(roadPayload(s.roadStart, cursor, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel));
+    return preview;
   }
 
   /**
@@ -946,6 +995,10 @@ export class RoadToolController {
       // Make interchange: a highway ending on another at its level goes in with the interchange draft instead.
       const why = this.host.makeInterchange(roadPayload(s.roadStart, point, s.roadType, s.roadControl, s.roadStartLevel, s.roadLevel));
       this.host.set(why === null ? { roadNote: null, ...IDLE } : { roadNote: `No interchange fits here: ${why}` });
+      return;
+    }
+    if (!preview.ok && typeof preview.interchangeWhy === "string") {
+      this.host.set({ roadNote: `No interchange fits here: ${preview.interchangeWhy}` });
       return;
     }
     if (!preview.ok) {
@@ -1081,6 +1134,16 @@ function nodeAt(net: RoadNet, p: BuildPoint): boolean {
  * nearer the start than `MIN_CONTROL_DISTANCE`. A curve's direction at its
  * start points at its control point, so this curve leaves without a kink.
  */
+/** A snap source that catches only the midpoint of an earlier pair's free ends, shown as a node is. */
+function pairEndSource(end: PairEnd): SnapSource {
+  return { id: "pair-end", find: () => ({ kind: "node", x: end.x, z: end.z }) };
+}
+
+/** A road starting between an earlier pair's free ends starts from that pair: its guides measure from the way the pair runs. */
+function pairSource(end: PairEnd): StartSource {
+  return { kind: "node", id: end.ends[0], dirs: [{ dx: -end.dx, dz: -end.dz }] };
+}
+
 function tangentSnap(cursor: BuildPoint, end: { x: number; z: number; dx: number; dz: number }, source: Snap["source"]): Snap {
   const along = (cursor.x - end.x) * end.dx + (cursor.z - end.z) * end.dz;
   const t = Math.max(MIN_CONTROL_DISTANCE, along);

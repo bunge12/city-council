@@ -86,7 +86,13 @@
 // that no width of its type leaves room beside drops out of the draw, unless
 // every one does. Through-lots keep their place: when the end has none but
 // one fits at the cell, the grower builds that one there, as before, and a
-// through-lot is never narrowed. A draw from the generator then picks the
+// through-lot is never narrowed. On industrial ground where both a
+// materials plant and a factory fit (M5.7-05), one draw from the generator
+// picks the kind among the lots left after the through-lot and room rules
+// above, plants with the chance `plantShare` (buildings.json) and factories
+// otherwise, and the lots of the other kind drop out before the draw of the
+// type; a placeholder until the daily balance chooses by the city's
+// imports (M5.7-06). A draw from the generator then picks the
 // type among those left: the ones
 // whose lot reaches the back of the free ground at the cell, or every one
 // if none does, each as likely, on its largest lot, narrowed as above. So a deep R2 strip grows apartments and a
@@ -120,7 +126,7 @@ import type { CellRef } from "../zoning/cells";
 import type { System } from "../step";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { cellSlotIn, cellsSettled, nextColumn, syncCells, type Column } from "../zoning/cell-index";
-import { BUILDINGS_BALANCE, BUILDING_TYPES, typesFor, type BuildingType } from "./balance";
+import { BUILDINGS_BALANCE, BUILDING_TYPES, isFactory, isPlant, typesFor, type BuildingType } from "./balance";
 import { addBuilding } from "./buildings";
 import { bestCandidate, candidateCount, setAside } from "./candidates";
 import { clearReads, freeFrontage, lotOptions, type Lot, type LotOptions, type LotReads } from "./lots";
@@ -273,12 +279,35 @@ export function residentsFor(type: BuildingType, width: number, depth: number): 
  */
 function chooseLot(rng: Uint32Array, lots: readonly Lot[], free: number, leaving: (lot: Lot) => Lot | null): Lot {
   const through = lots.filter((lot) => lot.backDepth > 0);
-  if (through.length > 0) return through[nextInt(rng, through.length)] as Lot;
+  if (through.length > 0) {
+    const kind = ofOneKind(rng, through);
+    return kind[nextInt(rng, kind.length)] as Lot;
+  }
   const room = lots.map(leaving).filter((lot): lot is Lot => lot !== null);
-  const fitting = room.length > 0 ? room : lots;
+  // The kind is drawn among the lots that leave room, so the rule of issue 194 still comes first (M5.7-05).
+  const fitting = ofOneKind(rng, room.length > 0 ? room : lots);
   const reaching = fitting.filter((lot) => lot.depth === free);
   const pool = reaching.length > 0 ? reaching : fitting;
   return pool[nextInt(rng, pool.length)] as Lot;
+}
+
+/**
+ * The lots of one kind among `lots` (M5.7-05): where both materials plants
+ * and factories fit, one draw from the generator picks plants with the
+ * chance `plantShare` and factories otherwise, as the header says. Where
+ * only one kind fits, or the lots are not industrial, `lots` as they are
+ * and no draw.
+ */
+export function ofOneKind(rng: Uint32Array, lots: readonly Lot[]): readonly Lot[] {
+  let plants = 0;
+  let factories = 0;
+  for (const lot of lots) {
+    if (isPlant(lot.type)) plants++;
+    else if (isFactory(lot.type)) factories++;
+  }
+  if (plants === 0 || factories === 0) return lots;
+  const plant = nextFloat(rng) < BUILDINGS_BALANCE.plantShare;
+  return lots.filter((lot) => isPlant(lot.type) === plant);
 }
 
 /** The narrowest lot any type on one strip of `type`'s zone and density takes. */

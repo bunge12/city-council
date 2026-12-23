@@ -49,6 +49,7 @@ export {
   trafficFreight,
   trafficHolds,
   trafficLoad,
+  loadOf,
   trafficRoadVolume,
   trafficRoutedTime,
   trafficIndex,
@@ -165,8 +166,8 @@ export type { CellIndex, CellInfo, ChunkCellShapes } from "./zoning/cell-index";
 export { applyCellDelta, drainCellDelta, recordCellChanges } from "./zoning/delta";
 export type { CellDelta } from "./zoning/delta";
 export { ZONE_CLEAR, planZoneCells } from "./zoning/zone";
-export { BUILDINGS_BALANCE, BUILDING_TYPES, EDUCATION_LEVELS, JOB_KINDS, checkBuildingsBalance, typesFor } from "./buildings/balance";
-export type { BuildingType, BuildingTypeBalance, BuildingsBalance, EducationLevel, EducationShares, JobKind } from "./buildings/balance";
+export { BUILDINGS_BALANCE, BUILDING_TYPES, CHAIN_GOODS, EDUCATION_LEVELS, JOB_KINDS, checkBuildingsBalance, isFactory, isPlant, typesFor } from "./buildings/balance";
+export type { BuildingType, BuildingTypeBalance, BuildingsBalance, ChainGood, EducationLevel, EducationShares, JobKind } from "./buildings/balance";
 export { buildingJobs, jobsByEducation, jobsByKind, jobsForLot, lotJobs } from "./buildings/jobs";
 export type { JobsByEducation, JobsByKind } from "./buildings/jobs";
 export { POPS_BALANCE, checkPopsBalance } from "./pops/balance";
@@ -459,8 +460,8 @@ export { curveBox, isStraight, minRadius, nearestOnQuad, quadPoint, segmentQuad,
 export type { Box, Quad, QuadNearest } from "./roads/curve";
 export type { BuildPoint, BuildRoadPayload, PlanStop, RampPlan, RoadPlan, RoadPlanResult } from "./roads/build";
 export { gridLines, planRoadGrid } from "./roads/grid";
-export { PAIR_SIDES, pairMinGap, parallelPair } from "./roads/pair";
-export type { BuildRoadPairPayload, PairResult, PairRoads } from "./roads/pair";
+export { PAIR_SIDES, pairEndNear, pairMinGap, parallelPair } from "./roads/pair";
+export type { BuildRoadPairPayload, PairEnd, PairResult, PairRoads } from "./roads/pair";
 export type { PairPlan } from "./buildings/bulldoze";
 export { CLOVERLEAF_RAMPS, DIAMOND_RAMPS, INTERCHANGE_BALANCE, TRUMPET_RAMPS, draftInterchange, interchangePartWords, nowhereForInterchange, readCrossing, readHighways, readJunction, readPlannedJunction } from "./roads/interchanges";
 export { NO_JUNCTION, RING_TYPES, draftRoundabout, roundaboutSite } from "./roads/roundabouts";
