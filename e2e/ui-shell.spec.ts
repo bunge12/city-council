@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cityLoaded, settingsButton } from "./helpers";
+import { cityReady, settingsButton } from "./helpers";
 
 // The UI shell: top bar, speed controls and shortcuts, debug panel, activity
 // log and city menu. Everything here goes through the page's own controls.
@@ -26,7 +26,7 @@ test.use({ viewport: VIEWPORT });
 
 async function open(page: Page, url = "/"): Promise<void> {
   await page.goto(url);
-  await cityLoaded(page);
+  await cityReady(page);
 }
 
 async function tick(page: Page): Promise<number> {
@@ -213,7 +213,7 @@ test("the city menu starts a new city from a seed and opens a saved one from the
   const loaded = page.waitForEvent("load");
   await menu.getByRole("button", { name: "Start new city" }).click();
   await loaded;
-  await cityLoaded(page);
+  await cityReady(page);
 
   const second = await status(page);
   expect(second.city).toMatchObject({ name: "Harbourside", seed: 20261112 });
@@ -246,7 +246,7 @@ test("the city menu starts a new city from a seed and opens a saved one from the
   const reopened = page.waitForEvent("load");
   await menu.getByRole("button", { name: `Open ${first.city.name}` }).click();
   await reopened;
-  await cityLoaded(page);
+  await cityReady(page);
   const third = await status(page);
   expect(third.city.id).toBe(first.city.id);
   expect(third.loadedFrom).toBe("latest save");

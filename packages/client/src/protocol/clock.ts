@@ -11,7 +11,8 @@ export const CLOCK_CHANNEL = "clock";
  * Page to worker. `hold` stops the clock stepping the sim, `advance` runs
  * steps, `release` hands back to the clock. `holdJobs` keeps the job
  * worker's outputs back, as if it were slow, until `releaseJobs` (M5-11).
- * `hidden` says whether the page's tab is hidden: the clock stops while it is.
+ * `hidden` says whether the player cannot see the city, with the tab hidden or
+ * the loading screen up: the clock stops while it is.
  * `pace` changes nothing and only asks for the reply's figures (#775).
  */
 export type ToClock =

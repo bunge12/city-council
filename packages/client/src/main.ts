@@ -190,11 +190,18 @@ let switching = false;
 const load = takeLoadAddress(location.search);
 if (load.address !== null) history.replaceState(history.state, "", `${location.pathname}${load.rest}${location.hash}`);
 
-// A saved city or a city file opens behind the loading screen, which comes
-// down once the first frame of it is drawn (issue #327). A new city opens
-// with none. A file the page fetches is a saved city from the start.
-const loading = createLoadingScreen(document.body);
-if (load.address !== null) loading.show("reading");
+// Every city opens behind the loading screen (issue #327). It is in
+// index.html, so it is up from the first paint, and it comes down once the
+// start view is drawn at the player's graphics preset with nothing left to
+// build. A file the page fetches is a saved city from the start.
+const loadingRoot = document.querySelector<HTMLElement>(".loading");
+const uiRoot = document.getElementById("ui");
+if (!loadingRoot || !uiRoot) throw new Error("the loading screen or #ui is missing from index.html");
+const loading = createLoadingScreen(loadingRoot, uiRoot, () => {
+  tellHidden();
+  shownView?.setCovered(false);
+});
+if (load.address !== null) loading.advance("reading");
 
 /** Resolves once the browser has painted what the page changed before the call. */
 function painted(): Promise<void> {
@@ -208,7 +215,7 @@ const testSwitch = readTestSwitch(localStore());
 /**
  * The steps of reading a saved city, the page's and the worker's, by
  * `performance.now()`, for the report a stalled e2e load prints (#450).
- * The loading screen's stages start only once the save is read.
+ * The loading screen says only that it is reading until the save is read.
  */
 const readSteps: { step: string; at: number }[] = [];
 const readStep = (step: string): void => void readSteps.push({ step, at: Math.round(performance.now()) });
@@ -295,7 +302,7 @@ saves.onOpening((seed, saved) => {
     return;
   }
   // The terrain holds the main thread for a moment, so the screen is painted first.
-  loading.show("reading");
+  loading.advance("reading");
   void painted().then(() => {
     if (!mirror.state) pageTerrain(seed);
   });
@@ -314,8 +321,10 @@ function saveNow(): Promise<SaveStatus> {
 // years. Not a pause: the speed is the city's own state and stays as the
 // player left it. Sent before the save, so the city saved is the one the
 // player comes back to. A page opened in a background tab starts stopped (#680).
-const tellHidden = (): void => void simClock.setHidden(document.visibilityState === "hidden").catch(() => undefined);
-if (document.visibilityState === "hidden") tellHidden();
+// So does every page: behind the loading screen the player cannot see the
+// city, and it starts when the screen comes down.
+const tellHidden = (): void => void simClock.setHidden(document.visibilityState === "hidden" || loading.visible).catch(() => undefined);
+tellHidden();
 
 // Save when the tab is hidden: the player may be closing it, and a hidden
 // tab may be frozen or discarded without further warning.
@@ -864,8 +873,6 @@ const services: AppServices = {
     fitCameraTo(extent);
   },
 };
-const uiRoot = document.getElementById("ui");
-if (!uiRoot) throw new Error("#ui is missing from index.html");
 mountUi(uiRoot, services);
 
 // The renderer. Terrain is derived from the seed, so the client rebuilds it
@@ -884,7 +891,7 @@ interface RenderStatus {
   /** Milliseconds this page spent generating the terrain, whenever it did: on the worker's word of the seed, or when the snapshot came. */
   terrainMs: number;
   buildMs: number;
-  /** Milliseconds from navigation start to the first frame with terrain. */
+  /** Milliseconds from navigation start to the loading screen coming down on the finished start view. */
   readyMs: number;
 }
 
@@ -899,9 +906,10 @@ function frames(n: number): Promise<void> {
 }
 
 /**
- * Brings the lighting to the preset the page wants, once the first frame
- * with terrain is drawn: that frame is lit as Low, so it waits for no
- * shadow shaders. On a first visit the benchmark runs first and picks it.
+ * Brings the lighting to the preset the page wants from Low, which the view
+ * starts at, once the start view's nearest things are in the scene. On a
+ * first visit the benchmark runs first and picks it. Resolves once that
+ * preset is on. The loading screen covers it all.
  */
 async function startGraphics(view: View): Promise<void> {
   const settled = () => {
@@ -916,8 +924,10 @@ async function startGraphics(view: View): Promise<void> {
   };
   useGraphics.setState({ shown: view.lighting().preset });
   settled();
+  /** The last switch asked for by a change of the preset wanted. */
+  let applying: Promise<void> = Promise.resolve();
   useGraphics.subscribe((now, before) => {
-    if (now.wanted !== before.wanted) void apply(now.wanted);
+    if (now.wanted !== before.wanted) applying = apply(now.wanted);
     settled();
   });
   if (!presetChoice.runBenchmark) {
@@ -927,14 +937,8 @@ async function startGraphics(view: View): Promise<void> {
   useGraphics.setState({ benchmark: { state: "running", ms: null, backend: null, thisVisit: true } });
   document.body.dataset["benchmarkRan"] = "true";
   await apply("balanced");
-  // Let the trees near the start view build, so the draw is a real one.
-  let last = "";
-  for (let f = 0, steady = 0; f < 120 && steady < 10; f++) {
-    await frames(1);
-    const now = JSON.stringify(view.decorCounts());
-    steady = now === last ? steady + 1 : 0;
-    last = now;
-  }
+  // Everything built first, so the draw is a real one and no building work lands in the time it takes.
+  while (!view.settled()) await frames(1);
   let ms = Infinity;
   try {
     ms = await view.benchmark();
@@ -955,6 +959,47 @@ async function startGraphics(view: View): Promise<void> {
   savePreset(localStore(), { preset: picked, source: "benchmark", benchmarkMs: msOrNull, benchmarkBackend: backend });
   useGraphics.setState({ wanted: picked, benchmark });
   if (picked === "balanced") settled();
+  await applying;
+}
+
+/** Frames of the finished start view drawn before the loading screen comes down. */
+const FIRST_FRAMES = 3;
+
+/** Resolves once the GPU device is lost (`View.deviceLost`), and never while it is there. `stop` ends the watch. */
+function gpuLost(view: View): { lost: Promise<void>; stop: () => void } {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const lost = new Promise<void>((resolve) => {
+    timer = setInterval(() => {
+      if (view.deviceLost()) resolve();
+    }, 500);
+  });
+  return { lost, stop: () => clearInterval(timer) };
+}
+
+/**
+ * What is left once the start view's terrain, roads and nearest buildings
+ * stand in the scene, behind the loading screen: the player's graphics preset, the shaders its layers need
+ * later, and everything the start view has yet to build, in that preset's
+ * look. Nothing is drawn till then (`View.setCovered`). Then a few frames of
+ * it all, since a preset's first frame builds its shadow maps and
+ * full-screen passes. The city stands still meanwhile
+ * (`tellHidden`), so the build queues only ever empty.
+ */
+async function finishStartView(view: View): Promise<void> {
+  loading.advance("graphics");
+  // A lost device may never finish a compile, and the player should not wait on it: they get the page as it is.
+  const { lost, stop } = gpuLost(view);
+  try {
+    await Promise.race([startGraphics(view).then(() => view.warmed()), lost]);
+  } catch (error) {
+    console.error("the graphics preset could not be set", error);
+  } finally {
+    stop();
+  }
+  loading.advance("detail");
+  while (!view.settled()) await frames(1);
+  view.setCovered(false);
+  await frames(FIRST_FRAMES);
 }
 
 /** The camera and what it needs, once the first map is on screen. */
@@ -986,6 +1031,7 @@ const cameraReady = new Promise<CameraHooks>((resolve) => {
 let shownView: View | null = null;
 const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptions(location.search), cheapFrames: testSwitch.cheapFrames, frozenClock: testSwitch.frozenClock }).then((view) => {
   shownView = view;
+  view.setCovered(loading.visible);
   setViewReadout({ backend: view.backend === "webgpu" ? "WebGPU" : "WebGL 2" });
   useGraphics.setState({ backend: view.backend });
   let shownSeed: number | null = null;
@@ -1025,16 +1071,24 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     hooks.rig.setPose(start.position, start.target);
     return { seed: state.seed, buildMs: t2 - t1 };
   };
-  /** Once the map `showMap` put up and what the snapshot drew on it are in a frame, the page is ready. */
   /**
-   * Once the map `showMap` put up and what the snapshot drew on it are in a
-   * frame, the page is ready. Behind the loading screen it waits too for the
-   * buildings the start view draws, out to where they are simplified, which
-   * fill in a frame's budget at a time; the rest fill in after (#327).
+   * Once the map `showMap` put up and what the snapshot drew on it are in
+   * the scene, the page is ready. The first time, behind the loading screen, it
+   * waits first for the buildings the start view draws, out to where they
+   * are simplified (#327), so the preset's shaders are compiled with them in
+   * the scene, and then for the preset and the rest (`finishStartView`).
    */
   const markReady = ({ seed, buildMs }: { seed: number; buildMs: number }) => {
     const startViewDrawn = () => !loading.visible || view.buildingsPendingNear(BUILDINGS.simpleRadius) === 0;
-    const whenDrawn = () => (startViewDrawn() ? ready() : requestAnimationFrame(whenDrawn));
+    const whenDrawn = () => {
+      if (!startViewDrawn()) requestAnimationFrame(whenDrawn);
+      else if (graphicsStarted) ready();
+      else {
+        graphicsStarted = true;
+        document.body.dataset["mapDrawn"] = "true";
+        void finishStartView(view).then(ready);
+      }
+    };
     const ready = () => {
       status = {
         backend: view.backend,
@@ -1045,12 +1099,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       };
       document.body.dataset["renderReady"] = "true";
       useUi.setState({ pageReady: true });
-      // This frame draws the city, so the screen comes down with it.
+      // The frames before this one drew the city, so the screen comes down on it.
       loading.done();
-      if (!graphicsStarted) {
-        graphicsStarted = true;
-        void startGraphics(view);
-      }
     };
     requestAnimationFrame(whenDrawn);
   };
@@ -1345,6 +1395,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   const drawStaged = async () => {
     staging = true;
     let shown: ReturnType<typeof showMap> = null;
+    let whole = false;
     try {
       loading.advance("map");
       await painted();
@@ -1356,11 +1407,12 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       showTraffic();
       showCells(snapshot);
       showBuildings(snapshot);
+      whole = true;
     } finally {
       staging = false;
       // A part that threw leaves the page as it is, with the screen down.
+      if (!whole || !shown) loading.done();
       if (shown) markReady(shown);
-      else loading.done();
     }
   };
   const drawFirst = () => {

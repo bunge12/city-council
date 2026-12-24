@@ -630,7 +630,7 @@ async function siteInterfaceAndReload(w: Walk): Promise<void> {
   });
 
   let saved: { hash: string; tick: number } = { hash: "", tick: 0 };
-  await test.step("13. reload the page: the preset is kept, the city opens behind the loading screen, the first frame is lit as Low, and Balanced switches on when its shaders are ready", async () => {
+  await test.step("13. reload the page: the preset is kept, the city opens behind the loading screen, and Balanced is on when it comes down", async () => {
     const menu = page.getByRole("region", { name: "City menu" });
     await settingsButton(page, "City");
     await expect(menu).toBeVisible();

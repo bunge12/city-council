@@ -42,6 +42,9 @@ export const MAX_FRAME_PIXELS = {
   high: 2880 * 1620,
 } as const satisfies Record<Preset, number>;
 
+/** Milliseconds a frame spends on each build queue behind the loading screen (`View.setCovered`), where play gives it 2 to 6. */
+export const COVERED_BUILD_MS = 40;
+
 /** Frames averaged for the frame-time readout. */
 export const FRAME_TIME_WINDOW = 60;
 

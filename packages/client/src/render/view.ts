@@ -20,7 +20,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type Terrain } from "@city-council/sim";
-import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -69,7 +69,8 @@ export interface FrameStats {
   drawCalls: number;
   triangles: number;
   /**
-   * Whether this frame was drawn. Always true for a player. Under the test
+   * Whether this frame was drawn. Always true for a player, but behind the
+   * loading screen (`View.setCovered`). Under the test
    * switch's cheap frames a frame where nothing changed is skipped, and the
    * canvas keeps the last one drawn.
    */
@@ -234,6 +235,8 @@ export interface View {
    * nothing more, and the canvas keeps its last picture (#792).
    */
   gpuTrouble(): string[];
+  /** Whether the GPU device is lost, after which a shader compile may never end. */
+  deviceLost(): boolean;
   /**
    * The first-run benchmark: draws the current view into an offscreen
    * target as the preset on screen draws it, through the render pipeline
@@ -249,6 +252,15 @@ export interface View {
    * `data-render-settled` after each frame.
    */
   settled(): boolean;
+  /**
+   * Says whether the loading screen covers the view. While it does, the loop
+   * draws nothing, since nobody sees it: each frame spends `COVERED_BUILD_MS`
+   * on each build queue in place of its own few milliseconds, and ends fades
+   * at once. Off from the start.
+   */
+  setCovered(on: boolean): void;
+  /** Resolves once the shaders last asked for off the frame loop, for what a preset draws nearer the ground, are built. */
+  warmed(): Promise<void>;
   /**
    * Only with `?flush`, for tests (issue #223): builds every pending
    * building, cell and decoration chunk now, with no budget, shows each
@@ -310,11 +322,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
 
   // three.js logs these and carries on; kept here so a test can say why the picture stopped changing (#792).
   const gpuTrouble: string[] = [];
+  let lost = false;
   const noteTrouble = (line: string) => {
     if (gpuTrouble.length < GPU_TROUBLE_KEPT) gpuTrouble.push(line);
   };
   const deviceLost = renderer.onDeviceLost.bind(renderer);
   renderer.onDeviceLost = (info) => {
+    lost = true;
     noteTrouble(`${info.api} device lost: ${info.message}${info.reason ? ` (${info.reason})` : ""}`);
     deviceLost(info);
   };
@@ -436,6 +450,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   // has changed, so the next frame is drawn.
   let dirty = true;
 
+  /** The last such build, once it is over (`warmed`). */
+  let warming: Promise<void> = Promise.resolve();
   /**
    * Builds, off the frame loop, the shaders of everything standing in the scene, shown or hidden, as the preset on
    * screen draws them and lit by the scene's own lights. Each layer keeps a hidden mesh of what the street band adds
@@ -449,7 +465,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     const stands = new Group();
     for (const stand of [...standInScene(scene).children]) stands.add(stand);
     if (stands.children.length === 0) return;
-    void frame
+    warming = frame
       .compile(stands, camera, shownPreset, scene)
       .catch(() => undefined)
       .finally(() => {
@@ -588,17 +604,21 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let gapCount = 0;
   let gapSum = 0;
   let last = -1;
+  /** Whether the loading screen covers the view (`setCovered`). */
+  let covered = false;
   /**
    * One frame's building work: buildings, then the decoration and cells
    * their lots touched, each within its budget. `flush` builds everything
    * pending with no budget and ends any fade at once.
    */
   function build(seconds: number, flush: boolean): void {
+    /** A queue's budget this frame, `usual` in play. */
+    const budget = (usual: number) => (flush ? Infinity : covered ? COVERED_BUILD_MS : usual);
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem);
-    const view = { band, seconds: flush ? Infinity : seconds, frustum, ...(gameTick !== null ? { tick: gameTick } : {}) };
-    terrainRoot?.buildings?.update(camera.position, flush ? Infinity : BUILDINGS.buildBudgetMs, view);
+    const view = { band, seconds: flush || covered ? Infinity : seconds, frustum, ...(gameTick !== null ? { tick: gameTick } : {}) };
+    terrainRoot?.buildings?.update(camera.position, budget(BUILDINGS.buildBudgetMs), view);
     // Cells under a lot that reaches over a chunk line are in a chunk the delta did not name.
     const lots = terrainRoot?.buildings?.takeLotChunks() ?? [];
     if (lots.length > 0) {
@@ -611,14 +631,14 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.decor.refresh(new Set([...lots, ...moved]));
     }
     // After the refresh, so a chunk whose lots or roads changed this frame is built again before it is drawn (issue 141).
-    terrainRoot?.decor.update(camera.position, flush ? Infinity : undefined);
-    terrainRoot?.cells?.update(camera.position, flush ? Infinity : CELLS.buildBudgetMs);
+    terrainRoot?.decor.update(camera.position, flush ? Infinity : covered ? COVERED_BUILD_MS : undefined);
+    terrainRoot?.cells?.update(camera.position, budget(CELLS.buildBudgetMs));
     // Metres a pixel spans a metre from the camera, on the canvas as drawn: where a traffic light's head is under one, it is not drawn.
     const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, canvas.height);
-    terrainRoot?.roads.update(camera.position.x, camera.position.z, flush ? Infinity : ROADS.sidewalks.buildBudgetMs, pixel);
-    terrainRoot?.props.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs);
-    terrainRoot?.parts.update(camera.position.x, camera.position.z, flush ? Infinity : BUILDING_PARTS.buildBudgetMs);
-    if (terrainRoot?.yard.update(camera.position.x, camera.position.z, flush ? Infinity : STREET_PROPS.buildBudgetMs)) dirty = true;
+    terrainRoot?.roads.update(camera.position.x, camera.position.z, budget(ROADS.sidewalks.buildBudgetMs), pixel);
+    terrainRoot?.props.update(camera.position.x, camera.position.z, budget(STREET_PROPS.buildBudgetMs));
+    terrainRoot?.parts.update(camera.position.x, camera.position.z, budget(BUILDING_PARTS.buildBudgetMs));
+    if (terrainRoot?.yard.update(camera.position.x, camera.position.z, budget(STREET_PROPS.buildBudgetMs))) dirty = true;
     // A building that came or went may light a stack or put one out: the layer looks again every few seconds.
     if (terrainRoot?.smoke.update(camera.position.x, camera.position.z, flush ? Infinity : seconds)) dirty = true;
   }
@@ -683,7 +703,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (shadows) lighting.redrawShadows();
     casters.tick = gameTick;
     lighting.update(camera, shown ? (x, z) => heightAt(shown, x, z) : null, casters);
-    const fresh = !cheapFrames || changed();
+    const fresh = !covered && (!cheapFrames || changed());
     const drawn = fresh || always;
     if (drawn) {
       // A flush draws outside the animation loop. When the scene changed since the last frame drawn, it starts a
@@ -958,7 +978,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     gpuTime: () => gpuTimer.report(),
     gpuTrouble: () => [...gpuTrouble],
+    deviceLost: () => lost,
     settled,
+    setCovered(on) {
+      covered = on;
+      dirty = true;
+    },
+    warmed: () => warming,
     ...(options.flush ? { flush } : {}),
     async benchmark() {
       const size = renderer.getDrawingBufferSize(new Vector2());
