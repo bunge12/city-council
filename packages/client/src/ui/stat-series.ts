@@ -7,7 +7,7 @@
 // samples one range of the graph shows, oldest first. Display only: nothing
 // here writes state.
 
-import { HISTORY_LENGTH, JOB_KINDS, TIME_BALANCE, ZONING_BALANCE, averageCommute, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, type BudgetState, type MoneySeries, type StatsState } from "@city-council/sim";
+import { HISTORY_LENGTH, JOB_KINDS, TIME_BALANCE, ZONING_BALANCE, averageCommute, expensesOf, formatMoneyFull, formatMoneyShort, gameDate, incomeOf, tradeSample, type BudgetState, type MoneySeries, type StatsState, type TradeSeries } from "@city-council/sim";
 
 /**
  * A history as the sim keeps it: `values` grows by one sample a month until
@@ -24,6 +24,8 @@ export interface HistoryRing {
 export interface SeriesSource {
   stats: Readonly<StatsState>;
   budget: Pick<BudgetState, "treasury" | "lastMonth">;
+  /** The city's figures from the last daily balance (M5.7-17), for the trade series' value now. Left out, they read 0. */
+  tradeTotals?: Float64Array;
 }
 
 export interface StatSeries {
@@ -43,6 +45,8 @@ export interface StatSeries {
   format(value: number): string;
   /** A value as the list and the graph's axis show it, such as "$3.2M". Left out, the list writes it in full and the axis compact. */
   short?(value: number): string;
+  /** The least top the graph's axis reaches, so a share's axis runs to 100% however low it has been. Left out, the axis fits the samples. */
+  axisTop?: number;
 }
 
 /** Game years each range of the graph covers. */
@@ -155,8 +159,34 @@ const AVERAGE_COMMUTE: StatSeries = {
   short: (value) => `${minutes(value)} min`,
 };
 
+/** A share in thousandths as a percentage: "37%", "0.4%" under 1%. */
+function thousandths(value: number): string {
+  const percent = value / 10;
+  return percent > 0 && percent < 1 ? `${percent.toFixed(1)}%` : `${Math.round(percent)}%`;
+}
+
+/**
+ * A trade series (M5.7-06, M5.7-17): of what the city's takers needed, the
+ * share no maker in the city met, imported or unmet where no road reaches
+ * an outside connection, in whole thousandths. Its history is the sim's
+ * monthly samples; its value now is the last balance's.
+ */
+function trade(name: TradeSeries, label: string): StatSeries {
+  return {
+    id: name,
+    label,
+    group: "Trade",
+    color: LINE,
+    now: ({ tradeTotals }) => (tradeTotals ? tradeSample(tradeTotals)[name] : 0),
+    history: ({ stats }) => ({ values: stats.trade[name], next: stats.next, capacity: HISTORY_LENGTH }),
+    format: (value) => `${thousandths(value)} from outside the city`,
+    short: thousandths,
+    axisTop: 1000,
+  };
+}
+
 /** Groups, in the order the panel lists them. */
-export const STAT_GROUPS = ["People", "Money", "Traffic", "Residents by density", "Residents by education", "Residents by wealth", "Workers", "Jobs", "Buildings"] as const;
+export const STAT_GROUPS = ["People", "Money", "Traffic", "Trade", "Residents by density", "Residents by education", "Residents by wealth", "Workers", "Jobs", "Buildings"] as const;
 
 /**
  * Every series the panel offers, population first. The names of the totals
@@ -171,6 +201,8 @@ export const STAT_SERIES: readonly StatSeries[] = [
   money("income", "Income last month", (budget) => incomeOf(budget.lastMonth)),
   money("expenses", "Expenses last month", (budget) => expensesOf(budget.lastMonth)),
   AVERAGE_COMMUTE,
+  trade("materialsImported", "Raw materials imported"),
+  trade("goodsImported", "Goods imported"),
   ...ZONING_BALANCE.densities.map((d) => total(`residentsDensity${d.level}`, `${d.name} density homes`, "Residents by density", people)),
   ...LEVELS.map((l) => total(`residentsEducation${l}`, `${l} education`, "Residents by education", people)),
   ...LEVELS.map((l) => total(`residentsWealth${l}`, `${l} wealth`, "Residents by wealth", people)),

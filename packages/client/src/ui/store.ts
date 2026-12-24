@@ -43,6 +43,8 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   statsOpen: boolean;
   statsSeries: string;
   statsRange: StatRange;
+  /** The trade panel (M5.7-17). */
+  tradeOpen: boolean;
   /** The budget panel (issue M4-15). */
   budgetOpen: boolean;
   /** The road builder (M5.6-07), and the row the player is filling, kept while the panel is closed. */
@@ -98,6 +100,7 @@ export const useUi = create<UiState>(() => ({
   statsOpen: false,
   statsSeries: "population",
   statsRange: 10,
+  tradeOpen: false,
   budgetOpen: false,
   builderOpen: false,
   builderDraft: emptyDraft(),
@@ -133,6 +136,7 @@ const OPEN_FLAG = {
   settings: "settingsOpen",
   city: "menuOpen",
   stats: "statsOpen",
+  trade: "tradeOpen",
   budget: "budgetOpen",
   builder: "builderOpen",
   log: "logOpen",
@@ -158,6 +162,7 @@ export const toggleLog = (): void => togglePanel("log");
 export const toggleMenu = (): void => togglePanel("city");
 export const toggleStats = (): void => togglePanel("stats");
 export const toggleBudget = (): void => togglePanel("budget");
+export const toggleTrade = (): void => togglePanel("trade");
 export const toggleBuilder = (): void => togglePanel("builder");
 /** Replaces the road builder's draft. */
 export const setBuilderDraft = (draft: BuilderDraft): void => useUi.setState({ builderDraft: draft });

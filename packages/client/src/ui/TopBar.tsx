@@ -8,7 +8,7 @@ import { formatTreasury, formatTreasuryTitle } from "./money-figures";
 import { useRoom, useSaveStatus, useServices, useSim } from "./hooks";
 import { tipParts, useTip, useTipState } from "./Tip";
 import { BAR_NAMES, demandTip, formatDemandTitle, type DemandTip, formatPopulationTitle, populationTrend, treasuryTrend, trendArrow } from "./top-figures";
-import { toggleBudget, toggleDebug, toggleLog, toggleMenu, toggleSettings, toggleStats, useGraphics, usePanelOrder, useSound, useUi } from "./store";
+import { toggleBudget, toggleDebug, toggleLog, toggleMenu, toggleSettings, toggleStats, toggleTrade, useGraphics, usePanelOrder, useSound, useUi } from "./store";
 
 /** The graphics setting: Low, Balanced or High, kept in this browser. */
 function GraphicsSetting() {
@@ -264,12 +264,13 @@ export function GameClock() {
   );
 }
 
-/** The top bar: the city on the left, statistics and settings on the right (issues #332, #669). */
+/** The top bar: the city on the left, statistics, trade and settings on the right (issues #332, #669, M5.7-17). */
 export function TopBar() {
   const status = useSaveStatus();
   const city = !status ? "Loading…" : status.openElsewhere ? "No city open" : status.city.name;
   const settingsOpen = useUi((s) => s.settingsOpen);
   const statsOpen = useUi((s) => s.statsOpen);
+  const tradeOpen = useUi((s) => s.tradeOpen);
 
   return (
     <header className="top-bar">
@@ -279,6 +280,7 @@ export function TopBar() {
       </div>
       <nav className="panels" aria-label="Panels">
         <button type="button" id="stats-toggle" aria-expanded={statsOpen} aria-controls="stats-panel" title="Statistics: population and the city's numbers over time (P)" onClick={toggleStats}><IconLabel icon={ICONS.stats} label="Stats" /></button>
+        <button type="button" id="trade-toggle" aria-expanded={tradeOpen} aria-controls="trade-panel" title="Trade: a day's raw materials and goods, made, used, imported and exported" onClick={toggleTrade}><IconLabel icon={ICONS.trade} label="Trade" /></button>
         <button type="button" id="settings-toggle" aria-expanded={settingsOpen} aria-controls="settings-menu" title="Settings: graphics, sound, cities, the log and the debug panel" onClick={toggleSettings}><IconLabel icon={ICONS.settings} label="Settings" /></button>
       </nav>
     </header>

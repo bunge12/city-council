@@ -24,6 +24,7 @@ import { BottleneckList } from "./Bottlenecks";
 import { BudgetPanel } from "./BudgetPanel";
 import { RoadBuilder } from "./RoadBuilder";
 import { StatsPanel } from "./StatsPanel";
+import { TradePanel } from "./TradePanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
 import { closeInfoViews, closeOverlay, setBottlenecks, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
@@ -221,6 +222,7 @@ function Shell() {
         <SettingsMenu />
         <CityMenu />
         <StatsPanel />
+        <TradePanel />
         <BudgetPanel />
         <RoadBuilder />
         <DebugPanel />

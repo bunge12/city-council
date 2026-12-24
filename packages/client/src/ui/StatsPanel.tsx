@@ -1,5 +1,5 @@
 import { useMemo, useState, type PointerEvent } from "react";
-import { STAT_TOTALS, TIME_BALANCE, YEAR_COUNTS, gameDate, type YearCount } from "@city-council/sim";
+import { STAT_TOTALS, TIME_BALANCE, YEAR_COUNTS, gameDate, tradeSample, type YearCount } from "@city-council/sim";
 import { useSim, type MirrorState } from "./hooks";
 import { STAT_GROUPS, STAT_RANGES, STAT_SERIES, axisNumber, lastSamples, moneyTicks, monthShort, newestMonth, niceTicks, rangeMonths, sampleDate, seriesById, steppedTick, type StatRange, type StatSeries } from "./stat-series";
 import { setStatsRange, setStatsSeries, toggleStats, usePanelOrder, useUi } from "./store";
@@ -34,6 +34,9 @@ function statsKey(s: MirrorState): string {
   for (const what of YEAR_COUNTS) parts.push(st.year[what], st.lastYear[what]);
   // The money series' values now (M4-15): the treasury moves daily, and the month closed last on each close.
   parts.push(s.budget.treasury, s.budget.opening);
+  // The trade series' values now (M5.7-17): the last daily balance's.
+  const trade = tradeSample(s.traffic.tradeTotals);
+  parts.push(trade.materialsImported, trade.goodsImported);
   return parts.join(",");
 }
 
@@ -49,14 +52,14 @@ interface Plot {
 }
 
 /** The line and axes for `samples`, newest at the right edge of a window `months` long, or as long as the city is old. */
-function plotOf(samples: number[], newest: number, months: number, range: StatRange): Plot {
+function plotOf(samples: number[], newest: number, months: number, range: StatRange, axisTop = 0): Plot {
   const n = samples.length;
   // The window never reaches back before the city's first month, so a young city fills the width.
   const span = Math.max(n, Math.min(months, newest + 1));
   const slots = Math.max(1, span - 1);
   // Sample k is (n - 1 - k) months before the newest, which sits on the right edge.
   const xOf = (k: number) => PAD.left + PLOT_W * (1 - (n - 1 - k) / slots);
-  const max = samples.reduce((m, v) => (v > m ? v : m), 0);
+  const max = samples.reduce((m, v) => (v > m ? v : m), axisTop);
   const min = samples.reduce((m, v) => (v < m ? v : m), 0);
   // A count never falls below zero; money can, as an overdrawn treasury does (M4-15).
   const yTicks = min < 0 ? moneyTicks(min, max) : niceTicks(max);
@@ -165,7 +168,7 @@ function Pick({ series, value, plotted }: { series: StatSeries; value: number; p
 }
 
 function Breakdowns({ s, plotted }: { s: NonNullable<MirrorState>; plotted: string }) {
-  const source = { stats: s.stats, budget: s.budget };
+  const source = { stats: s.stats, budget: s.budget, tradeTotals: s.traffic.tradeTotals };
   return (
     <>
       {STAT_GROUPS.map((group) => (
@@ -221,14 +224,14 @@ function StatsBody() {
   const seriesId = useUi((u) => u.statsSeries);
   const range = useUi((u) => u.statsRange);
   const series = seriesById(seriesId);
-  const ring = s ? series.history({ stats: s.stats, budget: s.budget }) : null;
+  const ring = s ? series.history({ stats: s.stats, budget: s.budget, tradeTotals: s.traffic.tradeTotals }) : null;
   const months = rangeMonths(range);
   const next = s?.stats.next ?? 0;
   const count = ring?.values.length ?? 0;
   const newest = s ? newestMonth(s.tick) : 0;
   // The line changes only when a sample is taken, a snapshot lands, or the choice changes.
   const plot = useMemo(
-    () => plotOf(ring ? lastSamples(ring, months) : [], newest, months, range),
+    () => plotOf(ring ? lastSamples(ring, months) : [], newest, months, range, series.axisTop),
     // `ring` is a new object each render over the same arrays: these say when the arrays changed.
     [s, series, months, range, next, count, newest],
   );
@@ -243,7 +246,7 @@ function StatsBody() {
         </div>
         <div className="stats-head">
           <h3 id="stats-series-title">{series.label}</h3>
-          <span className="stats-now">{series.format(series.now({ stats: s.stats, budget: s.budget }))}</span>
+          <span className="stats-now">{series.format(series.now({ stats: s.stats, budget: s.budget, tradeTotals: s.traffic.tradeTotals }))}</span>
         </div>
         <Graph series={series} plot={plot} />
         <div className="stats-ranges" role="group" aria-label="Range">
