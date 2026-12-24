@@ -293,8 +293,15 @@ export function zonePiecesOf(zones: TrafficZones, nodePiece: Int32Array): ZonePi
   const out: number[] = [];
   const seen: number[] = [];
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    const start = zones.first[z] ?? 0;
+    const end = zones.first[z + 1] ?? 0;
+    // Most of the map's zones have no joins: they load onto no piece.
+    if (start === end) {
+      first[z + 1] = out.length;
+      continue;
+    }
     seen.length = 0;
-    for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
+    for (let k = start; k < end; k++) {
       if ((zones.weight[k] ?? 0) <= 0) continue;
       const p = nodePiece[zones.node[k] ?? 0] ?? NONE;
       if (p !== NONE && !seen.includes(p)) seen.push(p);
@@ -354,8 +361,9 @@ const LONGEST_SECONDS = NO_ROUTE_SECONDS - 1;
  * buildings load. A zone that joins nowhere reads its square's middle.
  */
 export function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: Float64Array): Int32Array {
-  const out = new Int32Array(TRAFFIC_ZONES);
+  const out = SQUARE_MIDDLES.slice();
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zones.first[z] ?? 0) === (zones.first[z + 1] ?? 0)) continue;
     let best = NO_NODE;
     let most = -1;
     for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
@@ -366,15 +374,15 @@ export function travelZonesOf(zones: TrafficZones, nodeX: Float64Array, nodeZ: F
         most = w;
       }
     }
-    const col = z % TRAFFIC_ZONES_PER_SIDE;
-    const row = Math.floor(z / TRAFFIC_ZONES_PER_SIDE);
-    out[z] =
-      best === NO_NODE
-        ? travelZoneAt((col + 0.5) * TRAFFIC_ZONE_SIZE, (row + 0.5) * TRAFFIC_ZONE_SIZE)
-        : travelZoneAt(nodeX[best] ?? 0, nodeZ[best] ?? 0);
+    if (best !== NO_NODE) out[z] = travelZoneAt(nodeX[best] ?? 0, nodeZ[best] ?? 0);
   }
   return out;
 }
+
+/** By traffic zone: the travel zone its square's middle is in, which a zone that joins nowhere reads. */
+const SQUARE_MIDDLES = Int32Array.from({ length: TRAFFIC_ZONES }, (_, z) =>
+  travelZoneAt(((z % TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE, (Math.floor(z / TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE),
+);
 
 /** Free-flow seconds between travel zones `a` and `b` from the copied table, NO_ROUTE_SECONDS for none. */
 export function driveSeconds(input: TripsInput, a: number, b: number): number {
@@ -738,6 +746,10 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const pairCount: number[] = [];
   const pairShift: number[] = [];
   for (let a = 0; a < TRAFFIC_ZONES; a++) {
+    if ((perOrigin[a] ?? 0) === (perOrigin[a + 1] ?? 0)) {
+      pairFirst[a + 1] = pairTo.length;
+      continue;
+    }
     touched.length = 0;
     for (let k = perOrigin[a] ?? 0; k < (perOrigin[a + 1] ?? 0); k++) {
       const p = byOrigin[k] ?? 0;

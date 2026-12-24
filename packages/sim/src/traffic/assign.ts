@@ -410,6 +410,10 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   const share: number[] = [];
   const seen = new Int32Array(segs).fill(NONE);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zones.first[z] ?? 0) === (zones.first[z + 1] ?? 0)) {
+      ownFirst[z + 1] = own.length;
+      continue;
+    }
     const found: number[] = [];
     for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
       const node = zones.node[k] ?? NONE;
@@ -659,8 +663,16 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
   const space = OUTSIDE_DESTINATION + input.connections.length;
   const scratch = { cars: new Float64Array(space), freight: new Float64Array(space) };
   const groups = groupsPerSide() * groupsPerSide();
+  // By zone: 1 where it has trips of any class. Most of the map's zones have none, and their rows would be empty.
+  const busy = new Uint8Array(TRAFFIC_ZONES);
+  for (const c of TRIP_CLASSES) {
+    const { first } = work.table[c];
+    for (let z = 0; z < TRAFFIC_ZONES; z++) if ((first[z] ?? 0) !== (first[z + 1] ?? 0)) busy[z] = 1;
+  }
   for (let g = 0; g < groups; g++) {
-    const rows = groupZones(g).map((o) => originRow(work, o, period, scratch));
+    const rows: OriginRow[] = [];
+    for (const o of groupZones(g)) if (busy[o] === 1) rows.push(originRow(work, o, period, scratch));
+    if (rows.length === 0) continue;
     // 1. The group's long trips.
     const anyLong = rows.some((row) => row.near.includes(0));
     if (anyLong) {

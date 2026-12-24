@@ -221,6 +221,7 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
   const connectionPieces = Int32Array.from(input.connections, (n) => nodePiece[n] ?? NONE);
   const outside = new Uint8Array(TRAFFIC_ZONES);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zp.first[z] ?? 0) === (zp.first[z + 1] ?? 0)) continue;
     for (const piece of connectionPieces) {
       if (piece !== NONE && onPiece(zp, z, piece)) {
         outside[z] = 1;
