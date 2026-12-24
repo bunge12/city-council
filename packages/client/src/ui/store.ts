@@ -683,6 +683,22 @@ export interface CarCard {
   placeName: string;
   /** Where it is going, in words. */
   going: string;
+  /** A truck's freight (M5.7-15), or null for a pop's car: a truck stands for no pop, so the card has no home. */
+  freight: FreightCard | null;
+}
+
+/** One end of a truck's trip (M5.7-15): a building, or `NO_PLACE` with the point it starts or ends at, an outside connection's node at the map edge. */
+export interface FreightEnd {
+  building: number;
+  name: string;
+  at: { x: number; z: number } | null;
+}
+
+/** What the car panel shows of a truck (M5.7-15): its load in words and where it goes from and to. */
+export interface FreightCard {
+  load: string;
+  from: FreightEnd;
+  to: FreightEnd;
 }
 
 /** How far the car is along its route from origin to destination, in metres, or null when the car is gone. */

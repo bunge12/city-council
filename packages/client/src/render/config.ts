@@ -1388,6 +1388,49 @@ export const CARS = {
 } as const;
 
 /**
+ * The trucks on screen (M5.7-15, PRD "Trucks"). A truck stands for a freight
+ * trip as a car stands for a commute, and takes a place in the preset's cap
+ * on drawn cars (`CAR_COUNTS`). Two models, each its share of the trucks:
+ * a box truck, after a 26 ft box on a Freightliner M2 106 (about 10.4 m
+ * long, 2.5 m wide and 3.8 m high), and a tractor with a 53 ft trailer, a
+ * day cab after the Freightliner Cascadia (about 6.8 m long, 4 m high) and
+ * the 16.2 m, 2.6 m wide, 4.1 m high trailer the US federal size rules
+ * allow, coupled `coupling` metres over the tractor's back. The tractor and
+ * trailer are drawn apart, the trailer following the path behind the
+ * tractor, so the pair bends through a turn. A truck pulls away and brakes
+ * more gently than a car: `accel` and `brake`, real metres a second
+ * squared like `CARS.accel` and `CARS.brake`, about two fifths of a car's
+ * pull and two thirds of its braking, as a loaded truck's are of a car's.
+ * The gap rules space a truck by its whole length.
+ */
+export const TRUCKS = {
+  models: [
+    { name: "box truck", length: 10.4, width: 2.5, height: 3.8, share: 0.45 },
+    { name: "tractor trailer", length: 21, width: 2.6, height: 4.1, share: 0.55 },
+  ],
+  /** The tractor and the trailer of the tractor trailer, drawn apart: length, width and height in metres. */
+  tractor: { length: 6.8, width: 2.5, height: 4 },
+  trailer: { length: 16.2, width: 2.6, height: 4.1 },
+  accel: 3.2,
+  brake: 9,
+} as const;
+
+/** By a drawn vehicle's model: the cars' `CARS.models`, then the trucks' `TRUCKS.models`. Its length, metres, and how hard it speeds up and brakes. */
+export const VEHICLE_MODELS: readonly { name: string; length: number; accel: number; brake: number; truck: boolean }[] = [
+  ...CARS.models.map((m) => ({ name: m.name, length: m.length, accel: CARS.accel, brake: CARS.brake, truck: false })),
+  ...TRUCKS.models.map((m) => ({ name: m.name, length: m.length, accel: TRUCKS.accel, brake: TRUCKS.brake, truck: true })),
+];
+
+/** The model index of truck model `k` of `TRUCKS.models`. */
+export const TRUCK_MODEL = CARS.models.length;
+/** The tractor trailer's model, drawn as a tractor and a trailer apart. */
+export const TRACTOR_TRAILER = TRUCK_MODEL + TRUCKS.models.findIndex((m) => m.name === "tractor trailer");
+/** The trailer's mesh in the car layer, after one for each of `VEHICLE_MODELS`, a tractor trailer's being its tractor's. */
+export const TRAILER_MESH = VEHICLE_MODELS.length;
+/** Half the length of the longest car, metres: how much room a car about to come in is given before its model is drawn. */
+export const LONGEST_CAR_HALF = Math.max(...CARS.models.map((m) => m.length)) / 2;
+
+/**
  * A route drawn on the roads (#619): a blue core on a white casing, like a
  * satnav's, with white chevrons pointing the way it is driven. Widths and
  * spacing are CSS pixels on screen, turned into metres at the car, so the
