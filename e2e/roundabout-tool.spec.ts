@@ -222,3 +222,48 @@ test("the roundabout tool drafts a ring at a four-way junction, its handle makes
     await attach(page, testInfo, "the roundabout built");
   });
 });
+
+test("a radius the junction refuses keeps the slider, and sliding back clears the error", async ({ page }, testInfo) => {
+  // Large avenues, the east one drawn in two strokes joined 24 m out: a ring of more than 14 m leaves under 10 m of the first.
+  const state = createState(SEED);
+  fundCity(state, 1_000_000_000);
+  const at = (x: number, z: number) => ({ x: X + x, z: Z + z });
+  for (const [from, to] of [
+    [at(0, 0), at(24, 0)],
+    [at(24, 0), at(200, 0)],
+    [at(0, 0), at(0, 200)],
+    [at(0, 0), at(-200, 0)],
+    [at(0, 0), at(0, -200)],
+  ]) {
+    build(state, { from, to, type: "largeAvenue" });
+  }
+  state.speed = 0;
+  await openCity(page, serialize(state), { query: "webgl&heldclock", name: "Roundabout radius" });
+  await look(page, X, Z, 170);
+  await page.keyboard.press("Shift+KeyU");
+  const p = await screenAt(page, X, Z);
+  await page.mouse.move(p.x - 30, p.y - 30);
+  await page.mouse.move(p.x + 4, p.y + 4, { steps: 4 });
+  await expect(page.locator("#roundabout-readout")).toHaveAttribute("data-kind", "draft");
+  await page.mouse.click(p.x + 4, p.y + 4);
+
+  const draft = page.locator("#roundabout-draft");
+  const slider = page.locator("#roundabout-radius");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-lanes", "3");
+  await slider.focus();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#roundabout-refused")).toContainText("would leave less than 10 m of a large avenue");
+  await frames(page, 3);
+  await attach(page, testInfo, "a radius the junction refuses");
+  await expect(slider).toBeVisible();
+  await expect(draft).toHaveAttribute("data-lanes", "3");
+  // The same slider, still focused: the keys that took it too far bring it back.
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowLeft");
+  await expect(draft).toHaveAttribute("data-ok", "true");
+  await expect(draft).toHaveAttribute("data-radius", String(SMALLEST));
+  await expect(page.locator("#roundabout-refused")).toHaveCount(0);
+  await expect(draft).toHaveAttribute("data-current", "true");
+  await frames(page, 3);
+  await attach(page, testInfo, "the radius brought back: the ring fits again");
+});

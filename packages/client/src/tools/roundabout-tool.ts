@@ -284,8 +284,8 @@ export class RoundaboutToolController {
     return result?.ok ? result : null;
   }
 
-  /** The ring the handle and slider measure from: the draft's, or the last that fitted while an adjustment is refused. */
-  private measured(): RoundaboutDraft | null {
+  /** The ring the handle, the slider and the lanes read from: the draft's, or the last that fitted while an adjustment is refused, so the player can always take the adjustment back. */
+  measured(): RoundaboutDraft | null {
     return this.shown() ?? (this.host.get().roundaboutDraft ? this.lastGood : null);
   }
 
