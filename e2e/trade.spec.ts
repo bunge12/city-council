@@ -148,6 +148,19 @@ async function look(page: Page): Promise<void> {
   await frames(page, 4);
 }
 
+/** Looks straight down on the quarter from above the height where cars are drawn (CARS.highest), so a click lands on a building and never on a car or truck. */
+async function lookAboveCars(page: Page): Promise<void> {
+  const cx = GATE.x;
+  const cz = GATE.z + 2 * SPACING;
+  const g = heightAt(generateTerrain(SEED), cx, cz);
+  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [
+    [cx, g + 1000, cz + 200],
+    [cx, g, cz],
+  ] as const);
+  await page.waitForFunction(() => document.body.dataset["buildingsPending"] === "0" && document.body.dataset["buildingsSettled"] === "true", null, { timeout: 60_000 });
+  await frames(page, 4);
+}
+
 /** Points at building `id` with no tool on and waits for its readout. */
 async function hover(page: Page, id: number): Promise<void> {
   const top = await page.evaluate(async (b) => (await window.cityCouncil.view).buildingTop(b), id);
@@ -199,10 +212,13 @@ test("the trade panel reads all goods imported in a town with no industry, and a
   await expect(page.locator("#building-supply")).toHaveText(shop.line);
   await expect(page.locator("#building-trade-hint")).toHaveText("Click for the trade panel");
   await shot(page, info, "2-shop-readout");
-  // A click on the shop opens the trade panel.
+  // A click on the shop opens the trade panel. From above the cars, so it cannot pick a truck delivering goods (#957).
+  await lookAboveCars(page);
+  await hover(page, shop.id);
   await page.mouse.down();
   await page.mouse.up();
   await expect(panel).toBeVisible();
+  await expect(page.locator("#car-panel")).toHaveCount(0);
 });
 
 test("the trade panel reads goods exported in a town with industry, and the factory, plant and shop readouts say where theirs come from and go", async ({ page }, info) => {
