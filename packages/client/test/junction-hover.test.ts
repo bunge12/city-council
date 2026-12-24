@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MORNING_PEAK, TRAFFIC_BALANCE, TRAFFIC_PERIODS, createState, step, submit, type SimState } from "@city-council/sim";
 import { junctionUnder } from "../src/protocol/junction-hover";
-import { junctionLines } from "../src/ui/Traffic";
+import { junctionLine } from "../src/ui/Traffic";
 import { TRAFFIC_SCALE } from "../src/render/config";
 
 const SIGNALS = TRAFFIC_BALANCE.junctions.delaySeconds.signals.value;
@@ -62,10 +62,8 @@ describe("the junction under the pointer with the traffic overlay on (M5.7-11)",
     expect(junctionUnder(state, east, 5605, 1200, 2)?.delay.factor).toBe(1);
   });
 
-  it("gives the delay in whole seconds a car, against the flat delay", () => {
-    expect(junctionLines({ type: "signals", flat: 15, factor: 3.94, seconds: 59.1 })).toEqual(["59 s a car", "3.9 times the 15 s when quiet"]);
-    expect(junctionLines({ type: "priority", flat: 6, factor: 1.01, seconds: 6.06 })).toEqual(["6 s a car", "The same as when quiet"]);
-    // Not "the same" under a number of seconds that is not.
-    expect(junctionLines({ type: "signals", flat: 15, factor: 1.04, seconds: 15.6 })).toEqual(["16 s a car", "1.0 times the 15 s when quiet"]);
+  it("gives the delay as the whole seconds it adds to a trip", () => {
+    expect(junctionLine({ type: "signals", flat: 15, factor: 3.94, seconds: 59.1 })).toBe("Adds 59 seconds to each trip through it");
+    expect(junctionLine({ type: "priority", flat: 6, factor: 1.01, seconds: 6.06 })).toBe("Adds 6 seconds to each trip through it");
   });
 });

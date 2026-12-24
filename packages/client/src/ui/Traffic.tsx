@@ -186,12 +186,9 @@ export function wayLines(way: TrafficWay, named: boolean): [string, string] {
 /** A junction type's name as the readout gives it. */
 const JUNCTION_NAMES: Record<JunctionDelay["type"], string> = { merge: "Merge", priority: "Priority junction", signals: "Signals", roundabout: "Roundabout" };
 
-/** A junction's delay as the readout gives it (M5.7-11): seconds a car, and against its delay at no load. */
-export function junctionLines(delay: JunctionDelay): [string, string] {
-  const seconds = `${Math.round(delay.seconds)} s a car`;
-  const flat = `${Math.round(delay.flat)} s`;
-  if (Math.round(delay.seconds) === Math.round(delay.flat)) return [seconds, "The same as when quiet"];
-  return [seconds, `${delay.factor.toFixed(1)} times the ${flat} when quiet`];
+/** A junction's delay as the readout gives it (M5.7-11), in plain words (Artur on PR 1000). */
+export function junctionLine(delay: JunctionDelay): string {
+  return `Adds ${Math.round(delay.seconds)} seconds to each trip through it`;
 }
 
 export function TrafficReadout() {
@@ -235,7 +232,7 @@ export function TrafficReadout() {
 
 /** The junction near the pointer while the traffic overlay is on (M5.7-11): its delay in the period shown, as the next day's routing prices it. */
 function JunctionReadout({ x, y, node, delay, period }: { x: number; y: number; node: number; delay: JunctionDelay; period: string }) {
-  const [seconds, against] = junctionLines(delay);
+
   return (
     <div
       className="road-readout traffic-readout"
@@ -251,10 +248,7 @@ function JunctionReadout({ x, y, node, delay, period }: { x: number; y: number; 
       <div className="what">
         {JUNCTION_NAMES[delay.type]}, {period.toLowerCase()}
       </div>
-      <div className="detail">
-        <div>{seconds}</div>
-        <div className="way-load">{against}</div>
-      </div>
+      <div className="detail">{junctionLine(delay)}</div>
     </div>
   );
 }

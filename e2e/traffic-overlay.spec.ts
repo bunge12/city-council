@@ -524,13 +524,12 @@ test("the readout near a junction gives its delay in the period shown, longer at
   await expect(readout).toHaveAttribute("data-junction", String(busy.node));
   await expect(readout).toHaveAttribute("data-junction-type", "signals");
   await expect(readout).toContainText("Signals, morning peak");
-  await expect(readout).toContainText(/times the \d+ s when quiet/);
   const seconds = Number(await readout.getAttribute("data-seconds"));
   const flat = Number(await readout.getAttribute("data-flat"));
   const factor = Number(await readout.getAttribute("data-factor"));
   expect(factor).toBeGreaterThan(1.5);
   expect(seconds).toBeCloseTo(flat * factor, 9);
-  await expect(readout).toContainText(`${Math.round(seconds)} s a car`);
+  await expect(readout).toContainText(`Adds ${Math.round(seconds)} seconds to each trip through it`);
   await attach(page, testInfo, "8 the readout near the busy signal, morning peak");
 
   // The evening peak gives the evening's factor for the same junction.
@@ -554,6 +553,6 @@ test("the readout near a junction gives its delay in the period shown, longer at
   await page.mouse.move(at.x, at.y, { steps: 4 });
   await expect(readout).toHaveAttribute("data-junction", String(quiet?.node));
   expect(Number(await readout.getAttribute("data-factor"))).toBeLessThan(1.05);
-  await expect(readout).toContainText("The same as when quiet");
+  await expect(readout).toContainText(`Adds ${Math.round(Number(await readout.getAttribute("data-flat")))} seconds to each trip through it`);
   await attach(page, testInfo, "9 the readout near a quiet junction, morning peak");
 });
