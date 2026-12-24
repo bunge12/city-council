@@ -40,7 +40,7 @@ for (const residents of SCALE_CITY_RESIDENTS) {
     // to photograph, and the test goes on without one. A load that never gets
     // past reading leaves the failure to `opening`: its timeout reports what
     // became of the worker, and this wait's would only say it waited (#521).
-    const pastReading = page.locator('body:not([data-loading-stage="reading"]):not([data-loading-stage=""]) .loading');
+    const pastReading = page.locator('body:not([data-loading-stage="start"]):not([data-loading-stage="reading"]):not([data-loading-stage=""]) .loading');
     const photographable = await Promise.race([
       pastReading.waitFor({ timeout: OPEN_TIMEOUT_MS }).then(
         () => true,
@@ -49,8 +49,6 @@ for (const residents of SCALE_CITY_RESIDENTS) {
       opening.then(() => false),
     ]);
     if (photographable) {
-      // Past the screen's fade-in.
-      await page.waitForTimeout(400);
       const screenPath = testInfo.outputPath(`loading screen ${residents}.png`);
       await page.screenshot({ path: screenPath });
       await testInfo.attach(`loading screen of ${label}`, { path: screenPath, contentType: "image/png" });
@@ -58,7 +56,7 @@ for (const residents of SCALE_CITY_RESIDENTS) {
     await opening;
     const openMs = Date.now() - t0;
     const loading = await page.evaluate(() => window.cityCouncil.loading());
-    expect(loading.stages.map((s) => s.stage).join(",")).toBe("reading,terrain,roads,cells,buildings,travel,openings,map,view");
+    expect(loading.stages.map((s) => s.stage).join(",")).toBe("start,reading,terrain,roads,cells,buildings,travel,openings,map,view,graphics,detail");
     expect(loading.doneAt).not.toBeNull();
     await expect(page.locator(".loading")).toHaveCount(0);
     // Each stage's milliseconds, to its next or to the screen coming down.

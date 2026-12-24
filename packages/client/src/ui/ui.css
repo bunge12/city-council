@@ -1882,11 +1882,10 @@ kbd {
   color: var(--ink-soft);
 }
 
-/* The loading screen while a saved city opens (issue #327). It sits over the
-   map and the UI shell, and fades in only after a moment, so a small city
-   that opens at once does not flash it. Since M5.5-17 in the interface's
-   style: a panel card on the top bar's dark slate. It is outside #ui, so it
-   sets the interface's font itself. */
+/* The loading screen while a city opens (issue #327). It is in index.html, so
+   it is up from the first paint, over the map and the UI shell. Since M5.5-17
+   in the interface's style: a panel card on the top bar's dark slate. It is
+   outside #ui, so it sets the interface's font itself. */
 .loading {
   position: fixed;
   inset: 0;
@@ -1898,13 +1897,6 @@ kbd {
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: var(--text-md);
-  animation: loading-in 0.2s ease-out 0.3s both;
-}
-
-@keyframes loading-in {
-  from {
-    opacity: 0;
-  }
 }
 
 .loading-card {
@@ -1985,10 +1977,6 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loading {
-    animation: none;
-  }
-
   .loading-fill {
     transition: none;
   }

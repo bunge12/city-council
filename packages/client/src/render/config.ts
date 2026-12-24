@@ -42,6 +42,9 @@ export const MAX_FRAME_PIXELS = {
   high: 2880 * 1620,
 } as const satisfies Record<Preset, number>;
 
+/** Milliseconds a frame spends on each build queue behind the loading screen (`View.setCovered`), where play gives it 2 to 6. */
+export const COVERED_BUILD_MS = 40;
+
 /** Frames averaged for the frame-time readout. */
 export const FRAME_TIME_WINDOW = 60;
 
@@ -550,8 +553,12 @@ export const ROADS = {
    * `ratio` metres for each metre of difference in half-width (issue 87),
    * along an S-curve on the narrow road's own centre line, with its lane
    * lines carried through and its surface colour fading into the wide road's.
+   * Two roads of one width laid out differently across, as a highway and a
+   * large avenue, change from one to the other over `sameWidthRatio` metres
+   * for each metre a kerb or a side of the median moves: longer, since every
+   * lane runs on through it at speed.
    */
-  taper: { ratio: 5, maxBend: 0.8 },
+  taper: { ratio: 5, sameWidthRatio: 10, maxBend: 0.8 },
   /**
    * Where narrower roads with no sidewalks, such as highway ramps, leave a
    * road that runs on through the node, the through road is not cut back:
@@ -1288,6 +1295,8 @@ export const CARS = {
   straightCos: 0.94,
   /** Metres of road a lane change takes, at most half the road. */
   laneChangeMetres: 40,
+  /** Metres each side of the node over which a car rounds the bend where a taper meets the road it widens into (#1007). */
+  taperRound: 6,
   /** Real metres a second squared a car speeds up at, and brakes at. Real, so at `carTimeScale` 2 about four times a real car's. */
   accel: 8,
   brake: 14,
@@ -2038,6 +2047,12 @@ export const TRAFFIC_SCALE = {
    * backs onto. By today's figure, not the average.
    */
   spill: { least: 5, colour: 0x6e0f1c, metres: 14, width: 0.4, label: "jam ahead" },
+  /**
+   * The readout names the junction at a road's end, with its delay in the
+   * period shown (M5.7-11), while the pointer is within this many metres of
+   * it and within a quarter of the road's length, and the road otherwise.
+   */
+  junctionReach: 20,
 } as const;
 
 /**

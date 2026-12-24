@@ -81,6 +81,8 @@ export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefu
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
+export { junctionDelayAt } from "./traffic/junction-load";
+export type { JunctionDelay } from "./traffic/junction-load";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
