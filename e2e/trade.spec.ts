@@ -43,7 +43,7 @@ function apply(state: SimState, type: string, payload: unknown): void {
   if (state.log.at(-1)?.seq !== c.seq) throw new Error(`${type} did not apply`);
 }
 
-function buildTown(quarter: readonly string[], chainTimes: number): SimState {
+function buildTown(quarter: readonly string[], chainTimes: number, days = 2): SimState {
   const state = createState(SEED);
   creditMilestones(state);
   state.budget.treasury = 1e9;
@@ -66,7 +66,7 @@ function buildTown(quarter: readonly string[], chainTimes: number): SimState {
     holdDemand(FULL_DEMAND, () => {
       for (let k = 0; k < 30 * DAY; k++) step(state);
     });
-    for (let k = 0; k < 2 * DAY; k++) step(state);
+    for (let k = 0; k < days * DAY; k++) step(state);
   } finally {
     Object.assign(rates, made);
   }
@@ -120,7 +120,8 @@ function pick(city: SimState, test: (type: number) => boolean): { id: number; li
 /** The town with industry, grown once and kept as bytes, so the two tests that open it, one after taking up the avenue, each get a copy. */
 let industryBytes: Uint8Array | null = null;
 function industryTown(): SimState {
-  industryBytes ??= serialize(buildTown(WITH_INDUSTRY, 3));
+  // A month longer than the other town, so the trade panel has the two months of history its trend line needs past the empty first month.
+  industryBytes ??= serialize(buildTown(WITH_INDUSTRY, 3, 32));
   return deserialize(industryBytes).state;
 }
 
@@ -252,7 +253,7 @@ test("the trade panel reads goods exported in a town with industry, and the fact
   await shot(page, info, "3-panel-exports");
   // Each card draws its share imported by month in place, from the statistics history, with the statistics panel left shut.
   const trend = page.locator('.trade-good[data-good="goods"] .trade-trend');
-  expect(Number(await trend.getAttribute("data-samples"))).toBeGreaterThanOrEqual(2);
+  await expect(trend).toHaveAttribute("data-samples", /^(?:[2-9]|\d{2,})$/);
   await expect(trend.locator("path")).toHaveAttribute("d", /^M/);
   await expect(page.locator("#stats-panel")).toBeHidden();
   // The panel fits its column: nothing scrolls sideways.

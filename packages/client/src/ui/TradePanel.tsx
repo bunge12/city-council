@@ -2,7 +2,7 @@ import { HISTORY_LENGTH, type TradeSeries } from "@city-council/sim";
 import { useSim } from "./hooks";
 import { lastSamples } from "./stat-series";
 import { toggleTrade, usePanelOrder, useUi } from "./store";
-import { fromOutside, loadsShort, partlyNote, shareText, tradeTable, type TradeRow } from "./trade-lines";
+import { TREND_BOUNDS, TREND_H, TREND_W, fromOutside, loadsFull, loadsShort, partlyNote, shareText, tradeTable, trendPath, trendSamples, type TradeRow } from "./trade-lines";
 
 // The trade panel (M5.7-17, PRD "What the player sees" under M5.7): a day's
 // raw materials and goods, made, used, imported and exported, in truck
@@ -23,19 +23,6 @@ const TREND_MONTHS = 12;
 /** The statistics series each thing's trend reads (M5.7-06). */
 const SERIES: Record<TradeRow["good"], TradeSeries> = { materials: "materialsImported", goods: "goodsImported" };
 
-/** The trend's size in SVG units; it stretches to the card's width. */
-const W = 300;
-const H = 40;
-const PAD = 4;
-
-/** A path through `samples`, shares in thousandths, oldest first, 0 at the bottom and 100% at the top. Empty under two samples. */
-export function trendPath(samples: readonly number[]): string {
-  const n = samples.length;
-  if (n < 2) return "";
-  const y = (v: number) => H - PAD - (Math.min(1000, Math.max(0, v)) / 1000) * (H - 2 * PAD);
-  return samples.map((v, k) => `${k === 0 ? "M" : "L"}${((k / (n - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join("");
-}
-
 /** The share imported of thing `good` over the past year, from the statistics history, oldest first. Drawn again when a sample is taken. */
 function useTrend(good: TradeRow["good"]): number[] {
   useSim((s) => (s ? `${s.stats.next},${s.stats.trade[SERIES[good]].length}` : ""));
@@ -44,19 +31,22 @@ function useTrend(good: TradeRow["good"]): number[] {
   return lastSamples({ values: s.stats.trade[SERIES[good]], next: s.stats.next, capacity: HISTORY_LENGTH }, TREND_MONTHS);
 }
 
-function Trend({ good, cutOff }: { good: TradeRow["good"]; cutOff: boolean }) {
-  const samples = useTrend(good);
-  const path = trendPath(samples);
-  const words = cutOff ? "from outside" : "imported";
+function Trend({ good, cutOff, needed }: { good: TradeRow["good"]; cutOff: boolean; needed: boolean }) {
+  const samples = trendSamples(useTrend(good));
+  const path = needed ? trendPath(samples) : "";
+  const words = cutOff ? "unmet" : "imported";
+  const first = samples[0] ?? 0;
+  const last = samples.at(-1) ?? 0;
   return (
     <div className="trade-trend" data-samples={samples.length}>
-      {path === "" ? (
-        <p className="hint">The share {words} each month shows here once the city has two months of history.</p>
+      {!needed ? null : path === "" ? (
+        <p className="hint">The share {words} each month shows here once the city has two months of it.</p>
       ) : (
         <>
-          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Share ${words} each month, the past ${samples.length} months`}>
-            <line className="trade-trend-bound" x1={0} x2={W} y1={PAD} y2={PAD} />
-            <line className="trade-trend-bound" x1={0} x2={W} y1={H - PAD} y2={H - PAD} />
+          <svg viewBox={`0 0 ${TREND_W} ${TREND_H}`} preserveAspectRatio="none" role="img" aria-label={`Share ${words} each month over the past ${samples.length} months, from ${shareText(first, 1000)} to ${shareText(last, 1000)}`}>
+            {TREND_BOUNDS.map((y) => (
+              <line key={y} className="trade-trend-bound" x1={0} x2={TREND_W} y1={y} y2={y} />
+            ))}
             <path d={path} />
           </svg>
           <span className="trade-trend-label">
@@ -72,9 +62,9 @@ function Trend({ good, cutOff }: { good: TradeRow["good"]; cutOff: boolean }) {
 /** One figure of a card: its name above, the loads below, in full on hover. */
 function Figure({ name, value, kind }: { name: string; value: number; kind: string }) {
   return (
-    <div className={`trade-figure ${kind}`} title={`${(value / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} truck loads a day`}>
+    <div className={`trade-figure ${kind}`} title={loadsFull(value)}>
       <dt>{name}</dt>
-      <dd>{loadsShort(value)}</dd>
+      <dd aria-label={loadsFull(value)}>{loadsShort(value)}</dd>
     </div>
   );
 }
@@ -94,7 +84,7 @@ function Card({ row, cutOff }: { row: TradeRow; cutOff: boolean }) {
         <Figure name={cutOff ? "Unmet" : "Imported"} value={cutOff ? row.unmet : row.imported} kind="in" />
         <Figure name={cutOff ? "Unsold" : "Exported"} value={cutOff ? row.unsold : row.exported} kind="out" />
       </dl>
-      <Trend good={row.good} cutOff={cutOff} />
+      <Trend good={row.good} cutOff={cutOff} needed={row.need > 0} />
     </section>
   );
 }

@@ -41,11 +41,46 @@ export function loadsText(thousandths: number): string {
  */
 export function loadsShort(thousandths: number): string {
   const loads = thousandths / LOAD_UNITS;
-  if (loads < 10_000) return loadsText(thousandths);
-  const [value, unit] = loads < 1_000_000 ? [loads / 1000, "K"] : [loads / 1_000_000, "M"];
-  const text = value < 100 ? (Math.round(value * 10) / 10).toFixed(1) : Math.round(value).toFixed(0);
-  return `${text.endsWith(".0") ? text.slice(0, -2) : text}${unit}`;
+  if (Math.round(loads) < 10_000) return loadsText(thousandths);
+  // Rounded first, so a figure that rounds up to the next unit takes it: "1M", not "1000K".
+  const short = (value: number) => (value < 100 ? Math.round(value * 10) / 10 : Math.round(value));
+  const k = short(loads / 1000);
+  const [value, unit] = k < 1000 ? [k, "K"] : [short(loads / 1_000_000), "M"];
+  return `${value}${unit}`;
 }
+
+/** Thousandths of a load in full, for a screen reader and the tooltip: "33,385 truck loads a day". */
+export function loadsFull(thousandths: number): string {
+  return `${(thousandths / LOAD_UNITS).toLocaleString("en-US", { maximumFractionDigits: 1 })} truck loads a day`;
+}
+
+/** The trend's size in SVG units; it stretches to the card's width. */
+export const TREND_W = 300;
+export const TREND_H = 40;
+const TREND_PAD = 4;
+
+/**
+ * The months the trade panel's trend draws, shares in thousandths, oldest
+ * first: the samples given less the leading months at 0, which are the
+ * months before the city needed any (a sample of a thing nobody needs is 0,
+ * and a new city's first is taken before anything stands). All at 0, a
+ * city that never imported, they stay.
+ */
+export function trendSamples(samples: readonly number[]): number[] {
+  const first = samples.findIndex((v) => v > 0);
+  return first <= 0 ? [...samples] : samples.slice(first);
+}
+
+/** A path through `samples`, shares in thousandths, oldest first, 0 at the bottom and 100% at the top. Empty under two samples. */
+export function trendPath(samples: readonly number[]): string {
+  const n = samples.length;
+  if (n < 2) return "";
+  const y = (v: number) => TREND_H - TREND_PAD - (Math.min(1000, Math.max(0, v)) / 1000) * (TREND_H - 2 * TREND_PAD);
+  return samples.map((v, k) => `${k === 0 ? "M" : "L"}${((k / (n - 1)) * TREND_W).toFixed(1)},${y(v).toFixed(1)}`).join("");
+}
+
+/** Where the bounds of the trend sit: 100% and 0. */
+export const TREND_BOUNDS = [TREND_PAD, TREND_H - TREND_PAD] as const;
 
 /** Thousandths of a load with the word: "1 load", "0.4 loads". */
 export function loadsWithUnit(thousandths: number): string {
