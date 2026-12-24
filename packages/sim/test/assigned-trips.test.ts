@@ -7,7 +7,7 @@ import { PERIODS, TRAFFIC_BALANCE, type Period } from "../src/traffic/balance";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, routePairs, runAssignment, wayCosts, type AssignmentInput } from "../src/traffic/assign";
-import { AssignedRoutes, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
+import { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
 import { CARS_PER_TRUCK, carsWorth, isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, buildTrafficZones } from "../src/traffic/zones";
@@ -496,6 +496,64 @@ describe("tripPopsMany (#541)", () => {
     expect(second).toEqual(first);
     if (!first?.ok || !second?.ok) throw new Error("refused");
     expect(second.pop).not.toBe(first.pop);
+  });
+});
+
+describe("the trucks on a freight pair (M5.7-15)", () => {
+  it("leave a building that ships their load in the origin zone for one that takes it in the destination, an outside connection at neither, by a hash of the pair and the tick", () => {
+    const zones = buildTrafficZones(town).buildingZone;
+    const table = tripsOf(inputs[MORNING] as AssignmentInput);
+    const f = table.freight;
+    const pairs = pairsWithCars(MORNING);
+    const many = tripPopsMany(town, pairs, MORNING, 12);
+    if (!many.ok) throw new Error(many.reason);
+    const seen = { trucks: 0, materials: 0, goods: 0, imports: 0, exports: 0, local: 0 };
+    pairs.forEach(([o, d], k) => {
+      const answer = many.pairs[k];
+      if (!answer?.ok) throw new Error(`${o} to ${d} refused`);
+      const at = [...Array((f.first[o + 1] ?? 0) - (f.first[o] ?? 0)).keys()].map((j) => (f.first[o] ?? 0) + j).find((i) => f.to[i] === d) ?? -1;
+      const period = at >= 0 ? (f.cars[at * P + MORNING] ?? 0) : 0;
+      if (!(period > 0)) {
+        expect(answer.truckFrom.length, `${o} to ${d} carries no freight in the morning`).toBe(0);
+        return;
+      }
+      expect(answer.truckFrom.length).toBe(12);
+      let day = 0;
+      for (let p = 0; p < P; p++) day += f.cars[at * P + p] ?? 0;
+      const share = (table.freightMaterials[at] ?? 0) / day;
+      answer.truckLoad.forEach((load, j) => {
+        seen.trucks++;
+        if (share === 0) expect(load).toBe(LOAD_GOODS);
+        if (share === 1) expect(load).toBe(LOAD_MATERIALS);
+        if (load === LOAD_MATERIALS) seen.materials++;
+        else seen.goods++;
+        const from = answer.truckFrom[j] ?? NO_PLACE;
+        const to = answer.truckTo[j] ?? NO_PLACE;
+        if (o >= OUTSIDE_DESTINATION) {
+          seen.imports++;
+          expect(from).toBe(NO_PLACE);
+        } else if (from !== NO_PLACE) {
+          expect(zones[from]).toBe(o);
+          const type = BUILDING_TYPES[town.buildings.type[from] ?? 0];
+          if (load === LOAD_MATERIALS) expect(type?.makes, `truck ${j} of ${o} to ${d}`).toBe("materials");
+          else expect(type?.makes === "goods" || type?.zone === "office", `truck ${j} of ${o} to ${d}`).toBe(true);
+        }
+        if (d >= OUTSIDE_DESTINATION) {
+          seen.exports++;
+          expect(to).toBe(NO_PLACE);
+        } else if (to !== NO_PLACE) {
+          expect(zones[to]).toBe(d);
+          expect(BUILDING_TYPES[town.buildings.type[to] ?? 0]?.takes, `truck ${j} of ${o} to ${d}`).toBe(load === LOAD_MATERIALS ? "materials" : "goods");
+        }
+        if (o < OUTSIDE_DESTINATION && d < OUTSIDE_DESTINATION && from !== NO_PLACE && to !== NO_PLACE) seen.local++;
+      });
+    });
+    console.log(`trucks: ${JSON.stringify(seen)}`);
+    expect(seen.imports).toBeGreaterThan(0);
+    expect(seen.exports).toBeGreaterThan(0);
+    expect(seen.local).toBeGreaterThan(0);
+    // The same pair and tick give the same trucks; a later tick may pick other buildings.
+    expect(tripPopsMany(town, pairs, MORNING, 12)).toEqual(many);
   });
 });
 

@@ -67,6 +67,7 @@
     "auto-level.spec.ts": 45,
     "car-paths.spec.ts": 90,
     "queues.spec.ts": 60,
+    "trucks.spec.ts": 90,
     "background-jobs.spec.ts": 27,
     "blocks.spec.ts": 36,
     "bridges.spec.ts": 60,

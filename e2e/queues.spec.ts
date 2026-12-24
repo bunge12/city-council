@@ -12,7 +12,8 @@ import { middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town
 // the same on any runner. With the camera over the avenue the spec counts
 // the cars driving north on its middle 100 m in the morning, then in the
 // evening, and finds more in the morning. Every car in the queue stands for
-// a real pop, and the card of one shows its home and workplace.
+// a real pop, or a truck the sim gave (M5.7-15), and the card of one shows
+// its home and workplace.
 
 interface Stretch {
   seg: number;
@@ -26,6 +27,7 @@ interface QueueCar {
   z: number;
   seg: number;
   stretches: Stretch[];
+  truck: unknown;
 }
 declare const window: {
   cityCouncil: {
@@ -53,7 +55,7 @@ async function carsOnAvenue(page: Page, avenue: number, dir: number, mid: { x: n
         const s = c.stretches.find((t) => t.seg === seg && Math.abs(t.to - t.from) > 1);
         return !!s && (s.to > s.from ? 0 : 1) === way;
       });
-      return { count: on.length, onIds: on.map((c) => c.id), noPop: report.cars.filter((c) => c.pop < 0).map((c) => c.id), report: { target: report.target, queues: report.queues } };
+      return { count: on.length, onIds: on.map((c) => c.id), noPop: report.cars.filter((c) => c.pop < 0 && !c.truck).map((c) => c.id), report: { target: report.target, queues: report.queues } };
     },
     [avenue, dir, mid.x, mid.z] as const,
   );
@@ -97,7 +99,7 @@ test("an avenue far over capacity is drawn as a queue of cars that each stand fo
     await page.keyboard.press("Digit7");
     const again = await carsOnAvenue(page, avenue, north, mid);
     expect(again.count).toBeGreaterThan(0);
-    expect(again.noPop, "no car stands for no pop").toEqual([]);
+    expect(again.noPop, "no car stands for no pop, and no vehicle for no pop or truck (M5.7-15)").toEqual([]);
     let opened = false;
     for (const id of again.onIds.slice(0, 8)) {
       const car = await clickCar(page, id);
