@@ -37,7 +37,7 @@ declare const document: { body: { dataset: Record<string, string | undefined> } 
 declare const window: {
   cityCouncil: {
     advance(steps: number): Promise<number>;
-    mirror: { state: { budget: { treasury: number }; roads: { segType: ArrayLike<number>; segFlags: ArrayLike<number> } } | null };
+    mirror: { state: { budget: { treasury: number }; roads: { segType: ArrayLike<number>; segFlags: ArrayLike<number> }; plans: { planFlags: ArrayLike<number> } } | null };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void }; project(x: number, y: number, z: number): { x: number; y: number } }>;
   };
 };
@@ -215,6 +215,10 @@ test("the roundabout tool drafts a ring at a four-way junction, its handle makes
       .toBeGreaterThanOrEqual(8);
     await expect(page.locator("#roundabout-draft")).toHaveCount(0);
     expect(before - (await treasury(page))).toBe(net);
+    // The plan the draft was stored as goes once it is built: no empty "Roundabout 1" is left in the panel.
+    await expect.poll(() => page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.plans.planFlags ?? []).filter((f) => f !== 0).length)).toBe(0);
+    // Plan mode, which the draft turned on, goes off with it, so the next road is not drawn into a plan unseen.
+    await expect(page.locator("#plan-switch")).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     await page.mouse.move(10, 400);
     await look(page, X, Z, 150);
