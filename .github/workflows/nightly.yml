@@ -111,6 +111,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # As in perf.yml: GitHub can start this run hours late, and pull
+      # requests' required checks wait behind its jobs (issue #1015).
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.walkthroughs) }}
     name: walkthrough (${{ matrix.id }})

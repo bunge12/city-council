@@ -1,19 +1,23 @@
-// What the loading screen shows while a saved city opens (issue #327,
-// "Loading" under the graphics presets in the PRD): the stages of opening
-// it, in order, and how far along the bar each starts. A new city opens
-// with no screen. The screen reads progress from the worker and the page;
-// it changes nothing in the sim.
+// What the loading screen shows while a city opens (issue #327, "Loading"
+// under the graphics presets in the PRD): the stages of opening it, in
+// order, and how far along the bar each starts. The screen is up from the
+// page's first paint until the start view is drawn as the player will see
+// it. It reads progress from the worker and the page; it changes nothing in
+// the sim.
 
 import type { DerivedStage } from "@city-council/sim";
 
 /**
- * A stage of opening a saved city. `reading` is the worker reading the
- * save, the derived stages are `prepareDerived`'s in the worker, `map` is
- * the page drawing the terrain and `view` the page building the meshes of
- * the start view, its buildings out to where they are simplified, and
- * drawing its first frame.
+ * A stage of opening a city. `start` is the page's script loading and the
+ * worker starting, `reading` the worker reading the save, which a new city
+ * skips, and the derived stages are `prepareDerived`'s in the worker. `map`
+ * is the page drawing the terrain and `view` the page building the meshes
+ * of the start view, its buildings out to where they are simplified.
+ * `graphics` is the switch to the player's graphics
+ * preset, with the benchmark that picks it on a first visit, and `detail`
+ * what is left to build in that preset's look and its first frames.
  */
-export type LoadStage = "reading" | DerivedStage | "map" | "view";
+export type LoadStage = "start" | "reading" | DerivedStage | "map" | "view" | "graphics" | "detail";
 
 export interface LoadStageInfo {
   stage: LoadStage;
@@ -28,11 +32,12 @@ export interface LoadStageInfo {
  * stage took opening the 500,000 resident scale city from its file in
  * Chromium with software WebGL 2 at Low in the development container, as
  * `e2e/scale-cities-load.spec.ts` reports them (#327), so the bar moves
- * about evenly in time on that city. Only their ratios matter. Reading
- * starts as the page does, so it takes in the worker starting and the file
- * being stored.
+ * about evenly in time on that city. Only their ratios matter. `start`,
+ * `graphics` and `detail` came later and are estimates: how long the last
+ * two take depends on the preset and the GPU.
  */
 export const LOAD_STAGES: readonly LoadStageInfo[] = [
+  { stage: "start", label: "Starting the game", weight: 300 },
   { stage: "reading", label: "Reading the save", weight: 1000 },
   { stage: "terrain", label: "Shaping the terrain", weight: 35 },
   { stage: "roads", label: "Indexing the roads", weight: 60 },
@@ -42,6 +47,8 @@ export const LOAD_STAGES: readonly LoadStageInfo[] = [
   { stage: "openings", label: "Finding room to build", weight: 140 },
   { stage: "map", label: "Drawing the terrain", weight: 420 },
   { stage: "view", label: "Drawing the start view", weight: 5300 },
+  { stage: "graphics", label: "Setting up the graphics", weight: 1500 },
+  { stage: "detail", label: "Filling in the detail", weight: 1500 },
 ];
 
 const TOTAL_WEIGHT = LOAD_STAGES.reduce((sum, s) => sum + s.weight, 0);

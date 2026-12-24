@@ -36,7 +36,6 @@ import { ZoneReadout } from "./ZoneReadout";
 import { InterchangeReadout } from "./InterchangeReadout";
 import { RoundaboutReadout } from "./RoundaboutReadout";
 import { LandmarkReadout } from "./LandmarkReadout";
-import "./ui.css";
 
 /**
  * After Escape closes panel `id`, focus that was inside it goes back to the

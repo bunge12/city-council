@@ -191,7 +191,7 @@ export class SimHost {
   private lastPump: number;
   /** While true, `pump` steps nothing and only `advance` moves the sim (see `hold`). */
   private held = false;
-  /** While true the page's tab is hidden and `pump` steps nothing (see `setHidden`). */
+  /** While true the player cannot see the city and `pump` steps nothing (see `setHidden`). */
   private hidden = false;
   /** Where the background jobs' work runs (jobs.ts, M5-11). */
   private readonly jobs: HostJobs;
@@ -640,8 +640,8 @@ export class SimHost {
   }
 
   /**
-   * Stops the clock stepping the sim while the page's tab is hidden, and
-   * gives it back when the tab shows again, from then: the time away is not
+   * Stops the clock stepping the sim while the page's tab is hidden or its
+   * loading screen is up, and gives it back when the city shows again, from then: the time away is not
    * caught up. A tab left in the background would otherwise run the city on
    * for years of game time, upkeep and interest included (#680). Apart from `hold`,
    * so a test's hold outlasts the tab hiding and showing. One host and one

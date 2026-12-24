@@ -5,7 +5,7 @@
 
 import { emptyDraft, type BuilderDraft } from "./road-builder";
 import { create } from "zustand";
-import type { AreaBudget, BuildingGround, BuildingInfo, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
+import type { AreaBudget, BuildingGround, BuildingInfo, JunctionDelay, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
 import type { StatRange } from "./stat-series";
 import { DEFAULT_PRESET, type Backend } from "../render/config";
 import type { Occupants, Stage } from "./BuildingReadout";
@@ -513,6 +513,8 @@ export interface TrafficHover {
   roadType: number;
   period: number;
   ways: TrafficWay[];
+  /** The junction at the road's end nearest the pointer, while the pointer is close to it (M5.7-11): its node and delay in the period. */
+  junction: { node: number; delay: JunctionDelay } | null;
 }
 
 function sameWays(a: readonly TrafficWay[], b: readonly TrafficWay[]): boolean {
@@ -572,7 +574,9 @@ export function setTrafficHover(hover: TrafficHover | null): void {
     current.y === hover.y &&
     current.segment === hover.segment &&
     current.period === hover.period &&
-    sameWays(current.ways, hover.ways)
+    sameWays(current.ways, hover.ways) &&
+    current.junction?.node === hover.junction?.node &&
+    current.junction?.delay.seconds === hover.junction?.delay.seconds
   )
     return;
   useTrafficHover.setState({ hover });

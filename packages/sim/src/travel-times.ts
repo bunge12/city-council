@@ -230,7 +230,7 @@ interface TravelTimes {
    * Nodes of the rebuild under way that a step left to the steps after it,
    * as one that applied a command reading the zoning cells does (#602):
    * each step after settles up to a `MAKE_UP_STEPS`th of a share more until
-   * none is owed. Derived, as the rows built so far are: the step before the
+   * none is owed, and at most `MOST_OWED` shares are. Derived, as the rows built so far are: the step before the
    * ready tick finishes the rebuild whatever is owed.
    */
   owed: number;
@@ -572,12 +572,20 @@ const START_STEPS = 3;
  * ZoneCells or a BulldozeBuilding, the command took 2 to 12 ms and the
  * rebuild's share 2 to 6 ms on the slowest CI runners, and together they
  * passed the 20 ms tick. Such a step now settles nothing, and the next
- * eight each settle an eighth of a share more. A step that applies such a
- * command while a share is still owed settles its own as before, so no
- * more than one share is ever owed. Not balance: it moves no tick, only
- * which steps build the rows.
+ * eight each settle an eighth of a share more. Not balance: it moves no
+ * tick, only which steps build the rows.
  */
 const MAKE_UP_STEPS = 8;
+
+/**
+ * The shares a rebuild may owe at once (`MAKE_UP_STEPS`). A step that
+ * leaves its share while this many are owed settles its own as any step
+ * does. It was one until #1014: the step that lands the traffic job's last
+ * part leaves its share, and the next step starts the next job and may
+ * apply a ZoneCells, so with one share owed that step paid the command,
+ * the job's input and a share and a half together.
+ */
+const MOST_OWED = 2;
 
 /** The first half of starting a rebuild: each zone's source, and the road nodes marked for `compact`. */
 function findStart(tt: TravelTimes): void {
@@ -1008,8 +1016,16 @@ export function checkTravelBasis(value: unknown): string | null {
  * while this one runs (`travelAfterAssignment`), so a rebuild that read
  * that mix would leave job matching on it for days. It reads the times the
  * whole landing leaves instead. Passed in, so this file need not know the jobs.
+ *
+ * `jobEnds` is true on a step that will land the last part of a background
+ * job (`jobEndsLandingNext` in jobs/jobs.ts). That step pays the part, what
+ * the job's kind does once its whole output holds, and the land-value
+ * catch-up after it: on the soak's city of 200,000 about 8 ms on the
+ * development container and 12 ms on CI's slowest runners, and with a
+ * share of the rows on top it passed the tick (#1014). It leaves its share
+ * to the steps after it, as a step that applied a command does.
  */
-export function stepTravel(state: SimState, landingBasis: (state: SimState, delay: Float64Array) => Float32Array | null = () => null): void {
+export function stepTravel(state: SimState, landingBasis: (state: SimState, delay: Float64Array) => Float32Array | null = () => null, jobEnds = false): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
   const changed = tt.changed;
@@ -1075,13 +1091,13 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState, dela
   // done by the last step and it has at most a share left (#326).
   const share = ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick;
   // A step that applied a command reading the zoning cells leaves its
-  // share to the steps after it, unless one is owed already (#602), and so
+  // share to the steps after it, unless `MOST_OWED` are owed already (#602), and so
   // does one that changed the roads while a rebuild runs (#605): before
   // #605 that step started a new rebuild and built no rows, and paying the
   // command, the copy of the graph and a share together passed the tick on
-  // CI's runners.
-  if ((state.cellReads > 0 || changed) && tt.owed === 0) {
-    tt.owed = share;
+  // CI's runners. So does one that lands a job's last part (#1014).
+  if ((state.cellReads > 0 || changed || jobEnds) && tt.owed + share <= MOST_OWED * share) {
+    tt.owed += share;
     return;
   }
   const extra = tt.owed < share / MAKE_UP_STEPS ? tt.owed : Math.ceil(share / MAKE_UP_STEPS);

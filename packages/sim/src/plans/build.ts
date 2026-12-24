@@ -8,7 +8,8 @@
 // treasury, down to the overdraft, cannot pay the net cost, so the figure
 // the cost panel shows is the figure charged. The items built leave the
 // plan, and the rest stay in it, joined by position to the roads the build
-// made, as they were drawn to join each other.
+// made, as they were drawn to join each other. A plan whose last items it
+// builds goes with them, so a whole plan built leaves no empty plan behind.
 //
 // Its undo takes the roads back, refunds what it charged on each line and
 // puts the items back in the plan: at the ids they had where those are
@@ -149,7 +150,9 @@ function buildPlan(state: SimState, command: Command): string | null {
   const row = readPlan(plans, asked.plan) as PlanRow;
   const rows = new Float64Array(ids.length * ITEM_FIELDS);
   ids.forEach((id, i) => rows.set(readItem(plans, id), i * ITEM_FIELDS));
-  state.plans = withRows(plans, new Map(), new Map(ids.map((id) => [id, FREE_ITEM])));
+  // A plan the build emptied goes with its last item: nothing is left in it to build or show. Its undo makes it again.
+  const emptied = planItemCount(plans, asked.plan) === ids.length;
+  state.plans = withRows(plans, emptied ? new Map([[asked.plan, null]]) : new Map(), new Map(ids.map((id) => [id, FREE_ITEM])));
   const record: PlanBuilt = { plan: asked.plan, row, items: Int32Array.from(ids), rows, construction, demolition };
   // The cells are still laid out for the roads before the build: the step lays them out again after it.
   const zones = journalLostZones(net, state.cells, ops);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openPage, settle } from "./helpers";
+import { openPage, ready, settle } from "./helpers";
 
 // The hook packages/client/src/main.ts puts on the page. The tooling
 // tsconfig has no DOM types, so the parts used here are declared.
@@ -17,7 +17,6 @@ declare const window: {
     }>;
   };
 };
-declare const document: { body: { dataset: Record<string, string | undefined> } };
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -89,7 +88,7 @@ test("trees and grass stand on the land near the camera, the same after a reload
   await testInfo.attach("trees and grass at street level", { body: close, contentType: "image/png" });
 
   await page.reload();
-  await page.waitForFunction(() => document.body.dataset["renderReady"] === "true", null, { timeout: 15_000 });
+  await ready(page);
   await lookAtForestEdge(page, 40, 120);
   await settledCounts(page);
   await testInfo.attach("the same view after a reload", { body: await page.screenshot(), contentType: "image/png" });

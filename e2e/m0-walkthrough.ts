@@ -165,21 +165,25 @@ async function download(page: Page, info: TestInfo, name: string): Promise<{ pat
   return { path, bytes: new Uint8Array(readFileSync(path)) };
 }
 
-/** Opens the page cold, on a throttled line, and returns how long the map took. */
+/**
+ * Opens the page cold, on a throttled line, and returns how long it took to
+ * be playable, the loading screen down. At Low: on a first visit with no
+ * preset the screen also covers the benchmark that picks one, whose shaders
+ * take half a minute without a GPU. The later loads here run it.
+ */
 async function coldOpen(page: Page, cdp: CDPSession, url: string): Promise<{ wallMs: number; readyMs: number }> {
   await cdp.send("Network.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await cdp.send("Network.emulateNetworkConditions", { offline: false, ...BROADBAND });
   const start = Date.now();
-  await page.goto(url);
+  await page.goto(`${url}${url.includes("?") ? "&" : "?"}preset=low`);
   await cityReady(page, 15_000);
   const { render, origin } = await page.evaluate(() => ({ render: window.cityCouncil.renderStatus(), origin: performance.timeOrigin }));
   if (!render) throw new Error("render status missing after ready");
   // From just before the test asked for the page to the moment the page marked
   // itself ready, on the machine's clock: everything before navigation start
   // counts, but not how long the test took to notice. `waitForFunction` polls
-  // on animation frames, and right after ready the page starts its graphics
-  // (`startGraphics`), so on a software WebGPU adapter the next frame can be
+  // on animation frames, and on a software WebGPU adapter the next one can be
   // seconds away. Reading the time after the wait put that frame in the
   // figure: 2.3 to 4.5 s over the in-page time on some WebGPU runs, about 1 s
   // on the rest, with the page itself ready in 1.4 to 2.4 s (#811, #736).

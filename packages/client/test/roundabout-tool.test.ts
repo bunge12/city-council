@@ -179,6 +179,29 @@ describe("the roundabout tool (M5.6-16)", () => {
     expect(tool.handle()?.dx).toBe(h?.dx);
   });
 
+  it("a radius refused part way up the range keeps the slider's range and the lanes, and a smaller one fits again", () => {
+    // A large avenue whose east side is drawn in two strokes joined 24 m out: a ring of more than 14 m leaves under 10 m of the first.
+    const state = junctionCity([[0, 1], [-1, 0], [0, -1]], "largeAvenue");
+    for (const [from, to] of [[0, 24], [24, 200]] as const) {
+      const r = run(state, "BuildRoad", { from: { x: X + from, z: Z }, to: { x: X + to, z: Z }, type: "largeAvenue", level: "ground", toLevel: "ground" });
+      if (!r.ok) throw new Error(r.reason);
+    }
+    const { tool } = setUp(state);
+    tool.toggle();
+    tool.click(X, Z);
+    const first = tool.current();
+    if (!first?.ok) throw new Error("no draft");
+    expect(first.lanes).toBe(3);
+    tool.setRadius(17.1);
+    const refused = tool.current();
+    expect(refused?.ok === false && refused.reason).toMatch(/would leave less than 10 m of a large avenue/);
+    expect(tool.shown()).toBeNull();
+    expect(tool.measured()).toMatchObject({ smallest: first.smallest, largest: LARGEST, lanes: 3 });
+    expect(tool.handle()).toMatchObject({ value: 17.1, min: first.smallest, max: LARGEST });
+    tool.setRadius(first.smallest);
+    expect(tool.current()).toMatchObject({ ok: true, radius: first.smallest, lanes: 3 });
+  });
+
   it("picking lanes drafts the ring of that type", () => {
     const state = junctionCity(FOUR);
     const { tool } = setUp(state);
@@ -218,6 +241,9 @@ describe("the roundabout tool (M5.6-16)", () => {
     expect((sent[0]?.payload as { name: string }).name).toBe("Roundabout 1");
     expect(ui().roundaboutDraft).toBeNull();
     expect(ui().roundaboutBusy).toBe(false);
+    // The plan it was stored as is gone, and plan mode, which the draft turned on, is off again.
+    expect(planIds(state.plans)).toEqual([]);
+    expect(ui().planOn).toBe(false);
     // The ring's node is gone, and pointing there again reads the ring.
     const again = draftRoundabout(state, X, Z);
     expect(again.ok).toBe(false);
