@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drawnVehicles, drivenCars, generator, pairTrucks, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
-import { createTrafficCars, freshJunctionFields, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
+import { createTrafficCars, freshJunctionFields, stretchesInView, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
 import { CARS, CAR_COUNTS } from "../src/render/config";
 import { junctionAt, liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
@@ -329,7 +329,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
       const seconds = secondsAt(path, metres);
       placeAt(path, seconds, at);
-      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
     };
     const length = CARS.models[0].length;
     // Within the least gap of a stopped car: it stops at once.
@@ -377,7 +377,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const f = segPath(net, seg);
     const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
     const car = (id: number, x: number, z: number, heading: number): Car => ({
-      id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, stretches: [], cut: 0, seconds: secondsAt(path, 300), model: 0, paint: 0,
+      id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds: secondsAt(path, 300), model: 0, paint: 0,
       at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1,
     });
     // Each a little ahead of the other along its own heading, as a car turning into a taken lane can be.
@@ -437,7 +437,7 @@ describe("cars take turns at a junction", () => {
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     const seconds = secondsAt(path, (path.crossings[0]?.entry ?? 0) - back);
     placeAt(path, seconds, at);
-    return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
+    return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
   }
 
   /** Whether `car` is in the box of its first crossing. */
@@ -1052,3 +1052,50 @@ async function frozenCars(): Promise<void> {
   expect(cars.report()).toMatchObject({ filled: true });
   expect(cars.cars()).toHaveLength(0);
 }
+
+describe("the stretches of road a view asks about (#990)", () => {
+  // Segments 0 to 3 run end to end through nodes 1, 2 and 3 where no other road meets them, as a curved ramp drawn in
+  // pieces does; node 3 is a junction with segment 4 too, and segment 5 runs on from node 4 where only it and 3 meet.
+  const net = { segA: Int32Array.of(0, 1, 2, 3, 3, 4), segB: Int32Array.of(1, 2, 3, 4, 9, 5) };
+  const degree = new Map([[0, 1], [1, 2], [2, 2], [3, 3], [4, 2], [5, 1], [9, 1]]);
+  const segs = [
+    { seg: 0, weight: 1, busy: 2 },
+    { seg: 1, weight: 2, busy: 3 },
+    { seg: 2, weight: 0, busy: 1 },
+    { seg: 3, weight: 1, busy: 1 },
+    { seg: 4, weight: 4, busy: 5 },
+    { seg: 5, weight: 1, busy: 2 },
+  ];
+
+  it("puts segments that meet where no other road does into one stretch, asked at its busiest segment with all of its vehicles and weight", () => {
+    const { segs: stretches, stretchOf } = stretchesInView(net, segs, degree, () => true);
+    expect(stretches.sort((a, b) => a.seg - b.seg)).toEqual([
+      { seg: 1, weight: 3, busy: 6 },
+      { seg: 4, weight: 4, busy: 5 },
+      { seg: 5, weight: 2, busy: 3 },
+    ]);
+    expect([...stretchOf.entries()].sort((a, b) => a[0] - b[0])).toEqual([[0, 1], [1, 1], [2, 1], [3, 5], [4, 4], [5, 5]]);
+  });
+
+  it("ranks a road drawn in many short pieces above a single busier segment", () => {
+    // Twelve pieces of a ramp, each less busy than the avenue beside it, and the whole ramp busier.
+    const pieces = 12;
+    const ramp = { segA: Int32Array.from({ length: pieces + 1 }, (_, i) => i), segB: Int32Array.from({ length: pieces + 1 }, (_, i) => (i === pieces ? 100 : i + 1)) };
+    const rampDegree = new Map<number, number>([[0, 1], [pieces, 1], [100, 1], [101, 1]]);
+    for (let n = 1; n < pieces; n++) rampDegree.set(n, 2);
+    ramp.segA[pieces] = 101;
+    const inView = [...Array.from({ length: pieces }, (_, seg) => ({ seg, weight: 0, busy: 2 })), { seg: pieces, weight: 3, busy: 10 }];
+    const ranked = stretchesInView(ramp, inView, rampDegree, () => true).segs.sort((a, b) => b.busy - a.busy);
+    expect(ranked).toHaveLength(2);
+    expect(ranked[0]?.busy).toBe(24);
+    expect(ranked[0]?.seg).toBeLessThan(pieces);
+  });
+
+  it("keeps a street's segments apart, since a trip can start or end where they meet", () => {
+    const street = (seg: number) => seg !== 1 && seg !== 2;
+    const { segs: stretches } = stretchesInView(net, segs, degree, (seg) => !street(seg));
+    // Only 1 and 2 are highway pieces and they meet at node 2; 0, 3 and 5 stand alone.
+    expect(stretches.map((s) => s.seg).sort()).toEqual([0, 1, 3, 4, 5]);
+    expect(stretches.find((s) => s.seg === 1)).toEqual({ seg: 1, weight: 2, busy: 4 });
+  });
+});

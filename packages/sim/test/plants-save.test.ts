@@ -17,8 +17,8 @@ import fixture from "./fixtures/snapshots/v52-industry.json";
 describe("a version 52 save with industry (M5.7-05)", () => {
   const bytes = new Uint8Array(gunzipSync(Buffer.from(fixture.gzip, "base64")));
 
-  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), and the blend's age the next (#952)", () => {
-    expect(SNAPSHOT_VERSION).toBe(56);
+  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), the blend's age the next (#952), and the earlier passes' routes the next (#990)", () => {
+    expect(SNAPSHOT_VERSION).toBe(57);
     expect(fixture.stateVersion).toBe(52);
   });
 

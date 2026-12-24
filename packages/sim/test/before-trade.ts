@@ -8,12 +8,32 @@
 type Loose = Record<string, unknown>;
 
 /**
+ * `state` with the earlier passes' times and every kept pass's weight,
+ * which version 57 (#990) added to the traffic, taken out, at `version`.
+ * Leaves a state whose traffic has none of them as it is.
+ */
+export function withoutEarlierPasses<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const traffic = out["traffic"];
+  if (traffic && typeof traffic === "object") {
+    const t: Loose = { ...(traffic as Loose) };
+    delete t["routedEarlier"];
+    delete t["routedEarliest"];
+    delete t["passWeight"];
+    out["traffic"] = t;
+  }
+  return out as T;
+}
+
+/**
  * `state` with each period's age and the tick of the last road change,
  * which version 56 (M5.7-10, #952) added to the traffic, taken out, at
- * `version`. Leaves a state whose traffic has neither as it is.
+ * `version`, and what version 57 added after it (`withoutEarlierPasses`).
+ * Leaves a state whose traffic has neither as it is.
  */
 export function withoutBlendAge<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...withoutEarlierPasses(state as Loose) };
   if (version !== undefined) out["version"] = version;
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {

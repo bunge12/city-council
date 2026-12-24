@@ -17,7 +17,8 @@ import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, assignmentRoutes, runAssignment } from "../src/traffic/assign";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { MORNING_PEAK, TRAFFIC_PERIODS, blendShareOf, trafficLoad } from "../src/traffic/traffic";
+import { MORNING_PEAK, ROUTED_PASSES, TRAFFIC_PERIODS, blendShareOf, passWeightOf, trafficLoad, trafficVolume } from "../src/traffic/traffic";
+import { AssignedRoutes, segmentTrips } from "../src/traffic/routes";
 import TIME from "../balance/time.json" with { type: "json" };
 import { AVENUE_NORTH, AVENUE_SOUTH, BYPASS_NORTH, BYPASS_SOUTH, commuteTown, send } from "./commute-town";
 import { assignmentOn } from "./assignment-switch";
@@ -197,5 +198,69 @@ describe("routing that settles on the commute town (#952)", () => {
     }
     expect(inline.traffic.blendFrom).toBe(base.tick + 30);
     expect(inline.traffic.blendAge[MORNING_PEAK]).toBe(1);
+  }, 300_000);
+});
+
+describe("the routes the cars drive on a road the blend keeps busy (#990)", () => {
+  /** Both directions' cars' worth that `segmentTrips` gives segment `seg` in the morning. */
+  const asked = (state: SimState, seg: number): number => {
+    const trips = segmentTrips(state, seg, MORNING_PEAK);
+    if (!trips.ok) throw new Error(trips.reason);
+    return trips.load.reduce((a, b) => a + b, 0);
+  };
+  /** Both directions' blended morning volume of `seg`. */
+  const blended = (state: SimState, seg: number): number => trafficVolume(state, seg, MORNING_PEAK, 0) + trafficVolume(state, seg, MORNING_PEAK, 1);
+  /** `state` with the last pass alone weighed, as a city before version 57 has it. */
+  const lastAlone = (state: SimState): SimState => {
+    const passWeight = new Float64Array(state.traffic.passWeight.length);
+    passWeight.fill(1, 0, TRAFFIC_PERIODS);
+    return { ...state, traffic: { ...state.traffic, passWeight } };
+  };
+
+  it("gives each road the pairs of the last three passes, near its blended volume, where the last pass alone left one nearly empty", () => {
+    const state = cloneState(town);
+    send(state, "BuildRoad", { from: BYPASS_NORTH, to: BYPASS_SOUTH, type: "avenue" });
+    const roads = [straight(state, AVENUE_NORTH.x)[0] as number, straight(state, BYPASS_NORTH.x)[0] as number];
+    let emptied = 0;
+    for (let d = 0; d < 20; d++) {
+      morningLanding(state);
+      // The weights are each pass's share of the blend: the last at the share it was blended at.
+      let sum = 0;
+      for (let pass = 0; pass < ROUTED_PASSES; pass++) sum += passWeightOf(state.traffic, pass, MORNING_PEAK);
+      expect(sum).toBeLessThanOrEqual(1);
+      if (d < 10) continue;
+      for (const seg of roads) {
+        const volume = blended(state, seg);
+        const ratio = asked(state, seg) / volume;
+        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeGreaterThan(0.5);
+        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeLessThan(1.5);
+        // The last pass alone, as the cars had it before: a busy road with next to none of its cars.
+        if (asked(lastAlone(state), seg) < 0.1 * volume) emptied++;
+      }
+    }
+    expect(emptied, "a day the last pass put almost nobody on one of the two roads").toBeGreaterThan(0);
+  }, 300_000);
+
+  it("routes a pair on the pass a segment's answer names, and that route crosses the segment", () => {
+    const state = cloneState(town);
+    send(state, "BuildRoad", { from: BYPASS_NORTH, to: BYPASS_SOUTH, type: "avenue" });
+    for (let d = 0; d < HOLD + 6; d++) morningLanding(state);
+    const routes = new AssignedRoutes(state);
+    let earlier = 0;
+    for (const seg of [straight(state, AVENUE_NORTH.x)[0] as number, straight(state, BYPASS_NORTH.x)[0] as number]) {
+      const trips = segmentTrips(state, seg, MORNING_PEAK);
+      if (!trips.ok) throw new Error(trips.reason);
+      for (let i = 0; i < trips.origin.length; i++) {
+        const o = trips.origin[i] as number;
+        const d = trips.destination[i] as number;
+        if (o === d) continue;
+        const pass = trips.pass[i] as number;
+        if (pass > 0) earlier++;
+        const route = routes.route(o, d, MORNING_PEAK, pass);
+        expect(route && Array.from(route.segments).includes(seg), `pair ${o} to ${d} on pass ${pass}`).toBe(true);
+      }
+    }
+    expect(earlier, "a pair found on an earlier pass").toBeGreaterThan(0);
+    expect(() => routes.route(0, 1, MORNING_PEAK, ROUTED_PASSES)).toThrow(RangeError);
   }, 300_000);
 });
