@@ -82,10 +82,11 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, ROUTED_PASSES, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
+import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -107,6 +108,13 @@ export interface AssignmentRoads extends TripsInput {
   periods: Float64Array;
   /** By period, every period: its age on the start tick (`TrafficState.blendAge`, M5.7-10), which sets the share its pass is blended at. */
   blendAge: Float64Array;
+  /**
+   * By node and period, every period, `node * TRAFFIC_PERIODS + period`:
+   * the factor on each junction's delay on the start tick
+   * (`TrafficState.junctionFactor`, M5.7-11), which the pass routes on. A
+   * node past its end reads 1. In whole steps over 1 (`packFactor`).
+   */
+  junctionFactor: Uint16Array;
 }
 
 /**
@@ -169,6 +177,14 @@ export interface AssignmentOutput extends JobData {
   time: Float64Array;
   /** The times the pass routed on: `input.time`. */
   routed: Float64Array;
+  /**
+   * By node and period routed, `node * n + k`, for every node id when it
+   * started (M5.7-11): the factor on the junction's delay from the load the
+   * blended volumes put into it (junction-load.ts), which the next job routes
+   * on. Empty in the output of a job saved before version 57, which leaves
+   * the periods it routed at 1.
+   */
+  junctionFactor: Float64Array;
   /** By traffic zone, from the trip table (#480): shopping cars a day bound for its shops, in thousandths. */
   shopTrips: Float64Array;
   /** The city's shopping cars a day, in thousandths: bound for a shop, with none in reach, or with no road. One figure. */
@@ -233,6 +249,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     start: Float64Array.of(state.tick),
     periods: Float64Array.from(periods),
     blendAge: t.blendAge.slice(),
+    junctionFactor: t.junctionFactor.slice(),
   };
 }
 
@@ -410,6 +427,10 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   const share: number[] = [];
   const seen = new Int32Array(segs).fill(NONE);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zones.first[z] ?? 0) === (zones.first[z + 1] ?? 0)) {
+      ownFirst[z + 1] = own.length;
+      continue;
+    }
     const found: number[] = [];
     for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
       const node = zones.node[k] ?? NONE;
@@ -444,6 +465,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     freightFree: new Float64Array(TRAFFIC_ZONES * n),
     trade: new Float64Array(0),
     tradeTotals: new Float64Array(0),
+    junctionFactor: new Float64Array(input.nodeFlags.length * n),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -483,16 +505,33 @@ function ownStreet(input: RoutedInput, seg: number): boolean {
  * way enters, which a carriageway's second node shares. `time` holds
  * `periods` figures a segment, each a pair of directions, and the pair
  * read is `period`'s: a job's input holds one period, by edge, state's
- * traffic every period (`trafficIndex`).
+ * traffic every period (`trafficIndex`). The delay is the junction's at no
+ * load times its factor in `factors`, by node and period as state keeps
+ * them, period `factorPeriod`'s (M5.7-11): none, or a node past its end,
+ * reads 1.
  */
-export function wayCosts(router: Router, time: Float64Array, period = 0, periods = 1): Float64Array {
+export function wayCosts(router: Router, time: Float64Array, period = 0, periods = 1, factors: Uint16Array = NO_FACTORS, factorPeriod = 0): Float64Array {
   const { delay, rows } = router;
+  const { real } = rows;
   const cost = new Float64Array(rows.to.length);
   for (let w = 0; w < cost.length; w++) {
     const seg = rows.seg[w] ?? 0;
-    cost[w] = routeSteps((time[(seg * periods + period) * 2 + ((rows.edge[w] ?? 0) & 1)] ?? 0) + (delay[rows.to[w] ?? 0] ?? 0));
+    const to = rows.to[w] ?? 0;
+    const atNoLoad = delay[to] ?? 0;
+    // Times 1 where the factor is 1, so a city with no load routes to the bit as before M5.7-11.
+    const junction = atNoLoad > 0 ? atNoLoad * factorAt(factors, real[to] ?? 0, P, factorPeriod) : 0;
+    cost[w] = routeSteps((time[(seg * periods + period) * 2 + ((rows.edge[w] ?? 0) & 1)] ?? 0) + junction);
   }
   return cost;
+}
+
+/** No factors: every junction at its delay at no load. */
+const NO_FACTORS = new Uint16Array(0);
+
+/** The costs the pass of the `k`th period `work` routes searches on: its times, and its junctions at the factors on their delays as the job started (M5.7-11). */
+export function passCosts(work: AssignmentWork, k = 0): Float64Array {
+  const { input } = work;
+  return wayCosts(work, input.time, k, input.periods.length, input.junctionFactor, input.periods[k] ?? 0);
 }
 
 /** The zone destination `d` is in: its own, or for an outside connection the zone its node is in. */
@@ -547,8 +586,17 @@ interface OriginRow {
   leave: Int32Array;
 }
 
+// The arrays of a row with no trips, shared: it is never written to.
+const NO_TO = new Int32Array(0);
+const NO_FIGURES = new Float64Array(0);
+const NO_NEAR = new Uint8Array(0);
+
 /** Zone `o`'s trips in period `period`, every class together, into a row; `scratch` is by destination, zero, and left zero. */
 function originRow(work: AssignmentWork, o: number, period: number, scratch: { cars: Float64Array; freight: Float64Array }): OriginRow {
+  // Most of the map's zones have no trips. Their row is empty, with nothing allocated for it.
+  let pairs = 0;
+  for (const c of TRIP_CLASSES) pairs += (work.table[c].first[o + 1] ?? 0) - (work.table[c].first[o] ?? 0);
+  if (pairs === 0) return { o, to: NO_TO, cars: NO_FIGURES, freight: NO_FIGURES, near: NO_NEAR, arrive: NO_TO, leave: NO_TO };
   const dests: number[] = [];
   const add = (trips: ClassTrips, into: Float64Array, list: boolean): void => {
     for (let i = trips.first[o] ?? 0; i < (trips.first[o + 1] ?? 0); i++) {
@@ -601,6 +649,21 @@ function originRow(work: AssignmentWork, o: number, period: number, scratch: { c
 export function assignPeriod(work: AssignmentWork, k = 0): void {
   const { cars, freight } = passOf(work, k);
   blendPeriod(work, k, cars, freight);
+  factorPeriod(work, k);
+}
+
+/**
+ * Works out each node's factor on its junction's delay in the `k`th period
+ * the job routes, from the blended volumes `blendPeriod` left, into
+ * `work.output` (M5.7-11, junction-load.ts). Worked out here, in the job,
+ * since a junction needs all its roads and the landing writes them a part
+ * at a time; it lands with the last part.
+ */
+export function factorPeriod(work: AssignmentWork, k: number): void {
+  const { input, output } = work;
+  const n = input.periods.length;
+  const volume = output.volume;
+  writeJunctionFactors(input as unknown as JunctionRoads, input.periods[k] ?? 0, (seg, dir) => volume[figureIndex(seg, k, dir, n)] ?? 0, output.junctionFactor, n, k);
 }
 
 /**
@@ -650,8 +713,16 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
   const space = OUTSIDE_DESTINATION + input.connections.length;
   const scratch = { cars: new Float64Array(space), freight: new Float64Array(space) };
   const groups = groupsPerSide() * groupsPerSide();
+  // By zone: 1 where it has trips of any class. Most of the map's zones have none, and their rows would be empty.
+  const busy = new Uint8Array(TRAFFIC_ZONES);
+  for (const c of TRIP_CLASSES) {
+    const { first } = work.table[c];
+    for (let z = 0; z < TRAFFIC_ZONES; z++) if ((first[z] ?? 0) !== (first[z + 1] ?? 0)) busy[z] = 1;
+  }
   for (let g = 0; g < groups; g++) {
-    const rows = groupZones(g).map((o) => originRow(work, o, period, scratch));
+    const rows: OriginRow[] = [];
+    for (const o of groupZones(g)) if (busy[o] === 1) rows.push(originRow(work, o, period, scratch));
+    if (rows.length === 0) continue;
     // 1. The group's long trips.
     const anyLong = rows.some((row) => row.near.includes(0));
     if (anyLong) {
@@ -772,7 +843,7 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
   // By zone, into the output's figures for this period, `zone * n + k`, at the end.
   const congested = new Float64Array(TRAFFIC_ZONES);
   const free = new Float64Array(TRAFFIC_ZONES);
-  routePairs(work, period, wayCosts(work, work.input.time, k, n), {
+  routePairs(work, period, passCosts(work, k), {
     inside: (o, vehicles, freight) => {
       const cars = carsWorth(vehicles, freight);
       for (let j = work.ownFirst[o] ?? 0; j < (work.ownFirst[o + 1] ?? 0); j++) {
@@ -957,7 +1028,7 @@ const CLASS_FIELDS = ["first", "to", "cars"] as const;
 const LEFT_OUT: readonly string[] = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"];
 /** The figures a part carries by period, and what it gives back. */
 const PERIOD_FIGURES = ["volume", "freight", "time"] as const;
-const PART_OUTPUT = ["volume", "freight", "time", "routed", "freightCongested", "freightFree"] as const;
+const PART_OUTPUT = ["volume", "freight", "time", "routed", "freightCongested", "freightFree", "junctionFactor"] as const;
 
 /**
  * Of `from`, laid out by `figureIndex` over its `n` periods: the periods
@@ -1043,7 +1114,8 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
   takeShare: (work, ks, done) => {
     const { output } = work;
     const n = work.input.periods.length;
-    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "freightCongested" || key === "freightFree" ? 1 : 2, done[key] as Float64Array);
+    // By segment, a pair of directions a period; by zone or node, one figure a period.
+    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" ? 2 : 1, done[key] as Float64Array);
   },
   finish: (work) => work.output,
 };
@@ -1091,10 +1163,10 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
 export function applyAssignmentPart(state: SimState, output: AssignmentOutput, part: number, parts: number): void {
   const old = state.traffic;
   const start = output.start[0] ?? 0;
-  const { volume, freight, time, routed } = landFigures(state, output, part, parts);
+  const figures = landFigures(state, output, part, parts);
   if (part < parts - 1) {
     // A new object with the old `from`: this part's segments read the new figures, the rest the old.
-    state.traffic = { ...old, volume, freight, time, routed };
+    state.traffic = { ...old, ...figures };
     return;
   }
   // The zones' figures (#480): the shopping from this job's table, and the freight times of the periods it routed, any other period's kept.
@@ -1113,10 +1185,8 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     stamp: old.stamp,
     from: start,
     periodFrom: periodsLanded(old.periodFrom, output),
-    volume,
-    freight,
-    time,
-    routed,
+    ...figures,
+    passWeight: passesWeighed(old, output),
     shopTrips: output.shopTrips,
     // Counted from state on the last part's tick, as the tax visit reads each shop's (#480).
     shopWorkers: shopJobsByZone(state),
@@ -1127,7 +1197,62 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     tradeTotals: output.tradeTotals,
     blendAge: blendAged(old, output),
     blendFrom: old.blendFrom,
+    ...factorsLanded(old, output, changedNodes(state.roads, old.stamp, start)),
   };
+}
+
+/**
+ * Nodes at the end of a live road segment a command stamped at or after
+ * `start`, 1 each, the rest 0. The job priced them on roads that have
+ * changed since, so their factors land as 1, as such a segment's figures
+ * land empty.
+ */
+function changedNodes(net: RoadNetwork, stamp: Float64Array, start: number): Uint8Array {
+  const changed = new Uint8Array(nodeIdLimit(net));
+  const segs = Math.min(segmentIdLimit(net), stamp.length);
+  const { segFlags, segNetwork, segA, segB } = net;
+  for (let seg = 0; seg < segs; seg++) {
+    if ((stamp[seg] as number) < start || ((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    changed[segA[seg] as number] = 1;
+    changed[segB[seg] as number] = 1;
+  }
+  return changed;
+}
+
+/**
+ * The factors on the junctions' delays once `output` has landed (M5.7-11):
+ * in each period it routed, the job's as `junctionFactor`, and as
+ * `routedFactor` the ones it routed on. Those are `junctionFactor` as it
+ * stands until now: one job runs at a time and lands before the next starts
+ * (`landAfterTicks` under a day, checked in balance), so this job's are the
+ * first to land since it started, and a road command in between only resets
+ * the nodes it touched (`endTrafficWatch`), whose routes changed anyway. A
+ * node `changed` marks lands at 1. The other periods keep both. Sized to the
+ * nodes the job saw, or what was held where that is more; a node in neither
+ * reads 1. An output saved before version 57 has none, and leaves the
+ * periods it routed at 1.
+ */
+function factorsLanded(old: Readonly<TrafficState>, output: AssignmentOutput, changed: Uint8Array): Pick<TrafficState, "junctionFactor" | "routedFactor"> {
+  const ks = output.periods;
+  const n = ks.length;
+  const nodes = Math.max(output.junctionFactor.length / n, old.junctionFactor.length / P, old.routedFactor.length / P);
+  // 0 is a factor of 1.
+  const junctionFactor = new Uint16Array(nodes * P);
+  const routedFactor = new Uint16Array(nodes * P);
+  junctionFactor.set(old.junctionFactor);
+  routedFactor.set(old.routedFactor);
+  const given = output.junctionFactor;
+  for (let k = 0; k < n; k++) {
+    const p = ks[k] as number;
+    for (let node = 0; node < nodes; node++) {
+      const i = node * P + p;
+      routedFactor[i] = i < old.junctionFactor.length ? (old.junctionFactor[i] as number) : 0;
+      const j = node * n + k;
+      // In whole steps, as state keeps it: the job works it out in full.
+      junctionFactor[i] = j < given.length && changed[node] !== 1 ? packFactor(given[j] as number) : 0;
+    }
+  }
+  return { junctionFactor, routedFactor };
 }
 
 /**
@@ -1143,6 +1268,28 @@ function blendAged(old: Readonly<TrafficState>, output: AssignmentOutput): Float
   if (old.blendFrom >= (output.start[0] ?? 0)) return old.blendAge;
   const out = old.blendAge.slice();
   for (const p of output.periods) out[p] = (out[p] ?? 0) + 1;
+  return out;
+}
+
+/**
+ * Each kept pass's weight in its period's volumes once `output` has landed
+ * (#1001): in each period it routed, the new pass takes the share it was
+ * blended at and each earlier pass keeps what that share left of its own,
+ * one place further back; the rest as they were. The share is the one the
+ * age on the last part's tick gives, which is the age the job read on its
+ * start tick unless a road changed while it ran. Then the age is back at
+ * zero and the new pass is weighed at the starting share, more than it was
+ * blended at, until the next landings move it back. The weights only pick
+ * which routes the drawn cars drive, so that day's cars lean to the newest
+ * routes and nothing the sim works out changes.
+ */
+function passesWeighed(old: Readonly<TrafficState>, output: AssignmentOutput): Float64Array {
+  const out = old.passWeight.slice();
+  for (const p of output.periods) {
+    const share = blendShareOf(old.blendAge[p] ?? 0);
+    for (let pass = ROUTED_PASSES - 1; pass > 0; pass--) out[pass * P + p] = (old.passWeight[(pass - 1) * P + p] ?? 0) * (1 - share);
+    out[p] = share;
+  }
   return out;
 }
 
@@ -1162,13 +1309,13 @@ function periodsLanded(periodFrom: Float64Array, output: AssignmentOutput): Floa
  * as they read. The travel system runs before the jobs in a step, so the parts
  * landed are those of the steps before this tick's.
  */
-export function landingBasis(state: SimState): Float32Array | null {
+export function landingBasis(state: SimState, delay: Float64Array): Float32Array | null {
   for (const job of state.jobs.flight) {
     if (job.kind !== "assignment" || job.land >= state.tick || job.output === null) continue;
     const output = job.output as AssignmentOutput;
     const k = output.periods.indexOf(MORNING_PEAK);
     if (k < 0) return null;
-    return landedBasis(state, output, k);
+    return landedBasis(state, output, k, delay);
   }
   return null;
 }
@@ -1180,11 +1327,13 @@ export function landingBasis(state: SimState): Float32Array | null {
  * (`landFigures`) reads the job's times each way, and every other one its
  * free-flow time, since once `from` moves to the job's start a segment
  * stamped since reads free flow and one the job did not keep is written at
- * free flow. Each read as `congestedBasis` reads it. Copying the four
+ * free flow. Each read as `congestedBasis` reads it, with what the job's
+ * factors add to the junction each way enters over `delay`, each node's
+ * delay at no load (M5.7-11). Copying the four
  * per-period arrays to land the output on them took about 8 MB on the
  * 200,000 city every time a change of roads met a morning landing.
  */
-function landedBasis(state: SimState, output: AssignmentOutput, morning: number): Float32Array {
+function landedBasis(state: SimState, output: AssignmentOutput, morning: number, delay: Float64Array): Float32Array {
   const net = state.roads;
   const segs = segmentIdLimit(net);
   const basis = new Float32Array(2 * segs);
@@ -1206,6 +1355,7 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number)
       basis[e + 1] = outTime[at + 1] as number;
     } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
+  addJunctionLoad(basis, net, delay, Uint16Array.from(output.junctionFactor, packFactor), n, morning);
   return basis;
 }
 
@@ -1214,7 +1364,7 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number)
  * of `state.traffic`, or into new ones where they no longer fit the roads,
  * and returns the arrays (`applyAssignmentPart`).
  */
-function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed"> {
+function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed" | "routedEarlier" | "routedEarliest"> {
   const net = state.roads;
   const old = state.traffic;
   const start = output.start[0] ?? 0;
@@ -1232,6 +1382,8 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   const freight = resize ? sized(old.freight, size) : old.freight;
   const time = resize ? sized(old.time, size) : old.time;
   const routed = resize ? sized(old.routed, size) : old.routed;
+  const routedEarlier = resize ? sized(old.routedEarlier, size) : old.routedEarlier;
+  const routedEarliest = resize ? sized(old.routedEarliest, size) : old.routedEarliest;
   const { stamp } = old;
   // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
   const { segFlags, segNetwork } = net;
@@ -1249,7 +1401,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   for (let seg = part; seg < slots; seg += parts) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
-      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
+      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = routedEarlier[i] = routedEarliest[i] = 0;
       continue;
     }
     const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
@@ -1265,12 +1417,19 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
         freight[i] = 0;
         time[i] = t0;
         routed[i] = t0;
+        routedEarlier[i] = t0;
+        routedEarliest[i] = t0;
       }
     }
     if (kept) {
       let e = 2 * n * seg;
       for (let k = 0; k < n; k++, e += 2) {
         const i = at + (offset[k] as number);
+        // The passes before move one place back (#1001): a held segment's times, a new one's free flow.
+        routedEarliest[i] = routedEarlier[i] as number;
+        routedEarliest[i + 1] = routedEarlier[i + 1] as number;
+        routedEarlier[i] = routed[i] as number;
+        routedEarlier[i + 1] = routed[i + 1] as number;
         volume[i] = outVolume[e] as number;
         freight[i] = outFreight[e] as number;
         time[i] = outTime[e] as number;
@@ -1282,10 +1441,10 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
       }
     }
   }
-  return { volume, freight, time, routed };
+  return { volume, freight, time, routed, routedEarlier, routedEarliest };
 }
 
-const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals"] as const;
+const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
@@ -1316,6 +1475,12 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   }
   const made = o["shopTripsMade"] as Float64Array;
   if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
+  const factors = o["junctionFactor"] as Float64Array;
+  if (factors.length % n !== 0) return "its junctions' factors are not one a node and period";
+  for (let i = 0; i < factors.length; i++) {
+    const f = factors[i] as number;
+    if (!(f >= 1 && f < Infinity)) return "its junctions' factors hold a figure that is not a finite number of at least 1";
+  }
   return tradeProblem(o["trade"] as Float64Array, o["tradeTotals"] as Float64Array);
 }
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { BUILDING_TYPES, PERIODS, deserialize, serialize, ROAD_TYPES, TIME_BALANCE, trafficFreight, trafficVolume, TRAFFIC_BALANCE, TRADE_FIGURES, buildingTrafficZone, createState, creditMilestones, generateTerrain, heightAt, step, submit, type Command, type SimState } from "../packages/sim/src/index";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
-import { chainRole, loadsText, supplyOf } from "../packages/client/src/ui/trade-lines";
+import { chainRole, loadsShort, supplyOf } from "../packages/client/src/ui/trade-lines";
 import { frames, openCity, settle } from "./helpers";
 
 // M5.7-17 (#959): the trade panel and the supply lines of the readouts.
@@ -43,7 +43,7 @@ function apply(state: SimState, type: string, payload: unknown): void {
   if (state.log.at(-1)?.seq !== c.seq) throw new Error(`${type} did not apply`);
 }
 
-function buildTown(quarter: readonly string[], chainTimes: number): SimState {
+function buildTown(quarter: readonly string[], chainTimes: number, days = 2): SimState {
   const state = createState(SEED);
   creditMilestones(state);
   state.budget.treasury = 1e9;
@@ -66,7 +66,7 @@ function buildTown(quarter: readonly string[], chainTimes: number): SimState {
     holdDemand(FULL_DEMAND, () => {
       for (let k = 0; k < 30 * DAY; k++) step(state);
     });
-    for (let k = 0; k < 2 * DAY; k++) step(state);
+    for (let k = 0; k < days * DAY; k++) step(state);
   } finally {
     Object.assign(rates, made);
   }
@@ -120,7 +120,8 @@ function pick(city: SimState, test: (type: number) => boolean): { id: number; li
 /** The town with industry, grown once and kept as bytes, so the two tests that open it, one after taking up the avenue, each get a copy. */
 let industryBytes: Uint8Array | null = null;
 function industryTown(): SimState {
-  industryBytes ??= serialize(buildTown(WITH_INDUSTRY, 3));
+  // A month longer than the other town, so the trade panel has the two months of history its trend line needs past the empty first month.
+  industryBytes ??= serialize(buildTown(WITH_INDUSTRY, 3, 32));
   return deserialize(industryBytes).state;
 }
 
@@ -170,10 +171,10 @@ async function hover(page: Page, id: number): Promise<void> {
   await expect(page.locator("#building-readout")).toHaveAttribute("data-building", String(id));
 }
 
-/** The figures of one row of the trade table, in thousandths of a load. */
+/** The figures of one thing's card in the trade panel, in thousandths of a load. */
 const ROW_KEYS = ["need", "made", "used", "imported", "exported", "unmet", "unsold"] as const;
 async function row(page: Page, good: "materials" | "goods"): Promise<Record<(typeof ROW_KEYS)[number], number>> {
-  const r = page.locator(`#trade-table tr[data-good="${good}"]`);
+  const r = page.locator(`#trade-goods .trade-good[data-good="${good}"]`);
   const out = { need: 0, made: 0, used: 0, imported: 0, exported: 0, unmet: 0, unsold: 0 };
   for (const key of ROW_KEYS) out[key] = Number(await r.getAttribute(`data-${key}`));
   return out;
@@ -192,14 +193,15 @@ test("the trade panel reads all goods imported in a town with no industry, and a
   await page.locator("#trade-toggle").click();
   const panel = page.locator("#trade-panel");
   await expect(panel).toBeVisible();
-  await expect(page.locator("#trade-table")).toHaveAttribute("data-state", "open");
+  await expect(page.locator("#trade-goods")).toHaveAttribute("data-state", "open");
   const goods = await row(page, "goods");
   expect(goods.need).toBeGreaterThan(0);
   expect(goods.made).toBe(0);
   expect(goods.imported).toBe(goods.need);
   expect(goods.exported).toBe(0);
-  await expect(page.locator('#trade-table tr[data-good="goods"] .share')).toHaveText("100%");
-  await expect(page.locator('#trade-table tr[data-good="goods"] .in')).toHaveText(loadsText(goods.need));
+  await expect(page.locator('.trade-good[data-good="goods"] .share')).toHaveText("100% imported");
+  await expect(page.locator('.trade-good[data-good="goods"] .in dd')).toHaveText(loadsShort(goods.need));
+  await expect(page.locator('.trade-good[data-good="materials"] .share')).toHaveText("none needed");
   await shot(page, info, "1-panel-no-industry");
 
   // Escape closes it, and focus goes back to its button.
@@ -242,20 +244,20 @@ test("the trade panel reads goods exported in a town with industry, and the fact
   await look(page);
 
   await page.locator("#trade-toggle").click();
-  await expect(page.locator("#trade-table")).toHaveAttribute("data-state", "open");
+  await expect(page.locator("#trade-goods")).toHaveAttribute("data-state", "open");
   const goods = await row(page, "goods");
   const materials = await row(page, "materials");
   expect(goods.made).toBeGreaterThan(0);
   expect(goods.exported).toBeGreaterThan(0);
   expect(materials.made).toBeGreaterThan(0);
   await shot(page, info, "3-panel-exports");
-  // The statistics panel graphs the share of goods imported each month, from the panel's link.
-  await page.locator("#trade-graph-goods").click();
-  await expect(page.locator("#stats-graph")).toHaveAttribute("data-series", "goodsImported");
-  await expect(page.locator("#stats-series-title")).toHaveText("Goods imported");
-  await shot(page, info, "3b-stats-goods-imported");
-  // Both panels closed, so the readouts below are not hidden behind them.
-  await page.locator("#stats-toggle").click();
+  // Each card draws its share imported by month in place, from the statistics history, with the statistics panel left shut.
+  const trend = page.locator('.trade-good[data-good="goods"] .trade-trend');
+  await expect(trend).toHaveAttribute("data-samples", /^(?:[2-9]|\d{2,})$/);
+  await expect(trend.locator("path")).toHaveAttribute("d", /^M/);
+  await expect(page.locator("#stats-panel")).toBeHidden();
+  // The panel fits its column: nothing scrolls sideways.
+  expect(await page.locator("#trade-panel").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.locator("#trade-toggle").click();
   await expect(page.locator("#trade-panel")).toBeHidden();
 
@@ -279,10 +281,10 @@ test("the trade panel says so when no road reaches an outside connection, with w
   await look(page);
 
   await page.locator("#trade-toggle").click();
-  await expect(page.locator("#trade-table")).toHaveAttribute("data-state", "cutOff");
+  await expect(page.locator("#trade-goods")).toHaveAttribute("data-state", "cutOff");
   await expect(page.locator("#trade-cut-off")).toHaveText("Nothing came in or went out: no road from the city's industry and shops reaches an outside connection.");
-  await expect(page.locator("#trade-table thead th").nth(2)).toHaveText("Unmet");
-  await expect(page.locator("#trade-table thead th").nth(3)).toHaveText("Unsold");
+  await expect(page.locator('.trade-good[data-good="goods"] .in dt')).toHaveText("Unmet");
+  await expect(page.locator('.trade-good[data-good="goods"] .out dt')).toHaveText("Unsold");
   const goods = await row(page, "goods");
   expect(goods.imported + goods.exported).toBe(0);
   expect(goods.unmet + goods.unsold).toBeGreaterThan(0);

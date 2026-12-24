@@ -2122,7 +2122,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     for (const pair of [...pairs].reverse()) {
       let route: ReturnType<AssignedRoutes["route"]> = null;
       try {
-        route = routes.route(pair.origin, pair.destination, trips.period);
+        route = routes.route(pair.origin, pair.destination, trips.period, pair.pass);
       } catch {
         // A pair from an answer about a city since replaced: no route.
       }

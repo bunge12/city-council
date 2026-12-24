@@ -9,8 +9,9 @@
 // routed on (`TrafficState.routed`), and every answer here searches again,
 // with the pass's own searches, rules and edge prices (assign.ts: a near
 // trip from its own zone, a long one through its group's search, #478), on
-// those times. With one period routed a day, each period's times are from
-// the last job that routed it.
+// those times, and the junctions at the factors on their delays it routed
+// on (`TrafficState.routedFactor`, M5.7-11). With one period routed a day,
+// each period's times are from the last job that routed it.
 // What it cannot keep is everything else the pass read on its start tick:
 // the answers read the zones and the junctions as they are now. So an
 // answer gives back the route the pass loaded while the city is as it was
@@ -54,7 +55,7 @@ import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { roadTypeOf } from "../roads/types";
-import { FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, trafficIndex, trafficRoutedTime } from "./traffic";
+import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, buildTrafficZones } from "./zones";
 
@@ -102,14 +103,31 @@ export interface AssignedRoute {
   seconds: number;
 }
 
-/** By segment, period and direction (`trafficIndex`), the seconds the last pass routed on, for every segment id of `state`'s network. */
-function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
+/** By segment, period and direction (`trafficIndex`), the seconds pass `pass` routed on, 0 the last (#1001), for every segment id of `state`'s network. */
+function routedTimes(state: Readonly<SimState>, segs: number, pass = 0): Float64Array {
   const time = new Float64Array(segs * TRAFFIC_FIGURES);
   for (let seg = 0; seg < segs; seg++) {
     if (!isRoadSegment(state.roads, seg)) continue;
-    for (let p = 0; p < P; p++) for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) time[trafficIndex(seg, p, dir)] = trafficRoutedTime(state, seg, p, dir);
+    for (let p = 0; p < P; p++) for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) time[trafficIndex(seg, p, dir)] = trafficRoutedTime(state, seg, p, dir, pass);
   }
   return time;
+}
+
+/**
+ * The kept passes of period `period` whose routes carry any of its volumes
+ * (#1001), each with its share of them over all the kept passes' together:
+ * the last alone where no earlier pass has a weight, as in a save from
+ * before version 57.
+ */
+export function routedPasses(traffic: Readonly<TrafficState>, period: number): { pass: number; share: number }[] {
+  let total = 0;
+  for (let pass = 0; pass < ROUTED_PASSES; pass++) total += passWeightOf(traffic, pass, period);
+  const out: { pass: number; share: number }[] = [];
+  for (let pass = 0; pass < ROUTED_PASSES; pass++) {
+    const w = passWeightOf(traffic, pass, period);
+    if (w > 0) out.push({ pass, share: w / total });
+  }
+  return out.length > 0 ? out : [{ pass: 0, share: 1 }];
 }
 
 /**
@@ -121,8 +139,12 @@ function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
  */
 export class AssignedRoutes {
   private readonly router: Router;
-  private readonly time: Float64Array;
-  private readonly costs: (Float64Array | null)[] = PERIODS.map(() => null);
+  /** By pass (#1001), the times it routed on, worked out when a route of it is first asked for. */
+  private readonly times: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES }, () => null);
+  /** By pass and period, `pass * TRAFFIC_PERIODS + period`, the edges' prices. */
+  private readonly costs: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES * P }, () => null);
+  /** The factors the last pass routed on (M5.7-11). Every kept pass prices its junctions with them: earlier passes' factors are not kept. */
+  private readonly factors: Uint16Array;
   private readonly landed: boolean;
 
   constructor(private readonly state: Readonly<SimState>) {
@@ -147,7 +169,7 @@ export class AssignedRoutes {
       typeNumber: net.types.typeNumber,
     };
     this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
-    this.time = routedTimes(state, net.segFlags.length);
+    this.factors = state.traffic.routedFactor;
     this.landed = state.traffic.from >= 0;
   }
 
@@ -155,16 +177,25 @@ export class AssignedRoutes {
    * The route the last pass gave `origin` to `destination` in `period`, or
    * null where it gave none: before any assignment landed, for a trip
    * inside one zone, which the pass shares over the zone's own streets, and
-   * for a pair no road joins. Throws on a pair `checkZonePair` refuses.
+   * for a pair no road joins. `pass` is a kept pass (#1001), 0 the last, 1
+   * the one before and so on: the route that pass gave. Throws on a pair
+   * `checkZonePair` refuses or a pass that is not kept.
    */
-  route(origin: number, destination: number, period: number): AssignedRoute | null {
+  route(origin: number, destination: number, period: number, pass = 0): AssignedRoute | null {
     const problem = checkZonePair(this.state, origin, destination, period);
     if (problem !== null) throw new RangeError(problem);
+    if (!whole(pass) || pass < 0 || pass >= ROUTED_PASSES) throw new RangeError(`the pass must be a whole number from 0 to ${ROUTED_PASSES - 1}`);
     if (!this.landed || origin === destination) return null;
-    let cost = this.costs[period] ?? null;
+    let cost = this.costs[pass * P + period] ?? null;
     if (cost === null) {
-      cost = wayCosts(this.router, this.time, period, P);
-      this.costs[period] = cost;
+      let time = this.times[pass] ?? null;
+      if (time === null) {
+        time = routedTimes(this.state, this.state.roads.segFlags.length, pass);
+        this.times[pass] = time;
+      }
+      // The junctions at the factors the last pass routed on (M5.7-11), not those its landing left.
+      cost = wayCosts(this.router, time, period, P, this.factors, period);
+      this.costs[pass * P + period] = cost;
     }
     const route = pairRoute(this.router, cost, origin, destination);
     if (route === null) return null;
@@ -177,8 +208,8 @@ export class AssignedRoutes {
  * `period`, from the times it routed on and its search; see
  * `AssignedRoutes.route`. Runs on a client's copy as on the sim's state.
  */
-export function assignedRoute(state: Readonly<SimState>, origin: number, destination: number, period: number): AssignedRoute | null {
-  return new AssignedRoutes(state).route(origin, destination, period);
+export function assignedRoute(state: Readonly<SimState>, origin: number, destination: number, period: number, pass = 0): AssignedRoute | null {
+  return new AssignedRoutes(state).route(origin, destination, period, pass);
 }
 
 // ---- The pairs on a segment ----
@@ -201,30 +232,45 @@ export interface SegmentTrips {
   /** Cars' worth: `cars` with each truck counted as `CARS_PER_TRUCK` cars, as the pass loads it. */
   load: Float64Array;
   dir: Uint8Array;
+  /**
+   * The kept pass whose route a car of the pair drives over the segment
+   * (#1001): of those whose route crosses it that way, the one that puts the
+   * most of the pair's cars there, the later on a tie.
+   */
+  pass: Uint8Array;
 }
 
 /** The assignment's input as it would be now for period `period`, with the times the last pass routed on in place of the congested ones. */
 function routedInput(state: SimState, period: number): RoutedInput {
   const input = routedFigures(assignmentInput(state, [period]));
-  const all = routedTimes(state, segmentIdLimit(state.roads));
-  // By edge, `2 * seg + dir`, as the input holds its times.
-  input.time = Float64Array.from(input.time, (_, e) => all[trafficIndex(e >> 1, period, e & 1)] ?? 0);
+  input.time = passTimes(state, period, 0, input.time.length);
   return input;
+}
+
+/** By edge, `2 * seg + dir`, as an input holds its times: the seconds pass `pass` routed on in period `period`, for `edges` edges. */
+function passTimes(state: SimState, period: number, pass: number, edges: number): Float64Array {
+  const all = routedTimes(state, segmentIdLimit(state.roads), pass);
+  return Float64Array.from({ length: edges }, (_, e) => all[trafficIndex(e >> 1, period, e & 1)] ?? 0);
 }
 
 /**
  * The pairs of zones whose route in `period` crosses road segment
  * `segment` either way, with their cars: every origin with trips routed again on the
- * times the last pass routed on, with its search. A trip inside one zone is
- * on the segment when it is one of the zone's own streets, with its share
- * of them by length, as the pass loads it. So while the pops and the city
- * are as the pass found them, the cars' worth adds up to the segment's volume in
- * that pass, each direction's pairs to that direction's (#568), before the
- * blend: not the blended volume the city has. A trip inside one zone goes
- * half each way on a two-way street and all from A to B on a one-way, as the
- * pass loads it. The trips are the pops' as they are now (see the top of the file). About one
- * pass of searches, run where it is asked, which on the sim worker holds up
- * the steps. Changes nothing.
+ * times each kept pass routed on, with its search (#1001). Each pass's
+ * cars count at its share of the passes' weight together (`routedPasses`),
+ * and a pair on the segment in more than one pass is listed once a
+ * direction with its cars from each added up, and the pass that put the
+ * most there. A trip inside one zone is on the segment when it is one of
+ * the zone's own streets, with its share of them by length, as the pass
+ * loads it. So while the pops and the city are as the passes found them,
+ * the cars' worth adds up to the kept passes' volume on the segment in
+ * their proportions, each direction's pairs to that direction's (#568):
+ * near the blended volume the city has, which the passes before them make
+ * up the rest of. A trip inside one zone goes half each way on a two-way
+ * street and all from A to B on a one-way, as the pass loads it. The trips
+ * are the pops' as they are now (see the top of the file). About one pass
+ * of searches a kept pass, run where it is asked, which on the sim worker
+ * holds up the steps. Changes nothing.
  */
 export function segmentTrips(state: SimState, segment: number, period: number): SegmentTrips | TripQueryRefusal {
   if (!whole(segment) || !isRoadSegment(state.roads, segment)) return { ok: false, reason: "the segment is not a road" };
@@ -233,59 +279,75 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   if (state.traffic.from < 0) return { ok: false, reason: "no assignment has landed yet" };
   const input = routedInput(state, period);
   const work = prepareAssignment(input);
-  const origin: number[] = [];
-  const destination: number[] = [];
-  const cars: number[] = [];
-  const freight: number[] = [];
-  const load: number[] = [];
-  const dirs: number[] = [];
+  // By origin, destination and direction: the pair's figures, and the cars each pass put there.
+  type Entry = { o: number; d: number; dir: number; cars: number; freight: number; load: number; best: number; most: number };
+  const entries = new Map<number, Entry>();
+  const zones = OUTSIDE_DESTINATION + state.connections.length;
+  let pass = 0;
+  let share = 1;
   const add = (o: number, d: number, c: number, f: number, dir: number): void => {
-    origin.push(o);
-    destination.push(d);
-    cars.push(c / CAR_UNITS);
-    freight.push(f / CAR_UNITS);
-    load.push(carsWorth(c, f) / CAR_UNITS);
-    dirs.push(dir);
+    const key = (o * zones + d) * TRAFFIC_DIRECTIONS + dir;
+    let e = entries.get(key);
+    if (!e) {
+      e = { o, d, dir, cars: 0, freight: 0, load: 0, best: pass, most: -1 };
+      entries.set(key, e);
+    }
+    const cars = (share * c) / CAR_UNITS;
+    e.cars += cars;
+    e.freight += (share * f) / CAR_UNITS;
+    e.load += (share * carsWorth(c, f)) / CAR_UNITS;
+    // The passes go from the earliest to the last, so a tie goes to the later.
+    if (cars >= e.most) {
+      e.most = cars;
+      e.best = pass;
+    }
   };
   const oneWay = roadTypeOf(input, input.segType[segment] ?? 0)?.oneWay === true;
-  // By search: which of the nodes it settled have a route that crosses the segment.
-  const crossing = new Map<ZoneSearch, Uint8Array>();
-  const marks = (search: ZoneSearch): Uint8Array => {
-    let into = crossing.get(search);
-    if (!into) {
-      into = new Uint8Array(work.rows.real.length);
-      crossing.set(search, into);
-    }
-    return into;
-  };
-  routePairs(work, period, wayCosts(work, input.time), {
-    searched: (search) => search.crossings(segment, marks(search)),
-    inside: (o, c, f) => {
-      for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
-        if (work.ownSeg[k] !== segment) continue;
-        const share = work.ownShare[k] ?? 0;
-        if (share <= 0) continue;
-        // Half each way on a two-way street, all of it A to B on a one-way, as the pass loads it.
-        if (oneWay) add(o, o, c * share, f * share, FORWARD);
-        else for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) add(o, o, c * share * 0.5, f * share * 0.5, dir);
+  const passes = routedPasses(state.traffic, period).reverse();
+  for (const p of passes) {
+    pass = p.pass;
+    share = p.share;
+    const time = p.pass === 0 ? input.time : passTimes(state, period, p.pass, input.time.length);
+    // By search: which of the nodes it settled have a route that crosses the segment.
+    const crossing = new Map<ZoneSearch, Uint8Array>();
+    const marks = (search: ZoneSearch): Uint8Array => {
+      let into = crossing.get(search);
+      if (!into) {
+        into = new Uint8Array(work.rows.real.length);
+        crossing.set(search, into);
       }
-    },
-    route: (o, d, c, f, local, node, group, arrive) => {
-      // 1 plus the direction where the route crosses the segment, 0 where it does not.
-      const mark = (marks(local)[node] ?? 0) || (group !== null ? (marks(group)[arrive] ?? 0) : 0);
-      if (mark !== 0) add(o, d, c, f, mark - 1);
-    },
-  });
+      return into;
+    };
+    routePairs(work, period, wayCosts(work, time, 0, 1, state.traffic.routedFactor, period), {
+      searched: (search) => search.crossings(segment, marks(search)),
+      inside: (o, c, f) => {
+        for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {
+          if (work.ownSeg[k] !== segment) continue;
+          const own = work.ownShare[k] ?? 0;
+          if (own <= 0) continue;
+          // Half each way on a two-way street, all of it A to B on a one-way, as the pass loads it.
+          if (oneWay) add(o, o, c * own, f * own, FORWARD);
+          else for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) add(o, o, c * own * 0.5, f * own * 0.5, dir);
+        }
+      },
+      route: (o, d, c, f, local, node, group, arrive) => {
+        // 1 plus the direction where the route crosses the segment, 0 where it does not.
+        const mark = (marks(local)[node] ?? 0) || (group !== null ? (marks(group)[arrive] ?? 0) : 0);
+        if (mark !== 0) add(o, d, c, f, mark - 1);
+      },
+    });
+  }
   // By origin, then destination: the walk goes group by group.
-  const order = origin.map((_, i) => i).sort((a, b) => (origin[a] ?? 0) - (origin[b] ?? 0) || (destination[a] ?? 0) - (destination[b] ?? 0) || (dirs[a] ?? 0) - (dirs[b] ?? 0));
+  const order = [...entries.values()].sort((a, b) => a.o - b.o || a.d - b.d || a.dir - b.dir);
   return {
     ok: true,
-    origin: Int32Array.from(order, (i) => origin[i] ?? 0),
-    destination: Int32Array.from(order, (i) => destination[i] ?? 0),
-    cars: Float64Array.from(order, (i) => cars[i] ?? 0),
-    freight: Float64Array.from(order, (i) => freight[i] ?? 0),
-    load: Float64Array.from(order, (i) => load[i] ?? 0),
-    dir: Uint8Array.from(order, (i) => dirs[i] ?? 0),
+    origin: Int32Array.from(order, (e) => e.o),
+    destination: Int32Array.from(order, (e) => e.d),
+    cars: Float64Array.from(order, (e) => e.cars),
+    freight: Float64Array.from(order, (e) => e.freight),
+    load: Float64Array.from(order, (e) => e.load),
+    dir: Uint8Array.from(order, (e) => e.dir),
+    pass: Uint8Array.from(order, (e) => e.best),
   };
 }
 

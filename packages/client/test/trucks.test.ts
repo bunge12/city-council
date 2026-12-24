@@ -184,7 +184,7 @@ describe("a truck on its path (M5.7-15)", () => {
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     const seconds = secondsAt(path, metres);
     placeAt(path, seconds, at);
-    return { id, pop: -1, trip: -1, size: 1, home: -1, place: -1, origin: 0, destination: 1, period: 0, path, stretches: [], cut: 0, seconds, model, paint: 0, at, rate: 0, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+    return { id, pop: -1, trip: -1, size: 1, home: -1, place: -1, origin: 0, destination: 1, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model, paint: 0, at, rate: 0, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
   }
 
   it("draws a tractor trailer as a tractor at the front of its length and a trailer behind it, a box truck as one", () => {

@@ -2776,7 +2776,7 @@ kbd {
   font-weight: var(--weight-strong);
 }
 
-/* The trade panel (M5.7-17): a day's raw materials and goods, in truck loads. It fits the column's 360px, its headings wrapping. */
+/* The trade panel (M5.7-17): a day's raw materials and goods, in truck loads. */
 .trade-title {
   display: flex;
   align-items: center;
@@ -2793,35 +2793,89 @@ kbd {
   font-weight: var(--weight-strong);
 }
 
-.trade-table {
-  width: 100%;
-  font-size: var(--text-sm);
-  border-collapse: collapse;
+/* One card a thing: its name and share imported, four figures side by side, and its share imported over the past year (#959). */
+.trade-goods {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trade-good {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--readout-radius);
+  background: var(--stat-surface);
+}
+
+.trade-good header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trade-good h3 {
+  margin: 0;
+}
+
+.trade-good .share {
+  font-weight: var(--weight-strong);
   font-variant-numeric: tabular-nums;
 }
 
-.trade-table th,
-.trade-table td {
-  padding: 3px 4px;
-  text-align: right;
-  white-space: nowrap;
+.panel .trade-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 6px 0;
 }
 
-.trade-table th[scope="row"] {
-  text-align: left;
+.trade-figure {
+  min-width: 0;
 }
 
-.trade-table thead th {
-  vertical-align: bottom;
-  white-space: normal;
-  color: var(--ink-soft);
+.trade-figure dt {
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
-  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
 }
 
-.trade-graphs {
+.trade-figure dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.trade-trend svg {
+  display: block;
+  width: 100%;
+  height: 40px;
+}
+
+.trade-trend path {
+  fill: none;
+  stroke: var(--stat-line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.trade-trend-bound {
+  stroke: var(--stat-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.trade-trend-label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.trade-trend .hint {
+  margin: 0;
 }

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, LOAD_UNITS, TRADE_FIGURES, TRADE_FLOWS, TRADE_GOODS, createStats, type TradeFlow, type TradeGood } from "@city-council/sim";
 import { seriesById } from "../src/ui/stat-series";
-import { chainRole, fromOutside, loadsText, loadsWithUnit, partlyNote, shareText, supplyLine, supplyOf, tradeTable } from "../src/ui/trade-lines";
+import { chainRole, fromOutside, loadsFull, loadsShort, trendPath, trendSamples, loadsText, loadsWithUnit, partlyNote, shareText, supplyLine, supplyOf, tradeTable } from "../src/ui/trade-lines";
 
 /** One zone's figures, or the city's, in loads (whole thousandths in the array), the rest 0. */
 function figures(loads: Partial<Record<TradeGood, Partial<Record<TradeFlow, number>>>>): Float64Array {
@@ -49,6 +49,19 @@ describe("loads and shares", () => {
     expect(loadsText(1_204_400)).toBe("1,204");
     expect(loadsWithUnit(1000)).toBe("1 load");
     expect(loadsWithUnit(2500)).toBe("2.5 loads");
+  });
+
+  it("writes the panel's figures short at any size of city", () => {
+    expect(loadsShort(400)).toBe("0.4");
+    expect(loadsShort(9_999_000)).toBe("9,999");
+    expect(loadsShort(33_385_000)).toBe("33.4K");
+    expect(loadsShort(22_796_000)).toBe("22.8K");
+    expect(loadsShort(250_000_000)).toBe("250K");
+    expect(loadsShort(1_240_000_000)).toBe("1.2M");
+    // A figure that rounds up to the next unit takes it.
+    expect(loadsShort(9_999_600)).toBe("10K");
+    expect(loadsShort(999_960_000)).toBe("1M");
+    expect(loadsFull(33_385_400)).toBe("33,385.4 truck loads a day");
   });
 
   it("writes shares as whole percentages, and a sliver as under 1%", () => {
@@ -162,5 +175,21 @@ describe("the statistics panel's trade series", () => {
     expect(series.now({ stats, budget: { treasury: 0, lastMonth: {} as never } })).toBe(0);
     expect(series.format(750)).toBe("75% from outside the city");
     expect(series.short?.(4)).toBe("0.4%");
+  });
+});
+
+describe("the trade panel's trend line", () => {
+  it("runs from the oldest month on the left to the newest on the right, 0 at the bottom and 100% at the top", () => {
+    expect(trendPath([])).toBe("");
+    expect(trendPath([500])).toBe("");
+    expect(trendPath([0, 1000])).toBe("M0.0,36.0L300.0,4.0");
+    expect(trendPath([500, 250, 2000])).toBe("M0.0,20.0L150.0,28.0L300.0,4.0");
+  });
+
+  it("leaves out the months before the city needed any, and keeps a city that never imported", () => {
+    expect(trendSamples([0, 0, 400, 0, 300])).toEqual([400, 0, 300]);
+    expect(trendSamples([0, 0, 0])).toEqual([0, 0, 0]);
+    expect(trendSamples([200, 0])).toEqual([200, 0]);
+    expect(trendSamples([])).toEqual([]);
   });
 });

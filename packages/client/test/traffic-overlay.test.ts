@@ -231,6 +231,7 @@ describe("where a road's traffic comes from and goes to", () => {
     // Cars' worth: the two trucks count as two cars each (M5.7-08).
     load: Float64Array.of(5, 22, 7, 3),
     dir: Uint8Array.of(0, 1, 0, 1),
+    pass: new Uint8Array(4),
   };
 
   it("sums each direction's pairs by origin and by destination, the most cars first", () => {

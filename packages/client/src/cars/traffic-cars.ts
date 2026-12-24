@@ -130,6 +130,8 @@ export interface CarTrip {
   origin: number;
   destination: number;
   period: number;
+  /** The kept pass whose route it drives (#1001): 0 the last, as `segmentTrips` gave it for the segment it was found on. */
+  pass: number;
   /** A truck's freight: the building it leaves and the one it reaches, `NO_PLACE` at a connection, its load, and a key no other truck given has. */
   truck?: TruckTrip;
 }
@@ -515,6 +517,67 @@ export interface TrafficCars {
   /** For tests: drops every trip the view was given, as if each had stopped coming into it. */
   dropTrips(): void;
   report(): CarsReport;
+}
+
+/**
+ * The segments in view put together into stretches of road between
+ * junctions (#1001): two segments that meet at a node where no other road
+ * does, a bend or a change of level, both of a type no traffic zone joins
+ * (`through`, a highway or a ramp), carry the same trips, since none starts
+ * or ends between them, so they are asked about once. Each stretch is its
+ * busiest segment, which is asked, with the vehicles at once and the
+ * weight of all of it. Ranked one segment at a time, a curved ramp drawn as
+ * a dozen short segments never came among the busiest in view, and no car
+ * was spawned for its trips. A street keeps its segments apart: a zone can
+ * join it at any node, and a trip that starts there drives only part of it.
+ * `degree` counts, by node, the live road segments that end there.
+ * `stretchOf` gives each segment in view its stretch's asked segment.
+ */
+export function stretchesInView(
+  net: Pick<RoadNet, "segA" | "segB">,
+  segs: readonly { seg: number; weight: number; busy: number }[],
+  degree: ReadonlyMap<number, number>,
+  through: (seg: number) => boolean,
+): { segs: { seg: number; weight: number; busy: number }[]; stretchOf: Map<number, number> } {
+  const index = new Map<number, number>();
+  segs.forEach((s, i) => index.set(s.seg, i));
+  const parent = segs.map((_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      const up = parent[parent[i] ?? i] ?? i;
+      parent[i] = up;
+      i = up;
+    }
+    return i;
+  };
+  // The segment in view seen first at each node where only two roads meet, joined to the second.
+  const seen = new Map<number, number>();
+  segs.forEach((s, i) => {
+    if (!through(s.seg)) return;
+    for (const node of [net.segA[s.seg] ?? -1, net.segB[s.seg] ?? -1]) {
+      if (degree.get(node) !== 2) continue;
+      const other = seen.get(node);
+      if (other === undefined) seen.set(node, i);
+      else parent[root(i)] = root(other);
+    }
+  });
+  const stretches = new Map<number, { seg: number; weight: number; busy: number; top: number }>();
+  segs.forEach((s, i) => {
+    const r = root(i);
+    const t = stretches.get(r);
+    if (!t) stretches.set(r, { seg: s.seg, weight: s.weight, busy: s.busy, top: s.busy });
+    else {
+      t.weight += s.weight;
+      t.busy += s.busy;
+      if (s.busy > t.top || (s.busy === t.top && s.seg < t.seg)) {
+        t.top = s.busy;
+        t.seg = s.seg;
+      }
+    }
+  });
+  const stretchOf = new Map<number, number>();
+  segs.forEach((s, i) => stretchOf.set(s.seg, stretches.get(root(i))?.seg ?? s.seg));
+  return { segs: [...stretches.values()].map(({ seg, weight, busy }) => ({ seg, weight, busy })), stretchOf };
 }
 
 /** Metres around the point the camera looks at that count as in view, from the camera's height. */
@@ -1041,13 +1104,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     routesFrom = from;
   }
 
-  function pairRoute(state: ReadonlyDeep<SimState>, origin: number, destination: number): AssignedRoute | null {
+  function pairRoute(state: ReadonlyDeep<SimState>, origin: number, destination: number, pass: number): AssignedRoute | null {
     if (routes === null) routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
-    const key = `${origin}:${destination}:${period}`;
+    const key = `${origin}:${destination}:${period}:${pass}`;
     if (!pairRoutes.has(key)) {
       let route: AssignedRoute | null = null;
       try {
-        route = routes.route(origin, destination, period);
+        route = routes.route(origin, destination, period, pass);
       } catch {
         // A pair from an answer about a city since replaced: no route.
       }
@@ -1059,10 +1122,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   /** The pieces a car standing for `trip` drives, with their speeds and the metres cut out of them (#943), or null where there is no route. */
   function tripPieces(state: ReadonlyDeep<SimState>, trip: CarTrip): { pieces: PathPiece[]; cut: number } | null {
     freshRoutes(state);
-    const key = trip.truck ? `t${trip.truck.from}:${trip.truck.to}:${trip.origin}:${trip.destination}:${trip.period}` : `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}`;
+    const key = trip.truck ? `t${trip.truck.from}:${trip.truck.to}:${trip.origin}:${trip.destination}:${trip.period}:${trip.pass}` : `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}:${trip.pass}`;
     if (tripPiecesCache.has(key)) return tripPiecesCache.get(key) ?? null;
     const net = state.roads as RoadNet;
-    const route = pairRoute(state, trip.origin, trip.destination);
+    const route = pairRoute(state, trip.origin, trip.destination, trip.pass);
     let found: { pieces: PathPiece[]; cut: number } | null = null;
     if (route && route.segments.length > 0) {
       // A commute home starts at the workplace; every other trip at home. A truck goes from lot to lot, and starts
@@ -1090,13 +1153,21 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
    * share of the cars that come in along their routes anywhere in view, counts only its ways under capacity, each
    * no more than a full queue holds. `share` is the preset's.
    */
-  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, share: number): { segs: { seg: number; weight: number; busy: number }[]; ways: QueueWant[] } {
+  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, share: number): { segs: { seg: number; weight: number; busy: number }[]; ways: QueueWant[]; stretchOf: Map<number, number> } {
     const net = state.roads as RoadNet;
     const s = state as unknown as SimState;
     const segs: { seg: number; weight: number; busy: number }[] = [];
     const ways: QueueWant[] = [];
     const r2 = radius * radius;
     const per = periodSeconds(period);
+    // By node, the live road segments that end there: a node with two is a bend or a change of level along one road.
+    const degree = new Map<number, number>();
+    for (let seg = 0; seg < net.segFlags.length; seg++) {
+      if (!liveRoadSegment(net, seg)) continue;
+      for (const node of [net.segA[seg] ?? 0, net.segB[seg] ?? 0]) degree.set(node, (degree.get(node) ?? 0) + 1);
+    }
+    // A highway or a ramp: no traffic zone joins it, so no trip starts or ends part way along it.
+    const through = (seg: number) => roadTypeOf(net as unknown as RoadNetwork, net.segType[seg] ?? 0)?.joinsZones === false;
     for (let seg = 0; seg < net.segFlags.length; seg++) {
       if (!liveRoadSegment(net, seg)) continue;
       const a = net.segA[seg] ?? 0;
@@ -1131,7 +1202,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       }
       if (busy > 0) segs.push({ seg, weight, busy });
     }
-    return { segs, ways };
+    return { ...stretchesInView(net, segs, degree, through), ways };
   }
 
   /**
@@ -1152,7 +1223,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     askedRadius = radius;
     askedPreset = preset;
     const counts = CAR_COUNTS[preset];
-    const { segs: inView, ways } = segmentsInView(state, x, z, radius, counts.share);
+    const { segs: inView, ways, stretchOf } = segmentsInView(state, x, z, radius, counts.share);
     const total = inView.reduce((sum, s) => sum + s.weight, 0);
     // The busiest are asked about, a road over capacity too: its trips are the cars of its queue.
     const busiest = inView.sort((p, q) => q.busy - p.busy || p.seg - q.seg).slice(0, counts.segments);
@@ -1160,7 +1231,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const found: Source[] = [];
     try {
       // The pairs picked on each segment, then the pops on all of them in one question (#541).
-      const picks: { source: Source; share: number; pairs: [number, number][] }[] = [];
+      const picks: { source: Source; share: number; pairs: [number, number][]; passes: number[] }[] = [];
       for (const s of busiest) {
         const answer = await within(host.segmentTrips(s.seg, period));
         if (gen !== generation) return;
@@ -1170,8 +1241,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         const share = Math.max(1, Math.round((counts.pairs * s.busy) / Math.max(asked, 1e-9)));
         const pairs = answer.result;
         const picked: [number, number][] = [];
-        for (const i of pickPairs(pairs, 2 * share, random)) if (drawnVehicles(pairs, i) > 0) picked.push([pairs.origin[i] ?? 0, pairs.destination[i] ?? 0]);
-        picks.push({ source: { seg: s.seg, weight: s.weight, trips: [], cars: 0, freight: 0 }, share, pairs: picked });
+        const passes: number[] = [];
+        for (const i of pickPairs(pairs, 2 * share, random)) {
+          if (drawnVehicles(pairs, i) <= 0) continue;
+          picked.push([pairs.origin[i] ?? 0, pairs.destination[i] ?? 0]);
+          passes.push(pairs.pass[i] ?? 0);
+        }
+        picks.push({ source: { seg: s.seg, weight: s.weight, trips: [], cars: 0, freight: 0 }, share, pairs: picked, passes });
       }
       const listed = picks.flatMap((p) => p.pairs).slice(0, TRIP_POPS_PAIRS_LIMIT);
       const answer = listed.length > 0 ? await within(host.tripPopsMany(listed, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair))) : null;
@@ -1179,10 +1255,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (answer?.result.ok) {
         const answers = answer.result.pairs;
         let k = 0;
-        for (const { source, share, pairs } of picks) {
+        for (const { source, share, pairs, passes } of picks) {
           // The segment's pairs in the order picked, up to its share of pairs with pops.
           let useful = 0;
-          for (const [origin, destination] of pairs) {
+          for (const [n, [origin, destination]] of pairs.entries()) {
+            const pass = passes[n] ?? 0;
             const r = k < answers.length ? answers[k] : undefined;
             k++;
             if (useful >= share || !r?.ok) continue;
@@ -1190,7 +1267,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
             const trucks = r.truckFrom?.length ?? 0;
             if (r.pop.length > 0 || trucks > 0) useful++;
             for (let j = 0; j < r.pop.length; j++) {
-              source.trips.push({ pop: r.pop[j] ?? 0, trip: r.trip[j] ?? 0, size: r.size[j] ?? 0, home: r.home[j] ?? 0, place: r.place[j] ?? 0, origin, destination, period });
+              source.trips.push({ pop: r.pop[j] ?? 0, trip: r.trip[j] ?? 0, size: r.size[j] ?? 0, home: r.home[j] ?? 0, place: r.place[j] ?? 0, origin, destination, period, pass });
             }
             // The vehicles on the pair that its pops and its trucks stand for: the pair's own cars, but a trip inside one zone has no route.
             if (r.pop.length > 0) source.cars += Math.max(0, r.cars - r.freight);
@@ -1198,7 +1275,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
               source.freight += r.freight;
               for (let j = 0; j < trucks; j++) {
                 const truck = { from: r.truckFrom[j] ?? NO_PLACE, to: r.truckTo[j] ?? NO_PLACE, load: r.truckLoad[j] ?? 0, weight: r.freight / trucks, key: truckKey(origin, destination, j) };
-                source.trips.push({ pop: -1, trip: -1, size: 1, home: NO_PLACE, place: NO_PLACE, origin, destination, period, truck });
+                source.trips.push({ pop: -1, trip: -1, size: 1, home: NO_PLACE, place: NO_PLACE, origin, destination, period, pass, truck });
               }
             }
           }
@@ -1211,7 +1288,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       queues = [];
       ways.forEach((w, i) => {
         const want = allotted[i] ?? 0;
-        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === w.seg) ?? null, drivers: [], seen: new Set(), misses: 0, restUntil: -1 });
+        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === (stretchOf.get(w.seg) ?? w.seg)) ?? null, drivers: [], seen: new Set(), misses: 0, restUntil: -1 });
       });
       const queued = queues.reduce((sum, q) => sum + q.want, 0);
       // The rest come in along their routes, from the trips of the segments with cars under capacity.
