@@ -605,7 +605,7 @@ export interface TrafficDelta {
   /** Segment ids whose stamp changed, ascending, and their stamps. */
   stampIds: Int32Array;
   stampTicks: Float64Array;
-  /** Each period's age and the tick of the last road change (M5.7-10, protocol version 50), when either changed since. */
+  /** Each period's age and the tick of the last road change (M5.7-10, protocol version 51), when either changed since. */
   blend?: Pick<TrafficState, "blendAge" | "blendFrom">;
   /** Every per-period figure and `from`, when a job landed since and the parts below cannot carry it. */
   landed?: Omit<TrafficState, "stamp" | "blendAge" | "blendFrom">;
