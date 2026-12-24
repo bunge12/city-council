@@ -427,6 +427,10 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   const share: number[] = [];
   const seen = new Int32Array(segs).fill(NONE);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zones.first[z] ?? 0) === (zones.first[z + 1] ?? 0)) {
+      ownFirst[z + 1] = own.length;
+      continue;
+    }
     const found: number[] = [];
     for (let k = zones.first[z] ?? 0; k < (zones.first[z + 1] ?? 0); k++) {
       const node = zones.node[k] ?? NONE;
@@ -582,8 +586,17 @@ interface OriginRow {
   leave: Int32Array;
 }
 
+// The arrays of a row with no trips, shared: it is never written to.
+const NO_TO = new Int32Array(0);
+const NO_FIGURES = new Float64Array(0);
+const NO_NEAR = new Uint8Array(0);
+
 /** Zone `o`'s trips in period `period`, every class together, into a row; `scratch` is by destination, zero, and left zero. */
 function originRow(work: AssignmentWork, o: number, period: number, scratch: { cars: Float64Array; freight: Float64Array }): OriginRow {
+  // Most of the map's zones have no trips. Their row is empty, with nothing allocated for it.
+  let pairs = 0;
+  for (const c of TRIP_CLASSES) pairs += (work.table[c].first[o + 1] ?? 0) - (work.table[c].first[o] ?? 0);
+  if (pairs === 0) return { o, to: NO_TO, cars: NO_FIGURES, freight: NO_FIGURES, near: NO_NEAR, arrive: NO_TO, leave: NO_TO };
   const dests: number[] = [];
   const add = (trips: ClassTrips, into: Float64Array, list: boolean): void => {
     for (let i = trips.first[o] ?? 0; i < (trips.first[o + 1] ?? 0); i++) {
@@ -700,8 +713,16 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
   const space = OUTSIDE_DESTINATION + input.connections.length;
   const scratch = { cars: new Float64Array(space), freight: new Float64Array(space) };
   const groups = groupsPerSide() * groupsPerSide();
+  // By zone: 1 where it has trips of any class. Most of the map's zones have none, and their rows would be empty.
+  const busy = new Uint8Array(TRAFFIC_ZONES);
+  for (const c of TRIP_CLASSES) {
+    const { first } = work.table[c];
+    for (let z = 0; z < TRAFFIC_ZONES; z++) if ((first[z] ?? 0) !== (first[z + 1] ?? 0)) busy[z] = 1;
+  }
   for (let g = 0; g < groups; g++) {
-    const rows = groupZones(g).map((o) => originRow(work, o, period, scratch));
+    const rows: OriginRow[] = [];
+    for (const o of groupZones(g)) if (busy[o] === 1) rows.push(originRow(work, o, period, scratch));
+    if (rows.length === 0) continue;
     // 1. The group's long trips.
     const anyLong = rows.some((row) => row.near.includes(0));
     if (anyLong) {
