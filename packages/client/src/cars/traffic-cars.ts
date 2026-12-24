@@ -517,6 +517,67 @@ export interface TrafficCars {
   report(): CarsReport;
 }
 
+/**
+ * The segments in view put together into stretches of road between
+ * junctions (#990): two segments that meet at a node where no other road
+ * does, a bend or a change of level, both of a type no traffic zone joins
+ * (`through`, a highway or a ramp), carry the same trips, since none starts
+ * or ends between them, so they are asked about once. Each stretch is its
+ * busiest segment, which is asked, with the vehicles at once and the
+ * weight of all of it. Ranked one segment at a time, a curved ramp drawn as
+ * a dozen short segments never came among the busiest in view, and no car
+ * was spawned for its trips. A street keeps its segments apart: a zone can
+ * join it at any node, and a trip that starts there drives only part of it.
+ * `degree` counts, by node, the live road segments that end there.
+ * `stretchOf` gives each segment in view its stretch's asked segment.
+ */
+export function stretchesInView(
+  net: Pick<RoadNet, "segA" | "segB">,
+  segs: readonly { seg: number; weight: number; busy: number }[],
+  degree: ReadonlyMap<number, number>,
+  through: (seg: number) => boolean,
+): { segs: { seg: number; weight: number; busy: number }[]; stretchOf: Map<number, number> } {
+  const index = new Map<number, number>();
+  segs.forEach((s, i) => index.set(s.seg, i));
+  const parent = segs.map((_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      const up = parent[parent[i] ?? i] ?? i;
+      parent[i] = up;
+      i = up;
+    }
+    return i;
+  };
+  // The segment in view seen first at each node where only two roads meet, joined to the second.
+  const seen = new Map<number, number>();
+  segs.forEach((s, i) => {
+    if (!through(s.seg)) return;
+    for (const node of [net.segA[s.seg] ?? -1, net.segB[s.seg] ?? -1]) {
+      if (degree.get(node) !== 2) continue;
+      const other = seen.get(node);
+      if (other === undefined) seen.set(node, i);
+      else parent[root(i)] = root(other);
+    }
+  });
+  const stretches = new Map<number, { seg: number; weight: number; busy: number; top: number }>();
+  segs.forEach((s, i) => {
+    const r = root(i);
+    const t = stretches.get(r);
+    if (!t) stretches.set(r, { seg: s.seg, weight: s.weight, busy: s.busy, top: s.busy });
+    else {
+      t.weight += s.weight;
+      t.busy += s.busy;
+      if (s.busy > t.top || (s.busy === t.top && s.seg < t.seg)) {
+        t.top = s.busy;
+        t.seg = s.seg;
+      }
+    }
+  });
+  const stretchOf = new Map<number, number>();
+  segs.forEach((s, i) => stretchOf.set(s.seg, stretches.get(root(i))?.seg ?? s.seg));
+  return { segs: [...stretches.values()].map(({ seg, weight, busy }) => ({ seg, weight, busy })), stretchOf };
+}
+
 /** Metres around the point the camera looks at that count as in view, from the camera's height. */
 export function viewRadiusFor(height: number): number {
   return Math.min(CARS.mostViewRadius, Math.max(CARS.viewRadius, height * CARS.radiusPerHeight));
@@ -1090,13 +1151,21 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
    * share of the cars that come in along their routes anywhere in view, counts only its ways under capacity, each
    * no more than a full queue holds. `share` is the preset's.
    */
-  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, share: number): { segs: { seg: number; weight: number; busy: number }[]; ways: QueueWant[] } {
+  function segmentsInView(state: ReadonlyDeep<SimState>, x: number, z: number, radius: number, share: number): { segs: { seg: number; weight: number; busy: number }[]; ways: QueueWant[]; stretchOf: Map<number, number> } {
     const net = state.roads as RoadNet;
     const s = state as unknown as SimState;
     const segs: { seg: number; weight: number; busy: number }[] = [];
     const ways: QueueWant[] = [];
     const r2 = radius * radius;
     const per = periodSeconds(period);
+    // By node, the live road segments that end there: a node with two is a bend or a change of level along one road.
+    const degree = new Map<number, number>();
+    for (let seg = 0; seg < net.segFlags.length; seg++) {
+      if (!liveRoadSegment(net, seg)) continue;
+      for (const node of [net.segA[seg] ?? 0, net.segB[seg] ?? 0]) degree.set(node, (degree.get(node) ?? 0) + 1);
+    }
+    // A highway or a ramp: no traffic zone joins it, so no trip starts or ends part way along it.
+    const through = (seg: number) => roadTypeOf(net as unknown as RoadNetwork, net.segType[seg] ?? 0)?.joinsZones === false;
     for (let seg = 0; seg < net.segFlags.length; seg++) {
       if (!liveRoadSegment(net, seg)) continue;
       const a = net.segA[seg] ?? 0;
@@ -1131,7 +1200,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       }
       if (busy > 0) segs.push({ seg, weight, busy });
     }
-    return { segs, ways };
+    return { ...stretchesInView(net, segs, degree, through), ways };
   }
 
   /**
@@ -1152,7 +1221,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     askedRadius = radius;
     askedPreset = preset;
     const counts = CAR_COUNTS[preset];
-    const { segs: inView, ways } = segmentsInView(state, x, z, radius, counts.share);
+    const { segs: inView, ways, stretchOf } = segmentsInView(state, x, z, radius, counts.share);
     const total = inView.reduce((sum, s) => sum + s.weight, 0);
     // The busiest are asked about, a road over capacity too: its trips are the cars of its queue.
     const busiest = inView.sort((p, q) => q.busy - p.busy || p.seg - q.seg).slice(0, counts.segments);
@@ -1211,7 +1280,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       queues = [];
       ways.forEach((w, i) => {
         const want = allotted[i] ?? 0;
-        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === w.seg) ?? null, drivers: [], seen: new Set(), misses: 0, restUntil: -1 });
+        if (want > 0) queues.push({ ...w, want, source: found.find((f) => f.seg === (stretchOf.get(w.seg) ?? w.seg)) ?? null, drivers: [], seen: new Set(), misses: 0, restUntil: -1 });
       });
       const queued = queues.reduce((sum, q) => sum + q.want, 0);
       // The rest come in along their routes, from the trips of the segments with cars under capacity.
