@@ -1269,8 +1269,9 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   for (let i = 0; i < k; i++) {
     if (i === p0 || i === p1) continue;
     const b = arms[i] as Arm;
-    // A road as wide as the through road leaves it only at a fork of one-way roads.
-    if ((b.half >= t0.half - 1e-6 && !(b.half <= t0.half + 1e-6 && fork(b, t0) && t1.type.oneWay)) || sidewalkWidth(b.type) > 0) return null;
+    // A road as wide as the through road leaves it only at a fork of one-way roads, where one half brings the traffic the other takes on.
+    const forks = fork(b, t0) && t1.type.oneWay && t0.fromA !== t1.fromA;
+    if ((b.half >= t0.half - 1e-6 && !forks) || sidewalkWidth(b.type) > 0) return null;
     // The through road's half the narrow road leans toward, and which of its kerbs it leaves.
     const leans = b.dx * t0.dx + b.dz * t0.dz >= b.dx * t1.dx + b.dz * t1.dz ? p0 : p1;
     /** The gore measured against half `through`'s kerb, or null where it would not fit there. */
@@ -1283,7 +1284,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
       if (Math.abs(across) < ROADS.gores.minSine) return null;
       const side = across >= 0 ? 1 : -1;
       // The narrow road's kerb that reaches the through road's kerb first.
-      const lead = side * (b.nx * t.nx + b.nz * t.nz) >= 0 ? 1 : -1;
+      // Square to the through road both reach it together, and the one behind leads, as it does for one leaning only just.
+      const lead = b.nx * t.nx + b.nz * t.nz >= -1e-9 ? side : -side;
       // How much of itself the narrow road can give up: all of it to a dead end, all but what the junction at a bend in
       // it takes there, and half where other roads meet. Past a plain node, where it only runs on in line, it may be
       // cut back onto the pieces after it, as one drawn in short pieces is, up to the last, which gives up half of
@@ -1346,12 +1348,14 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
       };
       const first = crossing(past, lead, cap);
       const clear = crossing(past, -lead, cap);
-      if (first === null || clear === null || first > clear) return null;
+      if (first === null || clear === null || first > clear + 1e-6) return null;
       const p = kerbOf(first, lead);
       const c1 = kerbOf(clear, lead);
       const c2 = kerbOf(clear, -lead);
       const a0 = throughPlace(road, p.x, p.z).u;
       const a1 = throughPlace(road, c2.x, c2.z).u;
+      // Leaning away from this half, it leaves the other one's side.
+      if (a1 <= a0) return null;
       // A steep narrow road's leading kerb meets the through road's behind the
       // node, on its other half. Each half runs on past nodes where the road
       // only continues in line, as where it was drawn or split in pieces. A
@@ -3729,11 +3733,14 @@ function drawGore(
   const sideTotal = sideRun[sideRun.length - 1] ?? 0;
   const sideYs = side.map((q, k) => (!walled && k > 0 && k < side.length - 1 ? onThrough(q) : sideTotal > 0 ? yp + ((y2 - yp) * (sideRun[k] ?? 0)) / sideTotal : y2));
   const kerbTop = kerb.map((q, k) => lit(mesh, q.x, sideYs[k + 1] ?? 0, q.z, rgb, up));
+  const drawn = mesh.indices.length;
   if (kerb.length === 0) for (let k = 0; k + 1 < edge.length; k++) mesh.triangle(top[n - 1] ?? 0, top[k] ?? 0, top[k + 1] ?? 0);
   else zipGore(mesh, edge, top.slice(0, -1), side, [top[0] ?? 0, ...kerbTop, top[n - 1] ?? 0]);
-  if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder);
-  // On the gore's own surface, its height there; on the through road's, its deck's.
-  gorePaint(markings, net, j, g, (x, z) => fanHeight(edge, ys, c2, ys[n - 1] ?? 0, x, z) ?? onThrough({ x, z }));
+  // On the gore's own surface, the height of its triangles there; on the through road's, its deck's.
+  const tops = mesh.indices.slice(drawn);
+  const goreY = (x: number, z: number) => meshHeight(mesh, tops, x, z);
+  if (shoulder !== undefined) channelLine(markings, pts, ys, shoulder, goreY);
+  gorePaint(markings, net, j, g, (x, z) => goreY(x, z) ?? onThrough({ x, z }));
 
   const b = ROADS.bridges;
   const rail = linearRgb(b.railing);
@@ -3780,10 +3787,17 @@ function drawGore(
       mz = -mz;
     }
     const nn: [number, number, number] = y2 < y2t ? [mx, 0, mz] : [-mx, 0, -mz];
-    const w = (q: { x: number; z: number }, y: number) => lit(mesh, q.x, y, q.z, wall, nn);
+    /** The step from the gore's deck at `a` and `c` to the through road's, at `c` and `a`, and under it the one between their undersides, facing the other way. */
+    const wallPiece = (a: XZ, c: XZ, [aGore, cGore]: [number, number], [cRoad, aRoad]: [number, number], normal: [number, number, number]) => {
+      const quad = (drop: number, colour: readonly number[], facing: readonly [number, number, number]) => {
+        const v = (q: XZ, y: number) => lit(mesh, q.x, y - drop, q.z, colour, facing);
+        face(mesh, v(a, aGore), v(c, cGore), v(c, cRoad), v(a, aRoad), facing);
+      };
+      quad(0, wall, normal);
+      quad(b.deckDepth, rail, [-normal[0], 0, -normal[2]]);
+    };
     if (kerb.length === 0) {
-      const pv = w(p, yp);
-      face(mesh, pv, w(c2, y2), w(c2, y2t), pv, nn);
+      wallPiece(p, c2, [yp, y2], [y2t, yp], nn);
       return;
     }
     // Along a curved kerb, a piece of wall between each two of its points, from the gore's edge down or up to the through road's deck,
@@ -3808,8 +3822,7 @@ function drawGore(
         pz = -pz;
       }
       const pn: [number, number, number] = cGore < cRoad ? [px, 0, pz] : [-px, 0, -pz];
-      const wp = (q: { x: number; z: number }, y: number) => lit(mesh, q.x, y, q.z, wall, pn);
-      face(mesh, wp(a, aGore), wp(c, cGore), wp(c, cRoad), wp(a, aRoad), pn);
+      wallPiece(a, c, [aGore, cGore], [cRoad, aRoad], pn);
     }
   }
 }
@@ -3998,6 +4011,9 @@ function drawBend(
   const asphaltHex = surfaceHex(ea.f.type);
   const bandsB = surfaceBands(eb.f.type);
   const patches: { poly: XZ[]; rgb: readonly number[] }[] = [];
+  /** How far out the asphalt reaches on the side `o` is on, as `mitre` counts it. */
+  const paved = (o: number) =>
+    Math.max(...surfaceBands(ea.f.type).filter((q) => q.surface === "asphalt").map((q) => Math.max(q.from * ea.sign * Math.sign(o), q.to * ea.sign * Math.sign(o))));
   for (const band of surfaceBands(ea.f.type)) {
     if (band.surface === "asphalt") continue;
     const o0 = Math.min(band.from * ea.sign, band.to * ea.sign);
@@ -4008,10 +4024,13 @@ function drawBend(
       return q.surface === band.surface && Math.abs(q0 + o1) < 1e-6 && Math.abs(q1 + o0) < 1e-6;
     });
     if (!matches) continue;
-    const kind = lift > 0 && band.surface === "verge" ? "median" : band.surface;
-    const rgb = linearRgb(bandHex(kind, asphaltHex));
     const lo = mitre(o0);
     const hi = mitre(o1);
+    // Outside the asphalt where a gore opens that side, traffic crosses it: left asphalt, as along the halves.
+    const across = Math.min(Math.abs(o0), Math.abs(o1));
+    if (across >= paved(o0 + o1) - 1e-6 && [lo, hi].some((e) => [e.pa, e.m, e.pb].some((q) => inGoreOpening(net, j, q.x, q.z, across - 0.5)))) continue;
+    const kind = lift > 0 && band.surface === "verge" ? "median" : band.surface;
+    const rgb = linearRgb(bandHex(kind, asphaltHex));
     patches.push({ poly: [lo.pa, lo.m, hi.m, hi.pa], rgb }, { poly: [lo.m, lo.pb, hi.pb, hi.m], rgb });
   }
   const ringPts: XZ[] = [];
@@ -4159,7 +4178,7 @@ function zipGore(
  * takes its height from the gore's triangle it lies over, so it sits on
  * the surface however the ground lies.
  */
-function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: readonly number[], inset: number): void {
+function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: readonly number[], inset: number, surfaceY?: (x: number, z: number) => number | undefined): void {
   const m = ROADS.markings;
   const n = pts.length;
   const edge = pts.slice(0, -1);
@@ -4209,7 +4228,7 @@ function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: r
     const v = (o: number): number => {
       const x = q.x + nx * o;
       const z = q.z + nz * o;
-      return mesh.vertex(x, planeY(piece, x, z) + ROADS.markingLift, z, white);
+      return mesh.vertex(x, (surfaceY?.(x, z) ?? planeY(piece, x, z)) + ROADS.markingLift, z, white);
     };
     const pair: [number, number] = [v(Math.max(0, mid - width / 2)), v(mid + width / 2)];
     if (prev) face(mesh, prev[0], pair[0], pair[1], prev[1], up);
@@ -4217,24 +4236,25 @@ function channelLine(mesh: Mesh, pts: readonly { x: number; z: number }[], ys: r
   }
 }
 
-/**
- * The height at (x, z) over the fan of triangles from `apex` (at height
- * `apexY`) to each two neighbouring points of `edge` (at heights `ys`), as a
- * gore's surface is drawn, or undefined where (x, z) lies on none of them.
- */
-function fanHeight(edge: readonly XZ[], ys: readonly number[], apex: XZ, apexY: number, x: number, z: number): number | undefined {
-  const area = (u: XZ, v: XZ, w: XZ) => (v.x - u.x) * (w.z - u.z) - (w.x - u.x) * (v.z - u.z);
-  const p = { x, z };
-  for (let k = 0; k + 1 < edge.length; k++) {
-    const a = edge[k] as XZ;
-    const b = edge[k + 1] as XZ;
-    const whole = area(a, b, apex);
+/** The height at (x, z) of the triangles of `mesh` that `indices` name, or undefined off them all. */
+function meshHeight(mesh: Mesh, indices: readonly number[], x: number, z: number): number | undefined {
+  const at = (v: number, k: number) => mesh.positions[v * 3 + k] ?? 0;
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i] ?? 0;
+    const b = indices[i + 1] ?? 0;
+    const c = indices[i + 2] ?? 0;
+    const bx = at(b, 0) - at(a, 0);
+    const bz = at(b, 2) - at(a, 2);
+    const cx = at(c, 0) - at(a, 0);
+    const cz = at(c, 2) - at(a, 2);
+    const whole = bx * cz - cx * bz;
     if (Math.abs(whole) < 1e-9) continue;
-    const wa = area(p, b, apex) / whole;
-    const wb = area(a, p, apex) / whole;
-    const wc = 1 - wa - wb;
-    if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
-    return wa * (ys[k] ?? 0) + wb * (ys[k + 1] ?? 0) + wc * apexY;
+    const px = x - at(a, 0);
+    const pz = z - at(a, 2);
+    const u = (px * cz - cx * pz) / whole;
+    const v = (bx * pz - px * bz) / whole;
+    if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+    return at(a, 1) + u * (at(b, 1) - at(a, 1)) + v * (at(c, 1) - at(a, 1));
   }
   return undefined;
 }
@@ -5057,6 +5077,17 @@ export class RoadChunks {
       const run = throughRun(net, seg, node);
       const last = run.legs[run.legs.length - 1] as Leg;
       into.add((last.fromA ? net.segB[last.path.seg] : net.segA[last.path.seg]) ?? NONE);
+      // A narrow road's gore also runs on over nodes where it bends only slightly, which end a through road's run.
+      let at = node;
+      let on = seg;
+      for (let far = 0; far < ROADS.maxTrim; ) {
+        far += segPath(net, on).length;
+        at = (net.segA[on] === at ? net.segB[on] : net.segA[on]) ?? NONE;
+        const next = plainNode(net, at, ROADS.gores.chainBend) ? roadSegmentsAt(net, at).find((q) => q !== on) : undefined;
+        if (next === undefined || next === seg) break;
+        on = next;
+      }
+      into.add(at);
     }
   }
 
