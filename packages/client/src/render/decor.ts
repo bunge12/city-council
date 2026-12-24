@@ -34,6 +34,7 @@ export interface ChunkDecor {
 
 // Salts that give each die its own stream from one cell hash.
 const SALT_TREE = 0x9e37;
+const SALT_GROVE = 0x71ad;
 const SALT_GRASS = 0x85eb;
 const SALT_YARD = 0x3c6e;
 
@@ -62,6 +63,28 @@ function forestAt(t: Terrain, x: number, z: number): boolean {
   const i = Math.min(last, Math.max(0, Math.floor(x / t.spacing + 0.5)));
   const j = Math.min(last, Math.max(0, Math.floor(z / t.spacing + 0.5)));
   return t.forest[j * t.samples + i] === 1;
+}
+
+/**
+ * Share of an existing stand to keep. Interpolate the same four world-space
+ * samples on either side of a chunk boundary. Low pockets open into clearings,
+ * with a gentler transition where the forest mask meets open land.
+ */
+function forestDensity(t: Terrain, x: number, z: number): number {
+  const { groveSpacing, edgeReach: r } = DECOR.trees;
+  const u = x / groveSpacing;
+  const v = z / groveSpacing;
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const row = (k: number) => {
+    const a = cellHash(t.seed, i, k, SALT_GROVE);
+    const b = cellHash(t.seed, i + 1, k, SALT_GROVE);
+    return (a + (b - a) * (u - i)) / 4294967296;
+  };
+  const north = row(j);
+  const cover = north + (row(j + 1) - north) * (v - j);
+  const open = Number(!forestAt(t, x - r, z)) + Number(!forestAt(t, x + r, z)) + Number(!forestAt(t, x, z - r)) + Number(!forestAt(t, x, z + r));
+  return Math.min(1, Math.max(0, (cover - 0.12) * 4)) * (1 - open * 0.16);
 }
 
 class Builder {
@@ -122,13 +145,18 @@ export function placeDecor(terrain: Terrain, ci: number, cj: number): ChunkDecor
       const x = (gx + roll()) * tc.cell;
       const z = (gz + roll()) * tc.cell;
       if (!inChunk(x, x0) || !inChunk(z, z0)) continue;
-      const chance = forestAt(terrain, x, z) ? tc.forestChance : tc.scatterChance;
-      if (roll() >= chance) continue;
+      const forest = forestAt(terrain, x, z);
+      const draw = roll();
+      if (draw >= (forest ? tc.forestChance : tc.scatterChance)) continue;
       const y = heightAt(terrain, x, z);
       const above = y - water;
       if (above < tc.minAbove || above > tc.maxAbove) continue;
       if (slopeAt(terrain, x, z) > tc.maxSlope) continue;
-      const height = tc.minHeight + (tc.maxHeight - tc.minHeight) * roll();
+      // Reuse the placement draw. Thinning can only remove trees or shorten
+      // them, and leaves the dice for individual trees and open land alone.
+      const density = forest ? forestDensity(terrain, x, z) : 1;
+      if (forest && draw >= tc.forestChance * density) continue;
+      const height = tc.minHeight + (tc.maxHeight - tc.minHeight) * roll() * density;
       const yaw = roll() * tau;
       const shade = roll();
       // Conifers take over with height; below the line they mix in with broadleaf.

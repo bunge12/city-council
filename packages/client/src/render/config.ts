@@ -56,6 +56,9 @@ export const DECOR = {
     cell: 14,
     /** Chance of a tree in a cell on forest land. */
     forestChance: 0.7,
+    /** Spacing of the forest density samples and reach of the edge taper, in metres. */
+    groveSpacing: 84,
+    edgeReach: 28,
     /** Chance of a tree in a cell on other open land, for scattered single trees. */
     scatterChance: 0.012,
     /** Tallest and shortest tree, in metres. */
