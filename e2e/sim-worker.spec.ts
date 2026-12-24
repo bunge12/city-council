@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { cityReady } from "./helpers";
 
 // The hook packages/client/src/main.ts puts on the page. The tooling
 // tsconfig has no DOM types, so the parts used here are declared.
@@ -27,7 +28,8 @@ async function setSpeedHeld(page: Page, speed: number): Promise<unknown> {
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("#sim-tick")).toHaveText(/^\d+$/);
+  // The city stands still until the loading screen is down.
+  await cityReady(page);
 });
 
 test("the sim ticks in a worker and the page follows it", async ({ page }) => {

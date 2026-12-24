@@ -1,18 +1,18 @@
-// The loading screen's DOM (issue #327). Plain elements, not React: the
-// page shows a stage and then blocks its main thread on the next, so the
-// stage must be in the document before the browser paints, which a React
-// render scheduled for later would miss. Since M5.5-17 it is drawn in the
-// interface's style (ui.css, #669): a panel card on dark slate, the game's
-// name over the title, and the stage with its percentage under the bar.
+// The loading screen's DOM (issue #327). It is written in index.html, so it
+// is up from the page's first paint, before any script has run; this moves
+// it on and takes it down. Plain elements, not React: the page shows a stage
+// and then blocks its main thread on the next, so the stage must be in the
+// document before the browser paints, which a React render scheduled for
+// later would miss. Since M5.5-17 it is drawn in the interface's style
+// (ui.css, #669): a panel card on dark slate, the game's name over the
+// title, and the stage with its percentage under the bar.
 
 import { LoadingProgress, type LoadStage, type LoadStageTime } from "./loading";
 
 export interface LoadingScreen {
   /** True while the screen is up. */
   readonly visible: boolean;
-  /** Puts the screen up at `stage`, or moves it on. Never moves back, and never comes back once down. */
-  show(stage: LoadStage): void;
-  /** Moves the screen on to `stage` while it is up. */
+  /** Moves the screen on to `stage` while it is up. Never moves back. */
   advance(stage: LoadStage): void;
   /** Takes the screen down for good. */
   done(): void;
@@ -20,66 +20,26 @@ export interface LoadingScreen {
   report(): { stages: LoadStageTime[]; doneAt: number | null };
 }
 
-/** A loading screen that puts itself in `parent` when it goes up. */
-export function createLoadingScreen(parent: HTMLElement, now: () => number = () => performance.now()): LoadingScreen {
+/**
+ * The loading screen index.html put up as `root`, at its first stage.
+ * `onDone` is called once, when it comes down, for whatever reason. Until
+ * then the interface `behind` it takes no focus, and no key reaches the
+ * game's shortcuts.
+ */
+export function createLoadingScreen(root: HTMLElement, behind: HTMLElement, onDone: () => void, now: () => number = () => performance.now()): LoadingScreen {
   const progress = new LoadingProgress(now);
-  let root: HTMLElement | null = null;
-  let fill: HTMLElement | null = null;
-  let track: HTMLElement | null = null;
-  let step: HTMLElement | null = null;
-  let percentText: HTMLElement | null = null;
+  const fill = root.querySelector<HTMLElement>(".loading-fill");
+  const track = root.querySelector<HTMLElement>(".loading-track");
+  const step = root.querySelector<HTMLElement>(".loading-step");
+  const percentText = root.querySelector<HTMLElement>(".loading-percent");
 
-  const build = (): void => {
-    root = document.createElement("div");
-    root.className = "loading";
-    root.setAttribute("role", "dialog");
-    root.setAttribute("aria-modal", "true");
-    root.setAttribute("aria-labelledby", "loading-title");
-    const card = document.createElement("div");
-    card.className = "loading-card";
-    const brand = document.createElement("div");
-    brand.className = "loading-brand";
-    const logo = document.createElement("img");
-    logo.className = "loading-logo";
-    logo.src = `${import.meta.env.BASE_URL}logo.svg`;
-    logo.alt = "";
-    logo.width = logo.height = 40;
-    const heading = document.createElement("div");
-    heading.className = "loading-heading";
-    const game = document.createElement("p");
-    game.className = "loading-game";
-    game.textContent = "City Council";
-    const title = document.createElement("h1");
-    title.id = "loading-title";
-    title.textContent = "Opening the city";
-    heading.append(game, title);
-    track = document.createElement("div");
-    track.className = "loading-track";
-    track.setAttribute("role", "progressbar");
-    track.setAttribute("aria-valuemin", "0");
-    track.setAttribute("aria-valuemax", "100");
-    track.setAttribute("aria-labelledby", "loading-title");
-    fill = document.createElement("div");
-    fill.className = "loading-fill";
-    track.append(fill);
-    const status = document.createElement("div");
-    status.className = "loading-status";
-    step = document.createElement("p");
-    step.className = "loading-step";
-    percentText = document.createElement("span");
-    percentText.className = "loading-percent";
-    percentText.setAttribute("aria-hidden", "true");
-    status.append(step, percentText);
-    brand.append(logo, heading);
-    card.append(brand, track, status);
-    root.append(card);
-    parent.append(root);
-  };
+  const holdKey = (event: Event): void => event.stopPropagation();
+  window.addEventListener("keydown", holdKey, { capture: true });
+  behind.inert = true;
 
   const render = (): void => {
     const shown = progress.shown;
     if (!shown) return;
-    if (!root) build();
     const percent = Math.round(shown.progress * 100);
     if (fill) fill.style.transform = `scaleX(${shown.progress})`;
     track?.setAttribute("aria-valuenow", String(percent));
@@ -91,21 +51,23 @@ export function createLoadingScreen(parent: HTMLElement, now: () => number = () 
     document.body.dataset["loadingStages"] = seen ? `${seen},${shown.stage}` : shown.stage;
   };
 
+  progress.show("start");
+  render();
+
   return {
     get visible() {
       return progress.visible;
-    },
-    show(stage) {
-      if (progress.show(stage)) render();
     },
     advance(stage) {
       if (progress.advance(stage)) render();
     },
     done() {
       if (!progress.done()) return;
-      root?.remove();
-      root = fill = track = step = percentText = null;
+      root.remove();
+      behind.inert = false;
+      window.removeEventListener("keydown", holdKey, { capture: true });
       document.body.dataset["loadingStage"] = "";
+      onDone();
     },
     report: () => ({ stages: [...progress.times], doneAt: progress.doneAt }),
   };

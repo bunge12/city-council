@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SAVING_STATE } from "./browser-state";
-import { settingsButton } from "./helpers";
+import { ready, settingsButton } from "./helpers";
 
 // The hooks packages/client/src/main.ts puts on the page. The tooling
 // tsconfig has no DOM types, so the parts used here are declared.
@@ -61,6 +61,8 @@ async function open(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page.locator("#sim-tick")).toHaveText(/^\d+$/);
   await page.waitForFunction(() => document.body.dataset["saveLoaded"] === "true");
+  // The city stands still until the loading screen is down.
+  await ready(page);
 }
 
 async function setSpeed(page: Page, speed: number): Promise<void> {

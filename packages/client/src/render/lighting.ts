@@ -10,7 +10,8 @@
 // shaders for every lit material. They are compiled before the switch, on a
 // stand-in scene that shares the real scene's geometry and copies of its
 // materials lit the new way, so the frame loop keeps drawing the old
-// lighting meanwhile and the first frame never waits for them.
+// lighting meanwhile and no frame waits for them. On load
+// the loading screen covers the wait (main.ts, `finishStartView`).
 
 import { uniform } from "three/tsl";
 import {

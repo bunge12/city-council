@@ -193,11 +193,24 @@ export async function loadReport(page: Page): Promise<string> {
   return `${found}; workers: ${workers}; errors: ${errors.length > 0 ? errors.join(" | ") : "none"}`;
 }
 
-/** Waits until the page has drawn its first frame with terrain. A timeout says where the load stopped (`loadReport`). */
+/**
+ * How long the page may take, once its map and nearest buildings are built, to
+ * build its preset's shaders and the rest of the start view behind the
+ * loading screen. In software that is a second at Low and minutes at High,
+ * so this only stops a hang.
+ */
+const FINISH_TIMEOUT_MS = 300_000;
+
+/**
+ * Waits until the loading screen is down and the start view drawn at the
+ * page's preset. `timeout` is for the map and the nearest buildings; the rest has
+ * `FINISH_TIMEOUT_MS`. A timeout says where the load stopped (`loadReport`).
+ */
 export async function ready(page: Page, timeout = 60_000): Promise<void> {
   watchErrors(page);
   try {
-    await page.waitForFunction(() => document.body.dataset["renderReady"] === "true", null, { timeout });
+    await page.waitForFunction(() => document.body.dataset["mapDrawn"] === "true", null, { timeout });
+    await page.waitForFunction(() => document.body.dataset["renderReady"] === "true", null, { timeout: FINISH_TIMEOUT_MS });
   } catch (error) {
     if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
     error.message = `${error.message}\nThe page when the wait gave up: ${await loadReport(page)}`;
