@@ -1305,7 +1305,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
             prev = n;
             continue;
           }
-          share = run + (onward > 1 && !plainNode(net, nfar) ? path.length / 2 : path.length);
+          // Half of the last piece where anything runs on past it, so a gore from its far end has room too.
+          share = run + (onward > 1 ? path.length / 2 : path.length);
           break;
         }
       } else if (farSegs.length === 2) {
@@ -1571,9 +1572,12 @@ function runEnd(net: RoadNet, run: ThroughRun, depth: number): RunEnd | null {
       else if (g.back === other && g.open[0] < 0) gores.push({ side: -g.side, from: length, to: length - g.open[0] });
     }
   }
-  // A gore that cuts the last piece all the way back and runs on onto the one before it cuts that too.
-  const prev = run.legs[run.legs.length - 2]?.path.seg;
-  const carried = j.gores.find((g) => g.branch === at && g.next !== undefined && g.next === prev)?.beyond ?? 0;
+  // A gore that cuts the last piece all the way back and runs on onto those before it cuts them too.
+  const onRun = new Set(run.legs.map((l) => l.path.seg));
+  const g = j.gores.find((q) => q.branch === at && q.next !== undefined);
+  let carried = 0;
+  for (const seg of g?.over ?? []) if (onRun.has(seg)) carried += segPath(net, seg).length;
+  if (g?.next !== undefined && onRun.has(g.next)) carried += g.beyond ?? 0;
   return { cut: length - (j.trims[at] ?? 0) - carried, pass, gores };
 }
 
@@ -4913,10 +4917,11 @@ export class RoadChunks {
     into.add(chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0));
     for (const seg of roadSegmentsAt(net, node)) {
       const run = throughRun(net, seg, node);
-      // Half its run, or half its first piece, as before; past a plain node,
-      // a gore or a cut carried there may take the first piece and half the next.
-      const [first, second] = run.legs;
-      const most = second ? (first?.path.length ?? 0) + second.path.length / 2 : (first?.path.length ?? 0) / 2;
+      // Half its run, or half its first piece, as before; past plain nodes,
+      // a gore or a cut carried there may take every piece but the last and half of that.
+      const legs = run.legs;
+      const last = legs[legs.length - 1]?.path.length ?? 0;
+      const most = legs.length > 1 ? legs.reduce((sum, l) => sum + l.path.length, 0) - last / 2 : last / 2;
       let left = Math.min(JUNCTION_REACH, Math.max(run.share, most));
       for (const { path: f, fromA } of run.legs) {
         if (left <= 0) break;
