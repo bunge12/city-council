@@ -3,7 +3,7 @@
 // props every time they are placed, and a lot parks the same cars.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, generateTerrain, heightAt, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
+import { BUILDING_TYPES, CHUNKS_PER_SIDE, ROAD_TYPES, ZONING_BALANCE, createBareState, deserialize, generateTerrain, heightAt, serialize, step, submit, type RoadNetwork, type SimState, type Terrain } from "@city-council/sim";
 import { CARS, STREET_PROPS, VISUAL_FEATURES, featureOn } from "../src/render/config";
 import { DECOR_STRIDE } from "../src/render/decor";
 import { PROP_STRIDE, RoadChunks, crossingsOf, holdsProps, junctionAt, kerbRuns, segPath, sidewalkWidth, type DeckLine, type RoadNet } from "../src/render/road-geometry";
@@ -27,7 +27,7 @@ const ROWS = [
   { name: "Kerbside", class: "medium", slots: ["sidewalk", "lane-backward", "lane-backward", "lane-forward", "parking", "sidewalk"] },
 ];
 
-function city(roads: [from: [number, number], to: [number, number], type?: string][]): RoadNetwork {
+function cityState(roads: [from: [number, number], to: [number, number], type?: string][]): SimState {
   const state: SimState = createBareState(SEED);
   for (const row of ROWS) {
     const result = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: row });
@@ -39,7 +39,11 @@ function city(roads: [from: [number, number], to: [number, number], type?: strin
     if (!result.ok) throw new Error(`road refused: ${result.reason}`);
     step(state);
   }
-  return state.roads;
+  return state;
+}
+
+function city(roads: Parameters<typeof cityState>[0]): RoadNetwork {
+  return cityState(roads).roads;
 }
 
 const PAINTS = theme.carPaints.length;
@@ -69,6 +73,36 @@ function points(all: StreetProps[], kind: "trees" | "hydrants" | "kerbCars"): { 
 }
 
 describe("street props along a road", () => {
+  it("keeps one foliage shade on both sides across chunks, reversal and a new junction", () => {
+    function shades(net: RoadNet, z: number) {
+      const rows = new Set<number>();
+      let chunks = 0;
+      for (const { trees } of allProps(net)) {
+        let found = false;
+        for (let i = 0; i < trees.data.length; i += DECOR_STRIDE) {
+          // Exclude the side street at the junction.
+          if (Math.abs((trees.data[i + 2] ?? 0) - z) > 16 || Math.abs((trees.data[i] ?? 0) - 4400) < 20) continue;
+          rows.add(Math.min(2, Math.floor((trees.data[i + 5] ?? 0) * 3)));
+          found = true;
+        }
+        if (found) chunks++;
+      }
+      expect(chunks).toBeGreaterThan(1);
+      expect(rows.size).toBe(1);
+      return rows;
+    }
+    const before = shades(city([[[4150, 4450], [4650, 4450], "avenue"]]), 4450);
+    expect(shades(city([[[4650, 4450], [4150, 4450], "avenue"]]), 4450)).toEqual(before);
+    const split = cityState([
+      [[4150, 4450], [4650, 4450], "avenue"],
+      [[4400, 4450], [4400, 4600]],
+    ]);
+    expect(shades(split.roads, 4450)).toEqual(before);
+    const loaded = deserialize(serialize(split)).state;
+    expect(allProps(loaded.roads).map((p) => p.trees)).toEqual(allProps(split.roads).map((p) => p.trees));
+    expect(shades(city([[[4150, 4600], [4650, 4600], "avenue"]]), 4600)).not.toEqual(before);
+  });
+
   it("line a street on both sidewalks, trees, hydrants and none along a kerb with no room beside the traffic", () => {
     const net = city([[[4150, 4450], [4450, 4450]]]);
     const all = allProps(net);
