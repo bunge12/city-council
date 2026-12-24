@@ -403,7 +403,8 @@ export interface TripPopsMessage {
 
 /**
  * The answer to an `AskTripPopsManyMessage`: `tripPopsMany` on the sim's
- * state at `tick`, between two steps, or why it could not be asked.
+ * state at `tick`, between two steps, or why it could not be asked. Each
+ * pair's trucks, their buildings and loads, since M5.7-15 (protocol version 50).
  */
 export interface TripPopsManyMessage {
   v: typeof PROTOCOL_VERSION;

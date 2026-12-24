@@ -7,7 +7,7 @@
 // ahead.
 import { describe, expect, it } from "vitest";
 import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
-import { drivenCars, generator, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
+import { drawnVehicles, drivenCars, generator, pairTrucks, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, freshJunctionFields, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
 import { CARS, CAR_COUNTS } from "../src/render/config";
@@ -44,7 +44,16 @@ describe("picking pairs by their cars", () => {
     expect(drivenCars(pairs, 3)).toBe(0);
   });
 
-  it("draws pairs in proportion to their cars", () => {
+  it("counts a pair's trucks, all of an import's or an export's, and none for a trip inside one zone (M5.7-15)", () => {
+    expect(pairTrucks({ origin: [1], destination: [OUTSIDE_DESTINATION + 2], cars: [9], freight: [9] }, 0)).toBe(9);
+    expect(pairTrucks({ origin: [OUTSIDE_DESTINATION], destination: [3], cars: [5], freight: [5] }, 0)).toBe(5);
+    expect(pairTrucks({ origin: [3], destination: [3], cars: [5], freight: [2] }, 0)).toBe(0);
+    expect(pairTrucks(pairs, 3)).toBe(4);
+    expect(drawnVehicles(pairs, 3)).toBe(4);
+    expect(drawnVehicles({ origin: [1], destination: [2], cars: [12], freight: [3] }, 0)).toBe(12);
+  });
+
+  it("draws pairs in proportion to the vehicles drawn for them, pops' cars and trucks", () => {
     const random = generator(7);
     const hits = [0, 0, 0, 0, 0];
     const draws = 40_000;
@@ -52,17 +61,17 @@ describe("picking pairs by their cars", () => {
       const [i] = pickPairs(pairs, 1, random);
       hits[i ?? 0] = (hits[i ?? 0] ?? 0) + 1;
     }
-    // 30, 10 and 60 of 100 driven cars; the same-zone and freight-only pairs never.
+    // 30, 10, 4 trucks and 60 of 104 vehicles; the same-zone pair never.
     expect(hits[1]).toBe(0);
-    expect(hits[3]).toBe(0);
-    expect((hits[0] ?? 0) / draws).toBeCloseTo(0.3, 1);
-    expect((hits[2] ?? 0) / draws).toBeCloseTo(0.1, 1);
-    expect((hits[4] ?? 0) / draws).toBeCloseTo(0.6, 1);
+    expect((hits[0] ?? 0) / draws).toBeCloseTo(30 / 104, 1);
+    expect((hits[2] ?? 0) / draws).toBeCloseTo(10 / 104, 1);
+    expect((hits[3] ?? 0) / draws).toBeCloseTo(4 / 104, 1);
+    expect((hits[4] ?? 0) / draws).toBeCloseTo(60 / 104, 1);
   });
 
-  it("draws each pair once, and no more pairs than have cars", () => {
+  it("draws each pair once, and no more pairs than have vehicles", () => {
     const picked = pickPairs(pairs, 10, generator(1));
-    expect([...picked].sort()).toEqual([0, 2, 4]);
+    expect([...picked].sort()).toEqual([0, 2, 3, 4]);
   });
 
   it("repeats a run from the same seed", () => {

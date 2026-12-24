@@ -1,7 +1,7 @@
-import { TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
+import { LOAD_MATERIALS, TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
 import type { MouseEvent } from "react";
 import { useServices } from "./hooks";
-import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
+import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd } from "./store";
 
 // The car panel (M5-19, PRD "What the player sees" under M5): who is in a
 // clicked car (M5-28: a house's household, or one of a denser home's block
@@ -19,6 +19,11 @@ import { showCar, useCarPanel, type CarCard, type CarProgress } from "./store";
 // and red at the destination, as the dots by their names here (#619, drawn
 // by main.ts). A button clicked with the mouse lets go of focus, so Space
 // still pauses and resumes the game rather than pressing it again.
+//
+// A truck (M5.7-15) gets the same panel titled Truck: what it carries, raw
+// materials or goods, and where from and where to, an outside connection
+// named as the map edge it is on. It stands for no pop, so it has no Who
+// row and no home. Follow works as for a car.
 
 /** A click from the mouse leaves no focus on its button, so Space goes to the game (#619). A key press keeps focus there. */
 export function releaseFocus(e: MouseEvent<HTMLElement>): void {
@@ -37,16 +42,46 @@ export function goingLabel(trip: number): string {
   return "Driving to work";
 }
 
-/** One end of a trip: the building, its name, and whether it is the home or the workplace or shop. */
+/** One end of a trip: the building, its name, and whether it is the home or the workplace or shop, or a truck's end; a truck's end with no building is the point `at`. */
 export interface TripEnd {
   building: number;
   name: string;
-  role: "home" | "place";
+  role: "home" | "place" | "from" | "to";
   label: string;
+  at?: { x: number; z: number } | null;
 }
 
-/** Where `car`'s trip starts and ends: home to the workplace or shop, or the workplace to home on the way back. */
+/** A truck's load in words (M5.7-15): the sim's `LOAD_MATERIALS` or `LOAD_GOODS`. */
+export function loadLabel(load: number): string {
+  return load === LOAD_MATERIALS ? "Raw materials" : "Goods";
+}
+
+/** Where a truck is going (M5.7-15): in from a map edge, out to one, or across the city. */
+export function truckGoingLabel(load: number, fromEdge: boolean, toEdge: boolean): string {
+  const what = load === LOAD_MATERIALS ? "raw materials" : "goods";
+  if (fromEdge) return `Bringing ${what} into the city`;
+  if (toEdge) return `Taking ${what} out of the city`;
+  return `Delivering ${what}`;
+}
+
+/** The map edge nearest (x, z) on a map `size` metres a side, as the truck card names an outside connection: "North map edge". North is toward z 0. */
+export function mapEdgeName(x: number, z: number, size: number): string {
+  const edges: [number, string][] = [
+    [z, "North"],
+    [size - x, "East"],
+    [size - z, "South"],
+    [x, "West"],
+  ];
+  edges.sort((a, b) => a[0] - b[0]);
+  return `${edges[0]?.[1] ?? "North"} map edge`;
+}
+
+/** Where `car`'s trip starts and ends: home to the workplace or shop, or the workplace to home on the way back; a truck's from where it leaves to where it goes. */
 export function tripEnds(car: CarCard): { origin: TripEnd; destination: TripEnd } {
+  if (car.freight) {
+    const end = (e: FreightEnd, role: "from" | "to"): TripEnd => ({ building: e.building, name: e.name, role, label: role === "from" ? "From" : "To", at: e.at });
+    return { origin: end(car.freight.from, "from"), destination: end(car.freight.to, "to") };
+  }
   const home: TripEnd = { building: car.home, name: car.homeName, role: "home", label: "Home" };
   const place: TripEnd = { building: car.place, name: car.placeName, role: "place", label: placeLabel(car.trip) };
   return car.trip === TRIP_HOME ? { origin: place, destination: home } : { origin: home, destination: place };
@@ -81,7 +116,7 @@ export function whoLabel(car: Pick<CarCard, "size" | "trip" | "homeDensity">): s
 }
 
 function End({ id, end }: { id: string; end: TripEnd }) {
-  const { showBuilding } = useServices();
+  const { showBuilding, showPlace } = useServices();
   return (
     <dd>
       <button
@@ -93,7 +128,9 @@ function End({ id, end }: { id: string; end: TripEnd }) {
         title={`Go to ${end.name}`}
         onClick={(e) => {
           releaseFocus(e);
-          showBuilding(end.building);
+          // A truck's end at a map edge has no building: the camera goes to its point.
+          if (end.building < 0 && end.at) showPlace(end.at.x, end.at.z, 300);
+          else showBuilding(end.building);
         }}
       >
         <span className={`car-place-dot ${id}-dot`} aria-hidden="true" />
@@ -120,10 +157,19 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
   const { origin, destination } = tripEnds(car);
   return (
     <dl>
-      <dt>Who</dt>
-      <dd id="car-pop" data-pop={String(car.pop)} data-home-density={car.homeDensity === null ? "" : String(car.homeDensity)}>
-        {whoLabel(car)}
-      </dd>
+      {car.freight ? (
+        <>
+          <dt>Carries</dt>
+          <dd id="car-load">{car.freight.load}</dd>
+        </>
+      ) : (
+        <>
+          <dt>Who</dt>
+          <dd id="car-pop" data-pop={String(car.pop)} data-home-density={car.homeDensity === null ? "" : String(car.homeDensity)}>
+            {whoLabel(car)}
+          </dd>
+        </>
+      )}
       <dt>Going</dt>
       <dd id="car-going">{car.going}</dd>
       <dt>Origin</dt>
@@ -140,9 +186,9 @@ export function CarPanel() {
   const { car, following, arrived, progress } = useCarPanel();
   if (!car) return null;
   return (
-    <div className="panel car-panel" id="car-panel" role="dialog" aria-label="Car" data-car={String(car.id)} data-following={String(following)} data-arrived={String(arrived)}>
+    <div className="panel car-panel" id="car-panel" role="dialog" aria-label={car.freight ? "Truck" : "Car"} data-car={String(car.id)} data-truck={String(car.freight !== null)} data-following={String(following)} data-arrived={String(arrived)}>
       <div className="stats-title">
-        <h2>Car</h2>
+        <h2>{car.freight ? "Truck" : "Car"}</h2>
         <button type="button" className="stats-close" aria-label="Close the car panel" onClick={() => showCar(null)}>
           ×
         </button>
