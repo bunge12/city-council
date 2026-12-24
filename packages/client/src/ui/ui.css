@@ -2775,3 +2775,53 @@ kbd {
   white-space: nowrap;
   font-weight: var(--weight-strong);
 }
+
+/* The trade panel (M5.7-17): a day's raw materials and goods, in truck loads. It fits the column's 360px, its headings wrapping. */
+.trade-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#ui .trade-close {
+  padding: 0 8px;
+  line-height: 1.4;
+}
+
+.trade-note {
+  margin: 6px 0;
+  font-weight: var(--weight-strong);
+}
+
+.trade-table {
+  width: 100%;
+  font-size: var(--text-sm);
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.trade-table th,
+.trade-table td {
+  padding: 3px 4px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.trade-table th[scope="row"] {
+  text-align: left;
+}
+
+.trade-table thead th {
+  vertical-align: bottom;
+  white-space: normal;
+  color: var(--ink-soft);
+  font-weight: var(--weight-regular);
+  border-bottom: 1px solid var(--line);
+}
+
+.trade-graphs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}

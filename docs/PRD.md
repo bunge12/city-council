@@ -2314,8 +2314,9 @@ No forklifts or other animated yard machines. They would need work on every fram
 
 #### What the player sees
 
-- A factory's readout says where its raw materials come from and the share imported. A shop's says the same for goods.
-- A trade panel gives a day's raw materials and goods: made, used, imported and exported.
+- A factory's readout says where its raw materials come from and the share imported. A shop's says the same for goods. A materials plant's says where its raw materials go: to the city's factories, exported, or unsold. The figures are the building's traffic zone's, so the line says "this area", as in "Goods in this area: 25% from the city, 75% imported". Where the area's road reaches no outside connection the line gives the share unmet in place of imported (M5.7-17).
+- A trade panel gives a day's raw materials and goods: made, used, imported and exported, in truck loads, with the share imported of each. No dollars: money is in the budget panel and the tax readout. A city where nothing comes in or goes out but some need is unmet says that no road reaches an outside connection, and its columns give unmet and unsold. A Trade button beside Stats in the top bar opens it. The building readout follows the pointer and takes no clicks, so its "link" is a line saying a click opens the panel, and a click on a factory, a shop or a plant with no tool on does (M5.7-17).
+- The statistics panel graphs the share of raw materials and of goods imported each month, under Trade.
 - The traffic overlay already counts freight, so inbound freight shows on the highway stubs.
 
 #### Traffic that settles and queues

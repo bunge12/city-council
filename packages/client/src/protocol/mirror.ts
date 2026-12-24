@@ -64,6 +64,9 @@ import {
   buildingTaxPerYear,
   buildingFreightDelay,
   buildingImportCut,
+  buildingTrafficZone,
+  NO_ZONE,
+  TRADE_FIGURES,
   type BuildingGround,
   type UpgradePlan,
   type Refusal,
@@ -770,6 +773,21 @@ export class SimMirror {
    */
   buildingImportCut(id: number): number {
     return this.current ? buildingImportCut(this.current, id, this.filledIn) : 0;
+  }
+
+  /**
+   * The daily balance's figures of building `id`'s traffic zone (M5.7-17),
+   * `TRADE_FIGURES` of them, as a view into the copy's: null before the
+   * first balance lands, and undefined before the first snapshot or for a
+   * building in no zone. For the readout's supply line.
+   */
+  buildingTrade(id: number): Float64Array | null | undefined {
+    const s = this.current;
+    if (!s) return undefined;
+    if (s.traffic.trade.length === 0) return null;
+    const zone = buildingTrafficZone(s, id);
+    if (zone === NO_ZONE) return undefined;
+    return s.traffic.trade.subarray(zone * TRADE_FIGURES, (zone + 1) * TRADE_FIGURES);
   }
 
   /**
