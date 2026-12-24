@@ -8,6 +8,7 @@ import {
   LEVEL_BRIDGE,
   LEVEL_VIADUCT,
   LEVEL_ELEVATED_1,
+  levelOffset,
   ROAD_LEVELS,
   ROAD_TYPES,
   ROAD_WIDTH_CLASSES,
@@ -602,6 +603,20 @@ describe("chunks", () => {
         [[x, z], [x + 150, z + 100], "highwayRamp", undefined, "elevated1", "ground"],
         // One joining from the south-west 48 m on, whose gore would overlap it: both get the usual junction.
         [[x - 102, z + 100], [x + 48, z], "highwayRamp", undefined, "ground", "elevated1"],
+      ],
+      unlockMilestone("highways") + 1,
+    );
+  });
+
+  it("rebuild a ramp held level near its top by a road that comes to leave its side there", () => {
+    // The slope's top is inside the gore and its foot in the next chunk; the road leaving its side is built last.
+    const [x, z] = [4418, 4500];
+    expect(chunkAt(x + 80, z)).not.toBe(chunkAt(x + 83, z));
+    expectDeltasRebuild(
+      [
+        [[x - 150, z], [x, z], "highwayOneWay", undefined, "elevated1"],
+        [[x, z], [x + 83, z], "highwayOneWay", undefined, "elevated1", "ground"],
+        [[x, z], [x + 150, z + 71], "highwayRamp", undefined, "elevated1"],
       ],
       unlockMilestone("highways") + 1,
     );
@@ -1912,6 +1927,43 @@ describe("a ramp leaving a highway along its length", () => {
     }
     expect(near).toBe(0);
     expectTiled(net, x - 20, z - 20, x + 60, z + 40, 0.5);
+  });
+
+  it("keeps a ramp level while a road leaves its side, with no wall between the two, then takes it down to the ground", () => {
+    // The sim takes the ramp down as steeply as it may at its far end, so its slope starts 7 m and 13 m from the node, inside the gore.
+    for (const length of [54, 60]) {
+      const state = createBareState(SEED);
+      creditMilestones(state, unlockMilestone("highways") + 1);
+      fundCity(state, 1_000_000_000);
+      build(state, [x - 150, z], [x, z], "highwayOneWay", undefined, "elevated1");
+      build(state, [x, z], [x + length, z], "highwayRamp", undefined, "elevated1", "ground");
+      build(state, [x, z], [x + 150, z + 100], "highwayRamp", undefined, "elevated1");
+      const net = state.roads;
+      const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+      const gores = junctionAt(net, node)?.gores ?? [];
+      expect(gores).toHaveLength(1);
+      const end = gores[0]?.open[1] ?? 0;
+      const ramp = [...Array(net.segFlags.length).keys()].find((q) => net.segLevelA[q] !== net.segLevelB[q]) ?? -1;
+      const f = segPath(net, ramp);
+      const start = f.ax - x;
+      expect(end).toBeGreaterThan(start + 5);
+      const deckAt = roadHeightAlong(net, terrain, f, bridgeDeckLevel(terrain.waterLevel));
+      const lift = (t: number) => {
+        const p = f.point(t);
+        return deckAt(t) - heightAt(terrain, p.x, p.z);
+      };
+      for (let t = 0; t <= end - start; t += 1) expect(lift(t)).toBeCloseTo(levelOffset(LEVEL_ELEVATED_1), 5);
+      expect(lift(f.length)).toBeCloseTo(0, 5);
+      for (let t = 1; t <= f.length; t += 1) expect(lift(t - 1) - lift(t)).toBeLessThanOrEqual(ROADS.gores.maxGrade + 1e-6);
+      // No concrete between the two decks: nothing upright in the wall's colour along the kerb they share, clear of the opening's ends.
+      const concrete = linearRgb(ROADS.bridges.railing);
+      const { positions, normals, colors } = buildRoadChunk(net, terrain, chunkAt(x + end / 2, z + 6), [...Array(net.segFlags.length).keys()], [node]).surface;
+      let walls = 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        if (Math.abs(normals[i + 1] ?? 0) < 0.1 && Math.abs((positions[i + 2] ?? 0) - (z + f.half)) < 0.05 && (positions[i] ?? 0) > x + 1 && (positions[i] ?? 0) < x + end - 1 && concrete.every((c, k) => Math.abs((colors[i + k] ?? 0) - c) < 1e-6)) walls++;
+      }
+      expect(walls).toBe(0);
+    }
   });
 
   it("colours a road type of the player's own as the built-in type of its kind", () => {

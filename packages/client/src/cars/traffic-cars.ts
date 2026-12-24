@@ -1350,7 +1350,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!terrain) return false;
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return false;
     // Where it comes into view: anywhere in it while the view fills, then at its edge.
     const r2 = radius * radius;
@@ -1489,7 +1489,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!terrain || pieces.length === 0) return "none";
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return "none";
     // The metres along the path on the queue's way in view; its first, where the way starts.
     const r2 = radius * radius;
