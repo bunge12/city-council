@@ -28,10 +28,13 @@
 // Only add, subtract, multiply, divide and compare (CLAUDE.md rule 6), in
 // segment id order, so every machine gets the same factor to the bit.
 
-import { NETWORK_ROAD, SEG_ALIVE } from "../roads/network";
+import { NETWORK_ROAD, SEG_ALIVE, isNode } from "../roads/network";
 import { roadTypesOf, type HasRoadTypes } from "../roads/types";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { BACKWARD, FORWARD, directionLanes } from "./traffic";
+import { BACKWARD, FORWARD, TRAFFIC_PERIODS, directionLanes, type TrafficState } from "./traffic";
+import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
+import type { RoadNetwork } from "../roads/network";
+import type { JunctionType } from "./balance";
 
 /**
  * The factor on a junction's seconds at `load`, its volume over capacity
@@ -190,4 +193,25 @@ export function addJunctionLoad(
       if (add > 0) basis[2 * seg + 1] = (basis[2 * seg + 1] as number) + add;
     }
   }
+}
+
+/** A junction's delay in a period, as the next day's routing prices it (M5.7-11): its type's flat seconds, the factor its load gives, and the two multiplied. */
+export interface JunctionDelay {
+  type: Exclude<JunctionType, "none">;
+  flat: number;
+  factor: number;
+  seconds: number;
+}
+
+/**
+ * The delay at `node` in `period`, for a readout, or null where the node is
+ * no junction. The factor is the one the last landing left, 1 before any.
+ */
+export function junctionDelayAt(state: { roads: RoadNetwork; traffic: Pick<TrafficState, "junctionFactor"> }, node: number, period: number): JunctionDelay | null {
+  if (!isNode(state.roads, node)) return null;
+  const type = junctionTypeOf(state.roads, node);
+  if (type === "none") return null;
+  const flat = junctionDelaySeconds(type);
+  const factor = factorAt(state.traffic.junctionFactor, node, TRAFFIC_PERIODS, period);
+  return { type, flat, factor, seconds: flat * factor };
 }

@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { TIME_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, generateTerrain, heightAt } from "../packages/sim/src/index";
+import { TIME_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, generateTerrain, heightAt, isRoadSegment, junctionDelayAt, type SimState } from "../packages/sim/src/index";
 import { TRAFFIC_SCALE } from "../packages/client/src/render/config";
 import { frameTime } from "./measure";
 import { frames, openCity } from "./helpers";
@@ -465,4 +465,94 @@ test("the bottleneck list finds the overloaded avenue first, moves the camera to
   await page.keyboard.press("Digit7");
   await expect(list).toHaveCount(0);
   await testInfo.attach("bottleneck list drawn up, ms", { body: JSON.stringify({ ms }), contentType: "application/json" });
+});
+
+/** The road segment at `node` it is drawn longest along, and the point `along` metres from the node toward its other end. */
+function pointNear(state: SimState, node: number, along: number): { x: number; z: number } {
+  const r = state.roads;
+  let best = -1;
+  let longest = 0;
+  for (let seg = 0; seg < r.segFlags.length; seg++) {
+    if (!isRoadSegment(r, seg) || (r.segA[seg] !== node && r.segB[seg] !== node)) continue;
+    const other = r.segA[seg] === node ? (r.segB[seg] as number) : (r.segA[seg] as number);
+    const length = Math.hypot((r.nodeX[other] ?? 0) - (r.nodeX[node] ?? 0), (r.nodeZ[other] ?? 0) - (r.nodeZ[node] ?? 0));
+    if (length > longest) {
+      longest = length;
+      best = other;
+    }
+  }
+  // Past `along` and the junction's reach at the far end.
+  expect(longest).toBeGreaterThan(along + TRAFFIC_SCALE.junctionReach);
+  const x = r.nodeX[node] ?? 0;
+  const z = r.nodeZ[node] ?? 0;
+  const t = along / longest;
+  return { x: x + ((r.nodeX[best] ?? 0) - x) * t, z: z + ((r.nodeZ[best] ?? 0) - z) * t };
+}
+
+// M5.7-11: a junction's delay grows with the load entering it, and the
+// readout near a junction gives its delay in the period shown. The busiest
+// junction in the traffic town is the signals where the link avenue meets
+// the offices' grid; a junction in the towers nobody queues at is as quiet
+// as its flat delay.
+test("the readout near a junction gives its delay in the period shown, longer at a busy signal than at a quiet junction", async ({ page }, testInfo) => {
+  const { bytes, state } = trafficTownFile();
+  const junctions: { node: number; type: string; factor: number }[] = [];
+  for (let node = 0; node < state.roads.nodeFlags.length; node++) {
+    const delay = junctionDelayAt(state, node, 0);
+    if (delay) junctions.push({ node, type: delay.type, factor: delay.factor });
+  }
+  junctions.sort((a, b) => b.factor - a.factor || a.node - b.node);
+  const busy = junctions[0] as (typeof junctions)[number];
+  // The town as Node grew it: the busiest junction is a signal well past its quiet delay; some junction has none of the load.
+  expect(busy.type).toBe("signals");
+  expect(busy.factor).toBeGreaterThan(2);
+  const quiet = junctions.find((j) => j.factor === 1 && Math.abs((state.roads.nodeZ[j.node] ?? 0) - (state.roads.nodeZ[busy.node] ?? 0)) < 1200);
+  expect(quiet).toBeDefined();
+  await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Traffic town", timeout: 120_000 });
+  const before = await page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1));
+  await page.evaluate((steps) => window.cityCouncil.advance(steps), TIME_BALANCE.ticksPerDay);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset["trafficFrom"] ?? -1))).toBeGreaterThan(before);
+  await page.keyboard.press("Digit7");
+  await expect(page.locator("#traffic-legend")).toBeVisible();
+  const readout = page.locator("#traffic-readout");
+
+  // Near the busy signal: its delay in the morning peak, more than its quiet seconds by the factor the copy holds.
+  const near = pointNear(state, busy.node, 8);
+  await look(page, near.x, near.z, 260);
+  let at = await screen(page, near.x, near.z);
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  await expect(readout).toHaveAttribute("data-junction", String(busy.node));
+  await expect(readout).toHaveAttribute("data-junction-type", "signals");
+  await expect(readout).toContainText("Signals, morning peak");
+  const seconds = Number(await readout.getAttribute("data-seconds"));
+  const flat = Number(await readout.getAttribute("data-flat"));
+  const factor = Number(await readout.getAttribute("data-factor"));
+  expect(factor).toBeGreaterThan(1.5);
+  expect(seconds).toBeCloseTo(flat * factor, 9);
+  await expect(readout).toContainText(`Adds ${Math.round(seconds)} seconds to each trip through it`);
+  await attach(page, testInfo, "8 the readout near the busy signal, morning peak");
+
+  // The evening peak gives the evening's factor for the same junction.
+  await page.locator("#traffic-period-2").click();
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  await expect(readout).toContainText("Signals, evening peak");
+  await expect(readout).toHaveAttribute("data-junction", String(busy.node));
+
+  // Further along the same road, out of the junction's reach, the readout is the road's again.
+  const along = pointNear(state, busy.node, 60);
+  at = await screen(page, along.x, along.z);
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  await expect(readout).not.toHaveAttribute("data-junction", /./);
+  await expect(readout).toHaveAttribute("data-segment", /\d+/);
+
+  // Near a quiet junction, in the morning: its flat delay.
+  await page.locator("#traffic-period-0").click();
+  const calm = pointNear(state, (quiet as (typeof junctions)[number]).node, 8);
+  await look(page, calm.x, calm.z, 260);
+  at = await screen(page, calm.x, calm.z);
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  await expect(readout).toHaveAttribute("data-junction", String(quiet?.node));
+  expect(Number(await readout.getAttribute("data-factor"))).toBeLessThan(1.05);
+  await expect(readout).toContainText(`Adds ${Math.round(Number(await readout.getAttribute("data-flat")))} seconds to each trip through it`);
+  await attach(page, testInfo, "9 the readout near a quiet junction, morning peak");
 });
