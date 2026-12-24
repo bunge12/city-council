@@ -2023,7 +2023,7 @@ export const TRAFFIC_SCALE = {
   /**
    * The readout names the junction at a road's end, with its delay in the
    * period shown (M5.7-11), while the pointer is within this many metres of
-   * it, and the road otherwise.
+   * it and within a quarter of the road's length, and the road otherwise.
    */
   junctionReach: 20,
 } as const;

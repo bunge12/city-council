@@ -23,7 +23,7 @@ function segBetween(state: SimState, a: number, b: number): number {
 }
 
 /** An avenue crossing a street at (5600, 1200), and a bend of two streets at (5600, 1500), which is no junction. */
-function crossing() {
+function crossing(eastEnd = 5800) {
   const state = createState(2026);
   let seq = 0;
   const build = (from: [number, number], to: [number, number], type: string) => {
@@ -32,13 +32,13 @@ function crossing() {
     step(state);
   };
   build([5400, 1200], [5600, 1200], "avenue");
-  build([5600, 1200], [5800, 1200], "avenue");
+  build([5600, 1200], [eastEnd, 1200], "avenue");
   build([5600, 1000], [5600, 1200], "street");
   build([5600, 1200], [5600, 1500], "street");
   build([5600, 1500], [5800, 1500], "street");
   const centre = nodeAt(state, 5600, 1200);
   const bend = nodeAt(state, 5600, 1500);
-  return { state, centre, east: segBetween(state, centre, nodeAt(state, 5800, 1200)), south: segBetween(state, centre, bend) };
+  return { state, centre, east: segBetween(state, centre, nodeAt(state, eastEnd, 1200)), south: segBetween(state, centre, bend) };
 }
 
 describe("the junction under the pointer with the traffic overlay on (M5.7-11)", () => {
@@ -48,6 +48,10 @@ describe("the junction under the pointer with the traffic overlay on (M5.7-11)",
     expect(junctionUnder(state, east, 5610, 1200, MORNING_PEAK)).toEqual({ node: centre, delay: { type: "signals", flat: SIGNALS, factor: 1, seconds: SIGNALS } });
     // Out of reach, the road's.
     expect(junctionUnder(state, east, 5600 + TRAFFIC_SCALE.junctionReach + 1, 1200, MORNING_PEAK)).toBeNull();
+    // On a short road, within a quarter of its length only, so its middle gives the road.
+    const short = crossing(5640);
+    expect(junctionUnder(short.state, short.east, 5609, 1200, MORNING_PEAK)?.node).toBe(short.centre);
+    expect(junctionUnder(short.state, short.east, 5620, 1200, MORNING_PEAK)).toBeNull();
     // A bend of two roads is no junction.
     expect(junctionUnder(state, south, 5600, 1495, MORNING_PEAK)).toBeNull();
     // A landed factor of 2.5 in the morning, read in the morning only.
@@ -61,5 +65,7 @@ describe("the junction under the pointer with the traffic overlay on (M5.7-11)",
   it("gives the delay in whole seconds a car, against the flat delay", () => {
     expect(junctionLines({ type: "signals", flat: 15, factor: 3.94, seconds: 59.1 })).toEqual(["59 s a car", "3.9 times the 15 s when quiet"]);
     expect(junctionLines({ type: "priority", flat: 6, factor: 1.01, seconds: 6.06 })).toEqual(["6 s a car", "The same as when quiet"]);
+    // Not "the same" under a number of seconds that is not.
+    expect(junctionLines({ type: "signals", flat: 15, factor: 1.04, seconds: 15.6 })).toEqual(["16 s a car", "1.0 times the 15 s when quiet"]);
   });
 });

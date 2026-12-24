@@ -190,7 +190,7 @@ const JUNCTION_NAMES: Record<JunctionDelay["type"], string> = { merge: "Merge", 
 export function junctionLines(delay: JunctionDelay): [string, string] {
   const seconds = `${Math.round(delay.seconds)} s a car`;
   const flat = `${Math.round(delay.flat)} s`;
-  if (delay.factor < 1.05) return [seconds, "The same as when quiet"];
+  if (Math.round(delay.seconds) === Math.round(delay.flat)) return [seconds, "The same as when quiet"];
   return [seconds, `${delay.factor.toFixed(1)} times the ${flat} when quiet`];
 }
 

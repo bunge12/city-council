@@ -481,6 +481,8 @@ function pointNear(state: SimState, node: number, along: number): { x: number; z
       best = other;
     }
   }
+  // Past `along` and the junction's reach at the far end.
+  expect(longest).toBeGreaterThan(along + TRAFFIC_SCALE.junctionReach);
   const x = r.nodeX[node] ?? 0;
   const z = r.nodeZ[node] ?? 0;
   const t = along / longest;
