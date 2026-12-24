@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noJunctionFactors, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -340,6 +340,21 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // already: taken out, they go back at the end, where a city made today
   // holds them.
   55: (old) => ({ ...old, version: 56, traffic: { ...withoutKeys(old["traffic"], ["blendAge", "blendFrom"]), ...noBlendAge() } }),
+  // Version 57 (M5.7-11, #953) makes a junction's delay grow with the load
+  // entering it. The traffic gains each node's factor on its junction's
+  // delay in each period, and the factors the last pass routed on, both
+  // empty, which read 1: a city saved before routes its next job on each
+  // type's flat seconds, as every job before did, and its first landing
+  // works the factors out. An assignment in flight, whose output a save
+  // stores, gives none and leaves the periods it routed at 1. As at
+  // version 56, a migration before it ran today's `createTraffic`, which
+  // holds them already: taken out, they go back at the end.
+  56: (old) => ({
+    ...old,
+    version: 57,
+    traffic: { ...withoutKeys(old["traffic"], ["junctionFactor", "routedFactor"]), ...noJunctionFactors() },
+    jobs: jobsWithFactors(old["jobs"]),
+  }),
 };
 
 /**
@@ -397,6 +412,18 @@ export function jobsWithTrade(value: unknown): unknown {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
     return { ...j, output: { ...(j.output as object), ...noTradeFigures() } };
+  });
+  return { ...jobs, flight };
+}
+
+/** Version 56 jobs with each assignment in flight's output given no junction factors (M5.7-11), which land as 1. */
+export function jobsWithFactors(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, ["junctionFactor"]), junctionFactor: new Float64Array(0) } };
   });
   return { ...jobs, flight };
 }

@@ -11,9 +11,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloneState } from "../src/state";
 import { deserialize, hashState, serialize, step, type SimState } from "../src/index";
-import { applyAssignment, assignmentRoutes, landingBasis, type AssignmentOutput } from "../src/traffic/assign";
+import { applyAssignment, assignmentRoutes, junctionDelays, landingBasis, type AssignmentOutput } from "../src/traffic/assign";
+import { factorAt } from "../src/traffic/junction-load";
 import { lastLandTick } from "../src/jobs/jobs";
-import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_DIRECTIONS, TRAFFIC_PERIODS, trafficHolds, trafficIndex, trafficWorstLoad } from "../src/traffic/traffic";
 import { ROUTING_BALANCE } from "../src/roads/routing";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES, congestedBasis, readableTravelTimes, travelRebuildSize, travelTimeTable, zoneTravelTime } from "../src/travel-times";
 import { averageCommute, recountTotals } from "../src/stats/stats";
@@ -117,10 +118,15 @@ describe("the travel table on congested times (#479)", () => {
       expect(state.travelBasis).not.toBe(basis);
       expect(state.travelLast).not.toBeNull();
       expect(readableTime(state)).toBe(before);
-      // The copy holds the morning's congested times each way, junction delays aside (#568).
+      // The copy holds the morning's congested times each way (#568), with what the load adds to the junction each way enters (#953): the table adds the delay at no load itself.
       const avenue = avenueSegment(state);
       expect(trafficHolds(state.traffic, avenue)).toBe(true);
-      for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) expect(state.travelBasis?.[2 * avenue + dir]).toBe(Math.fround(state.traffic.time[trafficIndex(avenue, MORNING_PEAK, dir)] ?? 0));
+      const delay = junctionDelays(state.roads);
+      for (let dir = 0; dir < TRAFFIC_DIRECTIONS; dir++) {
+        const entered = (dir === 0 ? state.roads.segB[avenue] : state.roads.segA[avenue]) ?? 0;
+        const loadAdds = (delay[entered] ?? 0) * (factorAt(state.traffic.junctionFactor, entered, TRAFFIC_PERIODS, MORNING_PEAK) - 1);
+        expect(state.travelBasis?.[2 * avenue + dir]).toBe(Math.fround(Math.fround(state.traffic.time[trafficIndex(avenue, MORNING_PEAK, dir)] ?? 0) + loadAdds));
+      }
       expect(trafficWorstLoad(state, avenue, MORNING_PEAK)).toBeGreaterThan(0.5);
       // Once it is ready, job matching reads the congested table: a slower drive than before the landing.
       while (state.tick < state.travelReadyAt) step(state);
@@ -179,7 +185,7 @@ describe("the travel table on congested times (#479)", () => {
       const t = mid.traffic;
       const landed = { ...mid, traffic: { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() } };
       applyAssignment(landed, job?.output as AssignmentOutput);
-      expect(landingBasis(mid)).toEqual(congestedBasis(landed));
+      expect(landingBasis(mid, junctionDelays(mid.roads))).toEqual(congestedBasis(landed));
       while (mid.tick <= last) step(mid);
       expect(mid.traffic.from).toBe(job?.start);
       expect(mid.travelBasis).toBe(basis);

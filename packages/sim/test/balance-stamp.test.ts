@@ -99,7 +99,8 @@ describe("the balance stamp", () => {
     // #956 moved it again: economy.json gained the import cuts, and demand.json's industrial bar traded `goodsNeeded` and `factoryJobsPerShopJob` for `imports`.
     // #950 moved it again: traffic.json's cars a truck takes on the road.
     // #952 moved it again: traffic.json's blend hold and floor, the share of a pass blended in once a period's figures age.
-    expect(BALANCE_STAMP).toBe("21d9a1a3c7009b43");
+    // #953 moved it again: traffic.json's curve of a junction's delay by the load entering it.
+    expect(BALANCE_STAMP).toBe("e833dc3f449c65e2");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
