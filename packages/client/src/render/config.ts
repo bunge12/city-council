@@ -558,7 +558,8 @@ export const ROADS = {
    * its lanes and railings run on, and each narrow road leaves from its
    * kerb across a gore, the space between the two kerbs. The through road
    * may bend at the node by up to `maxBend` radians, as one drawn in pieces
-   * does; past `straight` its halves are mitred, each cut back to where its
+   * does, or `maxForkBend` where narrow roads leave it there, so a ramp
+   * leaving where a highway bends still meets it from the side; past `straight` its halves are mitred, each cut back to where its
    * inner kerbs meet with a wedge filling the outside of the bend, which a
    * road of no sidewalks gets with no narrow road leaving too. A gore that
    * starts before its half's cut there is measured against that half's
@@ -569,7 +570,7 @@ export const ROADS = {
    * sine is under `minSine` would need too long a gore, and gets the usual
    * junction.
    */
-  gores: { maxBend: 0.35, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2 },
+  gores: { maxBend: 0.35, maxForkBend: 0.8, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2 },
   /**
    * Zebra crossings, on each road at a junction of three or more (issue 87).
    * Metres: the crossing starts `gap` past the junction and is `length`
