@@ -1,0 +1,193 @@
+// Junction delay that grows with load (M5.7-11, #953, PRD "Traffic that
+// settles and queues").
+//
+// A junction's delay is its type's seconds (roads/junctions.ts) times a
+// factor that rises with the load entering it, by the curve `loadFactor` in
+// traffic.json: points joined by straight lines, 1 at no load and flat past
+// the last point.
+//
+// The load entering a junction in a period is the cars' worth on every
+// direction of its road segments that drives into it, over what those
+// directions can carry in the period: their volume over capacity, weighted
+// by capacity, which is the sum of the volumes over the sum of the
+// capacities. Not the fullest of them: a signal shares its green between
+// its approaches, so a busy cross road holds up the main road too, and the
+// fullest approach alone would let one jammed side street price a whole
+// avenue's junction, and flip the price from one approach to another as
+// their loads cross. The weighted mean moves smoothly with every approach,
+// and a priority junction's or a merge's main road, which carries most of
+// the capacity, sets most of it.
+//
+// The assignment job works the factor out for each node and period it
+// routes, from the blended volumes it leaves (assign.ts), and it lands with
+// the job's last part in `TrafficState.junctionFactor`. The next job routes
+// on it, and the travel table reads the morning's. The factor the pass
+// routed on is kept beside it in `routedFactor`, for the routes the last
+// pass gave (routes.ts).
+//
+// Only add, subtract, multiply, divide and compare (CLAUDE.md rule 6), in
+// segment id order, so every machine gets the same factor to the bit.
+
+import { NETWORK_ROAD, SEG_ALIVE } from "../roads/network";
+import { roadTypesOf, type HasRoadTypes } from "../roads/types";
+import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { BACKWARD, FORWARD, directionLanes } from "./traffic";
+
+/**
+ * The factor on a junction's seconds at `load`, its volume over capacity
+ * entering it: the curve's points joined by straight lines, 1 at no load and
+ * the last point's factor past it. Read from the balance on each call, so a
+ * test may change it.
+ */
+export function loadFactor(load: number): number {
+  const { loads, factors } = TRAFFIC_BALANCE.junctions.loadFactor;
+  if (!(load > 0)) return factors[0] ?? 1;
+  for (let i = 1; i < loads.length; i++) {
+    const hi = loads[i] as number;
+    if (load > hi) continue;
+    const lo = loads[i - 1] as number;
+    const from = factors[i - 1] as number;
+    return from + ((factors[i] as number) - from) * ((load - lo) / (hi - lo));
+  }
+  return factors[factors.length - 1] ?? 1;
+}
+
+/** The roads a junction's load reads: the network or the job's copy of it. */
+export type JunctionRoads = HasRoadTypes & {
+  readonly nodeFlags: ArrayLike<number>;
+  readonly segFlags: ArrayLike<number>;
+  readonly segNetwork: ArrayLike<number>;
+  readonly segA: ArrayLike<number>;
+  readonly segB: ArrayLike<number>;
+  readonly segType: ArrayLike<number>;
+};
+
+/**
+ * By node of `roads`: the volume over capacity entering it in period
+ * `period`, the cars' worth `volumeOf(seg, dir)` gives each direction of a
+ * live road segment that drives into the node, A to B into B and B to A
+ * into A, summed over the capacity of those directions in the period. 0 at
+ * a node nothing drives into.
+ */
+export function junctionLoads(roads: JunctionRoads, period: number, volumeOf: (seg: number, dir: number) => number): Float64Array {
+  const nodes = roads.nodeFlags.length;
+  const types = roadTypesOf(roads);
+  const hours = TRAFFIC_BALANCE.periods.hours[PERIODS[period] ?? "morningPeak"];
+  // By type and direction: vehicles an hour.
+  const perHour = Float64Array.from({ length: 2 * types.length }, (_, k) => {
+    const t = types[k >> 1];
+    return t ? directionLanes(t, k & 1) * t.capacityPerLane : 0;
+  });
+  const volume = new Float64Array(nodes);
+  const capacity = new Float64Array(nodes);
+  const { segFlags, segNetwork, segA, segB, segType } = roads;
+  for (let seg = 0; seg < segFlags.length; seg++) {
+    if (((segFlags[seg] as number) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    const type = segType[seg] as number;
+    const forward = perHour[2 * type + FORWARD] ?? 0;
+    if (forward > 0) {
+      const b = segB[seg] as number;
+      volume[b] = (volume[b] as number) + volumeOf(seg, FORWARD);
+      capacity[b] = (capacity[b] as number) + forward;
+    }
+    const backward = perHour[2 * type + BACKWARD] ?? 0;
+    if (backward > 0) {
+      const a = segA[seg] as number;
+      volume[a] = (volume[a] as number) + volumeOf(seg, BACKWARD);
+      capacity[a] = (capacity[a] as number) + backward;
+    }
+  }
+  const load = new Float64Array(nodes);
+  for (let node = 0; node < nodes; node++) {
+    const c = (capacity[node] as number) * hours;
+    load[node] = c > 0 ? (volume[node] as number) / c : 0;
+  }
+  return load;
+}
+
+/**
+ * Writes the factor at each node of `roads` in period `period` into
+ * `into`, at `node * stride + offset`: `loadFactor` of `junctionLoads`.
+ */
+export function writeJunctionFactors(roads: JunctionRoads, period: number, volumeOf: (seg: number, dir: number) => number, into: Float64Array, stride: number, offset: number): void {
+  const load = junctionLoads(roads, period, volumeOf);
+  for (let node = 0; node < load.length; node++) into[node * stride + offset] = loadFactor(load[node] as number);
+}
+
+/**
+ * Steps a factor of 1 is split into where state keeps it: a factor is kept
+ * as the whole steps it is over 1, to the nearest, in 16 bits, so up to 17
+ * (`packFactor`). A step is a 4,096th, a 270th of a second on a 15 s
+ * signal: far under the route step of an eighth of a second (#477).
+ */
+export const FACTOR_STEPS = 4096;
+
+/** The most a kept factor can be over 1, in steps. */
+const MOST_STEPS = 0xffff;
+
+/** `factor` as state keeps it: the whole steps over 1, to the nearest, half a step up, 0 for 1 or under and at most 16 bits. */
+export function packFactor(factor: number): number {
+  const steps = Math.floor((factor - 1) * FACTOR_STEPS + 0.5);
+  return steps < 0 ? 0 : steps > MOST_STEPS ? MOST_STEPS : steps;
+}
+
+/**
+ * The factor at node `node` in `factors`, kept in steps (`packFactor`) by
+ * node with `stride` figures each and this one at `offset`: 1 past its end,
+ * for a node made since it was worked out, and in an empty one, a city's
+ * before any job worked it out. Exact: a step is a power of two.
+ */
+export function factorAt(factors: Uint16Array, node: number, stride: number, offset: number): number {
+  const i = node * stride + offset;
+  return i < factors.length ? 1 + (factors[i] as number) / FACTOR_STEPS : 1;
+}
+
+/**
+ * Adds to each edge of `basis`, by edge `2 * seg + dir` as the travel table
+ * reads it (travel-times.ts), the seconds the load adds to the junction it
+ * enters: its no-load `delay` times the factor less one. Live road segments
+ * only. A copy of the morning's times plus this is what the table's edges
+ * cost: the congested time, plus the delay at no load the table adds itself,
+ * plus this.
+ */
+export function addJunctionLoad(
+  basis: Float32Array,
+  roads: Pick<JunctionRoads, "segFlags" | "segNetwork" | "segA" | "segB">,
+  delay: Float64Array,
+  factors: Uint16Array,
+  stride: number,
+  offset: number,
+): void {
+  if (factors.length === 0) return;
+  // By node, what the load adds there, once; then two reads a segment. Read
+  // a segment at a time, the factors took about 0.7 ms on the 500,000 city,
+  // on every road command's step.
+  const nodes = Math.min(delay.length, Math.floor(factors.length / stride));
+  const adds = new Float64Array(nodes);
+  let any = false;
+  for (let node = 0; node < nodes; node++) {
+    const steps = factors[node * stride + offset] as number;
+    const atNoLoad = delay[node] as number;
+    if (steps === 0 || atNoLoad === 0) continue;
+    adds[node] = atNoLoad * (steps / FACTOR_STEPS);
+    any = true;
+  }
+  if (!any) return;
+  const { segFlags, segNetwork, segA, segB } = roads;
+  const segs = Math.min(segFlags.length, basis.length >> 1);
+  const alive = SEG_ALIVE;
+  const road = NETWORK_ROAD;
+  for (let seg = 0; seg < segs; seg++) {
+    if (((segFlags[seg] as number) & alive) === 0 || segNetwork[seg] !== road) continue;
+    const b = segB[seg] as number;
+    if (b < nodes) {
+      const add = adds[b] as number;
+      if (add > 0) basis[2 * seg] = (basis[2 * seg] as number) + add;
+    }
+    const a = segA[seg] as number;
+    if (a < nodes) {
+      const add = adds[a] as number;
+      if (add > 0) basis[2 * seg + 1] = (basis[2 * seg + 1] as number) + add;
+    }
+  }
+}

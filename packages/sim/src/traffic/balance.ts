@@ -123,8 +123,15 @@ export interface TrafficBalance {
   };
   /** Junction types and their delay (#488). */
   junctions: {
-    /** Seconds a car loses entering a junction of each type. */
+    /** Seconds a car loses entering a junction of each type, at no load. */
     delaySeconds: Record<DelayedJunction, SourcedValue>;
+    /**
+     * The factor on those seconds by the load entering the junction
+     * (M5.7-11): `factors[i]` at volume over capacity `loads[i]`, the loads
+     * ascending from 0, where the factor is 1, joined by straight lines and
+     * flat past the last (`loadFactor` in junction-load.ts).
+     */
+    loadFactor: Sourced & { loads: number[]; factors: number[] };
   };
 }
 
@@ -325,7 +332,35 @@ function junctionProblems(j: Record<string, unknown>): string[] {
     for (const type of DELAYED_JUNCTIONS) errors.push(...valueProblems(delays[type], RATE, `junctions.delaySeconds.${type}`));
     errors.push(...unknownKeys(delays, DELAYED_JUNCTIONS, "junctions.delaySeconds"));
   }
-  errors.push(...unknownKeys(j, ["delaySeconds"], "junctions"));
+  errors.push(...loadFactorProblems(j["loadFactor"]));
+  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor"], "junctions"));
+  return errors;
+}
+
+/**
+ * Problems with the curve of a junction's delay by its load (M5.7-11): as
+ * many factors as loads, at least two points, the loads ascending from 0,
+ * the factor 1 at 0 and never falling, so a busier junction never costs
+ * less.
+ */
+function loadFactorProblems(value: unknown): string[] {
+  const where = "junctions.loadFactor";
+  if (!isRecord(value)) return [`${where} is missing`];
+  const errors = sourceProblems(value, where);
+  const { loads, factors } = value;
+  const numbers = (list: unknown): list is number[] => Array.isArray(list) && list.every((v) => typeof v === "number" && Number.isFinite(v));
+  if (!numbers(loads) || !numbers(factors) || loads.length < 2 || loads.length !== factors.length) errors.push(`${where} must have as many loads as factors, two or more, all numbers`);
+  else {
+    if (loads[0] !== 0) errors.push(`${where}.loads must start at 0`);
+    if (factors[0] !== 1) errors.push(`${where}.factors must start at 1, no load costing a junction's own seconds`);
+    for (let i = 1; i < loads.length; i++) {
+      if (!((loads[i] as number) > (loads[i - 1] as number))) errors.push(`${where}.loads must rise from each point to the next`);
+      if (!((factors[i] as number) >= (factors[i - 1] as number))) errors.push(`${where}.factors must never fall`);
+    }
+    // State keeps a factor in 16 bits of 4,096ths over 1 (junction-load.ts).
+    if (factors.some((f) => f > 16)) errors.push(`${where}.factors must be at most 16`);
+  }
+  errors.push(...unknownKeys(value, ["loads", "factors", ...SOURCE_KEYS], where));
   return errors;
 }
 

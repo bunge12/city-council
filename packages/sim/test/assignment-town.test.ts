@@ -6,7 +6,7 @@ import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passOf, prepareAssignment, runAssignment, wayCosts } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passCosts, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
 import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf } from "../src/traffic/trips";
 import { tradeOf } from "../src/traffic/trade";
 import { tradeIndex, tradeSample } from "../src/traffic/trade-figures";
@@ -371,7 +371,7 @@ describe("routing long trips by group (#478)", () => {
     const state = cloneState(town);
     const work = prepareAssignment(assignmentInput(state, [MORNING]));
     const { cars: pass } = passOf(work);
-    const cost = wayCosts(work, work.input.time);
+    const cost = passCosts(work);
     const expected = new Float64Array(pass.length);
     let near = 0;
     let long = 0;
@@ -516,7 +516,7 @@ describe("routing long trips by group (#478)", () => {
     const north = state.connections.reduce((best, node, c) => (Math.hypot((r.nodeX[node] ?? 0) - STUB.x, (r.nodeZ[node] ?? 0) - STUB.z) < Math.hypot((r.nodeX[state.connections[best] ?? 0] ?? 0) - STUB.x, (r.nodeZ[state.connections[best] ?? 0] ?? 0) - STUB.z) ? c : best), 0);
     const d = OUTSIDE_DESTINATION + north;
     expect(nearTrip(work, o, d)).toBe(false);
-    const route = pairRoute(work, wayCosts(work, work.input.time), o, d)?.segments ?? [];
+    const route = pairRoute(work, passCosts(work), o, d)?.segments ?? [];
     expect(route.length).toBeGreaterThan(0);
     // Each segment follows the last, from one of the origin's joins to the connection's node.
     const joins = new Set(zoneJoins(work.zones, o).map((j) => j.node));

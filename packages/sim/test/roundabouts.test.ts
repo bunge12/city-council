@@ -34,7 +34,8 @@ import { findRoute, freeFlowTime, routingGraphOf } from "../src/roads/routing";
 import { addBuilding } from "../src/buildings/buildings";
 import { CELL_OPEN } from "../src/zoning/cell-index";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignPeriod, assignmentInput, countShopping, prepareAssignment, wayCosts, type AssignmentWork } from "../src/traffic/assign";
+import { applyAssignment, assignPeriod, assignmentInput, countShopping, passCosts, prepareAssignment, type AssignmentWork } from "../src/traffic/assign";
+import { factorAt } from "../src/traffic/junction-load";
 import { FORWARD, TRAFFIC_PERIODS, trafficCapacity, trafficVolume } from "../src/traffic/traffic";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
@@ -458,11 +459,11 @@ function ringed(): { state: SimState; west: number; east: number; ring: number[]
   return { state, west: ends[2] as number, east: ends[0] as number, ring };
 }
 
-/** The time the assignment's search gives a car from the west zone to the east end, in route steps, as state's congested times stand. */
+/** The time the assignment's search gives a car from the west zone to the east end, in route steps, as state's congested times and the factors on its junctions' delays stand (#953). */
 function tripTime(state: SimState, east: number): number {
   const from = trafficZoneAt(W.x, W.z);
   const work = workOn(state, commutes(onePair(from, trafficZoneAt(E.x, E.z), 1)));
-  work.search.run(work.input, work.rows, wayCosts(work, work.input.time), work.zones, from, [trafficZoneAt(E.x, E.z)]);
+  work.search.run(work.input, work.rows, passCosts(work), work.zones, from, [trafficZoneAt(E.x, E.z)]);
   return work.search.timeTo(east);
 }
 
@@ -491,5 +492,8 @@ describe("a ring in the assignment, against the signals it replaces", () => {
     for (const seg of used) expect(trafficVolume(round.state, seg, MORNING, FORWARD)).toBeGreaterThan(ringCapacity);
     for (const seg of round.ring.slice(0, 4)) expect(trafficVolume(round.state, seg, MORNING, FORWARD)).toBe(0);
     expect(tripTime(round.state, round.east)).toBeGreaterThan(tripTime(lights.state, lights.east));
+    // The signals cost more than their flat seconds under that load (#953), and the ring is still the slower.
+    const centre = lights.state.roads.segB[0] as number;
+    expect(factorAt(lights.state.traffic.junctionFactor, centre, P, MORNING)).toBeGreaterThan(1.1);
   });
 });
