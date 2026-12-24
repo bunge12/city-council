@@ -7,22 +7,22 @@ name: Perf and evidence
 # bound by how fast a runner draws in software, so on a pull request they
 # report and never block a merge.
 #
-# They run nightly on main, and on a pull request that touches
-# packages/client/src/render/ or carries the `perf` or `evidence` label. A
-# rendering pull request then gets a table of its frame times next to
-# main's newest nightly figures in the job summary, before it merges
-# (scripts/perf-table.mjs). A draft pull request runs them only under a
-# label, and marking it ready for review starts the run (issue #787): from 9
-# to 14 December 2026, 12,057 of the 15,053 runner-minutes these runs took
-# on pull requests went to drafts, a quarter of all the minutes CI used,
-# while jobs waited up to 162 minutes for one of the account's 20 runners. A failure at night opens an issue, or comments
-# on the one open. Until #749 they also ran after every push to main, about
-# 245 runner-minutes a merge, which held pull requests' CI jobs in the queue
-# behind it. A pull request that changes the renderer has run them already.
+# They run nightly on main, and on a pull request once each time the `perf`
+# or `evidence` label is added to it, draft or not. A later push does not run
+# them again: take the label off and put it back for that. With `perf`, the
+# job summary sets the pull request's frame times next to main's newest
+# nightly figures (scripts/perf-table.mjs). Until #1015 every push to a pull
+# request that touched packages/client/src/render/ ran both projects. In 34
+# hours of 23 and 24 December 2026 that was 18,300 of the 32,500
+# runner-minutes CI used, while pull requests' required jobs waited an hour
+# and more for one of the account's 20 runners. A slower frame that nobody
+# asked to have measured now shows in the next nightly run. A failure at
+# night opens an issue, or comments on the one open.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, ready_for_review]
+    # `closed` runs no job: it only stops the run in flight (see concurrency).
+    types: [labeled, closed]
   schedule:
     - cron: "41 6 * * *"
   workflow_dispatch:
@@ -30,22 +30,23 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run. Off a pull request,
-# each run gets a group of its own, and so does a label other than `perf` or
-# `evidence`, which then does nothing (see `plan`) and must not cancel the
-# run in flight.
+# One run at a time for a pull request. A second label replaces the run in
+# flight with one that covers both, and closing the pull request stops it
+# (issue #1015: runs went on after their merge). The group is the
+# pull request's number, because github.ref is the base branch once it has
+# merged. Off a pull request each run gets a group of its own, and so does a
+# label other than `perf` or `evidence`, which does nothing (see `plan`) and
+# must not cancel the run in flight.
 concurrency:
-  group: perf-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'perf' || github.event.label.name == 'evidence') && github.ref || github.run_id }}
+  group: perf-${{ github.event_name == 'pull_request' && (github.event.action == 'closed' || github.event.label.name == 'perf' || github.event.label.name == 'evidence') && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Decides which projects run, and reads the Playwright version for the
   # container. Off a pull request both run. On one, each runs when its label
-  # is on it, or when the change touches the renderer and the pull request
-  # is not a draft. A label added to the pull request starts a run only when
-  # it is one of those two.
+  # is on it.
   plan:
-    if: github.event.action != 'labeled' || github.event.label.name == 'perf' || github.event.label.name == 'evidence'
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && (github.event.label.name == 'perf' || github.event.label.name == 'evidence'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,31 +55,18 @@ jobs:
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           perf=true
           evidence=true
           if [ "$EVENT" = pull_request ]; then
-            # The pull request merge commit against main.
-            render=false
-            if git diff --name-only HEAD^1 HEAD | grep -q '^packages/client/src/render/'; then render=true; fi
-            perf=$render
-            evidence=$render
-            # A draft takes more pushes, and each would start every runner
-            # and have the next push cancel them. Its labels still count.
-            if [ "$DRAFT" = true ]; then
-              perf=false
-              evidence=false
-            fi
+            perf=false
+            evidence=false
             if echo "$LABELS" | grep -q '"perf"'; then perf=true; fi
             if echo "$LABELS" | grep -q '"evidence"'; then evidence=true; fi
-            echo "renderer changed: $render, draft: $DRAFT"
           fi
           echo "perf: $perf, evidence: $evidence"
           # The runners: five for perf and six for evidence, each planned at
@@ -133,11 +121,11 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      # On a pull request, four at a time: started together, one push's
-      # jobs held eight of the account's 20 runners for 45 minutes, ahead of
-      # other pull requests' required checks (issue #787). At night nothing
-      # waits behind them, and 20 is every runner there is.
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 20 }}
+      # Four at a time: started together, one run's jobs held eight of the
+      # account's 20 runners for 45 minutes, ahead of pull requests' required
+      # checks (issue #787). The nightly run too, since GitHub can start it
+      # hours late, in the working day (issue #1015).
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.runners) }}
     name: ${{ matrix.id }}
