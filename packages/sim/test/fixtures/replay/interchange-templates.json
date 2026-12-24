@@ -262,7 +262,7 @@
       "playerId": "p1",
       "type": "AddPlanItems",
       "payload": {
-        "plan": 1,
+        "plan": 0,
         "items": [
           {
             "kind": "road",
@@ -553,7 +553,7 @@
       "playerId": "p1",
       "type": "BuildPlan",
       "payload": {
-        "plan": 1,
+        "plan": 0,
         "items": [
           0,
           1,
@@ -582,7 +582,7 @@
     }
   ],
   "balance": "ecfd422a328fa2cd",
-  "hash": "ead4bb992d4cc4d4",
+  "hash": "66f099185c9bfcb2",
   "treasury": 1000000000,
   "credited": true
 }

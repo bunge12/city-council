@@ -175,7 +175,7 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     build(state, { from: at(4300, 3300), to: at(4800, 3274), type: "highway", level: "elevated1" });
     build(state, { from: at(4300, 3300), to: at(4450, 3150), type: "highwayRamp", level: "elevated1", toLevel: "ground" });
     build(state, { from: at(4380, 3450), to: at(4300, 3300), type: "highwayRamp", level: "ground", toLevel: "elevated1" });
-    // An elevated highway bent about 23 degrees at a node, which gets no gore, on ground that is not flat.
+    // An elevated highway bent about 23 degrees at a node, on ground that is not flat: the ramp joins it across a gore (#990).
     const [x, z] = [4750, 7235];
     build(state, { from: at(x - 500, z + 50), to: at(x - 250, z + 50), type: "highway", level: "ground", toLevel: "elevated1" });
     build(state, { from: at(x - 250, z + 50), to: at(x, z), type: "highway", level: "elevated1" });
@@ -190,7 +190,7 @@ test("a highway ramp is picked with I, priced per lane-metre and built off a hig
     await look(page, 4300, 3290, 110, 0.9);
     await attach(page, testInfo, "ramps leave and join an elevated highway where its pieces meet at a slight bend: its lanes, lines and railings run on");
     await look(page, x, z, 25, 1.6);
-    await attach(page, testInfo, "a ramp onto a bent elevated highway: the junction meets each deck and has its fascia, railings and pier");
+    await attach(page, testInfo, "a ramp onto a bent elevated highway joins it from the side, across a gore, with the railing open there");
   });
 });
 

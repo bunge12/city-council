@@ -39,6 +39,7 @@ import {
   type SimState,
 } from "../src/index";
 import { planUndo, tookReason } from "../src/undo";
+import { readPlan } from "../src/plans/plans";
 import { segmentBuildings } from "../src/buildings/where";
 import { ITEM_ROAD_GONE } from "../src/plans/preview";
 import { buildingCount, isBuilding } from "../src/buildings/buildings";
@@ -147,9 +148,8 @@ describe("BuildPlan", () => {
     const removals = p.construction.lines.filter((l) => l.kind === "removeRoad").reduce((n, l) => n + l.cost, 0);
     expect(month(state, "construction") - construction).toBe(roadsCost);
     expect(month(state, "demolition") - demolition).toBe(removals);
-    // The plan stays, with nothing left in it, and its roads are built.
-    expect(isPlan(state.plans, id)).toBe(true);
-    expect(planItems(state.plans, id)).toEqual([]);
+    // The plan goes with its last items, and its roads are built.
+    expect(isPlan(state.plans, id)).toBe(false);
     expect(segmentAt(state, 4300, 4300, 4300, 4200)).toBeGreaterThanOrEqual(0);
     expect(() => segmentAt(state, 4200, 4450, 4500, 4450)).toThrow();
     expect(state.undo.at(-1)?.type).toBe("BuildPlan");
@@ -225,10 +225,14 @@ describe("BuildPlan", () => {
     const network = roads(state);
     const treasury = state.budget.treasury;
     const lines = [month(state, "construction"), month(state, "demolition")];
+    const row = readPlan(state.plans, id);
     ok(state, "BuildPlan", { plan: id });
     expect(roads(state)).not.toEqual(network);
+    expect(isPlan(state.plans, id)).toBe(false);
     ok(state, "Undo", {});
     expect(roads(state)).toEqual(network);
+    // The plan the build emptied is made again, at its id, as it was.
+    expect(readPlan(state.plans, id)).toEqual(row);
     expect(state.budget.treasury).toBe(treasury);
     expect([month(state, "construction"), month(state, "demolition")]).toEqual(lines);
     expect(planItems(state.plans, id)).toEqual(items);

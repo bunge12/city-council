@@ -374,7 +374,9 @@ export class RoundaboutToolController {
     if (typeof kept !== "number") return { ok: false, reason: kept.reason };
     this.host.set({ roundaboutBusy: true });
     const built = await this.host.send("BuildPlan", { plan: kept });
-    this.host.set({ roundaboutBusy: false, roundaboutNote: built.ok ? null : built.reason });
+    // Built, the plan is gone and plan mode, which the draft turned on, goes off, so the next road is not drawn into a plan unseen.
+    // Refused, the plan stays, shown, with the reason.
+    this.host.set(built.ok ? { roundaboutBusy: false, roundaboutNote: null, planOn: false, planSelecting: false } : { roundaboutBusy: false, roundaboutNote: built.reason });
     return built;
   }
 }

@@ -218,6 +218,9 @@ describe("the roundabout tool (M5.6-16)", () => {
     expect((sent[0]?.payload as { name: string }).name).toBe("Roundabout 1");
     expect(ui().roundaboutDraft).toBeNull();
     expect(ui().roundaboutBusy).toBe(false);
+    // The plan it was stored as is gone, and plan mode, which the draft turned on, is off again.
+    expect(planIds(state.plans)).toEqual([]);
+    expect(ui().planOn).toBe(false);
     // The ring's node is gone, and pointing there again reads the ring.
     const again = draftRoundabout(state, X, Z);
     expect(again.ok).toBe(false);
