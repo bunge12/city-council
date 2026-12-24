@@ -82,7 +82,7 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   // (M5.7-11, #953), and its migration gives none, which reads 1. `state`
   // gets the same in place.
   if (version < 57) withNoJunctionFactors(state);
-  // Before version 58 no city kept the delay spilled back (M5.7-12, #954),
+  // Before version 59 no city kept the delay spilled back (M5.7-12, #954),
   // and its migration gives none, which reads 0. `state` gets the same in
   // place.
   if (version < 58) withNoSpill(state);
@@ -338,7 +338,7 @@ function withNoJunctionFactors(state: SimState): SimState {
   return state;
 }
 
-/** Gives `state`, in place, the delay spilled back the version 58 migration gives a city saved before it (#954): none. Returns it. */
+/** Gives `state`, in place, the delay spilled back the version 59 migration gives a city saved before it (#954): none. Returns it. */
 function withNoSpill(state: SimState): SimState {
   state.traffic = { ...state.traffic, ...noSpill() };
   return state;
@@ -408,6 +408,28 @@ describe("the version 55 migration (#956)", () => {
   });
 });
 
+describe("the version 58 migration (#1001)", () => {
+  it("gives a city whose last pass landed earlier passes that copy its times, with no weight, so its cars drive the last pass's routes", () => {
+    const routed = Float64Array.from({ length: 2 * TRAFFIC_FIGURES }, (_, i) => 10 + i);
+    const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
+    void [routedEarlier, routedEarliest, passWeight];
+    const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
+    expect(state.version).toBe(59);
+    expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
+    expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
+    expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
+    expect(Array.from(state.traffic.passWeight)).toEqual([1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("gives a city with no landing empty earlier passes and no weight", () => {
+    const { routedEarlier, routedEarliest, passWeight, ...traffic } = createTraffic(2);
+    void [routedEarlier, routedEarliest, passWeight];
+    const state = migrateState({ ...createState(3), version: 57, traffic } as never);
+    expect(state.traffic.routedEarlier.length).toBe(0);
+    expect(Array.from(state.traffic.passWeight)).toEqual(new Array(3 * TRAFFIC_PERIODS).fill(0));
+  });
+});
+
 describe("migrateState", () => {
   it("upgrades a version 1 state by adding an empty activity log and an empty road network", () => {
     const v1 = {
@@ -419,7 +441,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(58);
+    expect(SNAPSHOT_VERSION).toBe(59);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1259,7 +1281,7 @@ describe("migrateState", () => {
     step(state);
     // A version 48 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
     const output = runAssignment(assignmentInput(state, [2]));
-    // A version 48 output has no balance: version 53 adds it (#948). Nor junction factors: version 57 adds none (#953). Nor the delay spilled back: version 58 adds none (#954).
+    // A version 48 output has no balance: version 53 adds it (#948). Nor junction factors: version 57 adds none (#953). Nor the delay spilled back: version 59 adds none (#954).
     const { start, periods, trade, tradeTotals, junctionFactor, spill, ...rest } = output;
     void [trade, tradeTotals, junctionFactor, spill];
     const old = { start, period: periods, ...rest };
