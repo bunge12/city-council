@@ -481,7 +481,8 @@ describe("a ring in the assignment, against the signals it replaces", () => {
     // Heavy: twice what one ring lane carries in the peak, which the large avenues carry with room to spare.
     const ringCapacity = trafficCapacity(round.state.roads, round.ring[0] as number, MORNING, FORWARD);
     const cars = 2 * ringCapacity;
-    for (let d = 0; d < 30; d++) {
+    // Two months: with no road changing, the blend shrinks to its floor (#952), so the heavy load fills in slowly.
+    for (let d = 0; d < 60; d++) {
       day(lights.state, pair(cars));
       day(round.state, pair(cars));
     }

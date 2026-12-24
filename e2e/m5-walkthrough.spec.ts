@@ -771,9 +771,10 @@ for (const variant of [
       await page.keyboard.press("Digit4");
       await buildAt(page, ELEVATED.end);
       await page.keyboard.press("Escape");
-      // The tunnel.
-      await page.keyboard.press("Digit4");
+      // The tunnel. Down a level after the click on its start, as for the elevated road, so it ramps down from the ground
+      // junction there: pressed before the click, the road starts at tunnel level and never meets the offices' street.
       await click(page, TUNNEL.start);
+      await page.keyboard.press("Digit4");
       await buildAt(page, TUNNEL.ramped);
       await hover(page, TUNNEL.over);
       await expect(readout).toHaveAttribute("data-level-to", String(LEVEL_TUNNEL));
@@ -792,6 +793,8 @@ for (const variant of [
       expect(elevated.some((s) => s.levels[0] === LEVEL_ELEVATED_1 && s.levels[1] === LEVEL_ELEVATED_1)).toBe(true);
       const deck = tunnel.find((s) => s.levels[0] === LEVEL_TUNNEL && s.levels[1] === LEVEL_TUNNEL && s.z <= HOUSE_STREET.z);
       if (!deck) throw new Error(`no tunnel under the houses: ${JSON.stringify(tunnel)}`);
+      // Both ends of each line on the ground, joined to the districts' streets.
+      for (const line of [elevated, tunnel]) expect([line[0]?.levels[0], line[line.length - 1]?.levels[1]]).toEqual([LEVEL_GROUND, LEVEL_GROUND]);
       await away(page);
       await shot(page, info, dir, "7-elevated-road-and-tunnel-built");
       // Over a house above the tunnel: in the normal view the bulldozer picks the house. The houses stand where they grew,
@@ -840,6 +843,10 @@ for (const variant of [
       expect(over.noise).toBe(0);
       expect(over.text).not.toContain("Noise");
       await shot(page, info, dir, "14-over-the-tunnel");
+      // The noise at the mouths is the tunnel's own: it carries the morning's traffic.
+      const tunnelRoads = segmentsAlong((await mirror(page)).roads, TUNNEL_X, OFFICES_SOUTH, TOWERS_Z);
+      const carried = await page.evaluate((segs) => segs.map((s) => window.cityCouncil.mirror.segmentWays(s, 0).reduce((sum, w) => sum + (w.volume ?? 0), 0)), tunnelRoads.map((s) => s.seg));
+      for (const v of carried) expect(v).toBeGreaterThan(0);
       const mouths = [await landValueAt(page, TUNNEL_X + 14, OFFICES_SOUTH + 16), await landValueAt(page, TUNNEL_X + 14, TOWERS_Z - 16)];
       for (const m of mouths) expect(m.noise).toBeGreaterThan(0);
       await away(page);

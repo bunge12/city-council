@@ -293,6 +293,12 @@ describe("zoning along the new types", () => {
 
 describe("a large avenue in the assignment", () => {
   const MORNING = 0;
+  /**
+   * Game days routed: enough for the blend to settle near the load each road carries. With nothing changing it
+   * shrinks to the floor (#952), so the direct road nears its full load only slowly, and an avenue fills far enough
+   * to send a pass round the detour only after about a month.
+   */
+  const DAYS = 60;
 
   function onePair(from: number, to: number, cars: number): ClassTrips {
     const first = new Int32Array(TRAFFIC_ZONES + 1);
@@ -305,7 +311,7 @@ describe("a large avenue in the assignment", () => {
 
   /**
    * A bare city with A and B joined two ways: straight along a road of type `direct`, and round by a street detour half
-   * as long again. Morning commuters from A's zone to B's, routed for 15 game days. Returns the cars on the direct road
+   * as long again. Morning commuters from A's zone to B's, routed for `DAYS` game days. Returns the cars on the direct road
    * and the average time of a commute, seconds.
    */
   function commute(direct: string): { direct: number; seconds: number } {
@@ -318,7 +324,7 @@ describe("a large avenue in the assignment", () => {
     const round = [addNode(net, 125, 560, 0), addNode(net, 625, 560, 0)];
     const detour = [addSegment(net, a, round[0] as number, { type: street }), addSegment(net, round[0] as number, round[1] as number, { type: street }), addSegment(net, round[1] as number, b, { type: street })];
     const table: TripTable = { commute: onePair(trafficZoneAt(125, 375), trafficZoneAt(625, 375), 9000), shopping: empty(), freight: empty(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
-    for (let k = 0; k < 15; k++) {
+    for (let k = 0; k < DAYS; k++) {
       state.tick += 100;
       const work = prepareAssignment(assignmentInput(state, [MORNING]));
       work.table = table;

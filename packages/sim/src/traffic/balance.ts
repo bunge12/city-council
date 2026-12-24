@@ -86,7 +86,12 @@ export interface TrafficBalance {
   assignment: {
     /** Whether the daily assignment job runs (#477, on since #478). */
     enabled: boolean;
+    /** The share of each pass blended in while a period's age is under `blendHold` (M5.7-10). */
     blendShare: SourcedValue;
+    /** Passes of a period blended at `blendShare` after the blend starts again, before the share shrinks (M5.7-10): a whole number. */
+    blendHold: SourcedValue;
+    /** The least share of a pass blended in, however old a period's figures are (M5.7-10). */
+    blendFloor: SourcedValue;
     /** Seconds the search prices each edge to: 1 over a whole power of two. */
     routeStepSeconds: SourcedValue;
     startTick: SourcedValue;
@@ -244,6 +249,10 @@ function isPowerOfTwoStep(v: unknown): boolean {
 function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): string[] {
   return [
     ...valueProblems(a["blendShare"], { min: 0, max: 1, aboveMin: true }, "assignment.blendShare"),
+    // At least 1, so the first pass after a road change blends at the starting share.
+    ...valueProblems(a["blendHold"], { min: 1, max: 1000, whole: true }, "assignment.blendHold"),
+    // Above 0, so a pass always moves the figures, and at most the starting share, which the share only shrinks from.
+    ...valueProblems(a["blendFloor"], { min: 0, max: (a["blendShare"] as { value?: number } | undefined)?.value ?? 1, aboveMin: true }, "assignment.blendFloor"),
     // Not the day's first tick: a stamp of 0 means a segment no command has touched, which must read older than the first job's start.
     ...valueProblems(a["startTick"], { min: 1, max: ticksPerDay - 1, whole: true }, "assignment.startTick"),
     // At least a tick after its start; a job landing a day or more later would overlap the next.
@@ -256,7 +265,7 @@ function assignmentProblems(a: Record<string, unknown>, ticksPerDay: number): st
     ...valueProblems(a["groupZones"], { min: 1, max: 48, whole: true }, "assignment.groupZones"),
     ...valueProblems(a["nearZones"], { min: 0, max: 48, whole: true }, "assignment.nearZones"),
     ...scheduleProblems(a["schedule"]),
-    ...unknownKeys(a, ["enabled", "blendShare", "routeStepSeconds", "startTick", "landAfterTicks", "landTicks", "groupZones", "nearZones", "schedule"], "assignment"),
+    ...unknownKeys(a, ["enabled", "blendShare", "blendHold", "blendFloor", "routeStepSeconds", "startTick", "landAfterTicks", "landTicks", "groupZones", "nearZones", "schedule"], "assignment"),
   ];
 }
 

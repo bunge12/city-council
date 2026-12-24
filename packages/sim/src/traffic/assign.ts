@@ -38,8 +38,10 @@
 //    street half each way. A pair no route joins (a one-way the wrong way:
 //    the trips count a road joined both ways) puts its cars nowhere;
 // 3. blends the pass into the volumes the city has, new = old + share x
-//    (pass - old), with `blendShare` from traffic.json, the freight part
-//    apart; then each direction's time is the BPR curve on its blended
+//    (pass - old), the freight part apart. The share is `blendShareOf` the
+//    period's age as it was on the start tick (M5.7-10): a half while the
+//    age is under `blendHold` in traffic.json, then less each pass down to
+//    `blendFloor`, so near-equal routes stop taking turns. Then each direction's time is the BPR curve on its blended
 //    volume, t = t0 x (1 + alpha x (v/c)^4), the fourth power as two
 //    multiplications and c the lanes that way times `capacityPerLane` over
 //    the period's hours (#568).
@@ -80,7 +82,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
@@ -103,6 +105,8 @@ export interface AssignmentRoads extends TripsInput {
   start: Float64Array;
   /** The periods this job routes, ascending: those its start's game day is given (`assignmentPeriods`). */
   periods: Float64Array;
+  /** By period, every period: its age on the start tick (`TrafficState.blendAge`, M5.7-10), which sets the share its pass is blended at. */
+  blendAge: Float64Array;
 }
 
 /**
@@ -228,6 +232,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     heldFrom: Float64Array.of(t.from),
     start: Float64Array.of(state.tick),
     periods: Float64Array.from(periods),
+    blendAge: t.blendAge.slice(),
   };
 }
 
@@ -817,8 +822,8 @@ export function blendPeriod(work: AssignmentWork, k: number, pass: Float64Array,
   const { input, output } = work;
   const segs = input.segFlags.length;
   const n = input.periods.length;
-  // Blend, then the BPR curve.
-  const share = TRAFFIC_BALANCE.assignment.blendShare.value;
+  // Blend at the share the period's age on the start tick gives (M5.7-10), then the BPR curve.
+  const share = blendShareOf(input.blendAge[input.periods[k] ?? 0] ?? 0);
   const alpha = TRAFFIC_BALANCE.congestion.alpha;
   const hours = HOURS[input.periods[k] ?? 0] ?? 0;
   const capacity = capacityPerHour(input);
@@ -1120,7 +1125,25 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     freightFree,
     trade: output.trade,
     tradeTotals: output.tradeTotals,
+    blendAge: blendAged(old, output),
+    blendFrom: old.blendFrom,
   };
+}
+
+/**
+ * Each period's age once `output` has landed (M5.7-10): one more for each
+ * period it routed, the rest as they were. A road changed since its job
+ * started leaves every age at zero, where the change put it: the pass did
+ * not see the new road, so the next job blends at the starting share. A
+ * change on the start tick itself, which the job did see, counts the same,
+ * as its stamp makes the segment read empty: one more pass at the start. Read on the last
+ * part's tick, fixed when the job started, so a late worker changes nothing.
+ */
+function blendAged(old: Readonly<TrafficState>, output: AssignmentOutput): Float64Array {
+  if (old.blendFrom >= (output.start[0] ?? 0)) return old.blendAge;
+  const out = old.blendAge.slice();
+  for (const p of output.periods) out[p] = (out[p] ?? 0) + 1;
+  return out;
 }
 
 /** `periodFrom` once `output` has landed: each period it routed from its job's start, from its output and not the schedule (#569), the rest as they were. */

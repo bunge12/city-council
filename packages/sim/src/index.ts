@@ -39,6 +39,7 @@ export {
   TRAFFIC_FIGURES,
   TRAFFIC_PERIODS,
   applyTrafficDelta,
+  blendShareOf,
   checkTraffic,
   checkTrafficDelta,
   cityFreightDelay,
