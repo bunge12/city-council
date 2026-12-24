@@ -527,6 +527,18 @@ export interface Gore {
    */
   next?: number;
   beyond?: number;
+  /** With `next`: the plain node it starts at, the end of it nearer the junction. */
+  plain?: number;
+  /** With `next`: the pieces between the narrow road and `next`, past plain nodes, cut all the way back. */
+  over?: number[];
+}
+
+/** A piece of a narrow road past a plain node: its path, the node `at` it starts at, and whether that is its node A. */
+interface Link {
+  seg: number;
+  fromA: boolean;
+  path: SegPath;
+  at: number;
 }
 
 interface Arm {
@@ -1101,13 +1113,30 @@ let asking = false;
  */
 function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[]): Junction | null {
   for (const a of arms) {
-    // Only a node where three or more roads meet can hold gores; a plain
-    // node there would ask back here.
-    if (roadSegmentsAt(net, a.far).length < 3) continue;
-    const j = junctionAt(net, a.far);
-    const g = j?.gores?.find((q) => q.next !== undefined && j.segs[q.branch] === a.seg);
+    // Back along the road past plain nodes, as far as a gore's cut may reach, to the junction it starts at. Only a
+    // node where three or more roads meet can hold gores; a plain node there would ask back here.
+    let seg = a.seg;
+    let far = a.far;
+    let run = a.length;
+    while (roadSegmentsAt(net, far).length === 2 && run < ROADS.maxTrim && plainNode(net, far)) {
+      const n = roadSegmentsAt(net, far).find((q) => q !== seg);
+      if (n === undefined || n === a.seg) break;
+      seg = n;
+      far = (net.segA[n] === far ? net.segB[n] : net.segA[n]) ?? NONE;
+      run += segPath(net, n).length;
+    }
+    if (roadSegmentsAt(net, far).length < 3) continue;
+    const j = junctionAt(net, far);
+    const g = j?.gores?.find((q) => q.next !== undefined && j.segs[q.branch] === seg);
     if (!g || g.next === undefined) continue;
-    const trims = arms.map((b) => (b.seg === g.next ? (g.beyond ?? 0) : 0));
+    // The piece on from here: cut back to the cut where it lies on it, all the way where the cut lies past it.
+    const onward = arms.find((b) => b.seg !== a.seg);
+    if (!onward) continue;
+    let cut = 0;
+    if (onward.seg === g.next && (g.plain === undefined || g.plain === node)) cut = g.beyond ?? 0;
+    else if (g.over?.includes(onward.seg)) cut = onward.length;
+    else continue;
+    const trims = arms.map((b) => (b.seg === onward.seg ? cut : 0));
     return { node, x, z, segs: arms.map((b) => b.seg), trims, ring: [], type: a.type, kerbs: arms.map(() => []) };
   }
   return null;
@@ -1145,11 +1174,13 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
   let pair: [number, number] | null = null;
   // Only the widest roads can run through: two ramps leaving in line on either side are not a through road.
   const widestHalf = Math.max(...arms.map((a) => a.half));
+  // Where narrow roads leave too, the through road may bend further, as where a highway forks.
+  const maxBend = k > 2 ? ROADS.gores.maxForkBend : ROADS.gores.maxBend;
   for (let i = 0; i < k; i++) {
     for (let j = i + 1; j < k; j++) {
       const a = arms[i] as Arm;
       const b = arms[j] as Arm;
-      if (a.half < widestHalf - 1e-6 || a.type.id !== b.type.id || a.dx * b.dx + a.dz * b.dz > -Math.cos(ROADS.gores.maxBend)) continue;
+      if (a.half < widestHalf - 1e-6 || a.type.id !== b.type.id || a.dx * b.dx + a.dz * b.dz > -Math.cos(maxBend)) continue;
       // Two such pairs are a crossing, not a road running through.
       if (pair) return null;
       pair = [i, j];
@@ -1199,6 +1230,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     return end.gores.every((q) => q.side !== side || to <= q.from || q.to <= from);
   };
   let bend: Bend | undefined;
+  /** On the outside of a bend, each half's outer kerb, and how far along the half it meets the other's: behind the node. */
+  const outerMeet = new Map<number, { side: number; u: number }>();
   if (bent) {
     // Inside the bend the two halves' kerbs meet in front of the node, and each is cut back to there; outside they meet behind it.
     const [ia, ib] = gapAngle(t0, t1) < Math.PI ? [p0, p1] : [p1, p0];
@@ -1210,6 +1243,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     if (inside.ti > shareOf(a) || inside.tj > shareOf(b)) return null;
     trims[ia] = inside.ti;
     trims[ib] = inside.tj;
+    outerMeet.set(ia, { side: -1, u: outside.tj });
+    outerMeet.set(ib, { side: 1, u: outside.ti });
     // In angle order: a's right edge at its cut, the inside corner where a's left kerb meets b's right,
     // b's left edge at its cut, back along b's left kerb to where it meets a's right, and along that to a's cut.
     const aRight = kerbAt(a, inside.ti, -1, x, z);
@@ -1229,65 +1264,116 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
     const b = arms[i] as Arm;
     if (b.half >= t0.half - 1e-6 || sidewalkWidth(b.type) > 0) return null;
     // The through road's half the narrow road leans toward, and which of its kerbs it leaves.
-    const through = b.dx * t0.dx + b.dz * t0.dz >= b.dx * t1.dx + b.dz * t1.dz ? p0 : p1;
-    const t = arms[through] as Arm;
-    const back = through === p0 ? p1 : p0;
-    // Where the through road bends at the node, the gore is measured against the half it leans toward, its kerb run on straight behind the node.
-    const road = throughRoad(runOf(through).legs, runOf(back).legs, x, z, bent);
-    const across = b.dx * t.nx + b.dz * t.nz;
-    if (Math.abs(across) < ROADS.gores.minSine) return null;
-    const side = across >= 0 ? 1 : -1;
-    // The narrow road's kerb that reaches the through road's kerb first.
-    const lead = side * (b.nx * t.nx + b.nz * t.nz) >= 0 ? 1 : -1;
-    // How much of itself the narrow road can give up: all of it to a dead end, all but what the junction at a bend in
-    // it takes there, and half where other roads meet. A straight one may be cut back past a plain node, where it
-    // only runs on in line, on the straight piece after it, which gives up half of itself or all of it to a dead end.
-    const farSegs = roadSegmentsAt(net, b.far);
-    let share = b.length;
-    let next: { seg: number; fromA: boolean } | null = null;
-    if (farSegs.length > 1 && plainNode(net, b.far)) {
-      const n = farSegs.find((seg) => seg !== b.seg);
-      const np = n === undefined ? null : segPath(net, n);
-      const fromA = n !== undefined && net.segA[n] === b.far;
-      const nfar = n === undefined ? NONE : ((fromA ? net.segB[n] : net.segA[n]) ?? NONE);
-      // Not where a gore at the piece's far end could be carried back the other way to meet this one.
-      if (n !== undefined && np && !b.path.curved && !np.curved && !carriesOnto(net, nfar, n)) {
-        next = { seg: n, fromA };
-        share = b.length + (roadSegmentsAt(net, nfar).length > 1 ? np.length / 2 : np.length);
+    const leans = b.dx * t0.dx + b.dz * t0.dz >= b.dx * t1.dx + b.dz * t1.dz ? p0 : p1;
+    /** The gore measured against half `through`'s kerb, or null where it would not fit there. */
+    const measure = (through: number) => {
+      const t = arms[through] as Arm;
+      const back = through === p0 ? p1 : p0;
+      // Where the through road bends at the node, the gore is measured against the half it leans toward, its kerb run on straight behind the node.
+      const road = throughRoad(runOf(through).legs, runOf(back).legs, x, z, bent);
+      const across = b.dx * t.nx + b.dz * t.nz;
+      if (Math.abs(across) < ROADS.gores.minSine) return null;
+      const side = across >= 0 ? 1 : -1;
+      // The narrow road's kerb that reaches the through road's kerb first.
+      const lead = side * (b.nx * t.nx + b.nz * t.nz) >= 0 ? 1 : -1;
+      // How much of itself the narrow road can give up: all of it to a dead end, all but what the junction at a bend in
+      // it takes there, and half where other roads meet. Past a plain node, where it only runs on in line, it may be
+      // cut back onto the pieces after it, as one drawn in short pieces is, up to the last, which gives up half of
+      // itself or all of it to a dead end.
+      const farSegs = roadSegmentsAt(net, b.far);
+      let share = b.length;
+      /** The pieces after the narrow road past plain nodes, each with the node it starts at. */
+      const chain: Link[] = [];
+      if (farSegs.length > 1 && plainNode(net, b.far)) {
+        let at = b.far;
+        let prev = b.seg;
+        let run = b.length;
+        for (;;) {
+          const n = roadSegmentsAt(net, at).find((seg) => seg !== prev);
+          if (n === undefined || n === b.seg) break;
+          const path = segPath(net, n);
+          const fromA = net.segA[n] === at;
+          const nfar = (fromA ? net.segB[n] : net.segA[n]) ?? NONE;
+          // Not where a gore at the piece's far end could be carried back the other way to meet this one.
+          if (carriesOnto(net, nfar, n)) break;
+          chain.push({ seg: n, fromA, path, at });
+          const onward = roadSegmentsAt(net, nfar).length;
+          if (onward > 1 && run + path.length < ROADS.maxTrim && plainNode(net, nfar)) {
+            run += path.length;
+            share = run;
+            at = nfar;
+            prev = n;
+            continue;
+          }
+          share = run + (onward > 1 && !plainNode(net, nfar) ? path.length / 2 : path.length);
+          break;
+        }
+      } else if (farSegs.length === 2) {
+        share = b.length - trimAt(junctionAt(net, b.far), b.seg);
+      } else if (farSegs.length > 2) {
+        share = b.length / 2;
       }
-    } else if (farSegs.length === 2) {
-      share = b.length - trimAt(junctionAt(net, b.far), b.seg);
-    } else if (farSegs.length > 2) {
-      share = b.length / 2;
-    }
-    const cap = Math.min(ROADS.maxTrim, share);
-    /** How far past the through road's kerb the narrow road's kerb on `s` is, `d` metres along it. */
-    const past = (d: number, s: number) => {
-      const q = kerbAt(b, d, s, x, z);
-      return throughPlace(road, q.x, q.z).lat * side - t.half;
+      const cap = Math.min(ROADS.maxTrim, share);
+      /** The narrow road's kerb on `s`, `d` metres along it from the node: on the pieces after it past its far end. */
+      const kerbOf = (d: number, s: number): { x: number; z: number } => {
+        if (chain.length === 0 || d <= b.length) return kerbAt(b, d, s, x, z);
+        let u = d - b.length;
+        for (const [k, c] of chain.entries()) {
+          if (u > c.path.length && k < chain.length - 1) {
+            u -= c.path.length;
+            continue;
+          }
+          const v = Math.min(u, c.path.length);
+          const f = c.path.frame(c.fromA ? v : c.path.length - v);
+          const o = c.path.half * (c.fromA ? s : -s);
+          return { x: f.x + f.nx * o, z: f.z + f.nz * o };
+        }
+        return kerbAt(b, d, s, x, z);
+      };
+      /** How far past the through road's kerb the narrow road's kerb on `s` is, `d` metres along it. */
+      const past = (d: number, s: number) => {
+        const q = kerbOf(d, s);
+        return throughPlace(road, q.x, q.z).lat * side - t.half;
+      };
+      const first = crossing(past, lead, cap);
+      const clear = crossing(past, -lead, cap);
+      if (first === null || clear === null || first > clear) return null;
+      const p = kerbOf(first, lead);
+      const c1 = kerbOf(clear, lead);
+      const c2 = kerbOf(clear, -lead);
+      const a0 = throughPlace(road, p.x, p.z).u;
+      const a1 = throughPlace(road, c2.x, c2.z).u;
+      // A steep narrow road's leading kerb meets the through road's behind the
+      // node, on its other half. Each half runs on past nodes where the road
+      // only continues in line, as where it was drawn or split in pieces. A
+      // gore that runs past the middle of either half so counted, or past its
+      // end where nothing else meets there, is left to the usual junction.
+      if (!fits(through, side, Math.max(0, a0), a1) || (a0 < 0 && !fits(back, -side, 0, -a0))) return null;
+      // Where the through road bends, a gore that starts before its half's cut lies over the joint, measured
+      // against that half's kerb run on straight: only while that strays from the other half's by little. On the
+      // outside of the bend that kerb is the wedge's edge back to where the outer kerbs meet, and strays only past it.
+      const o = outerMeet.get(through);
+      const from = o && o.side === side ? Math.min(trims[through] ?? 0, o.u) : (trims[through] ?? 0);
+      const before = Math.max(0, from - a0);
+      if (bent && before > 0 && before * Math.sin(turn) > ROADS.gores.bendSlack) return null;
+      return { through, t, back, road, side, lead, chain, first, clear, p, c1, c2, a0, a1, kerbOf, curved: b.path.curved || chain.some((c) => c.path.curved) };
     };
-    const first = crossing(past, lead, cap);
-    const clear = crossing(past, -lead, cap);
-    if (first === null || clear === null || first > clear) return null;
-    const p = kerbAt(b, first, lead, x, z);
-    const c1 = kerbAt(b, clear, lead, x, z);
-    const c2 = kerbAt(b, clear, -lead, x, z);
-    const a0 = throughPlace(road, p.x, p.z).u;
-    const a1 = throughPlace(road, c2.x, c2.z).u;
-    // A steep narrow road's leading kerb meets the through road's behind the
-    // node, on its other half. Each half runs on past nodes where the road
-    // only continues in line, as where it was drawn or split in pieces. A
-    // gore that runs past the middle of either half so counted, or past its
-    // end where nothing else meets there, is left to the usual junction.
-    if (!fits(through, side, Math.max(0, a0), a1) || (a0 < 0 && !fits(back, -side, 0, -a0))) return null;
-    // Where the through road bends, a gore that starts before its half's cut lies over the joint, measured
-    // against that half's kerb run on straight: only while that strays from the other half's by little.
-    const before = Math.max(0, (trims[through] ?? 0) - a0);
-    if (bent && before > 0 && before * Math.sin(turn) > ROADS.gores.bendSlack) return null;
+    // Where the through road bends, a narrow road leaving on the outside of the bend that does not fit against the
+    // half it leans toward may fit against the other's kerb run on straight past the node.
+    const m = measure(leans) ?? (bent ? measure(leans === p0 ? p1 : p0) : null);
+    if (!m) return null;
+    const { through, t, back, road, side, lead, chain, first, clear, p, c1, c2, a0, a1, kerbOf, curved } = m;
     trims[i] = Math.min(clear, b.length);
     // The leading kerb, followed along a curve, then the cut.
     const points = [p.x, p.z];
-    if (b.path.curved) kerbRun(points, b, first, clear, lead);
+    if (curved) {
+      // Along the curve, onto the piece after the narrow road where the gore runs on past its far end.
+      const steps = Math.ceil((clear - first) / KERB_RUN_STEP);
+      for (let k = 1; k < steps; k++) {
+        const q = kerbOf(first + ((clear - first) * k) / steps, lead);
+        points.push(q.x, q.z);
+      }
+    }
     points.push(c1.x, c1.z, c2.x, c2.z);
     // Along a curved through road, its kerb between the gore's tip and the cut's far corner, at the
     // stations its own surface is drawn at, so the gore's edge is the road's edge exactly. The road
@@ -1300,7 +1386,18 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
         kerb.push(q.x, q.z);
       }
     }
-    gores.push({ branch: i, through, side, points, kerb, open: [a0, a1], back, ...(next && clear > b.length ? { next: next.seg, beyond: clear - b.length } : {}) });
+    // Where the cut lies past the narrow road's far end, the piece it lies on, and those before it, cut all the way back.
+    let carried: Pick<Gore, "next" | "beyond" | "plain" | "over"> = {};
+    let into = clear - b.length;
+    for (const [k, c] of chain.entries()) {
+      if (into <= 0) break;
+      if (into <= c.path.length || k === chain.length - 1) {
+        carried = { next: c.seg, beyond: Math.min(into, c.path.length), plain: c.at, ...(k > 0 ? { over: chain.slice(0, k).map((q) => q.seg) } : {}) };
+        break;
+      }
+      into -= c.path.length;
+    }
+    gores.push({ branch: i, through, side, points, kerb, open: [a0, a1], back, ...carried });
     // The gore's outer edge is the narrow road's kerb run on to the through road's: from its left edge at the cut, or to its right.
     const edge = points.slice(0, -2);
     const slot = lead === 1 ? i : (i + k - 1) % k;
@@ -1966,7 +2063,21 @@ export function crossingsOf(
   };
 }
 
-const surfaceColour = (type: RoadType) => linearRgb(ROADS.surface[type.id] ?? ROADS.surfaceDefault);
+/**
+ * The surface colour of a road of `type`, as hex. A type of the player's own
+ * (M5.6-06) has no colour listed, and takes the built-in type's that it is
+ * most like: its kind's, and for a plain road the one-way's, the street's
+ * or the avenue's by class. So a two-lane ramp of one's own is a ramp's grey,
+ * not a street's paler one.
+ */
+export function surfaceHex(type: RoadType): number {
+  const own = ROADS.surface[type.id];
+  if (own !== undefined) return own;
+  const like = type.kind === "road" ? (type.oneWay ? "oneWay" : type.class === "small" ? "street" : "avenue") : type.kind === "roundabout" ? "roundabout1" : type.kind;
+  return ROADS.surface[like] ?? ROADS.surfaceDefault;
+}
+
+const surfaceColour = (type: RoadType) => linearRgb(surfaceHex(type));
 
 /**
  * Metres of a road of `type`'s width each sidewalk takes, 0 for none: the sidewalk slot at its edges (M5.6-03).
@@ -2279,7 +2390,7 @@ export function buildRoadChunk(
     const lineColour = cityLineColour(f.type);
     const lineRgb = lineColour === undefined ? null : linearRgb(lineColour);
     const rgb = surfaceColour(f.type);
-    const asphaltHex = ROADS.surface[f.type.id] ?? ROADS.surfaceDefault;
+    const asphaltHex = surfaceHex(f.type);
     // The surface across the road from its row of slots (M5.6-03): asphalt, a concrete median, a grass verge.
     // A deck carries the same row, but no grass: off the ground a verge is a strip of the deck's concrete.
     const bands = surfaceBands(f.type).map((b) => {
@@ -3513,7 +3624,7 @@ function drawGore(
   const nd = g.next !== undefined ? segmentDraw(net, terrain, g.next, deck, junctions) : null;
   const cut = (q: { x: number; z: number }) => {
     if (nd && g.next !== undefined) {
-      const plain = net.segA[bSeg] === j.node ? net.segB[bSeg] : net.segA[bSeg];
+      const plain = g.plain ?? (net.segA[bSeg] === j.node ? net.segB[bSeg] : net.segA[bSeg]);
       const t = net.segA[g.next] === plain ? (g.beyond ?? 0) : nd.f.length - (g.beyond ?? 0);
       return nd.bridge ? nd.deckAt(t) : heightAt(terrain, q.x, q.z);
     }
@@ -3802,7 +3913,7 @@ function drawBend(
   };
   // The median and verges run on across the wedge (M5.6-03): each band that is not asphalt, where the other half has
   // the same band, as a mitred strip in the colours the halves draw it in. The wedge's asphalt is cut around them.
-  const asphaltHex = ROADS.surface[ea.f.type.id] ?? ROADS.surfaceDefault;
+  const asphaltHex = surfaceHex(ea.f.type);
   const bandsB = surfaceBands(eb.f.type);
   const patches: { poly: XZ[]; rgb: readonly number[] }[] = [];
   for (const band of surfaceBands(ea.f.type)) {
@@ -4166,7 +4277,7 @@ export function goreOutline(net: RoadNet, j: Junction, g: Gore): GoreOutline | n
   let t: number;
   let towardNode: number;
   if (g.next !== undefined) {
-    const plain = net.segA[bSeg] === j.node ? net.segB[bSeg] : net.segA[bSeg];
+    const plain = g.plain ?? (net.segA[bSeg] === j.node ? net.segB[bSeg] : net.segA[bSeg]);
     f = segPath(net, g.next);
     const fromPlain = net.segA[g.next] === plain;
     t = fromPlain ? (g.beyond ?? 0) : f.length - (g.beyond ?? 0);

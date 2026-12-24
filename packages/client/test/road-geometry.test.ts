@@ -73,6 +73,8 @@ import {
   carriageHalf,
   lampStations,
   sidewalkWidth,
+  surfaceHex,
+  roadTypeNamed,
   type MeshArrays,
   type RoadNet,
 } from "../src/render/road-geometry";
@@ -1814,14 +1816,94 @@ describe("a ramp leaving a highway along its length", () => {
     }
   });
 
+  it("meets a ramp from the side where the highway bends past a plain bend's limit, on either side of the bend", () => {
+    // A highway bent about 23 degrees at the node, more than `maxBend`, as where it forks. On the ground, where no railing stands over a kerb.
+    const [cx, cz] = [4750, 7235];
+    for (const ramp of [
+      [cx - 150, cz - 250],
+      [cx + 150, cz + 250],
+    ] as [number, number][]) {
+      const state = createBareState(SEED);
+      creditMilestones(state, unlockMilestone("highways") + 1);
+      fundCity(state, 1_000_000_000);
+      build(state, [cx - 250, cz + 50], [cx, cz], "highway");
+      build(state, [cx, cz], [cx + 250, cz + 50], "highway");
+      build(state, ramp, [cx, cz], "highwayRamp");
+      const net = state.roads;
+      const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === cx && net.nodeZ[n] === cz) ?? -1;
+      const j = junctionAt(net, node);
+      expect(j?.gores).toHaveLength(1);
+      expect(j?.bend).toBeDefined();
+      expectTiled(net, cx - 25, cz - 25, cx + 40, cz + 40, 0.5);
+    }
+  });
+
+  it("meets a two-lane ramp of the player's own from the side, as the built-in ramp", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    const made = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: { name: "Highway ramp 2 lane", class: "small", slots: ["shoulder", "rampLane-forward", "rampLane-forward", "shoulder"] } });
+    if (!made.ok) throw new Error(made.reason);
+    step(state);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    build(state, [x, z], [x + 150, z + 100], "custom:1");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    const j = junctionAt(net, node);
+    expect(j?.gores).toHaveLength(1);
+    for (const seg of j?.segs ?? []) if (net.segType[seg] === roadTypeIndex("highway")) expect(trimAt(j, seg)).toBe(0);
+    expectTiled(net, x - 20, z - 20, x + 60, z + 40, 0.5);
+  });
+
+  it("runs a ramp's gore on over several short pieces past plain nodes, cutting each back to where it clears the highway", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x + 250, z], "highway");
+    // A ramp drawn as three pieces of 10 m, then one long one, at about 37 degrees, in line: its gore needs 28 m.
+    const along = (d: number): [number, number] => [x + (4 * d) / 5, z + (3 * d) / 5];
+    build(state, along(0), along(10), "highwayRamp");
+    build(state, along(10), along(20), "highwayRamp");
+    build(state, along(20), along(30), "highwayRamp");
+    build(state, along(30), along(180), "highwayRamp");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    const g = junctionAt(net, node)?.gores?.[0];
+    expect(g?.next).toBeDefined();
+    expect(g?.over).toHaveLength(1);
+    expect(g?.beyond ?? 0).toBeCloseTo(8, 3);
+    expectTiled(net, x - 20, z - 20, x + 70, z + 50, 0.5);
+  });
+
+  it("colours a road type of the player's own as the built-in type of its kind", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    const rows: [string, string, string[]][] = [
+      ["Ramp 2", "small", ["shoulder", "rampLane-forward", "rampLane-forward", "shoulder"]],
+      ["Narrow highway", "medium", ["shoulder", "highwayLane-backward", "highwayLane-backward", "highwayLane-forward", "highwayLane-forward", "shoulder"]],
+      ["Lane", "small", ["sidewalk", "lane-backward", "lane-forward", "sidewalk"]],
+      ["Wide one-way", "medium", ["sidewalk", "lane-forward", "lane-forward", "lane-forward", "lane-forward", "sidewalk"]],
+    ];
+    for (const [name, cls, slots] of rows) {
+      const made = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: { name, class: cls, slots } });
+      if (!made.ok) throw new Error(made.reason);
+      step(state);
+    }
+    const hex = (id: string) => surfaceHex(roadTypeNamed(state.roads, id));
+    expect(hex("custom:1")).toBe(ROADS.surface["highwayRamp"]);
+    expect(hex("custom:2")).toBe(ROADS.surface["highway"]);
+    expect(hex("custom:3")).toBe(ROADS.surface["street"]);
+    expect(hex("custom:4")).toBe(ROADS.surface["oneWay"]);
+  });
+
   it("meets each road's deck at its cut on a raised usual junction, with railings round its kerbs", () => {
-    // An elevated highway bent sharply at the node, about 23 degrees, which gets no gore, on ground that is not flat.
+    // An elevated highway bent sharply at the node, about 56 degrees, past `maxForkBend`, which gets no gore, on ground that is not flat.
     const [cx, cz] = [4750, 7235];
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
     build(state, [cx - 250, cz + 50], [cx, cz], "highway", undefined, "elevated1");
-    build(state, [cx, cz], [cx + 250, cz + 50], "highway", undefined, "elevated1");
+    build(state, [cx, cz], [cx + 200, cz + 200], "highway", undefined, "elevated1");
     build(state, [cx - 150, cz - 250], [cx, cz], "highwayRamp", undefined, "ground", "elevated1");
     const net = state.roads;
     const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === cx && net.nodeZ[n] === cz) ?? -1;
