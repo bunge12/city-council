@@ -9,8 +9,9 @@
 // routed on (`TrafficState.routed`), and every answer here searches again,
 // with the pass's own searches, rules and edge prices (assign.ts: a near
 // trip from its own zone, a long one through its group's search, #478), on
-// those times. With one period routed a day, each period's times are from
-// the last job that routed it.
+// those times, and the junctions at the factors on their delays it routed
+// on (`TrafficState.routedFactor`, M5.7-11). With one period routed a day,
+// each period's times are from the last job that routed it.
 // What it cannot keep is everything else the pass read on its start tick:
 // the answers read the zones and the junctions as they are now. So an
 // answer gives back the route the pass loaded while the city is as it was
@@ -122,6 +123,8 @@ function routedTimes(state: Readonly<SimState>, segs: number): Float64Array {
 export class AssignedRoutes {
   private readonly router: Router;
   private readonly time: Float64Array;
+  /** The factors the pass routed on, taken with its times so the two cannot come from different landings. */
+  private readonly factors: Uint16Array;
   private readonly costs: (Float64Array | null)[] = PERIODS.map(() => null);
   private readonly landed: boolean;
 
@@ -148,6 +151,7 @@ export class AssignedRoutes {
     };
     this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
     this.time = routedTimes(state, net.segFlags.length);
+    this.factors = state.traffic.routedFactor;
     this.landed = state.traffic.from >= 0;
   }
 
@@ -163,7 +167,8 @@ export class AssignedRoutes {
     if (!this.landed || origin === destination) return null;
     let cost = this.costs[period] ?? null;
     if (cost === null) {
-      cost = wayCosts(this.router, this.time, period, P);
+      // The junctions at the factors the pass routed on (M5.7-11), not those its landing left.
+      cost = wayCosts(this.router, this.time, period, P, this.factors, period);
       this.costs[period] = cost;
     }
     const route = pairRoute(this.router, cost, origin, destination);
@@ -258,7 +263,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
     }
     return into;
   };
-  routePairs(work, period, wayCosts(work, input.time), {
+  routePairs(work, period, wayCosts(work, input.time, 0, 1, state.traffic.routedFactor, period), {
     searched: (search) => search.crossings(segment, marks(search)),
     inside: (o, c, f) => {
       for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {

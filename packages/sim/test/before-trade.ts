@@ -8,12 +8,42 @@
 type Loose = Record<string, unknown>;
 
 /**
+ * `state` with the junctions' factors, which version 57 (M5.7-11, #953)
+ * added to the traffic and to an assignment's output in flight, taken out,
+ * at `version`. Leaves a state that has none as it is.
+ */
+export function withoutJunctionFactors<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const traffic = out["traffic"];
+  if (traffic && typeof traffic === "object") {
+    const t: Loose = { ...(traffic as Loose) };
+    delete t["junctionFactor"];
+    delete t["routedFactor"];
+    out["traffic"] = t;
+  }
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = { ...(j.output as Loose) };
+      delete o["junctionFactor"];
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
  * `state` with each period's age and the tick of the last road change,
  * which version 56 (M5.7-10, #952) added to the traffic, taken out, at
- * `version`. Leaves a state whose traffic has neither as it is.
+ * `version`. Leaves a state whose traffic has neither as it is. What
+ * version 57 added is taken out too (`withoutJunctionFactors`).
  */
 export function withoutBlendAge<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...withoutJunctionFactors(state as Loose) };
   if (version !== undefined) out["version"] = version;
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {
