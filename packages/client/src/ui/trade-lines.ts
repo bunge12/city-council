@@ -34,6 +34,19 @@ export function loadsText(thousandths: number): string {
   return Math.round(loads).toLocaleString("en-US");
 }
 
+/**
+ * Thousandths of a load as the trade panel's figures give them, short
+ * enough that four sit side by side in the panel at any size of city: as
+ * `loadsText` under 10,000, then "33.4K" and "1.2M".
+ */
+export function loadsShort(thousandths: number): string {
+  const loads = thousandths / LOAD_UNITS;
+  if (loads < 10_000) return loadsText(thousandths);
+  const [value, unit] = loads < 1_000_000 ? [loads / 1000, "K"] : [loads / 1_000_000, "M"];
+  const text = value < 100 ? (Math.round(value * 10) / 10).toFixed(1) : Math.round(value).toFixed(0);
+  return `${text.endsWith(".0") ? text.slice(0, -2) : text}${unit}`;
+}
+
 /** Thousandths of a load with the word: "1 load", "0.4 loads". */
 export function loadsWithUnit(thousandths: number): string {
   const text = loadsText(thousandths);
