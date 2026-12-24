@@ -54,25 +54,25 @@ const PRESETS = ["balanced", "high"] as const;
 for (const backend of BACKENDS) {
   test.describe(`on ${backend.name}`, () => {
     for (const preset of PRESETS) {
-      test(`the houses and the factories at ${preset} on ${backend.name} stand with the clock and move with it`, async ({ page }, testInfo) => {
-        // Stops a hang: on WebGPU in software the lab city opens and draws in a few minutes on a slow runner.
-        test.setTimeout(15 * 60_000);
-        const noise = NOISE_PIXELS[backend.name] ?? 0;
-        const { bytes, state } = labCityFile();
-        const scenes = labCityScenes(state);
-        const houses = scenes.find((s) => s.name === "houses")?.cameras[0];
-        const factories = scenes.find((s) => s.name === "factories")?.cameras[0];
-        if (!houses || !factories) throw new Error("the lab city has no houses or factories camera");
-        const opened = await openCity(page, bytes, { query: query(backend, preset), name: "Life", timeout: 180_000 });
-        expect(opened).toBe(backend.name);
-        await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 300_000 });
+      // One test a scene: each opens the lab city and draws four pictures in software, and both in one test took
+      // close to its limit on a mid-speed runner and past it on the slowest (#958's follow-up).
+      for (const name of ["houses", "factories"] as const) {
+        test(`the ${name} at ${preset} on ${backend.name} stand with the clock and move with it`, async ({ page }, testInfo) => {
+          // Stops a hang: on WebGPU in software the lab city opens and draws in a few minutes on a slow runner.
+          test.setTimeout(15 * 60_000);
+          const noise = NOISE_PIXELS[backend.name] ?? 0;
+          const { bytes, state } = labCityFile();
+          const shot = labCityScenes(state).find((s) => s.name === name)?.cameras[0];
+          if (!shot) throw new Error(`the lab city has no ${name} camera`);
+          const opened = await openCity(page, bytes, { query: query(backend, preset), name: "Life", timeout: 180_000 });
+          expect(opened).toBe(backend.name);
+          await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 300_000 });
 
-        for (const [name, shot] of [["houses", houses], ["factories", factories]] as const) {
           await page.evaluate(() => window.cityCouncil.freezeClock(0));
           await page.evaluate(
             async ([p, t]) => {
               (await window.cityCouncil.camera).rig.setPose(p, t);
-              // The cars of this view come from the seed, whatever view came before it.
+              // The cars of this view come from the seed.
               window.cityCouncil.resetCars();
             },
             [shot.position, shot.target] as const,
@@ -101,8 +101,8 @@ for (const backend of BACKENDS) {
           const across = await differingPixels(page, still.first, moved.first);
           console.log(`life: ${name} at ${preset} on ${backend.name}, ${across} pixels moved in ${MOVED} seconds of the clock`);
           expect(across, `the ${name} ${MOVED} seconds on are not the ${name} before`).toBeGreaterThan(5 * noise + 500);
-        }
-      });
+        });
+      }
     }
   });
 }
