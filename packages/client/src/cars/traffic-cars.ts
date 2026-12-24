@@ -130,6 +130,8 @@ export interface CarTrip {
   origin: number;
   destination: number;
   period: number;
+  /** The kept pass whose route it drives (#990): 0 the last, as `segmentTrips` gave it for the segment it was found on. */
+  pass: number;
   /** A truck's freight: the building it leaves and the one it reaches, `NO_PLACE` at a connection, its load, and a key no other truck given has. */
   truck?: TruckTrip;
 }
@@ -1041,13 +1043,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     routesFrom = from;
   }
 
-  function pairRoute(state: ReadonlyDeep<SimState>, origin: number, destination: number): AssignedRoute | null {
+  function pairRoute(state: ReadonlyDeep<SimState>, origin: number, destination: number, pass: number): AssignedRoute | null {
     if (routes === null) routes = new AssignedRoutes(state as unknown as ConstructorParameters<typeof AssignedRoutes>[0]);
-    const key = `${origin}:${destination}:${period}`;
+    const key = `${origin}:${destination}:${period}:${pass}`;
     if (!pairRoutes.has(key)) {
       let route: AssignedRoute | null = null;
       try {
-        route = routes.route(origin, destination, period);
+        route = routes.route(origin, destination, period, pass);
       } catch {
         // A pair from an answer about a city since replaced: no route.
       }
@@ -1059,10 +1061,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   /** The pieces a car standing for `trip` drives, with their speeds and the metres cut out of them (#943), or null where there is no route. */
   function tripPieces(state: ReadonlyDeep<SimState>, trip: CarTrip): { pieces: PathPiece[]; cut: number } | null {
     freshRoutes(state);
-    const key = trip.truck ? `t${trip.truck.from}:${trip.truck.to}:${trip.origin}:${trip.destination}:${trip.period}` : `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}`;
+    const key = trip.truck ? `t${trip.truck.from}:${trip.truck.to}:${trip.origin}:${trip.destination}:${trip.period}:${trip.pass}` : `${trip.pop}:${trip.trip}:${trip.origin}:${trip.destination}:${trip.period}:${trip.pass}`;
     if (tripPiecesCache.has(key)) return tripPiecesCache.get(key) ?? null;
     const net = state.roads as RoadNet;
-    const route = pairRoute(state, trip.origin, trip.destination);
+    const route = pairRoute(state, trip.origin, trip.destination, trip.pass);
     let found: { pieces: PathPiece[]; cut: number } | null = null;
     if (route && route.segments.length > 0) {
       // A commute home starts at the workplace; every other trip at home. A truck goes from lot to lot, and starts
@@ -1160,7 +1162,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const found: Source[] = [];
     try {
       // The pairs picked on each segment, then the pops on all of them in one question (#541).
-      const picks: { source: Source; share: number; pairs: [number, number][] }[] = [];
+      const picks: { source: Source; share: number; pairs: [number, number][]; passes: number[] }[] = [];
       for (const s of busiest) {
         const answer = await within(host.segmentTrips(s.seg, period));
         if (gen !== generation) return;
@@ -1170,8 +1172,13 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         const share = Math.max(1, Math.round((counts.pairs * s.busy) / Math.max(asked, 1e-9)));
         const pairs = answer.result;
         const picked: [number, number][] = [];
-        for (const i of pickPairs(pairs, 2 * share, random)) if (drawnVehicles(pairs, i) > 0) picked.push([pairs.origin[i] ?? 0, pairs.destination[i] ?? 0]);
-        picks.push({ source: { seg: s.seg, weight: s.weight, trips: [], cars: 0, freight: 0 }, share, pairs: picked });
+        const passes: number[] = [];
+        for (const i of pickPairs(pairs, 2 * share, random)) {
+          if (drawnVehicles(pairs, i) <= 0) continue;
+          picked.push([pairs.origin[i] ?? 0, pairs.destination[i] ?? 0]);
+          passes.push(pairs.pass[i] ?? 0);
+        }
+        picks.push({ source: { seg: s.seg, weight: s.weight, trips: [], cars: 0, freight: 0 }, share, pairs: picked, passes });
       }
       const listed = picks.flatMap((p) => p.pairs).slice(0, TRIP_POPS_PAIRS_LIMIT);
       const answer = listed.length > 0 ? await within(host.tripPopsMany(listed, period, Math.min(TRIP_POPS_LIMIT, CARS.popsPerPair))) : null;
@@ -1179,10 +1186,11 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       if (answer?.result.ok) {
         const answers = answer.result.pairs;
         let k = 0;
-        for (const { source, share, pairs } of picks) {
+        for (const { source, share, pairs, passes } of picks) {
           // The segment's pairs in the order picked, up to its share of pairs with pops.
           let useful = 0;
-          for (const [origin, destination] of pairs) {
+          for (const [n, [origin, destination]] of pairs.entries()) {
+            const pass = passes[n] ?? 0;
             const r = k < answers.length ? answers[k] : undefined;
             k++;
             if (useful >= share || !r?.ok) continue;
@@ -1190,7 +1198,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
             const trucks = r.truckFrom?.length ?? 0;
             if (r.pop.length > 0 || trucks > 0) useful++;
             for (let j = 0; j < r.pop.length; j++) {
-              source.trips.push({ pop: r.pop[j] ?? 0, trip: r.trip[j] ?? 0, size: r.size[j] ?? 0, home: r.home[j] ?? 0, place: r.place[j] ?? 0, origin, destination, period });
+              source.trips.push({ pop: r.pop[j] ?? 0, trip: r.trip[j] ?? 0, size: r.size[j] ?? 0, home: r.home[j] ?? 0, place: r.place[j] ?? 0, origin, destination, period, pass });
             }
             // The vehicles on the pair that its pops and its trucks stand for: the pair's own cars, but a trip inside one zone has no route.
             if (r.pop.length > 0) source.cars += Math.max(0, r.cars - r.freight);
@@ -1198,7 +1206,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
               source.freight += r.freight;
               for (let j = 0; j < trucks; j++) {
                 const truck = { from: r.truckFrom[j] ?? NO_PLACE, to: r.truckTo[j] ?? NO_PLACE, load: r.truckLoad[j] ?? 0, weight: r.freight / trucks, key: truckKey(origin, destination, j) };
-                source.trips.push({ pop: -1, trip: -1, size: 1, home: NO_PLACE, place: NO_PLACE, origin, destination, period, truck });
+                source.trips.push({ pop: -1, trip: -1, size: 1, home: NO_PLACE, place: NO_PLACE, origin, destination, period, pass, truck });
               }
             }
           }

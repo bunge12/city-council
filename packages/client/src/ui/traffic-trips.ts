@@ -145,6 +145,8 @@ export interface PairOnRoad {
   /** `FORWARD`, from the segment's node A to its node B, or `BACKWARD`. */
   dir: number;
   cars: number;
+  /** The kept pass whose route the pair drives over the segment (#990). */
+  pass: number;
 }
 
 /**
@@ -163,7 +165,7 @@ export function busiestPairs(trips: SegmentTrips, most: number): { pairs: PairOn
     const destination = trips.destination[i] ?? 0;
     const cars = trips.load[i] ?? 0;
     if (origin === destination || cars <= 0) continue;
-    all.push({ origin, destination, dir: trips.dir[i] ?? 0, cars });
+    all.push({ origin, destination, dir: trips.dir[i] ?? 0, cars, pass: trips.pass[i] ?? 0 });
   }
   all.sort((a, b) => b.cars - a.cars || a.origin - b.origin || a.destination - b.destination || a.dir - b.dir);
   const taken = new Map<number, number>();

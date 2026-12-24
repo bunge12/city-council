@@ -82,7 +82,7 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, ROUTED_PASSES, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
@@ -1091,10 +1091,10 @@ export function applyAssignment(state: SimState, output: AssignmentOutput): void
 export function applyAssignmentPart(state: SimState, output: AssignmentOutput, part: number, parts: number): void {
   const old = state.traffic;
   const start = output.start[0] ?? 0;
-  const { volume, freight, time, routed } = landFigures(state, output, part, parts);
+  const figures = landFigures(state, output, part, parts);
   if (part < parts - 1) {
     // A new object with the old `from`: this part's segments read the new figures, the rest the old.
-    state.traffic = { ...old, volume, freight, time, routed };
+    state.traffic = { ...old, ...figures };
     return;
   }
   // The zones' figures (#480): the shopping from this job's table, and the freight times of the periods it routed, any other period's kept.
@@ -1113,10 +1113,8 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     stamp: old.stamp,
     from: start,
     periodFrom: periodsLanded(old.periodFrom, output),
-    volume,
-    freight,
-    time,
-    routed,
+    ...figures,
+    passWeight: passesWeighed(old, output),
     shopTrips: output.shopTrips,
     // Counted from state on the last part's tick, as the tax visit reads each shop's (#480).
     shopWorkers: shopJobsByZone(state),
@@ -1143,6 +1141,24 @@ function blendAged(old: Readonly<TrafficState>, output: AssignmentOutput): Float
   if (old.blendFrom >= (output.start[0] ?? 0)) return old.blendAge;
   const out = old.blendAge.slice();
   for (const p of output.periods) out[p] = (out[p] ?? 0) + 1;
+  return out;
+}
+
+/**
+ * Each kept pass's weight in its period's volumes once `output` has landed
+ * (#990): in each period it routed, the new pass takes the share it was
+ * blended at and each earlier pass keeps what that share left of its own,
+ * one place further back; the rest as they were. The share is the one the
+ * age on the last part's tick gives, which is the age the job read on its
+ * start tick unless a road changed since, which starts it again.
+ */
+function passesWeighed(old: Readonly<TrafficState>, output: AssignmentOutput): Float64Array {
+  const out = old.passWeight.slice();
+  for (const p of output.periods) {
+    const share = blendShareOf(old.blendAge[p] ?? 0);
+    for (let pass = ROUTED_PASSES - 1; pass > 0; pass--) out[pass * P + p] = (old.passWeight[(pass - 1) * P + p] ?? 0) * (1 - share);
+    out[p] = share;
+  }
   return out;
 }
 
@@ -1214,7 +1230,7 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number)
  * of `state.traffic`, or into new ones where they no longer fit the roads,
  * and returns the arrays (`applyAssignmentPart`).
  */
-function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed"> {
+function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed" | "routedEarlier" | "routedEarliest"> {
   const net = state.roads;
   const old = state.traffic;
   const start = output.start[0] ?? 0;
@@ -1232,6 +1248,8 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   const freight = resize ? sized(old.freight, size) : old.freight;
   const time = resize ? sized(old.time, size) : old.time;
   const routed = resize ? sized(old.routed, size) : old.routed;
+  const routedEarlier = resize ? sized(old.routedEarlier, size) : old.routedEarlier;
+  const routedEarliest = resize ? sized(old.routedEarliest, size) : old.routedEarliest;
   const { stamp } = old;
   // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
   const { segFlags, segNetwork } = net;
@@ -1249,7 +1267,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   for (let seg = part; seg < slots; seg += parts) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
-      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = 0;
+      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = routedEarlier[i] = routedEarliest[i] = 0;
       continue;
     }
     const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
@@ -1265,12 +1283,19 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
         freight[i] = 0;
         time[i] = t0;
         routed[i] = t0;
+        routedEarlier[i] = t0;
+        routedEarliest[i] = t0;
       }
     }
     if (kept) {
       let e = 2 * n * seg;
       for (let k = 0; k < n; k++, e += 2) {
         const i = at + (offset[k] as number);
+        // The passes before move one place back (#990): a held segment's times, a new one's free flow.
+        routedEarliest[i] = routedEarlier[i] as number;
+        routedEarliest[i + 1] = routedEarlier[i + 1] as number;
+        routedEarlier[i] = routed[i] as number;
+        routedEarlier[i + 1] = routed[i + 1] as number;
         volume[i] = outVolume[e] as number;
         freight[i] = outFreight[e] as number;
         time[i] = outTime[e] as number;
@@ -1282,7 +1307,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
       }
     }
   }
-  return { volume, freight, time, routed };
+  return { volume, freight, time, routed, routedEarlier, routedEarliest };
 }
 
 const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals"] as const;
