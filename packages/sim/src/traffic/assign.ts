@@ -547,8 +547,17 @@ interface OriginRow {
   leave: Int32Array;
 }
 
+// The arrays of a row with no trips, shared: it is never written to.
+const NO_TO = new Int32Array(0);
+const NO_FIGURES = new Float64Array(0);
+const NO_NEAR = new Uint8Array(0);
+
 /** Zone `o`'s trips in period `period`, every class together, into a row; `scratch` is by destination, zero, and left zero. */
 function originRow(work: AssignmentWork, o: number, period: number, scratch: { cars: Float64Array; freight: Float64Array }): OriginRow {
+  // Most of the map's zones have no trips. Their row is empty, with nothing allocated for it.
+  let pairs = 0;
+  for (const c of TRIP_CLASSES) pairs += (work.table[c].first[o + 1] ?? 0) - (work.table[c].first[o] ?? 0);
+  if (pairs === 0) return { o, to: NO_TO, cars: NO_FIGURES, freight: NO_FIGURES, near: NO_NEAR, arrive: NO_TO, leave: NO_TO };
   const dests: number[] = [];
   const add = (trips: ClassTrips, into: Float64Array, list: boolean): void => {
     for (let i = trips.first[o] ?? 0; i < (trips.first[o + 1] ?? 0); i++) {

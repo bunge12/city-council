@@ -16,7 +16,7 @@ declare const window: {
 };
 
 test.use({ viewport: { width: 1280, height: 800 } });
-// Stepping the city takes about 25 s on the development container, and up to twice that on a slow runner.
+// Stepping the city takes about 110 s on the development container (#991): the daily traffic job walks all 2,304 zones of the map, most of them empty.
 test.setTimeout(180_000);
 
 /** Screenshots also land here, for the pull request's evidence page. */
