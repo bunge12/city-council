@@ -1403,7 +1403,7 @@ describe("committed snapshots", () => {
   });
 
   it("loads the version 57 fixture and migrates it, adding earlier passes like the last, with no weight (#1001)", () => {
-    const { state } = snapshot;
+    const snapshot = deserialize(fromHex(v57Fixture.hex));
     expect(snapshot.header.stateVersion).toBe(57);
     expect(snapshot.state.version).toBe(59);
     // Before the delay spilled back (version 59), at the end of the traffic, where a city made today holds them.
