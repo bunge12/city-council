@@ -35,6 +35,7 @@ import {
 } from "@city-council/sim";
 import { ROADS, STREET_PROPS } from "../src/render/config";
 import { withoutDropped } from "../src/render/decor";
+import { bandHex } from "../src/render/road-strips";
 import {
   MASK_GRASS,
   MASK_TREES,
@@ -1893,6 +1894,23 @@ describe("a ramp leaving a highway along its length", () => {
     const g = j?.gores?.[0];
     // The two-lane ramp leaves; the one-way highway and the ramp in line with it run through.
     expect(roadTypeNamed(net, "custom:1").index).toBe(net.segType[j?.segs[g?.branch ?? -1] ?? -1]);
+    // The ramp's verge on the gore's side is asphalt along the opening, so traffic leaving crosses no strip of grass.
+    const ramp = j?.segs.find((q) => net.segType[q] === roadTypeIndex("highwayRamp")) ?? -1;
+    const { positions, colors } = buildRoadChunk(net, terrain, chunkAt(x + 10, z + 2), [ramp], []).surface;
+    const grass = linearRgb(bandHex("verge", ROADS.surface["highwayRamp"] ?? 0));
+    const f = segPath(net, ramp);
+    const along = Math.max(0, g?.open[0] ?? 0) + 2;
+    const pt = f.frame(along);
+    let near = 0;
+    for (let i = 0; i < positions.length; i += 3) {
+      const dx = (positions[i] ?? 0) - pt.x;
+      const dz = (positions[i + 2] ?? 0) - pt.z;
+      const across = dx * pt.nx + dz * pt.nz;
+      if (Math.abs(dx * -pt.nz + dz * pt.nx) < 3 && across * (g?.side ?? 1) > 0 && Math.abs(across) > f.half - 1.6) {
+        if (grass.every((c, k) => Math.abs((colors[i + k] ?? 0) - c) < 1e-6)) near++;
+      }
+    }
+    expect(near).toBe(0);
     expectTiled(net, x - 20, z - 20, x + 60, z + 40, 0.5);
   });
 

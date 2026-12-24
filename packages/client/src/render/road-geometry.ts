@@ -2409,6 +2409,13 @@ export function buildRoadChunk(
       const surface = bridge && b.surface === "verge" ? "median" : b.surface;
       return { ...b, rgb: surface === "asphalt" ? rgb : linearRgb(bandHex(surface, asphaltHex)) };
     });
+    // Where a gore opens a side, the bands outside its outermost asphalt, a verge or a median slot of concrete, are
+    // drawn as asphalt there: traffic crosses them to leave or join (#996).
+    const asphaltBands = bands.filter((b) => b.surface === "asphalt");
+    const leftmost = Math.max(...asphaltBands.map((b) => b.to));
+    const rightmost = Math.min(...asphaltBands.map((b) => b.from));
+    const outside = (b: { from: number; to: number; surface: string }, side: number) =>
+      b.surface !== "asphalt" && (side > 0 ? b.from >= leftmost - 1e-6 : b.to <= rightmost + 1e-6);
     const paints = paintFor(f.type);
     // The edge lines that give way where a road leaves or joins across a gore: the outermost on each side.
     const outerEdge = Math.max(0, ...paints.filter((p) => p.role === "edge").map((p) => Math.abs(p.offset)));
@@ -2464,6 +2471,7 @@ export function buildRoadChunk(
       const body = [t0, ...st.filter((t) => t > t0 + 1e-6 && t < t1 - 1e-6), t1];
       type Across = { v: number[]; hr: number; hl: number };
       let prev: Across | null = null;
+      let prevOpen = 0;
       /** A vertex of a band of the surface at height `y`: facing the ground's way on the ground, straight up on a deck. */
       const bandVertex = (x: number, y: number, z: number, c: readonly number[]): number => {
         const v = surface.vertex(x, y, z, c);
@@ -2482,7 +2490,7 @@ export function buildRoadChunk(
           prev = null;
           continue;
         }
-        const edge = (t: number): Across => {
+        const edge = (t: number, open: number): Across => {
           const { x: cx, z: cz, nx, nz } = f.frame(t);
           if (bands.length === 1) {
             // Cars from A to B keep to the +n side (car-path.ts), so that half takes their colour (#568).
@@ -2513,15 +2521,19 @@ export function buildRoadChunk(
               const lateral = Math.abs(o) - inner;
               surface.side = inner > 0 || o === 0 ? sign * Math.max(lateral, 1e-3) : o;
               const y = hr + ((hl - hr) * (o + f.half)) / (2 * f.half);
-              v.push(bandVertex(cx + nx * o, y, cz + nz * o, band.rgb));
+              const opened = (open & 1 && outside(band, 1)) || (open & 2 && outside(band, -1));
+              v.push(bandVertex(cx + nx * o, y, cz + nz * o, opened ? rgb : band.rgb));
             }
           }
           surface.side = 0;
           surface.seg = -1;
           return { v, hr, hl };
         };
-        const start = prev ?? edge(s0);
-        const end = edge(s1);
+        // Which sides a gore opens along this piece: 1 the left, 2 the right. A change starts the bands afresh, in their new colours.
+        const open = (opensAt(openings, 1, mid) ? 1 : 0) | (opensAt(openings, -1, mid) ? 2 : 0);
+        const start = prev && prevOpen === open ? prev : edge(s0, open);
+        const end = edge(s1, open);
+        prevOpen = open;
         for (let b = 0; b * 2 + 1 < start.v.length; b++) {
           surface.quad(start.v[b * 2] ?? 0, end.v[b * 2] ?? 0, end.v[b * 2 + 1] ?? 0, start.v[b * 2 + 1] ?? 0);
         }
