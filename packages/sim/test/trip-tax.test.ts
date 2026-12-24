@@ -129,7 +129,8 @@ describe("a factory district whose freight crosses a congested road (M5 exit tes
 
   it("reads a lower industrial bar, and a lower commercial one, from the freight delay", () => {
     expect(congested.demand.industrial.parts["freightDelay"]).toBeLessThan(0);
-    expect(clear.demand.industrial.parts["freightDelay"]).toBe(0);
+    // The clear route's junctions, busier as the town's traffic grows, cost its freight a little (#953), well short of the congested road's.
+    expect(clear.demand.industrial.parts["freightDelay"]).toBeGreaterThan(congested.demand.industrial.parts["freightDelay"] as number / 10);
     expect(congested.demand.industrial.value).toBeLessThan(clear.demand.industrial.value);
     expect(congested.demand.commercial.parts["freightDelay"]).toBeLessThan(0);
     expect(congested.demand.commercial.value).toBeLessThan(clear.demand.commercial.value);

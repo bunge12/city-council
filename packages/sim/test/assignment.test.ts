@@ -5,7 +5,7 @@ import { freeFlowTime } from "../src/roads/routing";
 import { junctionDelaySeconds } from "../src/roads/junctions";
 import { createBareState, type SimState } from "../src/state";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, applyAssignmentPart, assignPeriod, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
+import { applyAssignment, applyAssignmentPart, assignPeriod, junctionDelays, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, blendShareOf, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { TRADE_FIGURES } from "../src/traffic/trade-figures";
 import { hashState } from "../src/hash";
@@ -403,8 +403,14 @@ describe("the traffic in state (#477)", () => {
       freightFree: new Float64Array(TRAFFIC_ZONES),
       trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES),
       tradeTotals: new Float64Array(TRADE_FIGURES),
+      junctionFactor: new Float64Array(0),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
+    // The junctions' factors (#953): one a node and period, at least 1, or none, as a job saved before version 57 gives.
+    expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(1, 1.5) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(0.5) }, 5)).toMatch(/factors/);
+    expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(Infinity) }, 5)).toMatch(/factors/);
+    expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(1, 2), volume: new Float64Array(8), freight: new Float64Array(8), time: new Float64Array(8), routed: new Float64Array(8), freightCongested: new Float64Array(2 * TRAFFIC_ZONES), freightFree: new Float64Array(2 * TRAFFIC_ZONES), junctionFactor: Float64Array.of(1, 1, 1) }, 5)).toMatch(/factors/);
     // The daily balance (#948): one set a zone and the city's, whole thousandths adding up, or none, as a job saved before version 53 gives.
     expect(checkAssignmentOutput({ ...output, trade: new Float64Array(0), tradeTotals: new Float64Array(0) }, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...output, trade: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/trade/);
@@ -625,11 +631,11 @@ describe("the traffic in state (#477)", () => {
     const t = state.traffic;
     const whole: SimState = { ...state, traffic: { ...t, volume: t.volume.slice(), freight: t.freight.slice(), time: t.time.slice(), routed: t.routed.slice() } };
     applyAssignment(whole, output);
-    const basis = landingBasis(state);
+    const basis = landingBasis(state, junctionDelays(state.roads));
     expect(basis).toEqual(congestedBasis(whole));
     expect(basis).not.toEqual(congestedBasis(state));
     // Another period's landing leaves the morning's times as they read.
     state.jobs = { ...state.jobs, flight: [{ id: 9, kind: "assignment", start, land: start + 96, output: { ...output, periods: Float64Array.of(1) } }] };
-    expect(landingBasis(state)).toBeNull();
+    expect(landingBasis(state, junctionDelays(state.roads))).toBeNull();
   });
 });
