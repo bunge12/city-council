@@ -1,4 +1,4 @@
-import { CUSTOM_TYPE_BASE, vehiclesOf } from "@city-council/sim";
+import { CUSTOM_TYPE_BASE, vehiclesOf, type JunctionDelay } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
@@ -183,10 +183,22 @@ export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
 }
 
+/** A junction type's name as the readout gives it. */
+const JUNCTION_NAMES: Record<JunctionDelay["type"], string> = { merge: "Merge", priority: "Priority junction", signals: "Signals", roundabout: "Roundabout" };
+
+/** A junction's delay as the readout gives it (M5.7-11): seconds a car, and against its delay at no load. */
+export function junctionLines(delay: JunctionDelay): [string, string] {
+  const seconds = `${Math.round(delay.seconds)} s a car`;
+  const flat = `${Math.round(delay.flat)} s`;
+  if (delay.factor < 1.05) return [seconds, "The same as when quiet"];
+  return [seconds, `${delay.factor.toFixed(1)} times the ${flat} when quiet`];
+}
+
 export function TrafficReadout() {
   const hover = useTrafficHover((s) => s.hover);
   if (!hover) return null;
   const period = PERIOD_LABELS[hover.period] ?? "";
+  if (hover.junction) return <JunctionReadout x={hover.x} y={hover.y} node={hover.junction.node} delay={hover.junction.delay} period={period} />;
   // Each direction on its own line (#568); the data attributes give the fuller one.
   const fuller = fullerWay(hover.ways);
   const named = hover.ways.length > 1;
@@ -217,6 +229,32 @@ export function TrafficReadout() {
           <div className="way-load">{wayLines(w, named)[1]}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The junction near the pointer while the traffic overlay is on (M5.7-11): its delay in the period shown, as the next day's routing prices it. */
+function JunctionReadout({ x, y, node, delay, period }: { x: number; y: number; node: number; delay: JunctionDelay; period: string }) {
+  const [seconds, against] = junctionLines(delay);
+  return (
+    <div
+      className="road-readout traffic-readout"
+      id="traffic-readout"
+      role="status"
+      data-junction={String(node)}
+      data-junction-type={delay.type}
+      data-seconds={String(delay.seconds)}
+      data-flat={String(delay.flat)}
+      data-factor={String(delay.factor)}
+      style={{ left: x + OFFSET, top: y + OFFSET }}
+    >
+      <div className="what">
+        {JUNCTION_NAMES[delay.type]}, {period.toLowerCase()}
+      </div>
+      <div className="detail">
+        <div>{seconds}</div>
+        <div className="way-load">{against}</div>
+      </div>
     </div>
   );
 }

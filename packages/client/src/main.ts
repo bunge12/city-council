@@ -89,6 +89,7 @@ import { createRouteLineLayer } from "./render/route-lines";
 import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
+import { junctionUnder } from "./protocol/junction-hover";
 import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
@@ -2764,6 +2765,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         roadType: trafficState.roads.segType[trafficSeg] ?? 0,
         period,
         ways: mirror.segmentWays(trafficSeg, period),
+        junction: cursor ? junctionUnder(trafficState, trafficSeg, cursor.x, cursor.z, period) : null,
       });
     } else setTrafficHover(null);
     document.body.dataset["trafficHover"] = trafficSeg >= 0 ? String(trafficSeg) : "";
