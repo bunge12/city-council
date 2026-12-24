@@ -38,7 +38,7 @@ export function checkSaveMemory(state: SimState, residents: ScaleCityResidents |
   const peak = Math.max(...samples.map(s => s.peak));
   const growth = Math.max(...samples.map(s => s.retained - warm.retained));
   // Measured at a5c7d64 plus 5%, rounded up to whole MiB (KiB for empty).
-  // #990 keeps two earlier passes' routing times in the traffic, two more
+  // #1001 keeps two earlier passes' routing times in the traffic, two more
   // per-period arrays: measured again with them plus 5% (main f2c52c2 peaked
   // at 39 KiB, 89, 96 and 104 MiB; with them 40 KiB, 101, 108 and 116 MiB).
   const limit = residents === 0 ? 43 * 1024 : { 50000: 107, 200000: 114, 500000: 122 }[residents] * 1024 ** 2;

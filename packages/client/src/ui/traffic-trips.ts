@@ -145,7 +145,7 @@ export interface PairOnRoad {
   /** `FORWARD`, from the segment's node A to its node B, or `BACKWARD`. */
   dir: number;
   cars: number;
-  /** The kept pass whose route the pair drives over the segment (#990). */
+  /** The kept pass whose route the pair drives over the segment (#1001). */
   pass: number;
 }
 

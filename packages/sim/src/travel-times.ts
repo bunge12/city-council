@@ -11,7 +11,8 @@
 // second: one search from each source gives a row. An edge costs its
 // segment's congested time in the morning peak the way the edge drives it
 // (#568) plus the delay of the
-// junction it enters (roads/junctions.ts, #488). Two buildings in one zone
+// junction it enters (roads/junctions.ts, #488), times the factor the
+// morning's load into it gives (traffic/junction-load.ts, M5.7-11). Two buildings in one zone
 // get `sameZoneSeconds` from routing.json instead, so a pop can work next
 // door.
 //
@@ -68,7 +69,8 @@ import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./road
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, trafficIndex } from "./traffic/traffic";
+import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
+import { addJunctionLoad } from "./traffic/junction-load";
 import { DerivedCache } from "./derived-cache";
 
 
@@ -910,8 +912,10 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
  * By edge, `2 * seg + dir` for each segment id and direction (#568): each
  * live road segment's congested time in the morning peak the way the edge
  * drives it, as the traffic in state holds it (traffic.ts), its free-flow
- * time where no job's figures hold, and 0 for every other id. What a
- * rebuild reads (#479). Rounded to a 32-bit float, about 8 bytes a segment
+ * time where no job's figures hold, and 0 for every other id, plus what the
+ * load adds to the junction the edge enters, its delay at no load times the
+ * morning's factor less one (M5.7-11): the table adds the delay at no load
+ * itself. What a rebuild reads (#479). Rounded to a 32-bit float, about 8 bytes a segment
  * in a save.
  */
 export function congestedBasis(state: SimState): Float32Array {
@@ -940,6 +944,8 @@ export function congestedBasis(state: SimState): Float32Array {
       basis[e + 1] = time[at + 1] as number;
     } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
+  // A junction's delay at no load the table adds itself; the load adds the rest, on the way in (M5.7-11).
+  addJunctionLoad(basis, net, watched(net).junctionDelay, state.traffic.junctionFactor, TRAFFIC_PERIODS, MORNING_PEAK);
   return basis;
 }
 
@@ -1003,7 +1009,7 @@ export function checkTravelBasis(value: unknown): string | null {
  * that mix would leave job matching on it for days. It reads the times the
  * whole landing leaves instead. Passed in, so this file need not know the jobs.
  */
-export function stepTravel(state: SimState, landingBasis: (state: SimState) => Float32Array | null = () => null): void {
+export function stepTravel(state: SimState, landingBasis: (state: SimState, delay: Float64Array) => Float32Array | null = () => null): void {
   const tt = watched(state.roads);
   tt.stepSettled = 0;
   const changed = tt.changed;
@@ -1033,7 +1039,7 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState) => F
       // built: it starts again. A change on the tick it began does, so a
       // host that applies a tick's commands over paused steps and a replay
       // that applies them in one step agree.
-      beginRebuild(state, tt, landingBasis(state) ?? congestedBasis(state));
+      beginRebuild(state, tt, landingBasis(state, tt.junctionDelay) ?? congestedBasis(state));
       return;
     }
   }
@@ -1042,7 +1048,7 @@ export function stepTravel(state: SimState, landingBasis: (state: SimState) => F
     // is the last whole one while the next, from the roads as they are,
     // runs from this tick.
     finishDirty(state, tt);
-    beginRebuild(state, tt, landingBasis(state) ?? congestedBasis(state));
+    beginRebuild(state, tt, landingBasis(state, tt.junctionDelay) ?? congestedBasis(state));
     return;
   }
   const ticksLeft = state.travelReadyAt - state.tick;

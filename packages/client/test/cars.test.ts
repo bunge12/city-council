@@ -1053,7 +1053,7 @@ async function frozenCars(): Promise<void> {
   expect(cars.cars()).toHaveLength(0);
 }
 
-describe("the stretches of road a view asks about (#990)", () => {
+describe("the stretches of road a view asks about (#1001)", () => {
   // Segments 0 to 3 run end to end through nodes 1, 2 and 3 where no other road meets them, as a curved ramp drawn in
   // pieces does; node 3 is a junction with segment 4 too, and segment 5 runs on from node 4 where only it and 3 meet.
   const net = { segA: Int32Array.of(0, 1, 2, 3, 3, 4), segB: Int32Array.of(1, 2, 3, 4, 9, 5) };

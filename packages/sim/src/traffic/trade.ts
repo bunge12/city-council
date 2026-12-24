@@ -221,6 +221,7 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
   const connectionPieces = Int32Array.from(input.connections, (n) => nodePiece[n] ?? NONE);
   const outside = new Uint8Array(TRAFFIC_ZONES);
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if ((zp.first[z] ?? 0) === (zp.first[z + 1] ?? 0)) continue;
     for (const piece of connectionPieces) {
       if (piece !== NONE && onPiece(zp, z, piece)) {
         outside[z] = 1;
@@ -246,7 +247,12 @@ export function tradeOf(input: TripsInput, zones: TrafficZones): TradeBalance {
     // A mixed building's office workers, at density 3, take no goods: only its shop jobs, as the tax counts them.
     else if (role === TAKES_GOODS) shopJobs[zone] = (shopJobs[zone] ?? 0) + (kindsOf(buildingType[id] ?? 0, people)?.commercial ?? 0);
   }
-  const thousandths = (jobs: Float64Array, rate: number): Float64Array => Float64Array.from(jobs, (j) => round(j * rate * LOAD_UNITS));
+  // A plain loop: `Float64Array.from` with a map function walks an iterator, and this runs four times a day over every zone of the map.
+  const thousandths = (jobs: Float64Array, rate: number): Float64Array => {
+    const out = new Float64Array(jobs.length);
+    for (let z = 0; z < jobs.length; z++) out[z] = round((jobs[z] ?? 0) * rate * LOAD_UNITS);
+    return out;
+  };
 
   const reach: Reach = { input, zones, zp, travelOf, outside };
   const figures = new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES);

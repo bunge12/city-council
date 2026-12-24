@@ -9,8 +9,9 @@
 // routed on (`TrafficState.routed`), and every answer here searches again,
 // with the pass's own searches, rules and edge prices (assign.ts: a near
 // trip from its own zone, a long one through its group's search, #478), on
-// those times. With one period routed a day, each period's times are from
-// the last job that routed it.
+// those times, and the junctions at the factors on their delays it routed
+// on (`TrafficState.routedFactor`, M5.7-11). With one period routed a day,
+// each period's times are from the last job that routed it.
 // What it cannot keep is everything else the pass read on its start tick:
 // the answers read the zones and the junctions as they are now. So an
 // answer gives back the route the pass loaded while the city is as it was
@@ -102,7 +103,7 @@ export interface AssignedRoute {
   seconds: number;
 }
 
-/** By segment, period and direction (`trafficIndex`), the seconds pass `pass` routed on, 0 the last (#990), for every segment id of `state`'s network. */
+/** By segment, period and direction (`trafficIndex`), the seconds pass `pass` routed on, 0 the last (#1001), for every segment id of `state`'s network. */
 function routedTimes(state: Readonly<SimState>, segs: number, pass = 0): Float64Array {
   const time = new Float64Array(segs * TRAFFIC_FIGURES);
   for (let seg = 0; seg < segs; seg++) {
@@ -114,7 +115,7 @@ function routedTimes(state: Readonly<SimState>, segs: number, pass = 0): Float64
 
 /**
  * The kept passes of period `period` whose routes carry any of its volumes
- * (#990), each with its share of them over all the kept passes' together:
+ * (#1001), each with its share of them over all the kept passes' together:
  * the last alone where no earlier pass has a weight, as in a save from
  * before version 57.
  */
@@ -138,10 +139,12 @@ export function routedPasses(traffic: Readonly<TrafficState>, period: number): {
  */
 export class AssignedRoutes {
   private readonly router: Router;
-  /** By pass (#990), the times it routed on, worked out when a route of it is first asked for. */
+  /** By pass (#1001), the times it routed on, worked out when a route of it is first asked for. */
   private readonly times: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES }, () => null);
   /** By pass and period, `pass * TRAFFIC_PERIODS + period`, the edges' prices. */
   private readonly costs: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES * P }, () => null);
+  /** The factors the last pass routed on (M5.7-11). Every kept pass prices its junctions with them: earlier passes' factors are not kept. */
+  private readonly factors: Uint16Array;
   private readonly landed: boolean;
 
   constructor(private readonly state: Readonly<SimState>) {
@@ -166,6 +169,7 @@ export class AssignedRoutes {
       typeNumber: net.types.typeNumber,
     };
     this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
+    this.factors = state.traffic.routedFactor;
     this.landed = state.traffic.from >= 0;
   }
 
@@ -173,7 +177,7 @@ export class AssignedRoutes {
    * The route the last pass gave `origin` to `destination` in `period`, or
    * null where it gave none: before any assignment landed, for a trip
    * inside one zone, which the pass shares over the zone's own streets, and
-   * for a pair no road joins. `pass` is a kept pass (#990), 0 the last, 1
+   * for a pair no road joins. `pass` is a kept pass (#1001), 0 the last, 1
    * the one before and so on: the route that pass gave. Throws on a pair
    * `checkZonePair` refuses or a pass that is not kept.
    */
@@ -189,7 +193,8 @@ export class AssignedRoutes {
         time = routedTimes(this.state, this.state.roads.segFlags.length, pass);
         this.times[pass] = time;
       }
-      cost = wayCosts(this.router, time, period, P);
+      // The junctions at the factors the last pass routed on (M5.7-11), not those its landing left.
+      cost = wayCosts(this.router, time, period, P, this.factors, period);
       this.costs[pass * P + period] = cost;
     }
     const route = pairRoute(this.router, cost, origin, destination);
@@ -229,7 +234,7 @@ export interface SegmentTrips {
   dir: Uint8Array;
   /**
    * The kept pass whose route a car of the pair drives over the segment
-   * (#990): of those whose route crosses it that way, the one that puts the
+   * (#1001): of those whose route crosses it that way, the one that puts the
    * most of the pair's cars there, the later on a tie.
    */
   pass: Uint8Array;
@@ -251,7 +256,7 @@ function passTimes(state: SimState, period: number, pass: number, edges: number)
 /**
  * The pairs of zones whose route in `period` crosses road segment
  * `segment` either way, with their cars: every origin with trips routed again on the
- * times each kept pass routed on, with its search (#990). Each pass's
+ * times each kept pass routed on, with its search (#1001). Each pass's
  * cars count at its share of the passes' weight together (`routedPasses`),
  * and a pair on the segment in more than one pass is listed once a
  * direction with its cars from each added up, and the pass that put the
@@ -313,7 +318,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
       }
       return into;
     };
-    routePairs(work, period, wayCosts(work, time), {
+    routePairs(work, period, wayCosts(work, time, 0, 1, state.traffic.routedFactor, period), {
       searched: (search) => search.crossings(segment, marks(search)),
       inside: (o, c, f) => {
         for (let k = work.ownFirst[o] ?? 0; k < (work.ownFirst[o + 1] ?? 0); k++) {

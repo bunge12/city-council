@@ -201,7 +201,7 @@ describe("routing that settles on the commute town (#952)", () => {
   }, 300_000);
 });
 
-describe("the routes the cars drive on a road the blend keeps busy (#990)", () => {
+describe("the routes the cars drive on a road the blend keeps busy (#1001)", () => {
   /** Both directions' cars' worth that `segmentTrips` gives segment `seg` in the morning. */
   const asked = (state: SimState, seg: number): number => {
     const trips = segmentTrips(state, seg, MORNING_PEAK);

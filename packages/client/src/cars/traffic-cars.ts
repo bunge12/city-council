@@ -130,7 +130,7 @@ export interface CarTrip {
   origin: number;
   destination: number;
   period: number;
-  /** The kept pass whose route it drives (#990): 0 the last, as `segmentTrips` gave it for the segment it was found on. */
+  /** The kept pass whose route it drives (#1001): 0 the last, as `segmentTrips` gave it for the segment it was found on. */
   pass: number;
   /** A truck's freight: the building it leaves and the one it reaches, `NO_PLACE` at a connection, its load, and a key no other truck given has. */
   truck?: TruckTrip;
@@ -521,7 +521,7 @@ export interface TrafficCars {
 
 /**
  * The segments in view put together into stretches of road between
- * junctions (#990): two segments that meet at a node where no other road
+ * junctions (#1001): two segments that meet at a node where no other road
  * does, a bend or a change of level, both of a type no traffic zone joins
  * (`through`, a highway or a ramp), carry the same trips, since none starts
  * or ends between them, so they are asked about once. Each stretch is its
