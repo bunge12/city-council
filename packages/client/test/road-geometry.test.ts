@@ -1875,6 +1875,27 @@ describe("a ramp leaving a highway along its length", () => {
     expectTiled(net, x - 20, z - 20, x + 70, z + 50, 0.5);
   });
 
+  it("runs a one-way highway on through the best-aligned of two roads its width at a fork, and the other leaves from its side", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    const made = submit(state, { seq: ++seq, playerId: "p1", type: "CreateRoadType", payload: { name: "Highway ramp 2 lane", class: "small", slots: ["shoulder", "rampLane-forward", "rampLane-forward", "shoulder"] } });
+    if (!made.ok) throw new Error(made.reason);
+    step(state);
+    // All three 12 m wide: a one-way highway splitting into a ramp nearly in line and a two-lane ramp of one's own at about 34 degrees.
+    build(state, [x - 150, z], [x, z], "highwayOneWay");
+    build(state, [x, z], [x + 200, z + 10], "highwayRamp");
+    build(state, [x, z], [x + 150, z + 100], "custom:1");
+    const net = state.roads;
+    const node = [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+    const j = junctionAt(net, node);
+    expect(j?.gores).toHaveLength(1);
+    const g = j?.gores?.[0];
+    // The two-lane ramp leaves; the one-way highway and the ramp in line with it run through.
+    expect(roadTypeNamed(net, "custom:1").index).toBe(net.segType[j?.segs[g?.branch ?? -1] ?? -1]);
+    expectTiled(net, x - 20, z - 20, x + 60, z + 40, 0.5);
+  });
+
   it("colours a road type of the player's own as the built-in type of its kind", () => {
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
