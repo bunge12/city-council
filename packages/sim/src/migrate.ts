@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noJunctionFactors, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noJunctionFactors, noSpill, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -355,6 +355,16 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     traffic: { ...withoutKeys(old["traffic"], ["junctionFactor", "routedFactor"]), ...noJunctionFactors() },
     jobs: jobsWithFactors(old["jobs"]),
   }),
+  // Version 58 (M5.7-12, #954) spills the delay of a road over capacity
+  // back onto the roads that feed it. The traffic gains the delay spilled
+  // back onto each segment, period and direction, empty, which reads 0: a
+  // city saved before routes its next job on the BPR times alone, as every
+  // job before did, and its first landing sizes it and works the delay out.
+  // An assignment in flight, whose output a save stores, gives none and
+  // lands none. As at version 57, a migration before it ran today's
+  // `createTraffic`, which holds it already: taken out, it goes back at the
+  // end.
+  57: (old) => ({ ...old, version: 58, traffic: { ...withoutKeys(old["traffic"], ["spill"]), ...noSpill() }, jobs: jobsWithSpill(old["jobs"]) }),
 };
 
 /**
@@ -424,6 +434,18 @@ export function jobsWithFactors(value: unknown): unknown {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
     return { ...j, output: { ...withoutKeys(j.output, ["junctionFactor"]), junctionFactor: new Float64Array(0) } };
+  });
+  return { ...jobs, flight };
+}
+
+/** Version 57 jobs with each assignment in flight's output given no delay spilled back (M5.7-12): empty, which lands none. */
+export function jobsWithSpill(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, ["spill"]), spill: new Float64Array(0) } };
   });
   return { ...jobs, flight };
 }

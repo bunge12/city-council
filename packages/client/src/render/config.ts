@@ -1370,6 +1370,15 @@ export const CARS = {
       [2, 0.75],
       [3, 1],
     ],
+    /**
+     * A way under capacity that the jams ahead slow (M5.7-12, the sim's
+     * spill) is drawn as a queue too, from `TRAFFIC_SCALE.spill.least`
+     * seconds of delay up, at the load of a road over capacity by a whole
+     * capacity for each `spillSeconds` of it: the sim hands back 60 s for
+     * each whole capacity a bottleneck is over, so a feeder that takes all
+     * of it queues about as the bottleneck does, less by distance.
+     */
+    spillSeconds: 60,
     /** Most share of the preset's cap on drawn cars that queues take, filled first, worst load first. The cap does not rise. */
     share: 0.6,
     /** Most real metres a second any drawn car drives at least, so a road at three times capacity does not crawl at walking pace: the gap and junction rules make the queue stop and go. */
@@ -2020,6 +2029,14 @@ export const TRAFFIC_SCALE = {
    * sitting on an edge keeps its colour. Not state: a reload starts again.
    */
   average: { days: 5, margin: 0.05 },
+  /**
+   * A way the jams ahead slow by at least `least` game seconds in the period
+   * (M5.7-12, the sim's `TrafficState.spill`) is drawn in its step's colour
+   * with stripes of `colour` across it, `metres` apart along the map's
+   * diagonal, each `width` of the gap: a road under capacity that a queue
+   * backs onto. By today's figure, not the average.
+   */
+  spill: { least: 5, colour: 0x6e0f1c, metres: 14, width: 0.4, label: "jam ahead" },
 } as const;
 
 /**

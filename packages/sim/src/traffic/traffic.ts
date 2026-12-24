@@ -69,6 +69,8 @@ export const BACKWARD = 1;
 
 /** Figures a segment has in the per-period arrays: one for each period and direction. */
 export const TRAFFIC_FIGURES = TRAFFIC_PERIODS * TRAFFIC_DIRECTIONS;
+/** Thousandths of a second in a second: the step the delay spilled back is kept in (`TrafficState.spill`, M5.7-12). */
+export const SPILL_STEPS = 1000;
 
 /**
  * Segment ids the per-period arrays make room for at a time (#592). A
@@ -147,7 +149,11 @@ export interface TrafficState {
   freight: Float64Array;
   /** By segment, period and direction: seconds to travel the segment that way, from that direction's `volume` with the BPR curve. A junction's delay is not in it. */
   time: Float64Array;
-  /** By segment, period and direction: the seconds the last pass routed on, the times in state when its job started (#489). */
+  /**
+   * By segment, period and direction: the seconds the last pass routed on,
+   * the times in state when its job started (#489), with the delay spilled
+   * back onto it then (`spill`, M5.7-12).
+   */
   routed: Float64Array;
   /**
    * By traffic zone (#480): shopping cars a day, in thousandths, bound for
@@ -204,6 +210,18 @@ export interface TrafficState {
    * moved the volumes that priced them (routes.ts).
    */
   routedFactor: Uint16Array;
+  /**
+   * By segment, period and direction (M5.7-12): the delay the jams ahead
+   * hand back onto the segment driven that way, in whole thousandths of a
+   * second, as the last job that routed the period worked it out from its
+   * blended volumes (spill-back.ts). Kept apart from `time`, the BPR time,
+   * so the overlay can show a road slowed by the road ahead and the readout
+   * can say why. The next job routes on `time` plus this, and the travel
+   * table reads the morning's. 0 where nothing over capacity feeds back,
+   * and everywhere while it is empty: a city's saved before version 58,
+   * until a landing sizes it to the other figures.
+   */
+  spill: Float64Array;
 }
 
 /** The periods the job whose figures the city holds routed, ascending, as its output named them: none before any landed (#569). */
@@ -228,7 +246,13 @@ export function createTraffic(segments: number): TrafficState {
     ...noTradeFigures(),
     ...noBlendAge(),
     ...noJunctionFactors(),
+    ...noSpill(),
   };
+}
+
+/** No delay spilled back yet (M5.7-12): a new city's, and a save's from before version 58, until a landing sizes it to the other figures. */
+export function noSpill(): Pick<TrafficState, "spill"> {
+  return { spill: new Float64Array(0) };
 }
 
 /** No junction's load worked out yet (M5.7-11): every factor reads 1. A new city's, and a save's from before version 57. */
@@ -374,7 +398,16 @@ export function trafficVehicles(state: Readonly<SimState>, seg: number, period: 
   return vehiclesOf(trafficVolume(state, seg, period, dir), trafficFreight(state, seg, period, dir));
 }
 
-/** Seconds to travel live road segment `seg` in period `period` in direction `dir`: the congested time, or the free-flow time for one changed since its job started. */
+/**
+ * The seconds the jams ahead add to live road segment `seg` in period
+ * `period` in direction `dir` (M5.7-12): 0 for one changed since its job
+ * started, which holds no figures.
+ */
+export function trafficSpill(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
+  return trafficHolds(state.traffic, seg) ? (state.traffic.spill[trafficIndex(seg, period, dir)] ?? 0) / SPILL_STEPS : 0;
+}
+
+/** Seconds to travel live road segment `seg` in period `period` in direction `dir`: the congested time, or the free-flow time for one changed since its job started. Not the delay spilled back onto it (`trafficSpill`). */
 export function trafficTime(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
   return trafficHolds(state.traffic, seg) ? (state.traffic.time[trafficIndex(seg, period, dir)] ?? 0) : freeFlowTime(state.roads, seg, true);
 }
@@ -560,7 +593,7 @@ function factorsReset(traffic: Readonly<TrafficState>, nodes: ReadonlySet<number
 
 // ---- Checking a save ----
 
-const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
+const PER_PERIOD = ["volume", "freight", "time", "routed", "spill"] as const;
 /** The per-zone figures (#480), and how many each holds a zone. */
 const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
 /** The figures by zone that land with a job's last part: those above, and the daily balance's (M5.7-06), checked apart. */
@@ -600,11 +633,14 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
   for (const key of PER_PERIOD) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
+    // No delay spilled back (M5.7-12) may be empty: a city's before its first landing since version 58.
+    if (key === "spill" && array.length === 0) continue;
     if (length === -1) length = array.length;
     if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0 && !landing) return "it has figures from no job";
+  if (!wholeFigures(t["spill"] as Float64Array)) return "its spill holds a figure that is not whole thousandths of a second";
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
@@ -698,6 +734,8 @@ export interface TrafficPartsDelta {
   freight: Float64Array;
   time: Float64Array;
   routed: Float64Array;
+  /** The delay spilled back (M5.7-12, protocol version 53). */
+  spill: Float64Array;
   /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
   zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade" | "tradeTotals" | "junctionFactor" | "routedFactor">;
 }
@@ -753,7 +791,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     for (let i = 0; i < now.stamp.length; i++) if (i >= sent.stamp.length || sent.stamp[i] !== now.stamp[i]) ids.push(i);
   }
   const moved = sent.from !== now.from;
-  const newArrays = sent.volume !== now.volume || sent.freight !== now.freight || sent.time !== now.time || sent.routed !== now.routed;
+  const newArrays = sent.volume !== now.volume || sent.freight !== now.freight || sent.time !== now.time || sent.routed !== now.routed || sent.spill !== now.spill;
   const whole = newArrays || landedParts === "whole" || (moved && landedParts === null);
   const partly = whole ? null : landedParts;
   const blended = sent.blendAge !== now.blendAge || sent.blendFrom !== now.blendFrom;
@@ -771,6 +809,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
       freight: now.freight,
       time: now.time,
       routed: now.routed,
+      spill: now.spill,
       shopTrips: now.shopTrips,
       shopWorkers: now.shopWorkers,
       shopTripsMade: now.shopTripsMade,
@@ -795,9 +834,15 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
   const landed = Int32Array.from([...landedParts.landed].sort((a, b) => a - b));
   let count = 0;
   for (const part of landed) count += partSegments(segs, part, parts);
-  const out = { volume: new Float64Array(count * TRAFFIC_FIGURES), freight: new Float64Array(count * TRAFFIC_FIGURES), time: new Float64Array(count * TRAFFIC_FIGURES), routed: new Float64Array(count * TRAFFIC_FIGURES) };
+  const out = {
+    volume: new Float64Array(count * TRAFFIC_FIGURES),
+    freight: new Float64Array(count * TRAFFIC_FIGURES),
+    time: new Float64Array(count * TRAFFIC_FIGURES),
+    routed: new Float64Array(count * TRAFFIC_FIGURES),
+    spill: new Float64Array(count * TRAFFIC_FIGURES),
+  };
   // An index loop, not four subarray views a segment: those were about 33,000 objects a part on the scale cities (M5 review, #652).
-  const { volume, freight, time, routed } = now;
+  const { volume, freight, time, routed, spill } = now;
   let at = 0;
   for (const part of landed) {
     for (let seg = part; seg < segs; seg += parts) {
@@ -807,6 +852,7 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
         out.freight[at + k] = freight[from + k] ?? 0;
         out.time[at + k] = time[from + k] ?? 0;
         out.routed[at + k] = routed[from + k] ?? 0;
+        out.spill[at + k] = spill[from + k] ?? 0;
       }
       at += TRAFFIC_FIGURES;
     }
@@ -847,7 +893,9 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
   const factors = delta.factors ?? {};
   const p = delta.parts;
   if (!p) return { ...traffic, stamp, ...blend, ...factors };
-  const { volume, freight, time, routed } = traffic;
+  const { volume, freight, time, routed, spill } = traffic;
+  // Empty before a landing sized it (M5.7-12): the sim's is too, since a landing that sizes it sends it whole.
+  const spilled = spill.length >= p.size;
   const segs = p.size / TRAFFIC_FIGURES;
   let at = 0;
   for (const part of p.landed) {
@@ -857,6 +905,7 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
       freight.set(p.freight.subarray(at, at + TRAFFIC_FIGURES), to);
       time.set(p.time.subarray(at, at + TRAFFIC_FIGURES), to);
       routed.set(p.routed.subarray(at, at + TRAFFIC_FIGURES), to);
+      if (spilled) spill.set(p.spill.subarray(at, at + TRAFFIC_FIGURES), to);
       at += TRAFFIC_FIGURES;
     }
   }
@@ -919,5 +968,5 @@ function checkPartsDelta(value: unknown, tick: number, current: Readonly<Traffic
   if (zones === undefined) return null;
   if (typeof zones !== "object" || zones === null) return "its zones' figures are not an object";
   const empty = new Float64Array(0);
-  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
+  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, spill: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
 }

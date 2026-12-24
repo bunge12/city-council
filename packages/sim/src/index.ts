@@ -63,6 +63,8 @@ export {
   trafficStamp,
   trafficCapacity,
   trafficTime,
+  trafficSpill,
+  SPILL_STEPS,
   trafficVolume,
   isRoadSegment,
   zoneFreightDelay,

@@ -41,7 +41,7 @@
 //
 // The renderer reads the mirror; it never writes it.
 
-import { attribute, cameraPosition, float, floor, int, ivec2, max, mix, positionLocal, step, textureLoad, uniform, vec3, vec4 } from "three/tsl";
+import { attribute, cameraPosition, float, floor, fract, int, ivec2, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, vec3, vec4 } from "three/tsl";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -93,6 +93,7 @@ import {
   junctionAt,
   liveNode,
   liveRoadSegment,
+  linearRgb,
   neighbourhood,
   roadMask,
   type Junction,
@@ -251,15 +252,26 @@ function trafficNodes(): TrafficNodes {
   return { texture, texel, on: uniform(0) };
 }
 
-/** The road's own colour, or its segment's traffic colour over it while the colour shows. A junction (id -1) keeps its own. */
+/**
+ * The road's own colour, or its segment's traffic colour over it while the
+ * colour shows. A junction (id -1) keeps its own. A way the jams ahead slow
+ * (texel alpha 2, M5.7-12) has stripes of `TRAFFIC_SCALE.spill.colour`
+ * across it, along the map's diagonal, so they read the same on a road at
+ * any heading.
+ */
 function trafficColour(t: TrafficNodes, own: Node<"vec3"> = attribute<"vec3">("color", "vec3")) {
-  return vec4(mix(own, t.texel.rgb, trafficCover(t)), 1);
+  const look = TRAFFIC_SCALE.spill;
+  const stripeRgb = linearRgb(look.colour);
+  const along = positionWorld.x.add(positionWorld.z).mul(1 / look.metres);
+  const stripe = step(fract(along), float(look.width)).mul(step(1.5, t.texel.a));
+  const shown = mix(t.texel.rgb, vec3(stripeRgb[0] ?? 0, stripeRgb[1] ?? 0, stripeRgb[2] ?? 0), stripe);
+  return vec4(mix(own, shown, trafficCover(t)), 1);
 }
 
-/** How much of a road the traffic colour covers: 1 where it shows, 0 where the road keeps its own. */
+/** How much of a road the traffic colour covers: 1 where it shows, 0 where the road keeps its own. Alpha 2, a striped way, covers as 1 does. */
 function trafficCover(t: TrafficNodes): Node<"float"> {
   const id = floor(attribute<"float">("trafficSeg", "float").add(0.5));
-  return t.texel.a.mul(step(0, id)).mul(t.on) as unknown as Node<"float">;
+  return min(t.texel.a, 1).mul(step(0, id)).mul(t.on) as unknown as Node<"float">;
 }
 
 function surfaceMaterial(traffic: TrafficNodes): LitMaterial {

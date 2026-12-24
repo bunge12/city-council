@@ -202,5 +202,32 @@
       "placeholder": true,
       "note": "One curve for every junction type: a merge, a priority junction and a roundabout's ring node take the same factor of their own seconds. The tuning pass, issue 18 (#960), may give each type its own or move the points. Past the last point the factor stays at the last."
     }
+  },
+  "spillBack": {
+    "_about": "Queues that spill back (M5.7-12, #954, PRD \"Traffic that settles and queues\"). A stand-in for a real queue, cheap on purpose. After the blend and the junctions' factors, the assignment job walks back from each direction of a road segment over capacity in each period it routed, along the directions that drive into it, and adds delay to each: `secondsPerLoad` times what the direction is over capacity (its volume over capacity less 1) is handed back, shared among the directions entering the junction behind it by the cars each sends, and on from each of those to the ones behind it the same way. What a direction gains falls in a straight line with the distance from the bottleneck to its middle, to nothing at `reachMetres`, and the walk stops there or `mostSegments` segments back, whichever comes first. Each add is rounded to whole thousandths of a second, and where several bottlenecks feed back onto one direction they add, up to `mostSeconds`. The added delay is kept apart from the BPR time, in `TrafficState.spill`, and the next day's routing and the travel table read the time with it.",
+    "secondsPerLoad": {
+      "value": 60,
+      "sourceYear": 2026,
+      "source": "Placeholder (M5.7-12), tuned in issue 18 (#960). Seconds of delay a direction hands back for each whole capacity it is over in the period: a road at 1.2 of its capacity hands back 12 s, one at 1.5 hands back 30 s. Of the order of the delay a signal adds at those loads (`junctions.loadFactor`: about 135 s at 1.2 on a 15 s signal), so a jam behind a bottleneck costs about what queueing at it does, and less than a whole cycle's queue.",
+      "placeholder": true
+    },
+    "reachMetres": {
+      "value": 600,
+      "sourceYear": 2026,
+      "source": "Placeholder (M5.7-12), tuned in issue 18 (#960). How far back from a bottleneck the delay reaches, falling in a straight line to nothing there: about six city blocks of 100 m, or a queue of about 80 cars a lane at 7.5 m a car.",
+      "placeholder": true
+    },
+    "mostSegments": {
+      "value": 16,
+      "sourceYear": 2026,
+      "source": "Placeholder (M5.7-12). The most segments the walk goes back from a bottleneck, a whole number: a bound on the work on a network of very short segments, such as a curved ramp's, where `reachMetres` alone would let it go far.",
+      "placeholder": true
+    },
+    "mostSeconds": {
+      "value": 180,
+      "sourceYear": 2026,
+      "source": "Placeholder (M5.7-12), tuned in issue 18 (#960). The most delay one direction of a segment can gain in a period, however many bottlenecks feed back onto it: three minutes, so a segment between several jams is not priced out of every route.",
+      "placeholder": true
+    }
   }
 }

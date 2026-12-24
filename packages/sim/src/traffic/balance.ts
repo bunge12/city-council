@@ -133,6 +133,18 @@ export interface TrafficBalance {
      */
     loadFactor: Sourced & { loads: number[]; factors: number[] };
   };
+  /**
+   * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
+   * over capacity hands back for each whole capacity it is over, how far
+   * back it reaches, falling to nothing there, the most segments the walk
+   * goes, and the most one direction can gain.
+   */
+  spillBack: {
+    secondsPerLoad: SourcedValue;
+    reachMetres: SourcedValue;
+    mostSegments: SourcedValue;
+    mostSeconds: SourcedValue;
+  };
 }
 
 /** The keys a figure's source may carry beside its numbers. */
@@ -324,6 +336,16 @@ function zoneProblems(z: Record<string, unknown>, width: number): string[] {
   return errors;
 }
 
+function spillBackProblems(s: Record<string, unknown>): string[] {
+  return [
+    ...valueProblems(s["secondsPerLoad"], RATE, "spillBack.secondsPerLoad"),
+    ...valueProblems(s["reachMetres"], { min: 0, aboveMin: true }, "spillBack.reachMetres"),
+    ...valueProblems(s["mostSegments"], { min: 1, whole: true }, "spillBack.mostSegments"),
+    ...valueProblems(s["mostSeconds"], RATE, "spillBack.mostSeconds"),
+    ...unknownKeys(s, ["secondsPerLoad", "reachMetres", "mostSegments", "mostSeconds"], "spillBack"),
+  ];
+}
+
 function junctionProblems(j: Record<string, unknown>): string[] {
   const errors: string[] = [];
   const delays = j["delaySeconds"];
@@ -373,7 +395,7 @@ function loadFactorProblems(value: unknown): string[] {
  */
 export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRAIN_BALANCE), ticksPerDay: number = time.ticksPerDay): string[] {
   if (!isRecord(data)) return ["the traffic balance is not an object"];
-  const sections = ["periods", "trips", "congestion", "assignment", "chain", "sparse", "zones", "junctions"];
+  const sections = ["periods", "trips", "congestion", "assignment", "chain", "sparse", "zones", "junctions", "spillBack"];
   return [
     ...section(data, "periods", periodProblems),
     ...section(data, "trips", tripProblems),
@@ -383,6 +405,7 @@ export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRA
     ...section(data, "sparse", sparseProblems),
     ...section(data, "zones", (z) => zoneProblems(z, width)),
     ...section(data, "junctions", junctionProblems),
+    ...section(data, "spillBack", spillBackProblems),
     ...unknownKeys(data, sections, "the file"),
   ];
 }

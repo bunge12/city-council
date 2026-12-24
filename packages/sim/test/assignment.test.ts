@@ -397,6 +397,7 @@ describe("the traffic in state (#477)", () => {
       freight: new Float64Array(4),
       time: new Float64Array(4),
       routed: new Float64Array(4),
+      spill: new Float64Array(4),
       shopTrips: new Float64Array(TRAFFIC_ZONES),
       shopTripsMade: Float64Array.of(0),
       freightCongested: new Float64Array(TRAFFIC_ZONES),
@@ -406,11 +407,16 @@ describe("the traffic in state (#477)", () => {
       junctionFactor: new Float64Array(0),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
+    // The delay spilled back (#954): whole thousandths, one a figure, or none, as a job saved before version 58 gives.
+    expect(checkAssignmentOutput({ ...output, spill: new Float64Array(0) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, spill: Float64Array.of(0, 1500, 0, 0) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, spill: Float64Array.of(0, 1.5, 0, 0) }, 5)).toMatch(/spill/);
+    expect(checkAssignmentOutput({ ...output, spill: new Float64Array(2) }, 5)).toMatch(/differ/);
     // The junctions' factors (#953): one a node and period, at least 1, or none, as a job saved before version 57 gives.
     expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(1, 1.5) }, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(0.5) }, 5)).toMatch(/factors/);
     expect(checkAssignmentOutput({ ...output, junctionFactor: Float64Array.of(Infinity) }, 5)).toMatch(/factors/);
-    expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(1, 2), volume: new Float64Array(8), freight: new Float64Array(8), time: new Float64Array(8), routed: new Float64Array(8), freightCongested: new Float64Array(2 * TRAFFIC_ZONES), freightFree: new Float64Array(2 * TRAFFIC_ZONES), junctionFactor: Float64Array.of(1, 1, 1) }, 5)).toMatch(/factors/);
+    expect(checkAssignmentOutput({ ...output, periods: Float64Array.of(1, 2), volume: new Float64Array(8), freight: new Float64Array(8), time: new Float64Array(8), routed: new Float64Array(8), spill: new Float64Array(8), freightCongested: new Float64Array(2 * TRAFFIC_ZONES), freightFree: new Float64Array(2 * TRAFFIC_ZONES), junctionFactor: Float64Array.of(1, 1, 1) }, 5)).toMatch(/factors/);
     // The daily balance (#948): one set a zone and the city's, whole thousandths adding up, or none, as a job saved before version 53 gives.
     expect(checkAssignmentOutput({ ...output, trade: new Float64Array(0), tradeTotals: new Float64Array(0) }, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...output, trade: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/trade/);
@@ -432,12 +438,13 @@ describe("the traffic in state (#477)", () => {
       freight: new Float64Array(16),
       time: new Float64Array(16),
       routed: new Float64Array(16),
+      spill: new Float64Array(16),
       freightCongested: new Float64Array(4 * TRAFFIC_ZONES),
       freightFree: new Float64Array(4 * TRAFFIC_ZONES),
     };
     expect(checkAssignmentOutput(four, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...four, freightFree: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/freightFree/);
-    expect(checkAssignmentOutput({ ...four, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12) }, 5)).toMatch(/two directions/);
+    expect(checkAssignmentOutput({ ...four, volume: new Float64Array(12), freight: new Float64Array(12), time: new Float64Array(12), routed: new Float64Array(12), spill: new Float64Array(12) }, 5)).toMatch(/two directions/);
     expect(checkAssignmentOutput({ ...output, shopTripsMade: Float64Array.of(-1) }, 5)).toMatch(/shopping trips made/);
   });
 
