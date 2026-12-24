@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, noBlendAge, noJunctionFactors, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, earlierPasses, noBlendAge, noJunctionFactors, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -355,6 +355,18 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
     traffic: { ...withoutKeys(old["traffic"], ["junctionFactor", "routedFactor"]), ...noJunctionFactors() },
     jobs: jobsWithFactors(old["jobs"]),
   }),
+  // Version 58 (#1001) keeps the times of the two passes before the last and
+  // each kept pass's weight in its period's volumes, so the cars on screen
+  // drive the routes of all three. A city saved before has only its last
+  // pass's: the earlier ones start as copies of it with no weight, so its
+  // cars drive the last pass's routes, as before, until the next landings
+  // move them back. A migration before it ran today's `createTraffic`:
+  // taken out, they go back here.
+  57: (old) => {
+    const traffic = withoutKeys(old["traffic"], ["routedEarlier", "routedEarliest", "passWeight"]);
+    const routed = traffic["routed"] instanceof Float64Array ? traffic["routed"] : new Float64Array(0);
+    return { ...old, version: 58, traffic: { ...traffic, ...earlierPasses(routed) } };
+  },
 };
 
 /**

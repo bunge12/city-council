@@ -21,6 +21,7 @@ describe("the pairs the map draws through a road", () => {
     // Cars' worth: the two trucks count as two cars each (M5.7-08).
     load: Float64Array.of(5, 22, 7, 3, 50, 7),
     dir: Uint8Array.of(0, 1, 0, 1, 0, 1),
+    pass: new Uint8Array(6),
   };
 
   it("lists the pairs with a route, the most cars' worth first, ties by origin, and leaves out a trip inside one zone", () => {

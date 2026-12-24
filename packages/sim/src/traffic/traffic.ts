@@ -59,6 +59,14 @@ import { TRAFFIC_ZONES } from "./zones";
 import { TRADE_FIGURES, wholeFigures } from "./trade-figures";
 import { DerivedCache } from "../derived-cache";
 
+/**
+ * Passes whose routes state keeps the times of (#1001): the last, the one
+ * before and the one before that. Two near-equal routes take turns carrying
+ * a whole pass, so the last pass alone can put nobody on a road the blend
+ * keeps busy; three passes catch a turn of two or three days.
+ */
+export const ROUTED_PASSES = 3;
+
 /** Periods a segment has figures for. */
 export const TRAFFIC_PERIODS = PERIODS.length;
 
@@ -150,6 +158,24 @@ export interface TrafficState {
   /** By segment, period and direction: the seconds the last pass routed on, the times in state when its job started (#489). */
   routed: Float64Array;
   /**
+   * By segment, period and direction: the seconds the pass before the last
+   * routed on, and the one before that (#1001). The cars on screen drive the
+   * routes of all `ROUTED_PASSES` passes, each by its weight in the blend
+   * (`passWeight`), so a road the blend keeps busy has cars on it on a day
+   * the last pass routed nobody there. A segment a landing did not hold
+   * reads its free-flow time in both.
+   */
+  routedEarlier: Float64Array;
+  routedEarliest: Float64Array;
+  /**
+   * By pass and period, `pass * TRAFFIC_PERIODS + period`, pass 0 the last
+   * (#1001): the share of the period's volumes that pass's routes make up,
+   * the share it was blended at times what each later pass left of it. 0
+   * for a pass not landed, and for the earlier passes of a save from before
+   * version 57.
+   */
+  passWeight: Float64Array;
+  /**
    * By traffic zone (#480): shopping cars a day, in thousandths, bound for
    * the zone's shops, from the last job's trip table, and the shop jobs
    * filled in the zone when it landed, its commercial and mixed buildings'
@@ -228,12 +254,25 @@ export function createTraffic(segments: number): TrafficState {
     ...noTradeFigures(),
     ...noBlendAge(),
     ...noJunctionFactors(),
+    ...earlierPasses(new Float64Array(0)),
   };
 }
 
 /** No junction's load worked out yet (M5.7-11): every factor reads 1. A new city's, and a save's from before version 57. */
 export function noJunctionFactors(): Pick<TrafficState, "junctionFactor" | "routedFactor"> {
   return { junctionFactor: new Uint16Array(0), routedFactor: new Uint16Array(0) };
+}
+
+/**
+ * The earlier passes of a city whose last pass routed on `routed` (#1001):
+ * its times again, with no weight, so its cars drive the last pass's routes
+ * alone until the next landings move them back. A new city's, and a save's
+ * from before version 58.
+ */
+export function earlierPasses(routed: Float64Array): Pick<TrafficState, "routedEarlier" | "routedEarliest" | "passWeight"> {
+  const passWeight = new Float64Array(ROUTED_PASSES * TRAFFIC_PERIODS);
+  if (routed.length > 0) passWeight.fill(1, 0, TRAFFIC_PERIODS);
+  return { routedEarlier: routed.slice(), routedEarliest: routed.slice(), passWeight };
 }
 
 /** Every period's age at zero, and no road change since (M5.7-10): a new city's, and a save's from before version 56. */
@@ -431,8 +470,18 @@ export function trafficWorstLoad(state: Readonly<SimState>, seg: number, period:
 }
 
 /** The seconds the last pass routed segment `seg` on in period `period` in direction `dir`, or its free-flow time where it did not (#489). */
-export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number, dir: number): number {
-  return trafficHolds(state.traffic, seg) ? (state.traffic.routed[trafficIndex(seg, period, dir)] ?? 0) : freeFlowTime(state.roads, seg, true);
+export function trafficRoutedTime(state: Readonly<SimState>, seg: number, period: number, dir: number, pass = 0): number {
+  return trafficHolds(state.traffic, seg) ? (routedOf(state.traffic, pass)[trafficIndex(seg, period, dir)] ?? 0) : freeFlowTime(state.roads, seg, true);
+}
+
+/** The times pass `pass` routed on (#1001): 0 the last, `routed`, then `routedEarlier` and `routedEarliest`. */
+export function routedOf(traffic: Readonly<TrafficState>, pass: number): Float64Array {
+  return pass === 0 ? traffic.routed : pass === 1 ? traffic.routedEarlier : traffic.routedEarliest;
+}
+
+/** Pass `pass`'s weight in period `period`'s volumes (#1001, `TrafficState.passWeight`). */
+export function passWeightOf(traffic: Readonly<TrafficState>, pass: number, period: number): number {
+  return traffic.passWeight[pass * TRAFFIC_PERIODS + period] ?? 0;
 }
 
 /**
@@ -560,14 +609,14 @@ function factorsReset(traffic: Readonly<TrafficState>, nodes: ReadonlySet<number
 
 // ---- Checking a save ----
 
-const PER_PERIOD = ["volume", "freight", "time", "routed"] as const;
+const PER_PERIOD = ["volume", "freight", "time", "routed", "routedEarlier", "routedEarliest"] as const;
 /** The per-zone figures (#480), and how many each holds a zone. */
 const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
 /** The figures by zone that land with a job's last part: those above, and the daily balance's (M5.7-06), checked apart. */
 type ZoneFigure = keyof typeof ZONE_FIGURES | "trade";
 /** The factors on the junctions' delays by node and period (M5.7-11), which land with a job's last part. */
 const NODE_FIGURES = ["junctionFactor", "routedFactor"] as const;
-const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", "blendAge", "blendFrom", ...PER_PERIOD, ...Object.keys(ZONE_FIGURES), "shopTripsMade", "trade", "tradeTotals", ...NODE_FIGURES];
+const FIELDS: readonly string[] = ["stamp", "from", "periodFrom", "blendAge", "blendFrom", ...PER_PERIOD, "passWeight", ...Object.keys(ZONE_FIGURES), "shopTripsMade", "trade", "tradeTotals", ...NODE_FIGURES];
 
 /**
  * Null when `value` is traffic a city at `tick` can hold, or what is wrong
@@ -605,6 +654,8 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0 && !landing) return "it has figures from no job";
+  const weight = passWeightProblem(t["passWeight"]);
+  if (weight !== null) return weight;
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
@@ -624,6 +675,21 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
 function factorsProblem(junctionFactor: unknown, routedFactor: unknown): string | null {
   for (const [name, array] of [["junctions' factors", junctionFactor], ["junctions' routed factors", routedFactor]] as const) {
     if (!(array instanceof Uint16Array) || array.length % TRAFFIC_PERIODS !== 0) return `its ${name} are not a Uint16Array of one a node and period`;
+  }
+  return null;
+}
+
+/** Null when `passWeight` is each kept pass's share of each period's volumes (#1001), or what is wrong with it. */
+function passWeightProblem(weight: unknown): string | null {
+  if (!(weight instanceof Float64Array) || weight.length !== ROUTED_PASSES * TRAFFIC_PERIODS) return "its passes' weights are not a Float64Array of one a pass and period";
+  for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+    let sum = 0;
+    for (let pass = 0; pass < ROUTED_PASSES; pass++) {
+      const w = weight[pass * TRAFFIC_PERIODS + p] as number;
+      if (!(w >= 0 && w <= 1)) return "a pass's weight is not a share from 0 to 1";
+      sum += w;
+    }
+    if (sum > 1 + 1e-9) return "a period's passes' weights add up to more than 1";
   }
   return null;
 }
@@ -679,7 +745,7 @@ export interface TrafficDelta {
   blend?: Pick<TrafficState, "blendAge" | "blendFrom">;
   /** The junctions' factors (M5.7-11, protocol version 52), when a road command reset some since and no landing below carries them. */
   factors?: Pick<TrafficState, "junctionFactor" | "routedFactor">;
-  /** Every per-period figure and `from`, when a job landed since and the parts below cannot carry it. */
+  /** Every per-period figure, the passes' weights and `from`, when a job landed since and the parts below cannot carry it. */
   landed?: Omit<TrafficState, "stamp" | "blendAge" | "blendFrom">;
   /** The parts of a landing landed since, when `landed` is not sent. */
   parts?: TrafficPartsDelta;
@@ -698,8 +764,10 @@ export interface TrafficPartsDelta {
   freight: Float64Array;
   time: Float64Array;
   routed: Float64Array;
-  /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
-  zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade" | "tradeTotals" | "junctionFactor" | "routedFactor">;
+  routedEarlier: Float64Array;
+  routedEarliest: Float64Array;
+  /** With the last part: the tick the figures are from, the tick each period is from (#569), the passes' weights (#1001), and the zones' figures. */
+  zones?: Pick<TrafficState, "from" | "periodFrom" | "passWeight" | ZoneFigure | "shopTripsMade" | "tradeTotals" | "junctionFactor" | "routedFactor">;
 }
 
 /** Which parts of an assignment's landing landed in the steps since a host last sent the traffic: one job's, or `whole` for anything else. */
@@ -753,7 +821,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
     for (let i = 0; i < now.stamp.length; i++) if (i >= sent.stamp.length || sent.stamp[i] !== now.stamp[i]) ids.push(i);
   }
   const moved = sent.from !== now.from;
-  const newArrays = sent.volume !== now.volume || sent.freight !== now.freight || sent.time !== now.time || sent.routed !== now.routed;
+  const newArrays = PER_PERIOD.some((key) => sent[key] !== now[key]);
   const whole = newArrays || landedParts === "whole" || (moved && landedParts === null);
   const partly = whole ? null : landedParts;
   const blended = sent.blendAge !== now.blendAge || sent.blendFrom !== now.blendFrom;
@@ -771,6 +839,9 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
       freight: now.freight,
       time: now.time,
       routed: now.routed,
+      routedEarlier: now.routedEarlier,
+      routedEarliest: now.routedEarliest,
+      passWeight: now.passWeight,
       shopTrips: now.shopTrips,
       shopWorkers: now.shopWorkers,
       shopTripsMade: now.shopTripsMade,
@@ -795,9 +866,10 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
   const landed = Int32Array.from([...landedParts.landed].sort((a, b) => a - b));
   let count = 0;
   for (const part of landed) count += partSegments(segs, part, parts);
-  const out = { volume: new Float64Array(count * TRAFFIC_FIGURES), freight: new Float64Array(count * TRAFFIC_FIGURES), time: new Float64Array(count * TRAFFIC_FIGURES), routed: new Float64Array(count * TRAFFIC_FIGURES) };
+  const n = count * TRAFFIC_FIGURES;
+  const out = { volume: new Float64Array(n), freight: new Float64Array(n), time: new Float64Array(n), routed: new Float64Array(n), routedEarlier: new Float64Array(n), routedEarliest: new Float64Array(n) };
   // An index loop, not four subarray views a segment: those were about 33,000 objects a part on the scale cities (M5 review, #652).
-  const { volume, freight, time, routed } = now;
+  const { volume, freight, time, routed, routedEarlier, routedEarliest } = now;
   let at = 0;
   for (const part of landed) {
     for (let seg = part; seg < segs; seg += parts) {
@@ -807,6 +879,8 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
         out.freight[at + k] = freight[from + k] ?? 0;
         out.time[at + k] = time[from + k] ?? 0;
         out.routed[at + k] = routed[from + k] ?? 0;
+        out.routedEarlier[at + k] = routedEarlier[from + k] ?? 0;
+        out.routedEarliest[at + k] = routedEarliest[from + k] ?? 0;
       }
       at += TRAFFIC_FIGURES;
     }
@@ -815,6 +889,7 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
     ? {
         from: now.from,
         periodFrom: now.periodFrom,
+        passWeight: now.passWeight,
         shopTrips: now.shopTrips,
         shopWorkers: now.shopWorkers,
         shopTripsMade: now.shopTripsMade,
@@ -847,7 +922,7 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
   const factors = delta.factors ?? {};
   const p = delta.parts;
   if (!p) return { ...traffic, stamp, ...blend, ...factors };
-  const { volume, freight, time, routed } = traffic;
+  const { volume, freight, time, routed, routedEarlier, routedEarliest } = traffic;
   const segs = p.size / TRAFFIC_FIGURES;
   let at = 0;
   for (const part of p.landed) {
@@ -857,6 +932,8 @@ export function applyTrafficDelta(traffic: Readonly<TrafficState>, delta: Traffi
       freight.set(p.freight.subarray(at, at + TRAFFIC_FIGURES), to);
       time.set(p.time.subarray(at, at + TRAFFIC_FIGURES), to);
       routed.set(p.routed.subarray(at, at + TRAFFIC_FIGURES), to);
+      routedEarlier.set(p.routedEarlier.subarray(at, at + TRAFFIC_FIGURES), to);
+      routedEarliest.set(p.routedEarliest.subarray(at, at + TRAFFIC_FIGURES), to);
       at += TRAFFIC_FIGURES;
     }
   }
@@ -919,5 +996,5 @@ function checkPartsDelta(value: unknown, tick: number, current: Readonly<Traffic
   if (zones === undefined) return null;
   if (typeof zones !== "object" || zones === null) return "its zones' figures are not an object";
   const empty = new Float64Array(0);
-  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
+  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, routedEarlier: empty, routedEarliest: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
 }

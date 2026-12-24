@@ -14,5 +14,5 @@
     { "tick": 9, "seq": 5, "playerId": "p1", "type": "BuildRoad", "payload": { "from": { "x": 4250, "z": 4600 }, "to": { "x": 4450, "z": 4600 }, "type": "avenue" } }
   ],
   "balance": "e833dc3f449c65e2",
-  "hash": "661f1027244afa29"
+  "hash": "dc821f17a9d607a2"
 }

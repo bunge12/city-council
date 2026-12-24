@@ -398,6 +398,28 @@ describe("the version 55 migration (#956)", () => {
   });
 });
 
+describe("the version 58 migration (#1001)", () => {
+  it("gives a city whose last pass landed earlier passes that copy its times, with no weight, so its cars drive the last pass's routes", () => {
+    const routed = Float64Array.from({ length: 2 * TRAFFIC_FIGURES }, (_, i) => 10 + i);
+    const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
+    void [routedEarlier, routedEarliest, passWeight];
+    const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
+    expect(state.version).toBe(58);
+    expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
+    expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
+    expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
+    expect(Array.from(state.traffic.passWeight)).toEqual([1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("gives a city with no landing empty earlier passes and no weight", () => {
+    const { routedEarlier, routedEarliest, passWeight, ...traffic } = createTraffic(2);
+    void [routedEarlier, routedEarliest, passWeight];
+    const state = migrateState({ ...createState(3), version: 57, traffic } as never);
+    expect(state.traffic.routedEarlier.length).toBe(0);
+    expect(Array.from(state.traffic.passWeight)).toEqual(new Array(3 * TRAFFIC_PERIODS).fill(0));
+  });
+});
+
 describe("migrateState", () => {
   it("upgrades a version 1 state by adding an empty activity log and an empty road network", () => {
     const v1 = {
@@ -409,7 +431,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(57);
+    expect(SNAPSHOT_VERSION).toBe(58);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
