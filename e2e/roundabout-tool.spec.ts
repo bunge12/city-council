@@ -217,6 +217,8 @@ test("the roundabout tool drafts a ring at a four-way junction, its handle makes
     expect(before - (await treasury(page))).toBe(net);
     // The plan the draft was stored as goes once it is built: no empty "Roundabout 1" is left in the panel.
     await expect.poll(() => page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.plans.planFlags ?? []).filter((f) => f !== 0).length)).toBe(0);
+    // Plan mode, which the draft turned on, goes off with it, so the next road is not drawn into a plan unseen.
+    await expect(page.locator("#plan-switch")).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     await page.mouse.move(10, 400);
     await look(page, X, Z, 150);

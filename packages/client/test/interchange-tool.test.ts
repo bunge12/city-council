@@ -400,6 +400,8 @@ describe("the interchange tool", () => {
     expect(state.budget.treasury).toBeLessThan(before);
     expect(ui().interchangeDraft).toBe(null);
     expect(ui().interchangeBusy).toBe(false);
+    // Plan mode, which the draft turned on, is off again.
+    expect(ui().planOn).toBe(false);
     // The crossing has its diamond now: the generator finds the ramps in the way of another.
     expect(draftInterchange(state, X, Z).ok).toBe(false);
   });

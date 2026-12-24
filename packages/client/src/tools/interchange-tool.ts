@@ -593,7 +593,9 @@ export class InterchangeToolController {
     if (typeof kept !== "number") return { ok: false, reason: kept.reason };
     this.host.set({ interchangeBusy: true });
     const built = await this.host.send("BuildPlan", { plan: kept });
-    this.host.set({ interchangeBusy: false, interchangeNote: built.ok ? null : built.reason });
+    // Built, the plan is gone and plan mode, which the draft turned on, goes off, so the next road is not drawn into a plan unseen.
+    // Refused, the plan stays, shown, with the reason.
+    this.host.set(built.ok ? { interchangeBusy: false, interchangeNote: null, planOn: false, planSelecting: false } : { interchangeBusy: false, interchangeNote: built.reason });
     return built;
   }
 }
