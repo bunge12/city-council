@@ -4,10 +4,10 @@
 //
 // No three.js here, so this can be tested in Node.
 
-import type { RoadType } from "@city-council/sim";
+import { ROAD_WIDTH_CLASSES, type RoadType } from "@city-council/sim";
 import { CARS } from "./config";
 import { drivingOffsets } from "./road-strips";
-import { roadTypeOf, segPath, trimAt, type Junction, type RoadNet, type SegPath } from "./road-geometry";
+import { roadTypeOf, segPath, taperOf, trimAt, type Junction, type RoadNet, type SegPath, type Taper } from "./road-geometry";
 
 /**
  * One stretch of a car's trip on one road segment: from `from` to `to`
@@ -159,16 +159,45 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     };
   });
 
+  /**
+   * The taper a car crosses from leg `a` to leg `b`, or null where there is none whose lines carry its lane on: its
+   * lanes on the two are at most a lane apart. `toNode` is whether it drives the tapered road toward the node, and
+   * `round` how far each side of the node it rounds the bend there, 0 where the roads run straight on.
+   */
+  const taperAcross = (a: Leg, b: Leg): { taper: Taper; toNode: boolean; round: number } | null => {
+    const node = (a.forward ? net.segB[a.seg] : net.segA[a.seg]) ?? -1;
+    if (Math.abs(a.offset - b.offset) >= ROAD_WIDTH_CLASSES.slotWidth) return null;
+    if (!atNode(a.end, a.f.length, !a.forward) || !atNode(b.start, b.f.length, b.forward)) return null;
+    const j = options.junction?.(node);
+    const taper = j ? taperOf(net, j) : null;
+    if (!taper || taper.length <= 0) return null;
+    const d0 = legDirection(a, a.end);
+    const d1 = legDirection(b, b.start);
+    const bent = d0.x * d1.x + d0.z * d1.z <= CARS.straightCos;
+    return { taper, toNode: taper.path.seg === a.seg, round: bent ? Math.min(CARS.taperRound, taper.length / 3) : 0 };
+  };
+  const tapers = legs.map((l, i) => (i > 0 ? taperAcross(legs[i - 1] as Leg, l) : null));
+
   // Cut each piece back from a node it turns at, by the junction's trim, so the turn is made in the junction.
   for (let i = 0; i < legs.length; i++) {
     const l = legs[i] as Leg;
     const length = l.f.length;
     const endNode = l.forward ? net.segB[l.seg] : net.segA[l.seg];
     const startNode = l.forward ? net.segA[l.seg] : net.segB[l.seg];
-    const cutEnd = i < legs.length - 1 && atNode(l.end, length, !l.forward) && options.junction ? trimAt(options.junction(endNode ?? -1), l.seg) : 0;
-    const cutStart = i > 0 && atNode(l.start, length, l.forward) && options.junction ? trimAt(options.junction(startNode ?? -1), l.seg) : 0;
+    let cutEnd = i < legs.length - 1 && atNode(l.end, length, !l.forward) && options.junction ? trimAt(options.junction(endNode ?? -1), l.seg) : 0;
+    let cutStart = i > 0 && atNode(l.start, length, l.forward) && options.junction ? trimAt(options.junction(startNode ?? -1), l.seg) : 0;
     // A short piece keeps at least a fifth of itself.
     const room = Math.abs(l.end - l.start) * 0.8;
+    // The road a taper widens into is not cut, but a bend there is rounded on it too.
+    const before = tapers[i];
+    const after = tapers[i + 1];
+    if (before?.toNode) cutStart = before.round;
+    if (after && !after.toNode) cutEnd = after.round;
+    // Too short for its cuts, it is not cut back to the taper's end, so it takes the plain curve.
+    if (cutStart + cutEnd > room) {
+      if (before) tapers[i] = null;
+      if (after) tapers[i + 1] = null;
+    }
     const scale = cutStart + cutEnd > room && cutStart + cutEnd > 0 ? room / (cutStart + cutEnd) : 1;
     const dir = l.forward ? 1 : -1;
     l.start += dir * cutStart * scale;
@@ -193,13 +222,14 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   // Where the path crosses a junction, as indices of its points until the distances are known.
   const marks: { node: number; from: number; to: number; entry: number; exit: number }[] = [];
   let prev: Leg | null = null;
-  for (const l of legs) {
+  for (const [i, l] of legs.entries()) {
+    const across = tapers[i] ?? null;
     // On a straight run the car eases from its last road's lane to this one's; at a turn the curve joins them.
     let from = l.offset;
     if (prev) {
       const d0 = legDirection(prev, prev.end);
       const d1 = legDirection(l, l.start);
-      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos) from = prev.offset;
+      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos && !across) from = prev.offset;
     }
     const lo = Math.min(l.start, l.end);
     const hi = Math.max(l.start, l.end);
@@ -222,7 +252,8 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
         const node = (prev.forward ? net.segB[prev.seg] : net.segA[prev.seg]) ?? -1;
         const j = options.junction?.(node) ?? null;
         const entry = xs.length - 1;
-        turn(prev, l, x, y, z);
+        if (across) crossTaper(across, prev, l, x, y, z);
+        else turn(prev, l, x, y, z);
         push(x, y, z, l.seg, l.speed);
         if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: prev.seg, to: l.seg, entry, exit: xs.length - 1 });
         continue;
@@ -230,6 +261,38 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       push(x, y, z, l.seg, l.speed);
     }
     prev = l;
+  }
+
+  /**
+   * The car's way over a taper from `a` to (x, y, z), the first point on `b`: along the taper's own lines, moving
+   * across as they do, and round the node on a curve where the roads bend there.
+   */
+  function crossTaper({ taper, toNode, round }: { taper: Taper; toNode: boolean; round: number }, a: Leg, b: Leg, x: number, y: number, z: number): void {
+    const l = toNode ? a : b;
+    const wide = toNode ? b : a;
+    const along = (s: number) => (taper.fromA ? s : taper.path.length - s);
+    /** Its place `s` metres from the node: right of the centre line the way it drives, which is the taper's left driving away from the node. */
+    const place = (s: number) => {
+      const offset = l.offset + (wide.offset - l.offset) * taper.widened(s);
+      const p = taper.point(s, toNode ? -offset : offset);
+      return { x: p.x, y: l.height(along(s)) + CARS.lift, z: p.z };
+    };
+    const steps = Math.max(1, Math.ceil((taper.length - round) / CARS.pathStep));
+    const at = Array.from({ length: steps + 1 }, (_, k) => round + ((taper.length - round) * k) / steps);
+    if (toNode) {
+      for (const s of at.reverse()) {
+        const p = place(s);
+        push(p.x, p.y, p.z, a.seg, a.speed);
+      }
+      if (round > 0) turn({ ...a, end: along(round) }, b, x, y, z);
+      return;
+    }
+    const first = place(round);
+    if (round > 0) turn(a, { ...b, start: along(round) }, first.x, first.y, first.z);
+    for (const s of at) {
+      const p = place(s);
+      push(p.x, p.y, p.z, b.seg, b.speed);
+    }
   }
 
   /** The curve from the last point laid out, on `a`, to (x, y, z), the first on `b`. */
