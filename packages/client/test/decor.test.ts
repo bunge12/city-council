@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { generateTerrain, heightAt, type Terrain } from "@city-council/sim";
 import { InstancedMesh, Scene, Vector3, type Object3D } from "three/webgpu";
-import { DECOR } from "../src/render/config";
+import { CHUNK_SIZE, DECOR } from "../src/render/config";
 import { DECOR_STRIDE, cellHash, placeDecor, type DecorInstances } from "../src/render/decor";
 import { createDecorLayer } from "../src/render/decor-meshes";
 import { MASK_GRASS, MASK_SIDE, MASK_TREES, masked } from "../src/render/road-geometry";
@@ -89,6 +89,33 @@ describe("decoration placement", () => {
     }
     expect(problems).toBe(0);
   }, 30_000);
+
+  it("tapers a stand when the forest ends in the next chunk without moving its trees", () => {
+    const forest = new Uint8Array(terrain.forest.length).fill(1);
+    const heights = new Float32Array(terrain.heights.length).fill(terrain.waterLevel + 20);
+    const flat = { ...terrain, heights, forest };
+    const edge = 6 * CHUNK_SIZE;
+    const full = placeDecor(flat, 5, 5);
+    // Clear only samples east of this chunk. Forest on this side still
+    // sees open ground across the boundary, including at a non-grid edge.
+    const first = Math.floor(edge / terrain.spacing) + 1;
+    for (let j = 0; j < terrain.samples; j++) forest.fill(0, j * terrain.samples + first, (j + 1) * terrain.samples);
+    const cut = placeDecor(flat, 5, 5);
+    let shorter = 0;
+    for (const kind of ["broadleaf", "conifer"] as const) {
+      const key = (p: { x: number; z: number }) => p.x + "," + p.z;
+      const old = new Map([...instances(full[kind])].map((p) => [key(p), p.height]));
+      for (const p of instances(cut[kind])) {
+        const height = old.get(key(p));
+        expect(height).toBeDefined();
+        expect(p.height).toBeLessThanOrEqual(height ?? 0);
+        if (height !== p.height) shorter++;
+      }
+      const interior = (p: { x: number }) => p.x < edge - DECOR.trees.edgeReach - terrain.spacing;
+      expect([...instances(cut[kind])].filter(interior)).toEqual([...instances(full[kind])].filter(interior));
+    }
+    expect(shorter).toBeGreaterThan(0);
+  });
 
   it("puts most trees in the forest", () => {
     let inForest = 0;

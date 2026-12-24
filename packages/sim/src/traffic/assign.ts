@@ -1401,7 +1401,15 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
       basis[e + 1] = (outTime[at + 1] as number) + ((outSpill[at + 1] ?? 0) as number) / SPILL_STEPS;
     } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
-  addJunctionLoad(basis, net, delay, Uint16Array.from(output.junctionFactor, packFactor), n, morning);
+  // The morning's factors alone, packed as state keeps them: the only ones
+  // the load reads. All of them through `Uint16Array.from` and a callback
+  // took about 5 ms on the 200,000 city, on a step that may apply a road
+  // command or land a part as well (#1014).
+  const given = output.junctionFactor;
+  const nodes = Math.floor(given.length / n);
+  const factors = new Uint16Array(nodes);
+  for (let node = 0; node < nodes; node++) factors[node] = packFactor(given[node * n + morning] as number);
+  addJunctionLoad(basis, net, delay, factors, 1, 0);
   return basis;
 }
 

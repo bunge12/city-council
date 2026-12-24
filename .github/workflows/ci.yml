@@ -10,7 +10,7 @@ name: CI
 #
 # A pull request runs less than main (issue #558): the soak and bench only
 # when it changes what they measure, and the older milestones' walkthroughs
-# on WebGL 2 only, on one runner. main runs the soak and bench on every push,
+# on WebGL 2 only, on two runners. main runs the soak and bench on every push,
 # so a slower sim a pull request could not see shows there, on the commit
 # after it merged. scripts/ci-plan.mjs decides both.
 #
@@ -393,7 +393,7 @@ jobs:
   #
   # The runners come from scripts/ci-plan.mjs, through the `changes` job: a
   # pull request and a push to main run the newest milestone's walkthrough
-  # on both backends and the older ones on WebGL 2 on one runner (#749).
+  # on both backends and the older ones on WebGL 2 on two runners (#749).
   # The weekly timings take their seconds from main's runs only, the ones
   # that ran their e2e jobs (issue #790). `node scripts/ci-plan.mjs
   # --list pull_request` (or `push`) prints each runner and its command.

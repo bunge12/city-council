@@ -18,7 +18,7 @@ import { LAND_VALUE } from "./landvalue/land-value";
 import { PROGRESSION } from "./progression/milestones";
 import { applyPending, type DroppedCommand } from "./commands";
 import { catchUpAfterJobs, catchUpDerived } from "./derived";
-import { INLINE_JOBS, stepJobs, type JobRunner } from "./jobs/jobs";
+import { INLINE_JOBS, jobEndsLandingNext, stepJobs, type JobRunner } from "./jobs/jobs";
 import type { SimState } from "./state";
 import { endTravelStep, stepTravel, travelAfterAssignment } from "./travel-times";
 import { landingBasis } from "./traffic/assign";
@@ -143,7 +143,9 @@ export function step(state: SimState, timer?: SystemTimer, jobs: JobRunner = INL
     catchUpDerived(state);
   });
   // Paused or not, like the cells: a change made while paused still rebuilds.
-  timed(timer, TRAVEL_SYSTEM, () => stepTravel(state, landingBasis));
+  // The step that lands a job's last part leaves the rebuild's share of it to the steps after (#1014).
+  const jobEnds = state.speed !== 0 && jobEndsLandingNext(state);
+  timed(timer, TRAVEL_SYSTEM, () => stepTravel(state, landingBasis, jobEnds));
   if (state.speed === 0) return dropped;
   const trafficFrom = state.traffic.from;
   const trafficBefore = state.traffic;
