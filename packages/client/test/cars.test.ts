@@ -6,7 +6,7 @@
 // speeding up and braking, a lane of each road, and a gap behind the car
 // ahead.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, creditMilestones, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, unlockMilestone, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drawnVehicles, drivenCars, generator, pairTrucks, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, freshJunctionFields, stretchesInView, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
@@ -184,6 +184,8 @@ describe("a car's place along its path", () => {
 /** A city with these roads built, and the piece of each driven from `from` to `to`. */
 function roadsFrom(roads: { from: { x: number; z: number }; to: { x: number; z: number }; type: string }[]): { net: RoadNet; piece: (from: { x: number; z: number }, to: { x: number; z: number }, speed: number) => PathPiece } {
   const state = createState(2026);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
   roads.forEach((r, k) => {
     const result = submit(state, { seq: k + 1, playerId: "p1", type: "BuildRoad", payload: r });
     expect(result.ok).toBe(true);
@@ -319,6 +321,69 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     // The inner lane of the avenue for a share under a half.
     const inner = carPath(net, pieces, flat, 0.25, { junction: (n) => junctionAt(net, n) });
     expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(roadType("avenue"), true, 0), 6);
+  });
+
+  it("keeps to its lane over a taper bent at the node, either way (#1007)", () => {
+    for (const degrees of [15, 30, 45, -30, -45]) {
+      const turn = (degrees * Math.PI) / 180;
+      const end = { x: Math.round(corner.x + 300 * Math.sin(turn)), z: Math.round(corner.z + 300 * Math.cos(turn)) };
+      const { net, piece } = roadsFrom([
+        { from: north, to: corner, type: "highway" },
+        { from: corner, to: end, type: "largeAvenue" },
+      ]);
+      const j = junctionAt(net, [...net.nodeX.keys()].find((n) => Math.hypot((net.nodeX[n] ?? 0) - corner.x, (net.nodeZ[n] ?? 0) - corner.z) < 1) ?? -1);
+      const length = Math.max(...(j?.trims ?? []));
+      expect(length).toBeGreaterThan(20);
+      for (const lane of [0, 1, 2]) {
+        const least = laneOffset(roadType("largeAvenue"), true, lane);
+        const most = laneOffset(roadType("highway"), true, lane);
+        for (const out of [true, false]) {
+          const pieces = out ? [piece(north, corner, 20), piece(corner, end, 20)] : [piece(end, corner, 20), piece(corner, north, 20)];
+          const path = carPath(net, pieces, flat, (lane + 0.5) / 3, { junction: (n) => junctionAt(net, n) });
+          for (let i = 0; i < path.x.length; i++) {
+            const x = path.x[i] ?? 0;
+            const z = path.z[i] ?? 0;
+            // On the highway's stretch of taper, clear of the curve round the node.
+            if (z < corner.z - length || z > corner.z - 13) continue;
+            const side = out ? rightOf(north.x, north.z, corner.x, corner.z, x, z) : rightOf(corner.x, corner.z, north.x, north.z, x, z);
+            expect(side).toBeGreaterThan(least - 0.8);
+            expect(side).toBeLessThan(most + 0.3);
+          }
+          // It rounds the node rather than turning on the spot.
+          expect(sharpestTurn(path)).toBeLessThan(0.35);
+        }
+      }
+    }
+  });
+
+  it("follows its lane across where a highway runs on into a large avenue, either way (#1007)", () => {
+    const { net, piece } = roadsFrom([
+      { from: north, to: corner, type: "highway" },
+      { from: corner, to: south, type: "largeAvenue" },
+    ]);
+    const node = [...net.nodeX.keys()].find((n) => Math.hypot((net.nodeX[n] ?? 0) - corner.x, (net.nodeZ[n] ?? 0) - corner.z) < 1) ?? -1;
+    const j = junctionAt(net, node);
+    const length = Math.max(...(j?.trims ?? []));
+    expect(length).toBeGreaterThan(20);
+    for (const lane of [0, 1, 2]) {
+      const highway = laneOffset(roadType("highway"), true, lane);
+      const avenue = laneOffset(roadType("largeAvenue"), true, lane);
+      for (const [from, to] of [[north, south], [south, north]] as const) {
+        const path = carPath(net, [piece(from, corner, 20), piece(corner, to, 20)], flat, (lane + 0.5) / 3, { junction: (n) => junctionAt(net, n) });
+        /** How far right of the centre line it is at `z`. */
+        const side = (z: number) => {
+          const i = path.z.findIndex((q, k) => k > 0 && (q - z) * ((path.z[k - 1] ?? 0) - z) <= 0);
+          const u = (z - (path.z[i - 1] ?? 0)) / ((path.z[i] ?? 0) - (path.z[i - 1] ?? 0));
+          const x = (path.x[i - 1] ?? 0) + ((path.x[i] ?? 0) - (path.x[i - 1] ?? 0)) * u;
+          return rightOf(from.x, from.z, to.x, to.z, x, z);
+        };
+        // In the middle of its lane up to the taper on the highway, half way across half way, and in the avenue's lane from the node on.
+        expect(side(corner.z - length - 1)).toBeCloseTo(highway, 1);
+        expect(side(corner.z - length / 2)).toBeCloseTo((highway + avenue) / 2, 1);
+        expect(side(corner.z + 1)).toBeCloseTo(avenue, 1);
+        expect(sharpestTurn(path)).toBeLessThan(0.1);
+      }
+    }
   });
 
   it("slows behind the car ahead in its lane, stops short of a stopped one, and goes at its own pace with the road clear", () => {

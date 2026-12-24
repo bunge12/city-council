@@ -463,7 +463,8 @@ function RoundaboutDraftSection({ version }: { version: number }) {
   if (!draft) return null;
   void version;
   const result = roundaboutTool.current();
-  const ring = roundaboutTool.shown();
+  // The last ring that fitted while this one is refused: the slider stays, so a radius that went too far can come back.
+  const ring = roundaboutTool.measured();
   const shown = result?.ok ? mirror.draftPreview(result.items) : null;
   const preview = shown?.preview.ok ? shown.preview : null;
   const columns: Column[] = [{ id: "draft", heading: "Roundabout draft", shown }];

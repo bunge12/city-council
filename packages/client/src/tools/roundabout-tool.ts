@@ -284,8 +284,8 @@ export class RoundaboutToolController {
     return result?.ok ? result : null;
   }
 
-  /** The ring the handle and slider measure from: the draft's, or the last that fitted while an adjustment is refused. */
-  private measured(): RoundaboutDraft | null {
+  /** The ring the handle, the slider and the lanes read from: the draft's, or the last that fitted while an adjustment is refused, so the player can always take the adjustment back. */
+  measured(): RoundaboutDraft | null {
     return this.shown() ?? (this.host.get().roundaboutDraft ? this.lastGood : null);
   }
 
@@ -374,7 +374,9 @@ export class RoundaboutToolController {
     if (typeof kept !== "number") return { ok: false, reason: kept.reason };
     this.host.set({ roundaboutBusy: true });
     const built = await this.host.send("BuildPlan", { plan: kept });
-    this.host.set({ roundaboutBusy: false, roundaboutNote: built.ok ? null : built.reason });
+    // Built, the plan is gone and plan mode, which the draft turned on, goes off, so the next road is not drawn into a plan unseen.
+    // Refused, the plan stays, shown, with the reason.
+    this.host.set(built.ok ? { roundaboutBusy: false, roundaboutNote: null, planOn: false, planSelecting: false } : { roundaboutBusy: false, roundaboutNote: built.reason });
     return built;
   }
 }

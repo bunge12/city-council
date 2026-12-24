@@ -77,7 +77,7 @@ import {
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { ROADS, ROAD_LOOK, STREET_PROPS } from "./config";
-import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, parkingRows, roadside, slotPaint, surfaceBands, type PaintRole } from "./road-strips";
+import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, parkingRows, roadside, slotPaint, stripsOf, surfaceBands, type PaintRole, type SurfaceBand } from "./road-strips";
 import { normalAt } from "./terrain-chunks";
 import { isRingSeg, ringIslandOf, ringSegsFrom, type RingIsland } from "./ring-islands";
 
@@ -460,7 +460,9 @@ export interface Junction {
   /**
    * Where a narrow road runs on into a wide one: the narrow road's index in
    * `segs`. Over `trims[taper]` metres back from the node its kerbs widen
-   * out to the wide road's, along its own centre line, by `taperShape`.
+   * out to the wide road's, along its own centre line, by `taperShape`. Two
+   * roads of one width laid out differently across, as a highway and a large
+   * avenue, taper too: then it is the road the change is drawn on.
    */
   taper?: number;
   /**
@@ -653,8 +655,8 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
   const rounded = arms.map(() => false);
   const arcFrom = arms.map(() => 0);
   const arcTo = arms.map(() => 0);
-  const taper = taperArms(arms, gaps);
-  if (taper) return taperJunction(net, node, x, z, arms, taper.narrow);
+  const taper = taperArms(net, arms, gaps);
+  if (taper) return taperJunction(node, x, z, arms, taper);
   if (plainNode(net, node, ROADS.gores.chainBend)) {
     const carried = carriedCut(net, node, x, z, arms);
     if (carried) return carried;
@@ -900,16 +902,47 @@ function cornerRadius(type: RoadType): number {
 }
 
 /**
- * Whether the two roads at a node are a taper: different widths, bent by
- * no more than `ROADS.taper.maxBend`. Returns which of the two is narrow.
+ * Whether the two roads at a node are a taper: different widths, or one
+ * width but another place for the kerbs or the median, bent by no more than
+ * `ROADS.taper.maxBend`. Returns which of the two is narrow, and how much of
+ * it the taper takes. Of two roads of one width, the one with the narrower
+ * sidewalks takes the change, so a highway changes before the avenue's
+ * buildings start, then the one with fewer lanes; never a bridge or a bore,
+ * so two of those meet with no taper. Where the road that takes it is too
+ * short for its inner kerb to come round the bend without folding back, the
+ * two meet at the usual junction.
  */
-function taperArms(arms: readonly Arm[], gaps: readonly number[]): { narrow: number } | null {
+function taperArms(net: RoadNet, arms: readonly Arm[], gaps: readonly number[]): { narrow: number; length: number } | null {
   if (arms.length !== 2) return null;
   const [a, b] = arms as [Arm, Arm];
-  if (Math.abs(a.half - b.half) < 1e-6) return null;
   const bend = Math.abs((gaps[0] ?? Math.PI) - Math.PI);
   if (bend > ROADS.taper.maxBend) return null;
-  return { narrow: a.half < b.half ? 0 : 1 };
+  /** The taper's length where it moves a kerb by `shift` metres over `ratio` metres each: no more than half the road, or all of it up to a dead end. */
+  const lengthOn = (n: Arm, shift: number, ratio: number) =>
+    Math.min(ROADS.maxTrim, shift * ratio, roadSegmentsAt(net, n.far).length > 1 ? n.length / 2 : n.length);
+  const wider = Math.abs(a.half - b.half);
+  if (wider >= 1e-6) {
+    const narrow = a.half < b.half ? 0 : 1;
+    return { narrow, length: lengthOn(arms[narrow] as Arm, wider, ROADS.taper.ratio) };
+  }
+  const shift = sectionShift(a, b);
+  if (shift < 1e-6) return null;
+  const order = sidewalkWidth(a.type) - sidewalkWidth(b.type) || a.type.lanes - b.type.lanes || a.seg - b.seg;
+  // A bridge or a bore is drawn at its own height, and the taper on the ground at the node's: it goes on the other road.
+  const spans = arms.map((p) => isSpanLevel(net.segLevelA[p.seg] ?? 0));
+  if (spans[0] && spans[1]) return null;
+  const narrow = spans[0] ? 1 : spans[1] ? 0 : order < 0 ? 0 : 1;
+  const length = lengthOn(arms[narrow] as Arm, shift, ROADS.taper.sameWidthRatio);
+  return length > bend * a.half ? { narrow, length } : null;
+}
+
+/** How far the kerbs and the sides of the median lie from one two-way road's places to another's of the same width, metres: the furthest of them. 0 where either is one-way. */
+function sectionShift(a: Arm, b: Arm): number {
+  if (a.type.id === b.type.id || a.type.oneWay || b.type.oneWay) return 0;
+  const p = sectionOf(a.type, a.fromA ? 1 : -1);
+  // Seen from the first road, the other runs the other way.
+  const q = sectionOf(b.type, b.fromA ? -1 : 1);
+  return Math.max(Math.abs(carriageHalf(a.type) - carriageHalf(b.type)), Math.abs(p.split[0] - q.split[0]), Math.abs(p.split[1] - q.split[1]));
 }
 
 /**
@@ -1022,12 +1055,10 @@ export function taperOf(net: RoadNet, j: Junction): Taper | null {
  * curved road tapers along its curve. The surface is drawn from the
  * taper's stations, not as a fan; `ring` is its outline.
  */
-function taperJunction(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[], narrow: number): Junction {
+function taperJunction(node: number, x: number, z: number, arms: readonly Arm[], { narrow, length }: { narrow: number; length: number }): Junction {
   const n = arms[narrow] as Arm;
   const w = arms[1 - narrow] as Arm;
   const trims = [0, 0];
-  const share = roadSegmentsAt(net, n.far).length > 1 ? n.length / 2 : n.length;
-  const length = Math.min(ROADS.maxTrim, (w.half - n.half) * ROADS.taper.ratio, share);
   trims[narrow] = length;
   const taper = new Taper(n.path, n.fromA, length, n.half, w.half, w.dx, w.dz);
   const st = taper.stations();
@@ -1558,7 +1589,7 @@ function runEnd(net: RoadNet, run: ThroughRun, depth: number): RunEnd | null {
   const arms = armsAt(net, node);
   if (arms.length < 2) return null;
   const k = arms.length;
-  if (taperArms(arms, arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm)))) return null;
+  if (taperArms(net, arms, arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm)))) return null;
   const j = goreJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms, depth);
   if (!j?.gores) return null;
   const via = (run.legs[run.legs.length - 1] as Leg).path.seg;
@@ -2135,11 +2166,99 @@ function edgeLineInset(type: RoadType): number | undefined {
   return inset;
 }
 
+/** A two-way road across, as a taper reads it: offsets to one side of its centre line, chosen by `sectionOf`'s `sign`. */
+interface Section {
+  /** The gap between the two directions' lanes, from its lower offset to its higher: a median, or no width where they meet. */
+  split: [number, number];
+  /** The concrete or grass in that gap, or null for none. */
+  median: SurfaceBand | null;
+  /** The lines where the two directions meet, by offset: the centre line's, or the lines along each side of a median. */
+  centre: Paint[];
+  /** The rest of the lines on the lower side (0) and the higher (1): the lane lines from the centre out, and the outermost edge line, if any. */
+  sides: [SectionSide, SectionSide];
+}
+
+interface SectionSide {
+  lanes: number[];
+  edge: number | null;
+}
+
+/** The layout of a two-way road of `type`, with offsets along its frame normal for `sign` 1 and against it for -1. */
+function sectionOf(type: RoadType, sign: 1 | -1): Section {
+  // Lanes run backward left of the split and forward right of it (roads.json, `widthClasses`).
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const s of stripsOf(type)) {
+    if (s.direction === "backward") lo = Math.max(lo, s.to);
+    if (s.direction === "forward") hi = Math.min(hi, s.from);
+  }
+  const split: [number, number] = sign > 0 ? [lo, hi] : [-hi, -lo];
+  const band = surfaceBands(type).find((b) => b.surface !== "asphalt" && b.from >= lo - 1e-9 && b.to <= hi + 1e-9);
+  const median = band ? (sign > 0 ? band : { surface: band.surface, from: -band.to, to: -band.from }) : null;
+  const centre: Paint[] = [];
+  const sides: [SectionSide, SectionSide] = [
+    { lanes: [], edge: null },
+    { lanes: [], edge: null },
+  ];
+  for (const p of paintFor(type)) {
+    const offset = p.offset * sign;
+    if (p.role === "centre" || (offset > split[0] && offset < split[1])) {
+      centre.push({ ...p, offset });
+      continue;
+    }
+    const side = sides[offset > split[0] ? 1 : 0] as SectionSide;
+    if (p.role === "lane") side.lanes.push(offset);
+    else if (side.edge === null || Math.abs(offset) > Math.abs(side.edge)) side.edge = offset;
+  }
+  centre.sort((a, b) => a.offset - b.offset);
+  sides[0].lanes.sort((a, b) => b - a);
+  sides[1].lanes.sort((a, b) => a - b);
+  return { split, median, centre, sides };
+}
+
+/** The sections of the narrow and the wide road of taper `t`, both with offsets as the taper's, to the left looking away from the node. */
+function taperSections(t: Taper, wide: RoadType, wideFromA: boolean): { n: Section; w: Section } {
+  return { n: sectionOf(t.path.type, t.fromA ? 1 : -1), w: sectionOf(wide, wideFromA ? -1 : 1) };
+}
+
+/** Whether the lines where two roads' directions meet are the same paint, so a taper carries each into the other's. */
+function sameCentre(n: Section, w: Section): boolean {
+  return n.centre.length === w.centre.length && n.centre.every((p, i) => p.dashed === w.centre[i]?.dashed && p.rgb.every((c, k) => c === w.centre[i]?.rgb[k]));
+}
+
+/**
+ * The median over taper `t`: its edges at `s` metres from the node, and its
+ * colours at the cut and the node; null when neither road has one. Between
+ * two medians its edges run from one's to the other's. Where only one road
+ * has one it narrows to a point between the other's directions, by the far
+ * end of the taper, or by half way where the centre lines change there.
+ */
+function taperMedian(t: Taper, { n, w }: { n: Section; w: Section }, raised: boolean): { at: (s: number) => [number, number]; from: readonly number[]; to: readonly number[] } | null {
+  const a = n.median;
+  const b = w.median;
+  if (!a && !b) return null;
+  // Off the ground a verge is a strip of the deck's concrete, as along a road.
+  const colour = (m: SurfaceBand) => linearRgb(bandHex(raised ? "median" : m.surface, 0));
+  const point = (o: Section): [number, number] => {
+    const mid = (o.split[0] + o.split[1]) / 2;
+    return [mid, mid];
+  };
+  const cut = a ? [a.from, a.to] : point(n);
+  const node = b ? [b.from, b.to] : point(w);
+  const half = t.length / 2;
+  const share = (a && b) || sameCentre(n, w) ? (s: number) => t.widened(s) : a ? (s: number) => taperShape((t.length - s) / half) : (s: number) => taperShape(1 - s / half);
+  const from = colour((a ?? b) as SurfaceBand);
+  const to = colour((b ?? a) as SurfaceBand);
+  const edge = (k: number, s: number) => (cut[k] ?? 0) + ((node[k] ?? 0) - (cut[k] ?? 0)) * share(s);
+  return { at: (s) => [edge(0, s), edge(1, s)], from, to };
+}
+
 /**
  * Draws taper `t` of junction `j` onto `surface` as quads between its
  * stations, its colour fading from the narrow road's at the cut to the
- * wide road's at the node, then its lines onto `markings`. `at` makes a
- * surface vertex.
+ * wide road's at the node and a median narrowing to a point or into the
+ * other road's, then its lines onto `markings`. `at` makes a surface
+ * vertex. `raised` is whether it is off the ground.
  */
 function drawTaper(
   surface: Mesh,
@@ -2147,25 +2266,48 @@ function drawTaper(
   t: Taper,
   j: Junction,
   at: (x: number, z: number, rgb: readonly number[]) => number,
+  wideFromA: boolean,
+  raised: boolean,
 ): void {
   const st = t.stations();
+  const twoWay = !t.path.type.oneWay && !j.type.oneWay;
+  const sections = twoWay ? taperSections(t, j.type, wideFromA) : null;
+  const median = sections && t.length > 0 ? taperMedian(t, sections, raised) : null;
   const from = surfaceColour(t.path.type);
   const to = surfaceColour(j.type);
   const hr: number[] = [];
   const hl: number[] = [];
-  let prev: [number, number] | null = null;
+  let prev: number[] | null = null;
+  const fade = (a: readonly number[], b: readonly number[], w: number) => [0, 1, 2].map((c) => (a[c] ?? 0) + ((b[c] ?? 0) - (a[c] ?? 0)) * w);
   for (const s of st) {
     const w = t.widened(s);
-    const rgb = [0, 1, 2].map((c) => (from[c] ?? 0) + ((to[c] ?? 0) - (from[c] ?? 0)) * w);
+    const rgb = fade(from, to, w);
     const h = t.half(s);
     const r = t.point(s, -h);
     const l = t.point(s, h);
     const vr = at(r.x, r.z, rgb);
     const vl = at(l.x, l.z, rgb);
-    hr.push(surface.positions[vr * 3 + 1] ?? 0);
-    hl.push(surface.positions[vl * 3 + 1] ?? 0);
-    if (prev) surface.quad(prev[0], vr, vl, prev[1]);
-    prev = [vr, vl];
+    const yr = surface.positions[vr * 3 + 1] ?? 0;
+    const yl = surface.positions[vl * 3 + 1] ?? 0;
+    hr.push(yr);
+    hl.push(yl);
+    // Pairs of vertices from right to left, a band of the surface between each two.
+    const row = [vr];
+    if (median) {
+      const [m0, m1] = median.at(s);
+      const concrete = fade(median.from, median.to, w);
+      /** A vertex between the kerbs, on the plane across them, as a road's own bands are. */
+      const between = (o: number, c: readonly number[]) => {
+        const p = t.point(s, o);
+        const v = at(p.x, p.z, c);
+        surface.positions[v * 3 + 1] = yr + ((yl - yr) * (o + h)) / (2 * h);
+        return v;
+      };
+      row.push(between(m0, rgb), between(m0, concrete), between(m1, concrete), between(m1, rgb));
+    }
+    row.push(vl);
+    for (let k = 0; prev && k < row.length; k += 2) surface.quad(prev[k] ?? 0, row[k] ?? 0, row[k + 1] ?? 0, prev[k + 1] ?? 0);
+    prev = row;
   }
   /** The surface's height at `s` from the node and `o` left of the centre line, on the plane across each station. */
   const y = (s: number, o: number): number => {
@@ -2179,22 +2321,7 @@ function drawTaper(
     if (steps < 1) return across(0);
     return across(k) + (across(k + 1) - across(k)) * (f - k);
   };
-  if (!t.path.type.oneWay && !j.type.oneWay) taperMarkings(markings, t, j.type, y);
-}
-
-/** The lines of a two-way road, from the centre out: the centre line's paints, the lane lines' offsets on one side, and the outermost edge line's, if any. */
-function lineRoles(type: RoadType): { centre: Paint[]; lanes: number[]; edge: number | null } {
-  const centre: Paint[] = [];
-  const lanes: number[] = [];
-  let edge: number | null = null;
-  for (const p of paintFor(type)) {
-    if (p.role === "centre") centre.push(p);
-    else if (p.offset < 0) continue;
-    else if (p.role === "lane") lanes.push(p.offset);
-    else edge = Math.max(edge ?? p.offset, p.offset);
-  }
-  lanes.sort((a, b) => a - b);
-  return { centre, lanes, edge };
+  if (sections) taperMarkings(markings, t, j.type, sections, y);
 }
 
 /**
@@ -2205,35 +2332,42 @@ function lineRoles(type: RoadType): { centre: Paint[]; lanes: number[]; edge: nu
  * wide road has runs the third of the taper by the wide road, bending
  * toward the narrow road's edge line, and the wide road's own edge line
  * starts from that line too when the narrow road has none. Dashes keep the narrow road's
- * spacing. Where the two roads' centre lines differ, each is drawn over its
- * own half. `y` is the surface's height at a distance from the node and an
- * offset.
+ * spacing. The lines along a median close up into a double centre line as it
+ * narrows (`taperMedian`). Where the two roads' centre lines differ, each is
+ * drawn over its own half. `y` is the surface's height at a distance from
+ * the node and an offset.
  */
-function taperMarkings(mesh: Mesh, t: Taper, wide: RoadType, y: (s: number, o: number) => number): void {
+function taperMarkings(mesh: Mesh, t: Taper, wide: RoadType, { n, w }: { n: Section; w: Section }, y: (s: number, o: number) => number): void {
   const length = t.length;
   if (length < 1) return;
   const path = t.path;
   const m = ROADS.markings;
   const white = linearRgb(m.white);
-  const n = lineRoles(path.type);
-  const w = lineRoles(wide);
-  // A line that is not there starts or ends where the edge line would be.
-  const nEdge = n.edge ?? carriageHalf(path.type) - m.edgeInset;
-  const wEdge = w.edge ?? carriageHalf(wide) - m.edgeInset;
-  /** Lines as offsets at the cut and at the node, for one side; the other side mirrors them. */
-  const lines: { from: number; to: number; rgb: readonly number[]; dashed: boolean; mirror: boolean; span?: [number, number] }[] = [];
-  for (let k = 0; k < Math.max(n.lanes.length, w.lanes.length); k++) {
-    // A lane the narrow road has no line for ends: its line stops a third of the way in, as the merge starts.
-    const ends: [number, number] | undefined = k < n.lanes.length ? undefined : [0, length / 3];
-    lines.push({ from: n.lanes[k] ?? nEdge, to: w.lanes[k] ?? wEdge, rgb: white, dashed: true, mirror: true, ...(ends ? { span: ends } : {}) });
+  /** Lines as offsets at the cut and at the node. With a `span`, only between those distances from the node; `within` it, the whole shift from one offset to the other is made there. */
+  const lines: { from: number; to: number; rgb: readonly number[]; dashed: boolean; span?: [number, number]; within?: boolean }[] = [];
+  for (const k of [0, 1] as const) {
+    const a = n.sides[k];
+    const b = w.sides[k];
+    const sign = k === 1 ? 1 : -1;
+    // A line that is not there starts or ends where the edge line would be.
+    const aEdge = a.edge ?? sign * (carriageHalf(path.type) - m.edgeInset);
+    const bEdge = b.edge ?? sign * (carriageHalf(wide) - m.edgeInset);
+    for (let i = 0; i < Math.max(a.lanes.length, b.lanes.length); i++) {
+      // The line of a lane that only one road has stops a third of the way from that road, as the merge starts.
+      const span: [number, number] | undefined = i >= a.lanes.length ? [0, length / 3] : i >= b.lanes.length ? [(2 * length) / 3, length] : undefined;
+      lines.push({ from: a.lanes[i] ?? aEdge, to: b.lanes[i] ?? bEdge, rgb: white, dashed: true, ...(span ? { span } : {}) });
+    }
+    if (a.edge !== null || b.edge !== null) lines.push({ from: aEdge, to: bEdge, rgb: white, dashed: false });
   }
-  if (n.edge !== null || w.edge !== null) lines.push({ from: nEdge, to: wEdge, rgb: white, dashed: false, mirror: true });
-  const same = n.centre.length === w.centre.length && n.centre.every((p, i) => p.dashed === w.centre[i]?.dashed && p.rgb === w.centre[i]?.rgb);
-  if (same) {
-    n.centre.forEach((p, i) => lines.push({ from: p.offset, to: w.centre[i]?.offset ?? p.offset, rgb: p.rgb, dashed: p.dashed, mirror: false }));
+  if (sameCentre(n, w)) {
+    n.centre.forEach((p, i) => lines.push({ from: p.offset, to: w.centre[i]?.offset ?? p.offset, rgb: p.rgb, dashed: p.dashed }));
   } else {
-    for (const p of n.centre) lines.push({ from: p.offset, to: p.offset, rgb: p.rgb, dashed: p.dashed, mirror: false, span: [length / 2, length] });
-    for (const p of w.centre) lines.push({ from: p.offset, to: p.offset, rgb: p.rgb, dashed: p.dashed, mirror: false, span: [0, length / 2] });
+    const o = m.doubleGap / 2 + m.width / 2;
+    /** Where line `i` of road `r` is by half way: the two along a median close up between the other road's directions. */
+    const closed = (r: Section, other: Section, i: number) =>
+      r.centre.length === 2 && r.split[1] > r.split[0] ? (other.split[0] + other.split[1]) / 2 + (i === 0 ? -o : o) : (r.centre[i]?.offset ?? 0);
+    n.centre.forEach((p, i) => lines.push({ from: p.offset, to: closed(n, w, i), rgb: p.rgb, dashed: p.dashed, span: [length / 2, length], within: true }));
+    w.centre.forEach((p, i) => lines.push({ from: closed(w, n, i), to: p.offset, rgb: p.rgb, dashed: p.dashed, span: [0, length / 2], within: true }));
   }
   const st = t.stations();
   const period = m.dash + m.gap;
@@ -2254,26 +2388,24 @@ function taperMarkings(mesh: Mesh, t: Taper, wide: RoadType, y: (s: number, o: n
       prev = next;
     }
   };
+  // Dashes at the narrow road's places along its own length, so they run on from its strip.
+  const toPath = (s: number) => (t.fromA ? s : path.length - s);
   for (const line of lines) {
-    for (const side of line.mirror ? [1, -1] : [1]) {
-      const at = (s: number) => side * (line.from + (line.to - line.from) * t.widened(s));
-      const [lo, hi] = line.span ?? [0, length];
-      if (!line.dashed) {
-        stroke(lo, hi, at, line.rgb);
-        continue;
-      }
-      // Dashes at the narrow road's places along its own length, so they run on from its strip.
-      const toPath = (s: number) => (t.fromA ? s : path.length - s);
-      const p0 = Math.min(toPath(lo), toPath(hi));
-      const p1 = Math.max(toPath(lo), toPath(hi));
-      for (let start = Math.floor(p0 / period) * period; start < p1; start += period) {
-        const a = Math.max(p0, start);
-        const b = Math.min(p1, start + m.dash);
-        if (b - a <= 1e-3) continue;
-        const sa = t.fromA ? a : path.length - b;
-        const sb = t.fromA ? b : path.length - a;
-        stroke(sa, sb, at, line.rgb);
-      }
+    const [lo, hi] = line.span ?? [0, length];
+    const at = (s: number) => line.from + (line.to - line.from) * (line.within ? taperShape((hi - s) / (hi - lo)) : t.widened(s));
+    if (!line.dashed) {
+      stroke(lo, hi, at, line.rgb);
+      continue;
+    }
+    const p0 = Math.min(toPath(lo), toPath(hi));
+    const p1 = Math.max(toPath(lo), toPath(hi));
+    for (let start = Math.floor(p0 / period) * period; start < p1; start += period) {
+      const a = Math.max(p0, start);
+      const b = Math.min(p1, start + m.dash);
+      if (b - a <= 1e-3) continue;
+      const sa = t.fromA ? a : path.length - b;
+      const sb = t.fromA ? b : path.length - a;
+      stroke(sa, sb, at, line.rgb);
     }
   }
 }
@@ -2660,7 +2792,8 @@ export function buildRoadChunk(
     const before = surface.indices.length;
     const taper = taperOf(net, j);
     if (taper) {
-      drawTaper(surface, markings, taper, j, atJunction);
+      const wide = j.segs[1 - (j.taper ?? 0)] ?? 0;
+      drawTaper(surface, markings, taper, j, atJunction, net.segA[wide] === node, lift !== 0);
       mergeArrows(markings, net, terrain, j);
     } else {
       const centre = atJunction(j.x, j.z);
@@ -3060,7 +3193,7 @@ export function buildStreetChunk(
       if (n < 4) continue;
       // The ends meet each road's own sidewalk at its cut, so they step in square to that road.
       const ends = { first: inward(i, edge[0] ?? 0, edge[1] ?? 0), last: inward((i + 1) % k, edge[n - 2] ?? 0, edge[n - 1] ?? 0) };
-      cornerSidewalk(sidewalks, edge, from, to, ends, (x, z) => (flat ? flat(x, z) : heightAt(terrain, x, z)), flat === null ? groundNormal : () => upright);
+      cornerSidewalk(sidewalks, edge, from, to, ends, (x, z) => (flat ? flat(x, z) : heightAt(terrain, x, z)), flat === null ? groundNormal : () => upright, j.taper !== undefined);
     }
   }
   return { sidewalks: sidewalks.done(), lamps: Float32Array.from(lamps) };
@@ -3262,7 +3395,8 @@ const upright3: readonly [number, number, number] = [0, 1, 0];
  * The sidewalk round one corner of a junction, inside `edge`: the corner's
  * outer edge as x and z pairs, running round the junction the way its ring
  * does, so the junction lies on its left. Its width runs from `from` metres
- * at the first point to `to` at the last, by distance along the edge, and
+ * at the first point to `to` at the last, by distance along the edge (on a
+ * `taper`, along the S-curve its lines take, `taperShape`), and
  * it stands `kerbHeight` over the ground `height` gives, with a kerb face
  * on its inner edge as along a road. `ends` are the directions in from its
  * first and last points, square to the roads they meet, so the corner
@@ -3276,6 +3410,7 @@ function cornerSidewalk(
   ends: { first: { x: number; z: number }; last: { x: number; z: number } },
   height: (x: number, z: number) => number,
   up: (x: number, z: number) => readonly [number, number, number],
+  taper = false,
 ): void {
   // Drop points that repeat the one before, so every step has a direction.
   const pts: number[] = [];
@@ -3323,7 +3458,8 @@ function cornerSidewalk(
       cos = 1;
     }
     // A mitre keeps the width across the bend, up to twice it at a sharp one.
-    const w = (from + ((to - from) * (along[k] ?? 0)) / total) / Math.max(0.5, cos);
+    const share = (along[k] ?? 0) / total;
+    const w = (from + (to - from) * (taper ? taperShape(share) : share)) / Math.max(0.5, cos);
     const x = pts[k * 2] ?? 0;
     const z = pts[k * 2 + 1] ?? 0;
     const ix = x + mx * w;
