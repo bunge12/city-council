@@ -214,6 +214,15 @@ function landsOn(job: Readonly<JobInFlight>, tick: number): boolean {
 }
 
 /**
+ * Whether the step on this tick, if it advances, lands the last part of a
+ * job: the step that applies the most of a job's output and pays what its
+ * kind does once the whole of it holds (#1014).
+ */
+export function jobEndsLandingNext(state: Readonly<SimState>): boolean {
+  return state.jobs.flight.some((job) => lastLandTick(job) === state.tick && job.land <= state.tick);
+}
+
+/**
  * The step's part for jobs, on a tick that advances: first every job that
  * lands on this tick has its output, or the tick's part of it, applied,
  * oldest first, then every kind that is due starts one. Landing first lets
