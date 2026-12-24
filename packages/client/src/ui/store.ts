@@ -308,6 +308,9 @@ export interface RoadHover {
   level?: string;
 }
 
+/** The camera's bearing, `yaw` in camera/rig.ts, for the compass. */
+export const useCameraYaw = create<{ yaw: number }>(() => ({ yaw: 0 }));
+
 export const useRoadHover = create<{ hover: RoadHover | null }>(() => ({ hover: null }));
 
 export function setRoadHover(hover: RoadHover | null): void {

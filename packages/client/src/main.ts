@@ -136,6 +136,7 @@ import {
   setViewReadout,
   setZoneHover,
   showCar,
+  useCameraYaw,
   useCarPanel,
   useGraphics,
   useSound,
@@ -713,6 +714,7 @@ let controlsShift: () => boolean = () => false;
 /** Puts the camera's target at (x, z), once the camera is up (startCamera). */
 let panCameraTo: (x: number, z: number) => void = () => {};
 let fitCameraTo: (extent: number) => void = () => {};
+let turnCameraNorth: () => void = () => {};
 const zoneTool = new ZoneToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -862,6 +864,7 @@ const services: AppServices = {
     panCameraTo(x, z);
     fitCameraTo(extent);
   },
+  faceNorth: () => turnCameraNorth(),
 };
 const uiRoot = document.getElementById("ui");
 if (!uiRoot) throw new Error("#ui is missing from index.html");
@@ -1393,6 +1396,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   panCameraTo = (x, z) => rig.pan(x - rig.pose.target.x, z - rig.pose.target.z);
   // Far enough out to see a stretch of `extent` metres whole, and no nearer than a few blocks; the rig's limits apply.
   fitCameraTo = (extent) => rig.zoom(Math.max(BOTTLENECK_LOOK.leastDistance, extent * BOTTLENECK_LOOK.distancePerMetre) / rig.pose.distance);
+  turnCameraNorth = () => rig.orbit(-rig.pose.yaw, 0);
   const v = new Vector3();
   let lastSnap: Snap | null = null;
   const hooks: CameraHooks = {
@@ -2620,6 +2624,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   view.onBeforeFrame((seconds, moved) => {
     controls.update(seconds);
+    if (useCameraYaw.getState().yaw !== rig.pose.yaw) useCameraYaw.setState({ yaw: rig.pose.yaw });
     const p = view.camera.position;
     const band = rig.zoomBand();
     document.body.dataset["zoomBand"] = band;

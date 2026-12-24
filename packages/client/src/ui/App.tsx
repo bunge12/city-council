@@ -28,6 +28,7 @@ import { TradePanel } from "./TradePanel";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
 import { closeInfoViews, closeOverlay, setBottlenecks, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { Compass } from "./Compass";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
 import { ZoneLegend } from "./ZoneLegend";
@@ -231,6 +232,7 @@ function Shell() {
       <CityStatus />
       <BuildBar />
       <GameClock />
+      <Compass />
       <MilestoneNotice />
       <RoadReadout />
       <EditReadout />

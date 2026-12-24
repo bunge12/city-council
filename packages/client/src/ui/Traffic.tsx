@@ -148,8 +148,8 @@ export function averageOver(days: number): string {
 
 /**
  * A direction's name in the panel and readout: "Teal way" or "White way",
- * after the colour its routes are drawn in on the map (#621), since the map
- * shows no north to read "northbound" by.
+ * after the colour its routes are drawn in on the map (#621), so a
+ * way is matched by eye, without turning "northbound" by the compass.
  */
 export function wayLabel(dir: number): string {
   const names = TRAFFIC_SCALE.routes.names;

@@ -248,3 +248,40 @@ test("the readout shows the zoom band and it changes at the configured heights",
     }
   }
 });
+
+test("the compass points to north on the map as the camera turns, and a click faces north (#1005)", async ({ page }, testInfo) => {
+  await openPage(page, "/", 15_000);
+  const compass = page.locator("#compass");
+  const needle = page.locator("#compass-needle");
+  // Camera bearing, the needle's turn in degrees and the way the tooltip says it faces.
+  for (const [yaw, turn, facing] of [
+    [0, "0.0", "north"],
+    [Math.PI / 2, "90.0", "west"],
+    [-Math.PI / 4, "-45.0", "north-east"],
+  ] as const) {
+    await aim(page, 6000, 6000, 2400, 0.9, yaw);
+    await expect(needle).toHaveAttribute("transform", `rotate(${turn} 22 22)`);
+    await expect(compass).toHaveAttribute("data-tip", `Facing ${facing}. Click to face north.`);
+    // The needle agrees with the picture: a point due north of the target lies the way it points.
+    const drawn = await page.evaluate(async () => {
+      const cam = await window.cityCouncil.camera;
+      const t = cam.rig.pose.target;
+      const from = cam.project(t.x, t.y, t.z);
+      const to = cam.project(t.x, t.y, t.z - 100);
+      return { x: to.x - from.x, y: to.y - from.y };
+    });
+    expect(Math.sign(Math.round(drawn.x))).toBe(Math.sign(Math.round(100 * Math.sin(yaw))));
+    if (Math.abs(Math.cos(yaw)) > 0.1) expect(drawn.y).toBeLessThan(0);
+  }
+  await testInfo.attach("the compass, facing north-east", { body: await page.screenshot(), contentType: "image/png" });
+
+  const pose = () => page.evaluate(async () => ({ ...(await window.cityCouncil.camera).rig.pose }));
+  const before = await pose();
+  await compass.click();
+  await expect(needle).toHaveAttribute("transform", /^rotate\(-?0\.0 22 22\)$/);
+  const after = await pose();
+  expect(after.yaw).toBeCloseTo(0, 6);
+  expect(after.distance).toBeCloseTo(before.distance, 3);
+  expect(after.target.x).toBeCloseTo(before.target.x, 3);
+  expect(after.target.z).toBeCloseTo(before.target.z, 3);
+});
