@@ -4945,11 +4945,14 @@ export class RoadChunks {
       }
       // A gore's cut carried along a narrow road past nodes where it bends only slightly, as where it was drawn in
       // short pieces: every piece as far as a gore may reach.
+      if (sidewalkWidth(roadTypeOf(net, seg)) > 0) continue;
       let at = node;
       let on = seg;
       for (let run = 0; run < ROADS.maxTrim; ) {
         const f = segPath(net, on);
-        pathChunks(f, 0, f.length, into);
+        const reach = Math.min(ROADS.maxTrim - run, f.length);
+        if (net.segA[on] === at) pathChunks(f, 0, reach, into);
+        else pathChunks(f, f.length - reach, f.length, into);
         run += f.length;
         const far = (net.segA[on] === at ? net.segB[on] : net.segA[on]) ?? NONE;
         if (!plainNode(net, far, ROADS.gores.chainBend)) break;
