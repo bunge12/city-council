@@ -20,7 +20,7 @@ function slowedStreet(spill: number): { state: SimState; street: number } {
   const volume = new Float64Array(size);
   volume[trafficIndex(street, 0, FORWARD)] = trafficCapacity(state.roads, street, 0, FORWARD) * 0.25;
   volume[trafficIndex(street, 0, BACKWARD)] = trafficCapacity(state.roads, street, 0, BACKWARD) * 0.25;
-  const spilled = new Float64Array(size);
+  const spilled = new Uint16Array(size);
   spilled[trafficIndex(street, 0, FORWARD)] = spill * SPILL_STEPS;
   state.traffic = { ...state.traffic, from: state.tick + 1, volume, freight: new Float64Array(size), time: new Float64Array(size), routed: new Float64Array(size), spill: spilled };
   return { state, street };

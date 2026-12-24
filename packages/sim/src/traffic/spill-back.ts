@@ -14,7 +14,7 @@
 // first and reaches each node once a bottleneck, never through the
 // bottleneck's own two nodes, so its work is bounded by the roads within
 // reach, and a block round a bottleneck hands nothing to the roads leaving
-// its head or to the other ways into it. Each add is rounded to whole thousandths of a
+// its head or to the other ways into it. Each add is rounded to whole hundredths of a
 // second, so where bottlenecks feed back onto one direction their delays
 // add exactly in any order, up to `mostSeconds`.
 //
@@ -33,7 +33,7 @@
 import { NETWORK_ROAD, NONE, SEG_ALIVE } from "../roads/network";
 import { roadTypesOf } from "../roads/types";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { BACKWARD, FORWARD, SPILL_STEPS, directionLanes } from "./traffic";
+import { BACKWARD, FORWARD, SPILL_MOST_STEPS, SPILL_STEPS, directionLanes } from "./traffic";
 import type { JunctionRoads } from "./junction-load";
 
 /** The roads the walk reads: a junction's roads and the lists of segments at each node. */
@@ -46,7 +46,7 @@ export type SpillRoads = JunctionRoads & {
 
 /**
  * By edge, `2 * seg + dir`, for every segment id of `roads`: the delay, in
- * whole thousandths of a second, that the directions over capacity in
+ * whole hundredths of a second, that the directions over capacity in
  * period `period` hand back onto it, with `volumeOf(seg, dir)` the cars'
  * worth each direction of a live road segment carries in the period. 0 for
  * a direction nothing over capacity feeds, and for anything not a live road
@@ -62,7 +62,7 @@ export function spillBack(roads: SpillRoads, period: number, volumeOf: (seg: num
   if (!(perLoad > 0)) return added;
   const reach = b.reachMetres.value;
   const mostSegments = b.mostSegments.value;
-  const most = Math.floor(b.mostSeconds.value * SPILL_STEPS);
+  const most = Math.min(Math.floor(b.mostSeconds.value * SPILL_STEPS), SPILL_MOST_STEPS);
   const hours = TRAFFIC_BALANCE.periods.hours[PERIODS[period] ?? "morningPeak"];
   const types = roadTypesOf(roads);
   // By type and direction: vehicles an hour.

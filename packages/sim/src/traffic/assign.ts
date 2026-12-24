@@ -86,7 +86,6 @@ import { FORWARD, MORNING_PEAK, SPILL_STEPS, blendShareOf, carsWorth, TRAFFIC_FI
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
-import { wholeFigures } from "./trade-figures";
 import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 
@@ -152,8 +151,8 @@ export interface AssignmentInput extends AssignmentRoads {
   heldVolume: Float64Array;
   heldFreight: Float64Array;
   heldTime: Float64Array;
-  /** State's `spill` the same way (M5.7-12): whole thousandths of a second, which `routedFigures` adds to the time. */
-  heldSpill: Float64Array;
+  /** State's `spill` the same way (M5.7-12): whole hundredths of a second, which `routedFigures` adds to the time. */
+  heldSpill: Uint16Array;
   /** State's stamps for the segment ids below the id limit, or all of them where they are fewer: a segment stamped at or after `heldFrom` does not hold its figures. */
   stamp: Float64Array;
   /** State's `from`, one figure: -1 before any assignment landed. */
@@ -185,12 +184,12 @@ export interface AssignmentOutput extends JobData {
   routed: Float64Array;
   /**
    * The delay the pass's directions over capacity hand back onto the ones
-   * that feed them, in whole thousandths of a second (M5.7-12,
+   * that feed them, in whole hundredths of a second (M5.7-12,
    * spill-back.ts), worked out from the blended volumes. The next job routes
    * on `time` plus it. Empty in the output of a job saved before version 58,
    * which lands none.
    */
-  spill: Float64Array;
+  spill: Uint16Array;
   /**
    * By node and period routed, `node * n + k`, for every node id when it
    * started (M5.7-11): the factor on the junction's delay from the load the
@@ -488,7 +487,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     trade: new Float64Array(0),
     tradeTotals: new Float64Array(0),
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
-    spill: new Float64Array(input.volume.length),
+    spill: new Uint16Array(input.volume.length),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -1093,7 +1092,7 @@ function pickPeriods(from: Float64Array, n: number, ks: readonly number[], per: 
 }
 
 /** Writes `from`, laid out over the periods `ks`, back into `into`, laid out over all `n`: the reverse of `pickPeriods`. */
-function putPeriods(into: Float64Array, n: number, ks: readonly number[], per: number, from: Float64Array): void {
+function putPeriods(into: Float64Array | Uint16Array, n: number, ks: readonly number[], per: number, from: Float64Array | Uint16Array): void {
   const m = ks.length;
   const things = into.length / (n * per);
   for (let s = 0; s < things; s++) {
@@ -1158,15 +1157,15 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     const { output } = work;
     const n = work.input.periods.length;
     // By segment, a pair of directions a period; by zone or node, one figure a period.
-    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" || key === "spill" ? 2 : 1, done[key] as Float64Array);
+    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" || key === "spill" ? 2 : 1, done[key] as Float64Array | Uint16Array);
   },
   finish: (work) => work.output,
 };
 
 /** `array` at length `size`: itself when it has it, else a new array with as much of it as fits. */
-function sized(array: Float64Array, size: number): Float64Array {
+function sized<T extends Float64Array | Uint16Array>(array: T, size: number): T {
   if (array.length === size) return array;
-  const out = new Float64Array(size);
+  const out = (array instanceof Uint16Array ? new Uint16Array(size) : new Float64Array(size)) as T;
   out.set(array.length > size ? array.subarray(0, size) : array);
   return out;
 }
@@ -1471,7 +1470,7 @@ const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", 
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the periods, four Float64Arrays by segment and the zones' figures";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array))) return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array and the zones' figures";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -1485,13 +1484,12 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   const length = (o["volume"] as Float64Array).length;
   if (length % (2 * n) !== 0) return "its arrays are not two directions a segment in each period";
   for (const key of ["volume", "freight", "time", "routed", "spill"] as const) {
-    const array = o[key] as Float64Array;
+    const array = o[key] as Float64Array | Uint16Array;
     // An output saved before version 58 has no delay spilled back (M5.7-12): it lands none.
     if (key === "spill" && array.length === 0) continue;
     if (array.length !== length) return "its arrays differ in length";
-    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (array instanceof Float64Array && !finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
-  if (!wholeFigures(o["spill"] as Float64Array)) return "its spill holds a figure that is not whole thousandths of a second";
   for (const [key, per] of [["shopTrips", 1], ["freightCongested", n], ["freightFree", n]] as const) {
     const array = o[key] as Float64Array;
     if (array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure a traffic zone${per > 1 ? " and period" : ""}`;

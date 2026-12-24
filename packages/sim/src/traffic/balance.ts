@@ -341,7 +341,8 @@ function spillBackProblems(s: Record<string, unknown>): string[] {
     ...valueProblems(s["secondsPerLoad"], RATE, "spillBack.secondsPerLoad"),
     ...valueProblems(s["reachMetres"], { min: 0, aboveMin: true }, "spillBack.reachMetres"),
     ...valueProblems(s["mostSegments"], { min: 1, whole: true }, "spillBack.mostSegments"),
-    ...valueProblems(s["mostSeconds"], RATE, "spillBack.mostSeconds"),
+    // Kept in hundredths of a second in 16 bits (traffic.ts SPILL_STEPS): 655.35 s at most.
+    ...valueProblems(s["mostSeconds"], { min: 0, max: 655.35 }, "spillBack.mostSeconds"),
     ...unknownKeys(s, ["secondsPerLoad", "reachMetres", "mostSegments", "mostSeconds"], "spillBack"),
   ];
 }

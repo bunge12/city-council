@@ -1406,7 +1406,7 @@ describe("committed snapshots", () => {
     const { state } = snapshot;
     expect(snapshot.header.stateVersion).toBe(57);
     expect(state.version).toBe(58);
-    expect(state.traffic.spill).toEqual(new Float64Array(0));
+    expect(state.traffic.spill).toEqual(new Uint16Array(0));
     // At the end of the traffic, where a city made today holds it.
     expect(Object.keys(state.traffic).slice(-1)).toEqual(["spill"]);
     expect(hashState(state)).toBe(v58Fixture.hash);
@@ -2173,8 +2173,8 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(beforeSpill))).toBe("28776:789031cdb08f6521");
     expect(digest(serializeDetached(beforeSpill))).toBe("28752:efa46ee6c5244da9");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("28896:3b73fe508bfe3d6c");
-    expect(digest(serializeDetached(withTypes))).toBe("28872:34e5f278cba92dd1");
+    expect(digest(serialize(withTypes))).toBe("28896:a67c3865dd05a026");
+    expect(digest(serializeDetached(withTypes))).toBe("28872:1ce84dfd9cbb75f8");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

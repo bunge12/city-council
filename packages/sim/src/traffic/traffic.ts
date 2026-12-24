@@ -69,8 +69,15 @@ export const BACKWARD = 1;
 
 /** Figures a segment has in the per-period arrays: one for each period and direction. */
 export const TRAFFIC_FIGURES = TRAFFIC_PERIODS * TRAFFIC_DIRECTIONS;
-/** Thousandths of a second in a second: the step the delay spilled back is kept in (`TrafficState.spill`, M5.7-12). */
-export const SPILL_STEPS = 1000;
+/**
+ * Hundredths of a second in a second: the step the delay spilled back is
+ * kept in (`TrafficState.spill`, M5.7-12). Hundredths, not thousandths, so
+ * the most a way may gain fits 16 bits: a 64-bit array pushed the scale
+ * cities' saves past their memory bounds, as junction factors did.
+ */
+export const SPILL_STEPS = 100;
+/** The most steps a 16-bit spill figure holds. */
+export const SPILL_MOST_STEPS = 0xffff;
 
 /**
  * Segment ids the per-period arrays make room for at a time (#592). A
@@ -221,7 +228,7 @@ export interface TrafficState {
    * and everywhere while it is empty: a city's saved before version 58,
    * until a landing sizes it to the other figures.
    */
-  spill: Float64Array;
+  spill: Uint16Array;
 }
 
 /** The periods the job whose figures the city holds routed, ascending, as its output named them: none before any landed (#569). */
@@ -252,7 +259,7 @@ export function createTraffic(segments: number): TrafficState {
 
 /** No delay spilled back yet (M5.7-12): a new city's, and a save's from before version 58, until a landing sizes it to the other figures. */
 export function noSpill(): Pick<TrafficState, "spill"> {
-  return { spill: new Float64Array(0) };
+  return { spill: new Uint16Array(0) };
 }
 
 /** No junction's load worked out yet (M5.7-11): every factor reads 1. A new city's, and a save's from before version 57. */
@@ -632,15 +639,15 @@ export function checkTraffic(value: unknown, tick: number, landing = false): str
   let length = -1;
   for (const key of PER_PERIOD) {
     const array = t[key];
-    if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
+    if (key === "spill" ? !(array instanceof Uint16Array) : !(array instanceof Float64Array)) return `its ${key} is not a ${key === "spill" ? "Uint16Array" : "Float64Array"}`;
+    const figures = array as Float64Array | Uint16Array;
     // No delay spilled back (M5.7-12) may be empty: a city's before its first landing since version 58.
-    if (key === "spill" && array.length === 0) continue;
-    if (length === -1) length = array.length;
-    if (array.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
-    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (key === "spill" && figures.length === 0) continue;
+    if (length === -1) length = figures.length;
+    if (figures.length !== length || length % TRAFFIC_FIGURES !== 0) return "its per-period arrays differ in length or are not whole segments";
+    if (figures instanceof Float64Array && !finiteFigures(figures)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (from === -1 && length !== 0 && !landing) return "it has figures from no job";
-  if (!wholeFigures(t["spill"] as Float64Array)) return "its spill holds a figure that is not whole thousandths of a second";
   for (const [key, per] of Object.entries(ZONE_FIGURES)) {
     const array = t[key];
     if (!(array instanceof Float64Array)) return `its ${key} is not a Float64Array`;
@@ -735,7 +742,7 @@ export interface TrafficPartsDelta {
   time: Float64Array;
   routed: Float64Array;
   /** The delay spilled back (M5.7-12, protocol version 53). */
-  spill: Float64Array;
+  spill: Uint16Array;
   /** With the last part: the tick the figures are from, the tick each period is from (#569), and the zones' figures. */
   zones?: Pick<TrafficState, "from" | "periodFrom" | ZoneFigure | "shopTripsMade" | "tradeTotals" | "junctionFactor" | "routedFactor">;
 }
@@ -839,7 +846,7 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
     freight: new Float64Array(count * TRAFFIC_FIGURES),
     time: new Float64Array(count * TRAFFIC_FIGURES),
     routed: new Float64Array(count * TRAFFIC_FIGURES),
-    spill: new Float64Array(count * TRAFFIC_FIGURES),
+    spill: new Uint16Array(count * TRAFFIC_FIGURES),
   };
   // An index loop, not four subarray views a segment: those were about 33,000 objects a part on the scale cities (M5 review, #652).
   const { volume, freight, time, routed, spill } = now;
@@ -961,12 +968,13 @@ function checkPartsDelta(value: unknown, tick: number, current: Readonly<Traffic
   for (const part of landed) count += partSegments(segs, part, parts as number);
   for (const key of PER_PERIOD) {
     const array = p[key];
-    if (!(array instanceof Float64Array)) return `its parts' ${key} is not a Float64Array`;
-    if (array.length !== count * TRAFFIC_FIGURES) return `its parts' ${key} is not the figures of their segments`;
-    if (!finiteFigures(array)) return `its parts' ${key} holds a figure that is not a finite number of at least 0`;
+    if (key === "spill" ? !(array instanceof Uint16Array) : !(array instanceof Float64Array)) return `its parts' ${key} is not a ${key === "spill" ? "Uint16Array" : "Float64Array"}`;
+    const figures = array as Float64Array | Uint16Array;
+    if (figures.length !== count * TRAFFIC_FIGURES) return `its parts' ${key} is not the figures of their segments`;
+    if (figures instanceof Float64Array && !finiteFigures(figures)) return `its parts' ${key} holds a figure that is not a finite number of at least 0`;
   }
   if (zones === undefined) return null;
   if (typeof zones !== "object" || zones === null) return "its zones' figures are not an object";
   const empty = new Float64Array(0);
-  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, spill: empty, ...noBlendAge(), ...(zones as object) }, tick, true);
+  return checkTraffic({ stamp: empty, volume: empty, freight: empty, time: empty, routed: empty, spill: new Uint16Array(0), ...noBlendAge(), ...(zones as object) }, tick, true);
 }

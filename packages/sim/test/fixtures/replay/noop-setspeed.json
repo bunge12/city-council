@@ -12,5 +12,5 @@
     { "tick": 12, "seq": 3, "playerId": "p2", "type": "SetSpeed", "payload": { "speed": 1 } }
   ],
   "balance": "ecfd422a328fa2cd",
-  "hash": "c563495e88c9f30a"
+  "hash": "86cb223096522c16"
 }

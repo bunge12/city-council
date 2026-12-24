@@ -38,7 +38,10 @@ export function checkSaveMemory(state: SimState, residents: ScaleCityResidents |
   const peak = Math.max(...samples.map(s => s.peak));
   const growth = Math.max(...samples.map(s => s.retained - warm.retained));
   // Measured at a5c7d64 plus 5%, rounded up to whole MiB (KiB for empty).
-  const limit = residents === 0 ? 40 * 1024 : { 50000: 92, 200000: 99, 500000: 107 }[residents] * 1024 ** 2;
+  // Then 3 MiB more at each size for the delay spilled back (#954): a 16-bit
+  // figure for each segment, period and direction, in state and in the
+  // assignment in flight, measured at 2.8 MB over main on each scale city.
+  const limit = residents === 0 ? 40 * 1024 : { 50000: 95, 200000: 102, 500000: 110 }[residents] * 1024 ** 2;
   const report = JSON.stringify({ residents, samples, peak, growth, limit, growthLimit: 0 });
   mkdirSync("test-results", { recursive: true });
   writeFileSync(`test-results/save-memory-${residents}.json`, report);

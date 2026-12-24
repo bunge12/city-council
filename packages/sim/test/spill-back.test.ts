@@ -88,7 +88,7 @@ describe("the walk back from a road over capacity (#954)", () => {
     expect(at(town.west)).toBeGreaterThan(0);
     expect(at(town.north)).toBeGreaterThan(0);
     expect(at(town.west)).toBe(3 * at(town.north));
-    // A quarter and three quarters of what it hands back, less the fall over the 100 m to each one's middle, in whole thousandths.
+    // A quarter and three quarters of what it hands back, less the fall over the 100 m to each one's middle, in whole hundredths.
     expect(at(town.west)).toBe(Math.floor(handed * 0.75 * (1 - 100 / reach) * SPILL_STEPS + 0.5));
     expect(at(town.north)).toBe(Math.floor(handed * 0.25 * (1 - 100 / reach) * SPILL_STEPS + 0.5));
   });
@@ -243,7 +243,7 @@ describe("delay spilled back in the job, in state and on the next day's routing 
     expect(passCosts(next)).toEqual(wayCosts(next, next.input.time, 0, 1, next.input.junctionFactor, MORNING));
     // The travel table reads the morning's time with it.
     const without = cloneState(state);
-    without.traffic = { ...without.traffic, spill: new Float64Array(state.traffic.spill.length) };
+    without.traffic = { ...without.traffic, spill: new Uint16Array(state.traffic.spill.length) };
     expect((congestedBasis(state)[2 * feeder] as number) - (congestedBasis(without)[2 * feeder] as number)).toBeCloseTo(spilled, 4);
     // And the routes the pass gave are found on the time it routed on: the BPR time and the delay as it started.
     day(state, table);

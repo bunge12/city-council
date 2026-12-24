@@ -445,7 +445,7 @@ export function jobsWithSpill(value: unknown): unknown {
   const flight = jobs.flight.map((job: unknown) => {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
-    return { ...j, output: { ...withoutKeys(j.output, ["spill"]), spill: new Float64Array(0) } };
+    return { ...j, output: { ...withoutKeys(j.output, ["spill"]), spill: new Uint16Array(0) } };
   });
   return { ...jobs, flight };
 }
