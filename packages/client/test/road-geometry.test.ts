@@ -49,6 +49,7 @@ import {
   isBelow,
   isRaised,
   linearRgb,
+  liveRoadSegment,
   portalsAt,
   roadHeightAlong,
   junctionAt,
@@ -64,6 +65,7 @@ import {
   propsWithin,
   ringDistance,
   roadMask,
+  roadTypeOf,
   roadSegmentsAt,
   taperPoint,
   trimAt,
@@ -120,6 +122,8 @@ function build(state: SimState, from: [number, number], to: [number, number], ty
 
 function city(roads: [from: [number, number], to: [number, number], type?: string, control?: [number, number]][]): RoadNetwork {
   const state = createBareState(SEED);
+  // Past the milestone that opens highways, so any type may be built.
+  creditMilestones(state, unlockMilestone("highways") + 1);
   for (const [from, to, type, control] of roads) build(state, from, to, type, control);
   return state.roads;
 }
@@ -806,6 +810,141 @@ describe("corners and tapers (issue 87)", () => {
     expect(painted(x - tail + a.straight / 2, z + 1.5 * lane)).toBe(true);
     expect(painted(x - tail + a.straight / 2, z - 1.5 * lane)).toBe(false);
     expect(painted(x - tail + a.straight / 2, z + 0.5 * lane)).toBe(false);
+  });
+
+  /** Corners of the triangles of `mesh` of every chunk, as x, z triples, with the first corner's colour. */
+  const coloured = (net: RoadNet, mesh: "surface" | "markings") => {
+    const out: { tri: number[]; rgb: number[] }[] = [];
+    for (const g of allChunks(net).values()) {
+      const { positions: p, colors: c, indices } = g[mesh];
+      for (let k = 0; k < indices.length; k += 3) {
+        const tri: number[] = [];
+        for (let v = 0; v < 3; v++) tri.push(p[(indices[k + v] ?? 0) * 3] ?? 0, p[(indices[k + v] ?? 0) * 3 + 2] ?? 0);
+        const i = (indices[k] ?? 0) * 3;
+        out.push({ tri, rgb: [c[i] ?? 0, c[i + 1] ?? 0, c[i + 2] ?? 0] });
+      }
+    }
+    return out;
+  };
+  const isMedian = (rgb: number[]) => linearRgb(ROADS.strips.median).every((c, k) => Math.abs(c - (rgb[k] ?? 0)) < 1e-5);
+  /** How far each side of `z` the median reaches at `x`: the furthest offsets on it, or null where there is none. */
+  const medianAt = (surface: ReturnType<typeof coloured>, x: number, z: number): [number, number] | null => {
+    const medians = surface.filter((s) => isMedian(s.rgb));
+    const on: number[] = [];
+    for (let o = -4; o <= 4; o += 0.02) if (medians.some((s) => inside(s.tri, x, z + o))) on.push(o);
+    return on.length > 0 ? [on[0] ?? 0, on[on.length - 1] ?? 0] : null;
+  };
+
+  it("run a highway on into a large avenue of its width: the median closes to a point and every line carries on (#1007)", () => {
+    const x = 4350;
+    const z = 4450;
+    // Drawn toward the node and away from it, on either side of it.
+    for (const [from, to, side] of [[[x - 150, z], [x, z], -1], [[x, z], [x + 150, z], 1]] as [[number, number], [number, number], number][]) {
+      const net = city([
+        [from, to, "highway"],
+        [[x, z], [x - side * 150, z], "largeAvenue"],
+      ]);
+      const node = [0, 1, 2].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+      const j = junctionAt(net, node);
+      const highway = j?.segs.find((s) => roadTypeOf(net, s).id === "highway") ?? -1;
+      const avenue = j?.segs.find((s) => s !== highway) ?? -1;
+      // The kerbs move in 3 m, on the highway, where no building stands.
+      const length = 3 * ROADS.taper.sameWidthRatio;
+      expect(trimAt(j, highway)).toBeCloseTo(length, 9);
+      expect(trimAt(j, avenue)).toBe(0);
+      const surface = coloured(net, "surface");
+      // As wide as the highway's at the cut, half as wide half way, and gone on the avenue.
+      const widths = [1, 0.5, 0.25].map((u) => medianAt(surface, x + side * (length * u + (u === 1 ? -0.1 : 0)), z));
+      expect(widths[0]?.[1]).toBeCloseTo(1.5, 1);
+      expect(widths[1]?.[0]).toBeCloseTo(-0.75, 1);
+      expect(widths[1]?.[1]).toBeCloseTo(0.75, 1);
+      expect(widths[2]?.[1]).toBeLessThan(0.3);
+      expect(medianAt(surface, x - side * 1, z)).toBeNull();
+      // The yellow lines meet the highway's at the cut and the avenue's double line at the node, on both sides.
+      const marks = coloured(net, "markings");
+      const painted = (px: number, o: number) => marks.some((t) => inside(t.tri, px, z + o));
+      const m = ROADS.markings;
+      const double = m.doubleGap / 2 + m.width / 2;
+      for (const s of [1, -1]) {
+        expect(painted(x + side * (length - 0.2), s * (1.5 - m.width / 2))).toBe(true);
+        expect(painted(x + side * 0.2, s * double)).toBe(true);
+        // The highway's white edge line runs in to the avenue's kerb.
+        expect(painted(x + side * (length - 0.2), s * highwayEdge())).toBe(true);
+        expect(painted(x + side * 0.2, s * (carriageHalf(roadType("largeAvenue")) - m.edgeInset))).toBe(true);
+      }
+      expectTiled(net, x - 50, z - 15, x + 50, z + 15, 0.4);
+    }
+  });
+
+  it("close a highway's median over the taper into a narrower avenue or street, bent or straight (#1007)", () => {
+    const x = 4350;
+    for (const [type, dz] of [["avenue", 0], ["street", 0], ["largeAvenue", 60], ["avenue", 60]] as const) {
+      const z = 4450;
+      const net = city([
+        [[x - 150, z], [x, z], "highway"],
+        [[x, z], [x + 150, z + dz], type],
+      ]);
+      const surface = coloured(net, "surface");
+      expect(medianAt(surface, x - 60, z)?.[1]).toBeCloseTo(1.5, 1);
+      // Straight on into a narrower road, the median runs past the node onto the taper and ends there.
+      if (dz === 0) {
+        expect(medianAt(surface, x + 1, z)?.[1]).toBeGreaterThan(1.3);
+        expect(medianAt(surface, x + 31, z)).toBeNull();
+      }
+      // At a bend the kerbs turn in a little over the taper, so only the road inside them is all covered.
+      if (dz === 0) expectTiled(net, x - 50, z - 18, x + 50, z + 18, 0.4);
+      else expectTiled(net, x - 50, z - 10, x + 10, z + 10, 0.4);
+    }
+  });
+
+  it("leave a highway's bridge at its deck's height where it meets a large avenue, and taper the avenue (#1007)", () => {
+    // Seed 2026's inlet near (3550, 6600): the highway is built as ground, bridge, ground.
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [3300, 6600], [3800, 6600], "highway");
+    const net = state.roads;
+    const live = [...net.segFlags.keys()].filter((s) => liveRoadSegment(net, s));
+    const bridge = live.find((s) => net.segLevelA[s] === LEVEL_BRIDGE) ?? -1;
+    const approaches = live.filter((s) => s !== bridge);
+    expect(bridge).toBeGreaterThanOrEqual(0);
+    expect(approaches.length).toBe(2);
+    for (const s of approaches) net.segType[s] = roadTypeIndex("largeAvenue");
+    for (const node of [net.segA[bridge] ?? -1, net.segB[bridge] ?? -1]) {
+      const j = junctionAt(net, node);
+      const avenue = j?.segs.find((s) => s !== bridge) ?? -1;
+      expect(trimAt(j, bridge)).toBe(0);
+      expect(trimAt(j, avenue)).toBeGreaterThan(10);
+    }
+  });
+
+  it("leave a highway too short to taper round a bend into a large avenue to the corner rules (#1007)", () => {
+    const x = 4350;
+    const z = 4450;
+    const taperOn = (reach: number) => {
+      const net = city([
+        [[x - reach - 150, z], [x - reach, z], "street"],
+        [[x - reach, z], [x, z], "highway"],
+        [[x, z], [x + 100, z + 70], "largeAvenue"],
+      ]);
+      const node = [0, 1, 2, 3].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+      return junctionAt(net, node)?.taper;
+    };
+    expect(taperOn(100)).toBeDefined();
+    expect(taperOn(12)).toBeUndefined();
+  });
+
+  it("leave two pieces of one road, and one-way roads of one width, without a taper", () => {
+    const x = 4350;
+    const z = 4450;
+    for (const [a, b] of [["highway", "highway"], ["highwayOneWay", "oneWay"], ["oneWay", "street"]] as const) {
+      const net = city([
+        [[x - 150, z], [x, z], a],
+        [[x, z], [x + 150, z], b],
+      ]);
+      const node = [0, 1, 2].find((n) => net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+      expect(junctionAt(net, node)?.taper).toBeUndefined();
+    }
   });
 
   it("keep trees and grass off the rounded corner, not just the strips", () => {

@@ -11,6 +11,8 @@ import {
   heightAt,
   roadTypeIndex,
   serialize,
+  step,
+  submit,
   unlockMilestone,
   type SimState,
 } from "../packages/sim/src/index";
@@ -60,9 +62,18 @@ function city(milestones: number): SimState {
   return state;
 }
 
-async function look(page: Page, x: number, z: number, height: number): Promise<void> {
+let seq = 0;
+/** Builds `payload` in Node, stepping until it applies, and throws on a refusal. */
+function build(state: SimState, payload: unknown): void {
+  const result = submit(state, { seq: ++seq, playerId: "fixture", type: "BuildRoad", payload });
+  if (!result.ok) throw new Error(`fixture road ${JSON.stringify(payload)} refused: ${result.reason}`);
+  do step(state);
+  while (state.pending.length > 0);
+}
+
+async function look(page: Page, x: number, z: number, height: number, back = 0.75): Promise<void> {
   const g = groundAt(x, z);
-  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[x, g + height, z + height * 0.75], [x, g, z]] as const);
+  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[x, g + height, z + height * back], [x, g, z]] as const);
   await frames(page, 4);
 }
 
@@ -168,4 +179,23 @@ test("the highway is locked until its milestone, then drawn at its whole constru
     await attach(page, testInfo, "a street across the highway refused at grade", readout, 60);
     await page.keyboard.press("Escape");
   });
+});
+
+// A highway running on into an avenue in line (#1007): the median closes to a point and the lane lines carry on.
+test("a highway runs on into a large avenue, an avenue and a street with its median closed to a point and its lines carried on", async ({ page }, testInfo) => {
+  const state = city(unlockMilestone("highways") + 1);
+  const x = 4300;
+  const joins = [["largeAvenue", 2800, 0], ["avenue", 2650, 0], ["street", 2500, 0], ["largeAvenue", 2350, 60]] as const;
+  for (const [type, z, dz] of joins) {
+    build(state, { from: { x: x - 200, z }, to: { x, z }, type: "highway" });
+    build(state, { from: { x, z }, to: { x: x + 200, z: z + dz }, type });
+  }
+  await openCity(page, serialize(state), { query: "webgl&heldclock&preset=balanced", name: "Highways into avenues" });
+  await expect.poll(() => highways(page)).toBeGreaterThanOrEqual(joins.length);
+  for (const [type, z, dz] of joins) {
+    await look(page, x - 10, z, 80, 0.15);
+    await attach(page, testInfo, `a highway into ${type}${dz === 0 ? "" : " at a bend"}`);
+  }
+  await look(page, x - 15, 2800, 30, 1.6);
+  await attach(page, testInfo, "a highway into largeAvenue from low down");
 });
