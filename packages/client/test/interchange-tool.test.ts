@@ -436,7 +436,9 @@ describe("Make interchange (M5.6-14)", () => {
     expect(tool.current()?.ok).toBe(true);
     expect(await tool.build()).toEqual({ ok: true });
     expect(sent.map((s) => s.type)).toEqual(["CreatePlan", "BuildPlan"]);
-    expect(planName(state.plans, planIds(state.plans)[0] ?? -1)).toBe("Directional T interchange 1");
+    expect(sent[0]?.payload).toMatchObject({ name: "Directional T interchange 1" });
+    // The plan it was stored as goes once it is built.
+    expect(planIds(state.plans)).toEqual([]);
   });
 
   it("is offered for a highway ending on the other, drawn either way, and not for one crossing it", () => {

@@ -703,12 +703,12 @@
       "playerId": "p1",
       "type": "BuildPlan",
       "payload": {
-        "plan": 1
+        "plan": 0
       }
     }
   ],
   "balance": "21d9a1a3c7009b43",
-  "hash": "a2b0a6f643ffbde9",
+  "hash": "591e5dda248e2225",
   "treasury": 1000000000,
   "credited": true
 }
