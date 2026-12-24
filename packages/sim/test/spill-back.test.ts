@@ -126,6 +126,36 @@ describe("the walk back from a road over capacity (#954)", () => {
     }
   });
 
+  it("hands nothing round a block to the ways leaving the bottleneck's head, and walks a jammed grid once a junction", () => {
+    // A block of 100 m streets: j to k over capacity, then on round k to m, m to n and n back to j.
+    const block = createBareState(1).roads;
+    const [j, k, m, n] = [addNode(block, 0, 0, 0), addNode(block, 100, 0, 0), addNode(block, 100, 100, 0), addNode(block, 0, 100, 0)];
+    const jk = addSegment(block, j, k, { type: STREET });
+    const km = addSegment(block, k, m, { type: STREET });
+    const mn = addSegment(block, m, n, { type: STREET });
+    const nj = addSegment(block, n, j, { type: STREET });
+    const over = trafficCapacity(block, jk, MORNING, FORWARD) * 2;
+    const round = spillBack(block, MORNING, (seg, dir) => (dir === FORWARD ? (seg === jk ? over : 200) : 0));
+    expect(round[2 * nj]).toBeGreaterThan(0);
+    expect(round[2 * mn]).toBeGreaterThan(0);
+    expect(round[2 * km]).toBe(0);
+
+    // A grid of 25 m blocks with every way over capacity: each walk reaches each junction once, so it stays quick.
+    const grid = createBareState(1).roads;
+    const side = 40;
+    const ids: number[] = [];
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) ids.push(addNode(grid, 25 * x, 25 * y, 0));
+    for (let y = 0; y < side; y++) {
+      for (let x = 0; x < side; x++) {
+        if (x + 1 < side) addSegment(grid, ids[y * side + x] as number, ids[y * side + x + 1] as number, { type: STREET });
+        if (y + 1 < side) addSegment(grid, ids[y * side + x] as number, ids[(y + 1) * side + x] as number, { type: STREET });
+      }
+    }
+    const jammed = spillBack(grid, MORNING, () => 10_000);
+    expect(jammed.some((v) => v > 0)).toBe(true);
+    expect(Math.max(...jammed)).toBe(SPILL.mostSeconds.value * SPILL_STEPS);
+  });
+
   it("adds nothing with secondsPerLoad at 0, and the balance check refuses a reach of 0 or a part segment", () => {
     expect(withPerLoad(0, () => spillBack(state.roads, MORNING, volumeOf)).every((v) => v === 0)).toBe(true);
     const withSpill = (key: string, value: number) => checkTrafficBalance({ ...TRAFFIC_JSON, spillBack: { ...TRAFFIC_JSON.spillBack, [key]: { ...(TRAFFIC_JSON.spillBack as unknown as Record<string, object>)[key], value } } });

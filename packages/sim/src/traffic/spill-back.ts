@@ -10,9 +10,11 @@
 // cars each sends, and each hands its share on to the directions behind it
 // the same way. What a direction gains falls in a straight line with the
 // distance from the bottleneck to its middle, to nothing at `reachMetres`,
-// and the walk stops there or `mostSegments` back. A direction already on
-// the walk's path is not walked again, so a block round a bottleneck does
-// not feed it back to itself. Each add is rounded to whole thousandths of a
+// and the walk stops there or `mostSegments` back. The walk is breadth
+// first and reaches each node once a bottleneck, never through the
+// bottleneck's own two nodes, so its work is bounded by the roads within
+// reach, and a block round a bottleneck hands nothing to the roads leaving
+// its head or to the other ways into it. Each add is rounded to whole thousandths of a
 // second, so where bottlenecks feed back onto one direction their delays
 // add exactly in any order, up to `mostSeconds`.
 //
@@ -77,45 +79,84 @@ export function spillBack(roads: SpillRoads, period: number, volumeOf: (seg: num
     volume[2 * seg] = volumeOf(seg, FORWARD);
     volume[2 * seg + 1] = volumeOf(seg, BACKWARD);
   }
-  // The segments on the walk's path now, the bottleneck first.
-  const onPath = new Uint8Array(segs);
+  // The walk is breadth first from the node behind the bottleneck, and
+  // reaches each node once a bottleneck: by `seen`, the bottleneck's number
+  // plus one at a node reached for it. Following every path instead let one
+  // bottleneck on a grid of short blocks walk tens of thousands of paths,
+  // and paths round a block handed delay to the roads leaving the
+  // bottleneck's head and to the other ways into it. Its own two nodes are
+  // never walked through.
+  const nodes = nodeFirstSeg.length;
+  const seen = new Int32Array(nodes);
+  const queue = new Int32Array(nodes);
+  const amountAt = new Float64Array(nodes);
+  const distanceAt = new Float64Array(nodes);
+  const depthAt = new Int32Array(nodes);
+  // The segment the walk came by to each node, which it does not turn back down.
+  const viaAt = new Int32Array(nodes);
 
   /** The edge of live segment `seg` that drives into `node`: A to B into B, B to A into A. */
   const into = (seg: number, node: number): number => (segB[seg] === node ? 2 * seg : 2 * seg + 1);
   const next = (seg: number, node: number): number => (segA[seg] === node ? (segNextA[seg] as number) : (segNextB[seg] as number));
 
   /**
-   * Shares `amount` seconds among the directions driving into `node`, which
-   * is `distance` metres back from the bottleneck, and walks on behind each:
-   * `depth` segments are on the path.
+   * From behind the direction `2 * seg + dir`, handing back `amount`
+   * seconds: each node reached shares what reached it among the directions
+   * driving into it, by the cars each sends, and the tail of each takes its
+   * share on, once.
    */
-  const walk = (node: number, amount: number, distance: number, depth: number): void => {
-    let total = 0;
-    for (let seg = nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = next(seg, node)) {
-      if (live[seg] === 1 && onPath[seg] === 0) total += volume[into(seg, node)] as number;
-    }
-    if (!(total > 0)) return;
-    for (let seg = nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = next(seg, node)) {
-      if (live[seg] === 0 || onPath[seg] === 1) continue;
-      const e = into(seg, node);
-      const cars = volume[e] as number;
-      if (!(cars > 0)) continue;
-      const carried = amount * (cars / total);
-      const length = segLength[seg] as number;
-      const middle = distance + length * 0.5;
-      if (middle < reach) {
-        const steps = Math.floor(carried * (1 - middle / reach) * SPILL_STEPS + 0.5);
-        if (steps > 0) added[e] = (added[e] as number) + steps;
+  const walkBack = (mark: number, seg: number, dir: number, amount: number): void => {
+    const head = (dir === FORWARD ? segB[seg] : segA[seg]) as number;
+    const tail = (dir === FORWARD ? segA[seg] : segB[seg]) as number;
+    seen[head] = mark;
+    seen[tail] = mark;
+    let first = 0;
+    let last = 0;
+    queue[last++] = tail;
+    amountAt[tail] = amount;
+    distanceAt[tail] = 0;
+    depthAt[tail] = 1;
+    viaAt[tail] = seg;
+    while (first < last) {
+      const node = queue[first++] as number;
+      const here = amountAt[node] as number;
+      const distance = distanceAt[node] as number;
+      const depth = depthAt[node] as number;
+      const via = viaAt[node] as number;
+      // Ways in from the bottleneck's head are leaving it, and hand nothing on.
+      const feeds = (s: number): boolean => live[s] === 1 && s !== seg && s !== via && (segA[s] === node ? segB[s] : segA[s]) !== head;
+      let total = 0;
+      for (let s = nodeFirstSeg[node] ?? NONE; s !== NONE; s = next(s, node)) {
+        if (feeds(s)) total += volume[into(s, node)] as number;
       }
-      const far = distance + length;
-      // On while the next one back could still gain a step.
-      if (far >= reach || depth >= mostSegments || carried * (1 - far / reach) * SPILL_STEPS < 0.5) continue;
-      onPath[seg] = 1;
-      walk(e & 1 ? (segB[seg] as number) : (segA[seg] as number), carried, far, depth + 1);
-      onPath[seg] = 0;
+      if (!(total > 0)) continue;
+      for (let s = nodeFirstSeg[node] ?? NONE; s !== NONE; s = next(s, node)) {
+        if (!feeds(s)) continue;
+        const e = into(s, node);
+        const cars = volume[e] as number;
+        if (!(cars > 0)) continue;
+        const carried = here * (cars / total);
+        const length = segLength[s] as number;
+        const middle = distance + length * 0.5;
+        if (middle < reach) {
+          const steps = Math.floor(carried * (1 - middle / reach) * SPILL_STEPS + 0.5);
+          if (steps > 0) added[e] = (added[e] as number) + steps;
+        }
+        const far = distance + length;
+        const from = (e & 1 ? segB[s] : segA[s]) as number;
+        // On while the next one back could still gain a step, from a node not reached yet.
+        if (seen[from] === mark || far >= reach || depth >= mostSegments || carried * (1 - far / reach) * SPILL_STEPS < 0.5) continue;
+        seen[from] = mark;
+        queue[last++] = from;
+        amountAt[from] = carried;
+        distanceAt[from] = far;
+        depthAt[from] = depth + 1;
+        viaAt[from] = s;
+      }
     }
   };
 
+  let mark = 0;
   for (let seg = 0; seg < segs; seg++) {
     if (live[seg] === 0) continue;
     const type = segType[seg] as number;
@@ -124,10 +165,7 @@ export function spillBack(roads: SpillRoads, period: number, volumeOf: (seg: num
       if (!(capacity > 0)) continue;
       const load = (volume[2 * seg + dir] as number) / capacity;
       if (!(load > 1)) continue;
-      onPath[seg] = 1;
-      // Behind a direction is the node it leaves: A going A to B, B going back.
-      walk(dir === FORWARD ? (segA[seg] as number) : (segB[seg] as number), perLoad * (load - 1), 0, 1);
-      onPath[seg] = 0;
+      walkBack(++mark, seg, dir, perLoad * (load - 1));
     }
   }
   for (let e = 0; e < added.length; e++) if ((added[e] as number) > most) added[e] = most;
