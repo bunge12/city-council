@@ -78,4 +78,6 @@ export interface AppServices {
   showBuilding(id: number): void;
   /** Moves the camera over (x, z), near enough to see `extent` metres across: the bottleneck list's entries (M5.7-03). */
   showPlace(x: number, z: number, extent: number): void;
+  /** Turns the camera around the point it looks at until it faces north: a click on the compass. */
+  faceNorth(): void;
 }
