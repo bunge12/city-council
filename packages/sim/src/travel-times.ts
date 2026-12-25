@@ -69,7 +69,7 @@ import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./road
 import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
-import { FORWARD, MORNING_PEAK, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
+import { FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
 import { addJunctionLoad } from "./traffic/junction-load";
 import { DerivedCache } from "./derived-cache";
 
@@ -920,7 +920,8 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
  * By edge, `2 * seg + dir` for each segment id and direction (#568): each
  * live road segment's congested time in the morning peak the way the edge
  * drives it, as the traffic in state holds it (traffic.ts), its free-flow
- * time where no job's figures hold, and 0 for every other id, plus what the
+ * time where no job's figures hold, and 0 for every other id, with the
+ * delay the jams ahead spill back onto it (M5.7-12), plus what the
  * load adds to the junction the edge enters, its delay at no load times the
  * morning's factor less one (M5.7-11): the table adds the delay at no load
  * itself. What a rebuild reads (#479). Rounded to a 32-bit float, about 8 bytes a segment
@@ -936,7 +937,8 @@ export function congestedBasis(state: SimState): Float32Array {
   // the 200,000 city (#568). `trafficHolds` and `trafficIndex` are written
   // out too: as calls, the loop took about 1.5 ms of a road command's step
   // there with every segment holding its figures (#602).
-  const { time, stamp, from } = state.traffic;
+  const { time, spill, stamp, from } = state.traffic;
+  const spilled = spill.length;
   const stamps = stamp.length;
   const covered = from >= 0 ? Math.floor(time.length / TRAFFIC_FIGURES) : 0;
   const at0 = trafficIndex(0, MORNING_PEAK, FORWARD);
@@ -948,8 +950,9 @@ export function congestedBasis(state: SimState): Float32Array {
     const e = 2 * seg;
     if (seg < covered && (seg < stamps ? (stamp[seg] as number) : 0) < from) {
       const at = seg * TRAFFIC_FIGURES + at0;
-      basis[e] = time[at] as number;
-      basis[e + 1] = time[at + 1] as number;
+      // With the delay the jams ahead spill back onto it (M5.7-12), as the next job routes on it.
+      basis[e] = (time[at] as number) + (at < spilled ? (spill[at] as number) / SPILL_STEPS : 0);
+      basis[e + 1] = (time[at + 1] as number) + (at + 1 < spilled ? (spill[at + 1] as number) / SPILL_STEPS : 0);
     } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
   // A junction's delay at no load the table adds itself; the load adds the rest, on the way in (M5.7-11).

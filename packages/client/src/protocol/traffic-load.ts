@@ -5,7 +5,7 @@
 // each, for the road shaders (road-meshes.ts). The sim's assignment wrote
 // the figures; nothing here changes them.
 
-import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficFreight, trafficHolds, trafficVolume, type SimState } from "@city-council/sim";
+import { BACKWARD, FORWARD, SPILL_STEPS, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, isRoadSegment, loadOf, trafficIndex, roadTypeOf, nearestOnQuad, segmentQuad, trafficCapacity, trafficFreight, trafficHolds, trafficSpill, trafficVolume, type SimState } from "@city-council/sim";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { trafficRatio, trafficRgb, trafficStep } from "../render/traffic-colours";
 import type { TrafficAverage } from "./traffic-average";
@@ -50,6 +50,8 @@ export interface TrafficWay {
   days: number;
   /** The step the overlay shows this way in, by the average and its margin, null with no figures. */
   step: TrafficStep | null;
+  /** Game seconds the jams ahead add to driving it today (M5.7-12), null with no figures. */
+  spill: number | null;
 }
 
 /** The compass way, as a road sign gives it, of a road running (dx, dz): north is toward z 0, the map's top edge. */
@@ -77,14 +79,14 @@ export function segmentWays(state: Readonly<SimState>, seg: number, period: numb
     const bound = dir === FORWARD ? boundOf(dx, dz) : boundOf(-dx, -dz);
     const capacity = trafficCapacity(net, seg, period, dir);
     if (!load) {
-      out.push({ dir, bound, volume: null, trucks: null, capacity, average: null, days: 0, step: null });
+      out.push({ dir, bound, volume: null, trucks: null, capacity, average: null, days: 0, step: null, spill: null });
       continue;
     }
     const mean = average ? average.volume(seg, period, dir) : load.volume;
     const days = average ? average.daysKept(seg, period) : 1;
     // Before the page has kept a day of it, the step of today's figure.
     const step = (average ? average.step(seg, period, dir) : null) ?? load.step;
-    out.push({ dir, bound, volume: load.volume, trucks: trafficFreight(state, seg, period, dir), capacity, average: mean ?? load.volume, days: mean === null ? 1 : days, step });
+    out.push({ dir, bound, volume: load.volume, trucks: trafficFreight(state, seg, period, dir), capacity, average: mean ?? load.volume, days: mean === null ? 1 : days, step, spill: trafficSpill(state, seg, period, dir) });
   }
   return out;
 }
@@ -107,7 +109,9 @@ export function headingDirection(state: Readonly<SimState>, seg: number, heading
 
 /**
  * Every segment id's colours in `period`, two texels apiece, the
- * direction from A to B first, four floats each: linear RGB and 1, or all 0
+ * direction from A to B first, four floats each: linear RGB and 1, or 2
+ * where the jams ahead slow it by `TRAFFIC_SCALE.spill.least` seconds or
+ * more today (M5.7-12), which the road shaders draw striped, or all 0
  * where the road's own colour shows, for a direction with no figures, no
  * cars in the period, or no road at all. A one-way's one direction colours
  * both its texels, so the whole road shows it. With `average`, each
@@ -123,8 +127,10 @@ export function trafficColours(state: Readonly<SimState>, period: number, out?: 
   const colours = out && out.length >= size ? out : new Float32Array(size);
   colours.fill(0, 0, size);
   const traffic = state.traffic;
-  const { volume, stamp: stamps, from } = traffic;
+  const { volume, spill, stamp: stamps, from } = traffic;
   if (from < 0) return { colours, segments };
+  const spilled = spill.length;
+  const least = TRAFFIC_SCALE.spill.least * SPILL_STEPS;
   // `trafficHolds`, read once a segment.
   const covered = Math.floor(volume.length / TRAFFIC_FIGURES);
   const stepRgb = TRAFFIC_SCALE.steps.map((s) => trafficRgb(s.from));
@@ -143,7 +149,8 @@ export function trafficColours(state: Readonly<SimState>, period: number, out?: 
       colours[at] = rgb[0] ?? 0;
       colours[at + 1] = rgb[1] ?? 0;
       colours[at + 2] = rgb[2] ?? 0;
-      colours[at + 3] = 1;
+      const i = trafficIndex(seg, period, way);
+      colours[at + 3] = i < spilled && (spill[i] ?? 0) >= least ? 2 : 1;
     }
   }
   return { colours, segments };

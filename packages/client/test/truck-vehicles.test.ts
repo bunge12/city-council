@@ -59,9 +59,9 @@ describe("a truck counts as two cars (M5.7-08)", () => {
     expect(carsAndTrucks(2100, 0, "today")).toBe("2,100 cars today");
     expect(carsAndTrucks(2100, 100, "today")).toBe("1,900 cars, 100 trucks today");
     expect(carsAndTrucks(2, 1)).toBe("0 cars, 1 truck");
-    const [line] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 100, capacity: 1800, average: 1950, days: 5, step: null }, true);
+    const [line] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 100, capacity: 1800, average: 1950, days: 5, step: null, spill: 0 }, true);
     expect(line).toContain("1,900 cars, 100 trucks today, 1,950 on average over the last 5 days");
-    const [plain] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 0, capacity: 1800, average: 1950, days: 5, step: null }, true);
+    const [plain] = wayLines({ dir: 0, bound: "northbound", volume: 2100, trucks: 0, capacity: 1800, average: 1950, days: 5, step: null, spill: 0 }, true);
     expect(plain).toContain("2,100 cars today, 1,950 on average over the last 5 days");
   });
 });
