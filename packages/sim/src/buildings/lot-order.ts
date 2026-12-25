@@ -90,6 +90,8 @@ interface Tile {
   /** Where on the map: column and row of squares. */
   tx: number;
   tz: number;
+  /** The zone number whose candidates it keeps. */
+  zone: number;
   /** Its candidates, as `segment * CELL_KEY_STRIDE + column`, with their road and water points and where each cell's centre is. */
   keys: number[];
   s: number[];
@@ -101,6 +103,23 @@ interface Tile {
   epoch: number;
   bestValue: number;
   bestKey: number;
+  /**
+   * Set when its best leaves while the best is good: the grower took it or
+   * set it aside. The next look ranks every candidate (`rankKeys`).
+   */
+  bestTaken: boolean;
+  /**
+   * Its candidates as the last look found them, by value from the highest,
+   * the lower key of two the same, and each value: while nothing has been
+   * filed in the square and its values hold (`rankEpoch`), the best of the
+   * candidates still in it is the first of these still in it (#1018).
+   */
+  rankKeys: number[];
+  rankValues: number[];
+  /** Where in `rankKeys` the best was taken from. */
+  rankAt: number;
+  /** The order's `epoch` the ranking holds for, or -1 when it holds for none. */
+  rankEpoch: number;
 }
 
 /** Per segment: what the order knows of each column, by `place * 2 + side`. */
@@ -279,7 +298,7 @@ function file(order: LotOrder, seg: number, col: number): void {
   const tiles = order.tiles[zone] as Map<number, Tile>;
   let tile = tiles.get(at);
   if (!tile) {
-    tile = { tx, tz, keys: [], s: [], x: [], z: [], maxS: -Infinity, epoch: -1, bestValue: -1, bestKey: Infinity };
+    tile = { tx, tz, zone, keys: [], s: [], x: [], z: [], maxS: -Infinity, epoch: -1, bestValue: -1, bestKey: Infinity, bestTaken: false, rankKeys: [], rankValues: [], rankAt: 0, rankEpoch: -1 };
     tiles.set(at, tile);
   }
   const s = cols.s[col] ?? 0;
@@ -293,6 +312,7 @@ function file(order: LotOrder, seg: number, col: number): void {
   if (s > tile.maxS) tile.maxS = s;
   // A best that is good stays good with one more candidate only if it still beats it, which needs its value: look again.
   tile.epoch = -1;
+  tile.rankEpoch = -1;
 }
 
 /** Takes a filed candidate out of its square, leaving its details. */
@@ -319,7 +339,10 @@ function unfile(order: LotOrder, seg: number, col: number): void {
   tile.x.pop();
   tile.z.pop();
   if (tile.keys.length === 0) tiles.delete(at);
-  else if (tile.bestKey === key) tile.epoch = -1;
+  else if (tile.bestKey === key && tile.epoch === order.epoch) {
+    tile.epoch = -1;
+    tile.bestTaken = true;
+  } else if (tile.bestKey === key) tile.epoch = -1;
   cols.tile[col] = NO_TILE;
 }
 
@@ -600,6 +623,9 @@ function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
   let bestValue = -1;
   let bestKey = Infinity;
   let maxS = -Infinity;
+  const rank = tile.bestTaken;
+  const values = rank ? rankScratch : null;
+  if (values) values.length = 0;
   for (let i = 0; i < keys.length; i++) {
     const si = s[i] as number;
     if (si > maxS) maxS = si;
@@ -610,6 +636,7 @@ function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
     const key = keys[i] as number;
     const traffic = congestionOf(congestion, Math.floor(key / CELL_KEY_STRIDE)) + Math.min(lv.maxNoise, Math.max(0, noiseAt(noise, xi, zi)));
     const value = Math.min(LAND_VALUE_MAX, Math.max(0, si + centre - pollution - traffic));
+    values?.push(value);
     if (value > bestValue || (value === bestValue && key < bestKey)) {
       bestValue = value;
       bestKey = key;
@@ -619,7 +646,53 @@ function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
   tile.bestKey = bestKey;
   tile.maxS = maxS;
   tile.epoch = order.epoch;
+  tile.bestTaken = false;
+  if (!values) {
+    tile.rankEpoch = -1;
+    return;
+  }
+  // Its best was taken while good, as the grower's tries at cells with no
+  // lot take one after another from the same square: rank them all once, so
+  // each try after reads the next instead of looking at every candidate
+  // again. On the soak's city a step of 20 to 50 such tries spent 9 to 15 ms
+  // in these looks (#1018).
+  const ranked = Array.from(keys.keys());
+  ranked.sort((p, q) => (values[q] as number) - (values[p] as number) || (keys[p] as number) - (keys[q] as number));
+  tile.rankKeys = ranked.map((i) => keys[i] as number);
+  tile.rankValues = ranked.map((i) => values[i] as number);
+  tile.rankAt = 0;
+  tile.rankEpoch = order.epoch;
 }
+
+/**
+ * Takes `tile`'s best from its ranking, which holds (`rankEpoch`): the first
+ * candidate ranked from `rankAt` on that is still filed in the square.
+ */
+function nextRanked(order: LotOrder, tile: Tile): void {
+  const at = tile.tz * SIDE + tile.tx;
+  const keys = tile.rankKeys;
+  let i = tile.rankAt;
+  for (; i < keys.length; i++) {
+    const key = keys[i] as number;
+    const seg = Math.floor(key / CELL_KEY_STRIDE);
+    const col = key - seg * CELL_KEY_STRIDE;
+    const cols = order.segs[seg];
+    if (cols && cols.tile[col] === at && cols.zone[col] === tile.zone) break;
+  }
+  tile.rankAt = i;
+  tile.bestTaken = false;
+  tile.epoch = order.epoch;
+  if (i < keys.length) {
+    tile.bestValue = tile.rankValues[i] as number;
+    tile.bestKey = keys[i] as number;
+  } else {
+    tile.bestValue = -1;
+    tile.bestKey = Infinity;
+  }
+}
+
+/** Scratch for `lookAgain`: each candidate's value, as it ranks them. */
+const rankScratch: number[] = [];
 
 /** Scratch for `bestCandidate`: the squares to look at again. */
 const stale: Tile[] = [];
@@ -642,6 +715,7 @@ export function bestCandidate(order: LotOrder, state: SimState, index: CellIndex
   const to = zone === 0 ? ZONES : zone;
   for (let z = from; z <= to; z++) {
     for (const tile of (order.tiles[z] as Map<number, Tile>).values()) {
+      if (tile.epoch !== order.epoch && tile.rankEpoch === order.epoch) nextRanked(order, tile);
       if (tile.epoch === order.epoch) {
         if (tile.bestValue > bestValue || (tile.bestValue === bestValue && tile.bestKey < bestKey)) {
           bestValue = tile.bestValue;
@@ -699,7 +773,10 @@ export function noteBox(order: LotOrder, x0: number, z0: number, x1: number, z1:
     for (let tz = tz0; tz <= tz1; tz++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const tile = tiles.get(tz * SIDE + tx);
-        if (tile) tile.epoch = -1;
+        if (tile) {
+          tile.epoch = -1;
+          tile.rankEpoch = -1;
+        }
       }
     }
   }

@@ -25,7 +25,7 @@ import {
   type SimState,
 } from "../src/index";
 import landValueJson from "../balance/landvalue.json" with { type: "json" };
-import { bestCandidate, candidateSets, isCandidateSetAside, setAsideCount } from "../src/buildings/candidates";
+import { bestCandidate, candidateSets, isCandidateSetAside, setAside, setAsideCount } from "../src/buildings/candidates";
 import { seeBuilding } from "../src/buildings/bulldoze";
 import { tryFindsLot } from "../src/buildings/grower";
 import { buildingInfo, landGrids, lotCentres, segmentBuildings } from "../src/buildings/where";
@@ -250,6 +250,14 @@ function expectOrder(state: SimState, when: string): void {
   const ids = [...state.buildings.flags.keys()].filter((id) => state.buildings.flags[id]);
   const { x, z } = lotCentres(state);
   expect(Array.from(buildingValues(state, ids)), `${when}: building values`).toEqual(ids.map((id) => landValueAtPoint(state, x[id] ?? 0, z[id] ?? 0, state.roads.segType[state.buildings.firstSeg[id] ?? 0] ?? 0, state.buildings.firstSeg[id] ?? 0).value));
+  expectBest(state, when);
+}
+
+/** For each zone, and every zone together, the cell the order gives is the free cell of highest value not set aside, the lower key of two the same. */
+function expectBest(state: SimState, when: string): void {
+  const index = syncCells(state);
+  const onCell = () => segmentBuildings(state);
+  const { kept } = candidateSets(state, index, onCell);
   for (let zone = 0; zone <= ZONES; zone++) {
     let bestValue = -1;
     let bestKey = Infinity;
@@ -291,6 +299,30 @@ function landSomeTraffic(state: SimState, seed: number): void {
 }
 
 describe("the grower's order", () => {
+  it("gives the same cell as a fresh look while its best cells are set aside one after another, as tries that find no lot do (#1018)", () => {
+    const l = layout();
+    const state = l.state;
+    zoneWaterStrip(l);
+    zoneFactoryStrip(l);
+    zoneFactories(l);
+    const index = () => syncCells(state);
+    const onCell = () => segmentBuildings(state);
+    const nothingRead = { across: false, blocks: false, sides: [], x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+    let taken = 0;
+    for (let i = 0; i < 60; i++) {
+      const zone = i % 3 === 2 ? 0 : 1;
+      const ref = bestCandidate(state, index(), onCell, () => landGrids(state), zone);
+      if (!ref) break;
+      setAside(state, ref, nothingRead);
+      taken++;
+      // Traffic landing part way through makes the squares it reaches look again.
+      if (i === 30) landSomeTraffic(state, 7);
+      expectBest(state, `after ${taken} set aside`);
+    }
+    expect(taken).toBe(60);
+    expect(setAsideCount(state)).toBe(60);
+  });
+
   it("is the free cell of highest value, the lower of two the same, through growth, industry, the centre moving, zoning, a bulldozer, a change of roads and traffic", () => {
     const l = layout();
     const state = l.state;
