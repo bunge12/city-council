@@ -182,6 +182,7 @@ test("the highway is locked until its milestone, then drawn at its whole constru
 });
 
 // A highway running on into an avenue in line (#1007): the median closes to a point and the lane lines carry on.
+// At Low, which draws the same tapers and lines: at Balanced a slow CI runner took over the test's limit to draw five views in software.
 test("a highway runs on into a large avenue, an avenue and a street with its median closed to a point and its lines carried on", async ({ page }, testInfo) => {
   const state = city(unlockMilestone("highways") + 1);
   const x = 4300;
@@ -190,7 +191,7 @@ test("a highway runs on into a large avenue, an avenue and a street with its med
     build(state, { from: { x: x - 200, z }, to: { x, z }, type: "highway" });
     build(state, { from: { x, z }, to: { x: x + 200, z: z + dz }, type });
   }
-  await openCity(page, serialize(state), { query: "webgl&heldclock&preset=balanced", name: "Highways into avenues" });
+  await openCity(page, serialize(state), { query: "webgl&heldclock&preset=low", name: "Highways into avenues" });
   await expect.poll(() => highways(page)).toBeGreaterThanOrEqual(joins.length);
   for (const [type, z, dz] of joins) {
     await look(page, x - 10, z, 80, 0.15);
