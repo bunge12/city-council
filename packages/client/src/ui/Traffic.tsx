@@ -68,6 +68,13 @@ export function stepRanges(): { colour: number; label: string; range: string }[]
   });
 }
 
+/** The legend's swatch for a way the jams ahead slow (M5.7-12): stripes of `TRAFFIC_SCALE.spill.colour` over the busy step's colour, as the overlay draws them. */
+function spillStripes(): string {
+  const under = hex(TRAFFIC_SCALE.steps[1]?.colour ?? 0);
+  const stripe = hex(TRAFFIC_SCALE.spill.colour);
+  return `repeating-linear-gradient(135deg, ${stripe} 0 3px, ${under} 3px 7px)`;
+}
+
 /**
  * The period picker (issue #482): the four periods of a game day, one
  * button each, the period shown pressed. The choice is the viewer's alone.
@@ -109,6 +116,13 @@ export function TrafficLegend() {
               <td className="range">{s.range}</td>
             </tr>
           ))}
+          <tr data-step="spill">
+            <td>
+              <span className="swatch spill-swatch" style={{ background: spillStripes() }} />
+            </td>
+            <th scope="row">{TRAFFIC_SCALE.spill.label}</th>
+            <td className="range">slowed by a road over capacity ahead</td>
+          </tr>
         </tbody>
       </table>
       <p className="hint">
@@ -148,8 +162,8 @@ export function averageOver(days: number): string {
 
 /**
  * A direction's name in the panel and readout: "Teal way" or "White way",
- * after the colour its routes are drawn in on the map (#621), since the map
- * shows no north to read "northbound" by.
+ * after the colour its routes are drawn in on the map (#621), so a
+ * way is matched by eye, without turning "northbound" by the compass.
  */
 export function wayLabel(dir: number): string {
   const names = TRAFFIC_SCALE.routes.names;
@@ -171,6 +185,9 @@ function WayChip({ dir }: { dir: number }) {
  * road with trucks the cars and trucks are said apart (M5.7-08): "Teal way:
  * 1,900 cars, 100 trucks today, 2,050 on average over the last 5 days". The
  * average and the share are the road's cars' worth, a truck as two cars.
+ * A way the jams ahead slow by `TRAFFIC_SCALE.spill.least` or more says by
+ * how much, after its step (M5.7-12): "of 1,800 it can carry, 70%: busy,
+ * and the jam ahead adds 25 s".
  */
 export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const lead = named ? `${wayLabel(way.dir)}: ` : "";
@@ -180,7 +197,12 @@ export function wayLines(way: TrafficWay, named: boolean): [string, string] {
   const label = (way.step ?? trafficStep(ratio)).label;
   const today = carsAndTrucks(way.volume, way.trucks, "today");
   const cars = way.days <= 1 ? today : `${today}, ${formatCars(average)} on average over ${averageOver(way.days)}`;
-  return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}`];
+  return [`${lead}${cars}`, `of ${formatCars(way.capacity)} it can carry, ${formatShare(ratio)}: ${label}${jamAhead(way.spill)}`];
+}
+
+/** ", and the jam ahead adds 25 s" for a way the jams ahead slow by `TRAFFIC_SCALE.spill.least` seconds or more (M5.7-12), and nothing otherwise. */
+export function jamAhead(spill: number | null | undefined): string {
+  return spill != null && spill >= TRAFFIC_SCALE.spill.least ? `, and the jam ahead adds ${formatDuration(spill)}` : "";
 }
 
 /** A junction type's name as the readout gives it. */
@@ -218,7 +240,7 @@ export function TrafficReadout() {
         {roadName(hover.roadType)}, {period.toLowerCase()}
       </div>
       {hover.ways.map((w) => (
-        <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound}>
+        <div className="detail" key={w.dir} data-dir={String(w.dir)} data-bound={w.bound} data-spill={w.spill === null ? "" : String(w.spill)}>
           <div>
             {named && <WayChip dir={w.dir} />}
             {wayLines(w, named)[0]}
@@ -429,8 +451,8 @@ export function TrafficPanel() {
           <tr>
             <th scope="row">Time to drive it</th>
             {ways.map((w) => (
-              <td key={w.dir} className="traffic-time" data-dir={String(w.dir)} data-time={w.times ? String(w.times.time) : ""}>
-                {w.times ? `${formatDuration(w.times.time)}, ${formatDuration(w.times.free)} free` : "-"}
+              <td key={w.dir} className="traffic-time" data-dir={String(w.dir)} data-time={w.times ? String(w.times.time) : ""} data-spill={w.spill === null ? "" : String(w.spill)}>
+                {w.times ? `${formatDuration(w.times.time + (w.spill ?? 0))}, ${formatDuration(w.times.free)} free${jamAhead(w.spill)}` : "-"}
               </td>
             ))}
           </tr>

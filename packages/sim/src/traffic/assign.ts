@@ -82,11 +82,12 @@ import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
-import { FORWARD, MORNING_PEAK, ROUTED_PASSES, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
+import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
+import { spillBack, type SpillRoads } from "./spill-back";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -126,7 +127,9 @@ export interface RoutedInput extends AssignmentRoads {
    * By segment, period routed and direction, `figureIndex(seg, k, dir, n)`
    * for the `k`th of the `n` periods in `periods`: the volume, its freight
    * part and the time of the segment driven that way, as they hold on the
-   * start tick (traffic.ts), 0 for a segment that is not a live road. For
+   * start tick (traffic.ts), 0 for a segment that is not a live road. The
+   * time is the BPR time with the delay spilled back onto it then
+   * (`TrafficState.spill`, M5.7-12): what the pass routes on. For
    * one period that is by edge, `2 * seg + dir` as `RouteRows` names them;
    * for all four it is state's own order (`trafficIndex`).
    */
@@ -148,6 +151,8 @@ export interface AssignmentInput extends AssignmentRoads {
   heldVolume: Float64Array;
   heldFreight: Float64Array;
   heldTime: Float64Array;
+  /** State's `spill` the same way (M5.7-12): whole hundredths of a second, which `routedFigures` adds to the time. */
+  heldSpill: Uint16Array;
   /** State's stamps for the segment ids below the id limit, or all of them where they are fewer: a segment stamped at or after `heldFrom` does not hold its figures. */
   stamp: Float64Array;
   /** State's `from`, one figure: -1 before any assignment landed. */
@@ -175,8 +180,16 @@ export interface AssignmentOutput extends JobData {
   volume: Float64Array;
   freight: Float64Array;
   time: Float64Array;
-  /** The times the pass routed on: `input.time`. */
+  /** The times the pass routed on: `input.time`, the spilled back delay in it. */
   routed: Float64Array;
+  /**
+   * The delay the pass's directions over capacity hand back onto the ones
+   * that feed them, in whole hundredths of a second (M5.7-12,
+   * spill-back.ts), worked out from the blended volumes. The next job routes
+   * on `time` plus it. Empty in the output of a job saved before version 59,
+   * which lands none.
+   */
+  spill: Uint16Array;
   /**
    * By node and period routed, `node * n + k`, for every node id when it
    * started (M5.7-11): the factor on the junction's delay from the load the
@@ -244,6 +257,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     heldVolume: t.volume.slice(0, figures),
     heldFreight: t.freight.slice(0, figures),
     heldTime: t.time.slice(0, figures),
+    heldSpill: t.spill.slice(0, Math.min(t.spill.length, figures)),
     stamp: t.stamp.slice(0, Math.min(t.stamp.length, segs)),
     heldFrom: Float64Array.of(t.from),
     start: Float64Array.of(state.tick),
@@ -263,13 +277,14 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
  */
 export function routedFigures(input: AssignmentInput | RoutedInput): RoutedInput {
   if (!("heldVolume" in input)) return input;
-  const { heldVolume: held, heldFreight, heldTime, stamp, heldFrom, ...rest } = input;
+  const { heldVolume: held, heldFreight, heldTime, heldSpill, stamp, heldFrom, ...rest } = input;
   const segs = input.segFlags.length;
   const n = input.periods.length;
   const size = 2 * n * segs;
   const from = heldFrom[0] ?? -1;
   const { segFlags, segNetwork } = input;
   const figures = held.length;
+  const spilled = heldSpill.length;
   const stamps = stamp.length;
   // Every period is state's own order: the figures come over in one copy
   // each, and the loop below mends the segments where they do not hold.
@@ -292,17 +307,23 @@ export function routedFigures(input: AssignmentInput | RoutedInput): RoutedInput
     const road = ((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD;
     const holds = road && from >= 0 && (seg + 1) * FIGURES <= figures && (seg < stamps ? (stamp[seg] ?? 0) : 0) < from;
     if (holds) {
-      if (all) continue;
       const base = seg * FIGURES;
       for (let k = 0; k < n; k++) {
         const i = base + (offset[k] as number);
         const o = at + 2 * k;
-        volume[o] = held[i] as number;
-        freight[o] = heldFreight[i] as number;
-        time[o] = heldTime[i] as number;
-        volume[o + 1] = held[i + 1] as number;
-        freight[o + 1] = heldFreight[i + 1] as number;
-        time[o + 1] = heldTime[i + 1] as number;
+        if (!all) {
+          volume[o] = held[i] as number;
+          freight[o] = heldFreight[i] as number;
+          time[o] = heldTime[i] as number;
+          volume[o + 1] = held[i + 1] as number;
+          freight[o + 1] = heldFreight[i + 1] as number;
+          time[o + 1] = heldTime[i + 1] as number;
+        }
+        // The delay the jams ahead spilled back onto it (M5.7-12): the pass routes on the time with it.
+        const forward = i < spilled ? (heldSpill[i] as number) : 0;
+        const backward = i + 1 < spilled ? (heldSpill[i + 1] as number) : 0;
+        if (forward > 0) time[o] = (time[o] as number) + forward / SPILL_STEPS;
+        if (backward > 0) time[o + 1] = (time[o + 1] as number) + backward / SPILL_STEPS;
       }
     } else if (road) {
       const t0 = freeFlowTime(net, seg, true);
@@ -466,6 +487,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     trade: new Float64Array(0),
     tradeTotals: new Float64Array(0),
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
+    spill: new Uint16Array(input.volume.length),
   };
   return {
     ...routerOf(input, zones, delay),
@@ -650,6 +672,26 @@ export function assignPeriod(work: AssignmentWork, k = 0): void {
   const { cars, freight } = passOf(work, k);
   blendPeriod(work, k, cars, freight);
   factorPeriod(work, k);
+  spillPeriod(work, k);
+}
+
+/**
+ * Works out the delay the directions over capacity in the `k`th period the
+ * job routes hand back onto the directions that feed them, from the blended
+ * volumes `blendPeriod` left, into `work.output.spill` (M5.7-12,
+ * spill-back.ts). Worked out here, in the job, since a walk crosses
+ * segments the landing writes in different parts.
+ */
+export function spillPeriod(work: AssignmentWork, k: number): void {
+  const { input, output } = work;
+  const n = input.periods.length;
+  const { volume, spill } = output;
+  const added = spillBack(input as unknown as SpillRoads, input.periods[k] ?? 0, (seg, dir) => volume[figureIndex(seg, k, dir, n)] ?? 0);
+  const segs = added.length >> 1;
+  for (let seg = 0; seg < segs; seg++) {
+    spill[figureIndex(seg, k, FORWARD, n)] = added[2 * seg] as number;
+    spill[figureIndex(seg, k, FORWARD, n) + 1] = added[2 * seg + 1] as number;
+  }
 }
 
 /**
@@ -1028,7 +1070,7 @@ const CLASS_FIELDS = ["first", "to", "cars"] as const;
 const LEFT_OUT: readonly string[] = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"];
 /** The figures a part carries by period, and what it gives back. */
 const PERIOD_FIGURES = ["volume", "freight", "time"] as const;
-const PART_OUTPUT = ["volume", "freight", "time", "routed", "freightCongested", "freightFree", "junctionFactor"] as const;
+const PART_OUTPUT = ["volume", "freight", "time", "routed", "spill", "freightCongested", "freightFree", "junctionFactor"] as const;
 
 /**
  * Of `from`, laid out by `figureIndex` over its `n` periods: the periods
@@ -1050,7 +1092,7 @@ function pickPeriods(from: Float64Array, n: number, ks: readonly number[], per: 
 }
 
 /** Writes `from`, laid out over the periods `ks`, back into `into`, laid out over all `n`: the reverse of `pickPeriods`. */
-function putPeriods(into: Float64Array, n: number, ks: readonly number[], per: number, from: Float64Array): void {
+function putPeriods(into: Float64Array | Uint16Array, n: number, ks: readonly number[], per: number, from: Float64Array | Uint16Array): void {
   const m = ks.length;
   const things = into.length / (n * per);
   for (let s = 0; s < things; s++) {
@@ -1115,15 +1157,15 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     const { output } = work;
     const n = work.input.periods.length;
     // By segment, a pair of directions a period; by zone or node, one figure a period.
-    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" ? 2 : 1, done[key] as Float64Array);
+    for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" || key === "spill" ? 2 : 1, done[key] as Float64Array | Uint16Array);
   },
   finish: (work) => work.output,
 };
 
 /** `array` at length `size`: itself when it has it, else a new array with as much of it as fits. */
-function sized(array: Float64Array, size: number): Float64Array {
+function sized<T extends Float64Array | Uint16Array>(array: T, size: number): T {
   if (array.length === size) return array;
-  const out = new Float64Array(size);
+  const out = (array instanceof Uint16Array ? new Uint16Array(size) : new Float64Array(size)) as T;
   out.set(array.length > size ? array.subarray(0, size) : array);
   return out;
 }
@@ -1181,11 +1223,13 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
       freightFree[z * P + (ks[k] ?? 0)] = output.freightFree[z * n + k] ?? 0;
     }
   }
+  // The delay spilled back goes last, where version 59 put it (M5.7-12).
+  const { spill, ...landed } = figures;
   state.traffic = {
     stamp: old.stamp,
     from: start,
     periodFrom: periodsLanded(old.periodFrom, output),
-    ...figures,
+    ...landed,
     passWeight: passesWeighed(old, output),
     shopTrips: output.shopTrips,
     // Counted from state on the last part's tick, as the tax visit reads each shop's (#480).
@@ -1198,6 +1242,7 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     blendAge: blendAged(old, output),
     blendFrom: old.blendFrom,
     ...factorsLanded(old, output, changedNodes(state.roads, old.stamp, start)),
+    spill,
   };
 }
 
@@ -1340,7 +1385,7 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
   const start = output.start[0] ?? 0;
   const n = output.periods.length;
   const had = output.volume.length / (2 * n);
-  const { time: outTime } = output;
+  const { time: outTime, spill: outSpill } = output;
   const { stamp } = state.traffic;
   const stamps = stamp.length;
   const { segFlags, segNetwork } = net;
@@ -1351,11 +1396,20 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
     // Kept as `landFigures` keeps it, by its first period's time; the morning's pair sits `morning` pairs on.
     if (seg < had && stamped < start && (outTime[2 * n * seg] as number) > 0) {
       const at = 2 * (n * seg + morning);
-      basis[e] = outTime[at] as number;
-      basis[e + 1] = outTime[at + 1] as number;
+      // With the delay the jams ahead spill back onto it (M5.7-12).
+      basis[e] = (outTime[at] as number) + ((outSpill[at] ?? 0) as number) / SPILL_STEPS;
+      basis[e + 1] = (outTime[at + 1] as number) + ((outSpill[at + 1] ?? 0) as number) / SPILL_STEPS;
     } else basis[e] = basis[e + 1] = freeFlowTime(net, seg, true);
   }
-  addJunctionLoad(basis, net, delay, Uint16Array.from(output.junctionFactor, packFactor), n, morning);
+  // The morning's factors alone, packed as state keeps them: the only ones
+  // the load reads. All of them through `Uint16Array.from` and a callback
+  // took about 5 ms on the 200,000 city, on a step that may apply a road
+  // command or land a part as well (#1014).
+  const given = output.junctionFactor;
+  const nodes = Math.floor(given.length / n);
+  const factors = new Uint16Array(nodes);
+  for (let node = 0; node < nodes; node++) factors[node] = packFactor(given[node * n + morning] as number);
+  addJunctionLoad(basis, net, delay, factors, 1, 0);
   return basis;
 }
 
@@ -1364,7 +1418,7 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
  * of `state.traffic`, or into new ones where they no longer fit the roads,
  * and returns the arrays (`applyAssignmentPart`).
  */
-function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed" | "routedEarlier" | "routedEarliest"> {
+function landFigures(state: SimState, output: AssignmentOutput, part: number, parts: number): Pick<TrafficState, "volume" | "freight" | "time" | "routed" | "routedEarlier" | "routedEarliest" | "spill"> {
   const net = state.roads;
   const old = state.traffic;
   const start = output.start[0] ?? 0;
@@ -1384,6 +1438,8 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   const routed = resize ? sized(old.routed, size) : old.routed;
   const routedEarlier = resize ? sized(old.routedEarlier, size) : old.routedEarlier;
   const routedEarliest = resize ? sized(old.routedEarliest, size) : old.routedEarliest;
+  // A save from before version 59 grew none: sized like the rest (M5.7-12).
+  const spill = resize || old.spill.length < size ? sized(old.spill, size) : old.spill;
   const { stamp } = old;
   // `isRoadSegment` and `trafficHolds(old, seg)` written out over locals, as in `assignmentInput`.
   const { segFlags, segNetwork } = net;
@@ -1394,14 +1450,14 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   // objects, eight a segment since #568, they made the land tick's step
   // about a millisecond slower on the 200,000 city; with three periods a
   // job, about 4 ms (#569).
-  const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted } = output;
+  const { volume: outVolume, freight: outFreight, time: outTime, routed: outRouted, spill: outSpill } = output;
   // By period routed, where its pair sits in a segment's figures.
   const offset = Int32Array.from(ks, (p) => trafficIndex(0, p, FORWARD));
   // Every id the arrays hold, past the id limit too, which holds nothing.
   for (let seg = part; seg < slots; seg += parts) {
     const at = seg * FIGURES;
     if (seg >= segFlags.length || ((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) {
-      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = routedEarlier[i] = routedEarliest[i] = 0;
+      for (let i = at; i < at + FIGURES; i++) volume[i] = freight[i] = time[i] = routed[i] = routedEarlier[i] = routedEarliest[i] = spill[i] = 0;
       continue;
     }
     const stamped = seg < stamps ? (stamp[seg] ?? 0) : 0;
@@ -1419,6 +1475,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
         routed[i] = t0;
         routedEarlier[i] = t0;
         routedEarliest[i] = t0;
+        spill[i] = 0;
       }
     }
     if (kept) {
@@ -1434,23 +1491,25 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
         freight[i] = outFreight[e] as number;
         time[i] = outTime[e] as number;
         routed[i] = outRouted[e] as number;
+        spill[i] = outSpill[e] ?? 0;
         volume[i + 1] = outVolume[e + 1] as number;
         freight[i + 1] = outFreight[e + 1] as number;
         time[i + 1] = outTime[e + 1] as number;
         routed[i + 1] = outRouted[e + 1] as number;
+        spill[i + 1] = outSpill[e + 1] ?? 0;
       }
     }
   }
-  return { volume, freight, time, routed, routedEarlier, routedEarliest };
+  return { volume, freight, time, routed, routedEarlier, routedEarliest, spill };
 }
 
-const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
+const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof Float64Array)) return "it is not the start tick, the periods, four Float64Arrays by segment and the zones' figures";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array))) return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array and the zones' figures";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -1463,10 +1522,12 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   }
   const length = (o["volume"] as Float64Array).length;
   if (length % (2 * n) !== 0) return "its arrays are not two directions a segment in each period";
-  for (const key of ["volume", "freight", "time", "routed"] as const) {
-    const array = o[key] as Float64Array;
+  for (const key of ["volume", "freight", "time", "routed", "spill"] as const) {
+    const array = o[key] as Float64Array | Uint16Array;
+    // An output saved before version 59 has no delay spilled back (M5.7-12): it lands none.
+    if (key === "spill" && array.length === 0) continue;
     if (array.length !== length) return "its arrays differ in length";
-    if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
+    if (array instanceof Float64Array && !finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
   for (const [key, per] of [["shopTrips", 1], ["freightCongested", n], ["freightFree", n]] as const) {
     const array = o[key] as Float64Array;

@@ -68,6 +68,7 @@ import {
   routingGraphOf,
   trafficCapacity,
   trafficTime,
+  trafficSpill,
   trafficVehicles,
   trafficVolume,
   type AssignedRoute,
@@ -81,7 +82,7 @@ import {
   NO_PLACE,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
+import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRAFFIC_SCALE, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
 import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
@@ -652,6 +653,8 @@ export interface WayFigures {
   periodSeconds: number;
   /** The preset's cars per vehicle on the road at once (`CAR_COUNTS[preset].share`). */
   share: number;
+  /** Game seconds the jams ahead add to it (M5.7-12): none where left out. */
+  spill?: number;
 }
 
 /**
@@ -660,13 +663,19 @@ export interface WayFigures {
  * as the cars have always been drawn, and never more than a full queue.
  * From 100% of capacity upward `drawn` rises from it toward a full queue,
  * `CARS.queue.perHundredMetres` in each lane, by `queueShare`; under 100% it
- * is the spread. `full` is the full queue.
+ * is the spread. `full` is the full queue. A way the jams ahead slow by
+ * `TRAFFIC_SCALE.spill.least` seconds or more is a queue too (M5.7-12): its
+ * load, as a queue reads it, is at least 1 and a whole capacity more for
+ * each `CARS.queue.spillSeconds` of the delay, so the queue spreads back
+ * from a bottleneck onto the roads that feed it.
  */
 export function drawnOnWay(w: WayFigures): { spread: number; drawn: number; full: number; load: number } {
   const full = (CARS.queue.perHundredMetres * w.metres * w.lanes) / 100;
   const atOnce = w.periodSeconds > 0 ? (w.volume * w.seconds) / w.periodSeconds : 0;
   const spread = Math.min(full, atOnce * w.share);
-  const load = w.capacity > 0 ? (w.worth ?? w.volume) / w.capacity : 0;
+  const own = w.capacity > 0 ? (w.worth ?? w.volume) / w.capacity : 0;
+  const spill = w.spill ?? 0;
+  const load = spill >= TRAFFIC_SCALE.spill.least ? Math.max(own, 1 + spill / CARS.queue.spillSeconds) : own;
   const drawn = load >= 1 ? spread + (full - spread) * queueShare(load) : spread;
   return { spread, drawn, full, load };
 }
@@ -1139,7 +1148,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
         const length = net.segLength[p.seg] ?? 0;
         // The time the way the car drives the piece: from A to B when its distance grows (#568).
         const dir = p.to >= p.from ? FORWARD : BACKWARD;
-        return { ...p, speed: drawnSpeed(length, trafficTime(state as unknown as SimState, p.seg, trip.period, dir)) };
+        // With the delay the jams ahead add (M5.7-12): a car on a road a queue backs onto drives as slowly as the sim prices it.
+        const s = state as unknown as SimState;
+        return { ...p, speed: drawnSpeed(length, trafficTime(s, p.seg, trip.period, dir) + trafficSpill(s, p.seg, trip.period, dir)) };
       });
       found = { pieces, cut: stretchesLength(joined) - stretchesLength(driven) };
     }
@@ -1196,6 +1207,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
           lanes: type ? directionLanes(type, dir) : 1,
           periodSeconds: per,
           share,
+          spill: trafficSpill(s, seg, period, dir),
         });
         if (way.load >= 1) ways.push({ seg, dir, load: way.load, cars: way.drawn });
         else weight += way.spread / share;
@@ -1350,7 +1362,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!terrain) return false;
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return false;
     // Where it comes into view: anywhere in it while the view fills, then at its edge.
     const r2 = radius * radius;
@@ -1489,7 +1501,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     if (!terrain || pieces.length === 0) return "none";
     const net = state.roads as RoadNet;
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck), random(), { junction: (node) => junctionOf(net, node) });
+    const path = carPath(net, pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), random(), { junction: (node) => junctionOf(net, node) });
     if (path.duration <= 0) return "none";
     // The metres along the path on the queue's way in view; its first, where the way starts.
     const r2 = radius * radius;

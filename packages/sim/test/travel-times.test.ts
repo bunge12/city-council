@@ -28,6 +28,7 @@ import { nextFloat, seedRng } from "../src/rng";
 import { cloneState } from "../src/state";
 import { NO_ROUTE_SECONDS, markRoadsChanged, prepareTravelTimes, readableTravelTimes, travelRebuildSize, travelStepSettled, travelZoneSources } from "../src/travel-times";
 import { chunkAt } from "../src/zoning/cell-index";
+import { jobEndsLandingNext } from "../src/jobs/jobs";
 import { runFixture } from "./replay-helper";
 import { submit } from "./seen-ends";
 import growthFixture from "./fixtures/replay/growth.json";
@@ -307,17 +308,22 @@ describe("keeping the table current", () => {
       step(plain);
       expect(travelStepSettled(state)).toBe(0);
       expect(travelStepSettled(plain)).toBe(40);
-      // A second while one is owed settles its share as any step does: an eighth of the owed share more, until it is made up.
+      // A second while one is owed leaves its share too: two may be owed (#1014).
+      state.cellReads = 1;
+      step(state);
+      step(plain);
+      expect(travelStepSettled(state)).toBe(0);
+      // A third while two are owed settles its share as any step does: an eighth of a share more, until they are made up.
       state.cellReads = 1;
       step(state);
       step(plain);
       const made = [travelStepSettled(state)];
-      for (let k = 0; k < 8; k++) {
+      for (let k = 0; k < 16; k++) {
         step(state);
         step(plain);
         made.push(travelStepSettled(state));
       }
-      expect(made).toEqual([45, 45, 45, 45, 45, 45, 45, 45, 40]);
+      expect(made).toEqual([...Array<number>(16).fill(45), 40]);
       // Ready on the same tick, with the same table and the same city.
       stepUntilReady(state);
       stepUntilReady(plain);
@@ -325,6 +331,52 @@ describe("keeping the table current", () => {
       expect(plain.tick).toBe(state.tick);
       expect(allAnswers(state)).toEqual(allAnswers(plain));
       expect(hashState(state)).toBe(hashState(plain));
+    });
+  });
+
+  it("leaves the share of a step that lands a job's last part to the steps after it, on the same ready tick (#1014)", () => {
+    withSettlesPerTick(40, () => {
+      /** The grid with an avenue added and a test job asked for, eleven steps into its rebuild, as in the test above. */
+      const rebuilding = (): SimState => {
+        const state = createBareState(1);
+        const ids = grid(state.roads, 1010, 1010, 16, 11, 100);
+        prepareTravelTimes(state);
+        addSegment(state.roads, ids[0] ?? 0, ids[ids.length - 1] ?? 0, { type: AVENUE });
+        markRoadsChanged(state);
+        state.jobs = { ...state.jobs, sumAsked: 10 };
+        for (let k = 0; k < 11; k++) step(state);
+        return state;
+      };
+      const state = rebuilding();
+      const plain = rebuilding();
+      const job = state.jobs.flight.find((j) => j.kind === "sum");
+      const landsOn = job?.land ?? 0;
+      expect(landsOn).toBeLessThan(state.travelReadyAt - 2);
+      // `plain` lands the same job, but builds its rows as if it did not.
+      plain.jobs = { ...plain.jobs, flight: plain.jobs.flight.map((j) => (j.kind === "sum" ? { ...j, start: j.start + 1, land: j.land + 1 } : j)) };
+      while (state.tick < landsOn) {
+        expect(jobEndsLandingNext(state)).toBe(false);
+        step(state);
+        step(plain);
+      }
+      expect(jobEndsLandingNext(state)).toBe(true);
+      expect(jobEndsLandingNext(plain)).toBe(false);
+      const readyAt = state.travelReadyAt;
+      step(state);
+      step(plain);
+      expect(state.jobs.flight.some((j) => j.kind === "sum")).toBe(false);
+      expect(travelStepSettled(state)).toBe(0);
+      expect(travelStepSettled(plain)).toBe(40);
+      const made: number[] = [];
+      for (let k = 0; k < 8; k++) {
+        step(state);
+        made.push(travelStepSettled(state));
+      }
+      expect(made).toEqual([45, 45, 45, 45, 45, 45, 45, 45]);
+      stepUntilReady(state);
+      stepUntilReady(plain);
+      expect(state.travelReadyAt).toBe(readyAt);
+      expect(allAnswers(state)).toEqual(allAnswers(plain));
     });
   });
 

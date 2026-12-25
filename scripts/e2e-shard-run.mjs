@@ -15,7 +15,7 @@
 // machine with no display. It does not apply CI's --global-timeout, which
 // is planned from CI's seconds, not this machine's.
 //
-// CI runs chromium on 6 runners, roads on 3, perf on 3 and evidence on 2.
+// CI runs chromium on 6 runners, roads on 2, perf on 5 and evidence on 6.
 
 import { spawnSync } from "node:child_process";
 

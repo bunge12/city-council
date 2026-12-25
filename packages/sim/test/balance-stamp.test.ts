@@ -100,7 +100,8 @@ describe("the balance stamp", () => {
     // #950 moved it again: traffic.json's cars a truck takes on the road.
     // #952 moved it again: traffic.json's blend hold and floor, the share of a pass blended in once a period's figures age.
     // #953 moved it again: traffic.json's curve of a junction's delay by the load entering it.
-    expect(BALANCE_STAMP).toBe("e833dc3f449c65e2");
+    // #954 moved it again: traffic.json's spill-back, the delay a road over capacity hands back onto the roads that feed it.
+    expect(BALANCE_STAMP).toBe("ecfd422a328fa2cd");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

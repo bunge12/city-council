@@ -59,6 +59,9 @@ export const DECOR = {
     cell: 14,
     /** Chance of a tree in a cell on forest land. */
     forestChance: 0.7,
+    /** Spacing of the forest density samples and reach of the edge taper, in metres. */
+    groveSpacing: 84,
+    edgeReach: 28,
     /** Chance of a tree in a cell on other open land, for scattered single trees. */
     scatterChance: 0.012,
     /** Tallest and shortest tree, in metres. */
@@ -573,11 +576,16 @@ export const ROADS = {
    * kerb run on straight, and only while that strays from the other half's
    * by at most `bendSlack` metres. The wedge's railing is cut into pieces
    * of at most `railStep` metres, so it stops near where a gore opens it.
-   * A narrow road leaving at an angle whose
+   * A narrow road's gore runs on past nodes where it bends by at most
+   * `chainBend`, as one drawn in short pieces does, whose nodes the sim's
+   * grid can kink by a fraction of a degree. A narrow road leaving at an angle whose
    * sine is under `minSine` would need too long a gore, and gets the usual
-   * junction.
+   * junction. An elevated ramp whose side a gore opens stays level along the
+   * opening, then climbs or drops the rest of its way at no more than
+   * `maxGrade`, rise over run. Where the two decks still differ at the
+   * gore's end by over `smallStep` metres, a concrete wall stands between.
    */
-  gores: { maxBend: 0.35, maxForkBend: 0.8, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2 },
+  gores: { maxBend: 0.35, maxForkBend: 0.8, chainBend: 0.01, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2, maxGrade: 0.25, smallStep: 0.3 },
   /**
    * Zebra crossings, on each road at a junction of three or more (issue 87).
    * Metres: the crossing starts `gap` past the junction and is `length`
@@ -1380,6 +1388,15 @@ export const CARS = {
       [2, 0.75],
       [3, 1],
     ],
+    /**
+     * A way under capacity that the jams ahead slow (M5.7-12, the sim's
+     * spill) is drawn as a queue too, from `TRAFFIC_SCALE.spill.least`
+     * seconds of delay up, at the load of a road over capacity by a whole
+     * capacity for each `spillSeconds` of it: the sim hands back 60 s for
+     * each whole capacity a bottleneck is over, so a feeder that takes all
+     * of it queues about as the bottleneck does, less by distance.
+     */
+    spillSeconds: 60,
     /** Most share of the preset's cap on drawn cars that queues take, filled first, worst load first. The cap does not rise. */
     share: 0.6,
     /** Most real metres a second any drawn car drives at least, so a road at three times capacity does not crawl at walking pace: the gap and junction rules make the queue stop and go. */
@@ -2030,6 +2047,14 @@ export const TRAFFIC_SCALE = {
    * sitting on an edge keeps its colour. Not state: a reload starts again.
    */
   average: { days: 5, margin: 0.05 },
+  /**
+   * A way the jams ahead slow by at least `least` game seconds in the period
+   * (M5.7-12, the sim's `TrafficState.spill`) is drawn in its step's colour
+   * with stripes of `colour` across it, `metres` apart along the map's
+   * diagonal, each `width` of the gap: a road under capacity that a queue
+   * backs onto. By today's figure, not the average.
+   */
+  spill: { least: 5, colour: 0x6e0f1c, metres: 14, width: 0.4, label: "jam ahead" },
   /**
    * The readout names the junction at a road's end, with its delay in the
    * period shown (M5.7-11), while the pointer is within this many metres of

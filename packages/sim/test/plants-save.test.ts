@@ -5,7 +5,8 @@
 // empty, and the first landing fills them. Version 55 (M5.7-14, #956) made
 // imports cost money: the save says so once, on its first opening. Version
 // 56 (M5.7-10, #952) gave each period's blend an age, at zero in a save,
-// and version 57 (M5.7-11, #953) the junctions' factors, none in a save.
+// version 57 (M5.7-11, #953) the junctions' factors, none in a save, and
+// version 59 (M5.7-12, #954) the delay spilled back, none in a save.
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { BUILDING_TYPES, SNAPSHOT_VERSION, deserialize, hashState, serialize, step } from "../src/index";
@@ -18,8 +19,8 @@ import fixture from "./fixtures/snapshots/v52-industry.json";
 describe("a version 52 save with industry (M5.7-05)", () => {
   const bytes = new Uint8Array(gunzipSync(Buffer.from(fixture.gzip, "base64")));
 
-  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), the blend's age the next (#952), the junctions' factors the next (#953), and the earlier passes' routes the next (#1001)", () => {
-    expect(SNAPSHOT_VERSION).toBe(58);
+  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), the blend's age the next (#952), the junctions' factors the next (#953), the earlier passes' routes the next (#1001), and the delay spilled back the next (#954)", () => {
+    expect(SNAPSHOT_VERSION).toBe(59);
     expect(fixture.stateVersion).toBe(52);
   });
 
