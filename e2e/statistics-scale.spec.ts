@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { HISTORY_LENGTH, MONEY_SERIES, STAT_TOTALS, deserialize, sampleCount, serialize } from "../packages/sim/src/index";
+import { HISTORY_LENGTH, MONEY_SERIES, STAT_TOTALS, TRADE_SERIES, deserialize, sampleCount, serialize } from "../packages/sim/src/index";
 import { writeReport, openFixture, scaleCity } from "./building-lod-helpers";
 import { perfFigures } from "./measure";
 
@@ -54,6 +54,12 @@ function townWithFullHistory(): Uint8Array {
     const series = new Float64Array(HISTORY_LENGTH);
     for (let m = 0; m < HISTORY_LENGTH; m++) series[m] = 1000 * (i + 1) * (m + 1) + ((m * 37) % 23);
     stats.money[name] = series;
+  });
+  // So are the trade series (M5.7-06), shares in thousandths from 0 to 1,000.
+  TRADE_SERIES.forEach((name, i) => {
+    const series = new Int32Array(HISTORY_LENGTH);
+    for (let m = 0; m < HISTORY_LENGTH; m++) series[m] = (m * 7 + i * 101) % 1001;
+    stats.trade[name] = series;
   });
   // Wrapped: the next sample overwrites the middle of the arrays.
   stats.next = HISTORY_LENGTH / 2 + 7;
