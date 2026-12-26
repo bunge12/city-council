@@ -6,7 +6,7 @@ import { CONSTRUCTION } from "../packages/client/src/render/config";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
 import { MENU_SHIFT } from "./dock";
 import { HELD_DEMAND_STATE, WALKTHROUGH_DEMAND } from "./browser-state";
-import { cityLoaded, cityReady, frames, hideNotes, openCity, openSettings, settingsButton, settle } from "./helpers";
+import { cityLoaded, cityReady, frames, hideNotes, holdDrawing, openCity, openSettings, settingsButton, settle } from "./helpers";
 import { holdDemand } from "../packages/sim/test/demand-helper";
 
 // The M2 exit test from docs/milestones/M2.md (issue M2-17), as one
@@ -120,10 +120,12 @@ const VIEWPORT = { width: 1280, height: 800 };
 
 test.use({ viewport: VIEWPORT, storageState: HELD_DEMAND_STATE });
 // Several page loads, game months of growth at 4x and many redraws, on a
-// machine that may have no GPU. On software WebGPU it took 9 to 14.5
-// minutes on CI. 20 is a third of the walkthrough-m2 job's 60 minutes, so
-// a test that times out twice still leaves its job time to report (issue
-// #228, scripts/check-e2e-timeouts.mjs).
+// machine that may have no GPU. On software WebGPU it took 10 to 18
+// minutes on CI and over 20 on EPYC 7763 runners, until drawing was held
+// while it paints, clicks menus and takes pictures (#724): 10.7 minutes to
+// 6.9 in the development container. 20 is a third of the walkthrough-m2
+// job's 60 minutes, so a test that times out twice still leaves its job time
+// to report (issue #228, scripts/check-e2e-timeouts.mjs).
 test.setTimeout(1_200_000);
 
 const SCREENSHOTS = "walkthrough-screenshots";
@@ -221,10 +223,22 @@ function walkthroughCity(): SimState {
   return state;
 }
 
+/**
+ * The page as it stands. Two frames are drawn after the last change, then
+ * the picture is taken with drawing held, so it waits only for the GPU to
+ * finish those and not for new frames queued behind them (`holdDrawing`).
+ */
 async function shot(page: Page, info: TestInfo, dir: string, name: string): Promise<void> {
   mkdirSync(join(SCREENSHOTS, dir), { recursive: true });
-  const body = await page.screenshot({ path: join(SCREENSHOTS, dir, `${name}.png`) });
-  await info.attach(name, { body, contentType: "image/png" });
+  const held = await holdDrawing(page, false);
+  await frames(page);
+  await holdDrawing(page, true);
+  try {
+    const body = await page.screenshot({ path: join(SCREENSHOTS, dir, `${name}.png`) });
+    await info.attach(name, { body, contentType: "image/png" });
+  } finally {
+    await holdDrawing(page, held);
+  }
 }
 
 /** Waits until every chunk of buildings is read from the mirror, then until they and the decoration near the camera `settle`. */
@@ -754,6 +768,9 @@ for (const variant of [
 
     await test.step("4. paint each of the five zones at each of the three densities: each grows buildings of its own kind", async () => {
       await zoneTool(page);
+      // The fourteen strips are painted with drawing held: the tool's menu and preview need no frame drawn, and
+      // each of their clicks waits for two. The screenshot after them draws the map again.
+      await holdDrawing(page, true);
       for (const [k, { zone, density, strip }] of PAINT.entries()) {
         if (k === 0) continue;
         await look(page, centre(strip)[0], centre(strip)[1], 300);
@@ -766,6 +783,7 @@ for (const variant of [
       await fill(page, HOUSES_STRIP);
       await look(page, 4400, 4520, 420);
       await away(page);
+      await holdDrawing(page, false);
       await shot(page, info, dir, "4-fifteen-zones-painted");
       await noTool(page);
 
@@ -1185,10 +1203,13 @@ for (const variant of [
       const select = page.locator("#graphics-preset");
       const hashes: Record<string, string> = {};
       for (const preset of ["low", "balanced", "high"] as const) {
-        // The preset is in the settings menu (issue #332), closed again before each screenshot.
+        // The preset is in the settings menu (issue #332), closed again before each screenshot. Its clicks wait
+        // for frames, so drawing is held while they are made: at Balanced a frame costs seconds.
+        await holdDrawing(page, true);
         await openSettings(page);
         await select.selectOption(preset);
         await page.locator("#settings-toggle").click();
+        await holdDrawing(page, false);
         await page.waitForFunction(() => document.body.dataset["presetSettled"] === "true", null, { timeout: 180_000 });
         await expect.poll(async () => (await page.evaluate(async () => (await window.cityCouncil.view).lighting())).preset, { timeout: 180_000 }).toBe(preset);
         const light = await page.evaluate(async () => (await window.cityCouncil.view).lighting());
@@ -1204,9 +1225,11 @@ for (const variant of [
       expect(hashes["balanced"]).toBe(hashes["low"]);
       expect(hashes["high"]).toBe(hashes["low"]);
       info.annotations.push({ type: "step 12", description: `state hash ${hashes["low"]} at every preset` });
+      await holdDrawing(page, true);
       await openSettings(page);
       await select.selectOption("low");
       await page.locator("#settings-toggle").click();
+      await holdDrawing(page, false);
       await expect.poll(async () => (await page.evaluate(async () => (await window.cityCouncil.view).lighting())).preset, { timeout: 180_000 }).toBe("low");
     });
 
