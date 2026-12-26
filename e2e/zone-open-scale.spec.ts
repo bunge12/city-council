@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { MEASURE_STATE } from "./browser-state";
 import { attachCanvas, openFixture, scaleCity, setPose } from "./building-lod-helpers";
-import { buildingsDrawn, settle } from "./helpers";
+import { buildingsDrawn, frames, settle } from "./helpers";
 
 // Issue #163: opening the zone tool on the scale town, 54,163 buildings on
 // 2.9 million cells, must not stop the page. Every main-thread task from
@@ -27,7 +27,7 @@ interface Task {
   ms: number;
 }
 declare const window: {
-  cityCouncil: { view: Promise<{ renderer: { render: (...args: unknown[]) => void } }> };
+  cityCouncil: { view: Promise<{ renderer: { render: (...args: unknown[]) => void } }>; sound: { unlocked(): boolean } };
   zoneOpenRender: ((...args: unknown[]) => void) | null;
 };
 declare const document: { body: { dataset: Record<string, string | undefined> } };
@@ -100,6 +100,13 @@ test("opening the zone tool on the scale town runs no main-thread task over 50 m
   // Buildings and decoration near the camera finish building first: that work comes with the move, not the tool.
   await settle(page, { timeout: 300_000 });
   await page.locator("#view").hover({ position: { x: 640, y: 400 } });
+  // The page's first key press or click starts its sound and makes its AudioContext in the same task. With the
+  // tool's key as the first press, that task took 56 ms in the development container and on EPYC 7763 runners
+  // (#724), and 27 ms here once the sound had started. A player pays it once, on whatever they press first, so a
+  // Shift press, which does nothing on the map, pays it before the tool opens.
+  await page.keyboard.press("Shift");
+  await page.waitForFunction(() => window.cityCouncil.sound.unlocked());
+  await frames(page, 3);
 
   // Drawing stops.
   await page.evaluate(async () => {

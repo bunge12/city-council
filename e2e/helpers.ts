@@ -443,6 +443,35 @@ export async function canvasShot(page: Page): Promise<Buffer> {
   }
 }
 
+/**
+ * Holds the map's drawing, or lets it draw again, and says whether it was
+ * held before. Only the GPU's draw call stops: each frame the page still
+ * moves the camera, runs the tools and builds the overlays' and buildings'
+ * chunks, and the canvas keeps showing the last frame drawn.
+ *
+ * On software WebGPU a frame at Balanced or High costs about 4 s, and the GPU
+ * runs two or three frames behind the page. Every click waits for two
+ * frames to see its button hold still, and a screenshot waits for the
+ * queue behind it: 35 to 41 s a picture in the M2 walkthrough, where it took
+ * about 14 s with drawing held after the frame to show. The M2 walkthrough
+ * fell past its 20 minute limit that way on EPYC 7763 runners (#724).
+ */
+export async function holdDrawing(page: Page, held: boolean): Promise<boolean> {
+  return page.evaluate(async (held) => {
+    const w = window as unknown as { cityCouncil: { view: Promise<{ renderer: { render: unknown } }> }; heldRender?: unknown };
+    const { renderer } = await w.cityCouncil.view;
+    const was = w.heldRender !== undefined;
+    if (held && !was) {
+      w.heldRender = renderer.render;
+      renderer.render = () => undefined;
+    } else if (!held && was) {
+      renderer.render = w.heldRender;
+      delete w.heldRender;
+    }
+    return was;
+  }, held);
+}
+
 /** The settings menu under the top bar's Settings button (issue #332), opened if it is closed. */
 export async function openSettings(page: Page): Promise<Locator> {
   const menu = page.getByRole("region", { name: "Settings", exact: true });
