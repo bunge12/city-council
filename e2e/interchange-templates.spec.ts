@@ -57,6 +57,16 @@ function highwaysCrossing(): SimState {
   return state;
 }
 
+/** The same two highways turned 48 degrees, off the build grid's axes, each 600 m either way from the crossing. */
+function highwaysCrossingAtAnAngle(): SimState {
+  const state = createState(SEED);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  build(state, { from: { x: X + 446, z: Z - 401 }, to: { x: X - 446, z: Z + 401 }, type: "highway", level: "elevated1" });
+  build(state, { from: { x: X + 401, z: Z + 446 }, to: { x: X - 401, z: Z - 446 }, type: "highway" });
+  return state;
+}
+
 /** Seed 2026's city past the highways milestone, funded and paused, a highway from (4600, 1500) to (6400, 1500) and one ending on it from (5500, 2400). */
 const sameLevelT = (): Uint8Array => new Uint8Array(gunzipSync(readFileSync(new URL("../packages/client/test/fixtures/same-level-t.bin.gz", import.meta.url))));
 
@@ -163,6 +173,27 @@ test("a cloverleaf drafted where two highways cross, one loop dropped, built at 
   await look(page, X, Z, 500);
   await frames(page, 6);
   await attach(page, testInfo, "the cloverleaf built, at street zoom");
+});
+
+test("a cloverleaf built where the highways cross off the grid's axes joins each ramp from the side", async ({ page }, testInfo) => {
+  await openCity(page, serialize(highwaysCrossingAtAnAngle()), { query: "webgl&heldclock", name: "Turned cloverleaf" });
+  await look(page, X, Z, 1100);
+  await draftAt(page, "cloverleaf");
+  // Eight ramps: four loops of five pieces at least and four outer ramps of four.
+  expect(await buildAtCost(page, 0)).toBeGreaterThanOrEqual(4 * 5 + 4 * 4);
+  await look(page, X, Z, 450);
+  await frames(page, 6);
+  await attach(page, testInfo, "the turned cloverleaf built, at street zoom");
+  // Where two loops meet the raised highway, 49 m out, two meet the one on the ground, and two outer ramps meet the raised one, 215 m out.
+  for (const [dx, dz, name] of [
+    [-36, 33, "the loops joining the raised highway"],
+    [-33, -36, "the loops joining the highway on the ground"],
+    [-160, 144, "the outer ramps joining the raised highway"],
+  ] as const) {
+    await look(page, X + dx, Z + dz, 90);
+    await frames(page, 6);
+    await attach(page, testInfo, name);
+  }
 });
 
 test("a T's draft switched from the trumpet to the directional T, and built", async ({ page }, testInfo) => {

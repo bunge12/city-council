@@ -582,14 +582,15 @@ export const ROADS = {
    * of at most `railStep` metres, so it stops near where a gore opens it.
    * A narrow road's gore runs on past nodes where it bends by at most
    * `chainBend`, as one drawn in short pieces does, whose nodes the sim's
-   * grid can kink by a fraction of a degree. A narrow road leaving at an angle whose
+   * grid can kink: an interchange template's ramps, which start on a 15 m
+   * piece, by up to about 1 degree on straight highways and 5 on bent ones. A narrow road leaving at an angle whose
    * sine is under `minSine` would need too long a gore, and gets the usual
    * junction. An elevated ramp whose side a gore opens stays level along the
    * opening, then climbs or drops the rest of its way at no more than
    * `maxGrade`, rise over run. Where the two decks still differ at the
    * gore's end by over `smallStep` metres, a concrete wall stands between.
    */
-  gores: { maxBend: 0.35, maxForkBend: 0.8, chainBend: 0.01, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2, maxGrade: 0.25, smallStep: 0.3 },
+  gores: { maxBend: 0.35, maxForkBend: 0.8, chainBend: 0.1, straight: 0.001, bendSlack: 0.3, railStep: 0.25, minSine: 0.2, maxGrade: 0.25, smallStep: 0.3 },
   /**
    * Zebra crossings, on each road at a junction of three or more (issue 87).
    * Metres: the crossing starts `gap` past the junction and is `length`
