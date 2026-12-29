@@ -22,7 +22,7 @@ declare const window: {
 };
 declare const document: { body: { dataset: Record<string, string | undefined> } };
 
-test.use({ viewport: { width: 1280, height: 800 } });
+test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: process.env["TRAFFIC_LIGHT_EVIDENCE_DIR"] ? 2 : 1 });
 test.setTimeout(300_000);
 
 /** Screenshots also land here, for the pull request's evidence page. */
