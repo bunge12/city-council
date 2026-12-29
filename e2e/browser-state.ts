@@ -127,3 +127,12 @@ export const M5_PLAN_STATE = state(
   { cheapFrames: false, autosave: true, heldDemand: PLAN_PANEL_DEMAND, milestones: true, frozenClock: null },
   REMOTE_ORIGIN === null ? ORIGINS : [...ORIGINS, REMOTE_ORIGIN],
 );
+
+/**
+ * For the M5.7 walkthrough (#961): the M5.5 walkthrough's switch, every frame
+ * drawn as a player's page draws it, the cars' clock standing until a step
+ * drives it, and every demand bar held full, as the walkthrough's towns were
+ * grown, so step 3's industry grows within days and step 13 replays the
+ * whole log under the same hold.
+ */
+export const M5_7_STATE = M5_5_STATE;
