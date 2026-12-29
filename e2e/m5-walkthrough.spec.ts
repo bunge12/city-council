@@ -839,9 +839,13 @@ for (const variant of [
       expect(elevated.noise).toBeGreaterThan(0);
       expect(elevated.text).toContain("Noise −");
       await shot(page, info, dir, "14-beside-the-elevated-road");
+      // Over the tunnel the only noise is the house street's own: as much as 72 m west, in the same row of noise squares
+      // along the street, clear of the tunnel's mouths and every other road. Since lefts cost time (#955) some commutes take
+      // the house street, so it can carry enough cars for a point of noise beside it.
       const over = await landValueAt(page, TUNNEL_X, HOUSE_STREET.z - 20);
-      expect(over.noise).toBe(0);
-      expect(over.text).not.toContain("Noise");
+      const street = await landValueAt(page, TUNNEL_X - 72, HOUSE_STREET.z - 20);
+      expect(over.noise).toBeLessThanOrEqual(street.noise);
+      expect(over.noise).toBeLessThan(elevated.noise);
       await shot(page, info, dir, "14-over-the-tunnel");
       // The noise at the mouths is the tunnel's own: it carries the morning's traffic.
       const tunnelRoads = segmentsAlong((await mirror(page)).roads, TUNNEL_X, OFFICES_SOUTH, TOWERS_Z);
