@@ -453,8 +453,9 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   const table = built?.table ?? tripsOf(input, zones, trade ?? undefined);
   const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
-  const delay = junctionDelays(input as unknown as RoadNetwork);
+  // Each node's junction type is worked out once, for its delay and its turns.
   const types = junctionTypeCodes(input as unknown as RoadNetwork);
+  const delay = delaysOfTypes(types);
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
   const ownFirst = new Int32Array(TRAFFIC_ZONES + 1);
@@ -592,6 +593,12 @@ export function turnCosts(router: Router, factors: Uint16Array = NO_FACTORS, fac
     }
   }
   return any ? cost : NO_TURNS;
+}
+
+/** By node: the delay of the junction of type `types` (`junctionTypeCodes`) there, 0 where there is none. */
+function delaysOfTypes(types: Uint8Array): Float64Array {
+  const seconds = JUNCTION_TYPES.map((type) => junctionDelaySeconds(type));
+  return Float64Array.from(types, (type) => seconds[type] ?? 0);
 }
 
 /** By node of `net`: the delay of the junction there, 0 where there is none. */

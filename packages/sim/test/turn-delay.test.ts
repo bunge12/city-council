@@ -4,7 +4,7 @@
 // into each node and prices the node's ways out by it, so the turn costs
 // what the node search costs (Artur's call on the issue, December 2026).
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createBareState,
   draftInterchange,
@@ -42,6 +42,13 @@ import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips
 import { TRAFFIC_ZONES, buildTrafficZones, trafficZoneAt } from "../src/traffic/zones";
 import { loadFactor, packFactor } from "../src/traffic/junction-load";
 import TRAFFIC_JSON from "../balance/traffic.json" with { type: "json" };
+import { cloneState } from "../src/state";
+import { hashState } from "../src/hash";
+import { ASSIGNMENT_PARTS, assignmentPeriods, runAssignment, type AssignmentOutput } from "../src/traffic/assign";
+import { dealParts, runJob, type JobData, type JobParts, type JobRunner } from "../src/jobs/jobs";
+import TIME from "../balance/time.json" with { type: "json" };
+import { commuteTown } from "./commute-town";
+import { assignmentOn } from "./assignment-switch";
 import { credited } from "./credited";
 import { funded } from "./funds";
 import { submit } from "./seen-ends";
@@ -318,4 +325,53 @@ describe("a cloverleaf", () => {
     expect(gain(true)).toBeGreaterThan(gain(false));
     expect(gain(true) - gain(false)).toBe((DELAYS.signals.value * (FACTORS.signals.values.left - 1)) / STEP);
   });
+});
+
+// ---- The job, split or whole, fast, late or inline ----
+
+describe("the commute town's job with its turns priced", () => {
+  let town: SimState;
+  let restore: () => void;
+  beforeAll(() => {
+    restore = assignmentOn();
+    town = commuteTown(3);
+  }, 300_000);
+  afterAll(() => restore());
+
+  it("prices lefts it routes, and gives the same output dealt across helpers as run whole", () => {
+    const state = cloneState(town);
+    const input = assignmentInput(state, assignmentPeriods(state.tick));
+    const work = prepareAssignment(input);
+    const priced = passTurns(work);
+    expect(priced.length).toBeGreaterThan(0);
+    expect(Math.max(...priced)).toBeGreaterThan(0);
+    const whole = runAssignment(input);
+    // Every period on a worker of its own, as the Low class deals them: each helper rebuilds its work from its share.
+    const parts = ASSIGNMENT_PARTS as JobParts;
+    const split = parts.prepare(input);
+    const deal = dealParts(parts.count(split), 4);
+    for (let h = 1; h < deal.length; h++) if ((deal[h] ?? []).length > 0) parts.takeShare(split, deal[h] ?? [], parts.runShare(parts.share(split, deal[h] ?? [])));
+    parts.runHere(split, deal[0] ?? []);
+    const dealt = parts.finish(split) as AssignmentOutput;
+    expect(hashState(dealt as unknown as JobData)).toBe(hashState(whole as unknown as JobData));
+  }, 300_000);
+
+  it("gives the same city with the job's worker fast, late and inline", () => {
+    const base = cloneState(town);
+    while (base.tick % TIME.ticksPerDay !== TRAFFIC_BALANCE.assignment.startTick.value) step(base);
+    const inline = cloneState(base);
+    const slow = cloneState(base);
+    const fast = cloneState(base);
+    const held = new Map<number, JobData>();
+    const late: JobRunner = { start: (job, data) => void held.set(job.id, data), take: (job) => runJob(job.kind, held.get(job.id) as JobData) };
+    const done = new Map<number, JobData>();
+    const early: JobRunner = { start: (job, data) => void done.set(job.id, runJob(job.kind, data)), take: (job) => done.get(job.id) as JobData };
+    for (let k = 0; k < 2 * TIME.ticksPerDay; k++) {
+      step(inline);
+      step(slow, undefined, late);
+      step(fast, undefined, early);
+      expect(hashState(slow), `tick ${inline.tick}`).toBe(hashState(inline));
+      expect(hashState(fast), `tick ${inline.tick}`).toBe(hashState(inline));
+    }
+  }, 300_000);
 });
