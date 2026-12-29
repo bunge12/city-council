@@ -22,7 +22,7 @@ const ROOTS = 1 << 21;
 /** Small arrays a run makes and drops. */
 const ARRAYS = 10_000;
 /** Runs, of which the fastest counts. */
-const RUNS = 7;
+const RUNS = 15;
 
 let walk: Int32Array | null = null;
 
