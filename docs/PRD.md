@@ -188,7 +188,7 @@ Your list put Map & Zoning first. I split it. With free-form roads, zoning cells
 | M5 ✓ | Traffic | M3 | Commutes load onto roads. A traffic overlay shows congested segments. Widening a road or adding a bypass visibly changes the overlay. Long commutes lower demand. Decorative cars visualize the traffic levels. Assignment stays inside its time budget on a 500,000 resident test city. Roads can be raised and lowered, with ramps, overpasses and tunnels, so a highway interchange can be built. Plan mode drafts roads without building them, shows the full cost, and builds all or part on confirmation. |
 | M5.5 ✓ | Look | M5 | The city looks realistic in daylight, in the direction of Slop New York. The look lab scenes are approved at all three presets: High shows the full look, Balanced part of it, Low stays bare. The render pipeline's time on the three scale cities is reported against its budget. The interface is restyled. The M0 to M5 walkthroughs still pass. No sim state changes. |
 | M5.6 ✓ | Interchange and roundabout tools | M5, M5.5 | One click on a crossing of a highway and a road, or of two highways, drafts a diamond, trumpet, directional T or cloverleaf as a plan with its cost. One click on a highway that ends on another at the same level replaces the junction with a trumpet. One click on a ground junction replaces it with a roundabout that clogs when overloaded. Everything built is ordinary road the player can edit. Every road is 12 m, 18 m or 24 m wide. The player builds a road type of their own from 3 m slots, and upgrading a road within its width takes no lots. Widening a road buys the buildings beside it, and the upgrade tool shows which ones and their price before the click. Three more road types fill the gap between an avenue and a highway: a large avenue, a 3-lane one-way and a one-way highway. One stroke draws two parallel roads, a one-way pair running opposite ways or a divided road. |
-| M5.7 | Goods and trade | M5, M5.6 | Materials plants make raw materials and factories turn them into goods for the city's shops. The city exports only its surplus and imports what it lacks. Trucks carry every flow, and they enter and leave at the outside connections. A city with no industry still runs, on imports, and earns less. |
+| M5.7 ✓ | Goods and trade | M5, M5.6 | Materials plants make raw materials and factories turn them into goods for the city's shops. The city exports only its surplus and imports what it lacks. Trucks carry every flow, and they enter and leave at the outside connections. A city with no industry still runs, on imports, and earns less. |
 | M6 | Public transport: buses | M5 | Draw a bus line with stops. Pops choose it when it beats driving. Road volume on the parallel route drops. Fares show in the budget. Bike lanes on a street shift short trips from cars to cycling. Pedestrians walk to stops and shops at street zoom. |
 | M7 | Rail transport | M1, M6 | Lay tram, subway and commuter rail track with the same tools as roads. Stations, tunnels and elevated track work. Lines, mode choice and fares from M6 also work for heavy (commuter) rail, trams, and subways. A subway line carries more people per hour than the avenue above it. The central station landmark can be placed. Off-street bike paths work, and a station reached by bike lanes draws riders from further away. |
 | M8 | Services | M4, M5 | Clinics, schools, childcare, fire and police have capacity and network coverage. Parks and recreation raise satisfaction and land value within walking distance. Air and noise pollution are mapped with overlays and affect health, satisfaction and land value. Each changes a number the player can see, such as health, education level or the share of parents who work. |
@@ -2230,7 +2230,6 @@ The scale checkpoints on the three scale cities, at each preset, from one run of
 | High, street band | 275, 0.98M | 308, 1.01M | 369, 0.91M | 2,000, 5M |
 | High, district band | 548, 1.61M | 571, 1.75M | 312, 0.78M | 2,000, 5M |
 | High, city band | 955, 0.28M | 967, 0.32M | 983, 0.36M | 2,000, 5M |
-50,000 Low open 8877 switch None passes 2 1 rt 31.3 page 141.3 worker 70.7
 
 Every figure is inside its budget. The closest is the city band at Low, 942 to 954 draw calls of 1,000, as at M5.5. The street band at Balanced and High reads about a third of M5.5's figures with the same meshes by layer; why was not traced. Passes and full-screen passes were 2 and 1 at Low, 5 and 2 at Balanced and 18 and 14 at High, as before. Render target memory at this window was 31.3, 175 and 219 MB, the page's JS heap 141 to 184 MB and the sim worker's 71 to 78 MB. Switching from Low took 7.2 to 10.2 s to Balanced and 6.3 to 10.6 s to High.
 
@@ -2412,32 +2411,87 @@ Every placeholder M5.7 added keeps its flag, `importCut.shop` too. No source giv
 
 #### Issues
 
-- [ ] A car's path does not double back between its lot and its route
-- [ ] The overlay shows an average of the last few game days
-- [ ] A list of bottlenecks
-- [ ] A road over capacity is drawn as a queue
-- [ ] Materials plants: the building kind, its buildings in the theme pack, and the grower's choice between plant and factory
-- [ ] The daily balance: local supply first, then exports and imports, by traffic zone
-- [ ] Freight trips from the balance, inbound trips from the outside connections included
-- [ ] A truck counts as two cars in assignment and on the overlay
-- [ ] Shift times for factory and plant commutes
-- [ ] Routing that settles: the shrinking blend and its count in state
-- [ ] Junction delay that grows with load
+- [x] A car's path does not double back between its lot and its route
+- [x] The overlay shows an average of the last few game days
+- [x] A list of bottlenecks
+- [x] A road over capacity is drawn as a queue
+- [x] Materials plants: the building kind, its buildings in the theme pack, and the grower's choice between plant and factory
+- [x] The daily balance: local supply first, then exports and imports, by traffic zone
+- [x] Freight trips from the balance, inbound trips from the outside connections included
+- [x] A truck counts as two cars in assignment and on the overlay
+- [x] Shift times for factory and plant commutes
+- [x] Routing that settles: the shrinking blend and its count in state
+- [x] Junction delay that grows with load
 - [x] Queues that spill back, checked on the scale cities
 - [x] Delay by turn, measured against the job's budget
-- [ ] Money and demand: the import cuts, the new industrial bar part, `goodsNeeded` removed
-- [ ] Trucks drawn on freight routes, entering and leaving at the connections
-- [ ] Trailers, containers and steam on industrial buildings
-- [ ] Readouts and the trade panel
-- [ ] Balance runs and M5's traffic checks done again
-- [ ] Walkthrough
+- [x] Money and demand: the import cuts, the new industrial bar part, `goodsNeeded` removed
+- [x] Trucks drawn on freight routes, entering and leaving at the connections
+- [x] Trailers, containers and steam on industrial buildings
+- [x] Readouts and the trade panel
+- [x] Balance runs and M5's traffic checks done again
+- [x] Traffic lights on and off at a junction (M5.7-20, added on 29 December 2026)
+- [x] Walkthrough
 
 **Exit test.** A town with shops and no industry imports all its goods, and trucks come in at the outside connection. Zoning industry lowers the imports and raises tax. A town with more industry than its shops need exports the surplus, and trucks leave at the connection. Cutting the road to the outside stops both and closes no building.
 
 **Open**
 
-- Whether the player should steer the split between plants and factories. The grower decides for now. A district setting in M9 is the likely place for it.
+- Whether the player should steer the split between plants and factories. Answered at the close-out (#961): not in M5.7. The grower decides by the last daily balance (M5.7-06), and neither the walkthrough nor the balance runs asked for more. A district setting in M9 is still the likely place for it.
 - Whether M5.7 stays a milestone of its own or joins M9. Decided on 22 December 2026: it stays a milestone of its own and runs before M6. Its spec is [`docs/milestones/M5_7.md`](milestones/M5_7.md).
+
+#### What M5.7 decided
+
+The decisions [M5_7.md](milestones/M5_7.md) left to the milestone, and those the project owner made along the way, as the milestone made them. Most are written into the sections above; this list says where.
+
+- **Plants are building types of their own.** Approved with the spec on 22 December 2026 (#947). Seven plant types are appended to `buildings.json`, so no save changes. The grower picks plant or factory by the last daily balance with no random draw, and the player does not steer it (see "The chain" and the answer under "Open").
+- **A saved city imports at first.** Approved with the spec (#956). A city saved before M5.7 has no plants, so its factories import every load of raw materials until plants grow, and it opens with the notice "Imports now cost money". The walkthrough opens such a save as version 52.
+- **Unmet need costs like an import.** Approved with the spec (#948, #956). In a city with no road out, what nothing supplies cuts output and sales as an import would.
+- **Every queued car is a real pop.** Decided on 23 December 2026 (#946). A queue with no trips left to draw stays short. See "Traffic fixes in the client".
+- **A truck's readout counts trucks.** Decided on 23 December 2026, on PR 980 (#950). A truck loads a road as two cars, but the readout says "X cars, Y trucks", and the panel has no row of cars' worth.
+- **The trade panel is a card for each good.** Decided on 24 December 2026 (PR 995). The first panel was a table that scrolled sideways once its figures reached five digits. A click on a factory, a shop or a plant opens it, since the hover readout takes no clicks (#959).
+- **Spill back stayed.** Decided on 24 December 2026 (#954), after it was checked on the scale cities and on a city of 962,000 that jams. See "Queues that spill back".
+- **Delay by turn is approximate.** Decided on 29 December 2026 (#955). The exact search over edges would have put the 500,000 city's job at about twice its budget. The node search prices a junction's ways out by the way it was reached. See "Delay by turn".
+- **Traffic lights can be switched.** Added on 29 December 2026 (M5.7-20, #1031), once the lights cost time. See "Traffic lights on and off".
+- **A shop loses a fifth of its sales on imported goods.** Decided on 29 December 2026 (#960): `importCut.shop` is 0.2, so a city with no industry earns less but does not lose money. See "The M5.7 balance pass".
+- **Step 11 of the exit test changed.** Found at the close-out (#961). The step said the streets of a shop district are quiet at midday while an industrial street carries workers. Shopping puts 45% of its trips at midday, so a shop district is at its busiest then. The step now compares the industrial street with an office district's street: the industrial street's midday traffic, as a share of its morning peak, must be more than 1.2 times the office street's. The walkthrough measured 0.44 against 0.32. [M5_7.md](milestones/M5_7.md) says so.
+- **The walkthrough's towns.** The M5.7 walkthrough (`e2e/m5-7-walkthrough.spec.ts`) opens three cities built in Node from commands on seed 2026 (`e2e/m5-7-walkthrough-city.ts`). Steps 1 to 3 use a quarter of homes and shops on the east outside connection with its industrial row left unzoned. Steps 7 to 10 use the traffic town's district, whose avenue is far over capacity. Steps 4 to 6 and 11 to 13 use the same quarter with its industrial row grown for 45 game days, so step 13 replays a log with the road out cut and put back. The demand bars are held, as in M5's walkthrough, so industry grows inside step 3. A step that compares figures holds the clock (`?heldclock`) and steps it by hand, and after a road change it waits for a landing whose job started after the change, since a landing shows the city as its job copied it. The version 52 save is the trade town with two industrial blocks grown with the assignment off, so it has factories and no plants. On the development container the walkthrough took 1.9 minutes on WebGL 2 and 7.9 on software WebGPU, so each backend has a runner of its own.
+- **What the walkthrough leaves to other tests.** That yards hold more trailers as their freight rises is held by the client's `yard-goods.test.ts`. Queued cars stopping and going is not checked by any test.
+- **Replay fixtures.** `packages/sim/test/trade-fixtures.test.ts` builds four: `trade-imports` (homes and shops, no industry), `trade-exports` (more industry than the shops need), `trade-cut` (the exports town with its road out bulldozed, two landings, then the bulldoze undone; at the undo the city has no imports or exports and no building abandoned) and `jammed-junction` (density 3 homes 500 m from offices and shops on one street, grown 70 days; its worst morning load is above 1.5 and more than four directions carry spill). The jammed junction replayed with `spillBack.secondsPerLoad` at 0 gives another hash, so the fixture holds spill back. Turn factors are read once when the sim loads, so no fixture can switch the turns off.
+- **What was sourced.** `trips.carsPerTruck`, 2, from the Highway Capacity Manual (6th edition, Exhibit 12-25). The junction load curve takes its shape from the HCM 7th edition's signal control delay, and the yield signs' curve its shape from the HCM's two-way stop formula; their numbers are placeholders. The industry shift shares in `periods.share` are placeholders, and the BLS survey of flexible and shift schedules (May 2004) is the source to check them against. Every other number M5.7 added is a placeholder and keeps its flag; "The M5.7 balance pass" lists them.
+
+#### M5.7 exit numbers
+
+**M5.7 exit numbers** (issue M5.7-19, #961).
+
+The sim's figures are from CI's bench and soak on `main` at df57693, after the balance pass, on an AMD EPYC 7763 runner. The comparison with M5.6 is by CPU model from the `budget-history` branch. Before is the median of `main`'s runs from 15 December 2026 to the M5.7 spec (2d55c2f, 22 December), after the median of `main`'s runs on the evening of 29 December.
+
+| Assignment job, mean ms | Budget | EPYC 7763 | Xeon 6975P | Xeon 8573C |
+| --- | --- | --- | --- | --- |
+| Its longest path, as on the Low class | 1,200 | 829 to 1,078 | 605 to 785 | 753 to 974 |
+| The whole job on one thread, a game day | 2,475 | 2,010 to 2,564 | 1,460 to 1,851 | 1,830 to 2,280 |
+| The trip table from the copy | 300 | 109 to 197 | 80 to 134 | |
+| One part of a landing, in the step | 10 | 4.4 to 4.8 | 2.7 to 2.9 | 3.4 to 3.4 |
+| The copy out of state, in the step | 10 | 2.7 to 2.8 | 2.4 to 2.2 | 2.5 to 2.6 |
+
+The job does about 30% more work on every CPU: freight from the daily balance (28,000 freight pairs on the 500,000 city where there were 23,000), trucks as two cars, the junction factors, spill back and the turn costs. It is still inside its window. On the bench's three cities in a job worker at 4x, the job's work took 553 to 597 ms, 1,046 to 1,049 ms and 1,648 to 1,655 ms against a window of 2,400 ms to the first land tick, which waited 0 ms past it. Over a game day the land ticks waited 543, 857 and 1,190 ms in all for the worker, as 4x on this runner would not. The same work on one thread took 732 to 737 ms, 1,646 to 1,712 ms and 2,813 to 2,888 ms, and its CPU over a game hour came to 264, 604 and 1,026 s. On the slower EPYC 9V74 the longest path reads 1,205 ms and one thread 2,901 ms, both over budget: #1048 tracks them.
+
+A step on the three cities, against the 20 ms tick: a mean of 1.72, 3.30 and 5.22 ms (1.46, 3.01 and 5.46 before, on the same CPU). A worker tick over a game day had a mean of 2.41, 3.98 and 5.18 ms. Its worst was 29.2, 32.8 and 21.4 ms: on the 50,000 and 500,000 cities the sim stepped for 1.1 and 6.2 ms of it and the rest was the runner, while on the 200,000 city a landing's part took 21.5 ms of the tick. The worst land tick's step on the 500,000 city was 22.7 ms, where M5.6 closed at 14.4 ms on a faster CPU. The satisfaction system passed its 4 ms share on the 200,000 and 500,000 cities, at 4.8 and 5.5 ms. #1049 tracks the land tick and satisfaction.
+
+A tick with nothing queued got slower: 1.0 to 1.7 ms on the 30,000 segment city, and 2.6 to 4.1 ms on the scale town, on the EPYC 7763. Both are well inside the tick.
+
+The snapshot is 31.5, 33.5 and 35.7 MB on the three cities, where M5.6 closed at 25.7, 27.7 and 29.9 MB. The trade figures, the junction factors and the spill take the rest. A game day's deltas come to about 13.1 MB (8.2 MB at M5.6), the largest one 3.8 MB, from the landings' figures for every segment.
+
+Opening each city in Node, reading the bytes and building the derived data: 4.7, 5.3 and 5.3 s, and the same city as a version 50 save 4.8, 5.4 and 5.4 s. {{V52}} All are inside the 30 s target.
+
+`pnpm soak` on the EPYC 7763 held every source in its first run but the idle steps, 3 of 34,080 over the tick where 2 are allowed, and passed on its second. #1014 tracks the idle steps on slow runners. Its idle steps' 99th percentile was 12 to 13 ms (10 ms as M5.6 closed, on a Xeon 8573C), and the heap ended the hour at 181 MB (177 MB). The rest of `pnpm bench` is within a tenth of M5.6's close on the same CPU but for the grower with ten buildings a tick, 0.9 to 1.5 ms of its 5 ms share. Two figures stand out that M5.7 did not move: the trumpet's draft takes 10.8 to 15.1 ms of its 16 ms frame, since rises on 18 and 21 December before M5.7's first change, and `previewPlan` on 200 items, which is reported and not held, takes about 180 ms against its 20 ms, as it did before.
+
+{{FRAMES}}
+
+`pnpm balance` against the run before M5.7 is under "The M5.7 balance pass" above.
+
+The M0 to M5.6 walkthroughs passed on WebGL 2 on the close-out's pull request, and on WebGPU in the nightly run on `main` on 29 December (9916d8b).
+
+{{LOOKLAB}}
 
 ### M6 Public transport: buses
 
