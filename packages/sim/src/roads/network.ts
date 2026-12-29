@@ -92,6 +92,13 @@ export const NODE_SIGNALS = 4;
 export const NODE_YIELDS = 8;
 /** The bits that hold the player's choice at a junction: neither where they made none. */
 export const NODE_CHOICE = NODE_SIGNALS | NODE_YIELDS;
+/**
+ * The player's choice here has changed at some time, undone since or not. A
+ * job in flight may have priced the junction as the other type, so its
+ * landing works these junctions out again (traffic/assign.ts). It stays
+ * until the node goes.
+ */
+export const NODE_SWITCHED = 16;
 
 /** Segment flags. */
 export const SEG_ALIVE = 1;
@@ -115,7 +122,7 @@ export interface RoadNetwork {
   nodeZ: Float64Array;
   /** Height in metres. */
   nodeHeight: Float64Array;
-  /** NODE_ALIVE, NODE_FIXED, and the player's choice at a junction, NODE_SIGNALS or NODE_YIELDS. */
+  /** NODE_ALIVE, NODE_FIXED, and the player's choice at a junction, NODE_SIGNALS or NODE_YIELDS, with NODE_SWITCHED. */
   nodeFlags: Uint8Array;
   /** First segment touching the node, or NONE. */
   nodeFirstSeg: Int32Array;
@@ -712,7 +719,7 @@ export function setNodeChoice(net: RoadNetwork, id: number, choice: number): voi
   if (choice !== 0 && choice !== NODE_SIGNALS && choice !== NODE_YIELDS) throw new RangeError(`bad junction choice ${choice}`);
   const flags = net.nodeFlags[id] ?? 0;
   journal(net, { op: "switch", id, from: flags & NODE_CHOICE, to: choice, x: net.nodeX[id] ?? 0, z: net.nodeZ[id] ?? 0 });
-  net.nodeFlags[id] = (flags & ~NODE_CHOICE) | choice;
+  net.nodeFlags[id] = (flags & ~NODE_CHOICE) | choice | NODE_SWITCHED;
   for (const observer of observers.get(net) ?? []) observer.nodeSwitched?.(id);
 }
 
@@ -1140,7 +1147,7 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
 
   for (let node = 0; node < nodes; node++) {
     const flags = n.nodeFlags[node] ?? 0;
-    if ((flags & ~(NODE_ALIVE | NODE_FIXED | NODE_CHOICE)) !== 0 || (flags & NODE_CHOICE) === NODE_CHOICE) return `node ${node} has bad flags`;
+    if ((flags & ~(NODE_ALIVE | NODE_FIXED | NODE_CHOICE | NODE_SWITCHED)) !== 0 || (flags & NODE_CHOICE) === NODE_CHOICE || ((flags & NODE_CHOICE) !== 0 && (flags & NODE_SWITCHED) === 0)) return `node ${node} has bad flags`;
   }
 
   // Each live segment must be in both of its nodes' lists exactly once, and
