@@ -8,7 +8,7 @@ import { MEASURE_VIEWPORT, bandFigures, checkBands, fullSize, measureBands, open
 // test-results/building-lod-report.json for the pull request. Since M2-17 it
 // also checks the top bar's population figure (homes before M3-15) against the town and times a save
 // of it from the page, the snapshot and the write to IndexedDB together.
-// The same bands at Balanced are in building-lod-scale-balanced.spec.ts, and
+// The same bands at Balanced are in building-lod-scale-balanced-<band>.spec.ts, and
 // the zoning overlay over the town in building-lod-overlay.spec.ts: each
 // loads the town on a CI runner of its own (issue #217). CI runners have no
 // GPU and draw in software, so the frame times only catch a gross
