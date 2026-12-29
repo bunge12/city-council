@@ -204,6 +204,25 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     l.end -= dir * cutEnd * scale;
   }
 
+  // Where a junction's cut runs on past a short piece onto the next (`Junction.carried`), the junction's own surface
+  // lies over that piece: it is left out, and the turn runs from one cut to the other. Never the first piece or the last.
+  const taken = new Set<number>();
+  if (options.junction) {
+    for (const [i, l] of legs.entries()) {
+      for (const [node, step] of [
+        [l.forward ? net.segB[l.seg] : net.segA[l.seg], -1],
+        [l.forward ? net.segA[l.seg] : net.segB[l.seg], 1],
+      ] as const) {
+        // Toward the junction the pieces taken lie before this one, away from it after.
+        if (step < 0 ? i === legs.length - 1 : i === 0) continue;
+        const j = options.junction(node ?? -1);
+        const c = j?.carried?.[j.segs.indexOf(l.seg)];
+        if (!c) continue;
+        for (let k = i; k > 0 && k < legs.length - 1 && (k === i || c.over?.includes(legs[k]?.seg ?? -1)); k += step) taken.add(k);
+      }
+    }
+  }
+
   const xs: number[] = [];
   const ys: number[] = [];
   const zs: number[] = [];
@@ -222,14 +241,26 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   // Where the path crosses a junction, as indices of its points until the distances are known.
   const marks: { node: number; from: number; to: number; entry: number; exit: number }[] = [];
   let prev: Leg | null = null;
+  // Of the pieces left out since `prev`: the junction they lie in, and the roads there the car comes in and leaves on.
+  let through: { node: number; from: number; to: number } | null = null;
   for (const [i, l] of legs.entries()) {
+    if (taken.has(i)) {
+      const [a, b] = l.forward ? [net.segA[l.seg], net.segB[l.seg]] : [net.segB[l.seg], net.segA[l.seg]];
+      const incoming = (options.junction?.(b ?? -1)?.segs.length ?? 0) >= 3;
+      if (incoming) through = { node: b ?? -1, from: l.seg, to: -1 };
+      else if (!through || through.to < 0) {
+        const leaves = (options.junction?.(a ?? -1)?.segs.length ?? 0) >= 3;
+        if (leaves) through = { node: a ?? -1, from: through?.from ?? prev?.seg ?? -1, to: l.seg };
+      }
+      continue;
+    }
     const across = tapers[i] ?? null;
     // On a straight run the car eases from its last road's lane to this one's; at a turn the curve joins them.
     let from = l.offset;
     if (prev) {
       const d0 = legDirection(prev, prev.end);
       const d1 = legDirection(l, l.start);
-      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos && !across) from = prev.offset;
+      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos && !across && !crossesOver(prev, l)) from = prev.offset;
     }
     const lo = Math.min(l.start, l.end);
     const hi = Math.max(l.start, l.end);
@@ -249,18 +280,31 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       const y = l.height(s) + CARS.lift;
       if (prev && !joined) {
         joined = true;
-        const node = (prev.forward ? net.segB[prev.seg] : net.segA[prev.seg]) ?? -1;
+        const node = through?.node ?? (prev.forward ? net.segB[prev.seg] : net.segA[prev.seg]) ?? -1;
         const j = options.junction?.(node) ?? null;
         const entry = xs.length - 1;
         if (across) crossTaper(across, prev, l, x, y, z);
         else turn(prev, l, x, y, z);
         push(x, y, z, l.seg, l.speed);
-        if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: prev.seg, to: l.seg, entry, exit: xs.length - 1 });
+        if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: through?.from ?? prev.seg, to: through && through.to >= 0 ? through.to : l.seg, entry, exit: xs.length - 1 });
         continue;
       }
       push(x, y, z, l.seg, l.speed);
     }
     prev = l;
+    through = null;
+  }
+
+  /**
+   * Whether a car running straight on from leg `a` to `b` moves across inside the junction between them, not past it:
+   * where its line on `a` lies outside every lane of `b`, as a ramp's does on a highway's median, and there is room.
+   */
+  function crossesOver(a: Leg, b: Leg): boolean {
+    const lanes = drivingOffsets(b.f.type, b.forward);
+    if (lanes.some((o) => Math.abs(o - a.offset) <= ROAD_WIDTH_CLASSES.slotWidth / 2)) return false;
+    const p = a.f.frame(a.end);
+    const q = b.f.frame(b.start);
+    return Math.hypot(q.x - p.x, q.z - p.z) >= CARS.laneChangeMetres / 2;
   }
 
   /**
