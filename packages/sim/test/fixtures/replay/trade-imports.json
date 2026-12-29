@@ -1,0 +1,396 @@
+{
+  "description": "A town that imports (M5.7-19, #961). A street from the north outside connection's stub to a quarter of 4 by 4 street blocks on seed 2026, zoned for homes, shops and offices at density 1 and no industry, grown with every bar held full to the first landing after day 30. Its shops import every load of goods they take.",
+  "seed": 2026,
+  "untilTick": 3010,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 5592,
+          "z": 200
+        },
+        "to": {
+          "x": 5592,
+          "z": 960
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoadGrid",
+      "payload": {
+        "origin": {
+          "x": 5400,
+          "z": 960
+        },
+        "along": {
+          "x": 5784,
+          "z": 960
+        },
+        "across": {
+          "x": 5400,
+          "z": 1344
+        },
+        "depth": 84,
+        "width": 84,
+        "type": "street"
+      }
+    },
+    {
+      "tick": 16,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5403,
+              "z": 1008
+            },
+            "to": {
+              "x": 5493,
+              "z": 1008
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 17,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "commercial",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5499,
+              "z": 1008
+            },
+            "to": {
+              "x": 5589,
+              "z": 1008
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 18,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5595,
+              "z": 1008
+            },
+            "to": {
+              "x": 5685,
+              "z": 1008
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 19,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5403,
+              "z": 1104
+            },
+            "to": {
+              "x": 5493,
+              "z": 1104
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "office",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5499,
+              "z": 1104
+            },
+            "to": {
+              "x": 5589,
+              "z": 1104
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 21,
+      "seq": 8,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5595,
+              "z": 1104
+            },
+            "to": {
+              "x": 5685,
+              "z": 1104
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "seq": 9,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5691,
+              "z": 1104
+            },
+            "to": {
+              "x": 5781,
+              "z": 1104
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 23,
+      "seq": 10,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5403,
+              "z": 1200
+            },
+            "to": {
+              "x": 5493,
+              "z": 1200
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 24,
+      "seq": 11,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5499,
+              "z": 1200
+            },
+            "to": {
+              "x": 5589,
+              "z": 1200
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "seq": 12,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "commercial",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5595,
+              "z": 1200
+            },
+            "to": {
+              "x": 5685,
+              "z": 1200
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 26,
+      "seq": 13,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5691,
+              "z": 1200
+            },
+            "to": {
+              "x": 5781,
+              "z": 1200
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 27,
+      "seq": 14,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "office",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5403,
+              "z": 1296
+            },
+            "to": {
+              "x": 5493,
+              "z": 1296
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 28,
+      "seq": 15,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5499,
+              "z": 1296
+            },
+            "to": {
+              "x": 5589,
+              "z": 1296
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 29,
+      "seq": 16,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5595,
+              "z": 1296
+            },
+            "to": {
+              "x": 5685,
+              "z": 1296
+            },
+            "width": 90
+          }
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "seq": 17,
+      "playerId": "p1",
+      "type": "ZoneCells",
+      "payload": {
+        "zone": "residential",
+        "density": 1,
+        "rects": [
+          {
+            "from": {
+              "x": 5691,
+              "z": 1296
+            },
+            "to": {
+              "x": 5781,
+              "z": 1296
+            },
+            "width": 90
+          }
+        ]
+      }
+    }
+  ],
+  "balance": "ab7603c241ef052a",
+  "hash": "6f42209af05759d2",
+  "heldDemand": 100,
+  "credited": true
+}
