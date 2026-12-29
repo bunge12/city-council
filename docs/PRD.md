@@ -2481,7 +2481,7 @@ A tick with nothing queued got slower: 1.0 to 1.7 ms on the 30,000 segment city,
 
 The snapshot is 31.5, 33.5 and 35.7 MB on the three cities, where M5.6 closed at 25.7, 27.7 and 29.9 MB. The trade figures, the junction factors and the spill take the rest. A game day's deltas come to about 13.1 MB (8.2 MB at M5.6), the largest one 3.8 MB, from the landings' figures for every segment.
 
-Opening each city in Node, reading the bytes and building the derived data: 4.7, 5.3 and 5.3 s, and the same city as a version 50 save 4.8, 5.4 and 5.4 s. {{V52}} All are inside the 30 s target.
+Opening each city in Node, reading the bytes and building the derived data: 4.7, 5.3 and 5.3 s, and the same city as a version 50 save 4.8, 5.4 and 5.4 s. On the development container, each city written as a version 52 save, with no trade figures, junction factors or spill, opened in 3.4, 3.6 and 3.8 to 3.9 s, against 3.3 to 3.8 s for the same city as saved today, and opened with the notice that imports now cost money. All are inside the 30 s target.
 
 `pnpm soak` on the EPYC 7763 held every source in its first run but the idle steps, 3 of 34,080 over the tick where 2 are allowed, and passed on its second. #1014 tracks the idle steps on slow runners. Its idle steps' 99th percentile was 12 to 13 ms (10 ms as M5.6 closed, on a Xeon 8573C), and the heap ended the hour at 181 MB (177 MB). The rest of `pnpm bench` is within a tenth of M5.6's close on the same CPU but for the grower with ten buildings a tick, 0.9 to 1.5 ms of its 5 ms share. Two figures stand out that M5.7 did not move: the trumpet's draft takes 10.8 to 15.1 ms of its 16 ms frame, since rises on 18 and 21 December before M5.7's first change, and `previewPlan` on 200 items, which is reported and not held, takes about 180 ms against its 20 ms, as it did before.
 
@@ -2491,7 +2491,7 @@ Opening each city in Node, reading the bytes and building the derived data: 4.7,
 
 The M0 to M5.6 walkthroughs passed on WebGL 2 on the close-out's pull request, and on WebGPU in the nightly run on `main` on 29 December (9916d8b).
 
-{{LOOKLAB}}
+The whole look lab was drawn on WebGL 2 at every preset. On software WebGPU every scene was drawn at Low, and the factory yard, the roundabout, the interchange and downtown at Balanced and High. The factory yard shows the trailers, containers and steam of M5.7-16. The pictures are on [look lab, M5.7](https://claude.ai/artifact/PshKTEomsENyF94mEbhhxC), for the project owner to approve.
 
 ### M6 Public transport: buses
 
