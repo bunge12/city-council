@@ -222,6 +222,7 @@ describe("the routes the cars drive on a road the blend keeps busy (#1001)", () 
     send(state, "BuildRoad", { from: BYPASS_NORTH, to: BYPASS_SOUTH, type: "avenue" });
     const roads = [straight(state, AVENUE_NORTH.x)[0] as number, straight(state, BYPASS_NORTH.x)[0] as number];
     let emptied = 0;
+    const ratios = new Map<number, number[]>();
     for (let d = 0; d < 20; d++) {
       morningLanding(state);
       // The weights are each pass's share of the blend: the last at the share it was blended at.
@@ -232,11 +233,20 @@ describe("the routes the cars drive on a road the blend keeps busy (#1001)", () 
       for (const seg of roads) {
         const volume = blended(state, seg);
         const ratio = asked(state, seg) / volume;
-        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeGreaterThan(0.5);
-        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeLessThan(1.5);
+        // Three passes stand in for some twenty-five the blend holds once it has settled, so a day is a rough sample
+        // of it: each pass may send nearly everyone down either road. No day may leave a road near empty, and over the
+        // days the two must agree.
+        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeGreaterThan(0.2);
+        expect(ratio, `day ${d + 1}, segment ${seg}`).toBeLessThan(2.2);
+        ratios.set(seg, [...(ratios.get(seg) ?? []), ratio]);
         // The last pass alone, as the cars had it before: a busy road with next to none of its cars.
         if (asked(lastAlone(state), seg) < 0.1 * volume) emptied++;
       }
+    }
+    for (const [seg, of] of ratios) {
+      const mean = of.reduce((a, b) => a + b, 0) / of.length;
+      expect(mean, `segment ${seg}, on average`).toBeGreaterThan(0.75);
+      expect(mean, `segment ${seg}, on average`).toBeLessThan(1.25);
     }
     expect(emptied, "a day the last pass put almost nobody on one of the two roads").toBeGreaterThan(0);
   }, 300_000);

@@ -81,8 +81,8 @@ export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefu
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
-export { junctionDelayAt } from "./traffic/junction-load";
-export type { JunctionDelay } from "./traffic/junction-load";
+export { junctionDelayAt, junctionSwitchAt } from "./traffic/junction-load";
+export type { JunctionDelay, JunctionSwitch } from "./traffic/junction-load";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
@@ -592,6 +592,7 @@ export {
 } from "./roads/routing";
 export type { EdgeCost, PointRoute, PointRouteOptions, Route, RouteEnd, RouteResult, RoutingBalance, RoutingGraph } from "./roads/routing";
 export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionOfTypes, junctionTypeOf } from "./roads/junctions";
+export type { JunctionChoice } from "./roads/junctions";
 export {
   CONNECTION_BALANCE,
   SIDE_EAST,

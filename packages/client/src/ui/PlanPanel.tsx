@@ -560,6 +560,7 @@ function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   else if (tool === "landmark") s.landmarkTool.toggle();
   else if (tool === "interchange") s.interchangeTool.toggle();
   else if (tool === "roundabout") s.roundaboutTool.toggle();
+  else if (tool === "junction") s.junctionTool.toggle();
   else if (tool === "route") s.routeTool.toggle();
   if (useUi.getState().tool !== null) useUi.setState({ tool: null });
 }

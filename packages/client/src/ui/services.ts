@@ -17,6 +17,7 @@ import type { RouteToolController } from "../tools/route-tool";
 import type { ZoneToolController } from "../tools/zone-tool";
 import type { InterchangeToolController } from "../tools/interchange-tool";
 import type { RoundaboutToolController } from "../tools/roundabout-tool";
+import type { JunctionToolController } from "../tools/junction-tool";
 import type { LandmarkToolController } from "../tools/landmark-tool";
 import type { PlanDrafter } from "../tools/plan-mode";
 
@@ -64,6 +65,8 @@ export interface AppServices {
   interchangeTool: InterchangeToolController;
   /** The roundabout tool's input handling (M5.6-16). Its state is in the UI store too. */
   roundaboutTool: RoundaboutToolController;
+  /** The traffic light tool's input handling (M5.7-20). Its state is in the UI store too. */
+  junctionTool: JunctionToolController;
   /** The Plan switch and the plan the road tools draft into (M5-04). Its state is in the UI store too. */
   planMode: PlanDrafter;
   /** The debug panel's route tool. Its state is in the UI store too. */

@@ -2,7 +2,9 @@
 // "Intersections add a fixed delay by type").
 //
 // A node's junction type follows from the road segments that meet there:
-// how many, of which types, and on which level. The lists of types and the
+// how many, of which types, and on which level. Where that gives signals or
+// yield signs the player can pick the other (M5.7-20, `SetJunction`), and
+// the node's flags keep the choice. The lists of types and the
 // delay of each junction type are in `balance/traffic.json` under
 // `junctions`. The client draws its traffic lights and yield signs from
 // `junctionTypeOf` as well, so what is on screen and what the sim charges
@@ -24,7 +26,7 @@
 
 import type { RoadNumbers } from "./balance";
 import { roadTypeFlags } from "./types";
-import { LEVEL_BORE, LEVEL_GROUND, LEVEL_VIADUCT, NETWORK_ROAD, NONE, isNode, nextSegmentAt, observeNetwork, type RoadNetwork } from "./network";
+import { LEVEL_BORE, LEVEL_GROUND, LEVEL_VIADUCT, NETWORK_ROAD, NODE_CHOICE, NODE_SIGNALS, NODE_YIELDS, NONE, isNode, nextSegmentAt, observeNetwork, setNodeChoice, type RoadNetwork } from "./network";
 import { NO_EDGE, buildRoutingGraph, freeFlowTime, refreshRoutingSegment, type EdgeCost, type RoutingGraph } from "./routing";
 import { TRAFFIC_BALANCE, type JunctionType } from "../traffic/balance";
 import { DerivedCache } from "../derived-cache";
@@ -32,9 +34,28 @@ import { DerivedCache } from "../derived-cache";
 /** Fewest road segments at a node that make it a junction. Two make a bend or a joint. */
 export const JUNCTION_MIN_ROADS = 3;
 
+/** The two controls a player can switch a junction between (M5.7-20). */
+export const JUNCTION_CHOICES = ["signals", "priority"] as const;
+export type JunctionChoice = (typeof JUNCTION_CHOICES)[number];
+
+const isChoice = (type: unknown): type is JunctionChoice => type === "signals" || type === "priority";
 
 /**
- * What kind of junction node `node` is, from the road segments there:
+ * What kind of junction node `node` is: what its roads make it
+ * (`junctionTypeByRoads`), or the player's choice where that is signals or
+ * priority. The choice stays on the node when its roads change, and counts
+ * for nothing while they make it a merge, a roundabout or no junction.
+ */
+export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
+  const type = junctionTypeByRoads(net, node);
+  if (!isChoice(type)) return type;
+  const choice = (net.nodeFlags[node] ?? 0) & NODE_CHOICE;
+  return choice === NODE_SIGNALS ? "signals" : choice === NODE_YIELDS ? "priority" : type;
+}
+
+/**
+ * What kind of junction the road segments at node `node` make it, before
+ * any choice of the player's:
  *
  * - fewer than three: none. A bend, a curve joint, a grid's split or a
  *   road's end has no junction;
@@ -52,7 +73,7 @@ export const JUNCTION_MIN_ROADS = 3;
  * Rail and path segments are not roads and do not count. A node that does
  * not exist is none.
  */
-export function junctionTypeOf(net: RoadNetwork, node: number): JunctionType {
+export function junctionTypeByRoads(net: RoadNetwork, node: number): JunctionType {
   if (!isNode(net, node)) return "none";
   let roads = 0;
   let allMerge = true;
@@ -103,6 +124,34 @@ export function junctionOfTypes(types: readonly Pick<RoadNumbers, "signals" | "p
     types.every((t) => t.priority || t.roundabout),
     types.filter((t) => t.roundabout).length,
   );
+}
+
+/** What a junction of each choice has, for the reasons `planSetJunction` gives. */
+const CHOICE_NAMES: Readonly<Record<JunctionChoice, string>> = { signals: "traffic lights", priority: "yield signs" };
+
+/**
+ * Checks a `SetJunction` payload: `node`, where it stood when the sender
+ * picked it, `x` and `z`, since a node id is taken again once its node is
+ * gone, and `type`, "signals" or "priority". Refused off a junction the player can switch, and where it
+ * already has that control.
+ */
+export function planSetJunction(net: RoadNetwork, payload: unknown): { ok: true; node: number; type: JunctionChoice } | { ok: false; reason: string } {
+  const { node, x, z, type } = (typeof payload === "object" && payload !== null ? payload : {}) as { node?: unknown; x?: unknown; z?: unknown; type?: unknown };
+  if (!Number.isSafeInteger(node) || (node as number) < 0) return { ok: false, reason: "SetJunction payload.node must be a node id" };
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return { ok: false, reason: "SetJunction payload.x and payload.z must say where the node is" };
+  if (!isChoice(type)) return { ok: false, reason: `SetJunction payload.type must be one of ${JUNCTION_CHOICES.join(", ")}` };
+  if (!isNode(net, node as number) || net.nodeX[node as number] !== x || net.nodeZ[node as number] !== z) return { ok: false, reason: "This junction changed after you picked it, so nothing was done" };
+  const now = junctionTypeOf(net, node as number);
+  if (now === "none") return { ok: false, reason: "Only a junction of three or more roads on the ground can have traffic lights or yield signs" };
+  if (now === "merge") return { ok: false, reason: "A highway merge has no traffic lights or yield signs" };
+  if (now === "roundabout") return { ok: false, reason: "Roads into a roundabout always yield" };
+  if (now === type) return { ok: false, reason: `That junction already has ${CHOICE_NAMES[type]}` };
+  return { ok: true, node: node as number, type };
+}
+
+/** Switches the junction `planSetJunction` passed. */
+export function setJunction(net: RoadNetwork, node: number, type: JunctionChoice): void {
+  setNodeChoice(net, node, type === "signals" ? NODE_SIGNALS : NODE_YIELDS);
 }
 
 /** Seconds a car loses entering a junction of type `type`. None costs nothing. */
@@ -175,6 +224,7 @@ export function congestedGraphOf(net: RoadNetwork): RoutingGraph {
           built.edgeTime[2 * id + 1] = NO_EDGE;
         }
       },
+      nodeSwitched: (node) => refreshCongestedNode(built, node),
     });
     live.set(net, built);
     graph = built;

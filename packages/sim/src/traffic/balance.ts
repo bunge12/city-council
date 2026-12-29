@@ -131,11 +131,11 @@ export interface TrafficBalance {
     delaySeconds: Record<DelayedJunction, SourcedValue>;
     /**
      * The factor on those seconds by the load entering the junction
-     * (M5.7-11): `factors[i]` at volume over capacity `loads[i]`, the loads
+     * (M5.7-11), a curve for each type (M5.7-20): `factors[i]` at volume over capacity `loads[i]`, the loads
      * ascending from 0, where the factor is 1, joined by straight lines and
      * flat past the last (`loadFactor` in junction-load.ts).
      */
-    loadFactor: Sourced & { loads: number[]; factors: number[] };
+    loadFactor: Record<DelayedJunction, Sourced & { loads: number[]; factors: number[] }>;
     /**
      * The factor on a junction's delay, at its load, for each kind of turn
      * through it (M5.7-13, turns.ts): a turn costs the delay times its
@@ -366,7 +366,12 @@ function junctionProblems(j: Record<string, unknown>): string[] {
     for (const type of DELAYED_JUNCTIONS) errors.push(...valueProblems(delays[type], RATE, `junctions.delaySeconds.${type}`));
     errors.push(...unknownKeys(delays, DELAYED_JUNCTIONS, "junctions.delaySeconds"));
   }
-  errors.push(...loadFactorProblems(j["loadFactor"]));
+  const curves = j["loadFactor"];
+  if (!isRecord(curves)) errors.push("junctions.loadFactor is missing");
+  else {
+    for (const type of DELAYED_JUNCTIONS) errors.push(...loadFactorProblems(curves[type], `junctions.loadFactor.${type}`));
+    errors.push(...unknownKeys(curves, DELAYED_JUNCTIONS, "junctions.loadFactor"));
+  }
   const turns = j["turnFactor"];
   if (!isRecord(turns)) errors.push("junctions.turnFactor is missing");
   else {
@@ -383,8 +388,7 @@ function junctionProblems(j: Record<string, unknown>): string[] {
  * the factor 1 at 0 and never falling, so a busier junction never costs
  * less.
  */
-function loadFactorProblems(value: unknown): string[] {
-  const where = "junctions.loadFactor";
+function loadFactorProblems(value: unknown, where: string): string[] {
   if (!isRecord(value)) return [`${where} is missing`];
   const errors = sourceProblems(value, where);
   const { loads, factors } = value;
@@ -397,8 +401,8 @@ function loadFactorProblems(value: unknown): string[] {
       if (!((loads[i] as number) > (loads[i - 1] as number))) errors.push(`${where}.loads must rise from each point to the next`);
       if (!((factors[i] as number) >= (factors[i - 1] as number))) errors.push(`${where}.factors must never fall`);
     }
-    // State keeps a factor in 16 bits of 4,096ths over 1 (junction-load.ts).
-    if (factors.some((f) => f > 16)) errors.push(`${where}.factors must be at most 16`);
+    // State keeps a factor in 16 bits of 1,024ths over 1 (junction-load.ts).
+    if (factors.some((f) => f > 64)) errors.push(`${where}.factors must be at most 64`);
   }
   errors.push(...unknownKeys(value, ["loads", "factors", ...SOURCE_KEYS], where));
   return errors;
