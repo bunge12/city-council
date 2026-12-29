@@ -1400,7 +1400,7 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
       const from = o && o.side === side ? Math.min(trims[through] ?? 0, o.u) : (trims[through] ?? 0);
       const before = Math.max(0, from - a0);
       if (bent && before > 0 && before * Math.sin(turn) > ROADS.gores.bendSlack) return null;
-      return { through, t, back, road, side, lead, chain, first, clear, p, c1, c2, a0, a1, kerbOf, curved: b.path.curved || chain.some((c) => c.path.curved) };
+      return { through, t, back, road, side, lead, chain, first, clear, p, c1, c2, a0, a1, kerbOf, curved: b.path.curved || (chain.length > 0 && clear > b.length) };
     };
     // Where the through road bends, a narrow road leaving on the outside of the bend that does not fit against the
     // half it leans toward may fit against the other's kerb run on straight past the node.

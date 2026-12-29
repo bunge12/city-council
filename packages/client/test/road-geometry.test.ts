@@ -21,6 +21,7 @@ import {
   applyRoadDelta,
   createBareState,
   drainRoadChanges,
+  draftInterchange,
   encodeRoadDelta,
   generateTerrain,
   junctionTypeOf,
@@ -51,6 +52,7 @@ import {
   isBelow,
   isRaised,
   linearRgb,
+  liveNode,
   liveRoadSegment,
   portalsAt,
   roadHeightAlong,
@@ -1896,6 +1898,59 @@ describe("a ramp leaving a highway along its length", () => {
     const length = Math.hypot(57, 38);
     const foot = trimAt(junctionAt(net, nodeAt(net, x + 69, z + 46)), g.next);
     expect(foot).toBeLessThanOrEqual((length - g.beyond) / 2 + 1e-6);
+  });
+
+  it("runs a ramp's gore on past a node where the ramp kinks by a few degrees, tiling the ground once", () => {
+    // About 30 degrees off the highway, then turned 4.5 degrees either way, more than any piece of a template kinks. The
+    // gore runs on about 34 m along the ramp: well past the kink, a metre past it, and short of it.
+    for (const length of [15, 25, 33, 35, 40]) {
+      for (const turn of [0.079, -0.079]) {
+        const heading = Math.PI / 6;
+        const grid = (v: number) => Math.round(v * 8) / 8;
+        const mid: [number, number] = [x + grid(length * Math.cos(heading)), z + grid(length * Math.sin(heading))];
+        const end: [number, number] = [mid[0] + grid(90 * Math.cos(heading + turn)), mid[1] + grid(90 * Math.sin(heading + turn))];
+        const net = pieces("ground", [], [
+          [[x, z], mid],
+          [mid, end],
+        ]);
+        expect(junctionAt(net, nodeAt(net, x, z))?.gores, `kink ${turn} after ${length} m`).toHaveLength(1);
+        expectTiled(net, x - 10, z - 20, x + 60, z + 45, 0.4);
+      }
+    }
+  });
+
+  it("joins every ramp of a generated cloverleaf to its highway from the side, at any angle", () => {
+    const [cx, cz] = [5500, 1500];
+    // Snapping the template's points to the build grid kinks the short straight piece each ramp starts on.
+    const heading = (degrees: number, u: number): [number, number] => [Math.round(cx + u * Math.cos((degrees * Math.PI) / 180)), Math.round(cz + u * Math.sin((degrees * Math.PI) / 180))];
+    for (const [first, second] of [
+      [0, 90],
+      [0, 80],
+      [23, 103],
+      [69, 137],
+      [138, 228],
+    ] as const) {
+      const state = createBareState(SEED);
+      creditMilestones(state, unlockMilestone("highways") + 1);
+      fundCity(state, 1_000_000_000);
+      build(state, heading(first, -600), heading(first, 600), "highway", undefined, "elevated1");
+      build(state, heading(second, -600), heading(second, 600), "highway");
+      const draft = draftInterchange(state, cx, cz, { template: "cloverleaf" });
+      if (!draft.ok) throw new Error(draft.reason);
+      for (const item of draft.items) {
+        if (item.kind !== "road") throw new Error("a cloverleaf only builds roads");
+        const { from, to, control, type, levels } = item;
+        build(state, [from.x, from.z], [to.x, to.z], type, control ? [control.x, control.z] : undefined, levels?.[0], levels?.[1]);
+      }
+      const net = state.roads;
+      let joins = 0;
+      for (let node = 0; node < net.nodeX.length; node++) {
+        if (!liveNode(net, node) || roadSegmentsAt(net, node).length < 3) continue;
+        joins++;
+        expect(junctionAt(net, node)?.gores, `highways at ${first} and ${second} degrees, node ${node}`).toHaveLength(2);
+      }
+      expect(joins).toBe(8);
+    }
   });
 
   it("joins the cuts straight across where a curved road meets a short one too sharply for its corner, without tracing its kerb back to the node", () => {
