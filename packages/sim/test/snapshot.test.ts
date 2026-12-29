@@ -2210,9 +2210,13 @@ describe("snapshots with a road network", () => {
     const beforeSwitches = { ...withTypes, version: 59, balance: "5fe68348cd4153e6" } as unknown as SimState;
     expect(digest(serialize(beforeSwitches))).toBe("29448:66e3befea54d38b2");
     expect(digest(serializeDetached(beforeSwitches))).toBe("29424:ec8ad438ebb0c7b7");
+    // The shop import cut in economy.json (#960) moved it again: with #1031's stamp put back, the bytes are main's.
+    const beforeShopCut = { ...withTypes, balance: "28ff4fad7caec2d7" } as SimState;
+    expect(digest(serialize(beforeShopCut))).toBe("29448:10129a4ac07ff486");
+    expect(digest(serializeDetached(beforeShopCut))).toBe("29424:4160903f7e297ac9");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("29448:10129a4ac07ff486");
-    expect(digest(serializeDetached(withTypes))).toBe("29424:4160903f7e297ac9");
+    expect(digest(serialize(withTypes))).toBe("29448:506c681fc0743210");
+    expect(digest(serializeDetached(withTypes))).toBe("29424:07db8082f5896204");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
