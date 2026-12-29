@@ -13,6 +13,7 @@ import { BUILDINGS, CELLS, CONSTRUCTION, ROADS } from "../src/render/config";
 import { FACADE, ModelBuilder, SHOP_CODES, SURFACE, baseSurface, baysOn } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 import { BASE_DEPTH } from "../src/theme/north-american/generators";
+import { watchMeshes } from "./unfreed";
 
 const CELL = ZONING_BALANCE.cellSize;
 const theme = NORTH_AMERICAN;
@@ -666,10 +667,13 @@ describe("the building layer's levels of detail (issue M2-13)", () => {
     expect(Array.from(blocks()[0]?.geometry.getAttribute("mergedSlot").array ?? [])).toEqual([1, 1, 1, 1]);
     expect(layer.stats().forms.flat).toEqual({ chunks: 1, buildings: 1, meshes: 1 });
     // The last building gone: the group's mesh goes too.
+    const last = watchMeshes(scene);
     rows.delete(2);
     layer.apply([b]);
     run(layer, near, "city");
     expect(blocks()).toHaveLength(0);
+    // Its flat blocks and its boxes, built ahead.
+    expect(last()).toEqual({ left: 2, unfreed: [] });
     expect(layer.stats().mergedBytes.flat).toBe(0);
     layer.dispose();
   });
@@ -677,20 +681,26 @@ describe("the building layer's levels of detail (issue M2-13)", () => {
   it("frees a chunk's simplified buildings once it leaves the simple form's reach, so their memory follows the camera", () => {
     const { source, put } = fakeSource();
     const here = put(1, 4004, 4004);
-    const layer = createBuildingLayer(new Scene(), source, theme, () => 0);
+    const scene = new Scene();
+    const layer = createBuildingLayer(scene, source, theme, () => 0);
     layer.reset();
     run(layer, near, "district");
     expect(layer.formOf(here)).toBe("simple");
     expect(layer.stats().mergedBytes.simple).toBeGreaterThan(0);
+    const simple = watchMeshes(scene);
     // Far away the chunk draws boxes, and its simplified buildings are freed once they have faded out.
     run(layer, { x: 9000, z: 9000 }, "district");
     expect(layer.formOf(here)).toBe("box");
     expect(layer.stats().mergedBytes.simple).toBe(0);
     expect(layer.stats().mergedBytes.box).toBeGreaterThan(0);
+    // The renderer lets go of them too, not only the scene (#1032).
+    expect(simple()).toEqual({ left: 1, unfreed: [] });
+    const boxes = watchMeshes(scene);
     // Back again: built again and drawn, and the boxes freed.
     run(layer, near, "district");
     expect(layer.formOf(here)).toBe("simple");
     expect(layer.stats().mergedBytes.box).toBe(0);
+    expect(boxes()).toEqual({ left: 1, unfreed: [] });
     layer.dispose();
   });
 

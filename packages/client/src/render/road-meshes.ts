@@ -61,6 +61,7 @@ import {
   type Node,
   type Object3D,
 } from "three/webgpu";
+import { ShaderStands, freeMesh } from "./free-mesh";
 import { stillGroup } from "./still";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type Terrain } from "@city-council/sim";
@@ -635,6 +636,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
 
   const index = new RoadChunks();
   const chunks: (ChunkMeshes | null)[] = new Array<ChunkMeshes | null>(CHUNKS_PER_SIDE * CHUNKS_PER_SIDE).fill(null);
+  const stands = new ShaderStands();
   /** Each chunk's kerbs, built while the underground view is on, null where it has none or they are not built. */
   const kerbs: (LineSegments | null)[] = new Array<LineSegments | null>(chunks.length).fill(null);
   /** Whether chunk `c`'s kerbs are built for the network as it is, even when it has none to draw. */
@@ -676,8 +678,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     const old = street[c];
     if (!old) return;
     for (const t of old.sidewalks) {
-      t.mesh.removeFromParent();
-      t.mesh.geometry.dispose();
+      freeMesh(t.mesh);
     }
     if (old.lamps) {
       old.lamps.removeFromParent();
@@ -704,6 +705,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       mesh.renderOrder = 2;
       mesh.receiveShadow = true;
       roots.sidewalks.add(mesh);
+      stands.keep(mesh);
       sidewalks.push({ mesh, x0: x0 + tile.col * size, z0: z0 + tile.row * size });
     }
     const lamps = instanced("lamps", g.lamps);
@@ -776,8 +778,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     const old = chunks[c];
     if (!old) return;
     for (const mesh of old.meshes) {
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
+      freeMesh(mesh);
     }
     for (const mesh of old.props) {
       mesh.removeFromParent();
@@ -818,6 +819,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
         // Road surfaces and their paint take the sun's shadows. They cast none: they lie flat on the ground.
         mesh.receiveShadow = layer !== "lines";
         parents[layer].add(mesh);
+        stands.keep(mesh);
         meshes.push(mesh);
       }
     }
@@ -831,6 +833,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       roots.surface.add(mesh);
+      stands.keep(mesh);
       meshes.push(mesh);
     }
     for (const parts of [g, low]) {
@@ -852,6 +855,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       roots.surface.add(mesh);
+      stands.keep(mesh);
       meshes.push(mesh);
     }
     // Signals and yields at junctions in a tunnel too: hidden by the ground, but counted.
@@ -893,8 +897,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     kerbsBuilt[c] = false;
     const old = kerbs[c];
     if (!old) return;
-    old.removeFromParent();
-    old.geometry.dispose();
+    freeMesh(old);
     kerbs[c] = null;
   }
 
@@ -1161,6 +1164,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     },
 
     dispose() {
+      stands.dispose();
       traffic.texture.dispose();
       for (let c = 0; c < chunks.length; c++) {
         clear(c);
