@@ -4,7 +4,7 @@
 // own, so each control is the better one somewhere.
 
 import { describe, expect, it } from "vitest";
-import { NODE_CHOICE, NODE_SIGNALS, NODE_YIELDS, addNode, addSegment, checkRoadNetwork, setNodeChoice, type RoadNetwork } from "../src/roads/network";
+import { NODE_CHOICE, NODE_SIGNALS, NODE_SWITCHED, NODE_YIELDS, addNode, addSegment, checkRoadNetwork, setNodeChoice, type RoadNetwork } from "../src/roads/network";
 import { roadTypeIndex } from "../src/roads/balance";
 import { applyRoadDelta, drainRoadChanges, encodeRoadDelta, recordRoadChanges } from "../src/roads/delta";
 import { buildCongestedGraph, congestedGraphOf, junctionTypeByRoads, junctionTypeOf } from "../src/roads/junctions";
@@ -12,12 +12,12 @@ import { cloneState, createBareState, type SimState } from "../src/state";
 import { deserialize, hashState, migrateState, replayFrom, serialize, step } from "../src/index";
 import { submit } from "./seen-ends";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignPeriod, assignmentInput, countShopping, junctionDelays, prepareAssignment, type AssignmentWork } from "../src/traffic/assign";
+import { applyAssignment, applyAssignmentPart, landingBasis, assignPeriod, assignmentInput, countShopping, junctionDelays, prepareAssignment, type AssignmentWork } from "../src/traffic/assign";
 import { FACTOR_STEPS, factorAt, junctionDelayAt, junctionLoadAt, junctionSwitchAt, loadFactor, packFactor } from "../src/traffic/junction-load";
 import { FORWARD, MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
 import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
-import { prepareTravelTimes, readableTravelTimes, travelTimesReady } from "../src/travel-times";
+import { congestedBasis, prepareTravelTimes, readableTravelTimes, travelTimesReady } from "../src/travel-times";
 
 const STREET = roadTypeIndex("street");
 const AVENUE = roadTypeIndex("avenue");
@@ -116,7 +116,8 @@ describe("the SetJunction command (#1031)", () => {
     const loaded = deserialize(serialize(state)).state;
     expect(hashState(loaded)).toBe(hashState(state));
     expect(send(loaded, "Undo", null)).toBeNull();
-    expect(loaded.roads.nodeFlags).toEqual(before);
+    // As it was but for the mark a landing looks for.
+    expect(loaded.roads.nodeFlags.map((f) => f & ~NODE_SWITCHED)).toEqual(before);
     expect(loaded.undo).toEqual([]);
     expect(send(state, "SetJunction", { node, type: "signals" }, "p2")).toBeNull();
     expect(send(state, "Undo", null)).toMatch(/changed or removed that junction/);
@@ -304,5 +305,36 @@ describe("a switched junction in the traffic (#1031)", () => {
     // The pass routed at no load, and the pass before the change does not age the blend.
     expect(factorAt(state.traffic.routedFactor, town.north, P, MORNING)).toBe(1);
     expect(Array.from(state.traffic.blendAge)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("lands the factor of the type it has now when a switch was undone while the job ran", () => {
+    const state = createBareState(1);
+    const town = twoRoutes(state.roads);
+    const table = pairs([{ from: town.c, to: town.d, cars: 8000 }]);
+    expect(send(state, "SetJunction", { node: town.north, type: "priority" })).toBeNull();
+    const work = job(state, table);
+    expect(send(state, "Undo", null)).toBeNull();
+    expect(junctionTypeOf(state.roads, town.north)).toBe("signals");
+    applyAssignment(state, work.output);
+    const load = junctionLoadAt(state, town.north, MORNING);
+    expect(loadFactor("priority", load)).toBeGreaterThan(1.2 * loadFactor("signals", load));
+    expect(factorAt(state.traffic.junctionFactor, town.north, P, MORNING)).toBe(1 + packFactor(loadFactor("signals", load)) / FACTOR_STEPS);
+  });
+
+  it("gives a travel table rebuilt part way through a landing the times the whole landing leaves", () => {
+    for (const undone of [false, true]) {
+      const state = createBareState(1);
+      const town = twoRoutes(state.roads);
+      const table = pairs([{ from: town.c, to: town.d, cars: 8000 }]);
+      if (undone) send(state, "SetJunction", { node: town.north, type: "priority" });
+      const work = job(state, table);
+      expect(undone ? send(state, "Undo", null) : send(state, "SetJunction", { node: town.north, type: "priority" })).toBeNull();
+      state.jobs = { ...state.jobs, flight: [{ id: 1, kind: "assignment", start: work.output.start[0] as number, land: state.tick - 1, output: work.output }] } as unknown as SimState["jobs"];
+      const whole = cloneState(state);
+      applyAssignment(whole, work.output);
+      applyAssignmentPart(state, work.output, 0, 4);
+      const midway = landingBasis(state, junctionDelays(state.roads));
+      expect(midway).toEqual(congestedBasis(whole));
+    }
   });
 });

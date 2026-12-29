@@ -232,15 +232,21 @@ export function junctionDelayAt(state: { roads: RoadNetwork; traffic: Pick<Traff
  * changed since they were worked out, counts for nothing on either side.
  */
 export function junctionLoadAt(state: Readonly<Pick<SimState, "roads" | "traffic">>, node: number, period: number): number {
-  const net = state.roads;
+  return junctionLoadOf(state.roads, node, period, (seg, dir) => (trafficHolds(state.traffic, seg) ? trafficVolume(state as SimState, seg, period, dir) : null));
+}
+
+/** `junctionLoadAt` over the volumes `volumeOf` gives a segment each way, null for one with no figures. */
+export function junctionLoadOf(net: RoadNetwork, node: number, period: number, volumeOf: (seg: number, dir: number) => number | null): number {
   let volume = 0;
   let capacity = 0;
   for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
-    if (net.segNetwork[seg] !== NETWORK_ROAD || !trafficHolds(state.traffic, seg)) continue;
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
     const dir = net.segB[seg] === node ? FORWARD : BACKWARD;
+    const cars = volumeOf(seg, dir);
+    if (cars === null) continue;
     const room = trafficCapacity(net, seg, period, dir);
     if (room === 0) continue;
-    volume += trafficVolume(state as SimState, seg, period, dir);
+    volume += cars;
     capacity += room;
   }
   return capacity > 0 ? volume / capacity : 0;
