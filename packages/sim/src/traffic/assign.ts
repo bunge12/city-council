@@ -88,6 +88,7 @@ import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type Tra
 import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
+import { turnAt } from "./turns";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -1585,6 +1586,14 @@ export interface RouteRows {
   /** By node: 1 where it has one road and one way in over it, so the search reaches it only from the node at the road's other end. */
   deadEnd: Uint8Array;
   /**
+   * The turns (M5.7-13, turns.ts): way `w`'s, from it on to each way out of
+   * the node it arrives at, are `turnFirst[w]` on, one for each way out of
+   * `to[w]` in the order of the rows, so the turn onto way `v` is
+   * `turnFirst[w] + v - first[to[w]]`. `turnKind` is each one's kind.
+   */
+  turnFirst: Int32Array;
+  turnKind: Uint8Array;
+  /**
    * By node of the rows: the network's node it is. The rows have the
    * network's nodes, then a second node for each carriageway split in two,
    * whose ids the search's routes give as the node's own.
@@ -1667,8 +1676,24 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
   // A split node has two roads at least, so it is never a dead end.
   const deadEnd = new Uint8Array(total);
   for (let n = 0; n < nodes; n++) if (roads[n] === 1 && waysIn[n] === 1) deadEnd[n] = 1;
-  return { first, to, seg, edge, deadEnd, real };
+  // Every turn: from each way, onto each way out of the node it arrives at, by the network's node there.
+  const turnFirst = new Int32Array(ways + 1);
+  for (let w = 0; w < ways; w++) {
+    const n = to[w] ?? 0;
+    turnFirst[w + 1] = (turnFirst[w] ?? 0) + (first[n + 1] ?? 0) - (first[n] ?? 0);
+  }
+  const turnKind = new Uint8Array(turnFirst[ways] ?? 0);
+  for (let w = 0; w < ways; w++) {
+    const n = to[w] ?? 0;
+    const at = real[n] ?? 0;
+    const base = (turnFirst[w] ?? 0) - (first[n] ?? 0);
+    for (let v = first[n] ?? 0; v < (first[n + 1] ?? 0); v++) turnKind[base + v] = turnAt(input, at, seg[w] ?? 0, seg[v] ?? 0);
+  }
+  return { first, to, seg, edge, deadEnd, real, turnFirst, turnKind };
 }
+
+/** No turn costs: every turn free, as before M5.7-13. */
+const NO_TURNS = new Float64Array(0);
 
 /** Buckets in the search's ring, a power of two and a multiple of 32: 128 s of route steps. */
 const RING = 1024;
@@ -1701,6 +1726,8 @@ export class ZoneSearch {
   private via: Int32Array;
   private parent: Int32Array;
   private viaDir: Uint8Array;
+  /** By node: the way of the rows it was reached over, NONE at a start, whose turn onto each way out `go` adds (M5.7-13). */
+  private viaWay: Int32Array;
   /** By node: the start its route leaves from, once `findRoots` has run. */
   private root: Int32Array;
   /** By node: twice the search number while queued, and one more once settled. */
@@ -1755,6 +1782,7 @@ export class ZoneSearch {
     this.via = new Int32Array(nodes);
     this.parent = new Int32Array(nodes);
     this.viaDir = new Uint8Array(nodes);
+    this.viaWay = new Int32Array(nodes);
     this.root = new Int32Array(nodes);
     this.mark = new Uint32Array(nodes);
     this.next = new Int32Array(nodes);
@@ -1929,6 +1957,7 @@ export class ZoneSearch {
     const piece = this.piece[node] ?? NONE;
     if (piece >= 0) this.onPiece[piece] = this.search;
     this.via[node] = NONE;
+    this.viaWay[node] = NONE;
     this.parent[node] = NONE;
     if (this.at < 0 || steps < this.at) {
       // An earlier start: the ring's window moves back to it, so what is in the ring goes to the far heap and comes back as the search reaches it.
@@ -1938,13 +1967,20 @@ export class ZoneSearch {
     this.enqueue(node, steps);
   }
 
-  /** Runs the search begun until every node aimed at is settled, or nothing is left. */
-  go(rows: RouteRows, cost: Float64Array): void {
+  /**
+   * Runs the search begun until every node aimed at is settled, or nothing
+   * is left. `cost` is each way's cost in route steps (`wayCosts`), and
+   * `turn` each turn's (M5.7-13, `RouteRows.turnFirst`), whole steps too,
+   * added to the way out by the way the node was reached over: none from a
+   * start, and none at all where it is empty.
+   */
+  go(rows: RouteRows, cost: Float64Array, turn: Float64Array = NO_TURNS): void {
     const search = this.search;
     const seen = 2 * search;
     const settledMark = seen + 1;
-    const { time, via, parent, viaDir, mark, head, full, next, prev, order, target } = this;
-    const { first, to, seg, edge, deadEnd } = rows;
+    const { time, via, parent, viaDir, viaWay, mark, head, full, next, prev, order, target } = this;
+    const { first, to, seg, edge, deadEnd, turnFirst } = rows;
+    const turns = turn.length > 0;
     let { settled, left, at, inRing } = this;
     while (left > 0 && (inRing > 0 || this.farSize > 0)) {
       if (inRing === 0) at = Math.max(at, this.farTime[0] ?? at);
@@ -1981,16 +2017,21 @@ export class ZoneSearch {
       mark[node] = settledMark;
       order[settled++] = node;
       if (target[node] === search) left--;
+      const wayIn = viaWay[node] ?? NONE;
+      // Where the turns onto this node's ways out start, less its first way: none from a start.
+      const turned = turns && wayIn !== NONE;
+      const turnBase = turned ? (turnFirst[wayIn] ?? 0) - (first[node] ?? 0) : 0;
       for (let w = first[node] ?? 0, end = first[node + 1] ?? 0; w < end; w++) {
         const n = to[w] ?? 0;
         const m = mark[n] ?? 0;
         if (m === settledMark) continue;
-        const t = at + (cost[w] ?? 0);
+        const t = at + (cost[w] ?? 0) + (turned ? (turn[turnBase + w] ?? 0) : 0);
         const s = seg[w] ?? 0;
         if (m === seen) {
           const old = time[n] ?? 0;
           if (t > old || (t === old && s >= (via[n] ?? NONE))) continue;
           via[n] = s;
+          viaWay[n] = w;
           parent[n] = node;
           viaDir[n] = (edge[w] ?? 0) & 1;
           if (t === old) continue;
@@ -2008,6 +2049,7 @@ export class ZoneSearch {
           }
         } else {
           via[n] = s;
+          viaWay[n] = w;
           parent[n] = node;
           viaDir[n] = (edge[w] ?? 0) & 1;
           if (deadEnd[n] === 1) {
