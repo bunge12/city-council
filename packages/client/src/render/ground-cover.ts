@@ -54,6 +54,17 @@ export function coverWeights<T>(o: CoverOps<T>, above: T, up: T, shore: T, jitte
   return { scrub, sand, rock };
 }
 
+/** Tint within each cover, leaving the noisy boundaries and the cover shares alone.
+ * Use the edge vertex's surface height on skirts, just as for the cover itself. */
+export function coverTones<T>(o: CoverOps<T>, above: T) {
+  const t = GROUND_COVER.tones;
+  return {
+    wet: o.not(o.smoothstep(0, t.wetSandTop, above)),
+    lowland: o.not(o.smoothstep(0, t.lowlandTop, above)),
+    dry: o.smoothstep(t.dryFrom, t.dryTo, above),
+  };
+}
+
 /** `CoverOps` on numbers. */
 export const NUMBER_OPS: CoverOps<number> = {
   k: (n) => n,
@@ -164,7 +175,7 @@ function rgb(hex: number): Node<"vec3"> {
  * water; `upland` and `snow` are how much of each Low lays over its land,
  * which the cover keeps, over the meadow and over everything.
  */
-export function coverColour(terrain: Terrain, low: Node<"vec3">, above: Node<"float">, upland: { colour: Node<"vec3">; amount: Node<"float"> }, snow: { colour: Node<"vec3">; amount: Node<"float"> }): { colour: Node<"vec3">; dispose: () => void } {
+export function coverColour(terrain: Terrain, low: Node<"vec3">, above: Node<"float">, wetSand: Node<"vec3">, upland: { colour: Node<"vec3">; amount: Node<"float"> }, snow: { colour: Node<"vec3">; amount: Node<"float"> }): { colour: Node<"vec3">; dispose: () => void } {
   const map = shoreTexture(terrain);
   const n = terrain.samples;
   const c = GROUND_COVER.colours;
@@ -182,12 +193,17 @@ export function coverColour(terrain: Terrain, low: Node<"vec3">, above: Node<"fl
       // The edges move by the broad noise, and by the fine one near the camera.
       const jitter = broad.x.sub(0.5).mul(1.4).add(fine.y.sub(0.5).mul(detail).mul(0.8));
       const w = coverWeights(NODE_OPS, above, up, shore, jitter);
+      const tone = coverTones(NODE_OPS, above);
       let meadow = mix(rgb(c.meadow), rgb(c.meadowDry), smoothstep(0.35, 0.75, broad.z));
       meadow = mix(meadow, rgb(c.meadowDry), fine.x.sub(0.5).mul(detail).mul(0.5).max(0));
+      meadow = mix(meadow, rgb(c.meadowDamp), tone.lowland.mul(0.38));
       meadow = mix(meadow, upland.colour, upland.amount);
-      const scrub = mix(rgb(c.scrub), rgb(c.scrubDark), fine.z.mul(detail).add(broad.w.mul(0.5)).min(1));
+      const bushes = mix(rgb(c.scrub), rgb(c.scrubDark), fine.z.mul(detail).add(broad.w.mul(0.5)).min(1));
+      // The normal already selects scrub on sloping land and rock on cliffs.
+      const scrub = mix(bushes, rgb(c.scrubDry), tone.dry.mul(0.42));
+      const sand = mix(rgb(c.sand), wetSand, tone.wet);
       const rock = mix(rgb(c.rockDark), rgb(c.rock), fine.w.mul(detail).add(broad.y.mul(0.6)).min(1));
-      const ground = mix(mix(mix(meadow, scrub, w.scrub), rgb(c.sand), w.sand), rock, w.rock);
+      const ground = mix(mix(mix(meadow, scrub, w.scrub), sand, w.sand), rock.mul(float(1).sub(tone.lowland.mul(0.18))), w.rock);
       land.assign(mix(ground, snow.colour, snow.amount));
     });
     return land;

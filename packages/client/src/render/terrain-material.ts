@@ -111,7 +111,8 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   low = mix(low, rgb(TERRAIN_COLOURS.rock), steep);
   low = mix(low, snow.colour, snow.amount);
   // Balanced and High draw the ground's cover in its place (ground-cover.ts, M5.5-08).
-  const cover = coverColour(terrain, low, above, upland, snow);
+  const wetSand = rgb(TERRAIN_COLOURS.wetSand);
+  const cover = coverColour(terrain, low, above, wetSand, upland, snow);
   let land = cover.colour;
 
   // The canopy stand-in: forest takes the canopy colour where its trees are
@@ -127,7 +128,7 @@ export function createTerrainMaterial(terrain: Terrain, faded?: { to: number; am
   const forest = smoothstep(0.3, 0.7, texture(forestMap, uv).r);
   land = mix(land, rgb(canopy.colour), forest.mul(far).mul(canopy.cover));
 
-  const bed = mix(rgb(TERRAIN_COLOURS.wetSand), rgb(TERRAIN_COLOURS.deep), smoothstep(0, BANDS.deepAt, above.negate()));
+  const bed = mix(wetSand, rgb(TERRAIN_COLOURS.deep), smoothstep(0, BANDS.deepAt, above.negate()));
   const underwater = float(1).sub(smoothstep(-0.5, 0, above));
 
   const material = litMaterial();
