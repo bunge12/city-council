@@ -242,7 +242,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   const marks: { node: number; from: number; to: number; entry: number; exit: number }[] = [];
   let prev: Leg | null = null;
   // Of the pieces left out since `prev`: the junction they lie in, and the roads there the car comes in and leaves on.
-  let through: { node: number; from: number; to: number } | null = null;
+  let through = null as { node: number; from: number; to: number } | null;
   for (const [i, l] of legs.entries()) {
     if (taken.has(i)) {
       const [a, b] = l.forward ? [net.segA[l.seg], net.segB[l.seg]] : [net.segB[l.seg], net.segA[l.seg]];

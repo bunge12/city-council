@@ -678,8 +678,9 @@ function cornerCut(a: Arm, b: Arm, gap: number): number {
  * junction's own gore makes there.
  */
 function chainedArms(net: RoadNet, node: number, arms: Arm[], gaps: readonly number[], shares: Map<number, number>): Arm[] {
-  // While another junction asks whether this one's gores reach it, only gores matter.
-  if (asking) return arms;
+  // While another junction asks whether this one's gores reach it, only gores matter. Nor at a bend between two roads:
+  // `carriedCut` looks for a cut only where three or more meet, and gores ask a bend for its cuts, which would loop.
+  if (asking || arms.length < 3) return arms;
   const k = arms.length;
   const chained = arms.map((a): Arm => {
     if (a.length >= ROADS.maxTrim || net.segLevelA[a.seg] !== net.segLevelB[a.seg] || !plainNode(net, a.far, ROADS.gores.chainBend)) return a;

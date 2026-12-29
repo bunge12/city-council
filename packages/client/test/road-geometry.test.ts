@@ -1600,6 +1600,28 @@ describe("a highway ending in three ramps, the middle one starting on a short pi
     }
   });
 
+  it("leaves a bend between two roads as it was, and settles where a ramp loops back to its own highway", () => {
+    const start = () => {
+      const state = createBareState(SEED);
+      creditMilestones(state, unlockMilestone("highways") + 1);
+      fundCity(state, 1_000_000_000);
+      return state;
+    };
+    const bend = start();
+    build(bend, [x - 120, z], [x - 12, z], "highway");
+    build(bend, [x - 12, z], [x, z], "highway");
+    build(bend, [x, z], [x, z + 100], "highway");
+    expectTiled(bend.roads, x - 40, z - 15, x + 15, z + 40, 0.6);
+    // Each junction round the loop asks about the next, which once never ended.
+    const loop = start();
+    build(loop, [x - 150, z], [x, z], "highway");
+    build(loop, [x, z], [x + 200, z], "highway");
+    build(loop, [x, z], [x + 60, z + 60], "highwayRamp");
+    build(loop, [x + 60, z + 60], [x + 46, z + 60], "highwayRamp");
+    build(loop, [x + 46, z + 60], [x, z], "highwayRamp", [x + 20, z + 60]);
+    expect(junctionAt(loop.roads, at(loop.roads, x, z))?.segs).toHaveLength(4);
+  });
+
   it("stands no street light where the cut has taken the ramp", () => {
     const net = fan("elevated1", [[x + 12, z], [x + 90, z]], true);
     const ring = junctionAt(net, at(net, x, z))?.ring ?? [];
