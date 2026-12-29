@@ -1466,7 +1466,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const { model: arrays, solid } = detailLast(theme.model(typeId, model, info.width, theme.modelDepth(typeId)));
     const simple = simplify(arrays, BUILDINGS.simplify);
     const top = modelExtent(arrays.positions, arrays.surfaces, GROUND_SURFACES.filter((g) => !DETAIL_SURFACES.includes(g))).maxY;
-    m = { key, arrays, solid, simple, extent: modelExtent(arrays.positions, arrays.surfaces, OUTSIDE), masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), far: farLookOf(simple), top, mesh: null, tints: null, scales: null, builts: null, ids: new Int32Array(0), count: 0 };
+    const extent = modelExtent(arrays.positions, arrays.surfaces, OUTSIDE);
+    m = { key, arrays, solid, simple, extent, masses: massesOf(simple, OUTSIDE, BUILDINGS.boxes), far: farLookOf(simple, extent), top, mesh: null, tints: null, scales: null, builts: null, ids: new Int32Array(0), count: 0 };
     models.set(key, m);
     return m;
   }

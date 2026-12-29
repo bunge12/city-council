@@ -508,7 +508,7 @@ export interface FarLook {
 }
 
 /** A model's `FarLook`, from its simplified copy (theme/model.ts, `simplify`), which has no lot ground. */
-export function farLookOf(m: ModelArrays): FarLook {
+export function farLookOf(m: ModelArrays, extent = modelExtent(m.positions, m.surfaces, [])): FarLook {
   const wall = { up: 0, x: 0, z: 0 };
   const roof = { up: 0, x: 0, z: 0 };
   let flatUp = 0;
@@ -544,12 +544,21 @@ export function farLookOf(m: ModelArrays): FarLook {
     into.x += Math.abs(nx) * above;
     into.z += Math.abs(nz) * above;
     // The roof a box's top and a block take is the one the most of the model's area facing up is.
-    if (isRoof) roofs.set(surface, (roofs.get(surface) ?? 0) + Math.max(ny, 0));
-    if (isRoof && ny > 0.9 * Math.hypot(nx, ny, nz)) flatUp += ny;
-    else {
+    if (isRoof) {
+      roofs.set(surface, (roofs.get(surface) ?? 0) + Math.max(ny, 0));
+      if (ny > 0.9 * Math.hypot(nx, ny, nz)) flatUp += ny;
+    } else {
       const key = `${surface} ${facadeKind(m.facades[a * 4 + 3] ?? 0)}`;
       walls.set(key, (walls.get(key) ?? 0) + (Math.abs(nx) + Math.abs(nz)) * above);
     }
+  }
+  // A tower hides part of its podium's roof, and a crown hides part of the tower's.
+  // Their combined area seen from above cannot exceed the building's footprint.
+  // Keep the flat fraction used to choose the finish independent of this bound.
+  const footprint = (extent.maxX - extent.minX) * (extent.maxZ - extent.minZ);
+  if (roof.up > footprint) {
+    flatUp *= footprint / roof.up;
+    roof.up = footprint;
   }
   const most = <K>(map: Map<K, number>, none: K): K => {
     let best = none;
