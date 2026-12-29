@@ -26,6 +26,11 @@ function scaleBase(): { bytes: Uint8Array; shape: Omit<ScaleCity, "state"> } {
   return base;
 }
 
+/** The corner of each grid of the M1 scale city's roads, which every scale city is built on: for camera poses, from the build the files are made from. */
+export function scaleBaseGrids(): readonly { x: number; z: number }[] {
+  return scaleBase().shape.grids;
+}
+
 /** The city file of the scale city of `residents`, generated on first use in this worker. */
 export function scaleCityFile(residents: ScaleCityResidents): { bytes: Uint8Array; totals: GeneratedScaleCity["totals"] } {
   const kept = files.get(residents);

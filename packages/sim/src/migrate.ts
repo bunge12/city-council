@@ -377,6 +377,14 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // `createTraffic`, which holds it already: taken out, it goes back at the
   // end.
   58: (old) => ({ ...old, version: 59, traffic: { ...withoutKeys(old["traffic"], ["spill"]), ...noSpill() }, jobs: jobsWithSpill(old["jobs"]) }),
+  // Version 60 (M5.7-20, #1031) lets the player pick lights or yield signs
+  // at a junction, kept in two bits of the node's flags that no city saved
+  // before has set, so every junction stays what its roads make it. The
+  // factors on the junctions' delays go from 4,096ths over 1 to 1,024ths,
+  // for yield signs' own curve, which goes past the 17 the finer steps
+  // held: each kept one is rounded to the new steps. The next landing works
+  // them out again.
+  59: (old) => ({ ...old, version: 60, traffic: trafficInCoarserSteps(old["traffic"]) }),
 };
 
 /**
@@ -386,6 +394,13 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
  * this version or later.
  */
 export const TRADE_COSTS_VERSION = 55;
+
+/** Version 59 traffic with both junction factors in 1,024ths over 1, from 4,096ths, to the nearest. */
+function trafficInCoarserSteps(value: unknown): unknown {
+  const traffic = value as Record<string, unknown>;
+  const coarser = (steps: unknown): unknown => (steps instanceof Uint16Array ? Uint16Array.from(steps, (s) => Math.floor((s + 2) / 4)) : steps);
+  return { ...traffic, junctionFactor: coarser(traffic["junctionFactor"]), routedFactor: coarser(traffic["routedFactor"]) };
+}
 
 /** Version 54 demand bars with the industrial bar's `goodsNeeded` part replaced by `imports`, at 0, in `DEMAND_PARTS` order, and the bar's value the sum of what is left. */
 function demandWithImports(value: unknown): Record<string, unknown> {

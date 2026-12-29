@@ -490,8 +490,8 @@ function pointNear(state: SimState, node: number, along: number): { x: number; z
 }
 
 // M5.7-11: a junction's delay grows with the load entering it, and the
-// readout near a junction gives its delay in the period shown. The busiest
-// junction in the traffic town is the signals where the link avenue meets
+// readout near a junction gives its delay in the period shown. The most
+// loaded lights in the traffic town are where the link avenue meets
 // the offices' grid; a junction in the towers nobody queues at is as quiet
 // as its flat delay.
 test("the readout near a junction gives its delay in the period shown, longer at a busy signal than at a quiet junction", async ({ page }, testInfo) => {
@@ -502,9 +502,9 @@ test("the readout near a junction gives its delay in the period shown, longer at
     if (delay) junctions.push({ node, type: delay.type, factor: delay.factor });
   }
   junctions.sort((a, b) => b.factor - a.factor || a.node - b.node);
-  const busy = junctions[0] as (typeof junctions)[number];
-  // The town as Node grew it: the busiest junction is a signal well past its quiet delay; some junction has none of the load.
-  expect(busy.type).toBe("signals");
+  // The most loaded lights: yield signs climb faster with the load, by a curve of their own (M5.7-20).
+  const busy = junctions.find((j) => j.type === "signals") as (typeof junctions)[number];
+  // The town as Node grew it: those lights are well past their quiet delay; some junction has none of the load.
   expect(busy.factor).toBeGreaterThan(2);
   const quiet = junctions.find((j) => j.factor === 1 && Math.abs((state.roads.nodeZ[j.node] ?? 0) - (state.roads.nodeZ[busy.node] ?? 0)) < 1200);
   expect(quiet).toBeDefined();
@@ -523,7 +523,7 @@ test("the readout near a junction gives its delay in the period shown, longer at
   await page.mouse.move(at.x, at.y, { steps: 4 });
   await expect(readout).toHaveAttribute("data-junction", String(busy.node));
   await expect(readout).toHaveAttribute("data-junction-type", "signals");
-  await expect(readout).toContainText("Signals, morning peak");
+  await expect(readout).toContainText("Traffic lights, morning peak");
   const seconds = Number(await readout.getAttribute("data-seconds"));
   const flat = Number(await readout.getAttribute("data-flat"));
   const factor = Number(await readout.getAttribute("data-factor"));
@@ -535,7 +535,7 @@ test("the readout near a junction gives its delay in the period shown, longer at
   // The evening peak gives the evening's factor for the same junction.
   await page.locator("#traffic-period-2").click();
   await page.mouse.move(at.x, at.y, { steps: 4 });
-  await expect(readout).toContainText("Signals, evening peak");
+  await expect(readout).toContainText("Traffic lights, evening peak");
   await expect(readout).toHaveAttribute("data-junction", String(busy.node));
 
   // Further along the same road, out of the junction's reach, the readout is the road's again.

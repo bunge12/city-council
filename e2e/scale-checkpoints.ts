@@ -1,9 +1,9 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { bandPoses, checkBands, fullSize, measureBands, poseAndSettle, writeReport, bandFigures, type BandReport } from "./building-lod-helpers";
+import { bandPoses, checkBands, fullSize, measureBands, poseAndSettle, writeReport, bandFigures, type BandName, type BandReport } from "./building-lod-helpers";
 import { frameTime } from "./measure";
 import { openCity, settle, overlayButton } from "./helpers";
-import { moneyScaleCityFile } from "./scale-city-files";
-import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../packages/sim/src/index";
+import { moneyScaleCityFile, scaleBaseGrids } from "./scale-city-files";
+import { SCALE_SEED, generateTerrain, type ScaleCityResidents } from "../packages/sim/src/index";
 
 // M3-22: the scale checkpoints in the browser, on each scale city of M3-20
 // (50,000, 200,000 and 500,000 residents). Per city: the time to open its
@@ -36,18 +36,25 @@ import { buildScaleCity, generateTerrain, type ScaleCityResidents } from "../pac
 // M5.5's look made Balanced frames three to six times dearer in software, and
 // one city's file grew to 25 minutes on an AMD EPYC 7763, past the perf
 // limit's share again (issue #739). So the frame time in each band at
-// Balanced has a file of its own, scale-checkpoints-<residents>-balanced.spec.ts,
-// which opens the city again and writes
-// test-results/scale-checkpoints-<residents>-balanced.json. On the
+// Balanced got a file of its own, which opens the city again. On the
 // development container the Balanced bands were about half of a city's time,
 // and everything else, the street shot at Balanced in the traffic figures
 // included, the other half.
 //
-// The M5.5 close-out (M5.5-18, #671) measures High the same way, in
-// scale-checkpoints-<residents>-high.spec.ts, and both write each band's
-// passes, full-screen passes and render target memory beside its draw calls
-// and triangles, and the time from the first frame at Low to the preset's
-// switch.
+// The M5.5 close-out (M5.5-18, #671) measures High the same way, and both
+// write each band's passes, full-screen passes and render target memory
+// beside its draw calls and triangles, and the time from the first frame at
+// Low to the preset's switch.
+//
+// A Balanced or High file of all three bands grew to 21 minutes on CI, past
+// the perf limit's share again (issue #804): 30 frames of a band at
+// Balanced take 70 s on the development container and three minutes on a
+// slow runner. So each band at each preset has a file of its own,
+// scale-checkpoints-<residents>-<preset>-<band>.spec.ts, which opens the
+// city, switches the preset, measures its band alone (the city band after
+// settling the other two, as the 500 MB budget is held after the whole
+// tour), and writes
+// test-results/scale-checkpoints-<residents>-<preset>-<band>.json.
 //
 // In the perf project: CI runners have no GPU and draw in software, so the
 // figures are the runner's and only a gross regression fails. checkBands
@@ -85,11 +92,12 @@ const OPEN_TIMEOUT_MS = 900_000;
 const SAMPLE_MS = 20_000;
 
 let poses: ReturnType<typeof bandPoses> | null = null;
-/** The band poses, over the middle grid of the M1 scale city every scale city is built on. */
+/**
+ * The band poses, over the middle grid of the M1 scale city every scale city is built on, from the build the
+ * city files were made from: building it a second time for its grids took 23 s on the development container.
+ */
 function scalePoses(): ReturnType<typeof bandPoses> {
-  if (poses) return poses;
-  const { state, grids } = buildScaleCity();
-  return (poses = bandPoses(generateTerrain(state.seed), grids));
+  return (poses ??= bandPoses(generateTerrain(SCALE_SEED), scaleBaseGrids()));
 }
 
 /** Opens the scale city of `residents` at Low and waits for it to settle, in ms from the start of the opening until the page has it. */
@@ -216,25 +224,27 @@ export async function scaleCheckpoints(page: Page, testInfo: TestInfo, residents
 }
 
 /**
- * Frame time, draw calls, triangles, passes, render target memory and the tab's memory in each zoom band at
- * `preset` on the scale city of `residents`, with the page at `WAIT_VIEWPORT`, and how long the preset took to
- * switch on from Low once the city's first frame was up (M5.5-18, #671): the shaders it compiles while the page
- * keeps drawing at Low, as a player who picks it in the settings waits for them.
+ * Frame time, draw calls, triangles, passes, render target memory and the tab's memory in `band` at `preset` on
+ * the scale city of `residents`, with the page at `WAIT_VIEWPORT`, and how long the preset took to switch on from
+ * Low once the city's first frame was up (M5.5-18, #671): the shaders it compiles while the page keeps drawing at
+ * Low, as a player who picks it in the settings waits for them.
  */
-export async function scaleCheckpointsAt(page: Page, testInfo: TestInfo, residents: ScaleCityResidents, preset: "balanced" | "high"): Promise<void> {
+export async function scaleCheckpointsAt(page: Page, testInfo: TestInfo, residents: ScaleCityResidents, preset: "balanced" | "high", band: BandName): Promise<void> {
   const label = residents.toLocaleString("en");
   const name = preset === "high" ? "High" : "Balanced";
+  // Before the poses, which take their grids from the build this makes.
   const { bytes } = moneyScaleCityFile(residents);
-  const bands = scalePoses();
+  const poses = scalePoses();
   const openMs = await openScaleCity(page, residents, bytes);
   const switchMs = await page.evaluate(async (p) => {
     const t0 = performance.now();
     await (await window.cityCouncil.view).setPreset(p);
     return Math.round(performance.now() - t0);
   }, preset);
-  const measured: Record<string, BandReport> = await measureBands(page, testInfo, preset, bands, `scale city of ${label}`);
-  await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents, at ${name}`, `scale-checkpoints-${residents}-${preset}.json`, { openMs, switchMs, [preset]: measured });
-  bandFigures(`scale-checkpoints-${residents}-${preset}`, `scale city of ${label}, ${name}`, measured);
+  const measured: Record<string, BandReport> = await measureBands(page, testInfo, preset, poses, `scale city of ${label}`, band);
+  const file = `scale-checkpoints-${residents}-${preset}-${band}`;
+  await writeReport(testInfo, `M4-20 scale checkpoints, ${label} residents, at ${name}, ${band} band`, `${file}.json`, { openMs, switchMs, [preset]: measured });
+  bandFigures(file, `scale city of ${label}, ${name}, ${band} band`, measured);
   checkBands(measured);
 }
 

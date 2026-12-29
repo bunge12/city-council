@@ -35,6 +35,7 @@ import { ZoneLegend } from "./ZoneLegend";
 import { ZoneReadout } from "./ZoneReadout";
 import { InterchangeReadout } from "./InterchangeReadout";
 import { RoundaboutReadout } from "./RoundaboutReadout";
+import { JunctionToolReadout } from "./JunctionToolReadout";
 import { LandmarkReadout } from "./LandmarkReadout";
 
 /**
@@ -53,7 +54,7 @@ function refocus(id: PanelId): void {
 
 /** Turns key presses into shortcut actions. Speed keys send `SetSpeed`, like the buttons. */
 function useShortcuts(): void {
-  const { sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, roundaboutTool, planMode, undo } = useServices();
+  const { sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, roundaboutTool, junctionTool, planMode, undo } = useServices();
   const speed = useSim((s) => s?.speed ?? null);
   const lastRunning = useRef<Speed>(1);
   const current = useRef<Speed | null>(null);
@@ -128,6 +129,9 @@ function useShortcuts(): void {
         case "roundaboutTool":
           roundaboutTool.toggle();
           return;
+        case "junctionTool":
+          junctionTool.toggle();
+          return;
         case "planMode":
           planMode.toggle();
           return;
@@ -184,7 +188,7 @@ function useShortcuts(): void {
             refocus(top);
             return;
           }
-          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape() && !interchangeTool.escape() && !roundaboutTool.escape() && !planMode.escape()) roadTool.escape();
+          if (!routeTool.escape() && !editTool.escape() && !bulldozeTool.escape() && !gridTool.escape() && !zoneTool.escape() && !landmarkTool.escape() && !interchangeTool.escape() && !roundaboutTool.escape() && !junctionTool.escape() && !planMode.escape()) roadTool.escape();
           return;
         }
         case "undo":
@@ -194,7 +198,7 @@ function useShortcuts(): void {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, roundaboutTool, planMode, undo]);
+  }, [sendCommand, roadTool, gridTool, editTool, bulldozeTool, routeTool, zoneTool, landmarkTool, interchangeTool, roundaboutTool, junctionTool, planMode, undo]);
 }
 
 function Shell() {
@@ -240,6 +244,7 @@ function Shell() {
       <LandmarkReadout />
       <InterchangeReadout />
       <RoundaboutReadout />
+      <JunctionToolReadout />
       <BuildingReadout />
       <PlanItemReadout />
       <LandValueReadout />

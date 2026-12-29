@@ -109,6 +109,7 @@ import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zo
 import { InterchangeToolController } from "./tools/interchange-tool";
 import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
+import { JunctionToolController } from "./tools/junction-tool";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
 import { PlanDrafter } from "./tools/plan-mode";
 import { mountUi } from "./ui/App";
@@ -125,6 +126,7 @@ import {
   setLandValueHover,
   setInterchangeHover,
   setRoundaboutHover,
+  setJunctionHover,
   setLandmarkHover,
   setPanel,
   setPlanItemHover,
@@ -760,6 +762,14 @@ const roundaboutTool = new RoundaboutToolController({
   player: () => mirror.playerId,
   send: (type, payload) => sendCommand(type, payload),
 });
+// The traffic light tool (M5.7-20). Its figures move with the traffic as well as the roads.
+const junctionTool = new JunctionToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  version: () => cityVersion,
+  send: (payload) => sendCommand("SetJunction", payload),
+});
 // However the interchange or roundabout tool is left, a draft open is kept as a plan.
 useUi.subscribe((now, before) => {
   if (now.tool !== before.tool) interchangeTool.toolChanged(now.tool, before.tool);
@@ -849,6 +859,7 @@ const services: AppServices = {
   bulldozeTool,
   zoneTool,
   landmarkTool,
+  junctionTool,
   interchangeTool,
   roundaboutTool,
   planMode,
@@ -1585,6 +1596,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     if (roundaboutTool.active()) {
       if (hit) roundaboutTool.click(hit.x, hit.z);
+      return;
+    }
+    if (junctionTool.active()) {
+      if (hit) junctionTool.click(hit.x, hit.z);
       return;
     }
     if (landmarkTool.active()) {
@@ -2779,6 +2794,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["roundaboutHover"] = roundaboutHover?.kind ?? "";
     const roundaboutHandle = roundaboutTool.handle();
     document.body.dataset["roundaboutHandle"] = roundaboutHandle ? JSON.stringify({ x: roundaboutHandle.x, z: roundaboutHandle.z, value: roundaboutHandle.value, dx: roundaboutHandle.dx, dz: roundaboutHandle.dz }) : "";
+    // The traffic light tool: the junction under the pointer, and what each choice costs there.
+    const junctionHover = junctionTool.active() && cursor ? junctionTool.hover(cursor.x, cursor.z) : null;
+    setJunctionHover(junctionHover && pointerNow ? { x: pointerNow.x, y: pointerNow.y, hover: junctionHover } : null);
     // The road and grid tools: the cells the roads in flight would open, then those of the road drawn.
     const opening = [...(live?.ok ? [live] : []), ...(gridNow?.ok ? [gridNow] : [])];
     // What a click with the Plan switch on sent builds nothing, so it opens no cells and clears no lots.
@@ -2909,6 +2927,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     // The interchange draft's handles, which a drag moves along their roads.
     for (const h of interchangeHandles) shown.push({ shape: "ring", x: h.x, z: h.z, look: "node" });
+    if (junctionHover) shown.push({ shape: "ring", x: junctionHover.x, z: junctionHover.z, look: "node" });
     if (roundaboutHandle) shown.push({ shape: "ring", x: roundaboutHandle.x, z: roundaboutHandle.z, look: "node" });
     marks.show(shown, scale);
     // The outside connections, marked at every zoom.

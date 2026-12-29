@@ -42,6 +42,8 @@ const PAIR_NOT_GRID = "Parallel roads are not drawn by the grid tool";
 const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how far it reaches, click, then Confirm or press Enter. Alt draws the side free-hand.";
 const ROUNDABOUT_TITLE =
   "Roundabout (Shift U): point at a ground junction of three to five roads to see the ring that fits and the corner lots it takes. Click to draft it, drag its handle to change its size, pick its lanes, then build it or keep it as a plan.";
+const JUNCTION_TITLE =
+  "Traffic lights (Shift T): point at a junction to see how long its lights or yield signs hold a car up, and click to switch between them. Free, and Undo takes it back.";
 const INTERCHANGE_TITLE =
   "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
 const UPGRADE_TITLE =
@@ -143,7 +145,7 @@ function RoadCard({ type, picked, ready, onPick }: { type: RoadType; picked: boo
  * Small, Medium and Large tabs, which open on the type picked.
  */
 export function RoadTray() {
-  const { roadTool, gridTool, editTool, interchangeTool, roundaboutTool } = useServices();
+  const { roadTool, gridTool, editTool, interchangeTool, roundaboutTool, junctionTool } = useServices();
   const ready = useSim((s) => s !== null);
   const tool = useUi((s) => s.tool);
   const roadType = useUi((s) => s.roadType);
@@ -161,6 +163,7 @@ export function RoadTray() {
   const editing = tool === "upgrade";
   const interchanging = tool === "interchange";
   const ringing = tool === "roundabout";
+  const switching = tool === "junction";
   // The Parallel switch works with straight and curved drawing only, so it is off in continuous mode and in the grid (M5.6-10).
   const pairBlocked = gridding ? PAIR_NOT_GRID : active && roadMode === "continuous" ? PAIR_NOT_CONTINUOUS : null;
   const pairOn = pair && pairBlocked === null && active;
@@ -200,6 +203,10 @@ export function RoadTray() {
   const roundabout = () => {
     roundaboutTool.toggle();
     if (ringing) roadTool.toggle();
+  };
+  const junction = () => {
+    junctionTool.toggle();
+    if (switching) roadTool.toggle();
   };
   const grid = () => {
     gridTool.toggle();
@@ -300,6 +307,9 @@ export function RoadTray() {
               </button>
             </>
           )}
+          <button type="button" id="junction-tool" aria-pressed={switching} disabled={!ready} title={JUNCTION_TITLE} onClick={junction}>
+            Traffic lights <kbd>⇧T</kbd>
+          </button>
         </OptionRow>
         <OptionRow label="Snapping" id="guides">
           {GUIDES.map((g) => (

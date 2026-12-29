@@ -47,6 +47,7 @@
 
 import { attribute, cameraPosition, float, fract, fwidth, max, min, mix, positionLocal, sRGBTransferEOTF, step, uniform, vec3, vec4 } from "three/tsl";
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Object3D } from "three/webgpu";
+import { freeMesh } from "./free-mesh";
 import { stillGroup } from "./still";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, type ChunkCellShapes } from "@city-council/sim";
 import type { ZoomBand } from "../camera/zoom-band";
@@ -349,16 +350,14 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
     cityParts[c] = null;
     const old = chunks[c];
     if (!old) return;
-    old.mesh.removeFromParent();
-    old.mesh.geometry.dispose();
+    freeMesh(old.mesh);
     chunks[c] = null;
   }
 
   function clearGroup(g: number): void {
     const old = cityMeshes.get(g);
     if (!old) return;
-    old.removeFromParent();
-    old.geometry.dispose();
+    freeMesh(old);
     cityMeshes.delete(g);
   }
 

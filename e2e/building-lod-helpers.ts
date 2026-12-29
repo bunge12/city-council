@@ -1,6 +1,6 @@
 // Shared by the M2-13 building level of detail specs: building-lod.spec.ts
 // (the fixture city in all three bands), building-lod-scale.spec.ts and
-// building-lod-scale-balanced.spec.ts (frame time and memory on the scale
+// building-lod-scale-balanced-<band>.spec.ts (frame time and memory on the scale
 // city with buildings, at Low and at Balanced), building-lod-overlay.spec.ts
 // (the zoning overlay over it in the city band) and
 // building-lod-memory.spec.ts (flying a loop twice). Split up so CI can deal
@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { finishConstruction } from "./building-fixtures";
-import { buildingsDrawn, canvasShot, frames, openCity, settle } from "./helpers";
+import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
 import { BUILDINGS } from "../packages/client/src/render/config";
 import { CHUNKS_PER_SIDE, CHUNK_SIZE, buildScaleCity, generateTerrain, growScaleCity, heightAt, serialize, type Terrain } from "../packages/sim/src/index";
@@ -94,8 +94,12 @@ function scaleTown() {
   return { city, town, terrain, bands: bandPoses(terrain, city.grids), bytes: Buffer.from(serialize(city.state)) };
 }
 
+/** The zoom bands, nearest first. */
+export const BAND_NAMES = ["street", "district", "city"] as const;
+export type BandName = (typeof BAND_NAMES)[number];
+
 /** A camera pose in each zoom band. */
-export type BandPose = { band: string; position: Vec3; target: Vec3 };
+export type BandPose = { band: BandName; position: Vec3; target: Vec3 };
 
 /** A camera pose per zoom band, as in scale.spec.ts, over the middle grid of the M1 scale city, which every scale city is built on. */
 export function bandPoses(terrain: Terrain, grids: readonly { x: number; z: number }[]): BandPose[] {
@@ -165,40 +169,71 @@ export interface BandReport {
  * Frame time, draw calls, what each level of detail drew and the tab's
  * memory in each zoom band at one graphics preset, with a screenshot of
  * each. `checkBands` checks them, after the report is written.
+ *
+ * With `only`, a Balanced or High file of one band (issue #804), that band
+ * alone. For the city band the street and district bands are settled first
+ * and not measured, so its memory, which the 500 MB budget holds, is the
+ * tab's after the whole tour, as before the split.
  */
-export async function measureBands(page: Page, testInfo: TestInfo, preset: "low" | "balanced" | "high", poses?: readonly BandPose[], label = "scale city with buildings"): Promise<Record<string, BandReport>> {
-  const BANDS = poses ?? scaleCity().bands;
+export async function measureBands(
+  page: Page,
+  testInfo: TestInfo,
+  preset: "low" | "balanced" | "high",
+  poses?: readonly BandPose[],
+  label = "scale city with buildings",
+  only?: BandName,
+): Promise<Record<string, BandReport>> {
+  const all = poses ?? scaleCity().bands;
+  const last = only === undefined ? all.length - 1 : all.findIndex((p) => p.band === only);
+  if (last < 0) throw new Error(`no ${only} band pose`);
+  // Of one band alone, only the city band needs the tour before it: its memory is what the 500 MB budget holds.
+  const first = only === undefined || only === "city" ? 0 : last;
   await page.evaluate(async (p) => (await window.cityCouncil.view).setPreset(p), preset);
   expect(await page.evaluate(async () => (await window.cityCouncil.view).lighting().shadows)).toBe(preset !== "low");
   const bands: Record<string, BandReport> = {};
-  for (const { band, position, target } of BANDS) {
+  for (const [i, { band, position, target }] of all.entries()) {
+    if (i < first || i > last) continue;
     await poseAndSettle(page, position, target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
+    if (i < last) continue;
     const frameMs = Math.round((await frameTime(page, 30)) * 10) / 10;
     const drawn = await drawnNow(page);
-    const s = await stats(page);
     const f = await page.evaluate(async () => (await window.cityCouncil.view).frameFigures());
     const frame = { passes: f.passes, fullScreenPasses: f.fullScreenPasses, renderTargetMb: mb(f.renderTargetBytes), drawCalls: f.drawCalls, triangles: f.triangles };
-    // The heap leaves out typed-array storage, so the merged meshes' geometry is reported on its own.
-    const merged = { simpleMb: mb(s.mergedBytes.simple), boxMb: mb(s.mergedBytes.box), flatMb: mb(s.mergedBytes.flat) };
-    bands[band] = { frameMs, ...drawn, forms: s.forms, frame, memoryMb: { ...(await memory(page)), merged } };
-    await attachCanvas(page, testInfo, `${label}, ${band} band, ${preset}`);
+    // The rest needs no new frame, and with the page drawing each round trip waits behind one: 2 s or more at
+    // Balanced in software, 25 s a band on the development container (issue #804). The picture is the last frame.
+    await holdDrawing(page, true);
+    try {
+      const s = await stats(page);
+      // The heap leaves out typed-array storage, so the merged meshes' geometry is reported on its own.
+      const merged = { simpleMb: mb(s.mergedBytes.simple), boxMb: mb(s.mergedBytes.box), flatMb: mb(s.mergedBytes.flat) };
+      bands[band] = { frameMs, ...drawn, forms: s.forms, frame, memoryMb: { ...(await memory(page)), merged } };
+      await attachCanvas(page, testInfo, `${label}, ${band} band, ${preset}`);
+    } finally {
+      await holdDrawing(page, false);
+    }
   }
   return bands;
 }
 
-/** The far bands draw no building in full, the city band merges its blocks, and the tab stays inside the PRD's 500 MB. */
+/**
+ * The far bands draw no building in full, the city band merges its blocks, and the tab stays inside the PRD's
+ * 500 MB. Checks only the bands in `bands`: a Balanced or High file measures one band.
+ */
 export function checkBands(bands: Record<string, BandReport>): void {
+  const { district, city } = bands;
   // The far bands draw no building in full, and the city band one cheap mesh per chunk at most.
-  expect(bands["district"]?.forms?.full.buildings).toBe(0);
-  expect(bands["city"]?.forms?.full.buildings).toBe(0);
-  expect(bands["city"]?.forms?.simple.meshes).toBe(0);
-  expect(bands["city"]?.forms?.box.meshes).toBe(0);
-  // Flat blocks are merged by groups of chunks (issue #133): 36 meshes at most on the 12 km map.
-  expect(bands["city"]?.forms?.flat.meshes).toBeLessThanOrEqual(Math.ceil(CHUNKS_PER_SIDE / BUILDINGS.flatGroup) ** 2);
-  // The PRD budgets 500 MB for the tab at full size.
-  const m = bands["city"]?.memoryMb;
-  expect((m?.pageMb ?? 0) + (m?.workerMb ?? 0) + (m?.merged.simpleMb ?? 0) + (m?.merged.boxMb ?? 0) + (m?.merged.flatMb ?? 0)).toBeLessThan(500);
+  if (district) expect(district.forms?.full.buildings).toBe(0);
+  if (city) {
+    expect(city.forms?.full.buildings).toBe(0);
+    expect(city.forms?.simple.meshes).toBe(0);
+    expect(city.forms?.box.meshes).toBe(0);
+    // Flat blocks are merged by groups of chunks (issue #133): 36 meshes at most on the 12 km map.
+    expect(city.forms?.flat.meshes).toBeLessThanOrEqual(Math.ceil(CHUNKS_PER_SIDE / BUILDINGS.flatGroup) ** 2);
+  }
+  // The PRD budgets 500 MB for the tab at full size, held after the tour of all three bands.
+  const m = city?.memoryMb;
+  if (m) expect(m.pageMb + (m.workerMb ?? 0) + m.merged.simpleMb + m.merged.boxMb + m.merged.flatMb, "the tab's memory in the city band (MB)").toBeLessThan(500);
 }
 
 /** Each band's frame time and draw calls, for the perf run's table (issue #225). */

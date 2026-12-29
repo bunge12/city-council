@@ -61,6 +61,7 @@ import {
   type Node,
   type Object3D,
 } from "three/webgpu";
+import { freeMesh } from "./free-mesh";
 import { stillGroup } from "./still";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
 import { landmarkTypeId } from "../theme/theme";
@@ -1932,8 +1933,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const mesh = ch.mesh[form];
     if (!mesh) return;
     mergedBytes[form] -= Number(mesh.userData["bytes"] ?? 0);
-    mesh.removeFromParent();
-    mesh.geometry.dispose();
+    freeMesh(mesh);
     ch.mesh[form] = null;
   }
 
@@ -1944,8 +1944,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
     const mesh = group.mesh;
     if (!mesh) return;
     mergedBytes.flat -= Number(mesh.userData["bytes"] ?? 0);
-    mesh.removeFromParent();
-    mesh.geometry.dispose();
+    freeMesh(mesh);
     group.mesh = null;
   }
 

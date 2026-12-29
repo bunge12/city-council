@@ -8,6 +8,7 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import type { Terrain } from "@city-council/sim";
 import { PLAN_OUTLINES } from "./config";
+import { ShaderStands, freeMesh } from "./free-mesh";
 import { hazeLess } from "./sky";
 import { buildPlanGeometry, outlinesByChunk, outlinesKey, type PlanOutline } from "./plan-geometry";
 import type { PreviewArrays } from "./road-preview-geometry";
@@ -54,12 +55,12 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain, name = "pl
   /** The list shown last: the page hands the same one back while nothing under it changed. */
   let shown: readonly PlanOutline[] | null = null;
 
+  const stands = new ShaderStands();
   const drop = (chunk: number) => {
     const m = chunks.get(chunk);
     if (!m) return;
-    group.remove(m.lines, m.fill);
-    m.lines.geometry.dispose();
-    m.fill.geometry.dispose();
+    freeMesh(m.lines);
+    freeMesh(m.fill);
     chunks.delete(chunk);
   };
 
@@ -85,6 +86,8 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain, name = "pl
         const fill = make(built.fill, fillMaterial, 8.7, `plan fill ${chunk}`);
         const lines = make(built.lines, lineMaterial, 8.8, `plan outlines ${chunk}`);
         group.add(fill, lines);
+        // A chunk with no fill has a mesh with nothing to draw, and so no shader.
+        for (const mesh of [fill, lines]) if (mesh.geometry.index) stands.keep(mesh);
         chunks.set(chunk, { key, lines, fill, dashes: built.dashes });
       }
     },
@@ -99,6 +102,7 @@ export function createPlanLayer(scene: Scene, terrain: () => Terrain, name = "pl
     dispose() {
       shown = null;
       for (const chunk of [...chunks.keys()]) drop(chunk);
+      stands.dispose();
       scene.remove(group);
       lineMaterial.dispose();
       fillMaterial.dispose();

@@ -18,6 +18,7 @@ import { INITIAL_EDIT_TOOL, type EditPreview, type EditToolState } from "../tool
 import { INITIAL_GRID_TOOL, type GridToolState } from "../tools/grid-tool";
 import { INITIAL_INTERCHANGE_TOOL, type InterchangeHover, type InterchangeToolState } from "../tools/interchange-tool";
 import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState } from "../tools/roundabout-tool";
+import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionToolState } from "../tools/junction-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadPreview, type RoadToolState } from "../tools/road-tool";
@@ -31,7 +32,7 @@ import type { TrafficWay } from "../protocol/traffic-load";
 import type { Bottleneck } from "../protocol/bottlenecks";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, RoundaboutToolState, PlanModeState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -128,6 +129,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_LANDMARK_TOOL,
   ...INITIAL_INTERCHANGE_TOOL,
   ...INITIAL_ROUNDABOUT_TOOL,
+  ...INITIAL_JUNCTION_TOOL,
   ...INITIAL_PLAN_MODE,
 }));
 
@@ -432,6 +434,22 @@ export function setRoundaboutHover(hover: RoundaboutHoverReadout | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.hover === hover.hover) return;
   useRoundaboutHover.setState({ hover });
+}
+
+/** What the traffic light tool shows by the pointer (M5.7-20): the junction there and what each choice costs. */
+export interface JunctionHoverReadout {
+  x: number;
+  y: number;
+  hover: JunctionHover;
+}
+
+export const useJunctionHover = create<{ hover: JunctionHoverReadout | null }>(() => ({ hover: null }));
+
+export function setJunctionHover(hover: JunctionHoverReadout | null): void {
+  const current = useJunctionHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.hover === hover.hover) return;
+  useJunctionHover.setState({ hover });
 }
 
 export const useLandmarkHover = create<{ hover: LandmarkHoverReadout | null }>(() => ({ hover: null }));

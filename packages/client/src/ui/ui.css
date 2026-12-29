@@ -1349,6 +1349,12 @@ kbd {
 }
 
 
+/* As wide as the Action line at most: with the gap and Swap in it the last button goes on a line of its own, so the tray stays between the cards on a 1280 px window (M5.7-20). */
+.road-tray .road-tools .menu-buttons {
+  flex-wrap: wrap;
+  max-width: 404px;
+}
+
 #ui .road-tray .tray-options button {
   min-height: var(--control-height);
   white-space: nowrap;

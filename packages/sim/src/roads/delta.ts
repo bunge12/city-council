@@ -132,6 +132,8 @@ export function recordRoadChanges(net: RoadNetwork): void {
       markNodeAndList(net, rec, net.segA[id] ?? NONE);
       markNodeAndList(net, rec, net.segB[id] ?? NONE);
     },
+    // Its roads' rows go too: a copy prices the edges into the junction, and draws its lights or signs, from them.
+    nodeSwitched: (id) => markNodeAndList(net, rec, id),
   });
   recorders.set(net, rec);
 }
