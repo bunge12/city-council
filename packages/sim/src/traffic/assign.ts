@@ -1725,6 +1725,13 @@ export interface RouteRows {
   turnFirst: Int32Array;
   turnKind: Uint8Array;
   /**
+   * By way: `turnFirst[w] - first[to[w]]`, so the turn from way `w` onto
+   * way `v` is `turnBase[w] + v`. The search reads it as it reaches a node,
+   * in way order, rather than by the way in once the node is settled, which
+   * is a read far from the last (#1048).
+   */
+  turnBase: Int32Array;
+  /**
    * By node of the rows: the network's node it is. The rows have the
    * network's nodes, then a second node for each carriageway split in two,
    * whose ids the search's routes give as the node's own.
@@ -1820,8 +1827,13 @@ export function routeRowsOf(input: RouteGraph): RouteRows {
     const base = (turnFirst[w] ?? 0) - (first[n] ?? 0);
     for (let v = first[n] ?? 0; v < (first[n + 1] ?? 0); v++) turnKind[base + v] = turnAt(input, at, seg[w] ?? 0, seg[v] ?? 0);
   }
-  return { first, to, seg, edge, deadEnd, real, turnFirst, turnKind };
+  const turnBase = new Int32Array(ways);
+  for (let w = 0; w < ways; w++) turnBase[w] = (turnFirst[w] ?? 0) - (first[to[w] ?? 0] ?? 0);
+  return { first, to, seg, edge, deadEnd, real, turnFirst, turnKind, turnBase };
 }
+
+/** A node's `viaTurn` where it was reached over no way, a start: none of its ways out pays a turn. */
+const NO_TURN_BASE = 0x7fffffff;
 
 /** No turn costs: every turn free, as before M5.7-13. */
 const NO_TURNS = new Float64Array(0);
@@ -1859,6 +1871,8 @@ export class ZoneSearch {
   private viaDir: Uint8Array;
   /** By node: the way of the rows it was reached over, NONE at a start, whose turn onto each way out `go` adds (M5.7-13). */
   private viaWay: Int32Array;
+  /** By node: `RouteRows.turnBase` of `viaWay`, NO_TURN_BASE at a start, written only by a search with turns (#1048). */
+  private viaTurn: Int32Array;
   /** By node: the start its route leaves from, once `findRoots` has run. */
   private root: Int32Array;
   /** By node: twice the search number while queued, and one more once settled. */
@@ -1914,6 +1928,7 @@ export class ZoneSearch {
     this.parent = new Int32Array(nodes);
     this.viaDir = new Uint8Array(nodes);
     this.viaWay = new Int32Array(nodes);
+    this.viaTurn = new Int32Array(nodes);
     this.root = new Int32Array(nodes);
     this.mark = new Uint32Array(nodes);
     this.next = new Int32Array(nodes);
@@ -2096,6 +2111,7 @@ export class ZoneSearch {
     if (piece >= 0) this.onPiece[piece] = this.search;
     this.via[node] = NONE;
     this.viaWay[node] = NONE;
+    this.viaTurn[node] = NO_TURN_BASE;
     this.parent[node] = NONE;
     if (this.at < 0 || steps < this.at) {
       // An earlier start: the ring's window moves back to it, so what is in the ring goes to the far heap and comes back as the search reaches it.
@@ -2116,8 +2132,8 @@ export class ZoneSearch {
     const search = this.search;
     const seen = 2 * search;
     const settledMark = seen + 1;
-    const { time, via, parent, viaDir, viaWay, mark, head, full, next, prev, order, target } = this;
-    const { first, to, seg, edge, deadEnd, turnFirst } = rows;
+    const { time, via, parent, viaDir, viaWay, viaTurn, mark, head, full, next, prev, order, target } = this;
+    const { first, to, seg, edge, deadEnd, turnBase: turnBaseOf } = rows;
     const turns = turn.length > 0;
     let { settled, left, at, inRing } = this;
     while (left > 0 && (inRing > 0 || this.farSize > 0)) {
@@ -2155,10 +2171,10 @@ export class ZoneSearch {
       mark[node] = settledMark;
       order[settled++] = node;
       if (target[node] === search) left--;
-      const wayIn = viaWay[node] ?? NONE;
       // Where the turns onto this node's ways out start, less its first way: none from a start.
-      const turned = turns && wayIn !== NONE;
-      const turnBase = turned ? (turnFirst[wayIn] ?? 0) - (first[node] ?? 0) : 0;
+      // Every node settled here was started or reached in this search, so with turns its viaTurn is this search's.
+      const turnBase = turns ? (viaTurn[node] ?? NO_TURN_BASE) : NO_TURN_BASE;
+      const turned = turnBase !== NO_TURN_BASE;
       for (let w = first[node] ?? 0, end = first[node + 1] ?? 0; w < end; w++) {
         const n = to[w] ?? 0;
         const m = mark[n] ?? 0;
@@ -2170,6 +2186,7 @@ export class ZoneSearch {
           if (t > old || (t === old && s >= (via[n] ?? NONE))) continue;
           via[n] = s;
           viaWay[n] = w;
+          if (turns) viaTurn[n] = turnBaseOf[w] ?? 0;
           parent[n] = node;
           viaDir[n] = (edge[w] ?? 0) & 1;
           if (t === old) continue;
@@ -2188,6 +2205,7 @@ export class ZoneSearch {
         } else {
           via[n] = s;
           viaWay[n] = w;
+          if (turns) viaTurn[n] = turnBaseOf[w] ?? 0;
           parent[n] = node;
           viaDir[n] = (edge[w] ?? 0) & 1;
           if (deadEnd[n] === 1) {
