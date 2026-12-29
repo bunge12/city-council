@@ -6,7 +6,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../src/pops/pops";
 import { PERIODS, TRAFFIC_BALANCE, type Period } from "../src/traffic/balance";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, assignmentInput, passCosts, passOf, prepareAssignment, routePairs, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, passCosts, passOf, passTurns, prepareAssignment, routePairs, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
 import { CARS_PER_TRUCK, carsWorth, isRoadSegment } from "../src/traffic/traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
@@ -105,7 +105,7 @@ function passRoutes(from: AssignmentInput, k = 0): Map<string, number[]> {
     route: (o, d, _cars, _freight, local, node, group, arrive) => {
       routes.set(`${o}:${d}`, [...local.routeTo(node).segments, ...(group ? group.routeTo(arrive).segments : [])]);
     },
-  });
+  }, passTurns(work, k));
   return routes;
 }
 

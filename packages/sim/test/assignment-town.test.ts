@@ -6,7 +6,7 @@ import { isSegment } from "../src/roads/network";
 import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
-import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passCosts, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
+import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passCosts, passOf, passTurns, prepareAssignment, runAssignment } from "../src/traffic/assign";
 import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf } from "../src/traffic/trips";
 import { tradeOf } from "../src/traffic/trade";
 import { tradeIndex, tradeSample } from "../src/traffic/trade-figures";
@@ -372,6 +372,7 @@ describe("routing long trips by group (#478)", () => {
     const work = prepareAssignment(assignmentInput(state, [MORNING]));
     const { cars: pass } = passOf(work);
     const cost = passCosts(work);
+    const turn = passTurns(work);
     const expected = new Float64Array(pass.length);
     let near = 0;
     let long = 0;
@@ -391,7 +392,7 @@ describe("routing long trips by group (#478)", () => {
         else if (nearTrip(work, o, d)) near++;
         else long++;
         // Each segment in the direction the route drives it (#568): from the node before it.
-        const route = pairRoute(work, cost, o, d);
+        const route = pairRoute(work, cost, o, d, turn);
         route?.segments.forEach((seg, i) => {
           const e = 2 * seg + (route.nodes[i] === state.roads.segA[seg] ? 0 : 1);
           expected[e] = (expected[e] ?? 0) + c;
@@ -516,7 +517,7 @@ describe("routing long trips by group (#478)", () => {
     const north = state.connections.reduce((best, node, c) => (Math.hypot((r.nodeX[node] ?? 0) - STUB.x, (r.nodeZ[node] ?? 0) - STUB.z) < Math.hypot((r.nodeX[state.connections[best] ?? 0] ?? 0) - STUB.x, (r.nodeZ[state.connections[best] ?? 0] ?? 0) - STUB.z) ? c : best), 0);
     const d = OUTSIDE_DESTINATION + north;
     expect(nearTrip(work, o, d)).toBe(false);
-    const route = pairRoute(work, passCosts(work), o, d)?.segments ?? [];
+    const route = pairRoute(work, passCosts(work), o, d, passTurns(work))?.segments ?? [];
     expect(route.length).toBeGreaterThan(0);
     // Each segment follows the last, from one of the origin's joins to the connection's node.
     const joins = new Set(zoneJoins(work.zones, o).map((j) => j.node));

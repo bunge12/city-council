@@ -53,7 +53,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
 import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { assignmentInput, junctionDelays, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
+import { assignmentInput, junctionDelays, junctionTypeCodes, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, turnCosts, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { roadTypeOf } from "../roads/types";
 import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
@@ -143,6 +143,8 @@ export class AssignedRoutes {
   private readonly times: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES }, () => null);
   /** By pass and period, `pass * TRAFFIC_PERIODS + period`, the edges' prices. */
   private readonly costs: (Float64Array | null)[] = Array.from({ length: ROUTED_PASSES * P }, () => null);
+  /** By period, the turns' prices (M5.7-13): every kept pass prices them at the last pass's factors, as its junctions. */
+  private readonly turns: (Float64Array | null)[] = Array.from({ length: P }, () => null);
   /** The factors the last pass routed on (M5.7-11). Every kept pass prices its junctions with them: earlier passes' factors are not kept. */
   private readonly factors: Uint16Array;
   private readonly landed: boolean;
@@ -168,7 +170,7 @@ export class AssignedRoutes {
       typeSlots: net.types.typeSlots,
       typeNumber: net.types.typeNumber,
     };
-    this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net));
+    this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net), junctionTypeCodes(net));
     this.factors = state.traffic.routedFactor;
     this.landed = state.traffic.from >= 0;
   }
@@ -197,7 +199,12 @@ export class AssignedRoutes {
       cost = wayCosts(this.router, time, period, P, this.factors, period);
       this.costs[pass * P + period] = cost;
     }
-    const route = pairRoute(this.router, cost, origin, destination);
+    let turn = this.turns[period] ?? null;
+    if (turn === null) {
+      turn = turnCosts(this.router, this.factors, period);
+      this.turns[period] = turn;
+    }
+    const route = pairRoute(this.router, cost, origin, destination, turn);
     if (route === null) return null;
     return { nodes: Int32Array.from(route.nodes), segments: Int32Array.from(route.segments), seconds: route.steps * ROUTE_STEP };
   }
@@ -304,6 +311,8 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   };
   const oneWay = roadTypeOf(input, input.segType[segment] ?? 0)?.oneWay === true;
   const passes = routedPasses(state.traffic, period).reverse();
+  // The turns at the last pass's factors, as its junctions (M5.7-13).
+  const turns = turnCosts(work, state.traffic.routedFactor, period);
   for (const p of passes) {
     pass = p.pass;
     share = p.share;
@@ -335,7 +344,7 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
         const mark = (marks(local)[node] ?? 0) || (group !== null ? (marks(group)[arrive] ?? 0) : 0);
         if (mark !== 0) add(o, d, c, f, mark - 1);
       },
-    });
+    }, turns);
   }
   // By origin, then destination: the walk goes group by group.
   const order = [...entries.values()].sort((a, b) => a.o - b.o || a.d - b.d || a.dir - b.dir);

@@ -80,7 +80,7 @@ import { freeFlowTime } from "../roads/routing";
 import type { SimState } from "../state";
 import TIME from "../../balance/time.json" with { type: "json" };
 import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/jobs";
-import { PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { JUNCTION_TYPES, PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
 import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
@@ -88,7 +88,7 @@ import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type Tra
 import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
-import { turnAt } from "./turns";
+import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -390,6 +390,13 @@ export interface Router {
   zones: TrafficZones;
   /** By node of `rows`, a carriageway's second node included: the delay of the junction there. */
   delay: Float64Array;
+  /**
+   * By turn of `rows` (`RouteRows.turnFirst`), the seconds it adds at no
+   * load (M5.7-13): its junction's delay times the turn's factor less one,
+   * `junctions.turnFactor` in traffic.json. 0 for every turn where the
+   * router was given no junction types.
+   */
+  turnSeconds: Float64Array;
   /** By outside connection: the zone its node is in. */
   connectionZone: Int32Array;
   /** The group searches, and each zone's own. */
@@ -397,8 +404,12 @@ export interface Router {
   local: ZoneSearch;
 }
 
-/** A router over `graph`, whose zones are `zones` and junction delays `delay`. */
-export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array): Router {
+/**
+ * A router over `graph`, whose zones are `zones`, junction delays `delay`
+ * and junction types `types` (`junctionTypeCodes`), both by the network's
+ * node. With no types every turn is free, as before M5.7-13.
+ */
+export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array, types: Uint8Array = NO_TYPES): Router {
   const rows = routeRowsOf(graph);
   const { real } = rows;
   // A carriageway's second node is on its node's piece of road and has its junction.
@@ -409,6 +420,7 @@ export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64A
     rows,
     zones,
     delay: Float64Array.from(real, (node) => delay[node] ?? 0),
+    turnSeconds: turnSecondsOf(graph, rows, delay, types),
     connectionZone: Int32Array.from(graph.connections, (node) => (node >= 0 ? trafficZoneAt(graph.nodeX[node] ?? 0, graph.nodeZ[node] ?? 0) : NO_ZONE)),
     search: new ZoneSearch(real, piece),
     local: new ZoneSearch(real, piece),
@@ -441,7 +453,9 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   const table = built?.table ?? tripsOf(input, zones, trade ?? undefined);
   const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
-  const delay = junctionDelays(input as unknown as RoadNetwork);
+  // Each node's junction type is worked out once, for its delay and its turns.
+  const types = junctionTypeCodes(input as unknown as RoadNetwork);
+  const delay = delaysOfTypes(types);
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
   const ownFirst = new Int32Array(TRAFFIC_ZONES + 1);
@@ -491,7 +505,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     spill: new Uint16Array(input.volume.length),
   };
   return {
-    ...routerOf(input, zones, delay),
+    ...routerOf(input, zones, delay, types),
     input,
     table,
     trade,
@@ -500,6 +514,91 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     ownShare: Float64Array.from(share),
     output,
   };
+}
+
+/** By node of `net`: its junction's type, as its place in JUNCTION_TYPES, 0 (none) where there is none. */
+export function junctionTypeCodes(net: RoadNetwork): Uint8Array {
+  const nodes = net.nodeFlags.length;
+  const types = new Uint8Array(nodes);
+  for (let node = 0; node < nodes; node++) if (((net.nodeFlags[node] ?? 0) & NODE_ALIVE) !== 0) types[node] = JUNCTION_TYPES.indexOf(junctionTypeOf(net, node));
+  return types;
+}
+
+/** No junction types: every node none, so every turn free. */
+const NO_TYPES = new Uint8Array(0);
+
+/** By junction type's place in JUNCTION_TYPES, then turn kind (turns.ts): the factor less one, 0 for none and for the way back. */
+const TURN_EXTRA = JUNCTION_TYPES.map((type) => {
+  const extra = new Float64Array(4);
+  if (type === "none") return extra;
+  const { values } = TRAFFIC_BALANCE.junctions.turnFactor[type];
+  extra[TURN_STRAIGHT] = values.straight - 1;
+  extra[TURN_RIGHT] = values.right - 1;
+  extra[TURN_LEFT] = values.left - 1;
+  return extra;
+});
+
+/**
+ * By turn of `rows`: the seconds it adds at no load, its junction's delay
+ * times its factor less one (M5.7-13). The junction is the network node's,
+ * a carriageway's second node sharing it. A left from a one-way onto a
+ * one-way crosses no oncoming side, and takes the right's factor.
+ */
+function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, types: Uint8Array): Float64Array {
+  const seconds = new Float64Array(rows.turnKind.length);
+  if (types.length === 0) return seconds;
+  const { oneWay } = roadTypeFlags(graph);
+  const { first, to, seg, real, turnFirst, turnKind } = rows;
+  for (let w = 0; w < to.length; w++) {
+    const n = to[w] ?? 0;
+    const node = real[n] ?? 0;
+    const flat = delay[node] ?? 0;
+    if (flat === 0) continue;
+    const extra = TURN_EXTRA[types[node] ?? 0] as Float64Array;
+    const fromOneWay = oneWay[graph.segType[seg[w] ?? 0] ?? 0] === 1;
+    const base = (turnFirst[w] ?? 0) - (first[n] ?? 0);
+    for (let v = first[n] ?? 0; v < (first[n + 1] ?? 0); v++) {
+      let kind = turnKind[base + v] ?? TURN_BACK;
+      if (kind === TURN_LEFT && fromOneWay && oneWay[graph.segType[seg[v] ?? 0] ?? 0] === 1) kind = TURN_RIGHT;
+      seconds[base + v] = flat * (extra[kind] ?? 0);
+    }
+  }
+  return seconds;
+}
+
+/**
+ * By turn of `router.rows`: its cost in whole route steps, to the nearest,
+ * which may be none (M5.7-13). Its seconds at no load times its junction's
+ * factor in `factors`, by node and period as state keeps them, period
+ * `factorPeriod`'s, as `wayCosts` prices the junction's own delay: none, or
+ * a node past its end, reads 1. Empty where every turn is free, so the
+ * search adds nothing.
+ */
+export function turnCosts(router: Router, factors: Uint16Array = NO_FACTORS, factorPeriod = 0): Float64Array {
+  const { rows, turnSeconds } = router;
+  const { to, real, turnFirst } = rows;
+  let any = false;
+  const cost = new Float64Array(turnSeconds.length);
+  for (let w = 0; w < to.length; w++) {
+    const start = turnFirst[w] ?? 0;
+    const end = turnFirst[w + 1] ?? 0;
+    let factor = 0;
+    for (let t = start; t < end; t++) {
+      const seconds = turnSeconds[t] ?? 0;
+      if (seconds === 0) continue;
+      if (factor === 0) factor = factorAt(factors, real[to[w] ?? 0] ?? 0, P, factorPeriod);
+      const steps = startSteps(seconds * factor);
+      cost[t] = steps;
+      if (steps > 0) any = true;
+    }
+  }
+  return any ? cost : NO_TURNS;
+}
+
+/** By node: the delay of the junction of type `types` (`junctionTypeCodes`) there, 0 where there is none. */
+function delaysOfTypes(types: Uint8Array): Float64Array {
+  const seconds = JUNCTION_TYPES.map((type) => junctionDelaySeconds(type));
+  return Float64Array.from(types, (type) => seconds[type] ?? 0);
 }
 
 /** By node of `net`: the delay of the junction there, 0 where there is none. */
@@ -555,6 +654,11 @@ const NO_FACTORS = new Uint16Array(0);
 export function passCosts(work: AssignmentWork, k = 0): Float64Array {
   const { input } = work;
   return wayCosts(work, input.time, k, input.periods.length, input.junctionFactor, input.periods[k] ?? 0);
+}
+
+/** The turns' costs the pass of the `k`th period `work` routes searches on (M5.7-13): at the junctions' factors as the job started, as `passCosts`. */
+export function passTurns(work: AssignmentWork, k = 0): Float64Array {
+  return turnCosts(work, work.input.junctionFactor, work.input.periods[k] ?? 0);
 }
 
 /** The zone destination `d` is in: its own, or for an outside connection the zone its node is in. */
@@ -748,10 +852,10 @@ export interface PairWalker {
 
 /**
  * Walks every pair of zones with trips in `period`, routed on `cost`
- * (`wayCosts`), group by group as `assignPeriod` describes. A pair no route
- * joins is not told.
+ * (`wayCosts`) and `turn` (`turnCosts`), group by group as `assignPeriod`
+ * describes. A pair no route joins is not told.
  */
-export function routePairs(work: AssignmentWork, period: number, cost: Float64Array, walker: PairWalker): void {
+export function routePairs(work: AssignmentWork, period: number, cost: Float64Array, walker: PairWalker, turn: Float64Array = NO_TURNS): void {
   const { input, zones, search, local } = work;
   const space = OUTSIDE_DESTINATION + input.connections.length;
   const scratch = { cars: new Float64Array(space), freight: new Float64Array(space) };
@@ -771,7 +875,7 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
     if (anyLong) {
       beginGroup(work, search, g);
       for (const row of rows) for (let k = 0; k < row.to.length; k++) if (row.near[k] === 0) search.aimAt(input, zones, row.to[k] ?? 0);
-      search.go(work.rows, cost);
+      search.go(work.rows, cost, turn);
       search.findRoots();
       walker.searched?.(search);
       for (const row of rows) {
@@ -801,7 +905,7 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
         if (near[k] === 1) local.aimAt(input, zones, d);
         else if (leave[k] !== NONE) local.aim(leave[k] ?? NONE);
       }
-      local.go(work.rows, cost);
+      local.go(work.rows, cost, turn);
       walker.searched?.(local);
       for (let k = 0; k < to.length; k++) {
         const d = to[k] ?? 0;
@@ -823,7 +927,7 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
       local.begin();
       local.startFrom(zones, o);
       for (let k = 0; k < to.length; k++) if (near[k] === 2) local.aimAt(input, zones, to[k] ?? 0);
-      local.go(work.rows, cost);
+      local.go(work.rows, cost, turn);
       walker.searched?.(local);
       for (let k = 0; k < to.length; k++) {
         if (near[k] !== 2) continue;
@@ -841,7 +945,7 @@ export function routePairs(work: AssignmentWork, period: number, cost: Float64Ar
     if (node === NONE || row.to.length === 0) continue;
     startAtConnection(local, node);
     for (const d of row.to) if (d < OUTSIDE_DESTINATION) local.aimAt(input, zones, d);
-    local.go(work.rows, cost);
+    local.go(work.rows, cost, turn);
     walker.searched?.(local);
     for (let k = 0; k < row.to.length; k++) {
       const d = row.to[k] ?? 0;
@@ -886,6 +990,8 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
   // By zone, into the output's figures for this period, `zone * n + k`, at the end.
   const congested = new Float64Array(TRAFFIC_ZONES);
   const free = new Float64Array(TRAFFIC_ZONES);
+  // The turns at free flow, for the freight's time on the same route at free-flow times.
+  const freeTurn = turnCosts(work);
   routePairs(work, period, passCosts(work, k), {
     inside: (o, vehicles, freight) => {
       const cars = carsWorth(vehicles, freight);
@@ -910,7 +1016,7 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
       group?.load(arrive, cars, freight);
       if (freight === 0) return;
       const atTimes = local.stepsTo(node) + (group ? group.stepsTo(arrive) : 0);
-      const atFree = local.freeStepsTo(node, segFree, work.delay) + (group ? group.freeStepsTo(arrive, segFree, work.delay) : 0);
+      const atFree = local.freeStepsTo(node, segFree, work.delay, work.rows, freeTurn) + (group ? group.freeStepsTo(arrive, segFree, work.delay, work.rows, freeTurn) : 0);
       // The zone that ships it and the zone that receives it, each where it is a zone (M5.7-07).
       if (o < TRAFFIC_ZONES) {
         congested[o] = (congested[o] ?? 0) + freight * atTimes;
@@ -922,7 +1028,7 @@ export function passOf(work: AssignmentWork, k = 0): { cars: Float64Array; freig
       }
     },
     done: (search) => search.carry(pass, passFreight),
-  });
+  }, passTurns(work, k));
   const toSeconds = ROUTE_STEP / CAR_UNITS;
   for (let z = 0; z < TRAFFIC_ZONES; z++) {
     work.output.freightCongested[z * n + k] = (congested[z] ?? 0) * toSeconds;
@@ -976,9 +1082,10 @@ export interface PairRoute {
  * zone, or OUTSIDE_DESTINATION plus a connection) are given on `cost`
  * (`wayCosts`), by the rules `routePairs` walks them by. Null for a trip
  * inside one zone, which goes on the zone's own streets, and for a pair no
- * route joins. Uses `router`'s searches.
+ * route joins. `turn` is each turn's cost (`turnCosts`). Uses `router`'s
+ * searches.
  */
-export function pairRoute(router: Router, cost: Float64Array, origin: number, destination: number): PairRoute | null {
+export function pairRoute(router: Router, cost: Float64Array, origin: number, destination: number, turn: Float64Array = NO_TURNS): PairRoute | null {
   const { graph, zones, search, local, rows } = router;
   if (destination === origin) return null;
   if (origin >= OUTSIDE_DESTINATION) {
@@ -987,7 +1094,7 @@ export function pairRoute(router: Router, cost: Float64Array, origin: number, de
     if (start === NONE || destination >= OUTSIDE_DESTINATION) return null;
     startAtConnection(local, start);
     local.aimAt(graph, zones, destination);
-    local.go(rows, cost);
+    local.go(rows, cost, turn);
     const node = arrivalNode(local, zones, graph, destination);
     return node === NONE ? null : { ...local.routeTo(node), steps: local.stepsTo(node) };
   }
@@ -995,14 +1102,14 @@ export function pairRoute(router: Router, cost: Float64Array, origin: number, de
     local.begin();
     local.startFrom(zones, origin);
     local.aimAt(graph, zones, destination);
-    local.go(rows, cost);
+    local.go(rows, cost, turn);
     const node = arrivalNode(local, zones, graph, destination);
     return node === NONE ? null : { ...local.routeTo(node), steps: local.stepsTo(node) };
   };
   if (nearTrip(router, origin, destination)) return alone();
   beginGroup(router, search, groupOf(origin));
   search.aimAt(graph, zones, destination);
-  search.go(rows, cost);
+  search.go(rows, cost, turn);
   search.findRoots();
   const arrive = arrivalNode(search, zones, graph, destination);
   if (arrive === NONE) return null;
@@ -1010,7 +1117,7 @@ export function pairRoute(router: Router, cost: Float64Array, origin: number, de
   local.begin();
   local.startFrom(zones, origin);
   local.aim(leave);
-  local.go(rows, cost);
+  local.go(rows, cost, turn);
   if (!local.reached(leave)) return alone();
   const first = local.routeTo(leave);
   const then = search.routeTo(arrive);
@@ -1807,12 +1914,15 @@ export class ZoneSearch {
    * Route steps to settled `node` along the route the last search found, at
    * free-flow times: the start time of the start it leaves from, then each
    * edge's `segFree` seconds plus the delay of the junction it enters, to
-   * the nearest step as `wayCosts` prices them. Infinity if not reached.
-   * Worked out once a node a search, so routes sharing a stem walk it once.
+   * the nearest step as `wayCosts` prices them, and each turn's `freeTurn`
+   * steps on `rows` (`turnCosts` at no load, M5.7-13), none where it is
+   * empty. Infinity if not reached. Worked out once a node a search, so
+   * routes sharing a stem walk it once.
    */
-  freeStepsTo(node: number, segFree: Float64Array, delay: Float64Array): number {
+  freeStepsTo(node: number, segFree: Float64Array, delay: Float64Array, rows?: RouteRows, freeTurn: Float64Array = NO_TURNS): number {
     if (!this.reached(node)) return Infinity;
-    const { via, parent, freeAt, freeMark, climb } = this;
+    const { via, viaWay, parent, freeAt, freeMark, climb } = this;
+    const turns = rows !== undefined && freeTurn.length > 0;
     const search = this.search;
     let n = node;
     while (freeMark[n] !== search) {
@@ -1828,6 +1938,10 @@ export class ZoneSearch {
     while (climb.length > 0) {
       const c = climb.pop() as number;
       t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[c] ?? 0));
+      // The turn at the node it was reached from, by the way that node was reached over: none from a start.
+      const p = parent[c] ?? NONE;
+      const wayIn = turns ? (viaWay[p] ?? NONE) : NONE;
+      if (wayIn !== NONE && rows) t += freeTurn[(rows.turnFirst[wayIn] ?? 0) + (viaWay[c] ?? 0) - (rows.first[p] ?? 0)] ?? 0;
       freeAt[c] = t;
       freeMark[c] = search;
     }

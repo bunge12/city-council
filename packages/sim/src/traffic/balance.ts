@@ -38,6 +38,10 @@ export type JunctionType = (typeof JUNCTION_TYPES)[number];
 export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout"] as const;
 export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
+/** The kinds of turn that take a factor (M5.7-13): the way back, at a dead end, takes none. */
+export const TURN_FACTOR_KINDS = ["straight", "right", "left"] as const;
+export type TurnFactorKind = (typeof TURN_FACTOR_KINDS)[number];
+
 /** The chain's rates a job (M5.7-06): raw materials a plant job makes and a factory job takes, goods a factory job makes and a shop job takes. */
 export const CHAIN_RATES = ["plantMakes", "factoryTakes", "factoryMakes", "shopTakes"] as const;
 export type ChainRate = (typeof CHAIN_RATES)[number];
@@ -132,6 +136,13 @@ export interface TrafficBalance {
      * flat past the last (`loadFactor` in junction-load.ts).
      */
     loadFactor: Sourced & { loads: number[]; factors: number[] };
+    /**
+     * The factor on a junction's delay, at its load, for each kind of turn
+     * through it (M5.7-13, turns.ts): a turn costs the delay times its
+     * factor less one, on top of the delay every way into the junction
+     * already pays. At least 1, so no turn costs less than nothing.
+     */
+    turnFactor: Record<DelayedJunction, SourcedValues<TurnFactorKind>>;
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -356,7 +367,13 @@ function junctionProblems(j: Record<string, unknown>): string[] {
     errors.push(...unknownKeys(delays, DELAYED_JUNCTIONS, "junctions.delaySeconds"));
   }
   errors.push(...loadFactorProblems(j["loadFactor"]));
-  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor"], "junctions"));
+  const turns = j["turnFactor"];
+  if (!isRecord(turns)) errors.push("junctions.turnFactor is missing");
+  else {
+    for (const type of DELAYED_JUNCTIONS) errors.push(...valuesProblems(turns[type], TURN_FACTOR_KINDS, { min: 1 }, `junctions.turnFactor.${type}`));
+    errors.push(...unknownKeys(turns, DELAYED_JUNCTIONS, "junctions.turnFactor"));
+  }
+  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor", "turnFactor"], "junctions"));
   return errors;
 }
 
