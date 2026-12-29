@@ -2,8 +2,11 @@
 // under the pointer, the items picked and the plan compared in the store,
 // and which plans this viewer hides, kept in this browser by city.
 import { describe, expect, it } from "vitest";
-import { createPlans, type PlanView } from "@city-council/sim";
+import { Scene } from "three/webgpu";
+import { createPlans, generateTerrain, type PlanView } from "@city-council/sim";
 import type { PlanOutline } from "../src/render/plan-geometry";
+import { createPlanLayer } from "../src/render/plan-layer";
+import { watchMeshes } from "./unfreed";
 import { planItemAt } from "../src/render/plan-geometry";
 import { HIDDEN_PLANS_KEY, HiddenPlans } from "../src/ui/hidden-plans";
 import { INITIAL_PLAN_MODE, PlanDrafter, type PlanModeState } from "../src/tools/plan-mode";
@@ -21,6 +24,20 @@ const road = (item: number, plan: number, ax: number, az: number, bx: number, bz
 });
 
 const lot = (item: number, plan: number, corners: number[]): PlanOutline => ({ item, plan, kind: "removeBuilding", look: "remove", chunk: 0, quad: null, width: 0, raise: { a: 0, b: 0 }, corners });
+
+describe("the plan layer", () => {
+  it("frees a chunk's outlines when its items change (#1032)", () => {
+    const terrain = generateTerrain(1);
+    const scene = new Scene();
+    const layer = createPlanLayer(scene, () => terrain);
+    layer.show([road(0, 1, 100, 100, 200, 100)]);
+    const old = watchMeshes(scene);
+    layer.show([road(0, 1, 100, 100, 200, 100), road(1, 1, 100, 130, 200, 130)]);
+    // The dashes and the fill.
+    expect(old()).toEqual({ left: 2, unfreed: [] });
+    layer.dispose();
+  });
+});
 
 describe("planItemAt", () => {
   const outlines = [road(0, 1, 0, 0, 100, 0), road(1, 1, 0, 30, 100, 30), road(2, 2, 0, 10, 100, 10), lot(3, 1, [200, 0, 220, 0, 220, 20, 200, 20])];

@@ -25,6 +25,7 @@ import { PROP_STRIDE, buildOutlineChunk, buildRoadChunk, buildStreetChunk, chunk
 import { createRoadLayer } from "../src/render/road-meshes";
 import { pickSegment, type PickView } from "../src/tools/pick-segment";
 import { shortcutFor } from "../src/ui/shortcuts";
+import { watchMeshes } from "./unfreed";
 
 const SEED = 2026;
 const terrain = generateTerrain(SEED);
@@ -213,10 +214,37 @@ describe("the underground view's roads", () => {
     expect(layer.pending()).toBe(0);
     expect(meshes("road outlines").length).toBeGreaterThan(0);
     // Off again: the kerbs are freed.
+    const kerbs = watchMeshes(scene);
     layer.setUnderground(false);
     layer.setBand("street", 100);
     expect(group("road surfaces").visible).toBe(true);
     expect(meshes("road outlines")).toHaveLength(0);
+    expect(kerbs().left).toBeGreaterThan(0);
+    expect(kerbs().unfreed).toEqual([]);
+    layer.dispose();
+  });
+
+  it("frees every road and sidewalk mesh a rebuild replaces (#1032)", () => {
+    const scene = new Scene();
+    const layer = createRoadLayer(terrain, scene);
+    layer.show(net);
+    layer.setBand("street", 100);
+    layer.update(4300, Z, Infinity);
+    const names = (name: string) => (scene.getObjectByName(name) as Group).children.length;
+    expect(names("sidewalks")).toBeGreaterThan(0);
+    const replaced = watchMeshes(scene);
+    layer.show(net);
+    layer.update(4300, Z, Infinity);
+    expect(replaced().left).toBeGreaterThan(0);
+    expect(replaced().unfreed).toEqual([]);
+    // With every mesh gone, one stand-in per material still holds its shader, and draws nothing.
+    const before = names("sidewalks");
+    layer.show(createState(SEED + 1).roads);
+    const [stand, ...rest] = (scene.getObjectByName("sidewalks") as Group).children as Mesh[];
+    expect(before).toBeGreaterThan(1);
+    expect(rest).toHaveLength(0);
+    expect(stand?.name).toBe("warm-up sidewalks");
+    expect(Array.from(stand?.geometry.getAttribute("position").array ?? [1]).every((v) => v === 0)).toBe(true);
     layer.dispose();
   });
 });

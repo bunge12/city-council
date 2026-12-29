@@ -9,6 +9,7 @@ import { createCellLayer, type CellSource } from "../src/render/cell-meshes";
 import { BUDGET_SCALE } from "../src/render/config";
 import { OVERLAYS, colouringOf, toggledOverlay } from "../src/ui/overlays";
 import { SHORTCUTS } from "../src/ui/shortcuts";
+import { watchMeshes } from "./unfreed";
 
 const rgb = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 const light = (hex: number) => {
@@ -128,10 +129,13 @@ describe("the budget overlay on the zoning overlay's meshes", () => {
     layer.update(camera, Infinity);
     expect(layer.stats()).toMatchObject({ zoned: 6, totalRebuilt: ALL });
 
+    // One mesh for the chunk and one for its group in the city band.
+    const old = watchMeshes(scene);
     // The budget colouring builds the chunk again, with the four cells under buildings, and every chunk that had no mesh.
     layer.setColouring("budget");
     layer.update(camera, Infinity);
     expect(layer.stats()).toMatchObject({ colouring: "budget", zoned: 10, pending: 0, totalRebuilt: 2 * ALL });
+    expect(old()).toEqual({ left: 2, unfreed: [] });
     const [mesh] = meshes(scene, "cells ");
     if (!mesh) throw new Error("no chunk mesh");
     const fill = fillOf(mesh);
