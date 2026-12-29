@@ -12,7 +12,7 @@ import { homeRoom } from "../packages/sim/src/index";
 // fixture city with every building type: the same district in all three
 // bands, screenshotted, at Balanced and at Low, and the top bar's population
 // and room. The scale city's numbers are in building-lod-scale.spec.ts,
-// building-lod-scale-balanced.spec.ts, building-lod-overlay.spec.ts and
+// building-lod-scale-balanced-<band>.spec.ts, building-lod-overlay.spec.ts and
 // building-lod-memory.spec.ts, in the perf project (issue #225), which does
 // not gate a merge: the forms each band draws and the population figure are held
 // here instead.
