@@ -73,7 +73,7 @@
 // rule 6).
 
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
-import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
+import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NODE_CHOICE, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { carriagewaysOf } from "../roads/carriageways";
 import { SPLIT_NONE, roadTypeFlags, roadTypesOf, type HasRoadTypes } from "../roads/types";
 import { freeFlowTime } from "../roads/routing";
@@ -86,7 +86,7 @@ import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWo
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
-import { addJunctionLoad, factorAt, packFactor, writeJunctionFactors, type JunctionRoads } from "./junction-load";
+import { addJunctionLoad, factorAt, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 
@@ -437,6 +437,8 @@ export interface AssignmentWork extends Router {
   ownFirst: Int32Array;
   ownSeg: Int32Array;
   ownShare: Float64Array;
+  /** By node: its junction's type (`junctionTypeCodes`). */
+  types: Uint8Array;
   output: AssignmentOutput;
 }
 
@@ -512,6 +514,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     ownFirst,
     ownSeg: Int32Array.from(own),
     ownShare: Float64Array.from(share),
+    types,
     output,
   };
 }
@@ -810,7 +813,7 @@ export function factorPeriod(work: AssignmentWork, k: number): void {
   const { input, output } = work;
   const n = input.periods.length;
   const volume = output.volume;
-  writeJunctionFactors(input as unknown as JunctionRoads, input.periods[k] ?? 0, (seg, dir) => volume[figureIndex(seg, k, dir, n)] ?? 0, output.junctionFactor, n, k);
+  writeJunctionFactors(input as unknown as JunctionRoads, work.types, input.periods[k] ?? 0, (seg, dir) => volume[figureIndex(seg, k, dir, n)] ?? 0, output.junctionFactor, n, k);
 }
 
 /**
@@ -1352,6 +1355,17 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     ...factorsLanded(old, output, changedNodes(state.roads, old.stamp, start)),
     spill,
   };
+  // A junction the player has switched may have been the other type when the job started (M5.7-20).
+  refactorJunctions(state, chosenJunctions(state.roads), false);
+}
+
+/** The nodes where the player has picked lights or yield signs (M5.7-20), ascending. */
+function chosenJunctions(net: RoadNetwork): number[] {
+  const nodes: number[] = [];
+  const { nodeFlags } = net;
+  const choice = NODE_CHOICE;
+  for (let node = 0; node < nodeFlags.length; node++) if (((nodeFlags[node] as number) & choice) !== 0) nodes.push(node);
+  return nodes;
 }
 
 /**

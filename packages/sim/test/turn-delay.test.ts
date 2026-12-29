@@ -105,7 +105,7 @@ function freeSteps(state: SimState, from: number, to: number, turns: boolean, lo
   local.begin();
   local.start(from, 0);
   local.aim(to);
-  const factors = new Uint16Array(net.nodeFlags.length * P).fill(packFactor(loadFactor(load)));
+  const factors = new Uint16Array(net.nodeFlags.length * P).fill(packFactor(loadFactor("signals", load)));
   local.go(rows, wayCosts(router, time, 0, 1, factors, MORNING), turnCosts(router, factors, MORNING));
   return local.stepsTo(to);
 }

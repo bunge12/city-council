@@ -1,7 +1,7 @@
 // Undo (issue 14): each player takes back their own road and zoning
 // changes, newest first, while the result still makes sense.
 //
-// Every BuildRoad, BuildRoadGrid, BulldozeRoad and UpgradeRoad that applies leaves an undo
+// Every BuildRoad, BuildRoadGrid, BulldozeRoad, UpgradeRoad and SetJunction that applies leaves an undo
 // record: the journal of network changes it made (roads/network.ts), tied to
 // its log entry, with the zoning of any road it took away for good
 // (zoning/zone-undo.ts). Every ZoneCells leaves one too, holding what each
@@ -75,6 +75,9 @@ import {
   halfSpan,
   NETWORK_PATH,
   NETWORK_ROAD,
+  NODE_CHOICE,
+  NODE_SIGNALS,
+  NODE_YIELDS,
   NONE,
   NO_TIER,
   SEG_ALIVE,
@@ -182,6 +185,7 @@ export function undoPrice(state: SimState, indices: readonly number[]): number {
 export const UNDO_STEPS = ROAD_BUILD.undoSteps;
 
 const NOTHING = "Nothing to undo";
+const SWITCHED = "Cannot undo: someone has changed or removed that junction since";
 const CHANGED = "Cannot undo: someone has changed or removed that road since";
 const JOINED = "Cannot undo: another road now joins one of its junctions";
 const IN_THE_WAY = "Cannot undo: a road built since is in the way";
@@ -660,6 +664,11 @@ function rehearse(net: RoadNetwork, terrain: Terrain, ops: readonly NetworkOp[])
         segs.set(op.id, back);
         break;
       }
+      case "switch":
+        // Only a SetJunction writes one, alone in its record, so the network itself is what the rehearsal has.
+        // A node id is reused once its node is gone for good: the same junction stands in the same place.
+        if (!isNode(net, op.id) || net.nodeX[op.id] !== op.x || net.nodeZ[op.id] !== op.z || ((net.nodeFlags[op.id] ?? 0) & NODE_CHOICE) !== op.to) return SWITCHED;
+        break;
     }
   }
   return highwayProblem(net, segs, segAt);
@@ -812,6 +821,8 @@ function isOp(value: unknown): boolean {
       return isRow(value["row"]) && isId(value["atA"]) && isId(value["atB"]) && ["ax", "az", "bx", "bz"].every((k) => isNumber(value[k]));
     case "restyle":
       return isRoadType(value["from"]) && isRoadType(value["to"]) && typeof value["reverse"] === "boolean" && isId(value["a"]) && isId(value["b"]);
+    case "switch":
+      return [value["from"], value["to"]].every((c) => c === 0 || c === NODE_SIGNALS || c === NODE_YIELDS) && isNumber(value["x"]) && isNumber(value["z"]);
     default:
       return false;
   }

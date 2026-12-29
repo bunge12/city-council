@@ -298,6 +298,11 @@ function watched(net: RoadNetwork): TravelTimes {
         countSegment(made, seg, -1);
         refreshEnds(made, seg);
       },
+      // Lights for yield signs or back (M5.7-20): another delay at the junction, so another table, as for a change of roads.
+      nodeSwitched: (node) => {
+        made.touched = true;
+        refreshDelay(made, node);
+      },
     });
     const { segFlags } = net;
     for (let seg = 0; seg < segFlags.length; seg++) if (((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0) countSegment(made, seg, 1);

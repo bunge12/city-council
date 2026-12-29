@@ -28,6 +28,8 @@ import { grantFor, payloadTypeLock } from "./progression/milestones";
 import { bulldozeRoad, upgradeRoad } from "./roads/edit";
 import { CreateRoadType, DeleteRoadType } from "./roads/type-commands";
 import { endJournal, startJournal, type NetworkOp } from "./roads/network";
+import { planSetJunction, setJunction } from "./roads/junctions";
+import { refactorJunctions } from "./traffic/junction-load";
 import { endTrafficWatch, startTrafficWatch } from "./traffic/traffic";
 import { SPEEDS, type SimState, type Speed } from "./state";
 import { terrainOf } from "./terrain/cache";
@@ -284,6 +286,25 @@ const BulldozeRoad = roadCommand(previewBulldozeRoad, (state, plan) => bulldozeR
 const UpgradeRoad = roadCommand(previewUpgradeRoad, (state, plan) => upgradeRoad(state.roads, terrainOf(state.seed), plan));
 
 /**
+ * Switches the junction at node `payload.node`, which stands at `payload.x`
+ * and `payload.z`, to `payload.type`: "signals"
+ * for traffic lights or "priority" for yield signs (M5.7-20,
+ * roads/junctions.ts). Refused where the roads make no junction that can
+ * have either. Free, with an undo record like a road command's, so Undo
+ * after it does not take back the road built before it.
+ */
+const SetJunction: CommandDef = {
+  validate: (state, command) => {
+    const plan = planSetJunction(state.roads, command.payload);
+    return plan.ok ? null : plan.reason;
+  },
+  apply: (state, command) => {
+    const plan = planSetJunction(state.roads, command.payload);
+    if (plan.ok) undoable(state, command, 0, 0, () => setJunction(state.roads, plan.node, plan.type));
+  },
+};
+
+/**
  * Takes back the sender's newest road, zoning or plan command that has not
  * been undone, and the money it moved. It carries no target, so the payload is
  * ignored. See undo.ts.
@@ -467,6 +488,7 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   BuildRoadPair,
   BulldozeRoad,
   UpgradeRoad,
+  SetJunction,
   Undo,
   ZoneCells,
   BulldozeBuilding,
@@ -666,7 +688,7 @@ export function applyPending(state: SimState): DroppedCommand[] {
       if (reason === null) def.apply(state, command);
     }
     endTravelWatch(state, reason === null);
-    endTrafficWatch(state, reason === null);
+    refactorJunctions(state, endTrafficWatch(state, reason === null));
     if (reason !== null) {
       dropped.push({ seq: command.seq, playerId: command.playerId, type: command.type, reason });
     } else {

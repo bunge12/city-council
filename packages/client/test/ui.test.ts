@@ -128,7 +128,10 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("KeyJ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "highwayOneWay" });
     expect(shortcutFor(press("KeyX", { shiftKey: false }))).toEqual({ kind: "roadType", type: "avenue" });
     expect(shortcutFor(press("KeyZ", { shiftKey: true }))).toEqual({ kind: "roadType", type: "street" });
-    expect(shortcutFor(press("KeyT", { shiftKey: true }))).toEqual({ kind: "drawMode", mode: "straight" });
+    expect(shortcutFor(press("KeyY", { shiftKey: true }))).toEqual({ kind: "drawMode", mode: "curved" });
+    // Shift T is the traffic light tool's (M5.7-20); T alone still draws straight roads.
+    expect(shortcutFor(press("KeyT", { shiftKey: true }))).toEqual({ kind: "junctionTool" });
+    expect(shortcutFor(press("KeyT"))).toEqual({ kind: "drawMode", mode: "straight" });
     // Shift R is the road builder's (M5.6-07); R alone is still the road tool.
     expect(shortcutFor(press("KeyR", { shiftKey: true }))).toEqual({ kind: "toggleBuilder" });
     expect(shortcutFor(press("KeyR"))).toEqual({ kind: "roadTool" });
