@@ -2485,7 +2485,21 @@ Opening each city in Node, reading the bytes and building the derived data: 4.7,
 
 `pnpm soak` on the EPYC 7763 held every source in its first run but the idle steps, 3 of 34,080 over the tick where 2 are allowed, and passed on its second. #1014 tracks the idle steps on slow runners. Its idle steps' 99th percentile was 12 to 13 ms (10 ms as M5.6 closed, on a Xeon 8573C), and the heap ended the hour at 181 MB (177 MB). The rest of `pnpm bench` is within a tenth of M5.6's close on the same CPU but for the grower with ten buildings a tick, 0.9 to 1.5 ms of its 5 ms share. Two figures stand out that M5.7 did not move: the trumpet's draft takes 10.8 to 15.1 ms of its 16 ms frame, since rises on 18 and 21 December before M5.7's first change, and `previewPlan` on 200 items, which is reported and not held, takes about 180 ms against its 20 ms, as it did before.
 
-{{FRAMES}}
+The scale checkpoints on the three scale cities, at each preset, from one perf run on `main` at 3713249 (run 52629519422), on GitHub's runners drawing in software at 1280 x 720, as at M5.6. The street band now has trucks, trailers and containers, and queues on any road over capacity. Since the perf files were split by band and preset (#804), the scale cities' Low figures cover the city band only. Low's street and district bands are held by the frame budgets check on the scale town at 1080p: 307 draw calls and 0.35M triangles, and 274 and 0.54M, against 500 and 1M.
+
+| Draw calls, triangles | 50,000 | 200,000 | 500,000 | Budget |
+| --- | --- | --- | --- | --- |
+| Low, city band | 943, 0.28M | 955, 0.32M | 971, 0.36M | 1,000, 1M |
+| Balanced, street band | 750, 2.69M | 902, 2.50M | 895, 2.39M | 1,500, 3M |
+| Balanced, district band | 388, 1.23M | 390, 1.22M | 383, 1.18M | 1,500, 3M |
+| Balanced, city band | 952, 0.28M | 964, 0.32M | 980, 0.36M | 1,500, 3M |
+| High, street band | 1,155, 4.43M | 1,375, 4.39M | 1,364, 4.16M | 2,000, 5M |
+| High, district band | 618, 1.99M | 639, 2.19M | 635, 2.09M | 2,000, 5M |
+| High, city band | 968, 0.28M | 980, 0.32M | 996, 0.36M | 2,000, 5M |
+
+Every figure is inside its budget. The closest are Low's city band, 943 to 971 draw calls of 1,000, as at M5.5 and M5.6, and the Balanced street band on the 50,000 city, 2.69M triangles of 3M. The street band is back near M5.5's figures (629 to 866 draw calls and 1.98M to 2.65M triangles at Balanced). M5.6's run read about a third of that, which was never traced, so the jump from M5.6 is not M5.7's trucks and yards alone. Frame times in software say nothing about a GPU and are left out, as before.
+
+The tab's memory in the city band after the tour of all three bands, the page's heap and the sim worker's with the merged building meshes, was 220 to 229 MB, 262 to 273 MB and 308 to 318 MB on the three cities, against the 500 MB budget. The page's heap alone was 140 to 188 MB and the worker's 71 to 79 MB (141 to 184 MB and 71 to 78 MB at M5.6). Render target memory was 31.3, 175 and 219 MB at Low, Balanced and High, as before. The cities opened in the browser in 10.2 to 27.7 s, the slowest on an EPYC 7763 runner, inside the 30 s target, and switching from Low took 5.0 to 13.2 s.
 
 `pnpm balance` against the run before M5.7 is under "The M5.7 balance pass" above.
 
