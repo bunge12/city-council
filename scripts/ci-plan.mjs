@@ -43,7 +43,7 @@ const read = (path) => readFileSync(join(rootDir, path), "utf8");
 // and its runners to MAIN_WALKTHROUGH_RUNNERS, and change this number. A
 // milestone between two others has a fractional number, as M5.5 has: ids
 // and file names write its dot as a dash (`milestoneId`).
-export const NEWEST_MILESTONE = 5.6;
+export const NEWEST_MILESTONE = 5.7;
 
 /** A milestone as runner ids write it: `5` for M5, `5-5` for M5.5. */
 export const milestoneId = (milestone) => String(milestone).replace(".", "-");
@@ -76,6 +76,10 @@ export const WALKTHROUGHS = [
   // 2.5 minutes on WebGL 2 and 9.1 on software WebGPU on a 4-core container: the WebGL 2 figure doubled for the
   // slowest runners. WebGPU stays one test: doubled, it is inside its 26-minute limit.
   { milestone: 5.6, spec: "m5-6-walkthrough.spec.ts", webgpu: "M5.6 walkthrough on WebGPU", webgl: "M5.6 walkthrough on WebGL", webglMinutes: 5 },
+  // M5.7 (#961): four towns, game days stepped on each, a preset changed, a reload and a version 52 save. 1.9
+  // minutes on WebGL 2 and 7.9 on software WebGPU on a 4-core container: the WebGL 2 figure doubled for the slowest
+  // runners. WebGPU stays one test: doubled, it is inside its 26-minute limit.
+  { milestone: 5.7, spec: "m5-7-walkthrough.spec.ts", webgpu: "M5.7 walkthrough on WebGPU", webgl: "M5.7 walkthrough on WebGL", webglMinutes: 4 },
 ];
 
 /** A runner's minutes when it names none, the e2e job's limit before #558. */
@@ -158,6 +162,11 @@ const MAIN_WALKTHROUGH_RUNNERS = [
   // with the clock held, reloads, and opens a version 50 save. Each backend on a runner of its own, with M5.5's limits.
   { id: "walkthrough-m5-6-webgpu", milestone: 5.6, backends: ["webgpu"], timeout: 80, limit: 68 },
   { id: "walkthrough-m5-6-webgl", milestone: 5.6, backends: ["webgl"], timeout: 80, limit: 68 },
+  // The M5.7 walkthrough (#961) opens the trade town, the traffic overlay's town, the industry town and a version 52
+  // save, steps game days on each with the clock held, changes preset once and reloads. Each backend on a runner of
+  // its own, with M5.6's limits.
+  { id: "walkthrough-m5-7-webgpu", milestone: 5.7, backends: ["webgpu"], timeout: 80, limit: 68 },
+  { id: "walkthrough-m5-7-webgl", milestone: 5.7, backends: ["webgl"], timeout: 80, limit: 68 },
 ];
 
 /** A title as a regular expression that matches only it. Playwright's -g ignores case. */
