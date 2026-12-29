@@ -87,7 +87,7 @@ for (const spec of options.sets) applySet(spec);
 const sim = await import("../../src/index");
 const { CITIES, Player, SEED } = await import("./cities");
 const { freightDelay, overCapacityShare, topLoad } = await import("./traffic-figures");
-const { BUILDING_TYPES, CHARGE_LINES, DEMAND_BARS, averageCommute, ECONOMY, LEDGER_LINES, LINE, SCALE_TREASURY, TAX_LINES, TIME_BALANCE, buildingIdLimit, buildingOnSlot, buildingTaxPerYear, createState, creditMilestones, fundCity, homeRoom, isAbandoned, isBuilding, isLandmark, isMonthStart, isVacant, milestonesReached, MORNING_PEAK, step, yearDays, ZONING_BALANCE } = sim;
+const { BUILDING_TYPES, buildingImportCut, CHARGE_LINES, LOAD_UNITS, tradeIndex, DEMAND_BARS, averageCommute, ECONOMY, LEDGER_LINES, LINE, SCALE_TREASURY, TAX_LINES, TIME_BALANCE, buildingIdLimit, buildingOnSlot, buildingTaxPerYear, createState, creditMilestones, fundCity, homeRoom, isAbandoned, isBuilding, isLandmark, isMonthStart, isVacant, milestonesReached, MORNING_PEAK, step, yearDays, ZONING_BALANCE } = sim;
 type SimState = import("../../src/index").SimState;
 
 const city: City | undefined = CITIES.find((c) => c.name === options.city);
@@ -140,6 +140,29 @@ function builtShare(state: SimState, zone: string, density: number): number {
 }
 
 const pad = (value: string | number, width: number): string => String(value).padStart(width);
+
+type TradeGoodName = "materials" | "goods";
+type TradeFlowName = "need" | "made" | "local" | "supplied" | "imported" | "exported" | "unmet" | "unsold";
+
+/** The city's figure `flow` of `good` from the last daily balance, in truck loads a day, 0 before the first. */
+function tradeLoads(state: SimState, good: TradeGoodName, flow: TradeFlowName): number {
+  return (state.traffic.tradeTotals[tradeIndex(0, good, flow)] ?? 0) / LOAD_UNITS;
+}
+
+/** Of what the city's takers of `good` needed, the percent that came from outside or that nothing met, as the statistics history keeps it, or - with no need. */
+function outsidePercent(state: SimState, good: TradeGoodName): string {
+  const need = tradeLoads(state, good, "need");
+  if (!(need > 0)) return "-";
+  return `${Math.round((100 * (tradeLoads(state, good, "imported") + tradeLoads(state, good, "unmet"))) / need)}%`;
+}
+
+/** What the imports take from every building's tax a year, at the year's end (`buildingImportCut`). */
+function importCutPerYear(state: SimState): number {
+  const b = state.buildings;
+  let sum = 0;
+  for (let id = 0; id < buildingIdLimit(b); id++) if (isBuilding(b, id)) sum += buildingImportCut(state, id);
+  return sum;
+}
 
 const state = createState(SEED);
 if (!city.onGrant) {
@@ -245,6 +268,22 @@ const yearLedger = new Float64Array(LEDGER_LINES.length);
 const at = (line: string): number => yearLedger[LINE[line as keyof typeof LINE]] ?? 0;
 const sumOf = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + at(line), 0);
 const moneyRows: string[] = [];
+const tradeRows: string[] = [];
+
+const TRADE: [string, number][] = [
+  ["Year", 4],
+  ["People", 7],
+  ["Mat need", 8],
+  ["Mat made", 8],
+  ["Mat imp", 7],
+  ["Mat exp", 7],
+  ["Goods need", 10],
+  ["Goods made", 10],
+  ["Goods imp", 9],
+  ["Goods exp", 9],
+  ["Unsold", 6],
+  ["Import cut", 10],
+];
 
 // The year the setup ran in counts as year 1: setting up takes a few ticks.
 for (let year = 1; year <= options.years; year++) {
@@ -325,6 +364,26 @@ for (let year = 1; year <= options.years; year++) {
   if (city.watch) row.push(`${Math.round(100 * builtShare(state, city.watch.zone, city.watch.density))}%`);
   console.log(row.map((value, k) => pad(value, COLUMNS[k]?.[1] ?? 0)).join(" "));
 
+  const loads = (good: TradeGoodName, flow: TradeFlowName) => Math.round(tradeLoads(state, good, flow));
+  tradeRows.push(
+    [
+      year,
+      people,
+      loads("materials", "need"),
+      loads("materials", "made"),
+      outsidePercent(state, "materials"),
+      loads("materials", "exported"),
+      loads("goods", "need"),
+      loads("goods", "made"),
+      outsidePercent(state, "goods"),
+      loads("goods", "exported"),
+      Math.round(tradeLoads(state, "materials", "unsold") + tradeLoads(state, "goods", "unsold")),
+      money(importCutPerYear(state)),
+    ]
+      .map((value, k) => pad(value, TRADE[k]?.[1] ?? 0))
+      .join(" "),
+  );
+
   const tax = sumOf(TAX_LINES);
   const upkeep = sumOf(["roadUpkeep", "buildingUpkeep"]);
   const repay = sumOf(["loanRepayments", "interest"]);
@@ -362,3 +421,8 @@ console.log("");
 console.log(`Money by game year${city.onGrant ? ", on the starting grant alone" : ", the funding the city was given taken off the treasury"}. Tax R to I, Charges and Grants are income; Build (construction, demolition and compensation), Roads and Bldgs (upkeep), Repay (loan repayments and interest) and Other (other city spending) are expenses. Net: tax less upkeep, repayments and other spending, so growth's one-off money is left out. Tax/res and Spend/res: tax, and upkeep with other spending, per resident at the year's end, or - under ${MIN_PEOPLE} people. Tax/cell: what private buildings pay a year a cell of lot by the density they were built under, today; Ratio: the same over density 1's. Milestone: how many are reached, and the day the first was.`);
 console.log(MONEY.map(([name, width]) => pad(name, width)).join(" "));
 for (const line of moneyRows) console.log(line);
+
+console.log("");
+console.log("Trade by game year, from the last daily balance at the year's end, in truck loads a day (M5.7-18). Need and made: what the city's takers needed and its makers made, raw materials (Mat) taken by factories and made by plants, goods taken by shops and made by factories. Imp: the percent of the need that came from outside, or that nothing met in a city cut off, as the statistics keep it. Exp: what left through an outside connection. Unsold: what nothing took in a zone cut off from the outside, both things together. Import cut: what the imports take from business tax a year at the year's end.");
+console.log(TRADE.map(([name, width]) => pad(name, width)).join(" "));
+for (const line of tradeRows) console.log(line);

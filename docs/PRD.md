@@ -2283,7 +2283,7 @@ A shortage costs money and never closes a building.
 
 So a city with no industry runs on imports and earns less, and a city with only industry lives off exports and its road to the outside.
 
-The cuts and the rates are new numbers in `economy.json` and `traffic.json`. They are placeholders until the balance runs set them.
+The cuts and the rates are new numbers in `economy.json` and `traffic.json`. They are placeholders. The balance runs (M5.7-18) set the shop cut to 0.2 and kept the rest; see "The M5.7 balance pass" below.
 
 #### Trucks
 
@@ -2371,6 +2371,38 @@ Decided on 15 December 2026, after play on a city of 900,000. Three things looke
 - Trucks the sim tracks one by one
 
 A freight depot the player places comes in M8, with the other placed buildings. Until then every industrial job makes freight at one rate, and warehouses and distribution centres are ordinary grown buildings.
+
+#### The M5.7 balance pass
+
+**The M5.7 balance pass** (M5.7-18, #960). It ran the ten-year balance runs and M5's traffic checks again with the chain, the trucks and the new traffic model in. Before means 2d55c2f, the commit that wrote the M5.7 spec. After means main once the traffic light switch (#1031) had landed, with the shop import cut at 0.2.
+
+`pnpm balance` now prints a trade table for each city, beside the population, traffic and money tables. For each year it gives the raw materials and goods the city needed and made, the percent of each need that came from outside (or that nothing met, in a city cut off), the loads exported, what nothing took, and what the imports take from business tax a year. A sixth standard city, `shops-only`, is the balanced town with its factory belt left unzoned. Every load of goods its shops sell comes in through the outside connection.
+
+At year 10:
+
+| City | People, before and after | Net a year, before and after | Imports take a year |
+| --- | --- | --- | --- |
+| `new-town` | 43,144 and 43,109 | $45M and $48M | $0.7M |
+| `homes` | 0 and 0 | -$12M and -$12M | 0 |
+| `balanced` | 64,549 and 64,567 | $49M and $44M | $8M |
+| `shops-only` | new | $7.3M | $35M |
+| `industry-lost` | 9,950 and 10,043 | $10M and $12M | under $0.1M |
+| `rezoned` | 141,098 and 142,513 | -$61M and -$67M | $7.3M |
+
+The checks:
+
+- *A city with no industry runs and earns less.* `shops-only` grows as `balanced` does, to the same people, and its shops lose a fifth of their sales to imports. It nets about $7M a year where `balanced` nets $44M. At the M5.7-14 cut of 0.3 it ran about $10M a year short from year 5, so the project owner lowered `importCut.shop` to 0.2: a city with no industry earns less but does not lose money. `importCut.factory` stays at 0.3, since no check asked for it to move.
+- *A city with only industry lives while its road to the outside does.* `trade-money.test.ts` holds it: a town with more industry than its shops need exports the rest and earns on all of it, and once the road out is cut it sells only what its own shops take and closes no building.
+- *A balanced city imports and exports little.* `balanced` imports about 20% of its raw materials and of its goods, and exports about 100 loads of materials and 80 of goods a day, a tenth of what it makes. Its makers and takers come within a tenth of each other. The rest is the balance's single round: a factory far from the plants imports while a plant far from the factories exports. Trying a shop rate of 0.09 loads a day, where the makers and takers of `balanced` would meet, cut its goods imports only to 17% and raised `new-town`'s from 1% to 12%, so `chain.perJob` stays as it was.
+- *No standard city that was in surplus ends in deficit.* None does. `balanced` nets a tenth less, about what the imports take. `rezoned` was in deficit from year 7 before M5.7 too.
+- *`industry-lost` is explained again.* In years 5 and 6, with its factories gone, its shops import every load of goods and the cut takes about $4M a year, so it runs about $1M a year short where it was about $1.5M up. It recovers once industry is zoned again in year 7. In years 1 to 4 and 8 to 10 it exports about 240 to 270 loads of goods a day.
+- *A town of density 1 has almost no road over capacity, a density 3 district on one avenue overloads it, and a bypass takes a visible share.* `traffic-balance.test.ts` still holds all three. On the commute town at density 3 the average commute climbs to about 2,420 s in 22 game days (2,370 before). The day after the bypass it drops to about 300 s. Then it climbs again, to about 640 s in a week and 1,150 s in 47 days. Both avenues stay over capacity, and junction delay and spill back now charge for that. The town also fills up again once the commute falls, from 27,800 commuting workers to 40,800. Before M5.7 it settled near 300 s.
+- *The average commute of a healthy city of 200,000.* The scale city settles at about 710 s with 0.03% of its road over capacity, where it was 654 s and 0.11%. That is 9% longer, from the junctions that now cost more as they load and the lefts. That stays in the range M5 set against the sim's own healthy city (see "The traffic tuning pass" under M5). From empty roads it takes about 50 game days to settle, because after the hold the blend adds only `blendFloor`, 4% of the gap, a pass.
+- *A roundabout costs a route less delay than the signals it replaced, and a large avenue carries more than the avenue it replaced.* `roundabouts.test.ts` and `more-road-types.test.ts` still hold both. Every junction type's curve multiplies its own seconds, and the roundabout's and the signals' curves are the same, so the order holds at any load.
+
+Numbers kept, and why: the junction curves and turn factors, since no standard city's junctions get near the loads where the curves bite and the commute town's checks hold; spill back's four figures, as Artur kept it (#954); the blend's half, hold and floor, since the floor's slow settling costs a city with empty roads, and a growing city still loads its new trips onto the roads within about a game month; the shift shares; and the industrial bar's `imports` weight of 60, under which `shops-only`'s industrial bar reads about 53 all ten years. `carsPerTruck` keeps its source (HCM, 2.0). The cadence of a game day stays: one assignment job a day, with the daily balance in it. Land value's congestion part and satisfaction's street congestion both start at a load of 0.8 and stay there. A truck is two cars of real road space, so a road busy with trucks reads as busier, and no standard city's fullest road passes 1.0 at the morning peak.
+
+Every placeholder M5.7 added keeps its flag, `importCut.shop` too. No source gives these numbers directly: `chain.perJob`, `importCut.factory`, `importCut.shop`, `periods.share` for the industry shifts, `blendHold`, `blendFloor`, `junctions.loadFactor` for each type, `junctions.turnFactor` for signals and priority, and the four `spillBack` figures.
 
 #### What it costs
 
