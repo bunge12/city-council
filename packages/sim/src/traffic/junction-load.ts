@@ -2,8 +2,8 @@
 // settles and queues").
 //
 // A junction's delay is its type's seconds (roads/junctions.ts) times a
-// factor that rises with the load entering it, by the curve `loadFactor` in
-// traffic.json: points joined by straight lines, 1 at no load and flat past
+// factor that rises with the load entering it, by its type's curve in
+// `loadFactor` in traffic.json (M5.7-20): points joined by straight lines, 1 at no load and flat past
 // the last point.
 //
 // The load entering a junction in a period is the cars' worth on every
@@ -25,25 +25,32 @@
 // routed on is kept beside it in `routedFactor`, for the routes the last
 // pass gave (routes.ts).
 //
+// A junction the player has switched between lights and yield signs (M5.7-20)
+// gets its factor from the volumes in state, at the switch and at every
+// landing after it (`refactorJunctions`): a job in flight when the player
+// switched it worked its factor out by the other type's curve.
+//
 // Only add, subtract, multiply, divide and compare (CLAUDE.md rule 6), in
 // segment id order, so every machine gets the same factor to the bit.
 
-import { NETWORK_ROAD, SEG_ALIVE, isNode } from "../roads/network";
+import { NETWORK_ROAD, NONE, SEG_ALIVE, isNode, nextSegmentAt, nodeIdLimit } from "../roads/network";
 import { roadTypesOf, type HasRoadTypes } from "../roads/types";
-import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { BACKWARD, FORWARD, TRAFFIC_PERIODS, directionLanes, type TrafficState } from "./traffic";
-import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
+import { JUNCTION_TYPES, PERIODS, TRAFFIC_BALANCE } from "./balance";
+import { BACKWARD, FORWARD, TRAFFIC_PERIODS, directionLanes, trafficCapacity, trafficHolds, trafficVolume, type TrafficState } from "./traffic";
+import { junctionDelaySeconds, junctionTypeOf, type JunctionChoice } from "../roads/junctions";
+import type { SimState } from "../state";
 import type { RoadNetwork } from "../roads/network";
 import type { JunctionType } from "./balance";
 
 /**
- * The factor on a junction's seconds at `load`, its volume over capacity
- * entering it: the curve's points joined by straight lines, 1 at no load and
+ * The factor on the seconds of a junction of type `type` at `load`, its
+ * volume over capacity entering it: 1 for none, and otherwise its curve's points joined by straight lines, 1 at no load and
  * the last point's factor past it. Read from the balance on each call, so a
  * test may change it.
  */
-export function loadFactor(load: number): number {
-  const { loads, factors } = TRAFFIC_BALANCE.junctions.loadFactor;
+export function loadFactor(type: JunctionType, load: number): number {
+  if (type === "none") return 1;
+  const { loads, factors } = TRAFFIC_BALANCE.junctions.loadFactor[type];
   if (!(load > 0)) return factors[0] ?? 1;
   for (let i = 1; i < loads.length; i++) {
     const hi = loads[i] as number;
@@ -110,20 +117,23 @@ export function junctionLoads(roads: JunctionRoads, period: number, volumeOf: (s
 
 /**
  * Writes the factor at each node of `roads` in period `period` into
- * `into`, at `node * stride + offset`: `loadFactor` of `junctionLoads`.
+ * `into`, at `node * stride + offset`: `loadFactor` of `junctionLoads`, by
+ * the node's type in `types`, its place in JUNCTION_TYPES.
  */
-export function writeJunctionFactors(roads: JunctionRoads, period: number, volumeOf: (seg: number, dir: number) => number, into: Float64Array, stride: number, offset: number): void {
+export function writeJunctionFactors(roads: JunctionRoads, types: Uint8Array, period: number, volumeOf: (seg: number, dir: number) => number, into: Float64Array, stride: number, offset: number): void {
   const load = junctionLoads(roads, period, volumeOf);
-  for (let node = 0; node < load.length; node++) into[node * stride + offset] = loadFactor(load[node] as number);
+  for (let node = 0; node < load.length; node++) into[node * stride + offset] = loadFactor(JUNCTION_TYPES[types[node] ?? 0] ?? "none", load[node] as number);
 }
 
 /**
  * Steps a factor of 1 is split into where state keeps it: a factor is kept
- * as the whole steps it is over 1, to the nearest, in 16 bits, so up to 17
- * (`packFactor`). A step is a 4,096th, a 270th of a second on a 15 s
- * signal: far under the route step of an eighth of a second (#477).
+ * as the whole steps it is over 1, to the nearest, in 16 bits, so up to
+ * almost 65 (`packFactor`). A step is a 1,024th, about a 70th of a second on
+ * a 15 s signal: far under the route step of an eighth of a second (#477).
+ * It was a 4,096th until snapshot version 60, when yield signs' curve went
+ * past the 17 that holds (M5.7-20).
  */
-export const FACTOR_STEPS = 4096;
+export const FACTOR_STEPS = 1024;
 
 /** The most a kept factor can be over 1, in steps. */
 const MOST_STEPS = 0xffff;
@@ -214,4 +224,71 @@ export function junctionDelayAt(state: { roads: RoadNetwork; traffic: Pick<Traff
   const flat = junctionDelaySeconds(type);
   const factor = factorAt(state.traffic.junctionFactor, node, TRAFFIC_PERIODS, period);
   return { type, flat, factor, seconds: flat * factor };
+}
+
+/**
+ * The load entering the junction at `node` in `period`, from the volumes in
+ * state: `junctionLoads` for one node. A road with no figures of its own,
+ * changed since they were worked out, counts for nothing on either side.
+ */
+export function junctionLoadAt(state: Readonly<Pick<SimState, "roads" | "traffic">>, node: number, period: number): number {
+  return junctionLoadOf(state.roads, node, period, (seg, dir) => (trafficHolds(state.traffic, seg) ? trafficVolume(state as SimState, seg, period, dir) : null));
+}
+
+/** `junctionLoadAt` over the volumes `volumeOf` gives a segment each way, null for one with no figures. */
+export function junctionLoadOf(net: RoadNetwork, node: number, period: number, volumeOf: (seg: number, dir: number) => number | null): number {
+  let volume = 0;
+  let capacity = 0;
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const dir = net.segB[seg] === node ? FORWARD : BACKWARD;
+    const cars = volumeOf(seg, dir);
+    if (cars === null) continue;
+    const room = trafficCapacity(net, seg, period, dir);
+    if (room === 0) continue;
+    volume += cars;
+    capacity += room;
+  }
+  return capacity > 0 ? volume / capacity : 0;
+}
+
+/**
+ * Works out both factors of the junctions `nodes` again from the volumes in
+ * state, by the types they have now, in every period (M5.7-20). In new
+ * arrays, since a host may still hold the old ones to find what changed.
+ * With `routed` false the factors the last pass routed on stay, as at a
+ * landing, whose pass did route on them.
+ */
+export function refactorJunctions(state: SimState, nodes: readonly number[], routed = true): void {
+  if (nodes.length === 0) return;
+  const { traffic } = state;
+  const size = Math.max(traffic.junctionFactor.length, nodeIdLimit(state.roads) * TRAFFIC_PERIODS);
+  const junctionFactor = new Uint16Array(size);
+  const routedFactor = new Uint16Array(size);
+  junctionFactor.set(traffic.junctionFactor);
+  routedFactor.set(traffic.routedFactor);
+  for (const node of nodes) {
+    const type = junctionTypeOf(state.roads, node);
+    for (let p = 0; p < TRAFFIC_PERIODS; p++) {
+      const i = node * TRAFFIC_PERIODS + p;
+      junctionFactor[i] = packFactor(loadFactor(type, junctionLoadAt(state, node, p)));
+      if (routed) routedFactor[i] = junctionFactor[i] as number;
+    }
+  }
+  state.traffic = { ...traffic, junctionFactor, routedFactor };
+}
+
+/** What a junction the player can switch has now, and the seconds each choice costs a car there. */
+export interface JunctionSwitch {
+  type: JunctionChoice;
+  seconds: Record<JunctionChoice, number>;
+}
+
+/** Both choices at the junction at `node` in `period`, at the traffic it carries now, or null where the player cannot switch it. */
+export function junctionSwitchAt(state: Readonly<Pick<SimState, "roads" | "traffic">>, node: number, period: number): JunctionSwitch | null {
+  const type = junctionTypeOf(state.roads, node);
+  if (type !== "signals" && type !== "priority") return null;
+  const load = junctionLoadAt(state, node, period);
+  const at = (choice: JunctionChoice): number => junctionDelaySeconds(choice) * loadFactor(choice, load);
+  return { type, seconds: { signals: at("signals"), priority: at("priority") } };
 }

@@ -56,7 +56,7 @@ describe("the junction under the pointer with the traffic overlay on (M5.7-11)",
     expect(junctionUnder(state, south, 5600, 1495, MORNING_PEAK)).toBeNull();
     // A landed factor of 2.5 in the morning, read in the morning only.
     const factors = new Uint16Array((centre + 1) * TRAFFIC_PERIODS);
-    factors[centre * TRAFFIC_PERIODS + MORNING_PEAK] = 1.5 * 4096;
+    factors[centre * TRAFFIC_PERIODS + MORNING_PEAK] = 1.5 * 1024;
     state.traffic = { ...state.traffic, junctionFactor: factors };
     expect(junctionUnder(state, east, 5605, 1200, MORNING_PEAK)?.delay).toEqual({ type: "signals", flat: SIGNALS, factor: 2.5, seconds: SIGNALS * 2.5 });
     expect(junctionUnder(state, east, 5605, 1200, 2)?.delay.factor).toBe(1);

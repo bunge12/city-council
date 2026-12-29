@@ -86,6 +86,19 @@ const NETWORK_COUNT = 3;
 export const NODE_ALIVE = 1;
 /** The player cannot remove this node, as at an outside connection. */
 export const NODE_FIXED = 2;
+/** The player put traffic lights on this junction, whatever the road types say (M5.7-20, roads/junctions.ts). */
+export const NODE_SIGNALS = 4;
+/** The player gave this junction yield signs. Never together with NODE_SIGNALS. */
+export const NODE_YIELDS = 8;
+/** The bits that hold the player's choice at a junction: neither where they made none. */
+export const NODE_CHOICE = NODE_SIGNALS | NODE_YIELDS;
+/**
+ * The player's choice here has changed at some time, undone since or not. A
+ * job in flight may have priced the junction as the other type, so its
+ * landing works these junctions out again (traffic/assign.ts). It stays
+ * until the node goes.
+ */
+export const NODE_SWITCHED = 16;
 
 /** Segment flags. */
 export const SEG_ALIVE = 1;
@@ -109,7 +122,7 @@ export interface RoadNetwork {
   nodeZ: Float64Array;
   /** Height in metres. */
   nodeHeight: Float64Array;
-  /** NODE_ALIVE, NODE_FIXED. */
+  /** NODE_ALIVE, NODE_FIXED, and the player's choice at a junction, NODE_SIGNALS or NODE_YIELDS, with NODE_SWITCHED. */
   nodeFlags: Uint8Array;
   /** First segment touching the node, or NONE. */
   nodeFirstSeg: Int32Array;
@@ -204,6 +217,8 @@ export interface NetworkObserver {
   nodeRemoving(id: number): void;
   segmentAdded(id: number): void;
   segmentRemoving(id: number): void;
+  /** After the player's choice at a junction changed (`setNodeChoice`). Its roads are as they were. */
+  nodeSwitched?(id: number): void;
 }
 
 // Observers by network object. Not state: a network loaded, cloned or
@@ -441,14 +456,16 @@ function sameAnchor(p: SegmentAnchor, q: SegmentAnchor): boolean {
  * Ids are reused, so an id written here may later name something else. A
  * removed segment therefore carries where its end nodes stood (`ax` to
  * `bz`), and a restyle the ends the segment had before it (`a`, `b`). Undo
- * refuses when they no longer match (M1 review, issue 80).
+ * refuses when they no longer match (M1 review, issue 80). A switched
+ * junction carries where it stands (`x`, `z`) for the same reason.
  */
 export type NetworkOp =
   | { op: "addNode"; id: number; grown: boolean }
   | { op: "removeNode"; id: number; x: number; z: number; height: number; flags: number }
   | { op: "addSeg"; id: number; grown: boolean; fresh: boolean; row: SegmentRow }
   | { op: "removeSeg"; id: number; row: SegmentRow; atA: number; atB: number; ax: number; az: number; bx: number; bz: number }
-  | { op: "restyle"; id: number; from: number; to: number; reverse: boolean; a: number; b: number };
+  | { op: "restyle"; id: number; from: number; to: number; reverse: boolean; a: number; b: number }
+  | { op: "switch"; id: number; from: number; to: number; x: number; z: number };
 
 // Open journals by network object. Only open while one command applies, so
 // never part of state.
@@ -691,6 +708,19 @@ export function removeNode(net: RoadNetwork, id: number): void {
   });
   for (const observer of observers.get(net) ?? []) observer.nodeRemoving(id);
   release(net, "nodeFree", NODE_ARRAYS, id);
+}
+
+/**
+ * Sets the player's choice at node `id`: NODE_SIGNALS, NODE_YIELDS, or 0 for
+ * none (M5.7-20). What the junction makes of it is `junctionTypeOf`'s rule.
+ */
+export function setNodeChoice(net: RoadNetwork, id: number, choice: number): void {
+  if (!isNode(net, id)) throw new RangeError(`node ${id} does not exist`);
+  if (choice !== 0 && choice !== NODE_SIGNALS && choice !== NODE_YIELDS) throw new RangeError(`bad junction choice ${choice}`);
+  const flags = net.nodeFlags[id] ?? 0;
+  journal(net, { op: "switch", id, from: flags & NODE_CHOICE, to: choice, x: net.nodeX[id] ?? 0, z: net.nodeZ[id] ?? 0 });
+  net.nodeFlags[id] = (flags & ~NODE_CHOICE) | choice | NODE_SWITCHED;
+  for (const observer of observers.get(net) ?? []) observer.nodeSwitched?.(id);
 }
 
 /** What a new segment is, besides its two nodes. */
@@ -1015,6 +1045,9 @@ export function reverseOps(net: RoadNetwork, ops: readonly NetworkOp[]): void {
       case "restyle":
         restyleSegment(net, op.id, op.from, op.reverse);
         break;
+      case "switch":
+        setNodeChoice(net, op.id, op.from);
+        break;
     }
   }
 }
@@ -1111,6 +1144,11 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
     checkFree(n.nodeFree, held.nodes, nodes, (id) => isNode(n, id)) ??
     checkFree(n.segFree, held.segs, segs, (id) => isSegment(n, id));
   if (freeProblem) return freeProblem;
+
+  for (let node = 0; node < nodes; node++) {
+    const flags = n.nodeFlags[node] ?? 0;
+    if ((flags & ~(NODE_ALIVE | NODE_FIXED | NODE_CHOICE | NODE_SWITCHED)) !== 0 || (flags & NODE_CHOICE) === NODE_CHOICE || ((flags & NODE_CHOICE) !== 0 && (flags & NODE_SWITCHED) === 0)) return `node ${node} has bad flags`;
+  }
 
   // Each live segment must be in both of its nodes' lists exactly once, and
   // the lists must hold nothing else. Walking with a step budget means a

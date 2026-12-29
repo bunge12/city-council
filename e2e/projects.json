@@ -208,6 +208,7 @@
     "terrain.spec.ts": 19,
     "tools-and-buildings.spec.ts": 196,
     "trade.spec.ts": 90,
+    "traffic-light-tool.spec.ts": 75,
     "traffic-overlay.spec.ts": 141,
     "two-tabs.spec.ts": 58,
     "ui-shell.spec.ts": 165,

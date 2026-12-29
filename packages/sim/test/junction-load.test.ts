@@ -29,20 +29,20 @@ const STREET = roadTypeIndex("street");
 const AVENUE = roadTypeIndex("avenue");
 const P = TRAFFIC_PERIODS;
 const MORNING = MORNING_PEAK;
-const CURVE = TRAFFIC_BALANCE.junctions.loadFactor;
+const CURVE = TRAFFIC_BALANCE.junctions.loadFactor.signals;
 const SIGNALS = TRAFFIC_BALANCE.junctions.delaySeconds.signals.value;
 const DAY = TIME.ticksPerDay;
 const START = TRAFFIC_BALANCE.assignment.startTick.value;
 
 describe("the factor on a junction's delay by its load (#953)", () => {
   it("is 1 at no load", () => {
-    expect(loadFactor(0)).toBe(1);
+    expect(loadFactor("signals", 0)).toBe(1);
     expect(CURVE.loads[0]).toBe(0);
     expect(CURVE.factors[0]).toBe(1);
   });
 
   it("is each point's factor at its load", () => {
-    CURVE.loads.forEach((load, i) => expect(loadFactor(load), `load ${load}`).toBe(CURVE.factors[i]));
+    CURVE.loads.forEach((load, i) => expect(loadFactor("signals", load), `load ${load}`).toBe(CURVE.factors[i]));
   });
 
   it("is on the straight line between two points", () => {
@@ -51,13 +51,13 @@ describe("the factor on a junction's delay by its load (#953)", () => {
       const hi = CURVE.loads[i] as number;
       const f0 = CURVE.factors[i - 1] as number;
       const f1 = CURVE.factors[i] as number;
-      expect(loadFactor((lo + hi) / 2)).toBeCloseTo((f0 + f1) / 2, 12);
-      expect(loadFactor(lo + (hi - lo) / 4)).toBeCloseTo(f0 + (f1 - f0) / 4, 12);
+      expect(loadFactor("signals", (lo + hi) / 2)).toBeCloseTo((f0 + f1) / 2, 12);
+      expect(loadFactor("signals", lo + (hi - lo) / 4)).toBeCloseTo(f0 + (f1 - f0) / 4, 12);
     }
     // Rising all the way: a busier junction never costs less.
     let last = 1;
     for (let load = 0; load <= 2; load += 0.01) {
-      const f = loadFactor(load);
+      const f = loadFactor("signals", load);
       expect(f).toBeGreaterThanOrEqual(last);
       last = f;
     }
@@ -66,11 +66,11 @@ describe("the factor on a junction's delay by its load (#953)", () => {
   it("stays at the last point's factor past it", () => {
     const top = CURVE.factors[CURVE.factors.length - 1] as number;
     const end = CURVE.loads[CURVE.loads.length - 1] as number;
-    expect(loadFactor(end + 0.01)).toBe(top);
-    expect(loadFactor(end * 3)).toBe(top);
+    expect(loadFactor("signals", end + 0.01)).toBe(top);
+    expect(loadFactor("signals", end * 3)).toBe(top);
   });
 
-  it("is kept in state in whole 4,096ths over 1, to the nearest, and read back exactly", () => {
+  it("is kept in state in whole 1,024ths over 1, to the nearest, and read back exactly", () => {
     expect(packFactor(1)).toBe(0);
     expect(packFactor(0.5)).toBe(0);
     expect(packFactor(1.5)).toBe(FACTOR_STEPS / 2);
@@ -85,7 +85,7 @@ describe("the factor on a junction's delay by its load (#953)", () => {
   });
 
   it("is a curve the balance check accepts, and one that starts above 1, falls, or has a load out of order is refused", () => {
-    const withCurve = (loads: number[], factors: number[]) => checkTrafficBalance({ ...TRAFFIC_JSON, junctions: { ...TRAFFIC_JSON.junctions, loadFactor: { ...TRAFFIC_JSON.junctions.loadFactor, loads, factors } } });
+    const withCurve = (loads: number[], factors: number[]) => checkTrafficBalance({ ...TRAFFIC_JSON, junctions: { ...TRAFFIC_JSON.junctions, loadFactor: { ...TRAFFIC_JSON.junctions.loadFactor, priority: { ...TRAFFIC_JSON.junctions.loadFactor.priority, loads, factors } } } });
     expect(withCurve([0, 1], [1, 2])).toEqual([]);
     expect(withCurve([0, 1], [1.5, 2]).join()).toMatch(/must start at 1/);
     expect(withCurve([0.1, 1], [1, 2]).join()).toMatch(/must start at 0/);
@@ -93,7 +93,7 @@ describe("the factor on a junction's delay by its load (#953)", () => {
     expect(withCurve([0, 1, 1], [1, 2, 3]).join()).toMatch(/must rise/);
     expect(withCurve([0], [1]).join()).toMatch(/two or more/);
     expect(withCurve([0, 1], [1]).join()).toMatch(/as many loads as factors/);
-    expect(withCurve([0, 1], [1, 17]).join()).toMatch(/at most 16/);
+    expect(withCurve([0, 1], [1, 65]).join()).toMatch(/at most 64/);
   });
 });
 

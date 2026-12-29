@@ -196,3 +196,9 @@ export const INTERCHANGE_TOOL = {
   /** How near a handle, in CSS pixels, a press grabs it rather than moving the camera: a little wider than the ring drawn. */
   handlePx: 18,
 } as const;
+
+/** The traffic light tool (M5.7-20). */
+export const JUNCTION_TOOL = {
+  /** The pointer picks the nearest junction no further than this, in metres: about across the largest one. */
+  reachMetres: 30,
+};

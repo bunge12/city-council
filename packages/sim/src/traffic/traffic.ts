@@ -575,6 +575,8 @@ export function isRoadSegment(net: RoadNetwork, seg: number): boolean {
 interface Watch {
   touched: Set<number>;
   nodes: Set<number>;
+  /** Junctions the player switched between lights and yield signs (M5.7-20). */
+  switched: Set<number>;
 }
 
 const watches = new DerivedCache<RoadNetwork, Watch>();
@@ -582,7 +584,7 @@ const watches = new DerivedCache<RoadNetwork, Watch>();
 function watched(net: RoadNetwork): Watch {
   let watch = watches.get(net);
   if (!watch) {
-    const w: Watch = { touched: new Set(), nodes: new Set() };
+    const w: Watch = { touched: new Set(), nodes: new Set(), switched: new Set() };
     const node = (id: number): void => void w.nodes.add(id);
     // Read as it is added and before it goes, while its ends are still its own.
     const touch = (id: number): void => {
@@ -590,7 +592,7 @@ function watched(net: RoadNetwork): Watch {
       node(net.segA[id] as number);
       node(net.segB[id] as number);
     };
-    observeNetwork(net, { nodeAdded: node, nodeRemoving: node, segmentAdded: touch, segmentRemoving: touch });
+    observeNetwork(net, { nodeAdded: node, nodeRemoving: node, segmentAdded: touch, segmentRemoving: touch, nodeSwitched: (id) => void w.switched.add(id) });
     watches.set(net, w);
     watch = w;
   }
@@ -602,14 +604,20 @@ export function startTrafficWatch(state: SimState): void {
   const watch = watched(state.roads);
   watch.touched.clear();
   watch.nodes.clear();
+  watch.switched.clear();
 }
 
 /**
  * After a command: if it applied, stamps every segment it touched with the
  * tick, on a new stamp array grown to the segment id limit. A command that
  * touched nothing, or was dropped, leaves the stamps as they were.
+ *
+ * A command that switched a junction (M5.7-20) stamps nothing, since its
+ * roads and their figures stand, but starts every period's blend again as a
+ * new road does, so traffic answers it in a few days. Returns the junctions
+ * switched, for `refactorJunctions`, which works out their new delays.
  */
-export function endTrafficWatch(state: SimState, applied: boolean): void {
+export function endTrafficWatch(state: SimState, applied: boolean): number[] {
   const watch = watched(state.roads);
   if (applied && watch.touched.size > 0) {
     const old = state.traffic.stamp;
@@ -619,8 +627,12 @@ export function endTrafficWatch(state: SimState, applied: boolean): void {
     // A road changed: every period's blend starts again (M5.7-10).
     state.traffic = { ...state.traffic, stamp, blendAge: new Float64Array(TRAFFIC_PERIODS), blendFrom: state.tick, ...factorsReset(state.traffic, watch.nodes) };
   }
+  const switched = applied ? [...watch.switched].sort((a, b) => a - b) : [];
+  if (switched.length > 0) state.traffic = { ...state.traffic, blendAge: new Float64Array(TRAFFIC_PERIODS), blendFrom: state.tick };
   watch.touched.clear();
   watch.nodes.clear();
+  watch.switched.clear();
+  return switched;
 }
 
 /**
