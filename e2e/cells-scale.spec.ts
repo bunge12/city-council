@@ -133,7 +133,11 @@ test("a 30,000 segment city with every cell zoned, overlay on, in each zoom band
   const start = Date.now();
   await page.locator("#view").focus();
   await page.keyboard.press("k");
-  await expect.poll(() => page.evaluate(() => document.body.dataset["zoningOverlay"])).toBe("true");
+  // The page writes the flag after the next frame, and the key waits behind the frame being drawn: two frames
+  // of the pan while the fill starts, up to 3.8 s each on a fast runner and twice that on an AMD EPYC 7763,
+  // where `expect.poll`'s default 5 s ran out on every perf run there (#1038). A wait, not a speed check: the
+  // pan's time is `panMs`, and the frames' are `longestFramesMs`.
+  await expect.poll(() => page.evaluate(() => document.body.dataset["zoningOverlay"]), { timeout: 300_000 }).toBe("true");
   // Until the pan is over and the camera is in the city band, or the fill
   // is done first. 50 frames, about a minute and a half on a slow runner.
   await page.waitForFunction(
