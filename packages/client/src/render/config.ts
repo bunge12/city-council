@@ -119,9 +119,11 @@ export const GROUND_COVER = {
     /** Meadow on flat ground, between its two by a broad noise, so a field has drier and greener patches. */
     meadow: 0x7c9c4c,
     meadowDry: 0x9aa860,
+    meadowDamp: 0x577f50,
     /** Scrub on gentle slopes: low bushes, darker and browner than the meadow. */
     scrub: 0x66703f,
     scrubDark: 0x525d34,
+    scrubDry: 0x917844,
     /** Bare rock on steep slopes, between its two by a fine noise. */
     rock: 0x8b857b,
     rockDark: 0x6c665e,
@@ -141,6 +143,8 @@ export const GROUND_COVER = {
    * `topTo`. A cliff at the shore is rock: rock covers sand.
    */
   sand: { from: 16, to: 40, topFrom: 2.5, topTo: 6 },
+  /** Metres above water over which damp sand and lowland greens fade, and exposed scrub dries. */
+  tones: { wetSandTop: 2.5, lowlandTop: 32, dryFrom: 24, dryTo: 100 },
   /** Distances to the water past this, in metres, read as this: the texture holds no more. */
   shoreReach: 64,
   /**
