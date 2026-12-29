@@ -143,7 +143,7 @@
       },
       "shop": {
         "share": 0.2,
-        "source": "Placeholder, set by M5.7-18 (#960). The share of its sales a shop loses when it imports all of its goods (M5.7-14). At 0.3 the balance run's shops-only town, the balanced town with no industry, ran a deficit of about $11M a year from year 5; at 0.2 it nets about $6.5M a year, against about $42M for the balanced town, so a city with no industry earns less without losing money (project owner's call, 2026-12-29). No source read.",
+        "source": "Placeholder, set by M5.7-18 (#960). The share of its sales a shop loses when it imports all of its goods (M5.7-14). At 0.3 the balance run's shops-only town, the balanced town with no industry, ran a deficit of about $10M a year from year 5; at 0.2 it nets about $7M a year, against about $44M for the balanced town, so a city with no industry earns less without losing money (project owner's call, 2026-12-29). No source read.",
         "placeholder": true
       }
     },
