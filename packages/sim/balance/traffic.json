@@ -201,6 +201,35 @@
       "source": "Placeholder in the shape of the Highway Capacity Manual's control delay at a signal against volume over capacity (HCM, 7th edition, Transportation Research Board, 2022, chapter 19): the uniform delay d1 = 0.5 C (1 - g/C)^2 / (1 - min(1, X) g/C) plus the incremental delay d2 = 900 T ((X - 1) + sqrt((X - 1)^2 + 8 k I X / (c T))), worked out for a 90 s cycle, a green of 0.45 of it, a lane group of 900 vehicles an hour, a quarter-hour analysis period, k 0.5 and I 1, and divided by its delay at no load, 13.6 s. That gives 1.44 at half its capacity, 2.11 at 0.8, 2.69 at 0.9, 4.02 at capacity and 9.22 at 1.2, rounded here. At 15 s a signal then costs about 21 s at half load (level of service C), 40 s at 0.9 (D), 60 s at capacity (E) and 135 s at 1.2 (F).",
       "placeholder": true,
       "note": "One curve for every junction type: a merge, a priority junction and a roundabout's ring node take the same factor of their own seconds. The tuning pass, issue 18 (#960), may give each type its own or move the points. Past the last point the factor stays at the last."
+    },
+    "turnFactor": {
+      "_about": "Delay by turn (M5.7-13, #955). The factor on a junction's delay, at its load, for each kind of turn through it: straight on, a right or a left, by the directions of the two roads at the node (turns.ts). A turn pays the delay times its factor less one, on top of the delay every way into the junction already pays, so a factor of 1 costs nothing more. Traffic keeps right, so a left crosses the oncoming side and costs more. A left off a one-way onto a one-way has no oncoming side to cross and takes the right's factor. Every factor is at least 1: the search prices the turn as it leaves the node, and a turn costing less than nothing could make a way cheaper than free. The way back along the same road, which a car takes only at a dead end, takes none.",
+      "signals": {
+        "values": { "straight": 1, "right": 1, "left": 2 },
+        "sourceYear": 2022,
+        "source": "Placeholder. A left at signals waits for a gap in the oncoming traffic or for its own arrow, and the Highway Capacity Manual's lane groups for a permitted left turn carry well under half a through lane's saturation flow (HCM, 7th edition, Transportation Research Board, 2022, chapter 19, the left-turn adjustment factor). Twice the delay is 30 s at no load, the middle of level of service C. A right turns on its own side and keeps the through delay.",
+        "placeholder": true,
+        "note": "The tuning pass, issue 18 (#960), may move it. The issue asks for a right less than or the same as straight; the same, so no turn is cheaper than the way in already paid."
+      },
+      "priority": {
+        "values": { "straight": 1, "right": 1, "left": 2 },
+        "sourceYear": 2022,
+        "source": "Placeholder. At two-way stop control a left from the minor road crosses both streams of the major road and has the longest critical gap of any movement, 7.1 s against 6.2 s for a right (HCM, 7th edition, Transportation Research Board, 2022, chapter 20, the base critical headways). Twice the 5 s delay, 10 s, stays inside level of service A to B.",
+        "placeholder": true,
+        "note": "The tuning pass, issue 18 (#960), may move it."
+      },
+      "merge": {
+        "values": { "straight": 1, "right": 1, "left": 1 },
+        "sourceYear": 2026,
+        "source": "Design figure. A highway merge has no left across traffic: each carriageway is its own node in the search (roads/carriageways.ts), so a car only ever joins or leaves on its own side.",
+        "placeholder": false
+      },
+      "roundabout": {
+        "values": { "straight": 1, "right": 1, "left": 1 },
+        "sourceYear": 2026,
+        "source": "Design figure. A car on a ring only turns right, onto the ring or off it, and a left is the ring's way round, which already pays each ring node it passes (`delaySeconds.roundabout`).",
+        "placeholder": false
+      }
     }
   },
   "spillBack": {

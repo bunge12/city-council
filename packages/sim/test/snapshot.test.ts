@@ -2191,9 +2191,13 @@ describe("snapshots with a road network", () => {
     const beforeSpill = { ...withoutSpill(withTypes, 58), balance: "e833dc3f449c65e2" } as SimState;
     expect(digest(serialize(beforeSpill))).toBe("29328:f2b731c8a4ad9dd4");
     expect(digest(serializeDetached(beforeSpill))).toBe("29304:8ef9eec9b5d64fc7");
+    // The turn factors in traffic.json (#955) moved it again: with #954's stamp put back, the bytes are main's.
+    const beforeTurns = { ...withTypes, balance: "ecfd422a328fa2cd" } as SimState;
+    expect(digest(serialize(beforeTurns))).toBe("29448:7f9d34360e1e7b3b");
+    expect(digest(serializeDetached(beforeTurns))).toBe("29424:1a43b2d29d42fb02");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("29448:7f9d34360e1e7b3b");
-    expect(digest(serializeDetached(withTypes))).toBe("29424:1a43b2d29d42fb02");
+    expect(digest(serialize(withTypes))).toBe("29448:66e3befea54d38b2");
+    expect(digest(serializeDetached(withTypes))).toBe("29424:ec8ad438ebb0c7b7");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
