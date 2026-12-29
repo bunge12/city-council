@@ -103,7 +103,7 @@ describe("the balance stamp", () => {
     // #954 moved it again: traffic.json's spill-back, the delay a road over capacity hands back onto the roads that feed it.
     // #955 moved it again: traffic.json's turn factors, what a left, a right and straight on cost at each kind of junction.
     // #1031 moved it again: traffic.json's load curve became one for each kind of junction, with yield signs' own.
-    expect(BALANCE_STAMP).toBe("28ff4fad7caec2d7");
+    expect(BALANCE_STAMP).toBe("ab7603c241ef052a");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
