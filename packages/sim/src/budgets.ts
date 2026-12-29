@@ -50,15 +50,31 @@ export interface BudgetRow {
   inherited: boolean;
 }
 
+/**
+ * How the soak widens its step limit on a slow runner (#1014): a fixed piece
+ * of work timed before the hour, over `referenceMs`, the time CI's fastest
+ * runners take, at least 1 and at most `mostScale`.
+ */
+export interface RunnerSpeed {
+  referenceMs: number;
+  mostScale: number;
+  source: string;
+}
+
 const STATISTICS: readonly BudgetStatistic[] = ["mean", "p50", "p99", "max", "ratio", "count over"];
 const UNITS: readonly BudgetFigure["unit"][] = ["ms", "ratio", "steps"];
 
 /** The budgets file, checked when the module loads. */
-function check(raw: unknown): { warnBelowHeadroom: number; inheritedWithin: number; inheritedUpTo: number; figures: Readonly<Record<string, BudgetFigure>> } {
-  const f = raw as { warnBelowHeadroom?: unknown; inheritedWithin?: unknown; inheritedUpTo?: unknown; figures?: Record<string, Partial<BudgetFigure>> };
+function check(raw: unknown): { warnBelowHeadroom: number; inheritedWithin: number; inheritedUpTo: number; runnerSpeed: RunnerSpeed; figures: Readonly<Record<string, BudgetFigure>> } {
+  const f = raw as { warnBelowHeadroom?: unknown; inheritedWithin?: unknown; inheritedUpTo?: unknown; runnerSpeed?: Partial<RunnerSpeed>; figures?: Record<string, Partial<BudgetFigure>> };
   if (typeof f.warnBelowHeadroom !== "number" || !(f.warnBelowHeadroom > 1)) throw new Error("budgets.json: warnBelowHeadroom must be a number over 1");
   if (typeof f.inheritedWithin !== "number" || !(f.inheritedWithin >= 1)) throw new Error("budgets.json: inheritedWithin must be a number of 1 or more");
   if (typeof f.inheritedUpTo !== "number" || !(f.inheritedUpTo >= 1)) throw new Error("budgets.json: inheritedUpTo must be a number of 1 or more");
+  const r = f.runnerSpeed;
+  if (typeof r !== "object" || r === null) throw new Error("budgets.json: no runnerSpeed");
+  if (typeof r.referenceMs !== "number" || !(r.referenceMs > 0)) throw new Error("budgets.json: runnerSpeed.referenceMs must be a number over 0");
+  if (typeof r.mostScale !== "number" || !(r.mostScale >= 1)) throw new Error("budgets.json: runnerSpeed.mostScale must be a number of 1 or more");
+  if (typeof r.source !== "string" || r.source === "") throw new Error("budgets.json: runnerSpeed has no source");
   if (typeof f.figures !== "object" || f.figures === null) throw new Error("budgets.json: no figures");
   for (const [id, b] of Object.entries(f.figures)) {
     const bad = (why: string) => new Error(`budgets.json: ${id}: ${why}`);
@@ -72,7 +88,7 @@ function check(raw: unknown): { warnBelowHeadroom: number; inheritedWithin: numb
     if (b.statistic === "count over" && (b.unit !== "steps" || !Number.isInteger(b.budget))) throw bad("count over counts whole steps");
     if (b.statistic === "ratio" && b.unit !== "ratio") throw bad("a ratio's unit is ratio");
   }
-  return { warnBelowHeadroom: f.warnBelowHeadroom, inheritedWithin: f.inheritedWithin, inheritedUpTo: f.inheritedUpTo, figures: f.figures as Record<string, BudgetFigure> };
+  return { warnBelowHeadroom: f.warnBelowHeadroom, inheritedWithin: f.inheritedWithin, inheritedUpTo: f.inheritedUpTo, runnerSpeed: { referenceMs: r.referenceMs, mostScale: r.mostScale, source: r.source }, figures: f.figures as Record<string, BudgetFigure> };
 }
 
 const BUDGETS_FILE = check(file);
@@ -96,6 +112,9 @@ export const BUDGET_INHERITED_WITHIN: number = BUDGETS_FILE.inheritedWithin;
  * figure from drifting up a little with each change for ever.
  */
 export const BUDGET_INHERITED_UP_TO: number = BUDGETS_FILE.inheritedUpTo;
+
+/** How the soak widens its step limit on a runner slower than CI's fastest. */
+export const BUDGET_RUNNER_SPEED: Readonly<RunnerSpeed> = BUDGETS_FILE.runnerSpeed;
 
 /** The figure with this id. Throws for one the file does not list, so a typo fails the bench. */
 export function budgetFigure(id: string): BudgetFigure {

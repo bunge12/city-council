@@ -131,6 +131,7 @@ import {
   ECONOMY,
   LINE as LEDGER,
   TAX_LINES,
+  BUDGET_RUNNER_SPEED,
   budgetFigure,
   furnishEconomy,
   gameDate,
@@ -156,6 +157,7 @@ import { recordBudgetRow } from "../test/budget";
 import { bundleJobThread, startJobThread, startSyncJobThread } from "../test/job-threads";
 import { HostJobs, jobHelperCount } from "../src/protocol/jobs";
 import { availableParallelism } from "node:os";
+import { runnerScale, runnerWorkMs } from "../test/runner-speed";
 
 const SPEED = 4;
 /** The job worker's helpers, as the page starts them on this machine's cores (#569). */
@@ -256,6 +258,14 @@ const SAMPLE_EVERY = (60 * 1000) / TICK_MS;
  * are allowed three. The bench holds the mean of each part to the budget.
  */
 const BUDGET_MS = budgetFigure("soak.command-steps").overMs ?? 0;
+/**
+ * The limit this run holds its steps to: `BUDGET_MS` widened by how much
+ * slower than CI's fastest runners this machine did a fixed piece of work
+ * before the hour (`test/runner-speed.ts`, #1014). Set once the threads start.
+ */
+let stepLimitMs = BUDGET_MS;
+/** The runner's speed as measured before the hour, for the report. */
+let runnerSpeed: { workMs: number; runsMs: number[]; referenceMs: number; mostScale: number; scale: number; limitMs: number } | null = null;
 /** A step whose cells system took longer than this walked a slice; an idle one takes microseconds. */
 const SETTLE_MIN_MS = 0.25;
 /** A grower step slower than this is listed in the report with the collections that paused it (issue 166). Not checked. */
@@ -378,12 +388,13 @@ function writeSummary(checks: readonly BudgetCheck[], over: number, steps: numbe
     (c) => `| ${c.pass ? "pass" : "**over**"} | ${c.name} | ${c.overBudget} of ${c.steps} | ${c.allowed} | ${ms(c.medianMs)} | ${ms(c.maxMs)} |`,
   );
   const lines = [
-    `### Soak: the ${BUDGET_MS} ms tick budget${process.env["BUDGET_ATTEMPT"] ? `, attempt ${process.env["BUDGET_ATTEMPT"]}` : ""}`,
+    `### Soak: the ${BUDGET_MS} ms tick budget${runnerSpeed && runnerSpeed.scale > 1 ? `, ${ms(stepLimitMs)} ms on this runner` : ""}${process.env["BUDGET_ATTEMPT"] ? `, attempt ${process.env["BUDGET_ATTEMPT"]}` : ""}`,
     "",
     "| | Source | Over the budget | Allowed | Median ms | Max ms |",
     "|---|---|---:|---:|---:|---:|",
     ...rows,
     "",
+    ...(runnerSpeed ? [`This runner did the speed check's work in ${runnerSpeed.workMs} ms; a fast one takes ${runnerSpeed.referenceMs} ms. Steps are held to ${runnerSpeed.limitMs} ms, ${runnerSpeed.scale} times the budget (at most ${runnerSpeed.mostScale}).`, ""] : []),
     `${over} of ${steps} steps passed the budget in all. A source that passes it once or twice met a pause on the runner; one that passes it more often is slow every time it runs.`,
     "",
     `Before the hour, ${warmUp.overBudget} of the warm-up's ${warmUp.steps} steps passed the budget, ${warmUp.maxMs} ms at most, while the engine compiled the code. They are not held.`,
@@ -556,6 +567,17 @@ async function soakHour(): Promise<SoakRun> {
   if (!ready) throw new Error("the page never had its snapshot");
   for (let k = 0; k < 1000 && jobs.workerStatus !== "running"; k++) await new Promise((r) => setTimeout(r, 10));
   if (jobs.workerStatus !== "running") throw new Error("the job worker never started");
+  // How fast this runner is, timed on the sim's thread before any step
+  // (#1014). Every soak figure shares one overMs (budgets.test.ts), so one
+  // scale widens them all.
+  {
+    const { referenceMs, mostScale } = BUDGET_RUNNER_SPEED;
+    const timed = runnerWorkMs(workerMs);
+    const scale = runnerScale(timed.ms, referenceMs, mostScale);
+    stepLimitMs = BUDGET_MS * scale;
+    runnerSpeed = { workMs: ms(timed.ms), runsMs: timed.runs.map(ms), referenceMs, mostScale, scale: Math.round(scale * 1000) / 1000, limitMs: ms(stepLimitMs) };
+    progress(`runner speed: the work took ${ms(timed.ms)} ms against ${referenceMs} ms on a fast runner, so steps are held to ${ms(stepLimitMs)} ms`);
+  }
   progress(`page ready, job worker running; the warm-up starts on tick ${startTick} and the hour on tick ${startTick + WARM_UP_TICKS}`);
   /** Every wait of a step on a land tick for a job's output, and every wait of a save for the jobs in flight, in real milliseconds. */
   const jobWaits: number[] = [];
@@ -843,7 +865,7 @@ async function soakHour(): Promise<SoakRun> {
         let total = 0;
         for (const timing of message.timings) total += timing.ms;
         warmUpMs.push(total);
-        if (total > BUDGET_MS) {
+        if (total > stepLimitMs) {
           const bySystem: Record<string, number> = {};
           for (const timing of message.timings) bySystem[timing.system] = ms((bySystem[timing.system] ?? 0) + timing.ms);
           const slow = { tick: host.tick, command: waitingRoad?.type ?? null, ms: bySystem };
@@ -876,13 +898,13 @@ async function soakHour(): Promise<SoakRun> {
         }
         waitingRoad = null;
       }
-      if (total > BUDGET_MS) {
+      if (total > stepLimitMs) {
         const bySystem: Record<string, number> = {};
         for (const timing of message.timings) bySystem[timing.system] = ms((bySystem[timing.system] ?? 0) + timing.ms);
         slowSteps.push({ tick: host.tick, command: applied ? (waitingType ?? null) : null, ms: bySystem });
       }
-      if (total > BUDGET_MS || grower > GROWER_SLOW_MS) {
-        const slow = total > BUDGET_MS ? slowSteps.at(-1) : undefined;
+      if (total > stepLimitMs || grower > GROWER_SLOW_MS) {
+        const slow = total > stepLimitMs ? slowSteps.at(-1) : undefined;
         slowPumps.push({ tick: host.tick, growerMs: grower, start: pumpStart, end: pumpEnd, ...(slow ? { step: slow } : {}) });
       }
       if (!applied) {
@@ -974,9 +996,9 @@ async function soakHour(): Promise<SoakRun> {
   progress("threads stopped");
 
   const sorted = stepMs.slice(0, steps).sort();
-  const over = sorted.filter((t) => t > BUDGET_MS).length;
+  const over = sorted.filter((t) => t > stepLimitMs).length;
   const ascending = (times: readonly number[]) => Float64Array.from(times).sort();
-  const overOf = (times: ArrayLike<number>) => Array.from(times).filter((t) => t > BUDGET_MS).length;
+  const overOf = (times: ArrayLike<number>) => Array.from(times).filter((t) => t > stepLimitMs).length;
   const commandSteps = Object.fromEntries(
     Object.entries(byCommand).map(([type, c]) => {
       const times = ascending(c.ms);
@@ -1003,7 +1025,7 @@ async function soakHour(): Promise<SoakRun> {
   const saveSlowest = ascending(snapshotParts.map((parts) => Math.max(0, ...parts)));
   /** Each source: how many of its steps passed its figure's time, against how many may. Its row goes to the CI table. */
   const check = (figure: string, name: string, times: Float64Array): BudgetCheck => {
-    const limit = budgetFigure(figure).overMs ?? 0;
+    const limit = (budgetFigure(figure).overMs ?? 0) * (runnerSpeed?.scale ?? 1);
     const overBudget = Array.from(times).filter((t) => t > limit).length;
     const row = judgeBudget(figure, name, overBudget);
     recordBudgetRow(row);
@@ -1081,12 +1103,16 @@ async function soakHour(): Promise<SoakRun> {
     // The warm-up and the hour, less the waits for job outputs.
     wallSeconds: Math.round(wallMs / 100) / 10,
     logEntries: host.fullLog.length,
+    // How fast this runner did a fixed piece of work, and the step limit that gave (#1014).
+    runnerSpeed,
     stepMs: {
       mean: ms(sorted.reduce((a, b) => a + b, 0) / Math.max(steps, 1)),
       p50: ms(quantile(sorted, 0.5)),
       p99: ms(quantile(sorted, 0.99)),
       max: ms(sorted[sorted.length - 1] ?? 0),
       budget: BUDGET_MS,
+      // The budget on this runner, widened by its speed (#1014).
+      limit: ms(stepLimitMs),
       // Every step over the budget, whatever the cause. Not checked: see checks.
       overBudget: over,
     },
@@ -1142,6 +1168,7 @@ async function soakHour(): Promise<SoakRun> {
       slowestPartMs: ms(slowestPart),
       medianSlowestPartMs: ms(quantile(saveSlowest, 0.5)),
       budget: BUDGET_MS,
+      limit: ms(stepLimitMs),
       // A city file still carries the whole log. Written on download only.
       cityFileBytes: fileBytes,
       cityFileMs: ms(fileMs),
@@ -1282,7 +1309,7 @@ describe("soak: one hour of game time at 4x", () => {
     const failed = b.checks.filter((c) => !c.pass && c.mode === "blocks");
     expect(
       failed.map((c) => `${c.name}: ${c.overBudget} of ${c.steps} over, ${c.allowed} allowed, max ${ms(c.maxMs)} ms`),
-      `[budget] sources that passed the ${BUDGET_MS} ms tick budget more often than a runner's pauses explain`,
+      `[budget] sources that passed the ${BUDGET_MS} ms tick budget (${ms(stepLimitMs)} ms on this runner) more often than a runner's pauses explain`,
     ).toEqual([]);
   });
 });

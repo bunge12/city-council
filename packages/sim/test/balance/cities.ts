@@ -175,6 +175,14 @@ function growNewTown(player: Player): void {
   laid.set(state, set);
 }
 
+/**
+ * The town with shops and no industry (M5.7-18): the balanced town with its
+ * belt of factories left unzoned, so every load of goods its shops sell
+ * comes in through the outside connection, and the rest of the map is the
+ * balanced town's block for block.
+ */
+const NO_INDUSTRY = BALANCED.map((line) => line.replace(/[iI]/g, "."));
+
 /** Homes and nothing else. */
 const HOMES_ONLY = BALANCED.map((line) => "r".repeat(line.length));
 
@@ -309,6 +317,14 @@ export const CITIES: readonly City[] = [
     setup(player) {
       buildRoads(player);
       zoneMap(player, BALANCED);
+    },
+  },
+  {
+    name: "shops-only",
+    about: "The balanced town with no industrial zoning: its factory belt is left empty, so its shops import all their goods",
+    setup(player) {
+      buildRoads(player);
+      zoneMap(player, NO_INDUSTRY);
     },
   },
   {

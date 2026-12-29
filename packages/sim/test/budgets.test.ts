@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { BUDGETS, BUDGET_INHERITED_UP_TO, BUDGET_INHERITED_WITHIN, BUDGET_WARN_BELOW_HEADROOM, budgetFigure, judgeBudget } from "../src/index";
+import { BUDGETS, BUDGET_INHERITED_UP_TO, BUDGET_INHERITED_WITHIN, BUDGET_RUNNER_SPEED, BUDGET_WARN_BELOW_HEADROOM, budgetFigure, judgeBudget } from "../src/index";
 
 describe("budgets.json", () => {
   test("every figure is held by a bench or the soak", () => {
@@ -21,6 +21,13 @@ describe("budgets.json", () => {
     const soak = Object.entries(BUDGETS).filter(([id]) => id.startsWith("soak."));
     expect(soak.length).toBeGreaterThan(0);
     expect(new Set(soak.map(([, f]) => f.overMs)).size).toBe(1);
+  });
+
+  test("a slow runner widens the soak's step time, and only so far (#1014)", () => {
+    expect(BUDGET_RUNNER_SPEED.referenceMs).toBeGreaterThan(0);
+    // Up to twice the step time at most: past that a step is slow on any runner.
+    expect(BUDGET_RUNNER_SPEED.mostScale).toBeGreaterThanOrEqual(1);
+    expect(BUDGET_RUNNER_SPEED.mostScale).toBeLessThanOrEqual(2);
   });
 
   test("warns below more than 1x headroom", () => {
