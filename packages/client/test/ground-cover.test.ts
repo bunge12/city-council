@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { Group, InstancedMesh, Vector3 } from "three/webgpu";
 import { generateTerrain } from "@city-council/sim";
 import { CHUNK_SIZE, GROUND_COVER, VISUAL_FEATURES, featureOn } from "../src/render/config";
-import { NUMBER_OPS, coverAt, coverShares, coverWeights, groundCover, setGroundCover, shoreDistances, shoreTexture } from "../src/render/ground-cover";
+import { NUMBER_OPS, coverAt, coverShares, coverTones, coverWeights, groundCover, setGroundCover, shoreDistances, shoreTexture } from "../src/render/ground-cover";
 import { createDecorLayer } from "../src/render/decor-meshes";
 
 /** The up part of the normal of ground `degrees` steep. */
@@ -21,6 +21,24 @@ describe("the ground's cover", () => {
       expect(featureOn("groundCover", "balanced", backend)).toBe(true);
       expect(featureOn("groundCover", "high", backend)).toBe(true);
     }
+  });
+
+  it("blends wet sand into the dry beach before the lowland tint fades", () => {
+    const { wetSandTop, lowlandTop } = GROUND_COVER.tones;
+    expect(coverTones(NUMBER_OPS, 0)).toEqual({ wet: 1, lowland: 1, dry: 0 });
+    expect(coverTones(NUMBER_OPS, wetSandTop / 2).wet).toBeCloseTo(0.5);
+    expect(coverTones(NUMBER_OPS, wetSandTop).wet).toBe(0);
+    expect(coverTones(NUMBER_OPS, wetSandTop).lowland).toBeGreaterThan(0.9);
+    expect(coverTones(NUMBER_OPS, lowlandTop).lowland).toBe(0);
+  });
+
+  it("dries exposed scrub gradually with elevation and keeps every blend bounded", () => {
+    const { dryFrom, dryTo } = GROUND_COVER.tones;
+    expect(coverTones(NUMBER_OPS, dryFrom).dry).toBe(0);
+    expect(coverTones(NUMBER_OPS, (dryFrom + dryTo) / 2).dry).toBeCloseTo(0.5);
+    expect(coverTones(NUMBER_OPS, dryTo).dry).toBe(1);
+    expect(coverTones(NUMBER_OPS, -5)).toEqual({ wet: 1, lowland: 1, dry: 0 });
+    expect(coverTones(NUMBER_OPS, 425)).toEqual({ wet: 0, lowland: 0, dry: 1 });
   });
 
   it("is meadow on flat ground away from the water", () => {
