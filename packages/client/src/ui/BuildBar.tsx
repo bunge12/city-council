@@ -47,7 +47,7 @@ function MenuGroup({
  * 116, #332). Undo has no button: it is Ctrl+Z or Cmd+Z.
  */
 export function BuildBar() {
-  const { roadTool, bulldozeTool, zoneTool, landmarkTool, stopTool, planMode } =
+  const { roadTool, bulldozeTool, zoneTool, landmarkTool, stopTool, lineTool, planMode } =
     useServices();
   const planOn = useUi((s) => s.planOn);
   const planNote = useUi((s) => s.planNote);
@@ -77,8 +77,12 @@ export function BuildBar() {
   const landmark = LANDMARKS.find((l) => l.id === landmarkPick);
   const placing = tool === "landmark";
   const stopNote = useUi((s) => s.stopNote);
-  const stopPending = useUi((s) => s.stopPending.length);
+  // A stop the line tool sends on the way is built like any other.
+  const stopPending = useUi((s) => s.stopPending.length + s.linePlacing.length);
   const stopping = tool === "stop";
+  const lineNote = useUi((s) => s.lineNote);
+  const lineSent = useUi((s) => s.lineSent.length);
+  const lining = tool === "line";
   const zoning = tool === "zone";
   // A density the city has not opened yet cannot stay picked: a new or loaded city goes back to density 1 (M4-12).
   const pickedLocked = useLockNote(DENSITY_UNLOCKS[zoneDensity]) !== null;
@@ -95,7 +99,7 @@ export function BuildBar() {
   const roadMenu = active || editing || gridding || interchanging || ringing || switching;
 
   const anyPending =
-    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + stopPending + drafting > 0;
+    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + stopPending + lineSent + drafting > 0;
   const interchangeNote = useUi((s) => s.interchangeNote);
   const roundaboutNote = useUi((s) => s.roundaboutNote);
   const junctionNote = useUi((s) => s.junctionNote);
@@ -103,6 +107,8 @@ export function BuildBar() {
     ? landmarkNote
     : stopping
     ? stopNote
+    : lining
+    ? lineNote
     : interchanging
     ? interchangeNote
     : ringing
@@ -247,6 +253,19 @@ export function BuildBar() {
           <button
             type="button"
             className="tile"
+            id="line-tool"
+            aria-pressed={lining}
+            disabled={!ready}
+            title="Bus line (comma key): click stops in order, or a road to place a stop there first. A click on the first stop closes a loop. Enter or a double click makes the line, a right click takes back the last stop, Esc drops it."
+            onClick={() => lineTool.toggle()}
+          >
+            <IconLabel icon={ICONS.line} label="Bus line" />
+          </button>
+        </div>
+        <div className="dock-slot">
+          <button
+            type="button"
+            className="tile"
             id="bulldoze-tool"
             aria-pressed={bulldozing}
             disabled={!ready}
@@ -331,6 +350,9 @@ export function BuildBar() {
               {" "}
               Building {stopPending === 1 ? "1 bus stop" : `${stopPending} bus stops`}…
             </span>
+          )}
+          {lineSent > 0 && (
+            <span id="line-pending"> Saving {lineSent === 1 ? "1 bus line" : `${lineSent} bus lines`}…</span>
           )}
           {zonePending > 0 && (
             <span id="zone-pending">

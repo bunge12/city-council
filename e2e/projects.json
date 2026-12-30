@@ -147,6 +147,7 @@
     "land-value.spec.ts": 48,
     "levels.spec.ts": 40,
     "life.spec.ts": 1644,
+    "line-tool.spec.ts": 80,
     "loading-screen.spec.ts": 37,
     "look-lab-balanced-webgl2.spec.ts": 784,
     "look-lab-balanced-webgpu-1.spec.ts": 2423,

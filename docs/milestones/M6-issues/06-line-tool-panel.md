@@ -24,11 +24,11 @@ The player draws a line by clicking stops in order, and manages every line in on
 
 ## Done when
 
-- [ ] An e2e test draws a line of four stops, a loop, and a line through a stop it places on the way
-- [ ] An e2e test draws three lines and finds three different colours, none picked by the player
-- [ ] An e2e test adds and removes a bus, renames, recolours, reorders and deletes
-- [ ] The panel with 64 lines scrolls and stays inside the layout at 1280 by 720
-- [ ] Browser evidence: the tool's draft, the panel and a selected line, on an artifact linked from the pull request
+- [x] An e2e test draws a line of four stops, a loop, and a line through a stop it places on the way
+- [x] An e2e test draws three lines and finds three different colours, none picked by the player
+- [x] An e2e test adds and removes a bus, renames, recolours, reorders and deletes
+- [x] The panel with 64 lines scrolls and stays inside the layout at 1280 by 720
+- [x] Browser evidence: the tool's draft, the panel and a selected line, on an artifact linked from the pull request
 
 ## Notes
 

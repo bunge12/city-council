@@ -559,6 +559,7 @@ function toolOff(s: ReturnType<typeof useServices>, tool: string | null): void {
   else if (tool === "zone") s.zoneTool.toggle();
   else if (tool === "landmark") s.landmarkTool.toggle();
   else if (tool === "stop") s.stopTool.toggle();
+  else if (tool === "line") s.lineTool.leave();
   else if (tool === "interchange") s.interchangeTool.toggle();
   else if (tool === "roundabout") s.roundaboutTool.toggle();
   else if (tool === "junction") s.junctionTool.toggle();
