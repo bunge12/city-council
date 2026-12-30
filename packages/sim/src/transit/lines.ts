@@ -21,6 +21,7 @@ import { trimName } from "../plans/plans";
 import { ROAD_CUSTOM_TYPES } from "../roads/balance";
 import type { SimState } from "../state";
 import { isStop } from "./stops";
+import { logLength } from "../log";
 
 /** The lines' numbers from economy.json (M6-04). */
 export const LINES_BALANCE = ECONOMY.lines;
@@ -39,7 +40,11 @@ export interface LineState {
   colour: Uint8Array;
   /** How many buses run on it, 1 to `lines.mostBuses`. 0 for a free id. */
   buses: Uint16Array;
-  /** The tick it was made on. An undo puts a stop back only into the line it was taken from. */
+  /**
+   * The number of the log entry that made it, which no other line shares,
+   * even one made on the same tick under a freed id. An undo puts a stop
+   * back only into the line it was taken from.
+   */
   made: Float64Array;
   /** Where its run of stops starts in `stops`. */
   first: Int32Array;
@@ -61,7 +66,7 @@ export interface LineRow {
   stops: number[];
 }
 
-/** Where a removed stop stood in a line, for a road command's undo record: line, the line's `made` tick, and index in its list. */
+/** Where a removed stop stood in a line, for a road command's undo record: line, the line's `made` entry, and index in its list. */
 export interface LinePlace {
   stop: number;
   line: number;
@@ -255,7 +260,10 @@ function freeLineId(lines: LineState): number {
 /** The first of the fixed colours the fewest lines use. */
 export function leastUsedColour(lines: LineState): number {
   const used = new Array<number>(LINES_BALANCE.colours).fill(0);
-  for (let id = 0; id < lines.flags.length; id++) if (isLine(lines, id)) used[lines.colour[id] ?? 0] = (used[lines.colour[id] ?? 0] ?? 0) + 1;
+  for (let id = 0; id < lines.flags.length; id++) {
+    const c = lines.colour[id] ?? 0;
+    if (isLine(lines, id) && c < used.length) used[c] = (used[c] ?? 0) + 1;
+  }
   let best = 0;
   for (let c = 1; c < used.length; c++) if ((used[c] ?? 0) < (used[best] ?? 0)) best = c;
   return best;
@@ -300,7 +308,7 @@ export function planCreateLine(state: SimState, payload: unknown): { ok: true; p
     name: name === "" ? defaultName(state.lines) : name,
     colour: leastUsedColour(state.lines),
     buses: 1,
-    made: state.tick,
+    made: logLength(state),
     stops: [...(payload["stops"] as number[])],
   };
   return { ok: true, plan: { row, price } };
@@ -473,7 +481,7 @@ export function checkLineRow(value: unknown): string | null {
   if (typeof name !== "string" || name === "") return `line ${id} has no name`;
   if (!Number.isSafeInteger(colour) || (colour as number) < 0 || (colour as number) >= LINES_BALANCE.colours) return `line ${id} has no colour`;
   if (!Number.isSafeInteger(buses) || (buses as number) < 1 || (buses as number) > LINES_BALANCE.mostBuses) return `line ${id} runs ${String(buses)} buses`;
-  if (typeof made !== "number" || !Number.isFinite(made)) return `line ${id} has no tick it was made`;
+  if (!Number.isSafeInteger(made) || (made as number) < 0) return `line ${id} has no entry it was made by`;
   if (!Array.isArray(stops) || stops.length > LINES_BALANCE.maxStops || stops.some((s) => !Number.isSafeInteger(s) || s < 0)) return `line ${id} has a malformed list of stops`;
   return null;
 }
@@ -486,7 +494,7 @@ export function checkLinePlace(value: unknown): string | null {
   const { stop, line, made, at } = value;
   if (!Number.isSafeInteger(stop) || (stop as number) < 0) return "a line place it keeps has no stop";
   if (!Number.isSafeInteger(line) || (line as number) < 0 || (line as number) >= LINES_BALANCE.max) return "a line place it keeps has no line";
-  if (typeof made !== "number" || !Number.isFinite(made)) return "a line place it keeps has no tick";
+  if (!Number.isSafeInteger(made) || (made as number) < 0) return "a line place it keeps has no entry";
   if (!Number.isSafeInteger(at) || (at as number) < 0 || (at as number) >= LINES_BALANCE.maxStops) return "a line place it keeps has no index";
   return null;
 }
@@ -523,7 +531,9 @@ export function checkLines(value: unknown, stops: SimState["stops"] | null): str
     if ((first[id] ?? -1) !== at) return `line ${id}'s stops are not packed`;
     const f = flags[id] ?? 0;
     if (f === 0) {
-      if ((count[id] ?? 0) !== 0 || names[id] !== "" || (buses[id] ?? 0) !== 0) return `free line ${id} holds something`;
+      // As `linesFrom` writes it, so a save and a mirror's copy have one shape.
+      if ((count[id] ?? 0) !== 0 || names[id] !== "" || (buses[id] ?? 0) !== 0 || (colour[id] ?? 0) !== 0 || (made[id] ?? 0) !== 0) return `free line ${id} holds something`;
+      if (id === n - 1) return "they end with a free id";
       continue;
     }
     if (f !== LINE_IN_USE) return `line ${id} has flags ${f}`;
@@ -533,7 +543,7 @@ export function checkLines(value: unknown, stops: SimState["stops"] | null): str
     lower.add(name.toLowerCase());
     if ((colour[id] ?? 0) >= LINES_BALANCE.colours) return `line ${id} has colour ${colour[id]}`;
     if ((buses[id] ?? 0) < 1 || (buses[id] ?? 0) > LINES_BALANCE.mostBuses) return `line ${id} runs ${buses[id]} buses`;
-    if (!Number.isFinite(made[id])) return `line ${id} has no tick it was made`;
+    if (!Number.isSafeInteger(made[id]) || (made[id] ?? -1) < 0) return `line ${id} has no entry it was made by`;
     const c = count[id] ?? 0;
     if (c > LINES_BALANCE.maxStops) return `line ${id} runs through ${c} stops`;
     const run = Array.from(list.subarray(at, at + c));

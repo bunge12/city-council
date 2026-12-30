@@ -315,10 +315,13 @@ describe("a stop that goes leaves its lines (#1058)", () => {
     const kept = makeLine(state, [a, c, b], "Kept");
     const replaced = makeLine(state, [c, a, b], "Replaced");
     ok(state, command("BulldozeRoad", withEnds(state.roads, { segments: [state.stops.seg[c] ?? -1] })));
-    // The second line is deleted, and its id made again: a new line, which gets nothing back.
-    ok(state, command("DeleteLine", { line: replaced }));
-    step(state);
-    expect(makeLine(state, [b, a], "New")).toBe(replaced);
+    // The second line is deleted, and its id made again on the same tick: a new line, which gets nothing back.
+    expect(submit(state, command("DeleteLine", { line: replaced }))).toEqual({ ok: true });
+    expect(submit(state, command("CreateLine", { stops: [b, a], name: "New" }))).toEqual({ ok: true });
+    const tick = state.tick;
+    while (state.pending.length > 0) expect(step(state)).toEqual([]);
+    expect(state.tick).toBe(tick + 1);
+    expect(state.lines.names[replaced]).toBe("New");
     ok(state, command("Undo", {}));
     expect(lineStops(state.lines, kept)).toEqual([a, c, b]);
     expect(lineStops(state.lines, replaced)).toEqual([b, a]);
@@ -340,7 +343,7 @@ describe("saving lines (#1058)", () => {
       name: `Route ${id + 1}`,
       colour: id % LINES_BALANCE.colours,
       buses: 1 + (id % LINES_BALANCE.mostBuses),
-      made: state.tick,
+      made: 0,
       // Each line a turn of the same stops, so no two are alike.
       stops: stops.map((_, i) => stops[(i + id) % stops.length] ?? -1),
     }));

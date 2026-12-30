@@ -1125,7 +1125,7 @@ export class SimMirror {
       return;
     }
     // And the bus lines that changed (M6-04), checked for shape.
-    if (delta.lines && (delta.lines.rows.some((row) => checkLineRow(row) !== null) || delta.lines.freed.some((id) => !Number.isSafeInteger(id) || id < 0))) {
+    if (delta.lines && lineDeltaProblem(delta.lines)) {
       this.outOfStep();
       return;
     }
@@ -1322,4 +1322,11 @@ export class SimMirror {
   private notify(update: MirrorUpdate): void {
     for (const listener of this.listeners) listener(update);
   }
+}
+
+/** Whether a delta's bus lines (M6-04) are malformed: a bad row, a bad freed id, or one id twice. */
+function lineDeltaProblem(lines: { rows: unknown[]; freed: unknown[] }): boolean {
+  if (lines.rows.some((row) => checkLineRow(row) !== null) || lines.freed.some((id) => !Number.isSafeInteger(id) || (id as number) < 0)) return true;
+  const ids = [...lines.rows.map((row) => (row as { id: number }).id), ...(lines.freed as number[])];
+  return new Set(ids).size !== ids.length;
 }
