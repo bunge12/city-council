@@ -83,7 +83,7 @@ import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/job
 import { JUNCTION_TYPES, PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
 import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, noTrips, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, factorAt, junctionLoadOf, loadFactor, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
@@ -818,21 +818,30 @@ export function factorPeriod(work: AssignmentWork, k: number): void {
 
 /**
  * What each zone's shops receive, into `work.output` (#480): every period's
- * shopping cars bound for the zone, the whole day's, in thousandths, and the
- * city's shopping in all, with what found no shop in reach or no road.
+ * shopping trips bound for the zone, the whole day's, in thousandths of a
+ * car's worth, and the city's shopping in all, with what found no shop in
+ * reach or no road. A shopper on foot counts as a driver does (M6-07), as
+ * people over `peoplePerCar.shopping`, so a walkable district keeps its
+ * sales.
  */
 export function countShopping(work: AssignmentWork): void {
   const { table, output } = work;
-  const { shopping } = table;
   const shopTrips = output.shopTrips;
   shopTrips.fill(0);
   let received = 0;
-  for (let k = 0; k < shopping.to.length; k++) {
-    let day = 0;
-    for (let p = 0; p < P; p++) day += shopping.cars[k * P + p] ?? 0;
-    const d = shopping.to[k] ?? 0;
-    shopTrips[d] = (shopTrips[d] ?? 0) + day;
-    received += day;
+  const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values.shopping;
+  for (const [trips, scale] of [
+    [table.shopping, 1],
+    [table.walking.shopping, 1 / perCar],
+  ] as const) {
+    for (let k = 0; k < trips.to.length; k++) {
+      let day = 0;
+      for (let p = 0; p < P; p++) day += trips.cars[k * P + p] ?? 0;
+      day *= scale;
+      const d = trips.to[k] ?? 0;
+      shopTrips[d] = (shopTrips[d] ?? 0) + day;
+      received += day;
+    }
   }
   output.shopTripsMade[0] = received + (table.unservedCars[1] ?? 0) + (table.droppedCars[1] ?? 0);
 }
@@ -1255,6 +1264,8 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
       freightMaterials: arrays["table.freightMaterials"] as Uint32Array,
       droppedCars: arrays["table.droppedCars"] as Float64Array,
       unservedCars: arrays["table.unservedCars"] as Float64Array,
+      // Only the prepared work counts the walkers (`countShopping`); a part routes cars alone.
+      walking: { commute: noTrips(), shopping: noTrips() },
     };
     const work = prepareAssignment(input as unknown as RoutedInput, { zones, table });
     for (let k = 0; k < work.input.periods.length; k++) assignPeriod(work, k);

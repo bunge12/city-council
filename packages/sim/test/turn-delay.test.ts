@@ -38,7 +38,7 @@ import {
   wayCosts,
 } from "../src/traffic/assign";
 import { FORWARD, MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, buildTrafficZones, trafficZoneAt } from "../src/traffic/zones";
 import { loadFactor, packFactor } from "../src/traffic/junction-load";
 import TRAFFIC_JSON from "../balance/traffic.json" with { type: "json" };
@@ -150,7 +150,7 @@ function pairs(list: { from: number; to: number; cars: number }[]): ClassTrips {
 }
 
 const emptyClass = (): ClassTrips => ({ first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) });
-const commutes = (c: ClassTrips): TripTable => ({ commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) });
+const commutes = (c: ClassTrips): TripTable => ({ commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() });
 
 /**
  * Two equal routes from A to B, as junction-load.test.ts lays them out: a

@@ -9,7 +9,8 @@ import { INLINE_JOBS, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, passCosts, passOf, passTurns, prepareAssignment, routePairs, runAssignment, type AssignmentInput } from "../src/traffic/assign";
 import { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_SHOPPING, TRIP_TO_WORK, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, assignedRoute, segmentTrips, tripPops, tripPopsMany } from "../src/traffic/routes";
 import { CARS_PER_TRUCK, carsWorth, isRoadSegment } from "../src/traffic/traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, modeSplitterFor, noWalking, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair } from "../src/traffic/modes";
 import { TRAFFIC_ZONES, buildTrafficZones } from "../src/traffic/zones";
 import { assignmentOn } from "./assignment-switch";
 import { DAY, MORNING, P, grownTown, untilLanded } from "./assignment-quarter";
@@ -51,8 +52,8 @@ function onePair(origin: number, destination: number, cars: number): TripTable {
   const first = new Int32Array(rows + 1);
   for (let z = origin + 1; z <= rows; z++) first[z] = 1;
   const pair: ClassTrips = { first, to: Int32Array.of(destination), cars: new Uint32Array(P).fill(cars) };
-  if (origin >= OUTSIDE_DESTINATION) return { commute: noTrips(), shopping: noTrips(), freight: pair, freightMaterials: new Uint32Array(1), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
-  return { commute: pair, shopping: noTrips(), freight: noTrips(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  if (origin >= OUTSIDE_DESTINATION) return { commute: noTrips(), shopping: noTrips(), freight: pair, freightMaterials: new Uint32Array(1), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
+  return { commute: pair, shopping: noTrips(), freight: noTrips(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** Every pair of different zones with cars in `period` in the job's table, ascending. */
@@ -381,7 +382,11 @@ describe("tripPops (#489)", () => {
 
   it("gives a pair's factory and office workers in each period in the proportion the trip table gives their cars (M5.7-09)", () => {
     // Every commuter on a pair with fewer than the limit, so the pops' cars by their workplace's shares add up to the pair's commute cars.
-    const now = tripsOf(tripsInput(town));
+    const copy = tripsInput(town);
+    const now = tripsOf(copy);
+    // Only a pop's driving share is in a car, by its band's split of its trip to work, both ways (M6-07).
+    const splitter = modeSplitterFor(copy, tripZonesOf(copy));
+    const shares = new Uint16Array(MODES.length);
     const t = TRAFFIC_BALANCE.trips;
     const share = TRAFFIC_BALANCE.periods.share;
     const perWorker = (t.commutesPerWorker.value * CAR_UNITS) / t.peoplePerCar.values.commute;
@@ -406,7 +411,9 @@ describe("tripPops (#489)", () => {
             kinds.add(shift);
             const q = PERIODS[period] as Period;
             const s = answer.trip[k] === TRIP_TO_WORK ? (shift ? share.industryCommuteOut[q] : share.commuteOut[q]) : shift ? share.industryCommuteHome[q] : share.commuteHome[q];
-            const c = workersFor(town.pops.size[p] ?? 0, town.pops.children[p] ?? 0) * perWorker * s;
+            const [home, workplace] = answer.trip[k] === TRIP_TO_WORK ? [o, d] : [d, o];
+            splitPair(splitter, home, workplace, town.pops.wealth[p] ?? 0, shares);
+            const c = (workersFor(town.pops.size[p] ?? 0, town.pops.children[p] ?? 0) * perWorker * s * (shares[MODE_DRIVING] ?? 0)) / SHARE_UNITS;
             cars += c;
           });
           // The table rounds a pair's cars each way once.

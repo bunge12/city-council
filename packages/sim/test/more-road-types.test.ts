@@ -31,7 +31,7 @@ import { findRoute, routingGraphOf } from "../src/roads/routing";
 import { roadTypeFlags } from "../src/roads/types";
 import { applyAssignment, assignPeriod, assignmentInput, countShopping, prepareAssignment } from "../src/traffic/assign";
 import { FORWARD, TRAFFIC_PERIODS, trafficTime, trafficVolume } from "../src/traffic/traffic";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 import { credited } from "./credited";
 import { funded } from "./funds";
@@ -323,7 +323,7 @@ describe("a large avenue in the assignment", () => {
     const straight = addSegment(net, a, b, { type: roadTypeIndex(direct) });
     const round = [addNode(net, 125, 560, 0), addNode(net, 625, 560, 0)];
     const detour = [addSegment(net, a, round[0] as number, { type: street }), addSegment(net, round[0] as number, round[1] as number, { type: street }), addSegment(net, round[1] as number, b, { type: street })];
-    const table: TripTable = { commute: onePair(trafficZoneAt(125, 375), trafficZoneAt(625, 375), 9000), shopping: empty(), freight: empty(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+    const table: TripTable = { commute: onePair(trafficZoneAt(125, 375), trafficZoneAt(625, 375), 9000), shopping: empty(), freight: empty(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
     for (let k = 0; k < DAYS; k++) {
       state.tick += 100;
       const work = prepareAssignment(assignmentInput(state, [MORNING]));

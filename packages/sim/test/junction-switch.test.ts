@@ -15,7 +15,7 @@ import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, applyAssignmentPart, landingBasis, assignPeriod, assignmentInput, countShopping, junctionDelays, prepareAssignment, type AssignmentWork } from "../src/traffic/assign";
 import { FACTOR_STEPS, factorAt, junctionDelayAt, junctionLoadAt, junctionSwitchAt, loadFactor, packFactor } from "../src/traffic/junction-load";
 import { FORWARD, MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 import { congestedBasis, prepareTravelTimes, readableTravelTimes, travelTimesReady } from "../src/travel-times";
 
@@ -220,7 +220,7 @@ function pairs(list: { from: number; to: number; cars: number }[]): TripTable {
   for (const pair of sorted) for (let z = pair.from + 1; z <= TRAFFIC_ZONES; z++) first[z] = (first[z] ?? 0) + 1;
   const cars = new Uint32Array(P * sorted.length);
   sorted.forEach((pair, k) => (cars[k * P + MORNING] = pair.cars * CAR_UNITS));
-  return { commute: { first, to: Int32Array.from(sorted, (p) => p.to), cars }, shopping: none(), freight: none(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: { first, to: Int32Array.from(sorted, (p) => p.to), cars }, shopping: none(), freight: none(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** A morning's job started now, worked out and not landed. */

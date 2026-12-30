@@ -7,7 +7,7 @@ import { ROAD_TYPES } from "../src/roads/balance";
 import { freeFlowTime } from "../src/roads/routing";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { applyAssignment, assignmentInput, assignmentPeriods, assignmentRoutes, blendPeriod, figureIndex, nearTrip, pairRoute, passCosts, passOf, passTurns, prepareAssignment, runAssignment } from "../src/traffic/assign";
-import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf } from "../src/traffic/trips";
+import { OUTSIDE_DESTINATION, TRIP_CLASSES, tripZonesOf, noWalking } from "../src/traffic/trips";
 import { tradeOf } from "../src/traffic/trade";
 import { tradeIndex, tradeSample } from "../src/traffic/trade-figures";
 import { historyOf } from "../src/stats/stats";
@@ -444,7 +444,7 @@ describe("routing long trips by group (#478)", () => {
       const first = new Int32Array(rows + 1);
       for (let z = from + 1; z <= rows; z++) first[z] = 1;
       const none = { first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) };
-      return { commute: none, shopping: none, freight: { first, to: Int32Array.of(to), cars: new Uint32Array(P).fill(loads) }, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+      return { commute: none, shopping: none, freight: { first, to: Int32Array.of(to), cars: new Uint32Array(P).fill(loads) }, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
     };
     work.table = one(OUTSIDE_DESTINATION + c, o, 7000);
     const imported = passOf(work).freight;
@@ -472,7 +472,7 @@ describe("routing long trips by group (#478)", () => {
       for (let z = o + 1; z <= rows; z++) first[z] = 1;
       const none = { first: new Int32Array(rows + 1), to: new Int32Array(0), cars: new Uint32Array(0) };
       const pair = { first, to: Int32Array.of(OUTSIDE_DESTINATION + c), cars: new Uint32Array(P).fill(loads) };
-      return { commute: kind === "commute" ? pair : none, shopping: none, freight: kind === "freight" ? pair : none, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+      return { commute: kind === "commute" ? pair : none, shopping: none, freight: kind === "freight" ? pair : none, freightMaterials: Uint32Array.of(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
     };
     /** The pass and the blended figures of a table, from the town's own volumes. */
     const routed = (kind: "commute" | "freight", loads: number) => {

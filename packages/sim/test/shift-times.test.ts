@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { withoutWalking } from "./modes-helper";
 import { BUILDING_TYPES, createState, step, type SimState } from "../src/index";
 import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../src/pops/pops";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
@@ -112,7 +113,8 @@ describe("shift times (M5.7-09)", () => {
     expect(office).toBeGreaterThan(5);
   });
 
-  it("send a factory worker's commutes by the industry shares, an office worker's by the day's, and the same cars a day either way", () => {
+  // With no one on foot, so the one pop drives its whole commute to either workplace, whatever the distance (M6-07).
+  it("send a factory worker's commutes by the industry shares, an office worker's by the day's, and the same cars a day either way", () => withoutWalking(() => {
     const input = tripsInput(town);
     const p = town.pops;
     const zone = (b: number): string | undefined => BUILDING_TYPES[town.buildings.type[b] ?? 0]?.zone;
@@ -145,7 +147,7 @@ describe("shift times (M5.7-09)", () => {
     expect(Math.abs(day(atFactory) - 2 * cars)).toBeLessThanOrEqual(PERIODS.length);
     // The factory worker drives more of their day at midday and at night.
     expect((atFactory[MIDDAY] ?? 0) + (atFactory[NIGHT] ?? 0)).toBeGreaterThan((atOffice[MIDDAY] ?? 0) + (atOffice[NIGHT] ?? 0));
-  });
+   }));
 
   it("load a street of factories with a larger share of its day's commuters at midday and at night than a street of offices", () => {
     const input = assignmentInput(town, [0, 1, 2, 3]);

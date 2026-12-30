@@ -1,0 +1,279 @@
+// The split between modes (M6-07, PRD "M6 Public transport: buses"): how a
+// trip between two traffic zones is shared between the ways it can be made,
+// by what each costs the person in time and money.
+//
+// For a pair of zones, a purpose and a wealth band, each mode offered gets a
+// cost in perceived seconds (`modes` in traffic.json):
+//
+// - Driving: the drive's seconds at the congested weight, plus the parking
+//   search at the destination at the parking weight, plus the driving cost
+//   over the trip's distance and the parking price, both turned into
+//   seconds by the band's value of time. Always offered: a pair the trips
+//   count has a road between its zones.
+// - Walking: the straight line between the zones' centres times the detour
+//   factor, over the walking speed, at the walking weight. Offered up to the
+//   longest walk, its weight falling in a straight line to nothing over the
+//   last `walkFadeMetres`. A trip inside one zone walks `sameZoneWalkMetres`.
+//
+// The bus and the bike join in issues 09 and 11, as modes 1 and 2.
+//
+// The drive's seconds come from the travel table, the morning peak's (M3,
+// congested since #479). A long drive reads it between the zones' travel
+// zones, as the shopping trips do. A short one, any trip walking is offered
+// to, cannot: the table's 500 m zones give every pair inside one the same
+// `sameZoneSeconds`, and a pair 250 m apart across a boundary the drive
+// between the two zones' source nodes, two minutes or more on a busy
+// city's streets. Read straight, the share on foot stepped by 15 points
+// where a pair crossed into the next travel zone ("Coarse times for short
+// trips", M6.md). So a short drive goes its metres along the streets at its
+// origin's seconds a metre, from the table's drives to the eight travel
+// zones around it: congestion and junctions still slow it, and it grows
+// with the distance as the walk does. Walking fades out before the longest
+// walk, so the change from one reading to the other moves no share.
+//
+// Parking at a destination rises with the people living and working in its
+// traffic zone, by the curve's points, read in straight lines between them
+// and flat past the last.
+//
+// The split: a mode's weight is 1 over (1 plus (its cost over the cheapest,
+// less 1, times `sharpness`) squared), so two modes at the same cost take
+// half each and one at twice the cheapest about a tenth of what it would
+// take at the same cost. Its share is its weight over the sum, in whole
+// thousandths, each rounded down and the largest share, the lower mode on a
+// tie, taking what is left, so they add up to 1,000 exactly.
+//
+// Exact arithmetic only (CLAUDE.md rule 6): sums, products, division,
+// `Math.sqrt` and `Math.floor`.
+
+import { CHUNKS_PER_SIDE } from "../chunks";
+import { NONE } from "../roads/network";
+import { NO_ROUTE_SECONDS, TRAVEL_ZONES } from "../travel-times";
+import { TRAFFIC_BALANCE } from "./balance";
+import { STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, type TrafficZones } from "./zones";
+
+/** The ways a trip can be made. A mode's place here is its id. */
+export const MODES = ["driving", "bus", "cycling", "walking"] as const;
+export type Mode = (typeof MODES)[number];
+export const MODE_DRIVING = 0;
+export const MODE_BUS = 1;
+export const MODE_CYCLING = 2;
+export const MODE_WALKING = 3;
+
+/** A share is whole thousandths of a pair's trips. */
+export const SHARE_UNITS = 1000;
+
+/** A mode's cost when it is not offered. */
+export const NOT_OFFERED = Infinity;
+
+// The rules are read from the balance on each call, not once at load, so a
+// balance run's `--set` or a test can change one (`withModes` in the tests).
+const M = TRAFFIC_BALANCE.modes;
+const NO_ROUTE = NO_ROUTE_SECONDS;
+const NO_NODE = NONE;
+const TRAVEL_ZONE_COUNT = TRAVEL_ZONES;
+const MODE_COUNT = MODES.length;
+
+/** Every mode's weight at its full size. */
+const FULL = new Float64Array(MODES.length).fill(1);
+
+/**
+ * Splits a trip between the modes by `cost`, perceived seconds by mode,
+ * `NOT_OFFERED` for a mode the trip cannot take, into `out`, whole
+ * thousandths by mode that add up to 1,000. A mode not offered takes none.
+ * With none offered, driving takes it all. `scale` multiplies each mode's
+ * weight, 1 for all by default: a walk near the longest fades by it.
+ */
+export function splitShares(cost: ArrayLike<number>, out: Uint16Array, scale: ArrayLike<number> = FULL): void {
+  let cheapest = NOT_OFFERED;
+  for (let m = 0; m < MODE_COUNT; m++) if ((cost[m] ?? NOT_OFFERED) < cheapest) cheapest = cost[m] ?? NOT_OFFERED;
+  out.fill(0);
+  if (cheapest === NOT_OFFERED) {
+    out[MODE_DRIVING] = SHARE_UNITS;
+    return;
+  }
+  const weight = [0, 0, 0, 0];
+  let total = 0;
+  for (let m = 0; m < MODE_COUNT; m++) {
+    const c = cost[m] ?? NOT_OFFERED;
+    if (c === NOT_OFFERED) continue;
+    // A free mode, the cheapest, against which every mode that costs anything is infinitely dear.
+    let w: number;
+    if (cheapest <= 0) w = c <= 0 ? 1 : 0;
+    else {
+      const x = (c / cheapest - 1) * M.sharpness.value;
+      w = 1 / (1 + x * x);
+    }
+    w *= scale[m] ?? 1;
+    weight[m] = w;
+    total += w;
+  }
+  let given = 0;
+  let largest = -1;
+  for (let m = 0; m < MODE_COUNT; m++) {
+    const w = weight[m] ?? 0;
+    if (w <= 0) continue;
+    const share = Math.floor((SHARE_UNITS * w) / total);
+    out[m] = share;
+    given += share;
+    if (largest < 0 || share > (out[largest] ?? 0)) largest = m;
+  }
+  // Every weight faded to nothing: driving, offered to every pair, takes it all.
+  if (largest < 0) {
+    out[MODE_DRIVING] = SHARE_UNITS;
+    return;
+  }
+  out[largest] = (out[largest] ?? 0) + (SHARE_UNITS - given);
+}
+
+/** `x` on a curve through `(xs[i], ys[i])`, xs ascending from 0, read in straight lines between the points and flat past the last. */
+function onCurve(xs: readonly number[], ys: readonly number[], x: number): number {
+  const last = xs.length - 1;
+  if (x >= (xs[last] ?? 0)) return ys[last] ?? 0;
+  let i = 1;
+  while (i < last && x >= (xs[i] ?? 0)) i++;
+  const x0 = xs[i - 1] ?? 0;
+  const x1 = xs[i] ?? 0;
+  const y0 = ys[i - 1] ?? 0;
+  const y1 = ys[i] ?? 0;
+  return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+}
+
+/** Parking at a destination whose traffic zone has `people` living and working in it: the seconds to find a space and its price in dollars. */
+export function parkingAt(people: number): { seconds: number; price: number } {
+  const p = people > 0 ? people : 0;
+  return { seconds: onCurve(M.parking.people, M.parking.searchSeconds, p), price: onCurve(M.parking.people, M.parking.price, p) };
+}
+
+/** What the split reads besides the pair: each zone's centre and travel zone, the copied travel table, and each destination's parking. */
+export interface ModeSplitter {
+  zones: TrafficZones;
+  /** By traffic zone: the travel zone its drives are read from (`travelZonesOf`, trips.ts). */
+  travelOf: Int32Array;
+  travelTable: Uint16Array;
+  travelSources: Int32Array;
+  /** By travel zone: the seconds a metre of a short drive from it (`localPerMetreOf`). */
+  localPerMetre: Float64Array;
+  /** By traffic zone: the parking search's seconds and price there. */
+  parkSeconds: Float64Array;
+  parkPrice: Float64Array;
+}
+
+/**
+ * The splitter for a city, from its zones, each zone's travel zone, the
+ * copied travel table and its sources, and by zone the people living and
+ * working there.
+ */
+export function modeSplitterOf(
+  zones: TrafficZones,
+  travelOf: Int32Array,
+  travel: { travelTable: Uint16Array; travelSources: Int32Array; nodeX: Float64Array; nodeZ: Float64Array },
+  people: Float64Array,
+): ModeSplitter {
+  const parkSeconds = new Float64Array(TRAFFIC_ZONES);
+  const parkPrice = new Float64Array(TRAFFIC_ZONES);
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    const { seconds, price } = parkingAt(people[z] ?? 0);
+    parkSeconds[z] = seconds;
+    parkPrice[z] = price;
+  }
+  return { zones, travelOf, travelTable: travel.travelTable, travelSources: travel.travelSources, localPerMetre: localPerMetreOf(travel, travel.nodeX, travel.nodeZ), parkSeconds, parkPrice };
+}
+
+/** The straight metres between the centres of zones `o` and `d`, `sameZoneWalkMetres` inside one zone. */
+export function straightMetres(zones: TrafficZones, o: number, d: number): number {
+  if (o === d) return M.sameZoneWalkMetres.value;
+  const dx = (zones.centreX[d] ?? 0) - (zones.centreX[o] ?? 0);
+  const dz = (zones.centreZ[d] ?? 0) - (zones.centreZ[o] ?? 0);
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+/**
+ * The seconds the split reads for the drive from zone `o` to zone `d`,
+ * `metres` along the streets. A trip walking is offered to drives its
+ * metres at its origin's seconds a metre (`localPerMetre`), so the drive
+ * grows with the distance as the walk does. A longer one reads the travel
+ * table between the zones' travel zones, or where it has no route, street
+ * speed.
+ */
+export function splitDriveSeconds(s: ModeSplitter, o: number, d: number, metres: number): number {
+  const a = s.travelOf[o] ?? 0;
+  if (metres < M.longestWalkMetres.value) return metres * (s.localPerMetre[a] ?? STREET_SECONDS_PER_METRE);
+  const b = s.travelOf[d] ?? 0;
+  if (s.travelSources.length > 0 && s.travelSources[a] !== NO_NODE && s.travelSources[b] !== NO_NODE) {
+    const t = a === b ? NO_ROUTE : (s.travelTable[a * TRAVEL_ZONE_COUNT + b] ?? NO_ROUTE);
+    if (t !== NO_ROUTE) return t;
+  }
+  return metres * STREET_SECONDS_PER_METRE;
+}
+
+/**
+ * By travel zone: the seconds a metre of a short drive from it, the travel
+ * table's drives to the eight travel zones around it over the metres along
+ * the streets between their sources, so the congestion, the junctions and
+ * the way the roads wind there all count. Never quicker than street speed.
+ * Street speed where the table has no drive to a neighbour.
+ */
+export function localPerMetreOf(travel: { travelTable: Uint16Array; travelSources: Int32Array }, nodeX: Float64Array, nodeZ: Float64Array): Float64Array {
+  const { travelTable, travelSources } = travel;
+  const out = new Float64Array(TRAVEL_ZONE_COUNT).fill(STREET_SECONDS_PER_METRE);
+  if (travelSources.length === 0) return out;
+  const side = CHUNKS_PER_SIDE;
+  const detour = M.detourFactor.value;
+  for (let a = 0; a < TRAVEL_ZONE_COUNT; a++) {
+    const from = travelSources[a] ?? NO_NODE;
+    if (from === NO_NODE) continue;
+    const ax = a % side;
+    const az = Math.floor(a / side);
+    let seconds = 0;
+    let metres = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bx = ax + dx;
+        const bz = az + dz;
+        if ((dx === 0 && dz === 0) || bx < 0 || bz < 0 || bx >= side || bz >= side) continue;
+        const b = bz * side + bx;
+        const to = travelSources[b] ?? NO_NODE;
+        const t = to === NO_NODE ? NO_ROUTE : (travelTable[a * TRAVEL_ZONE_COUNT + b] ?? NO_ROUTE);
+        if (t === NO_ROUTE) continue;
+        const ex = (nodeX[to] ?? 0) - (nodeX[from] ?? 0);
+        const ez = (nodeZ[to] ?? 0) - (nodeZ[from] ?? 0);
+        seconds += t;
+        metres += Math.sqrt(ex * ex + ez * ez) * detour;
+      }
+    }
+    if (metres > 0 && seconds / metres > STREET_SECONDS_PER_METRE) out[a] = seconds / metres;
+  }
+  return out;
+}
+
+/** Scratch for `splitPair`'s costs and weights. */
+const COST = new Float64Array(MODE_COUNT);
+const SCALE = new Float64Array(MODE_COUNT);
+
+/**
+ * Fills `out` with the shares by mode, in thousandths, of a trip from zone
+ * `o` to zone `d` by a pop of wealth band `band`. Commutes and shopping read
+ * the same costs today; the purpose is kept so they can part.
+ */
+export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array): void {
+  const W = M.perceivedWeight.values;
+  const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
+  const v = M.valueOfTime.values;
+  const perDollar = 3600 / (band === 2 ? v.high : band === 1 ? v.medium : v.low);
+  const drive = splitDriveSeconds(s, o, d, metres);
+  const money = (metres * M.drivingCostPerKm.value) / 1000 + (s.parkPrice[d] ?? 0);
+  COST.fill(NOT_OFFERED);
+  SCALE.fill(1);
+  COST[MODE_DRIVING] = W.drivingCongested * drive + W.parking * (s.parkSeconds[d] ?? 0) + money * perDollar;
+  const longest = M.longestWalkMetres.value;
+  if (metres < longest) {
+    COST[MODE_WALKING] = (W.walking / M.walkingSpeed.value) * metres;
+    // The last stretch before the longest walk fades walking out, so its share reaches nothing there without a step.
+    const fade = M.walkFadeMetres.value;
+    if (fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
+  }
+  splitShares(COST, out, SCALE);
+}
+
+/** The bands a pop's wealth can be in (pops.wealth). */
+export const WEALTH_BANDS = 3;

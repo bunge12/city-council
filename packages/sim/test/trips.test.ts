@@ -22,6 +22,7 @@ import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, tripTableData, tripZonesO
 import { tradeOf } from "../src/traffic/trade";
 import { TRADE_GOODS, tradeIndex } from "../src/traffic/trade-figures";
 import { credited } from "./credited";
+import { withoutWalking } from "./modes-helper";
 import { FULL_DEMAND, holdDemand } from "./demand-helper";
 
 // M5-12: the trip table, on a small town grown on seed 2026 south of its
@@ -78,6 +79,19 @@ function totals(c: ClassTrips): { cars: number[]; pairs: number } {
   const cars = PERIODS.map(() => 0);
   for (let k = 0; k < c.to.length; k++) for (let p = 0; p < PERIODS.length; p++) cars[p] = (cars[p] ?? 0) + (c.cars[k * PERIODS.length + p] ?? 0);
   return { cars, pairs: c.to.length };
+}
+
+/**
+ * A class's trips by every mode in each period, in thousandths of a car's
+ * worth: its cars, and for commutes and shopping its people on foot over the
+ * people in a car (M6-07). Its pairs are those of both tables.
+ */
+function everyMode(table: TripTable, c: (typeof TRIP_CLASSES)[number]): { cars: number[]; pairs: number } {
+  const driving = totals(table[c]);
+  if (c === "freight") return driving;
+  const walking = totals(table.walking[c]);
+  const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values[c];
+  return { cars: driving.cars.map((x, p) => x + (walking.cars[p] ?? 0) / perCar), pairs: driving.pairs + walking.pairs };
 }
 
 /** By pair "origin>destination": its cars in each period. */
@@ -212,8 +226,9 @@ describe("trips", () => {
     for (const good of TRADE_GOODS) for (const flow of ["local", "imported", "exported"] as const) loads += balance.totals[tradeIndex(0, good, flow)] ?? 0;
     expect(loads).toBeGreaterThan(0);
     e.freight = e.freight.map((cars, p) => cars + loads * TRAFFIC_BALANCE.periods.share.freight[PERIODS[p] as Period]);
+    // Every trip is made by some mode: the cars and the people on foot add up to the trips (M6-07).
     for (const c of TRIP_CLASSES) {
-      const { cars, pairs: n } = totals(table[c]);
+      const { cars, pairs: n } = everyMode(table, c);
       for (let p = 0; p < PERIODS.length; p++) {
         // Each figure is rounded once, a commute's twice, to the nearest thousandth of a car. A freight pair's periods are rounded down, and the one with the largest share takes what that leaves.
         const want = e[c][p] ?? 0;
@@ -303,17 +318,19 @@ describe("trips", () => {
     const t = tripsOf(blind);
     expect([...t.droppedCars]).toEqual([0, 0, 0]);
     expect([...t.unservedCars]).toEqual([0, 0, 0]);
+    // The drive times move the split between modes (M6-07), not the trips.
     for (const c of TRIP_CLASSES) {
-      const a = totals(t[c]).cars.reduce((x, y) => x + y, 0);
-      const b = totals(table[c]).cars.reduce((x, y) => x + y, 0);
-      expect(Math.abs(a - b), c).toBeLessThanOrEqual(t[c].to.length + table[c].to.length);
+      const a = everyMode(t, c);
+      const b = everyMode(table, c);
+      expect(Math.abs(a.cars.reduce((x, y) => x + y, 0) - b.cars.reduce((x, y) => x + y, 0)), c).toBeLessThanOrEqual(a.pairs + b.pairs);
     }
     // The outside connection is still reached.
     expect([...t.freight.to].some((d) => d >= OUTSIDE_DESTINATION)).toBe(true);
   });
 
   it("count a pop in flats or a tower as its people over the people in a household, and one in a house as one", () => {
-    const shoppingCars = (t: TripTable): number => totals(t.shopping).cars.reduce((a, b) => a + b, 0);
+    // Shopping by every mode (M6-07): more people in the zone moves its parking, and with it the split.
+    const shoppingCars = (t: TripTable): number => everyMode(t, "shopping").cars.reduce((a, b) => a + b, 0);
     const copy = tripsInput(town);
     // A pop alone in its home, so the change of type touches no other.
     const living = new Map<number, number>();
@@ -336,7 +353,7 @@ describe("trips", () => {
     const asFlats = shoppingCars(tripsOf(copy));
     const t = TRAFFIC_BALANCE.trips;
     const more = (20 / t.peoplePerHousehold.value - 1) * (t.shoppingPerHousehold.values.medium / t.peoplePerCar.values.shopping) * CAR_UNITS;
-    expect(Math.abs(asFlats - asHouse - more)).toBeLessThanOrEqual(table.shopping.to.length);
+    expect(Math.abs(asFlats - asHouse - more)).toBeLessThanOrEqual(table.shopping.to.length + table.walking.shopping.to.length);
   });
 
   it("keep only each origin's nearest shop zones, and count shopping with no shop in reach as unserved", () => {
@@ -404,7 +421,8 @@ describe("trips", () => {
     }
   });
 
-  it("drop and count the commute and shopping of a house on a street that joins nothing", () => {
+  // With no one on foot: one more person working moves the parking at the workplace, and the split of every trip there with it (M6-07).
+  it("drop and count the commute and shopping of a house on a street that joins nothing", () => withoutWalking(() => {
     const state = deserialize(serialize(town)).state;
     // A street of its own on the flat ground at (4100 to 4700, 4400 to 5000), far from the town.
     send(state, "BuildRoad", { from: { x: 4300, z: 4510 }, to: { x: 4480, z: 4510 }, type: "street" });
@@ -438,7 +456,7 @@ describe("trips", () => {
     // The rest of the town's commutes are as they were.
     expect(after.commute.to).toEqual(before.commute.to);
     expect(after.commute.cars).toEqual(before.commute.cars);
-  });
+  }));
 
   it("give the same bytes on two runs and after a save and load, and change nothing in state", () => {
     const hash = hashState(town);

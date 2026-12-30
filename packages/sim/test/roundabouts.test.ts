@@ -37,7 +37,7 @@ import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignPeriod, assignmentInput, countShopping, passCosts, prepareAssignment, type AssignmentWork } from "../src/traffic/assign";
 import { factorAt } from "../src/traffic/junction-load";
 import { FORWARD, TRAFFIC_PERIODS, trafficCapacity, trafficVolume } from "../src/traffic/traffic";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 import { credited } from "./credited";
 import { funded } from "./funds";
@@ -409,7 +409,7 @@ function onePair(from: number, to: number, cars: number): ClassTrips {
 
 function commutes(c: ClassTrips): TripTable {
   const none = (): ClassTrips => ({ first: new Int32Array(TRAFFIC_ZONES + 1), to: new Int32Array(0), cars: new Uint32Array(0) });
-  return { commute: c, shopping: none(), freight: none(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: none(), freight: none(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 function workOn(state: SimState, table: TripTable): AssignmentWork {

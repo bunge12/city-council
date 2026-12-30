@@ -46,6 +46,10 @@ export type TurnFactorKind = (typeof TURN_FACTOR_KINDS)[number];
 export const CHAIN_RATES = ["plantMakes", "factoryTakes", "factoryMakes", "shopTakes"] as const;
 export type ChainRate = (typeof CHAIN_RATES)[number];
 
+/** The activities a trip's time is spent in, each with its weight in perceived time (M6-07, PRD "M6 Public transport: buses"). */
+export const PERCEIVED_ACTIVITIES = ["riding", "walking", "waiting", "drivingCongested", "parking"] as const;
+export type PerceivedActivity = (typeof PERCEIVED_ACTIVITIES)[number];
+
 /** Where a figure comes from. */
 export interface Sourced {
   source: string;
@@ -143,6 +147,27 @@ export interface TrafficBalance {
      * already pays. At least 1, so no turn costs less than nothing.
      */
     turnFactor: Record<DelayedJunction, SourcedValues<TurnFactorKind>>;
+  };
+  /** How a trip is split between the ways it can be made (M6-07, modes.ts). */
+  modes: {
+    perceivedWeight: SourcedValues<PerceivedActivity>;
+    /** In-game dollars an hour of perceived time, by wealth band. */
+    valueOfTime: SourcedValues<WealthLevel>;
+    drivingCostPerKm: SourcedValue;
+    /**
+     * Parking at a destination by the people living and working in its
+     * traffic zone: at `people[i]`, `searchSeconds[i]` to find a space and
+     * `price[i]` dollars, joined by straight lines and flat past the last.
+     */
+    parking: Sourced & { people: number[]; searchSeconds: number[]; price: number[] };
+    /** Metres a second. */
+    walkingSpeed: SourcedValue;
+    detourFactor: SourcedValue;
+    longestWalkMetres: SourcedValue;
+    /** Over the last this many metres before the longest walk, walking's weight falls in a straight line to nothing. */
+    walkFadeMetres: SourcedValue;
+    sameZoneWalkMetres: SourcedValue;
+    sharpness: SourcedValue;
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -358,6 +383,44 @@ function spillBackProblems(s: Record<string, unknown>): string[] {
   ];
 }
 
+function modeProblems(m: Record<string, unknown>): string[] {
+  return [
+    // A weight of 0 would make an activity free and a mode's cost 0, which the split divides by.
+    ...valuesProblems(m["perceivedWeight"], PERCEIVED_ACTIVITIES, { min: 0, aboveMin: true }, "modes.perceivedWeight"),
+    ...valuesProblems(m["valueOfTime"], WEALTH_LEVELS, { min: 0, aboveMin: true }, "modes.valueOfTime"),
+    ...valueProblems(m["drivingCostPerKm"], RATE, "modes.drivingCostPerKm"),
+    ...parkingProblems(m["parking"]),
+    ...valueProblems(m["walkingSpeed"], { min: 0, aboveMin: true }, "modes.walkingSpeed"),
+    // The way along the streets is never shorter than the straight line.
+    ...valueProblems(m["detourFactor"], { min: 1 }, "modes.detourFactor"),
+    ...valueProblems(m["longestWalkMetres"], RATE, "modes.longestWalkMetres"),
+    ...valueProblems(m["walkFadeMetres"], RATE, "modes.walkFadeMetres"),
+    ...valueProblems(m["sameZoneWalkMetres"], { min: 0, aboveMin: true }, "modes.sameZoneWalkMetres"),
+    ...valueProblems(m["sharpness"], { min: 0, aboveMin: true }, "modes.sharpness"),
+    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness"], "modes"),
+  ];
+}
+
+/** Problems with the parking curve (M6-07): as many seconds and prices as points, two or more, people rising from 0, neither figure falling nor below 0. */
+function parkingProblems(value: unknown): string[] {
+  const where = "modes.parking";
+  if (!isRecord(value)) return [`${where} is missing`];
+  const errors = sourceProblems(value, where);
+  const { people, searchSeconds, price } = value;
+  const numbers = (list: unknown): list is number[] => Array.isArray(list) && list.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  if (!numbers(people) || !numbers(searchSeconds) || !numbers(price) || people.length < 2 || searchSeconds.length !== people.length || price.length !== people.length) {
+    errors.push(`${where} must have as many search seconds and prices as people, two or more, none below 0`);
+  } else {
+    if (people[0] !== 0) errors.push(`${where}.people must start at 0`);
+    for (let i = 1; i < people.length; i++) {
+      if (!((people[i] as number) > (people[i - 1] as number))) errors.push(`${where}.people must rise from each point to the next`);
+      if (!((searchSeconds[i] as number) >= (searchSeconds[i - 1] as number)) || !((price[i] as number) >= (price[i - 1] as number))) errors.push(`${where}'s seconds and prices must never fall`);
+    }
+  }
+  errors.push(...unknownKeys(value, ["people", "searchSeconds", "price", ...SOURCE_KEYS], where));
+  return errors;
+}
+
 function junctionProblems(j: Record<string, unknown>): string[] {
   const errors: string[] = [];
   const delays = j["delaySeconds"];
@@ -417,7 +480,7 @@ function loadFactorProblems(value: unknown, where: string): string[] {
  */
 export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRAIN_BALANCE), ticksPerDay: number = time.ticksPerDay): string[] {
   if (!isRecord(data)) return ["the traffic balance is not an object"];
-  const sections = ["periods", "trips", "congestion", "assignment", "chain", "sparse", "zones", "junctions", "spillBack"];
+  const sections = ["periods", "trips", "congestion", "assignment", "chain", "sparse", "zones", "junctions", "spillBack", "modes"];
   return [
     ...section(data, "periods", periodProblems),
     ...section(data, "trips", tripProblems),
@@ -428,6 +491,7 @@ export function checkTrafficBalance(data: unknown, width: number = mapSize(TERRA
     ...section(data, "zones", (z) => zoneProblems(z, width)),
     ...section(data, "junctions", junctionProblems),
     ...section(data, "spillBack", spillBackProblems),
+    ...section(data, "modes", modeProblems),
     ...unknownKeys(data, sections, "the file"),
   ];
 }
