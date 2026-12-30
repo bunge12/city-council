@@ -32,3 +32,5 @@ The player sees a bus lane and a bike lane on the road, in the tray and in the r
 ## Notes
 
 The project owner chose red for bus lanes and green for bike lanes on 30 December 2026. Pick shades dull enough to sit beside the asphalt, and put them in `render/config.ts`.
+
+Issue 01 left the client listing none of the three types. Add their ids to `TOOL_ROAD_TYPES` in `tools/road-tool.ts`, which the tray and the builder's list of built-in types both read, and to the lists by type id in `render/config.ts`: `crossings.types`, without which a street loses its zebra crossings when it gains bike lanes, and the surface colours and paint wear if the defaults do not suit.

@@ -2104,14 +2104,17 @@ A slot is 3 m. Some kinds come as a 1.5 m half, and two halves fill one slot. Th
 | Median | 3 m or 1.5 m | Drawn only |
 | Parking | 3 m | Drawn only. Gives M5.5's kerbside parked cars a place. |
 | Verge | 3 m or 1.5 m | Grass and trees, drawn only |
+| Bus lane | 3 m | One way, for buses (M6). On the kerb side of its direction's lanes. Not a lane for cars. |
+| Bike lane | 3 m or 1.5 m | A half is a painted lane, a whole slot a protected one (M6). Between the lanes and the sidewalk. |
 
-Bike lanes and bus lanes join the list in M6, and tram tracks in M7. M5.6 ships cars only.
+M5.6 shipped cars only. Bus lanes and bike lanes joined the list in M6 (#1055), and tram tracks join in M7.
 
 Rules for a valid row of slots:
 
 - At least one lane, and every lane of the same kind: lanes, highway lanes or highway ramp lanes (decided on 15 December 2026, #830).
 - The lanes of one direction sit together, and traffic keeps right.
 - The row fills its class exactly.
+- A bus lane or a bike lane goes on a road only, inside any sidewalk on its side (see "Bus lanes and bike lanes as built" under M6).
 
 **What the sim reads from a road type**
 
@@ -2562,6 +2565,25 @@ People on foot appear at street zoom. Like the cars, each stands for a real pop 
 
 The figures are simple generated shapes with varied colours, drawn as instances. Pedestrians are not simulated. They do not queue, crowd a sidewalk or delay cars at a crossing in v1.
 
+#### Bus lanes and bike lanes as built
+
+Built in #1055, in the sim only. #1056 draws them and offers them in the tray and the road builder. Until then the client lists neither.
+
+| Type | Row | Price a metre |
+| --- | --- | --- |
+| Street with bike lanes | half sidewalk, half bike lane, lane, lane, half bike lane, half sidewalk | $2,778 |
+| Avenue with bus lanes | sidewalk, bus lane, lane, lane, bus lane, sidewalk | $4,412 |
+| Avenue with bike lanes | sidewalk, bike lane, lane, lane, bike lane, sidewalk | $3,648 |
+
+- **Bus lane.** It names its direction, needs a car lane of that direction and sits on the kerb side of all of them. So a one-way cannot have a bus lane against its traffic.
+- **Bike lane.** It has no direction of its own and serves the direction of the lane nearest it, so a one-way may have one on either side. Two halves side by side are one protected lane.
+- **Sidewalks.** Neither may lie outside a sidewalk. A side with no sidewalk may still have either one, and is not zoned.
+- **Refused.** Either kind on a highway, a ramp or a ring, and a road of bus lanes with no car lane.
+- **What the sim reads.** `deriveRoadType` gives each direction's bus lane, yes or no, and its bike lane: none, painted or protected. Lanes, capacity, speed, grade, zoning and junctions follow the car lanes as before. Nothing uses the new figures until buses (#1062) and cycling (#1065).
+- **Land value and noise** read the three types as the street or the avenue, the first built-in type of their class, so `landvalue.json` has no entry for them.
+- **Prices** are placeholders for 2023: $880 a metre for a bus lane, $600 for a protected bike lane and $300 for a painted one.
+- **Saves.** The slot codes gained four at the end of the list. A row already had room, so the snapshot version did not move.
+
 #### What the M6 spec decided and proposes
 
 [`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec gives an answer. The project owner settled the first five that day on the spec's pull request. The rest are the spec's proposals, and the close-out writes what M6 built into the sections above.
@@ -2581,7 +2603,7 @@ The figures are simple generated shapes with varied colours, drawn as instances.
 
 #### Issues
 
-- [ ] Bus lanes and bike lanes as slot kinds, with their built-in road types
+- [x] Bus lanes and bike lanes as slot kinds, with their built-in road types
 - [ ] Bus lanes and bike lanes drawn, in the builder and on the road
 - [ ] Bus stops: state, commands and the road a stop serves
 - [ ] Bus lines: state and commands
