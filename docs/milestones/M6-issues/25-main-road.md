@@ -13,7 +13,7 @@ It isn't a bus issue. It follows M5.7-20, the switch between lights and yield si
 - `SetJunction` takes a third type, `mainRoad`, and with it the two segments the main road runs along. It is free and undo takes it back
 - The main road runs along two roads. At a T one road yields, at a crossing two, and where five roads meet three. It may turn a corner
 - The sim offers the bigger road first, then a pair that runs straight on, then the busier one. The player can pick any other pair traffic can drive through
-- The choice is kept as two directions, so it holds when a road there is upgraded or split. If one of the two roads goes, the main road is the one the sim would offer
+- The choice is kept as two directions, so it holds when a road there is upgraded or split. If one of the two roads goes, the main road is the first pair the sim would offer with no traffic counted, until a road leaves that way again
 - The wait on the yielding roads grows with the main road's cars an hour, however wide it is, and with their own. A left off the main road costs a little, since it crosses the oncoming side
 - Everything that reads a junction's delay follows it: the assignment job, the turn costs, the travel table, bus hop times, the drawn signs and how the drawn cars take turns
 - The tool shows all three choices with what each costs there, and marks the main road on the map
@@ -26,12 +26,12 @@ It isn't a bus issue. It follows M5.7-20, the switch between lights and yield si
 
 ## Done when
 
-- [ ] Sim tests: the command, its refusals, undo, save and load, and a replay with the same hash
-- [ ] A sim test: each of the three choices is the cheapest at some junction
-- [ ] A sim test: traffic moves to a road that is given the way, and off one that must yield to a busy road
-- [ ] A save from the version before opens with every junction as it was
-- [ ] Only the yielding roads have signs on the map, and the drawn cars on the main road do not stop
-- [ ] A Playwright walkthrough of the tool, with pictures
+- [x] Sim tests: the command, its refusals, undo, save and load, and a replay with the same hash
+- [x] A sim test: each of the three choices is the cheapest at some junction
+- [x] A sim test: traffic moves to a road that is given the way, and off one that must yield to a busy road
+- [x] A save from the version before opens with every junction as it was
+- [x] Only the yielding roads have signs on the map, and the drawn cars on the main road drive through without waiting their turn
+- [x] A Playwright walkthrough of the tool, with pictures
 
 ## Notes
 

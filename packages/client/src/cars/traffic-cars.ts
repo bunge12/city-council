@@ -319,9 +319,10 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
  * - at yield signs it goes once no car from a road of another phase is in the
  *   box or let through, and none came up before it. A car from the road
  *   across from it is of its phase and goes with it;
- * - at a main road a car on it goes unless a car from another road is in the
- *   box, and a car from another road goes as at yield signs, once no car on
- *   the main road is coming either.
+ * - at a main road a car on it goes, slowing only for a car from another road
+ *   already crossing or held `CARS.junctionMostWait`. A car from another road
+ *   goes as at yield signs once no car is coming along the main road, from
+ *   `CARS.mainRoadApproach` out, and looks again until it is too near to stop.
  *
  * A car short of the line behind a car that stands, queued on its own road
  * or with no room past the junction, waits at the line and is not let
@@ -355,14 +356,17 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       c.held = 0;
     }
     const x = crossings[i];
-    if (!x || !controlOf(x.node)) continue;
+    const control = x && controlOf(x.node);
+    if (!x || !control) continue;
     // A car joins its turn where it can still stop short of the line, from where the longest frame takes it: on a
     // fast road further out than `CARS.junctionApproach`, or it would come up too near to stop and run every red.
     // Once it has joined it stays, so slowing down does not drop it from the queue.
     if (c.queued < 0) {
       const v = speedAt(c.path, c.seconds) * c.rate;
       const stopping = Number.isFinite(v) ? halfLength(c.model) + (v * v) / (2 * brakeOf(c.model)) + v * CARS.mostSecondsPerFrame : 0;
-      if (x.entry - d > Math.max(CARS.junctionApproach, stopping)) continue;
+      // On a main road from further out, so a car on another road sees it coming in time.
+      const approach = control.kind === "mainRoad" && control.phase.get(x.from) === 0 ? CARS.mainRoadApproach : CARS.junctionApproach;
+      if (x.entry - d > Math.max(approach, stopping)) continue;
       c.queued = clock;
     }
     const group = at.get(x.node);
@@ -417,7 +421,9 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
         stops[k] = x.entry;
         continue;
       }
-      if (c.held >= mostWait) {
+      const overdue = c.held >= mostWait;
+      // At a main road an overdue car waits for the cars on it to let it in, and goes regardless only after as long again.
+      if (overdue && (control.kind !== "mainRoad" || c.held >= 2 * mostWait)) {
         c.cleared = true;
         continue;
       }
@@ -430,20 +436,21 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
         if (go && !canStop) c.cleared = true;
         if (go) continue;
       } else if (control.kind === "mainRoad" && phaseOf(road) === 0) {
-        if (!order.some((m) => m !== k && inBox(m) && phaseOf(from(m)) !== 0)) {
-          c.cleared = true;
-          continue;
-        }
+        // Let through only once it is too near to stop: until then it slows for a car already crossing, or one that has waited long enough.
+        const lets = otherPhase || order.some((m) => phaseOf(from(m)) !== 0 && !blocked(m) && (list[m] as Car).held >= CARS.junctionMostWait);
+        if (!canStop) c.cleared = true;
+        if (!canStop || !lets) continue;
       } else {
         // A car coming along the main road, whenever it came up.
-        const first = (m: number) => control.kind === "mainRoad" && phaseOf(from(m)) === 0;
+        const onMain = (m: number) => control.kind === "mainRoad" && phaseOf(from(m)) === 0;
         // Or a car of another phase at the front of its road that came up first: it waits its turn.
         const earlier = order.some((m) => {
           const o = list[m] as Car;
-          return m !== k && phaseOf(from(m)) !== phaseOf(road) && !blocked(m) && (first(m) || o.queued < c.queued || (o.queued === c.queued && o.id < c.id));
+          return m !== k && phaseOf(from(m)) !== phaseOf(road) && !blocked(m) && (onMain(m) ? !overdue : o.queued < c.queued || (o.queued === c.queued && o.id < c.id));
         });
         if (!otherPhase && !earlier) {
-          c.cleared = true;
+          // Where it yields to a main road it keeps looking until it is too near to stop.
+          if (control.kind !== "mainRoad" || !canStop) c.cleared = true;
           continue;
         }
       }

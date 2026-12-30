@@ -1410,6 +1410,8 @@ export const CARS = {
   laneTolerance: 1.4,
   /** Metres before a junction's stop line within which a car joins its turn there. */
   junctionApproach: 30,
+  /** How far before the stop line a car on a main road counts as coming, for the cars that yield to it (M6-25), metres: what it drives while one of them starts off and gets across. */
+  mainRoadApproach: 80,
   /** Metres short of the stop line a held car stops, past half its length. */
   stopShort: 1,
   /** Real seconds a car held at a junction waits before it goes regardless, so no junction stops for good. */

@@ -658,6 +658,40 @@ describe("cars take turns at a junction", () => {
     expect(slowest, "no car on the main road slows down").toBeGreaterThan(0.95);
   });
 
+  it("never has a main road car and one that yields in the box together, whichever comes up first, and lets the other in on a busy main road", () => {
+    for (const type of ["street", "avenue"]) {
+      const { net, node, path } = crossroads(type);
+      const down = path(north, south);
+      const across = path(west, east);
+      const x = down.crossings[0];
+      giveMainRoad(net, node, x?.from ?? -1, x?.to ?? -1);
+      const control = junctionControl(net, node, junctionAt(net, node)?.segs ?? []);
+      const apart = (cars: Car[]) => expect(new Set(cars.filter(inBox).map((c) => c.path)).size, type).toBeLessThanOrEqual(1);
+      for (const [side, main] of [[29, 31], [29, 36], [29, 45], [2, 60], [2, 85], [12, 100]] as const) {
+        const cars = [carAt(1, across, side), carAt(2, down, main)];
+        run(cars, control, 0, 40, () => apart(cars));
+        for (const c of cars) expect(distanceAt(c.path, c.seconds), `${type} ${side} ${main}`).toBeGreaterThan(c.path.crossings[0]?.exit ?? Infinity);
+      }
+      // A main road with a car every 18 m for longer than the most a car waits: each one past the junction starts again behind the last.
+      const waiting = carAt(1, across, 6);
+      const stream = Array.from({ length: 16 }, (_, k) => carAt(2 + k, down, 14 + 18 * k));
+      let wentAt = -1;
+      run([waiting, ...stream], control, 0, 3 * CARS.junctionMostWait, (clock) => {
+        apart([waiting, ...stream]);
+        if (wentAt < 0 && inBox(waiting)) wentAt = clock;
+        for (const c of stream) {
+          if (distanceAt(c.path, c.seconds) < (x?.exit ?? 0) + 20) continue;
+          const last = Math.min(...stream.map((o) => distanceAt(o.path, o.seconds)));
+          const seconds = secondsAt(down, Math.max(0, last - 18));
+          Object.assign(c, freshJunctionFields(), { seconds, waited: 0, rate: 1 });
+          placeAt(down, seconds, c.at);
+        }
+      });
+      expect(wentAt, type).toBeGreaterThan(CARS.junctionMostWait - 1);
+      expect(wentAt, type).toBeLessThan(2 * CARS.junctionMostWait);
+    }
+  });
+
   it("at lights stops on red short of the line, goes on green, and keeps the queue behind from driving through", () => {
     const { control, path } = crossroads("avenue");
     const down = path(north, south);
