@@ -2156,9 +2156,10 @@ export const BUILDINGS = {
    * other with ambient occlusion, and at High, whose shadow cascades reach 2.4 km, cast shadows on each other where
    * the city band begins; a block on the ground takes none of either. Measured by e2e/building-colour.spec.ts:
    * without it the blocks read about 15 of 255 lighter than the boxes at Balanced and 25 at High, and as light as
-   * them at Low.
+   * them at Low. With the exposed roof area bound (#865), Balanced blocks still averaged about ten levels
+   * lighter than the district boxes at 0.88 in the downtown comparison, so use the same shade as High.
    */
-  blockShade: { low: 1, balanced: 0.88, high: 0.8 },
+  blockShade: { low: 1, balanced: 0.8, high: 0.8 },
   /** What the simple form leaves out of a model, in metres (theme/model.ts, `simplify`). */
   simplify: { minSpan: 1.5, minSize: 3, keepHeight: 6 },
   /**

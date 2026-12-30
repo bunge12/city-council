@@ -336,6 +336,27 @@ describe("merged geometry", () => {
     expect(towerFar.wallKind).toBe(FACADE.curtain);
   });
 
+  it("counts only the exposed roof area of a tower over a podium", () => {
+    const b = new ModelBuilder();
+    b.box(-10, 10, 0, 8, -10, 10, SURFACE.wall, SURFACE.roof);
+    b.box(-8, 8, 8, 72, -8, 8, SURFACE.wall, SURFACE.roof, { kind: FACADE.curtain, spacing: 2, floor: 3 });
+    const far = farLookOf(b.build());
+    expect(far.roof.up).toBeCloseTo(400);
+    expect(far.flatUp).toBeCloseTo(400);
+    expect(far.wallKind).toBe(FACADE.curtain);
+  });
+
+  it("keeps a steep roof out of the block's wall colour and window pattern", () => {
+    const b = new ModelBuilder();
+    b.box(-12, 12, 0, 3, -4, 4, SURFACE.wall, null, { kind: FACADE.windows, spacing: 2, floor: 3 });
+    b.gable(-12, 12, -4, 4, 3, 6, true, MATERIAL_SURFACE.shingles, SURFACE.wall);
+    const far = farLookOf(b.build());
+    expect(far.roofSurface).toBe(MATERIAL_SURFACE.shingles);
+    expect(far.flatUp).toBe(0);
+    expect(far.wallSurface).toBe(SURFACE.wall);
+    expect(far.wallKind).toBe(FACADE.windows);
+  });
+
   it("gives a block a tank's steel on its top, from the model's roof surface", () => {
     const tank = new ModelBuilder();
     tank.box(-4, 4, 0, 8, -4, 4, MATERIAL_SURFACE.tank, MATERIAL_SURFACE.tank);
