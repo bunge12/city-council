@@ -77,7 +77,7 @@
     }
   },
   "widthClasses": {
-    "_about": "Width classes (M5.6-01). Every road is one class wide and is a row of `slotWidth` slots across, left to right looking along the road from its first node to its last. A type's `slots` spell that row: a kind alone is a whole slot (`sidewalk`), `-half` after a sidewalk, shoulder, median or verge is a half slot, and a lane, highway lane or highway ramp lane names its direction, `forward` the way the road was drawn and `backward` against it. A row has at least one lane, all of one kind, each direction's lanes together with the backward ones on the left, and fills its class exactly. A type's width is its class's: its slots times `slotWidth`, kerb to kerb, so a type has no width of its own. Taken from the PRD's table \"What happens to today's types\".",
+    "_about": "Width classes (M5.6-01). Every road is one class wide and is a row of `slotWidth` slots across, left to right looking along the road from its first node to its last. A type's `slots` spell that row: a kind alone is a whole slot (`sidewalk`), `-half` after a sidewalk, shoulder, median, verge or bike lane is a half slot, and a lane, highway lane, highway ramp lane or bus lane names its direction, `forward` the way the road was drawn and `backward` against it. A row has at least one lane, all of one kind, each direction's lanes together with the backward ones on the left, and fills its class exactly. A bus lane (M6-01) sits on the kerb side of its direction's lanes, a bike lane between the lanes and the sidewalk, on a road only, and neither counts as a lane. A half bike lane is a painted one, a whole slot a protected one. A type's width is its class's: its slots times `slotWidth`, kerb to kerb, so a type has no width of its own. Taken from the PRD's table \"What happens to today's types\".",
     "slotWidth": 3,
     "classes": [
       { "id": "small", "slots": 4 },
@@ -197,7 +197,7 @@
     }
   },
   "slotPrices": {
-    "_about": "Price a metre of each kind of slot, whole dollars in its source year (M5.6-02). A road's price a metre is the sum of its slots', each escalated from its own year. A 1.5 m half has its own price, not half the whole slot's. Each lane kind has its own price: the road lane is today's street and avenue price by the lane, the highway lane and the ramp lane the highway's and the ramp's. The other kinds are placeholders with no source.",
+    "_about": "Price a metre of each kind of slot, whole dollars in its source year (M5.6-02). A road's price a metre is the sum of its slots', each escalated from its own year. A 1.5 m half has its own price, not half the whole slot's. Each lane kind has its own price: the road lane is today's street and avenue price by the lane, the highway lane and the ramp lane the highway's and the ramp's. A bus lane and a bike lane (M6-01) are priced as pavement plus their marking, placeholders. The other kinds are placeholders with no source.",
     "lane": {
       "whole": {
         "amount": 700,
@@ -227,6 +227,30 @@
         "amount": 700,
         "sourceYear": 2023,
         "source": "As a road lane: the City of Phoenix's Major Arterial Infrastructure Improvements Plan, $700 a lane-metre, as the street's and avenue's lanes are priced (M5.6-11). A ring lane is a road lane laid on a curve; no separate figure was found.",
+        "placeholder": true
+      }
+    },
+    "busLane": {
+      "whole": {
+        "amount": 880,
+        "sourceYear": 2023,
+        "source": "Placeholder (M6-01): a road lane's $700 a metre, from the City of Phoenix's plan, plus about $180 for its red surface and markings. The Boston region MPO's 2019 bus lane program gives the MBTA's estimate of $190,080 a mile to mark one lane, $118 a metre, brought to 2023 by this file's escalation.",
+        "sourceUrl": "https://www.ctps.org/data/pdf/plans/LRTP/destination/MPO_0425_LRTP_Dedicated_Bus_Lanes_Program_Recommendations.pdf",
+        "placeholder": true,
+        "note": "Read from a search result's summary, not from the document itself, which the development container could not reach."
+      }
+    },
+    "bikeLane": {
+      "whole": {
+        "amount": 600,
+        "sourceYear": 2023,
+        "source": "Placeholder with no source (M6-01). A protected bike lane 3 m wide: a parking lane's $500 of pavement, plus $100 for its green surface and the kerb beside it.",
+        "placeholder": true
+      },
+      "half": {
+        "amount": 300,
+        "sourceYear": 2023,
+        "source": "Placeholder with no source (M6-01). A painted bike lane 1.5 m wide: half a parking lane's $500 of pavement, plus $50 for its green paint. Half the whole slot's price, since two halves side by side are a protected lane.",
         "placeholder": true
       }
     },
@@ -414,6 +438,24 @@
       "name": "Roundabout, 3 lanes",
       "class": "small",
       "slots": ["shoulder-half", "ringLane-forward", "ringLane-forward", "ringLane-forward", "sidewalk-half"]
+    },
+    {
+      "id": "streetBike",
+      "name": "Street with bike lanes",
+      "class": "small",
+      "slots": ["sidewalk-half", "bikeLane-half", "lane-backward", "lane-forward", "bikeLane-half", "sidewalk-half"]
+    },
+    {
+      "id": "avenueBus",
+      "name": "Avenue with bus lanes",
+      "class": "medium",
+      "slots": ["sidewalk", "busLane-backward", "lane-backward", "lane-forward", "busLane-forward", "sidewalk"]
+    },
+    {
+      "id": "avenueBike",
+      "name": "Avenue with bike lanes",
+      "class": "medium",
+      "slots": ["sidewalk", "bikeLane", "lane-backward", "lane-forward", "bikeLane", "sidewalk"]
     }
   ]
 }

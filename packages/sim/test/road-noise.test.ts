@@ -24,6 +24,7 @@ import { createPollutionGrid, pollutionSide } from "../src/landvalue/pollution";
 import { landGrids, landGridsBehind, roadNoiseSets } from "../src/buildings/where";
 import { isBuilding } from "../src/buildings/buildings";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
+import { builtInLike } from "../src/roads/types";
 import { assignmentLanding, MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, isRoadSegment, trafficIndex } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { AVENUE_NORTH, AVENUE_SOUTH, commuteTown, send as sendTown } from "./commute-town";
@@ -108,9 +109,9 @@ function valueOf(state: SimState, cell: CellRef) {
 }
 
 describe("the congestion and noise balance", () => {
-  it("is well formed, lists every road type's noise, and a highway is worse than an avenue", () => {
+  it("is well formed, gives every road type a noise, and a highway is worse than an avenue", () => {
     expect(checkLandValueBalance(landValueJson)).toEqual([]);
-    for (const t of ROAD_TYPES) expect(LV.noise.byType[t.id], t.id).toBeDefined();
+    for (const t of ROAD_TYPES) expect(LV.noise.byType[builtInLike(t).id], t.id).toBeDefined();
     const highway = LV.noise.byType["highway"];
     const avenue = LV.noise.byType["avenue"];
     expect(highway?.points).toBeGreaterThan(avenue?.points ?? 0);

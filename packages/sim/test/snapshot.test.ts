@@ -2214,9 +2214,13 @@ describe("snapshots with a road network", () => {
     const beforeShopCut = { ...withTypes, balance: "28ff4fad7caec2d7" } as SimState;
     expect(digest(serialize(beforeShopCut))).toBe("29448:10129a4ac07ff486");
     expect(digest(serializeDetached(beforeShopCut))).toBe("29424:4160903f7e297ac9");
+    // The bus and bike lanes' prices and road types in roads.json (#1055) moved it again: with #960's stamp put back, the bytes are main's.
+    const beforeBusLanes = { ...withTypes, balance: "ab7603c241ef052a" } as SimState;
+    expect(digest(serialize(beforeBusLanes))).toBe("29448:506c681fc0743210");
+    expect(digest(serializeDetached(beforeBusLanes))).toBe("29424:07db8082f5896204");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("29448:506c681fc0743210");
-    expect(digest(serializeDetached(withTypes))).toBe("29424:07db8082f5896204");
+    expect(digest(serialize(withTypes))).toBe("29448:6b5f553b7c5544da");
+    expect(digest(serializeDetached(withTypes))).toBe("29424:d3144d506164866a");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

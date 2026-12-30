@@ -10,6 +10,7 @@ import {
   type RoadNumbers,
   type RoadType,
 } from "@city-council/sim";
+import { TOOL_ROAD_TYPES } from "../tools/road-tool";
 import { useLockNote, useServices, useSim, type MirrorState } from "./hooks";
 import {
   BUILDER_KINDS,
@@ -101,12 +102,15 @@ function Figures({ n, id }: { n: RoadNumbers; id: string }) {
   );
 }
 
+/** The built-in types the panel lists: the ones the road tool draws. The types with bus and bike lanes join both once they are drawn (#1056). */
+const BUILT_IN: readonly RoadType[] = ROAD_TYPES.filter((t) => (TOOL_ROAD_TYPES as readonly string[]).includes(t.id));
+
 /** The city's custom types and the built-in ones, by number, from the copy's table. */
 function useTypes(): { custom: RoadType[]; builtIn: readonly RoadType[] } {
   const table = useSim((s) => s?.roads.types ?? null);
-  if (!table) return { custom: [], builtIn: ROAD_TYPES };
+  if (!table) return { custom: [], builtIn: BUILT_IN };
   const all = roadTypesOf({ types: table });
-  return { custom: customTypeRows(table).map((row) => all[CUSTOM_TYPE_BASE + row]).filter((t): t is RoadType => t !== undefined), builtIn: ROAD_TYPES };
+  return { custom: customTypeRows(table).map((row) => all[CUSTOM_TYPE_BASE + row]).filter((t): t is RoadType => t !== undefined), builtIn: BUILT_IN };
 }
 
 type Uses = { segments: number; items: number; undo: number };
