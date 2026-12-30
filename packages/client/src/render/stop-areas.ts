@@ -1,0 +1,192 @@
+// The ground each bus stop serves: every place within a walk of it, as a
+// tint over the ground with a line round its edge. The bus stop tool shows
+// every stop's, joined into one shape, and the ghost's own over them, so the
+// player sees what is served and what the next stop would add. With no tool
+// on, a stop under the pointer shows its own.
+//
+// Where two areas meet each stop takes the ground nearer to it, so nothing
+// is tinted twice: a stop's part is its circle cut by the line half way to
+// each stop in reach. That is a convex shape, and every circle has the same
+// corners round its stop, so two parts meet along the same line to the bit
+// or near it.
+//
+// The walk is a straight line, as the split is to measure it from a zone's
+// centre to a stop (M6 spec, issue 09).
+
+import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
+import { STOP_AREAS } from "./config";
+import { hazeLess } from "./sky";
+
+export interface StopPoint {
+  x: number;
+  z: number;
+}
+
+/** A stop's part of the ground: its corners in order round it, and for each whether the side from it to the next is on the circle. */
+export interface StopArea {
+  x: number;
+  z: number;
+  corners: { x: number; z: number; rim: boolean }[];
+}
+
+/** The parts of the ground within `radius` of `points`, each point's the ground nearer to it than to any other. */
+export function stopAreas(points: readonly StopPoint[], radius: number): StopArea[] {
+  const n = STOP_AREAS.sides;
+  const circle = Array.from({ length: n }, (_, k) => {
+    const a = (2 * Math.PI * k) / n;
+    return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, rim: true };
+  });
+  const out: StopArea[] = [];
+  for (const [i, p] of points.entries()) {
+    let corners = circle;
+    for (const [j, q] of points.entries()) {
+      if (j === i) continue;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= 4 * radius * radius) continue;
+      // Two at one point: the first has the ground.
+      if (d2 < 1e-6) {
+        if (j < i) corners = [];
+        continue;
+      }
+      corners = cut(corners, dx, dz, d2 / 2);
+    }
+    if (corners.length > 2) out.push({ x: p.x, z: p.z, corners: corners.map((c) => ({ x: p.x + c.x, z: p.z + c.z, rim: c.rim })) });
+  }
+  return out;
+}
+
+/** The part of the convex shape `corners` where x * dx + z * dz <= most. */
+function cut(corners: StopArea["corners"], dx: number, dz: number, most: number): StopArea["corners"] {
+  const out: StopArea["corners"] = [];
+  // A corner on the line already, as where three stops' parts meet, is kept as it is and not cut again beside itself.
+  const past = (c: { x: number; z: number }) => {
+    const d = c.x * dx + c.z * dz - most;
+    return Math.abs(d) < 1e-3 ? 0 : d;
+  };
+  for (const [k, a] of corners.entries()) {
+    const b = corners[(k + 1) % corners.length] ?? a;
+    const da = past(a);
+    const db = past(b);
+    // Leaving the kept side at a corner, the next side runs along the cut.
+    if (da <= 0) out.push(da === 0 && db > 0 ? { ...a, rim: false } : a);
+    if (da * db >= 0) continue;
+    const t = da / (da - db);
+    // Leaving it part way, the next side runs along the cut; coming back, along the side it was on.
+    out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, rim: da < 0 ? false : a.rim });
+  }
+  return out;
+}
+
+/** Triangles for `areas` on the ground: `fill` over each, in rings no wider than `STOP_AREAS.step` so it follows the hills, and `edge` inside each rim. */
+export function buildStopAreas(areas: readonly StopArea[], height: (x: number, z: number) => number): { positions: Float32Array; fill: Uint32Array; edge: Uint32Array } {
+  const positions: number[] = [];
+  const fill: number[] = [];
+  const edge: number[] = [];
+  const add = (x: number, z: number): number => {
+    positions.push(x, height(x, z) + STOP_AREAS.lift, z);
+    return positions.length / 3 - 1;
+  };
+  for (const { x, z, corners } of areas) {
+    const n = corners.length;
+    const reach = Math.max(...corners.map((c) => Math.hypot(c.x - x, c.z - z)));
+    const rings = Math.max(1, Math.ceil(reach / STOP_AREAS.step));
+    const middle = add(x, z);
+    let inner: number[] = [];
+    for (let r = 1; r <= rings; r++) {
+      const ring = corners.map((c) => add(x + ((c.x - x) * r) / rings, z + ((c.z - z) * r) / rings));
+      for (let k = 0; k < n; k++) {
+        const l = (k + 1) % n;
+        const [a = 0, b = 0, c = middle, d = middle] = [ring[k], ring[l], inner[k], inner[l]];
+        if (r === 1) fill.push(middle, a, b);
+        else fill.push(c, a, b, c, b, d);
+      }
+      inner = ring;
+    }
+    for (let k = 0; k < n; k++) {
+      const a = corners[k];
+      const b = corners[(k + 1) % n];
+      if (!a?.rim || !b) continue;
+      const s = 1 - STOP_AREAS.edge / Math.max(STOP_AREAS.edge * 2, Math.hypot(a.x - x, a.z - z));
+      const [p, q] = [add(a.x, a.z), add(b.x, b.z)];
+      const [u, v] = [add(x + (a.x - x) * s, z + (a.z - z) * s), add(x + (b.x - x) * s, z + (b.z - z) * s)];
+      edge.push(p, q, u, u, q, v);
+    }
+  }
+  return { positions: new Float32Array(positions), fill: new Uint32Array(fill), edge: new Uint32Array(edge) };
+}
+
+export interface StopAreaLayer {
+  /** Tints the ground `all` stops serve, joined, and over it the whole of `one`'s. Each is asked for only when its key changes. */
+  show(all: () => readonly StopPoint[], allKey: string, one: StopPoint | null): void;
+  /** Stops with their ground tinted now, and whether one's own is. */
+  counts(): { all: number; one: boolean };
+  dispose(): void;
+}
+
+export function createStopAreaLayer(scene: Scene, height: (x: number, z: number) => number): StopAreaLayer {
+  const make = (name: string, look: { fill: number; edge: number }, order: number) => {
+    const part = (what: string, opacity: number, o: number) => {
+      const material = new MeshBasicNodeMaterial({ color: STOP_AREAS.colour, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+      hazeLess(material);
+      const mesh = new Mesh(new BufferGeometry(), material);
+      mesh.name = `${name} ${what}`;
+      mesh.renderOrder = o;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      return mesh;
+    };
+    const fill = part("fill", look.fill, order);
+    const edge = part("edge", look.edge, order + 0.1);
+    let areas = 0;
+    return {
+      set(points: readonly StopPoint[]) {
+        const list = stopAreas(points, STOP_AREAS.metres);
+        areas = list.length;
+        const a = buildStopAreas(list, height);
+        const position = new BufferAttribute(a.positions, 3);
+        for (const [mesh, index] of [[fill, a.fill], [edge, a.edge]] as const) {
+          mesh.geometry.dispose();
+          mesh.geometry = new BufferGeometry();
+          mesh.visible = index.length > 0;
+          if (!mesh.visible) continue;
+          mesh.geometry.setAttribute("position", position);
+          mesh.geometry.setIndex(new BufferAttribute(index, 1));
+        }
+      },
+      count: () => areas,
+      dispose() {
+        for (const mesh of [fill, edge]) {
+          scene.remove(mesh);
+          mesh.geometry.dispose();
+          (mesh.material as MeshBasicNodeMaterial).dispose();
+        }
+      },
+    };
+  };
+  // Under every tool's marks, which start at 7.
+  const every = make("bus stop areas", STOP_AREAS.all, 6);
+  const single = make("bus stop area", STOP_AREAS.one, 6.5);
+  let allShown = "";
+  let oneShown = "";
+  return {
+    show(all, allKey, one) {
+      if (allKey !== allShown) {
+        allShown = allKey;
+        every.set(allKey === "" ? [] : all());
+      }
+      const key = one ? `${one.x},${one.z}` : "";
+      if (key !== oneShown) {
+        oneShown = key;
+        single.set(one ? [one] : []);
+      }
+    },
+    counts: () => ({ all: every.count(), one: single.count() > 0 }),
+    dispose() {
+      every.dispose();
+      single.dispose();
+    },
+  };
+}
