@@ -51,13 +51,9 @@ import { NO_ROUTE_SECONDS, TRAVEL_ZONES } from "../travel-times";
 import { TRAFFIC_BALANCE } from "./balance";
 import { STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, type TrafficZones } from "./zones";
 
-/** The ways a trip can be made. A mode's place here is its id. */
-export const MODES = ["driving", "bus", "cycling", "walking"] as const;
-export type Mode = (typeof MODES)[number];
-export const MODE_DRIVING = 0;
-export const MODE_BUS = 1;
-export const MODE_CYCLING = 2;
-export const MODE_WALKING = 3;
+import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING } from "./mode-list";
+
+export { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING, type Mode } from "./mode-list";
 
 /** A share is whole thousandths of a pair's trips. */
 export const SHARE_UNITS = 1000;
@@ -336,3 +332,28 @@ export function splitPairBands(s: ModeSplitter, o: number, d: number, out: Uint1
 
 /** The bands a pop's wealth can be in (pops.wealth). */
 export const WEALTH_BANDS = 3;
+
+/**
+ * The series the statistics history keeps of the split (M6-07): each mode's
+ * share of the city's trips a day, commutes and shopping, in whole
+ * thousandths, in `MODES` order.
+ */
+export const MODE_SERIES = ["drivingShare", "busShare", "cyclingShare", "walkingShare"] as const;
+export type ModeSeries = (typeof MODE_SERIES)[number];
+export type ModeSample = Record<ModeSeries, number>;
+
+/**
+ * Each mode's share of the trips in `modeTrips`, the zones' trips by mode
+ * (`TrafficState.modeTrips`), every zone's added up, as the history keeps
+ * them: whole thousandths, each rounded to the nearest. All 0 before any
+ * landing and in a city with no trips.
+ */
+export function modeSample(modeTrips: Float64Array): ModeSample {
+  const M = MODES.length;
+  const byMode = new Float64Array(M);
+  for (let i = 0; i < modeTrips.length; i++) byMode[i % M] = (byMode[i % M] ?? 0) + (modeTrips[i] ?? 0);
+  let all = 0;
+  for (let m = 0; m < M; m++) all += byMode[m] ?? 0;
+  const share = (m: number): number => (all > 0 ? Math.floor(((byMode[m] ?? 0) * SHARE_UNITS) / all + 0.5) : 0);
+  return { drivingShare: share(MODE_DRIVING), busShare: share(MODE_BUS), cyclingShare: share(MODE_CYCLING), walkingShare: share(MODE_WALKING) };
+}

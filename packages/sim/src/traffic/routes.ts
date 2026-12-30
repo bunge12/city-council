@@ -58,7 +58,7 @@ import { roadTypeOf } from "../roads/types";
 import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "./modes";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
-import { NO_ZONE, buildTrafficZones } from "./zones";
+import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -816,4 +816,48 @@ function pickTrucks(state: SimState, zoneOf: Int32Array, table: TripTable, origi
       answer.truckTo[j] = pick(destination, TAKES[load] as Uint8Array, pair, j, SALT_TO);
     }
   }
+}
+
+/**
+ * The trips a day made on foot out of traffic zone `zone` (M6-07), by the
+ * zone each goes to, ascending: commutes, to work from the zone's homes and
+ * home from its workplaces, and shopping from its homes, in people, as the
+ * trip table has them now. They load no road, so no other question lists
+ * them. The trips are the pops' as they are now (see the top of the file).
+ * Changes nothing.
+ */
+export interface ZoneWalking {
+  ok: true;
+  zone: number;
+  destination: Int32Array;
+  commute: Float64Array;
+  shopping: Float64Array;
+}
+
+/** `ZoneWalking` for `zone`: one trip table, built where it is asked. */
+export function zoneWalking(state: SimState, zone: number): ZoneWalking | TripQueryRefusal {
+  if (!whole(zone) || zone < 0 || zone >= TRAFFIC_ZONES) return { ok: false, reason: "the zone is not a traffic zone" };
+  const { commute, shopping } = tripsOf(tripsInput(state)).walking;
+  const P = TRAFFIC_PERIODS;
+  const day = (trips: ClassTrips, k: number): number => {
+    let sum = 0;
+    for (let p = 0; p < P; p++) sum += trips.cars[k * P + p] ?? 0;
+    return sum / CAR_UNITS;
+  };
+  const destination: number[] = [];
+  const walks: [number[], number[]] = [[], []];
+  // The two rows merged by destination, each ascending.
+  let i = commute.first[zone] ?? 0;
+  const iEnd = commute.first[zone + 1] ?? 0;
+  let j = shopping.first[zone] ?? 0;
+  const jEnd = shopping.first[zone + 1] ?? 0;
+  while (i < iEnd || j < jEnd) {
+    const di = i < iEnd ? (commute.to[i] ?? 0) : Infinity;
+    const dj = j < jEnd ? (shopping.to[j] ?? 0) : Infinity;
+    const d = Math.min(di, dj);
+    destination.push(d);
+    walks[0].push(di === d ? day(commute, i++) : 0);
+    walks[1].push(dj === d ? day(shopping, j++) : 0);
+  }
+  return { ok: true, zone, destination: Int32Array.from(destination), commute: Float64Array.from(walks[0]), shopping: Float64Array.from(walks[1]) };
 }

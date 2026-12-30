@@ -31,6 +31,7 @@ import {
   rehearsePlan,
   segmentTrips,
   homeCommute,
+  zoneWalking,
   tripPops,
   tripPopsMany,
   type DroppedCommand,
@@ -558,6 +559,10 @@ export class SimHost {
       case "askHomeCommute":
         // Between two pumps, on the sim's own state, which it only reads (#485).
         this.send({ v: PROTOCOL_VERSION, type: "homeCommute", id: message.id, tick: this.state.tick, result: homeCommute(this.state, message.building) });
+        return;
+      case "askZoneWalking":
+        // One trip table, on the sim's own state, which it only reads (M6-07).
+        this.send({ v: PROTOCOL_VERSION, type: "zoneWalking", id: message.id, tick: this.state.tick, result: zoneWalking(this.state, message.zone) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,
