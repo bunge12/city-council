@@ -99,6 +99,16 @@ M5.6, interchange and roundabout tools, is done:
 - One click replaces a ground junction with a roundabout, a real ring of road with an island and yield lines that clogs when overloaded
 - Everything built is ordinary road: the road, upgrade and bulldoze tools and undo work on every piece
 
+M5.7, goods and trade, is done:
+
+- Materials plants make raw materials, factories turn them into goods, and shops sell them. The grower picks plant or factory by what the city is short of
+- Once a game day the city supplies itself first, then exports its surplus and imports what it lacks through the outside connections
+- Imports cut a factory's output and a shop's sales, so a city with no industry runs on imports and earns less. A city with a road cut off from outside trades only inside itself and closes no building
+- Trucks drive every flow and enter and leave at the outside connections, each loading a road as two cars, and yards fill with trailers, containers and steam
+- A trade panel, readouts that say where a building's goods come from, and graphs of the share imported
+- Traffic that settles from one day to the next, junctions that cost more as they load, queues that spill back onto the roads behind them, a left turn that costs more than going straight, and a junction tool that swaps traffic lights for yield signs and back
+- The overlay shows a few days' average, a list of the worst bottlenecks, and roads over capacity drawn as queues
+
 ## Roadmap
 
 Fifteen milestones, built in order. There are no dates. The full table, with the exit test for each, is in [the PRD](docs/PRD.md#module-roadmap).
@@ -113,8 +123,8 @@ Fifteen milestones, built in order. There are no dates. The full table, with the
 | M5 | Traffic | Done |
 | M5.5 | Look | Done |
 | M5.6 | Interchange and roundabout tools | Done |
-| M5.7 | Goods and trade | Next |
-| M6 | Public transport: buses | |
+| M5.7 | Goods and trade | Done |
+| M6 | Public transport: buses | Next |
 | M7 | Rail transport | |
 | M8 | Services | |
 | M9 | Utilities, districts and policies | |
