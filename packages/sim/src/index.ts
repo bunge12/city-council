@@ -452,6 +452,23 @@ export {
   upgradeClears,
 } from "./buildings/bulldoze";
 export type { BuildingSeen, BuildingsInTheWay, RoadEffects, RoadPreview, BulldozeBuildingPayload, FilledIn, PeopleIn, Refusal } from "./buildings/bulldoze";
+export {
+  STOP_IN_USE,
+  STOPS_BALANCE,
+  checkStops,
+  createStops,
+  isStop,
+  nearestStopRoad,
+  planPlaceStop,
+  planRemoveStop,
+  readStop,
+  stopCount,
+  stopRoadProblem,
+  type StopPlan,
+  type StopRow,
+  type StopSpot,
+  type StopState,
+} from "./transit/stops";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";
