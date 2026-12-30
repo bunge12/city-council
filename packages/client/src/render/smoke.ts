@@ -24,7 +24,7 @@ const PUFF = "smokePuff";
 const CORNER = "smokeCorner";
 
 export interface SmokeStats {
-  /** Sources drawn now. */
+  /** Sources drawn now: none while the smoke is hidden. */
   sources: number;
   /** Puffs drawn now. */
   puffs: number;
@@ -33,6 +33,8 @@ export interface SmokeStats {
 export interface Smoke {
   /** Shows or hides the smoke: the preset's `smoke` feature. */
   setShown(on: boolean): void;
+  /** Shows or hides the smoke with the buildings it rises from: the underground view hides both (#1094). */
+  setVisible(on: boolean): void;
   /** Whether any smoke is drawn now, so the view draws a frame when the clock moves. */
   drawing(): boolean;
   /**
@@ -156,15 +158,23 @@ export function createSmoke(scene: Scene, spotsIn: (chunk: number) => Float32Arr
   mesh.renderOrder = 2;
   scene.add(mesh);
   let shown = false;
+  let visible = true;
   let sources: Float32Array = new Float32Array(0);
   let since = Infinity;
   let at: [number, number] | null = null;
+  const show = (): void => {
+    mesh.visible = shown && visible && sources.length > 0;
+  };
 
   return {
     setShown(on) {
       shown = on;
-      mesh.visible = on && sources.length > 0;
+      show();
       since = Infinity;
+    },
+    setVisible(on) {
+      visible = on;
+      show();
     },
     drawing: () => mesh.visible,
     update(x, z, seconds, force = false) {
@@ -179,7 +189,7 @@ export function createSmoke(scene: Scene, spotsIn: (chunk: number) => Float32Arr
       sources = next;
       mesh.geometry.dispose();
       mesh.geometry = puffGeometry(sources);
-      mesh.visible = sources.length > 0;
+      show();
       return true;
     },
     dispose() {
@@ -187,6 +197,9 @@ export function createSmoke(scene: Scene, spotsIn: (chunk: number) => Float32Arr
       mesh.geometry.dispose();
       material.dispose();
     },
-    stats: () => ({ sources: sources.length / SMOKE_SPOT_STRIDE, puffs: (sources.length / SMOKE_SPOT_STRIDE) * SMOKE.puffs }),
+    stats() {
+      const drawn = mesh.visible ? sources.length / SMOKE_SPOT_STRIDE : 0;
+      return { sources: drawn, puffs: drawn * SMOKE.puffs };
+    },
   };
 }

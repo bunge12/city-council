@@ -131,8 +131,8 @@ export interface View {
   /** Shows the road layers for a zoom band, with the camera `height` metres over the ground. */
   setZoomBand(band: ZoomBand, height: number): void;
   /**
-   * The underground view on or off (M5-09): buildings, trees and street
-   * furniture hidden, the terrain faded, tunnels drawn in full and the
+   * The underground view on or off (M5-09): buildings and their smoke, trees and
+   * street furniture hidden, the terrain faded, tunnels drawn in full and the
    * other roads as their kerbs. The page's alone: the sim never sees it.
    */
   setUnderground(on: boolean): void;
@@ -457,6 +457,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.decor.setVisible(!underground);
     root.props.setVisible(!underground);
     root.parts.setVisible(!underground);
+    root.smoke.setVisible(!underground);
     root.yard.setVisible(!underground);
     root.stops.setVisible(!underground);
     root.water.setUnderground(underground);
