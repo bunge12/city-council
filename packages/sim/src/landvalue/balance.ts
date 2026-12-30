@@ -5,6 +5,7 @@ import balance from "../../balance/landvalue.json" with { type: "json" };
 import { isRecord, numberProblem, numberProblems, shareProblems, unknownKeys, type NumberRule } from "../balance-fields";
 import { EDUCATION_LEVELS, type EducationShares } from "../buildings/balance";
 import { ROAD_TYPES } from "../roads/balance";
+import { builtInLike } from "../roads/types";
 
 /** Points within `near` metres, none from `far` on, a straight line between. */
 export interface Falloff {
@@ -129,6 +130,9 @@ function falloffProblems(value: unknown, where: string, farMax: number): string[
   return errors;
 }
 
+/** The road types with numbers of their own here. The rest read another type's (`builtInLike`), so an entry for one would do nothing and is refused. */
+const OWN_NUMBERS = ROAD_TYPES.filter((t) => builtInLike(t) === t);
+
 /** Every problem with a land value balance file, or none. A missing field is a problem. */
 export function checkLandValueBalance(data: unknown): string[] {
   if (!isRecord(data)) return ["the land value balance is not an object"];
@@ -141,7 +145,7 @@ export function checkLandValueBalance(data: unknown): string[] {
   }
   errors.push(...unknownKeys(data, [...others, ...Object.keys(TOP)], "the file"));
   if ("roadAccess" in data) {
-    const zonable = ROAD_TYPES.filter((t) => t.zonable === true).map((t) => t.id);
+    const zonable = OWN_NUMBERS.filter((t) => t.zonable === true).map((t) => t.id);
     errors.push(...numberProblems(data["roadAccess"], Object.fromEntries(zonable.map((id) => [id, POINTS])), "roadAccess"));
   }
   if ("water" in data) errors.push(...falloffProblems(data["water"], "water", WATER_REACH_MAX));
@@ -182,8 +186,8 @@ function noiseProblems(n: unknown): string[] {
   }
   const by = n["byType"];
   if (!isRecord(by)) return [...errors, "noise.byType must be an object"];
-  errors.push(...unknownKeys(by, ROAD_TYPES.map((t) => t.id), "noise.byType"));
-  for (const t of ROAD_TYPES) {
+  errors.push(...unknownKeys(by, OWN_NUMBERS.map((t) => t.id), "noise.byType"));
+  for (const t of OWN_NUMBERS) {
     if (!(t.id in by)) errors.push(`noise.byType.${t.id} is missing`);
     else {
       const found = numberProblems(by[t.id], { points: POINTS, radius: { min: 0, max: NOISE_REACH_MAX, aboveMin: true }, fullVolume: { min: 0, aboveMin: true } }, `noise.byType.${t.id}`);

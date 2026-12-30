@@ -10,11 +10,13 @@ import {
   deriveRoadType,
   roadRowProblems,
   slotSpelling,
+  isLane,
   type EdgeKind,
   type LaneDirection,
   type LaneKind,
   type RoadNumbers,
   type Slot,
+  type SlotKind,
 } from "@city-council/sim";
 
 /** The lane kinds the builder offers. A roundabout's ring is one of the three built-in ring types only (M5.6-11). */
@@ -44,7 +46,7 @@ export const SPLIT_KINDS: readonly EdgeKind[] = ["sidewalk", "shoulder", "median
  * starts and ends with a half sidewalk.
  */
 export interface Cell {
-  kind: BuilderKind | LaneKind | null;
+  kind: SlotKind | null;
   half: boolean;
   direction: LaneDirection | null;
 }
@@ -98,7 +100,10 @@ function isLaneCell(cell: Cell | undefined): boolean {
 
 /** The lane kind the draft's lanes are, or null before the first lane. */
 export function laneKindOf(draft: BuilderDraft): LaneKind | null {
-  for (const cell of draft.cells) if (cell.direction !== null && cell.kind !== null) return cell.kind as LaneKind;
+  for (const cell of draft.cells) {
+    const slot = slotOf(cell);
+    if (slot !== null && isLane(slot)) return slot.kind;
+  }
   return null;
 }
 
@@ -204,8 +209,8 @@ export function kindProblem(draft: BuilderDraft, kind: BuilderKind, highways: tr
 
 function slotOf(cell: Cell): Slot | null {
   if (cell.kind === null) return null;
-  if (cell.direction !== null) return { kind: cell.kind as LaneKind, half: false, direction: cell.direction };
-  return { kind: cell.kind as EdgeKind, half: cell.half };
+  if (cell.direction !== null) return { kind: cell.kind as LaneKind | "busLane", half: false, direction: cell.direction };
+  return { kind: cell.kind as EdgeKind | "bikeLane", half: cell.half };
 }
 
 /** The draft as the sim's row, or null while a slot is empty. */
@@ -304,7 +309,7 @@ export interface SectionPiece {
   /** 1 for a half, 2 for a whole slot. */
   span: 1 | 2;
   /** Null for an empty slot. */
-  kind: BuilderKind | LaneKind | null;
+  kind: SlotKind | null;
   direction: LaneDirection | null;
   /** The draft's slot it is, for a click on it. */
   cell: number;

@@ -2,7 +2,7 @@
 // with every price brought to 2026 dollars.
 
 import balance from "../../balance/roads.json" with { type: "json" };
-import { EDGE_KINDS, HALF_KINDS, LANE_KINDS, checkSlotRow, isLane, parseSlot, type LaneKind, type Slot, type SlotKind, type WidthClassBalance } from "./slots";
+import { HALF_KINDS, SLOT_KINDS, checkSlotRow, isLane, parseSlot, rowSideLanes, type LaneKind, type RowSideLanes, type Slot, type SlotKind, type WidthClassBalance } from "./slots";
 
 /** A price as written in the balance file: whole dollars in its source year. */
 export interface BalancePrice {
@@ -241,7 +241,7 @@ export interface RoadBalance {
  * What the sim reads from a road type, worked out from its class and its
  * row of slots (M5.6-02), prices in whole 2026 dollars.
  */
-export interface RoadNumbers extends KindNumbers {
+export interface RoadNumbers extends KindNumbers, RowSideLanes {
   /** The id of its width class. */
   class: string;
   /** Its row of slots, left to right looking forward. */
@@ -250,7 +250,7 @@ export interface RoadNumbers extends KindNumbers {
   width: number;
   /** Road, highway or highway ramp, from its lanes. */
   kind: RoadKind;
-  /** Lanes across the whole road, both directions. */
+  /** Lanes across the whole road, both directions. Bus lanes and bike lanes are not counted here or below. */
   lanes: number;
   /** True when every lane runs forward. */
   oneWay: boolean;
@@ -511,7 +511,10 @@ function checkSlotPrices(prices: unknown, toYear: number, errors: string[]): voi
     errors.push("slotPrices is missing");
     return;
   }
-  for (const kind of [...LANE_KINDS, ...EDGE_KINDS]) {
+  for (const key of Object.keys(prices)) {
+    if (!key.startsWith("_") && !(SLOT_KINDS as readonly string[]).includes(key)) errors.push(`slotPrices.${key} names no kind of slot`);
+  }
+  for (const kind of SLOT_KINDS) {
     const entry = prices[kind];
     if (!isRecord(entry)) {
       errors.push(`slotPrices.${kind} is missing`);
@@ -680,7 +683,8 @@ function rowPrice(row: readonly Slot[], balance: RoadBalance): number {
  * Everything the sim reads from a road type of class `classId` and row `row`
  * (M5.6-02; PRD, "What the sim reads from a road type"). Lanes and direction
  * come from the lane slots, the kind from the kind of lane, speed, capacity,
- * grade and radius from the kind and class, the price a metre from the
+ * grade and radius from the kind and class, each direction's bus lane and
+ * bike lane from those slots (M6-01), the price a metre from the
  * slots, and demolition and bridges from the class's width. A side can be
  * zoned when the road is of kind road and that side's outermost slot is a
  * sidewalk. The junction rule: a highway is a merge type only; a highway
@@ -717,6 +721,7 @@ export function deriveRoadType(classId: string, row: readonly Slot[], balance: R
     oneWay: lanes.every((l) => l.direction === "forward"),
     lanesForward: lanes.filter((l) => l.direction === "forward").length,
     lanesBackward: lanes.filter((l) => l.direction === "backward").length,
+    ...rowSideLanes(row),
     zoneLeft,
     zoneRight,
     zonable: zoneLeft || zoneRight,

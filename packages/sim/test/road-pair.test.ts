@@ -237,6 +237,8 @@ describe("parallelPair", () => {
     expect(drift).toMatchInlineSnapshot(`
       {
         "avenue": 1.46,
+        "avenueBike": 1.46,
+        "avenueBus": 1.46,
         "highway": 1.82,
         "highwayOneWay": 1.09,
         "highwayRamp": 1.09,
@@ -247,6 +249,7 @@ describe("parallelPair", () => {
         "roundabout2": 1.09,
         "roundabout3": 1.09,
         "street": 1.09,
+        "streetBike": 1.09,
       }
     `);
   });
