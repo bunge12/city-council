@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { withoutModeTrips, withoutTrade } from "./before-trade";
+import { withoutLinePaths, withoutModeTrips, withoutTrade } from "./before-trade";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
-import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, createLines, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
+import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, createLines, createLinePaths, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
@@ -171,6 +171,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
   // Before version 63 nothing kept the trips by mode (M6-07): no traffic figures, history or output in flight.
   if (version < 63) kept = withoutModeTrips(kept);
+  // Before version 64 no line had a path (M6-08): none in state or in an output in flight.
+  if (version < 64) kept = withoutLinePaths(kept);
   // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
   if (version < 45) kept = withoutFreightDelay(kept);
   // Before version 46 no pop had a commute, nor the bar its part, nor the travel table a copy of congested times (M5-15).
@@ -420,7 +422,7 @@ describe("the version 58 migration (#1001)", () => {
     const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
     void [routedEarlier, routedEarliest, passWeight];
     const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
-    expect(state.version).toBe(63);
+    expect(state.version).toBe(64);
     expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
     expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
     expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
@@ -447,7 +449,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(63);
+    expect(SNAPSHOT_VERSION).toBe(64);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -483,6 +485,7 @@ describe("migrateState", () => {
       lastIndustry: "factory",
       stops: createStops(),
       lines: createLines(),
+      linePaths: createLinePaths(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -523,6 +526,7 @@ describe("migrateState", () => {
       lastIndustry: "factory",
       stops: createStops(),
       lines: createLines(),
+      linePaths: createLinePaths(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -932,7 +936,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops(), lines: createLines() });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops(), lines: createLines(), linePaths: createLinePaths() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 
@@ -1292,18 +1296,20 @@ describe("migrateState", () => {
     // A version 48 job routed one period, its figures by edge: what a one-period job gives now, the list named `period`.
     const output = runAssignment(assignmentInput(state, [2]));
     // A version 48 output has no balance: version 53 adds it (#948). Nor junction factors: version 57 adds none (#953). Nor the delay spilled back: version 59 adds none (#954).
-    const { start, periods, trade, tradeTotals, junctionFactor, spill, ...rest } = output;
+    const { start, periods, trade, tradeTotals, junctionFactor, spill, ...withLines } = output;
     void [trade, tradeTotals, junctionFactor, spill];
+    // Nor the lines' figures: version 64 adds none (#1062).
+    const rest = Object.fromEntries(Object.entries(withLines).filter(([key]) => !key.startsWith("line")));
     const old = { start, period: periods, ...rest };
     const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };
     const v48 = { ...state, version: 48, jobs: { ...state.jobs, next: 1, flight: [job] } };
     const migrated = migrateState(v48);
     expect(migrated.version).toBe(SNAPSHOT_VERSION);
-    const landed = migrated.jobs.flight[0]?.output as Record<string, Float64Array>;
+    const landed = migrated.jobs.flight[0]?.output as unknown as Record<string, Float64Array>;
     expect(Object.keys(landed)).toEqual(Object.keys(output));
     expect(landed["periods"]).toEqual(Float64Array.of(2));
     for (const key of Object.keys(output)) {
-      if (key === "trade" || key === "tradeTotals" || key === "junctionFactor" || key === "spill" || key === "modeTrips") expect(landed[key]?.length, key).toBe(0);
+      if (key === "trade" || key === "tradeTotals" || key === "junctionFactor" || key === "spill" || key === "modeTrips" || key.startsWith("line")) expect(landed[key]?.length, key).toBe(0);
       else expect(landed[key], key).toBe((old as Record<string, Float64Array>)[key === "periods" ? "period" : key]);
     }
     expect(checkAssignmentOutput(landed, job.start)).toBeNull();

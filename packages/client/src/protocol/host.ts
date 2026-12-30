@@ -173,6 +173,8 @@ export class SimHost {
   private sentStops: SimState["stops"];
   /** The bus lines the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M6-04). */
   private sentLines: SimState["lines"];
+  /** The lines' paths the last delta or snapshot reflected, the state's own: each landing replaces them (M6-08). */
+  private sentLinePaths: SimState["linePaths"];
   /** The custom road types the last delta or snapshot reflected, the network's own: the sim replaces the table on every change (M5.6-06). */
   private sentRoadTypes: RoadTypeTable;
   private stepsSinceDelta = 0;
@@ -277,6 +279,7 @@ export class SimHost {
     this.sentPlans = state.plans;
     this.sentStops = state.stops;
     this.sentLines = state.lines;
+    this.sentLinePaths = state.linePaths;
     this.sentRoadTypes = state.roads.types;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
@@ -801,6 +804,8 @@ export class SimHost {
     // And the lines that changed, each whole (M6-04): the rows are fresh plain data.
     const lineChange = this.state.lines !== this.sentLines ? lineDelta(this.sentLines, this.state.lines) : undefined;
     const lines = lineChange && (lineChange.rows.length > 0 || lineChange.freed.length > 0) ? lineChange : undefined;
+    // And the lines' paths, whole, when a landing replaced them (M6-08).
+    const linePaths = this.state.linePaths !== this.sentLinePaths ? structuredClone(this.state.linePaths) : undefined;
     // The same for the custom road types, which the network replaces whenever they change.
     const roadTypes = this.state.roads.types !== this.sentRoadTypes ? structuredClone(this.state.roads.types) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
@@ -816,6 +821,7 @@ export class SimHost {
       plans !== undefined ||
       stops !== undefined ||
       lines !== undefined ||
+      linePaths !== undefined ||
       roadTypes !== undefined ||
       jobs !== undefined ||
       traffic !== undefined ||
@@ -878,6 +884,7 @@ export class SimHost {
       ...(plans ? { plans } : {}),
       ...(stops ? { stops } : {}),
       ...(lines ? { lines } : {}),
+      ...(linePaths ? { linePaths } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       ...(jobs ? { jobs } : {}),
       ...(traffic ? { traffic } : {}),
@@ -903,6 +910,7 @@ export class SimHost {
     this.sentPlans = this.state.plans;
     this.sentStops = this.state.stops;
     this.sentLines = this.state.lines;
+    this.sentLinePaths = this.state.linePaths;
     this.sentRoadTypes = this.state.roads.types;
     this.sentJobs = this.state.jobs;
     this.sentTraffic = this.state.traffic;

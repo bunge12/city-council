@@ -494,6 +494,21 @@ export {
   type LineRow,
   type LineState,
 } from "./transit/lines";
+export {
+  checkLinePaths,
+  createLinePaths,
+  hopIndices,
+  hopStops,
+  lineBroken,
+  linePathOf,
+  linePathRows,
+  linePathsFrom,
+  lineRoundTrip,
+  lineWait,
+  readLinePath,
+  type LinePathRow,
+  type LinePathState,
+} from "./transit/line-paths";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";

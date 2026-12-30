@@ -90,6 +90,7 @@ import { addJunctionLoad, factorAt, junctionLoadOf, loadFactor, packFactor, refa
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 import { MODES, MODE_DRIVING, MODE_WALKING } from "./modes";
+import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinesInput } from "../transit/line-paths";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -148,7 +149,7 @@ export interface RoutedInput extends AssignmentRoads {
  * segment, that took about 1.7 ms of the start tick's 2.8 ms on the 200,000
  * city, and the whole copies take about 0.9 ms (#612).
  */
-export interface AssignmentInput extends AssignmentRoads {
+export interface AssignmentInput extends AssignmentRoads, LinesInput, HeldLines {
   /** State's `volume`, `freight` and `time` for the segment ids below the id limit, in state's order (`trafficIndex`), or all of them where they are shorter. */
   heldVolume: Float64Array;
   heldFreight: Float64Array;
@@ -175,7 +176,7 @@ export type RouteGraph = Pick<
  * when it started and the `k`th of the `n` periods it routed. `apply` keeps
  * the other periods' figures.
  */
-export interface AssignmentOutput extends JobData {
+export interface AssignmentOutput extends JobData, LineOutput {
   /** The start tick, for `apply` to tell which segments changed since, and the periods routed, ascending. */
   start: Float64Array;
   periods: Float64Array;
@@ -272,6 +273,8 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     periods: Float64Array.from(periods),
     blendAge: t.blendAge.slice(),
     junctionFactor: t.junctionFactor.slice(),
+    // The stops and lines, whose paths the job finds (M6-08).
+    ...linesInput(state.stops, state.lines, state.linePaths),
   };
 }
 
@@ -513,6 +516,8 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
     spill: new Uint16Array(input.volume.length),
     modeTrips: new Float64Array(TRAFFIC_ZONES * MODES.length),
+    // Each line's path, hop times and wait (M6-08), found once where the work is prepared from state's copy: a part on another worker has none to find.
+    ...lineOutputOf(!built && "heldTime" in given ? routeLines(given as AssignmentInput, delay) : createLinePaths()),
   };
   return {
     ...routerOf(input, zones, delay, types),
@@ -1224,7 +1229,32 @@ const CLASS_FIELDS = ["first", "to", "cars"] as const;
  * search comes to read, such as the control points #580 added for where a
  * ramp joins a highway, goes too without a list here to keep up.
  */
-const LEFT_OUT: readonly string[] = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"];
+const LEFT_OUT: readonly string[] = [
+  "lotPlaced",
+  "lotX",
+  "lotZ",
+  "lotFirstSeg",
+  "buildingFlags",
+  "buildingType",
+  "popFlags",
+  "popHome",
+  "popWork",
+  "popSize",
+  "popChildren",
+  "popWealth",
+  "travelTable",
+  "travelSources",
+  // The stops and lines, which only the prepared work routes (M6-08).
+  "stopSeg",
+  "stopAlong",
+  "stopFlags",
+  "lineFlags",
+  "lineMade",
+  "lineFirst",
+  "lineCount",
+  "lineStops",
+  ...HELD_LINE_KEYS,
+];
 /** The figures a part carries by period, and what it gives back. */
 const PERIOD_FIGURES = ["volume", "freight", "time"] as const;
 const PART_OUTPUT = ["volume", "freight", "time", "routed", "spill", "freightCongested", "freightFree", "junctionFactor"] as const;
@@ -1406,6 +1436,8 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     // Last, where version 63 put it. A job saved before counted none: the last figures stay until the next landing.
     modeTrips: output.modeTrips.length > 0 ? output.modeTrips : old.modeTrips,
   };
+  // Each line's path and hop times (M6-08), for the lines as they are now: one changed since the job started keeps what it had.
+  state.linePaths = landedLinePaths(state.lines, state.stops, state.linePaths, linePathsOfOutput(output));
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
 }
@@ -1687,12 +1719,15 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
 }
 
 const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "modeTrips", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
+/** The line figures' keys (M6-08), each its own kind of array (`checkLineOutput`). */
+const LINE_KEYS = Object.keys(LINE_OUTPUT_KEYS);
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array))) return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array and the zones' figures";
+  if (Object.keys(o).length !== OUTPUT_KEYS.length + LINE_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array)) || !LINE_KEYS.every((key) => key in o))
+    return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array, the zones' figures and the lines'";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -1728,6 +1763,8 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
     const f = factors[i] as number;
     if (!(f >= 1 && f < Infinity)) return "its junctions' factors hold a figure that is not a finite number of at least 1";
   }
+  const lineProblem = checkLineOutput(o);
+  if (lineProblem !== null) return `its lines' figures are malformed: ${lineProblem}`;
   return tradeProblem(o["trade"] as Float64Array, o["tradeTotals"] as Float64Array);
 }
 

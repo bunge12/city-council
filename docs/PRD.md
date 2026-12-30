@@ -2608,10 +2608,21 @@ State and commands came in #1057. The tool, the drawing and the bulldozer came i
 State and commands came in #1058. The tool and the panel came in #1060.
 
 - **Drawing one.** The Bus line tile or the comma key turns the tool on, and every stop gets a ring, since a sign is too small to point at from high up. Each click on a stop adds it. A click on a road where there is no stop places one first, at the stop tool's price and with its refusals. A click on the first stop closes a loop, and a stop clicked after that joins the loop before it closes. A right click takes the last step back. Enter or a double click sends the line, and Escape drops it.
-- **The ribbon.** The draft is drawn along the quickest roads between its stops in the colour the sim will give it, out on one side of the road and back on the other, so a one-way street on the way back shows. Its stops are numbered. This is the client's own route until M6-08 lands the sim's.
+- **The ribbon.** The draft is drawn along the quickest roads between its stops in the colour the sim will give it, out on one side of the road and back on the other, so a one-way street on the way back shows. Its stops are numbered. For a line that exists the ribbon and the lengths follow the path the sim landed (M6-08); a draft, and a line before its first landing, use the client's own route.
 - **The panel.** The Lines button in the top bar opens it, and a line just made opens it too. A line's row has its colour, name, stops, length, buses, a dash for the wait, and why it is not running or which stops no road joins. The length is one way, or once round a loop.
 - **Changing one.** Selecting a line opens it under its row and draws it on the map. Buses go up and down one at a time with the price on the button. It can be renamed, given another of the 12 colours, and deleted after a confirm. Its stops can be dragged into another order or moved with the arrow keys, and taken off down to two. A stop's name moves the camera to it. "Add stops" picks the tool up with the line as the draft, and a loop stays a loop.
 - **Not undone and not planned.** Undo does not cover a line's commands, and a plan holds no lines, so the tool works at once with the Plan switch on.
+
+#### Line paths as built
+
+A line's path, its ride times and its wait came in #1062.
+
+- **Found in the job.** The assignment job copies the stops and the lines on its start tick and routes each line from stop to stop at free-flow time, so a path keeps to the roads the player drew it on whatever the jams. A stop is reached the way its road runs, so a stop on a one-way is reached by driving round. A line out and back is routed out, then back the other way; a loop once round.
+- **A broken line.** A hop with no route within `modes.bus.longestHopSeconds`, 15 minutes at free flow, breaks the line there: it runs out and back on the stops before it. Stops on two pieces of road that nothing joins have no route at once, with no search.
+- **Ride times.** A hop's ride in each period is the time of each segment on its path in that period, the way it is driven, as the job read it, the delay of each junction it enters at that period's factor, and `modes.bus.dwellSeconds`, 20 s, at the stop it reaches. A direction with a bus lane costs its free-flow time, so a bus on a jammed avenue is as slow as the cars and one in a bus lane is not.
+- **The wait** is the morning peak's round trip over the line's buses, in whole seconds. It reads the buses the line has now, so adding one shows at once.
+- **Landing.** The figures land in the landing's last part. A line made or changed since the job started keeps what it had, or nothing, until the next landing. A line that lost a stop is routed between the stops it has left by the next job.
+- **Kept paths.** Routing 64 lines of 32 stops every day took about 0.3 s on the 500,000 city. A line keeps its path, and only its times are worked out again, until its stops change or a road changes on its path or within `modes.bus.rerouteMetres`, 1 km, of the box round its stops. A broken line is routed again after any road changes. A new road further off is not looked at for a quicker way.
 
 #### What the M6 spec decided and proposes
 
@@ -2640,7 +2651,7 @@ State and commands came in #1058. The tool and the panel came in #1060.
 - [x] The stop tool, stops drawn, and stops as a bulldoze target
 - [x] The line tool and the line panel
 - [ ] Mode choice in the trip table, with walking as the first new mode
-- [ ] A line's path, its ride times and its wait, from the job
+- [x] A line's path, its ride times and its wait, from the job
 - [ ] The bus in the split: the search over stops, riders by line and by stop
 - [ ] Capacity: a full line adds waiting
 - [ ] Cycling in the split, with riders by segment
