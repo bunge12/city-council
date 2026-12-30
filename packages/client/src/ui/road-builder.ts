@@ -6,7 +6,9 @@
 
 import {
   EDGE_KINDS,
+  HALF_KINDS,
   ROAD_WIDTH_CLASSES,
+  SIDE_LANE_KINDS,
   deriveRoadType,
   roadRowProblems,
   slotSpelling,
@@ -15,6 +17,7 @@ import {
   type LaneDirection,
   type LaneKind,
   type RoadNumbers,
+  type SideLaneKind,
   type Slot,
   type SlotKind,
 } from "@city-council/sim";
@@ -22,13 +25,15 @@ import {
 /** The lane kinds the builder offers. A roundabout's ring is one of the three built-in ring types only (M5.6-11). */
 export const BUILDER_LANES = ["lane", "highwayLane", "rampLane"] as const satisfies readonly LaneKind[];
 export type BuilderLane = (typeof BUILDER_LANES)[number];
-export type BuilderKind = BuilderLane | EdgeKind;
+export type BuilderKind = BuilderLane | SideLaneKind | EdgeKind;
 
 /** What the list of slots calls each kind. */
 export const KIND_LABELS: Record<BuilderKind, string> = {
   lane: "Lane",
   highwayLane: "Highway lane",
   rampLane: "Highway ramp lane",
+  busLane: "Bus lane",
+  bikeLane: "Bike lane",
   sidewalk: "Sidewalk",
   shoulder: "Shoulder",
   median: "Median",
@@ -36,8 +41,10 @@ export const KIND_LABELS: Record<BuilderKind, string> = {
   verge: "Verge",
 };
 
-/** The kinds that come as a 1.5 m half, two to a slot. A lane and a parking lane are always a whole slot. */
-export const SPLIT_KINDS: readonly EdgeKind[] = ["sidewalk", "shoulder", "median", "verge"];
+/** Whether `kind` comes as a 1.5 m half, two to a slot, as the sim has it. A lane, a bus lane and a parking lane are always a whole slot. */
+export function splits(kind: SlotKind): boolean {
+  return HALF_KINDS.has(kind);
+}
 
 /**
  * One slot of the draft, left to right looking forward: a whole 3 m slot or
@@ -119,6 +126,16 @@ function laneDirection(draft: BuilderDraft, at: number): LaneDirection {
   return startOf(draft, at) + 1 < slotsOf(draft.classId) ? "backward" : "forward";
 }
 
+/** A new bus lane's direction (M6-02): that of the traffic on its side of the lanes, which keeps right, or with no lane yet, as a lane there would run. */
+function busDirection(draft: BuilderDraft, at: number): LaneDirection {
+  const isCarLane = (cell: Cell) => {
+    const slot = slotOf(cell);
+    return slot !== null && isLane(slot);
+  };
+  if (!draft.cells.some((cell, i) => i !== at && isCarLane(cell))) return laneDirection(draft, at);
+  return draft.cells.slice(0, at).some(isCarLane) ? "forward" : "backward";
+}
+
 function withCells(draft: BuilderDraft, at: number, remove: number, ...cells: Cell[]): BuilderDraft {
   if (at < 0 || at + remove > draft.cells.length) return draft;
   const next = draft.cells.slice();
@@ -128,15 +145,16 @@ function withCells(draft: BuilderDraft, at: number, remove: number, ...cells: Ce
 
 /**
  * Slot `at` filled with `kind`. A lane runs backward left of the middle and
- * forward right of it until flipped. A half takes only a sidewalk,
- * shoulder, median or verge. Kinds `kindProblem` refuses leave the draft as
+ * forward right of it until flipped, and a bus lane the way of the lanes it
+ * is beside. A half takes only a sidewalk, shoulder, median, verge or bike
+ * lane. Kinds `kindProblem` refuses leave the draft as
  * it was.
  */
 export function fill(draft: BuilderDraft, at: number, kind: BuilderKind, highways: true | string = true): BuilderDraft {
   const cell = draft.cells[at];
   if (cell === undefined || kindProblem(draft, kind, highways, at) !== null) return draft;
-  if (cell.half && !SPLIT_KINDS.includes(kind as EdgeKind)) return draft;
-  const direction = isBuilderLane(kind) ? laneDirection(draft, at) : null;
+  if (cell.half && !splits(kind)) return draft;
+  const direction = isBuilderLane(kind) ? laneDirection(draft, at) : kind === "busLane" ? busDirection(draft, at) : null;
   return withCells(draft, at, 1, { kind, half: cell.half, direction });
 }
 
@@ -146,19 +164,19 @@ export function clear(draft: BuilderDraft, at: number): BuilderDraft {
   return cell === undefined ? draft : withCells(draft, at, 1, cell.half ? EMPTY_HALF : EMPTY);
 }
 
-/** The lane in slot `at` turned round. Anything else is left as it is. */
+/** The lane or bus lane in slot `at` turned round. Anything else is left as it is. */
 export function flip(draft: BuilderDraft, at: number): BuilderDraft {
   const cell = draft.cells[at];
   if (!cell || !isLaneCell(cell)) return draft;
   return withCells(draft, at, 1, { ...cell, direction: cell.direction === "forward" ? "backward" : "forward" });
 }
 
-/** Why slot `at` cannot be split, or null: only a whole empty slot, sidewalk, shoulder, median or verge splits. */
+/** Why slot `at` cannot be split, or null: only a whole empty slot, sidewalk, shoulder, median, verge or bike lane splits. */
 export function splitProblem(draft: BuilderDraft, at: number): string | null {
   const cell = draft.cells[at];
   if (cell === undefined) return "There is no such slot";
   if (cell.half) return "This slot is already a half";
-  if (cell.kind !== null && !SPLIT_KINDS.includes(cell.kind as EdgeKind)) return `A ${(KIND_LABELS[cell.kind as BuilderKind] ?? cell.kind).toLowerCase()} is always a whole slot`;
+  if (cell.kind !== null && !splits(cell.kind)) return `A ${(KIND_LABELS[cell.kind as BuilderKind] ?? cell.kind).toLowerCase()} is always a whole slot`;
   return null;
 }
 
@@ -195,9 +213,12 @@ export function join(draft: BuilderDraft, at: number): BuilderDraft {
  * kind, so the other lane kinds are then refused; a highway ramp comes in
  * the small class only; highway lanes wait for highways to open: `highways`
  * is true once they are, or the lock note. Slot `at`, when given, is left
- * out of the count, since filling it replaces what it holds.
+ * out of the count, since filling it replaces what it holds. A bus lane or a
+ * bike lane is refused in slot `at` for the rules it would break there, in
+ * the sim's words (M6-02).
  */
 export function kindProblem(draft: BuilderDraft, kind: BuilderKind, highways: true | string = true, at: number | null = null): string | null {
+  if (kind === "busLane" || kind === "bikeLane") return at === null ? null : sideLaneProblem(draft, kind, at);
   if (!isBuilderLane(kind)) return null;
   if (kind !== "lane" && highways !== true) return highways;
   if (kind === "rampLane" && draft.classId !== "small") return "A highway ramp comes in the small class only";
@@ -205,6 +226,33 @@ export function kindProblem(draft: BuilderDraft, kind: BuilderKind, highways: tr
   const set = laneKindOf(others);
   if (set !== null && set !== kind) return `This road's lanes are ${(KIND_LABELS[set as BuilderKind] ?? set).toLowerCase()}s: every lane of a road is of one kind`;
   return null;
+}
+
+/**
+ * The first rule of the sim's a bus or bike lane in slot `at` would break,
+ * or null. Read from the row with no other bus or bike lane in it, so a
+ * rule another one breaks is not said of this one, and less what the row
+ * breaks without it.
+ */
+function sideLaneProblem(draft: BuilderDraft, kind: SideLaneKind, at: number): string | null {
+  const cell = draft.cells[at];
+  if (cell === undefined) return "There is no such slot";
+  const problems = (own: Slot | null): string[] => {
+    const row = draft.cells.flatMap((c, i): Slot[] => {
+      const slot = i === at ? own : slotOf(c);
+      return slot === null || (i !== at && (slot.kind === "busLane" || slot.kind === "bikeLane")) ? [] : [slot];
+    });
+    return roadRowProblems(draft.classId, row).filter((p) => !p.startsWith("the row fills"));
+  };
+  const already = problems(null);
+  const own: Slot = kind === "busLane" ? { kind, half: false, direction: busDirection(draft, at) } : { kind, half: cell.half };
+  const broken = problems(own).find((p) => !already.includes(p));
+  return broken === undefined ? null : sentence(broken);
+}
+
+/** One of the sim's messages, with a capital. */
+function sentence(message: string): string {
+  return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
 function slotOf(cell: Cell): Slot | null {
@@ -249,7 +297,7 @@ export function problemsOf(draft: BuilderDraft, highways: true | string = true):
   // A row copied from a highway type before highways open: the sim would refuse it with the lock note.
   const lanes = laneKindOf(draft);
   if (lanes !== null && lanes !== "lane" && highways !== true) problems.push(highways);
-  return problems.map((p) => p.charAt(0).toUpperCase() + p.slice(1));
+  return problems.map(sentence);
 }
 
 /** What a road of the draft carries and costs, from the sim's `deriveRoadType`, or null while it breaks a rule. */
@@ -294,8 +342,8 @@ export function kindName(n: RoadNumbers): string {
   return n.kind === "highwayRamp" ? "Highway ramp" : n.kind === "highway" ? "Highway" : n.kind === "roundabout" ? "Roundabout" : "Road";
 }
 
-/** The kinds the list offers, lanes first. */
-export const BUILDER_KINDS: readonly BuilderKind[] = [...BUILDER_LANES, ...EDGE_KINDS];
+/** The kinds the list offers, lanes first, then the bus lane and the bike lane. */
+export const BUILDER_KINDS: readonly BuilderKind[] = [...BUILDER_LANES, ...SIDE_LANE_KINDS, ...EDGE_KINDS];
 
 /** Whether a lane kind makes a highway or a ramp, which waits for highways to open. */
 export function needsHighways(kind: BuilderKind): boolean {

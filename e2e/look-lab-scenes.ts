@@ -11,7 +11,7 @@
 import { buildingInfo, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
 import { isSegment } from "../packages/sim/src/roads/network";
 import { CONSTRUCTION } from "../packages/client/src/render/config";
-import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, INTERCHANGE, MIXED_STREET, ROUNDABOUT, SEED } from "./look-lab-city";
+import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, INTERCHANGE, MIXED_STREET, ROUNDABOUT, SEED, SIDE_LANES } from "./look-lab-city";
 
 export type Vec3 = readonly [number, number, number];
 
@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout", "interchange"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout", "interchange", "side-lanes"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -174,6 +174,14 @@ export function labCityScenes(state: SimState): LabScene[] {
       cameras: [
         camera("street", "From the south-west, 20 m up and 50 m off, the painted gore where a ramp leaves the highway", INTERCHANGE.x - 370, INTERCHANGE.z + 45, 20, INTERCHANGE.x - 330, INTERCHANGE.z + 15),
         camera("district", "550 m up from the south, the trumpet's loop, its ramps and the two highways", INTERCHANGE.x - 50, INTERCHANGE.z + 600, 550, INTERCHANGE.x - 50, INTERCHANGE.z + 50),
+      ],
+    },
+    {
+      name: "side-lanes",
+      about: "A street with bike lanes, an avenue with bus lanes and an avenue with bike lanes, side by side, and a street across them (M6-02)",
+      cameras: [
+        camera("street", "From the south-west, 38 m up, along the three roads", SIDE_LANES.cross - 100, SIDE_LANES.roads[2].z + 32, 38, SIDE_LANES.cross - 45, SIDE_LANES.roads[1].z + 6),
+        camera("junction", "Down over the bus lanes' junction from 75 m, where every lane stops at its edge", SIDE_LANES.cross - 18, SIDE_LANES.roads[1].z + 30, 75, SIDE_LANES.cross - 14, SIDE_LANES.roads[1].z + 4),
       ],
     },
   ];

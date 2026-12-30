@@ -2567,7 +2567,7 @@ The figures are simple generated shapes with varied colours, drawn as instances.
 
 #### Bus lanes and bike lanes as built
 
-Built in #1055, in the sim only. #1056 draws them and offers them in the tray and the road builder. Until then the client lists neither.
+Built in #1055, in the sim, and drawn in #1056, with the three types in the tray and both kinds in the road builder.
 
 | Type | Row | Price a metre |
 | --- | --- | --- |
@@ -2583,6 +2583,12 @@ Built in #1055, in the sim only. #1056 draws them and offers them in the tray an
 - **Land value and noise** read the three types as the street or the avenue, the first built-in type of their class, so `landvalue.json` has no entry for them.
 - **Prices** are placeholders for 2023: $880 a metre for a bus lane, $600 for a protected bike lane and $300 for a painted one.
 - **Saves.** The slot codes gained four at the end of the list. A row already had room, so the snapshot version did not move.
+- **Drawn.** A bus lane is dull red asphalt and a bike lane dull green, at every preset. At Balanced and High in the street band, "BUS" and a bicycle are painted along them every 36 m, the right way up for their own traffic, with a solid white line beside each. Low draws the colours alone.
+- **A protected bike lane** has a raised kerb 0.4 m wide on the cars' side in place of the line, at every preset. It is drawn near the camera, as the sidewalks are.
+- **At a junction** the colours stop where the road is cut back, and the marks, lines and kerbs stop short of the crossing, as car lanes' lines do. A taper between two widths draws none of them.
+- **Under the traffic overlay** both lanes take the road's traffic colour. A red lane beside the overlay's red would read as a jam.
+- **In the builder** a bus lane runs the way of the lanes beside it. Each kind is disabled in a slot where it would break a rule, with the sim's reason.
+- **In the tray** the street with bike lanes is under Small and the two avenues under Medium. None of the three has a key.
 
 #### What the M6 spec decided and proposes
 
@@ -2605,7 +2611,7 @@ Built in #1055, in the sim only. #1056 draws them and offers them in the tray an
 #### Issues
 
 - [x] Bus lanes and bike lanes as slot kinds, with their built-in road types
-- [ ] Bus lanes and bike lanes drawn, in the builder and on the road
+- [x] Bus lanes and bike lanes drawn, in the builder and on the road
 - [ ] Bus stops: state, commands and the road a stop serves
 - [ ] Bus lines: state and commands
 - [ ] The stop tool, stops drawn, and stops as a bulldoze target

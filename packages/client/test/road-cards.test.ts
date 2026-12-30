@@ -39,6 +39,9 @@ describe("the road tray's cards (#669)", () => {
     // The roundabout rings have no tab of their own: each sits under its width.
     for (const id of ["roundabout1", "roundabout2", "roundabout3"]) expect(typesOf(type(id).class)).toContain(id);
     expect(roadSpec(type("roundabout2"))).toBe("2 lanes one way · 30 km/h");
+    // The three types with bus and bike lanes sit beside the road they are a kind of (M6-02).
+    expect(typesOf("small")).toContain("streetBike");
+    expect(typesOf("medium")).toEqual(["avenue", "avenueBus", "avenueBike"]);
     expect(sizeOf("nothing")).toBeUndefined();
   });
 
@@ -118,6 +121,11 @@ describe("the city's own types in the picker (M5.6-07)", () => {
     const oneWay = custom(6, "One way", "small", [edge("sidewalk"), lane("forward"), lane("forward"), edge("sidewalk")]);
     expect(spelled(oneWay)).toEqual(["sidewalk", "lane-forward", "lane-forward", "sidewalk"]);
     expect(roadPicture(oneWay).lines.map((l) => l.kind)).toEqual(["lane"]);
+
+    // A bus lane has its direction and a bike lane its half, and neither has a car lane's line beside it (M6-02).
+    expect(spelled(type("avenueBus"))).toEqual(["sidewalk", "busLane-backward", "lane-backward", "lane-forward", "busLane-forward", "sidewalk"]);
+    expect(spelled(type("streetBike"))).toEqual(["sidewalk-half", "bikeLane-half", "lane-backward", "lane-forward", "bikeLane-half", "sidewalk-half"]);
+    for (const id of ["avenueBus", "avenueBike", "streetBike"]) expect(roadPicture(type(id)).lines.map((l) => l.kind), id).toEqual(["centre"]);
 
     // Two types that differ by one slot draw differently.
     expect(spelled(parked)).not.toEqual(spelled(verged));

@@ -232,6 +232,55 @@ describe("each rule's message", () => {
   });
 });
 
+describe("bus lanes and bike lanes (M6-02)", () => {
+  it("fills a road with each, a bus lane running the way of the lanes beside it", () => {
+    const bus = filled("medium", ["sidewalk", "busLane", "lane", "lane", "busLane", "sidewalk"]);
+    expect(problemsOf(bus)).toEqual([]);
+    expect(spellingsOf(bus)).toEqual(["sidewalk", "busLane-backward", "lane-backward", "lane-forward", "busLane-forward", "sidewalk"]);
+    expect(figuresOf(bus)).toMatchObject({ lanes: 2, busLaneForward: true, busLaneBackward: true });
+    const bike = filled("medium", ["sidewalk", "bikeLane", "lane", "lane", "bikeLane", "sidewalk"]);
+    expect(problemsOf(bike)).toEqual([]);
+    expect(figuresOf(bike)).toMatchObject({ lanes: 2, bikeLaneForward: "protected", bikeLaneBackward: "protected" });
+    // On a one-way whose lanes lie left of the middle, a bus lane beside them runs their way.
+    let oneWay = filled("large", ["sidewalk", "lane"]);
+    oneWay = fill(flip(oneWay, 1), 2, "busLane");
+    expect(oneWay.cells[2]).toMatchObject({ kind: "busLane", direction: "forward" });
+  });
+
+  it("a bike lane comes as a half, and a bus lane does not", () => {
+    let d = split(filled("small", ["sidewalk", "lane", "lane", "sidewalk"]), 3);
+    d = fill(d, 3, "bikeLane");
+    expect(spellingsOf(d)).toEqual(["sidewalk", "lane-backward", "lane-forward", "bikeLane-half", "sidewalk-half"]);
+    expect(problemsOf(d)).toEqual([]);
+    expect(figuresOf(d)).toMatchObject({ bikeLaneForward: "painted", bikeLaneBackward: "none" });
+    expect(fill(d, 3, "busLane")).toBe(d);
+    const whole = filled("medium", ["sidewalk", "busLane", "lane", "lane", "bikeLane", "sidewalk"]);
+    expect(splitProblem(whole, 1)).toBe("A bus lane is always a whole slot");
+    expect(spellingsOf(split(whole, 4))?.slice(4)).toEqual(["bikeLane-half", "bikeLane-half", "sidewalk"]);
+  });
+
+  it("each is refused in a slot with the sim's reason, for its own fault and no other lane's", () => {
+    const highway = filled("medium", ["shoulder", "highwayLane", "highwayLane", "highwayLane", "highwayLane", "shoulder"]);
+    expect(kindProblem(highway, "busLane", true, 0)).toBe("A bus lane goes on a road only, not on a highway, a ramp or a roundabout");
+    expect(kindProblem(highway, "bikeLane", true, 0)).toBe("A bike lane goes on a road only, not on a highway, a ramp or a roundabout");
+    const avenue = filled("medium", ["sidewalk", "lane", "lane", "lane", "lane", "sidewalk"]);
+    expect(kindProblem(avenue, "bikeLane", true, 2)).toBe("A bike lane goes between the lanes and the sidewalk");
+    expect(fill(avenue, 2, "bikeLane")).toBe(avenue);
+    expect(kindProblem(avenue, "bikeLane", true, 1)).toBeNull();
+    // A one-way has no lane for a bus against its traffic.
+    const oneWay = flip(filled("small", ["sidewalk", "lane", "lane", "sidewalk"]), 1);
+    expect(kindProblem(oneWay, "busLane", true, 0)).toBe("A backward bus lane needs a backward lane beside it");
+    expect(kindProblem(oneWay, "busLane", true, 3)).toBeNull();
+    // A bus lane turned round breaks a rule, which is not said of the one on the other side.
+    const turned = flip(filled("medium", ["sidewalk", "busLane", "lane", "lane", "sidewalk", "sidewalk"]), 1);
+    expect(problemsOf(turned)).not.toEqual([]);
+    expect(kindProblem(turned, "busLane", true, 4)).toBeNull();
+    // Before there is a lane, or with no slot in mind, nothing is broken yet.
+    expect(kindProblem(emptyDraft("medium"), "busLane", true, 1)).toBeNull();
+    expect(kindProblem(avenue, "busLane")).toBeNull();
+  });
+});
+
 describe("copying a type", () => {
   it("fills the draft from each built-in row", () => {
     for (const t of ROAD_TYPES) {

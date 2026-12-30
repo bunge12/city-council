@@ -4,7 +4,8 @@
 //
 // Layers by zoom band (PRD, "Zoom bands"):
 // - street: road surfaces, sidewalks, lane markings, crossings and one-way
-//   arrows, the traffic lights and yield signs at junctions (issue 87), and
+//   arrows, the marks of bus and bike lanes above Low (M6-02), the traffic
+//   lights and yield signs at junctions (issue 87), and
 //   sidewalks and street lights near the camera (issue 151)
 // - district: road surfaces, with markings, arrows and the sidewalks near
 //   the camera while it is below `ROADS.markingsBelow`
@@ -179,6 +180,8 @@ export interface RoadLayer {
   setTrafficOverlay(on: boolean): void;
   /** Shows the wake round each bridge pier in the water, as the water material draws them (M5.5-06): at Balanced and High. */
   setWakes(on: boolean): void;
+  /** Shows the marks in the bus and bike lanes and the lines beside them, in the street band (M6-02): at Balanced and High. */
+  setLaneMarks(on: boolean): void;
   /** Whether the traffic colour shows now, for the page and tests. */
   trafficShown(): boolean;
   /** Segment `seg`'s colour in direction `dir`, A to B unless given (#568), as the shaders read it, linear RGB and cover, or null past the texture. For tests. */
@@ -534,17 +537,19 @@ function geometryOf(a: MeshArrays): BufferGeometry | null {
 }
 
 export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
-  const roots = { surface: stillGroup(), sidewalks: stillGroup(), markings: stillGroup(), lines: stillGroup(), props: stillGroup(), wakes: stillGroup() };
+  const roots = { surface: stillGroup(), sidewalks: stillGroup(), markings: stillGroup(), laneMarks: stillGroup(), lines: stillGroup(), props: stillGroup(), wakes: stillGroup() };
   roots.surface.name = "road surfaces";
   roots.sidewalks.name = "sidewalks";
   roots.markings.name = "road markings";
+  roots.laneMarks.name = "bus and bike lane marks";
   roots.lines.name = "road lines";
   roots.props.name = "road props";
   roots.wakes.name = "pier wakes";
   // The roads below the ground, and the kerbs of the rest, for the underground view (M5-09).
-  const below = { surface: stillGroup(), markings: stillGroup(), lines: stillGroup() };
+  const below = { surface: stillGroup(), markings: stillGroup(), laneMarks: stillGroup(), lines: stillGroup() };
   below.surface.name = "road surfaces below ground";
   below.markings.name = "road markings below ground";
+  below.laneMarks.name = "bus and bike lane marks below ground";
   below.lines.name = "road lines below ground";
   const outlines = stillGroup();
   outlines.name = "road outlines";
@@ -571,6 +576,7 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   /** The wakes' quad and material (M5.5-06), made when the first pier in the water is drawn. */
   let wakeParts: { geometry: BufferGeometry; material: LitMaterial } | null = null;
   let wakesOn = false;
+  let laneMarksOn = false;
 
   /** One instanced quad for each pier in `data` (`WAKE_STRIDE` numbers apiece), turned to the current and scaled by the pier, or null when there are none. */
   function wakesOf(data: Float32Array): InstancedMesh | null {
@@ -808,14 +814,16 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
       [low, below, belowMaterials, " below"],
     ] as const) {
       if (!geometryOfLayer) continue;
-      for (const layer of ["surface", "markings", "lines"] as const) {
+      for (const layer of ["surface", "markings", "laneMarks", "lines"] as const) {
         const geometry = geometryOf(geometryOfLayer[layer]);
         if (!geometry) continue;
-        const mesh = new Mesh(geometry, mats[layer]);
+        // The lane marks are paint as the rest is, in a mesh of their own so Low and the district band leave them out (M6-02).
+        const paint = layer === "markings" || layer === "laneMarks";
+        const mesh = new Mesh(geometry, paint ? mats.markings : mats[layer]);
         mesh.name = `${layer}${suffix} ${c % CHUNKS_PER_SIDE},${Math.floor(c / CHUNKS_PER_SIDE)}`;
         mesh.matrixAutoUpdate = false;
         // Over the terrain and the water, which draws after the terrain. Below the ground, markings after the surface they lie on.
-        mesh.renderOrder = suffix !== "" && layer === "markings" ? 3 : 2;
+        mesh.renderOrder = suffix !== "" && paint ? 3 : 2;
         // Road surfaces and their paint take the sun's shadows. They cast none: they lie flat on the ground.
         mesh.receiveShadow = layer !== "lines";
         parents[layer].add(mesh);
@@ -932,12 +940,14 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     roots.surface.visible = band !== "city" && !underground;
     roots.sidewalks.visible = marked && !underground;
     roots.markings.visible = marked && !underground;
+    roots.laneMarks.visible = laneMarksOn && band === "street" && !underground;
     roots.lines.visible = band === "city" && !underground;
     roots.props.visible = band === "street" && !underground;
     roots.wakes.visible = wakesOn && band !== "city" && !underground;
     // A tunnel's surface in every band while the view is on, so even a street shows from the city band.
     below.surface.visible = band !== "city" || underground;
     below.markings.visible = marked;
+    below.laneMarks.visible = laneMarksOn && band === "street";
     below.lines.visible = band === "city";
     outlines.visible = underground;
     // Traffic shows as colour on the roads, and on the city band's lines, only with the overlay on (PRD, "Zoom bands").
@@ -1153,6 +1163,10 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
     },
     setWakes(on) {
       wakesOn = on;
+      showLayers();
+    },
+    setLaneMarks(on) {
+      laneMarksOn = on;
       showLayers();
     },
     trafficShown: () => traffic.on.value === 1,
