@@ -16,7 +16,7 @@
 // Tool state lives in the UI store (ui/store.ts); nothing here writes sim
 // state.
 
-import { NONE, STOPS_BALANCE, nearestStopRoad, stopRoadProblem, type CommandResult, type RoadNetwork, type SimState, type StopPlan } from "@city-council/sim";
+import { NONE, STOPS_BALANCE, isLine, lineStops, nearestStopRoad, stopRoadProblem, type CommandResult, type LineState, type RoadNetwork, type SimState, type StopPlan } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { liveRoadSegment, segPath } from "../render/road-geometry";
 import { alongSegment } from "./edit-section";
@@ -60,6 +60,14 @@ export interface StopHover {
   segment: number;
   /** The raised road whose deck is drawn under the pointer, or NONE. The ground behind it may be near another road. */
   deck?: number;
+}
+
+/** The names of the bus lines that call at any of `stops`, in line id order (M6-04). */
+export function linesAt(lines: ReadonlyDeep<LineState>, stops: readonly number[]): string[] {
+  const all = lines as LineState;
+  const names: string[] = [];
+  for (let id = 0; id < all.flags.length; id++) if (isLine(all, id) && lineStops(all, id).some((s) => stops.includes(s))) names.push(all.names[id] ?? "");
+  return names;
 }
 
 type City = ReadonlyDeep<SimState>;

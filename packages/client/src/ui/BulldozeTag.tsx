@@ -78,7 +78,7 @@ export function BulldozeTag() {
       {one && <div className="detail">{one.detail}</div>}
       {p.kind === "stop" && p.ids.length === 1 && (
         <div className="detail" id="bulldoze-stop-lines">
-          {stopLinesText()}
+          {stopLinesText(p.stopLines)}
         </div>
       )}
       {/* An abandoned or vacant building says so (issue M3-17). */}

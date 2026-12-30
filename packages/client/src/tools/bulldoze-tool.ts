@@ -68,6 +68,7 @@ import { liveRoadSegment } from "../render/road-geometry";
 import { previewEdit, seeMore, seeSegment, type EditPreview, type SeenSegment } from "./edit-tool";
 import { buildingItems, roadEditItems, type NamedBuilding, type PlanSink, type RoadEditPayload } from "./plan-mode";
 import type { RoadToolState } from "./road-tool";
+import { linesAt } from "./stop-tool";
 
 /** The kinds of thing the bulldozer removes. Later milestones add theirs. */
 export type BulldozeKind = "building" | "road" | "stop";
@@ -132,6 +133,8 @@ export interface BulldozePreview {
   buildings: readonly number[];
   /** Every bus stop that goes (M6-05): the targets themselves, or those standing on the roads. */
   stops: readonly number[];
+  /** The names of the bus lines that call at the stops picked, for the tag. Empty for the other kinds. */
+  stopLines: readonly string[];
   /** The people living in those buildings, who would be displaced (M3-12). Not the room they hold. */
   residents: number;
   /** One building picked alone, for the readout in the tag. Null otherwise. */
@@ -193,6 +196,7 @@ function roadPlan(world: BulldozeWorld, ids: readonly number[], seen: readonly u
     segments: [...ids],
     buildings: clears.ids,
     stops: planned?.ok ? planned.stops : [],
+    stopLines: [],
     residents: clears.residents,
     building: null,
     undoable: true,
@@ -244,6 +248,7 @@ function buildingPlan(world: BulldozeWorld, ids: readonly number[], seen: readon
     segments: [],
     buildings: ok ? cleared.sort((p, q) => p - q) : [],
     stops: [],
+    stopLines: [],
     residents: ok ? residents : 0,
     building: ids.length === 1 && ok ? buildingInfo(state, ids[0] ?? NONE) : null,
     undoable: false,
@@ -280,6 +285,7 @@ function stopPlan(world: BulldozeWorld, ids: readonly number[]): BulldozePreview
     segments: [],
     buildings: [],
     stops: reason === null ? [...ids] : [],
+    stopLines: linesAt(state.lines, ids),
     residents: 0,
     building: null,
     undoable: false,

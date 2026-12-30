@@ -110,7 +110,7 @@ import { InterchangeToolController } from "./tools/interchange-tool";
 import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController } from "./tools/junction-tool";
-import { StopToolController, type StopHover, type StopPreview } from "./tools/stop-tool";
+import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
@@ -1937,11 +1937,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   mirror.subscribe(() => mirrorVersion++);
   // Counts only the updates that changed roads, cells or buildings, so what follows from those alone
   // (the buildings a road clears, the marks, the hover readouts) is not worked out again every tick.
-  // The bus stops too: they are replaced whole when one changes, so a new object says so (M6-05).
+  // The bus stops and lines too: they are replaced whole when one changes, so a new object says so (M6-05).
   let worldVersion = 0;
   let stopsSeen: unknown = null;
+  let linesSeen: unknown = null;
   mirror.subscribe((u) => {
-    const stopsMoved = mirror.state?.stops !== stopsSeen;
+    const stopsMoved = mirror.state?.stops !== stopsSeen || mirror.state?.lines !== linesSeen;
+    linesSeen = mirror.state?.lines;
     stopsSeen = mirror.state?.stops;
     if (stopsMoved || u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0 || u.cellChunks.length > 0 || u.buildingIds.length > 0) worldVersion++;
   });
@@ -2990,7 +2992,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const stopOver = land || budgetNow || trafficSeg >= 0 || planShown ? -1 : stopUnder(pointerNow);
     const stopSeg = stopOver >= 0 ? (mirror.state?.stops.seg[stopOver] ?? -1) : -1;
     const stopOverRoad = stopRoad(stopSeg);
-    setStopHover(stopOverRoad && pointerNow ? { x: pointerNow.x, y: pointerNow.y, stop: stopOver, segment: stopSeg, road: stopOverRoad } : null);
+    setStopHover(stopOverRoad && pointerNow ? { x: pointerNow.x, y: pointerNow.y, stop: stopOver, segment: stopSeg, road: stopOverRoad, lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [] } : null);
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
     const underShown = planShown || stopOverRoad ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);

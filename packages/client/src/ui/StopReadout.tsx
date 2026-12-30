@@ -6,9 +6,9 @@ import { useStopHover, useStopToolHover } from "./store";
 /** Offset of a readout from the pointer, CSS pixels. */
 const OFFSET = 18;
 
-/** What a stop says of its lines. Bus lines are not in the game yet (M6-04), so no stop has one; its readout and the bulldozer's tag both ask here. */
-export function stopLinesText(): string {
-  return "No bus line stops here yet";
+/** What a stop says of its lines, by name (`linesAt`): its readout and the bulldozer's tag both ask here. */
+export function stopLinesText(names: readonly string[]): string {
+  return names.length === 0 ? "No bus line stops here yet" : `Lines: ${names.join(", ")}`;
 }
 
 /** The name of road type `type`, as the tray gives it. */
@@ -71,7 +71,7 @@ export function StopReadout() {
         {roadName(hover.road.type)} · {hover.road.oneWay ? "one direction" : "both directions"}
       </div>
       <div className="lines" id="stop-lines">
-        {stopLinesText()}
+        {stopLinesText(hover.lines)}
       </div>
     </div>
   );

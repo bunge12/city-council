@@ -4,6 +4,7 @@
 // UI store. Also the ray pick that finds a building by the box it is drawn
 // as.
 import { describe, expect, it } from "vitest";
+import { stopLinesText } from "../src/ui/StopReadout";
 import { Scene } from "three/webgpu";
 import {
   BUILDINGS_BALANCE,
@@ -620,6 +621,18 @@ describe("bus stops (M6-05)", () => {
     tool.click({ kind: "road", id: street(copy()) });
     expect(sent).toEqual([]);
     expect(drafted).toHaveLength(1);
+  });
+
+  it("names the lines that call at a stop", () => {
+    const state = stopCity();
+    run(state, "CreateLine", { stops: [0, 1], name: "Mill Road" }, { n: 200 });
+    const { tool } = setup(state);
+    tool.toggle();
+    const p = tool.preview({ kind: "stop", id: 0 });
+    expect(p?.stopLines).toEqual(["Mill Road"]);
+    expect(stopLinesText(p?.stopLines ?? [])).toBe("Lines: Mill Road");
+    expect(stopLinesText([])).toBe("No bus line stops here yet");
+    expect(tool.preview({ kind: "building", id: housesWestToEast(state)[0] ?? NONE })?.stopLines).toEqual([]);
   });
 
   it("reads as a stop on the tag, with no price", () => {

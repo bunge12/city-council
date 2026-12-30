@@ -493,6 +493,8 @@ export interface StopHoverReadout {
   stop: number;
   segment: number;
   road: StopRoad;
+  /** The names of the lines that call at it. */
+  lines: readonly string[];
 }
 
 export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ hover: null }));
@@ -500,7 +502,7 @@ export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ 
 export function setStopHover(hover: StopHoverReadout | null): void {
   const current = useStopHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.lines.join() === hover.lines.join()) return;
   useStopHover.setState({ hover });
 }
 
