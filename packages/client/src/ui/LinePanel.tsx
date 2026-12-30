@@ -1,0 +1,296 @@
+import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { LINES_BALANCE, LINE_NAME_LENGTH, type CommandResult } from "@city-council/sim";
+import { shownRoadType } from "../protocol/road-types-shown";
+import { stopPoint } from "../tools/line-routes";
+import { formatDistance } from "../tools/route-tool";
+import { formatMoneyShort } from "./format";
+import { useServices, useSim } from "./hooks";
+import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, moved, stopsToSend, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
+import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
+
+// The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
+// one selected opened up to change it. It reads the mirror's copy and
+// changes a line only by sending the sim's commands, so what it shows is
+// what the sim answered. The line selected is drawn on the map in its
+// colour, its stops numbered as the list here numbers them (main.ts).
+//
+// Lengths are the client's own routes (tools/line-routes.ts) until M6-08
+// lands the sim's, and so is the wait's dash.
+
+/** Milliseconds a frame the panel gives to routing lines whose lengths are not known. */
+const ROUTING_MS = 6;
+
+type Send = (type: string, payload: unknown) => Promise<CommandResult>;
+
+/** A line's name in its opened row, or a field to change it in. */
+function LineName({ line, send }: { line: LineEntry; send: Send }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(line.name);
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        id="line-rename"
+        onClick={() => {
+          setText(line.name);
+          setEditing(true);
+        }}
+      >
+        Rename
+      </button>
+    );
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void send("RenameLine", { line: line.id, name: text }).then((r) => {
+      if (r.ok) setEditing(false);
+    });
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Escape") return;
+    // The field answers Escape itself, so the page does not close the panel as well.
+    e.preventDefault();
+    setEditing(false);
+  };
+  return (
+    <form className="line-rename-form" onSubmit={submit}>
+      <input id="line-name-input" aria-label={`New name for ${line.name}`} value={text} autoFocus maxLength={LINE_NAME_LENGTH} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
+      <button type="submit">Save</button>
+    </form>
+  );
+}
+
+/** The road a stop stands on, by its type's name. */
+function useStopRoads(line: LineEntry): string[] {
+  const { mirror } = useServices();
+  const state = mirror.state;
+  return line.open.map((id) => shownRoadType(state?.roads.segType[state.stops.seg[id] ?? -1] ?? -1)?.name ?? "Road");
+}
+
+/** The line's stops in order: dragged by their handles, or moved with the arrow keys on one, and taken off the line. */
+function LineStops({ line, send }: { line: LineEntry; send: Send }) {
+  const { mirror, showPlace, lineRoutes } = useServices();
+  const roads = useStopRoads(line);
+  const list = useRef<HTMLOListElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; dy: number } | null>(null);
+  const start = useRef<{ y: number; middles: number[] } | null>(null);
+  const key = line.open.join();
+  // The list changed under a drag, by its own command or a stop that went: the drag is over.
+  useEffect(() => {
+    setDrag(null);
+    start.current = null;
+  }, [key]);
+
+  const setStops = (open: readonly number[]) => void send("SetLineStops", { line: line.id, stops: stopsToSend(open, line.loop) });
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= line.open.length || to === from) return;
+    setStops(moved(line.open, from, to));
+  };
+  const onDown = (e: PointerEvent<HTMLButtonElement>, from: number) => {
+    if (e.button !== 0) return;
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>("li[data-stop]") ?? [])];
+    start.current = { y: e.clientY, middles: rows.map((r) => r.getBoundingClientRect()).map((r) => r.top + r.height / 2) };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ from, to: from, dy: 0 });
+  };
+  const onMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const s = start.current;
+    if (!drag || !s) return;
+    const dy = e.clientY - s.y;
+    setDrag({ ...drag, dy, to: dropIndex(s.middles, drag.from, (s.middles[drag.from] ?? 0) + dy) });
+  };
+  const onUp = () => {
+    if (drag) move(drag.from, drag.to);
+    setDrag(null);
+    start.current = null;
+  };
+  const onCancel = () => {
+    setDrag(null);
+    start.current = null;
+  };
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+    if (by === 0) return;
+    // Not the camera's: the arrows pan the map from anywhere else.
+    e.preventDefault();
+    e.stopPropagation();
+    move(at, at + by);
+  };
+
+  const state = mirror.state;
+  const points = line.open.map((id) => (state ? stopPoint(state.stops, id) : null));
+  return (
+    <ol className="line-stops" id="line-stops" ref={list} data-stops={key}>
+      {line.open.map((stop, i) => {
+        const before = points[i - 1];
+        const here = points[i];
+        const hop = i > 0 && before && here ? lineRoutes.hop(before, here) : null;
+        const dragged = drag?.from === i;
+        // Where a drop now would put it: under the row there when it goes down, over it when it goes up.
+        const below = drag !== null && drag.to > drag.from && drag.to === i;
+        const above = drag !== null && drag.to < drag.from && drag.to === i;
+        return (
+          <li key={stop} data-stop={String(stop)} className={dragged ? "dragged" : below ? "drop-below" : above ? "drop-above" : undefined} style={dragged ? { transform: `translateY(${drag.dy}px)` } : undefined}>
+            <button
+              type="button"
+              className="line-stop-handle"
+              aria-label={`Move stop ${i + 1}`}
+              title="Drag to change the order, or use the up and down arrow keys"
+              onPointerDown={(e) => onDown(e, i)}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onPointerCancel={onCancel}
+              onKeyDown={(e) => onKey(e, i)}
+            >
+              ⠿
+            </button>
+            <span className="line-stop-number" style={{ background: lineCss(line.colour), color: inkOn(line.colour) }}>
+              {i + 1}
+            </span>
+            <button type="button" className="line-stop-name" title="Show this stop on the map" onClick={() => here && showPlace(here.x, here.z, 0)}>
+              {roads[i]}
+            </button>
+            <span className="line-stop-hop">{i === 0 ? "" : hop ? `+${formatDistance(hop.distance)}` : "no road"}</span>
+            <button
+              type="button"
+              className="line-stop-remove"
+              aria-label={`Take stop ${i + 1} off the line`}
+              title={line.open.length <= 2 ? "A line needs at least two stops" : "Take this stop off the line. The stop stays on its road."}
+              disabled={line.open.length <= 2}
+              onClick={() => setStops(line.open.filter((_, k) => k !== i))}
+            >
+              ×
+            </button>
+          </li>
+        );
+      })}
+      {line.loop && <li className="line-loop hint">Back to stop 1</li>}
+    </ol>
+  );
+}
+
+/** The selected line, opened under its row. */
+function LineDetail({ line }: { line: LineEntry }) {
+  const { sendCommand, lineTool } = useServices();
+  const [note, setNote] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const adding = useUi((s) => s.tool === "line" && s.lineDraft?.line?.id === line.id);
+  const send: Send = async (type, payload) => {
+    const result = await sendCommand(type, payload);
+    setNote(result.ok ? null : result.reason);
+    return result;
+  };
+  const buses = (n: number) => void send("SetLineBuses", { line: line.id, buses: n });
+  const most = line.buses >= LINES_BALANCE.mostBuses;
+  return (
+    <div className="line-detail" id="line-detail">
+      <div className="line-buses" role="group" aria-label="Buses">
+        <span className="group-label">Buses</span>
+        <button type="button" id="line-bus-less" aria-label="Take a bus off" title={line.buses <= 1 ? "A line runs at least one bus" : "Take a bus off. Nothing is paid back for it."} disabled={line.buses <= 1} onClick={() => buses(line.buses - 1)}>
+          −
+        </button>
+        <output id="line-bus-count">{line.buses}</output>
+        <button type="button" id="line-bus-more" disabled={most} title={most ? `A line runs at most ${LINES_BALANCE.mostBuses} buses` : "Buy a bus for this line"} onClick={() => buses(line.buses + 1)}>
+          + Add a bus, {formatMoneyShort(LINES_BALANCE.busPrice)}
+        </button>
+      </div>
+      <div className="line-colours" role="group" aria-label="Colour">
+        {LINE_COLOURS.map((c, i) => (
+          <button key={c.name} type="button" className="line-colour" data-colour={String(i)} aria-label={c.name} aria-pressed={line.colour === i} title={c.name} style={{ background: lineCss(i) }} onClick={() => line.colour !== i && void send("SetLineColour", { line: line.id, colour: i })} />
+        ))}
+      </div>
+      <LineStops line={line} send={send} />
+      <div className="actions">
+        <button type="button" id="line-add-stops" aria-pressed={adding} title="Click stops, or roads, on the map to add them to the end of the line, then press Enter" onClick={() => (adding ? lineTool.leave() : lineTool.edit(line.id))}>
+          Add stops
+        </button>
+        <LineName line={line} send={send} />
+        {!asking && (
+          <button type="button" id="line-delete" onClick={() => setAsking(true)}>
+            Delete
+          </button>
+        )}
+      </div>
+      {asking && (
+        <div className="line-confirm" role="alertdialog" aria-label={`Delete ${line.name}?`}>
+          <p>Delete {line.name}? Its buses are not paid back, and this can’t be undone. Its stops stay.</p>
+          <div className="actions">
+            <button type="button" id="line-delete-yes" className="danger" onClick={() => void send("DeleteLine", { line: line.id })}>
+              Delete the line
+            </button>
+            <button type="button" id="line-delete-no" autoFocus onClick={() => setAsking(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+      {note !== null && (
+        <p className="hint bad" id="line-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One line in the list. */
+function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
+  const why = whyNotRunning(line);
+  const broken = why === null ? brokenText(line) : null;
+  return (
+    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))}>
+      <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>
+        <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
+        <span className="line-name">{line.name}</span>
+        <span className="line-figures">{lineFigures(line)}</span>
+        {(why ?? broken) !== null && <span className="line-why">{why ?? broken}</span>}
+      </button>
+      {selected && <LineDetail line={line} />}
+    </li>
+  );
+}
+
+function LinesBody() {
+  const { mirror, lineRoutes, lineTool } = useServices();
+  useSim((s) => s?.lines ?? null);
+  useSim((s) => s?.stops ?? null);
+  useSim(() => lineRoutes.version());
+  const selected = useUi((s) => s.lineSelected);
+  // Lengths are worked out a few milliseconds a frame, so a road built with the panel open does not hold the page.
+  const lengths = useRef<LineLengths>(new Map());
+  const [, again] = useReducer((n: number) => n + 1, 0);
+  const until = performance.now() + ROUTING_MS;
+  const { entries: lines, whole } = mirror.state ? lineEntries(mirror.state, lineRoutes, lengths.current, () => performance.now() < until) : { entries: [], whole: true };
+  useEffect(() => {
+    if (whole) return;
+    const frame = requestAnimationFrame(again);
+    return () => cancelAnimationFrame(frame);
+  });
+  return (
+    <>
+      <header className="trade-title">
+        <h2>Bus lines</h2>
+        <button type="button" className="trade-close" aria-label="Close bus lines" onClick={toggleLines}>×</button>
+      </header>
+      <div className="lines-top">
+        <span className="hint" id="lines-count">{lines.length === 0 ? "No bus lines yet" : `${lines.length} of ${LINES_BALANCE.max} lines`}</span>
+        <button type="button" id="line-new" title="Draw a line: click stops, or roads, in order, then press Enter (comma key)" onClick={() => lineTool.begin()}>New line</button>
+      </div>
+      <ul className="lines-list" id="lines-list">
+        {lines.map((line) => (
+          <LineItem key={`${line.id}:${line.made}`} line={line} selected={line.id === selected} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function LinePanel() {
+  const open = useUi((u) => u.linesOpen);
+  const order = usePanelOrder("lines");
+  return (
+    <section id="lines-panel" className="panel lines-panel" aria-label="Bus lines" hidden={!open} style={{ order }}>
+      {open && <LinesBody />}
+    </section>
+  );
+}

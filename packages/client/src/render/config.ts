@@ -2134,6 +2134,16 @@ export const TRAFFIC_SCALE = {
  */
 export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0.6, opacity: 0.95, step: 25, leastDistance: 600, distancePerMetre: 1.4 } as const;
 
+/**
+ * A bus line as the page draws it (M6-06): a ribbon to the right of the way
+ * the buses drive, so out and back lie side by side on a two-way road, laid
+ * as the traffic panel's routes are. `widthPx` is a line in the city and
+ * `draftPx` the one being drawn. While the line tool is on, a click within
+ * `catchPx` of a stop on the screen, or `catchMetres` of it on the ground,
+ * takes the stop: its sign is a few pixels wide from high up.
+ */
+export const LINE_LOOK = { widthPx: 5, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;
