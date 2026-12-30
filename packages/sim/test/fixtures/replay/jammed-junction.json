@@ -1,5 +1,5 @@
 {
-  "description": "A junction jammed every morning (M5.7-19, #961). On seed 2026 a street from the north outside connection's stub to a grid of 4 by 4 street blocks of homes at density 3, and 500 m south of it, joined by one street, a grid of offices and shops at density 2. Grown 70 game days with every bar held full, every commute drives that one street, which runs far over capacity in the morning peak, spills delay back onto the streets of the homes' grid that feed it, and prices the lefts through the grids' junctions.",
+  "description": "A junction jammed every morning (M5.7-19, #961). On seed 2026 a street from the north outside connection's stub to a grid of 4 by 4 street blocks of homes at density 3, and 1.95 km south of it, near the longest walk (M6-07), joined by one street, a grid of offices and shops at density 2. Grown 70 game days with every bar held full, every commute drives that one street, which runs far over capacity in the morning peak, spills delay back onto the streets of the homes' grid that feed it, and prices the lefts through the grids' junctions.",
   "seed": 2026,
   "untilTick": 7000,
   "log": [
@@ -55,7 +55,7 @@
         },
         "to": {
           "x": 5592,
-          "z": 1844
+          "z": 3294
         },
         "type": "street"
       }
@@ -68,15 +68,15 @@
       "payload": {
         "origin": {
           "x": 5400,
-          "z": 1844
+          "z": 3294
         },
         "along": {
           "x": 5784,
-          "z": 1844
+          "z": 3294
         },
         "across": {
           "x": 5400,
-          "z": 2228
+          "z": 3678
         },
         "depth": 84,
         "width": 84,
@@ -84,7 +84,7 @@
       }
     },
     {
-      "tick": 31,
+      "tick": 35,
       "seq": 5,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -107,7 +107,7 @@
       }
     },
     {
-      "tick": 32,
+      "tick": 36,
       "seq": 6,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -118,11 +118,11 @@
           {
             "from": {
               "x": 5403,
-              "z": 1892
+              "z": 3342
             },
             "to": {
               "x": 5493,
-              "z": 1892
+              "z": 3342
             },
             "width": 90
           }
@@ -130,7 +130,7 @@
       }
     },
     {
-      "tick": 33,
+      "tick": 37,
       "seq": 7,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -153,7 +153,7 @@
       }
     },
     {
-      "tick": 34,
+      "tick": 38,
       "seq": 8,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -164,11 +164,11 @@
           {
             "from": {
               "x": 5403,
-              "z": 1988
+              "z": 3438
             },
             "to": {
               "x": 5493,
-              "z": 1988
+              "z": 3438
             },
             "width": 90
           }
@@ -176,7 +176,7 @@
       }
     },
     {
-      "tick": 35,
+      "tick": 39,
       "seq": 9,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -199,7 +199,7 @@
       }
     },
     {
-      "tick": 36,
+      "tick": 40,
       "seq": 10,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -210,11 +210,11 @@
           {
             "from": {
               "x": 5403,
-              "z": 2084
+              "z": 3534
             },
             "to": {
               "x": 5493,
-              "z": 2084
+              "z": 3534
             },
             "width": 90
           }
@@ -222,7 +222,7 @@
       }
     },
     {
-      "tick": 37,
+      "tick": 41,
       "seq": 11,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -245,7 +245,7 @@
       }
     },
     {
-      "tick": 38,
+      "tick": 42,
       "seq": 12,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -256,11 +256,11 @@
           {
             "from": {
               "x": 5403,
-              "z": 2180
+              "z": 3630
             },
             "to": {
               "x": 5493,
-              "z": 2180
+              "z": 3630
             },
             "width": 90
           }
@@ -268,7 +268,7 @@
       }
     },
     {
-      "tick": 39,
+      "tick": 43,
       "seq": 13,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -291,7 +291,7 @@
       }
     },
     {
-      "tick": 40,
+      "tick": 44,
       "seq": 14,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -302,11 +302,11 @@
           {
             "from": {
               "x": 5499,
-              "z": 1892
+              "z": 3342
             },
             "to": {
               "x": 5589,
-              "z": 1892
+              "z": 3342
             },
             "width": 90
           }
@@ -314,7 +314,7 @@
       }
     },
     {
-      "tick": 41,
+      "tick": 45,
       "seq": 15,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -337,7 +337,7 @@
       }
     },
     {
-      "tick": 42,
+      "tick": 46,
       "seq": 16,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -348,11 +348,11 @@
           {
             "from": {
               "x": 5499,
-              "z": 1988
+              "z": 3438
             },
             "to": {
               "x": 5589,
-              "z": 1988
+              "z": 3438
             },
             "width": 90
           }
@@ -360,7 +360,7 @@
       }
     },
     {
-      "tick": 43,
+      "tick": 47,
       "seq": 17,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -383,7 +383,7 @@
       }
     },
     {
-      "tick": 44,
+      "tick": 48,
       "seq": 18,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -394,11 +394,11 @@
           {
             "from": {
               "x": 5499,
-              "z": 2084
+              "z": 3534
             },
             "to": {
               "x": 5589,
-              "z": 2084
+              "z": 3534
             },
             "width": 90
           }
@@ -406,7 +406,7 @@
       }
     },
     {
-      "tick": 45,
+      "tick": 49,
       "seq": 19,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -429,7 +429,7 @@
       }
     },
     {
-      "tick": 46,
+      "tick": 50,
       "seq": 20,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -440,11 +440,11 @@
           {
             "from": {
               "x": 5499,
-              "z": 2180
+              "z": 3630
             },
             "to": {
               "x": 5589,
-              "z": 2180
+              "z": 3630
             },
             "width": 90
           }
@@ -452,7 +452,7 @@
       }
     },
     {
-      "tick": 47,
+      "tick": 51,
       "seq": 21,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -475,7 +475,7 @@
       }
     },
     {
-      "tick": 48,
+      "tick": 52,
       "seq": 22,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -486,11 +486,11 @@
           {
             "from": {
               "x": 5595,
-              "z": 1892
+              "z": 3342
             },
             "to": {
               "x": 5685,
-              "z": 1892
+              "z": 3342
             },
             "width": 90
           }
@@ -498,7 +498,7 @@
       }
     },
     {
-      "tick": 49,
+      "tick": 53,
       "seq": 23,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -521,7 +521,7 @@
       }
     },
     {
-      "tick": 50,
+      "tick": 54,
       "seq": 24,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -532,11 +532,11 @@
           {
             "from": {
               "x": 5595,
-              "z": 1988
+              "z": 3438
             },
             "to": {
               "x": 5685,
-              "z": 1988
+              "z": 3438
             },
             "width": 90
           }
@@ -544,7 +544,7 @@
       }
     },
     {
-      "tick": 51,
+      "tick": 55,
       "seq": 25,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -567,7 +567,7 @@
       }
     },
     {
-      "tick": 52,
+      "tick": 56,
       "seq": 26,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -578,11 +578,11 @@
           {
             "from": {
               "x": 5595,
-              "z": 2084
+              "z": 3534
             },
             "to": {
               "x": 5685,
-              "z": 2084
+              "z": 3534
             },
             "width": 90
           }
@@ -590,7 +590,7 @@
       }
     },
     {
-      "tick": 53,
+      "tick": 57,
       "seq": 27,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -613,7 +613,7 @@
       }
     },
     {
-      "tick": 54,
+      "tick": 58,
       "seq": 28,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -624,11 +624,11 @@
           {
             "from": {
               "x": 5595,
-              "z": 2180
+              "z": 3630
             },
             "to": {
               "x": 5685,
-              "z": 2180
+              "z": 3630
             },
             "width": 90
           }
@@ -636,7 +636,7 @@
       }
     },
     {
-      "tick": 55,
+      "tick": 59,
       "seq": 29,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -659,7 +659,7 @@
       }
     },
     {
-      "tick": 56,
+      "tick": 60,
       "seq": 30,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -670,11 +670,11 @@
           {
             "from": {
               "x": 5691,
-              "z": 1892
+              "z": 3342
             },
             "to": {
               "x": 5781,
-              "z": 1892
+              "z": 3342
             },
             "width": 90
           }
@@ -682,7 +682,7 @@
       }
     },
     {
-      "tick": 57,
+      "tick": 61,
       "seq": 31,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -705,7 +705,7 @@
       }
     },
     {
-      "tick": 58,
+      "tick": 62,
       "seq": 32,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -716,11 +716,11 @@
           {
             "from": {
               "x": 5691,
-              "z": 1988
+              "z": 3438
             },
             "to": {
               "x": 5781,
-              "z": 1988
+              "z": 3438
             },
             "width": 90
           }
@@ -728,7 +728,7 @@
       }
     },
     {
-      "tick": 59,
+      "tick": 63,
       "seq": 33,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -751,7 +751,7 @@
       }
     },
     {
-      "tick": 60,
+      "tick": 64,
       "seq": 34,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -762,11 +762,11 @@
           {
             "from": {
               "x": 5691,
-              "z": 2084
+              "z": 3534
             },
             "to": {
               "x": 5781,
-              "z": 2084
+              "z": 3534
             },
             "width": 90
           }
@@ -774,7 +774,7 @@
       }
     },
     {
-      "tick": 61,
+      "tick": 65,
       "seq": 35,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -797,7 +797,7 @@
       }
     },
     {
-      "tick": 62,
+      "tick": 66,
       "seq": 36,
       "playerId": "p1",
       "type": "ZoneCells",
@@ -808,11 +808,11 @@
           {
             "from": {
               "x": 5691,
-              "z": 2180
+              "z": 3630
             },
             "to": {
               "x": 5781,
-              "z": 2180
+              "z": 3630
             },
             "width": 90
           }
@@ -820,8 +820,8 @@
       }
     }
   ],
-  "balance": "f62274e99be532e6",
-  "hash": "22d30874f30e764a",
+  "balance": "6890c90d5eec1467",
+  "hash": "02c83c163bd51f53",
   "heldDemand": 100,
   "credited": true
 }

@@ -118,7 +118,7 @@ function playJam(): SimState {
   send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
   const x = GATE.x - 2 * SPACING;
   const south = GATE.z + 4 * SPACING;
-  const work = south + 500;
+  const work = south + 1950;
   grid(state, x, GATE.z);
   send(state, "BuildRoad", { from: { x: GATE.x, z: south }, to: { x: GATE.x, z: work }, type: "street" });
   grid(state, x, work);
@@ -230,7 +230,7 @@ describe("replay fixture jammed-junction", () => {
     if (process.env["WRITE_TRADE_FIXTURES"]) {
       write(
         "jammed-junction",
-        "A junction jammed every morning (M5.7-19, #961). On seed 2026 a street from the north outside connection's stub to a grid of 4 by 4 street blocks of homes at density 3, and 500 m south of it, joined by one street, a grid of offices and shops at density 2. Grown 70 game days with every bar held full, every commute drives that one street, which runs far over capacity in the morning peak, spills delay back onto the streets of the homes' grid that feed it, and prices the lefts through the grids' junctions.",
+        "A junction jammed every morning (M5.7-19, #961). On seed 2026 a street from the north outside connection's stub to a grid of 4 by 4 street blocks of homes at density 3, and 1.95 km south of it, near the longest walk (M6-07), joined by one street, a grid of offices and shops at density 2. Grown 70 game days with every bar held full, every commute drives that one street, which runs far over capacity in the morning peak, spills delay back onto the streets of the homes' grid that feed it, and prices the lefts through the grids' junctions.",
         held(playJam),
       );
     }
