@@ -322,5 +322,19 @@
     "spacingMetres": 100,
     "followMetres": 0.5,
     "max": 1024
+  },
+  "lines": {
+    "_about": "Bus lines (M6-04). A line is an ordered list of stops and a count of buses. `busPrice` is charged on the construction line for each bus added, the first one by CreateLine, and nothing comes back for one taken away. `mostBuses` is the most buses one line may run, `max` the most lines a city may hold, `maxStops` the most stops in one line's list, a loop's first stop counted twice, and `colours` how many fixed colours a line may take. Design figures, not measured ones, apart from the price.",
+    "busPrice": {
+      "amount": 500000,
+      "sourceYear": 2024,
+      "index": "construction",
+      "source": "The PRD's price table: a US transit bus is about $500,000 diesel, the 2024 US median price.",
+      "sourceUrl": "https://www.brookings.edu/wp-content/uploads/2025/09/Paying-Less-for-Public-Transit-Buses.pdf"
+    },
+    "mostBuses": 40,
+    "max": 64,
+    "maxStops": 32,
+    "colours": 12
   }
 }
