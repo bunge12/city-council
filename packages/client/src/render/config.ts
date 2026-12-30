@@ -318,7 +318,7 @@ export const STOP_AREAS = {
    * `modes.bus.accessMetres`, takes its place here.
    */
   metres: 400,
-  /** Corners of a circle. Even, so two circles meet at the same points. */
+  /** Corners of a circle. */
   sides: 96,
   /** The widest ring of triangles, for the tint to follow the hills. */
   step: 40,

@@ -6,15 +6,16 @@
 //
 // Where two areas meet each stop takes the ground nearer to it, so nothing
 // is tinted twice: a stop's part is its circle cut by the line half way to
-// each stop in reach. That is a convex shape, and every circle has the same
-// corners round its stop, so two parts meet along the same line to the bit
-// or near it.
+// each stop in reach. That is a convex shape. Two parts meet along the one
+// line; where it reaches the rim they can end a few tenths of a metre apart,
+// since a circle is drawn with straight sides.
 //
 // The walk is a straight line, as the split is to measure it from a zone's
 // centre to a stop (M6 spec, issue 09).
 
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { STOP_AREAS } from "./config";
+import { keepNormalUnder } from "./pipeline";
 import { hazeLess } from "./sky";
 
 export interface StopPoint {
@@ -29,8 +30,8 @@ export interface StopArea {
   corners: { x: number; z: number; rim: boolean }[];
 }
 
-/** The parts of the ground within `radius` of `points`, each point's the ground nearer to it than to any other. */
-export function stopAreas(points: readonly StopPoint[], radius: number): StopArea[] {
+/** The parts of the ground within `radius` of `points`, each point's the ground nearer to it than to any other. `cuts` counts the work, for a test. */
+export function stopAreas(points: readonly StopPoint[], radius: number, cuts?: { n: number }): StopArea[] {
   const n = STOP_AREAS.sides;
   const circle = Array.from({ length: n }, (_, k) => {
     const a = (2 * Math.PI * k) / n;
@@ -39,17 +40,20 @@ export function stopAreas(points: readonly StopPoint[], radius: number): StopAre
   const out: StopArea[] = [];
   for (const [i, p] of points.entries()) {
     let corners = circle;
-    for (const [j, q] of points.entries()) {
-      if (j === i) continue;
-      const dx = q.x - p.x;
-      const dz = q.z - p.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= 4 * radius * radius) continue;
+    // Nearest first, so the stops all about it cut it small and the rest are never looked at.
+    const near = points
+      .map((q, j) => ({ j, dx: q.x - p.x, dz: q.z - p.z, d2: (q.x - p.x) ** 2 + (q.z - p.z) ** 2 }))
+      .filter((q) => q.j !== i && q.d2 < 4 * radius * radius)
+      .sort((a, b) => a.d2 - b.d2);
+    for (const { j, dx, dz, d2 } of near) {
       // Two at one point: the first has the ground.
       if (d2 < 1e-6) {
         if (j < i) corners = [];
         continue;
       }
+      // Half way to it is past every corner left, as it is to all the stops after it.
+      if (d2 / 4 >= Math.max(...corners.map((c) => c.x * c.x + c.z * c.z))) break;
+      if (cuts) cuts.n++;
       corners = cut(corners, dx, dz, d2 / 2);
     }
     if (corners.length > 2) out.push({ x: p.x, z: p.z, corners: corners.map((c) => ({ x: p.x + c.x, z: p.z + c.z, rim: c.rim })) });
@@ -130,6 +134,8 @@ export function createStopAreaLayer(scene: Scene, height: (x: number, z: number)
     const part = (what: string, opacity: number, o: number) => {
       const material = new MeshBasicNodeMaterial({ color: STOP_AREAS.colour, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
       hazeLess(material);
+      // It lies over houses and trees whose depth stays: with the tint's normals on them the occlusion drew them all near black.
+      keepNormalUnder(material);
       const mesh = new Mesh(new BufferGeometry(), material);
       mesh.name = `${name} ${what}`;
       mesh.renderOrder = o;

@@ -64,7 +64,10 @@ describe("the ground bus stops serve", () => {
   it("stays cheap at the most stops a city holds", () => {
     // Stops 100 m apart along streets 100 m apart, as packed as the sim allows. A count and not a time: the runner's speed says nothing.
     const packed = Array.from({ length: 1024 }, (_, k) => ({ x: (k % 32) * 100, z: Math.floor(k / 32) * 100 }));
-    expect(buildStopAreas(stopAreas(packed, R), () => 0).fill.length / 3).toBeLessThan(60_000);
+    const cuts = { n: 0 };
+    expect(buildStopAreas(stopAreas(packed, R, cuts), () => 0).fill.length / 3).toBeLessThan(60_000);
+    // Each stop is cut by those round it and not by the 200 in reach.
+    expect(cuts.n / packed.length).toBeLessThan(20);
     const spread = Array.from({ length: 1024 }, (_, k) => ({ x: (k % 32) * 256, z: Math.floor(k / 32) * 256 }));
     expect(buildStopAreas(stopAreas(spread, R), () => 0).fill.length / 3).toBeLessThan(120_000);
   });
