@@ -49,7 +49,7 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   tradeOpen: boolean;
   /** The budget panel (issue M4-15). */
   budgetOpen: boolean;
-  /** The road builder (M5.6-07), and the row the player is filling, kept while the panel is closed. */
+  /** The road builder (M5.6-07), and the row and name the player is filling in. Closing the panel drops both. */
   builderOpen: boolean;
   builderDraft: BuilderDraft;
   builderName: string;
@@ -147,9 +147,10 @@ const OPEN_FLAG = {
   debug: "debugOpen",
 } as const satisfies Record<PanelId, keyof UiState>;
 
-/** Opens or closes panel `id`, keeping the order Escape closes them in. */
+/** Opens or closes panel `id`, keeping the order Escape closes them in. Closing the road builder, whichever way, drops the unsaved type in it. */
 export function setPanel(id: PanelId, open: boolean): void {
-  useUi.setState((s) => (s[OPEN_FLAG[id]] === open ? {} : { [OPEN_FLAG[id]]: open, windows: stacked(s.windows, id, open) }));
+  const dropped = id === "builder" && !open ? { builderDraft: emptyDraft(), builderName: "" } : {};
+  useUi.setState((s) => (s[OPEN_FLAG[id]] === open ? {} : { [OPEN_FLAG[id]]: open, windows: stacked(s.windows, id, open), ...dropped }));
 }
 
 export function togglePanel(id: PanelId): void {
