@@ -12,7 +12,8 @@ import { finishConstruction } from "./building-fixtures";
 import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
 import { BUILDINGS } from "../packages/client/src/render/config";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE, buildScaleCity, generateTerrain, growScaleCity, heightAt, serialize, type Terrain } from "../packages/sim/src/index";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE, STOPS_BALANCE, buildScaleCity, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, planPlaceStop, serialize, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { placeStop } from "../packages/sim/src/transit/stops";
 
 export type Vec3 = readonly [number, number, number];
 export type Form = "full" | "simple" | "box" | "flat";
@@ -113,6 +114,33 @@ export function bandPoses(terrain: Terrain, grids: readonly { x: number; z: numb
   ];
 }
 export const scaleCity = () => (built ??= scaleTown());
+
+/**
+ * The scale town's bytes with as many bus stops as a city may hold (M6-05),
+ * or as its roads have room for, nearest the middle grid first, so the
+ * street and district poses look over as many as they can. The most a stop
+ * can ask of a frame.
+ */
+export function townWithStops(): { bytes: Uint8Array; stops: number } {
+  const { bytes, bands } = scaleCity();
+  const { state } = deserialize(new Uint8Array(bytes));
+  fundCity(state, 1e12);
+  const [x, , z] = bands[0]?.target ?? [0, 0, 0];
+  const net = state.roads;
+  const middles = Array.from(net.segA.keys())
+    .filter((s) => stopRoadProblem(net, s) === null)
+    .map((s) => ({ x: ((net.nodeX[net.segA[s] ?? 0] ?? 0) + (net.nodeX[net.segB[s] ?? 0] ?? 0)) / 2, z: ((net.nodeZ[net.segA[s] ?? 0] ?? 0) + (net.nodeZ[net.segB[s] ?? 0] ?? 0)) / 2 }))
+    .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  let stops = 0;
+  for (const at of middles) {
+    if (stops === STOPS_BALANCE.max) break;
+    const plan = planPlaceStop(state, at);
+    if (!plan.ok) continue;
+    placeStop(state, plan.plan);
+    stops++;
+  }
+  return { bytes: Buffer.from(serialize(state)), stops };
+}
 
 /**
  * The scale town's specs take their figures and screenshots at

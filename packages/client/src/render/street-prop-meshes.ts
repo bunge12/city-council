@@ -39,10 +39,12 @@ export interface StreetPropLook {
 /** Low's look: no street props. */
 export const NO_PROPS: StreetPropLook = { trees: false, hydrants: false, parked: false, density: "balanced" };
 
-/** Where the props come from: the sidewalks and decks of the roads round a chunk, and the parking of the lots filed under a chunk. */
+/** Where the props come from: the sidewalks and decks of the roads round a chunk, the parking of the lots filed under a chunk, and its bus stops. */
 export interface StreetPropSources {
   sides(chunk: number): { runs: readonly KerbRun[]; decks: readonly DeckLine[] };
   parking(chunk: number): { cars: Float32Array; mouths: Float32Array } | null;
+  /** The ground the bus stops in a chunk keep clear, as drive mouths are given (bus-stop-meshes.ts, `clear`, M6-05). */
+  stops?(chunk: number): Float32Array | null;
 }
 
 export interface StreetPropLayer {
@@ -139,7 +141,7 @@ export function createStreetPropLayer(terrain: Terrain, parent: Object3D, source
       let mouths: Float32Array | null = null;
       if (runs.length > 0) {
         // A drive filed under the next chunk can still meet a road in this one.
-        const parts = neighbourhood(chunk).map((c) => sources.parking(c)?.mouths ?? null);
+        const parts = neighbourhood(chunk).flatMap((c) => [sources.parking(c)?.mouths ?? null, sources.stops?.(c) ?? null]);
         const n = parts.reduce((sum, m) => sum + (m?.length ?? 0), 0);
         if (n > 0) {
           mouths = new Float32Array(n);

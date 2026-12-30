@@ -110,6 +110,7 @@ import {
   type ReachableRoom,
   landmarkIds,
   planPlaceLandmark,
+  planPlaceStop,
   type LandmarkPlanResult,
   type PlaceLandmarkPayload,
   type PlanItemInput,
@@ -466,6 +467,18 @@ export class SimMirror {
     const state = this.current;
     if (!state) return { ok: false, reason: "the city has not loaded yet" };
     return planPlaceLandmark(state, payload);
+  }
+
+  /**
+   * What placing a bus stop at (x, z) would do, by the sim's own
+   * `planPlaceStop` on the copy: the road it snaps to, its price and the
+   * reason the treasury cannot pay, or why it is refused (M6-05). Changes
+   * nothing.
+   */
+  planStop(payload: { x: number; z: number }): ReturnType<typeof planPlaceStop> {
+    const state = this.current;
+    if (!state) return { ok: false, reason: "the city has not loaded yet" };
+    return planPlaceStop(state, payload);
   }
 
   /** The chunk building `id`'s lot's centre is in, or -1 if there is none. */

@@ -19,7 +19,7 @@ import {
   WebGPURenderer,
   type Camera,
 } from "three/webgpu";
-import { heightAt, type Terrain } from "@city-council/sim";
+import { heightAt, type StopState, type Terrain } from "@city-council/sim";
 import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
@@ -48,6 +48,8 @@ import type { LitMaterial } from "./materials";
 import { createWater, waterTime, type Water, type WaterLook } from "./water";
 import { cloudsShown, motionTime } from "./clouds";
 import { createSmoke, type Smoke, type SmokeStats } from "./smoke";
+import { createBusStopLayer, type BusStopLayer } from "./bus-stop-meshes";
+import type { StopPlace } from "./bus-stops";
 import { createYardGoodsLayer, type YardGoodsLayer } from "./yard-goods-meshes";
 import { swayCentre, swayShown } from "./trees";
 import { framePixelRatio, type Preset } from "./presets";
@@ -114,6 +116,18 @@ export interface View {
   showRoads(net: RoadNet): void;
   /** Redraws what a delta's changed road rows touch. Returns the chunks rebuilt. */
   updateRoads(nodeIds: readonly number[], segIds: readonly number[]): number[];
+  /** Draws the bus stops of `list` on the roads of `net` (M6-05), only those that changed or whose roads did. Call after `showRoads` or `updateRoads`. */
+  showStops(net: RoadNet, list: StopState): void;
+  /** Bus stop `id` as drawn, or null. */
+  stopPlace(id: number): StopPlace | null;
+  /** Where a stop `along` eighths of a metre from node A of segment `seg` would be drawn, or null off the ground. */
+  stopPlaceAt(net: RoadNet, seg: number, along: number): StopPlace | null;
+  /** The bus stop whose sign or shelter `ray` meets first, no further than `limit`, or -1. */
+  pickStop(ray: Ray, limit?: number): number;
+  /** Bus stop signs and shelters drawn now. */
+  stopCounts(): { signs: number; shelters: number };
+  /** Whether the preset on screen draws bus shelters. */
+  stopShelters(): boolean;
   /** Shows the road layers for a zoom band, with the camera `height` metres over the ground. */
   setZoomBand(band: ZoomBand, height: number): void;
   /**
@@ -407,6 +421,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     parts: BuildingPartLayer;
     smoke: Smoke;
     yard: YardGoodsLayer;
+    stops: BusStopLayer;
     water: Water;
     roads: RoadLayer;
     cells: CellLayer | null;
@@ -443,6 +458,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.props.setVisible(!underground);
     root.parts.setVisible(!underground);
     root.yard.setVisible(!underground);
+    root.stops.setVisible(!underground);
     root.water.setUnderground(underground);
   }
 
@@ -495,11 +511,15 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     roads.setLaneMarks(featureOn("laneMarks", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
+    // The bus stops (M6-05), clear of the lots' drives.
+    const stops = createBusStopLayer(terrain, scene, (chunk) => buildingsLayer?.parking(chunk)?.mouths ?? null);
+    stops.setBand(band);
+    stops.setShelters(featureOn("busShelters", shownPreset, backend));
     // Hydrants and parked cars along the sidewalks and on the lots; the street trees it places go to the decoration.
     const props = createStreetPropLayer(
       terrain,
       scene,
-      { sides: (chunk) => roads.kerbSides(chunk), parking: (chunk) => buildingsLayer?.parking(chunk) ?? null },
+      { sides: (chunk) => roads.kerbSides(chunk), parking: (chunk) => buildingsLayer?.parking(chunk) ?? null, stops: (chunk) => stops.clear(chunk) },
       NORTH_AMERICAN.carPaints,
       propLook(shownPreset),
     );
@@ -555,6 +575,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       parts,
       smoke,
       yard,
+      stops,
       water,
       roads,
       cells,
@@ -564,6 +585,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         parts.dispose();
         smoke.dispose();
         yard.dispose();
+        stops.dispose();
         cells?.dispose();
         decor.dispose();
         props.dispose();
@@ -625,7 +647,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (lots.length > 0) {
       terrainRoot?.cells?.apply(lots);
       // A lot's drives and car spots move the props of the chunks round it, and the street trees of some of them.
-      const moved = terrainRoot?.props.refresh(new Set(lots.flatMap(neighbourhood))) ?? [];
+      // They move the bus stops first, which the props then make room for.
+      const near = lots.flatMap(neighbourhood);
+      terrainRoot?.stops.stale(near);
+      const shifted = terrainRoot?.stops.flush().flatMap(neighbourhood) ?? [];
+      const moved = terrainRoot?.props.refresh(new Set([...near, ...shifted])) ?? [];
       // A building that came, went or finished rising changes the parts of the chunk it is drawn in.
       terrainRoot?.parts.refresh(lots);
       terrainRoot?.yard.refresh(lots);
@@ -819,10 +845,27 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       const rebuilt = terrainRoot.roads.apply(nodeIds, segIds);
       // Before the decoration, which asks the props for the street trees.
       const near = new Set(rebuilt.flatMap(neighbourhood));
+      // The stops on them are placed again with the city's stops as this update leaves them (`showStops`).
+      terrainRoot.stops.stale(near);
       terrainRoot.props.refresh(near);
       terrainRoot.decor.refresh(near);
       return rebuilt;
     },
+    showStops(net, list) {
+      const root = terrainRoot;
+      if (!root) return;
+      root.stops.show(net, list);
+      const near = new Set(root.stops.flush().flatMap(neighbourhood));
+      if (near.size === 0) return;
+      root.props.refresh(near);
+      root.decor.refresh(near);
+      dirty = true;
+    },
+    stopPlace: (id) => terrainRoot?.stops.place(id) ?? null,
+    stopPlaceAt: (net, seg, along) => terrainRoot?.stops.placeAt(net, seg, along) ?? null,
+    pickStop: (ray, limit) => terrainRoot?.stops.pick(ray, limit) ?? -1,
+    stopCounts: () => terrainRoot?.stops.counts() ?? { signs: 0, shelters: 0 },
+    stopShelters: () => terrainRoot?.stops.shelters() ?? false,
     setCars(list) {
       const on = carsVisible();
       cars.setVisible(on);
@@ -852,6 +895,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       terrainRoot?.props.setBand(next);
       terrainRoot?.parts.setBand(next);
       terrainRoot?.yard.setBand(next);
+      terrainRoot?.stops.setBand(next);
       terrainRoot?.decor.setBand(next);
     },
     setUnderground(on) {
@@ -951,6 +995,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         cloudsShown.value = featureOn("clouds", preset, backend) ? 1 : 0;
         swayShown.value = featureOn("swayingTrees", preset, backend) ? 1 : 0;
         terrainRoot?.smoke.setShown(featureOn("smoke", preset, backend));
+        terrainRoot?.stops.setShelters(featureOn("busShelters", preset, backend));
         // The props first: the decoration asks them for the street trees.
         terrainRoot?.props.setLook(propLook(preset));
         terrainRoot?.decor.setLook(decorLook(preset));

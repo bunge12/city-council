@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { BUILDING_TYPES, POPS_BALANCE, SEG_FIXED, cellAt, createState, generateTerrain, heightAt, syncCells, type SimState } from "../packages/sim/src/index";
+import { BUILDING_TYPES, POPS_BALANCE, SEG_FIXED, cellAt, createState, fundCity, generateTerrain, heightAt, step, submit, syncCells, type SimState } from "../packages/sim/src/index";
 import { addBuilding } from "../packages/sim/src/buildings/buildings";
 import { addPop } from "../packages/sim/src/pops/pops";
 import { lotProblem } from "../packages/sim/src/buildings/where";
@@ -27,13 +27,15 @@ type Vec3 = readonly [number, number, number];
 declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload: unknown): Promise<{ ok: boolean }>;
-    mirror: { state: { buildings: { flags: Uint8Array; firstPlace: Int32Array }; log: { type: string; payload: unknown }[]; logSpent: number[]; roads: { segFlags: Uint8Array; segA: Int32Array; segB: Int32Array; nodeX: Float64Array; nodeZ: Float64Array } } | null };
-    view: Promise<{ buildingTop(id: number): { x: number; y: number; z: number } | null }>;
+    mirror: { state: { stops: { flags: Uint8Array; seg: Int32Array }; buildings: { flags: Uint8Array; firstPlace: Int32Array }; log: { type: string; payload: unknown }[]; logSpent: number[]; roads: { segFlags: Uint8Array; segA: Int32Array; segB: Int32Array; nodeX: Float64Array; nodeZ: Float64Array } } | null };
+    advance(steps: number): Promise<number>;
+    view: Promise<{ buildingTop(id: number): { x: number; y: number; z: number } | null; stopPlace(id: number): { pieces: { kind: string; x: number; y: number; z: number }[] } | null }>;
     camera: Promise<{
       rig: { setPose(position: Vec3, target: Vec3): void };
       project(x: number, y: number, z: number): { x: number; y: number };
       pickSegmentAt(sx: number, sy: number): number;
       pickBuildingAt(sx: number, sy: number): number;
+      pickStopAt(sx: number, sy: number): number;
     }>;
   };
 };
@@ -360,4 +362,133 @@ test("the bulldozer: its own tool, a price tag on what it picks, clicks and drag
     await panel.getByText("Page Up, Page Down").scrollIntoViewIfNeeded();
     await attach(page, testInfo, "the shortcuts panel with the new keys");
   });
+});
+
+// Issue M6-05 (#1059): bus stops are a kind of the bulldozer's. The clock is
+// held from here on, so nothing grows, moves or is charged between steps.
+
+/** The street of houses with a stop at each end of it, ids 0 and 1, and two on a longer empty street south of it, ids 2 and 3. */
+function stopCity(): SimState {
+  const { state } = houseCity();
+  fundCity(state, 1_000_000_000);
+  buildRoads(state, [[[4180, 4700], [4420, 4700], "avenue"]]);
+  let seq = 1000;
+  for (const [x, z] of [[4230, 4600], [4350, 4600], [4230, 4700], [4360, 4700]] as const) {
+    const result = submit(state, { seq: ++seq, playerId: "fixture", type: "PlaceStop", payload: { x, z } });
+    if (!result.ok) throw new Error(`fixture stop at ${x}, ${z} refused: ${result.reason}`);
+    step(state);
+  }
+  syncCells(state);
+  return state;
+}
+
+const openStops = (page: Page) => openCity(page, stopCity(), { name: "Stops", query: "webgl&heldclock&preset=low", presetSettled: true });
+
+/** The ids of the stops the page's copy holds. */
+const liveStops = (page: Page) => page.evaluate(() => Array.from(window.cityCouncil.mirror.state?.stops.flags ?? []).flatMap((f, id) => (f ? [id] : [])));
+
+/** Moves the pointer to stop `id`'s sign: Low draws no shelter. */
+async function moveToStop(page: Page, id: number): Promise<void> {
+  const piece = await page.evaluate(async (id) => (await window.cityCouncil.view).stopPlace(id)?.pieces.find((p) => p.kind === "sign") ?? null, id);
+  if (!piece) throw new Error(`stop ${id} is not drawn`);
+  const p = await screenAt(page, piece.x, piece.z, piece.y + 2.8);
+  await page.mouse.move(p.x, p.y, { steps: 12 });
+  await frames(page, 3);
+}
+
+const advance = (page: Page) => page.evaluate(() => window.cityCouncil.advance(1));
+
+test("the bulldozer removes a bus stop by click and three by drag, for nothing and with no undo", async ({ page }, testInfo) => {
+  await openStops(page);
+  await look(page, 4295, 4650, 170);
+  const tag = page.locator("#bulldoze-tag");
+  await page.keyboard.press("KeyB");
+  await moveToStop(page, 1);
+  expect(await target(page)).toBe("stop:1");
+  await expect(tag).toHaveAttribute("data-kind", "stop");
+  await expect(tag.locator(".what")).toHaveText("Bulldoze this bus stop");
+  await expect(page.locator("#bulldoze-stop-lines")).toHaveText("No bus line stops here yet");
+  await expect(page.locator("#bulldoze-no-undo")).toHaveText("Can't be undone");
+  await expect(tag).toHaveAttribute("data-cost", "0");
+  await attach(page, testInfo, "a bus stop's tag");
+  const log = (await logTypes(page)).length;
+  await page.mouse.down();
+  await page.mouse.up();
+  await advance(page);
+  await expect.poll(() => liveStops(page)).toEqual([0, 2, 3]);
+  expect((await logTypes(page)).slice(log)).toEqual(["RemoveStop"]);
+  expect(await page.evaluate((at) => window.cityCouncil.mirror.state?.logSpent[at], log)).toBe(0);
+
+  // A drag that starts on a stop takes the stops it passes over, and none of the houses or roads between them.
+  const houses = (await live(page)).length;
+  await moveToStop(page, 0);
+  await page.mouse.down();
+  await moveToStop(page, 2);
+  await moveToStop(page, 3);
+  await expect(tag).toHaveAttribute("data-ids", "0,2,3");
+  await expect(tag.locator(".what")).toHaveText("Bulldoze 3 bus stops");
+  await attach(page, testInfo, "a drag over three bus stops");
+  await page.mouse.up();
+  await frames(page, 2);
+  await advance(page);
+  await expect.poll(() => liveStops(page)).toEqual([]);
+  expect((await logTypes(page)).slice(log)).toEqual(Array.from({ length: 4 }, () => "RemoveStop"));
+  expect(await live(page)).toHaveLength(houses);
+  expect(await roadsOn(page, 4600)).toHaveLength(1);
+});
+
+test("a bus stop in front of a house is picked before the house and the road", async ({ page }, testInfo) => {
+  await openStops(page);
+  // Low over the street from the south, the sign across it stands before the houses on its north side.
+  const g = groundAt(4230, 4600);
+  await look(page, 4230, 4600, 60);
+  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[4230, g + 24, 4660], [4230, g, 4600]] as const);
+  await frames(page, 4);
+  await page.keyboard.press("KeyB");
+  const over = await page.evaluate(async () => {
+    const cam = await window.cityCouncil.camera;
+    const out = { house: null as { x: number; y: number; stop: number } | null, road: null as { x: number; y: number; stop: number } | null };
+    for (let y = 60; y < 740; y += 2) {
+      for (let x = 60; x < 1220; x += 2) {
+        const stop = cam.pickStopAt(x, y);
+        if (stop < 0) continue;
+        if (!out.house && cam.pickBuildingAt(x, y) >= 0) out.house = { x, y, stop };
+        if (!out.road && cam.pickBuildingAt(x, y) < 0 && cam.pickSegmentAt(x, y) >= 0) out.road = { x, y, stop };
+      }
+    }
+    return out;
+  });
+  for (const [what, at] of Object.entries(over)) {
+    if (!at) throw new Error(`no point over a stop and a ${what}`);
+    await page.mouse.move(at.x, at.y, { steps: 4 });
+    await frames(page, 3);
+    expect(await target(page), `over a ${what}`).toBe(`stop:${at.stop}`);
+  }
+  await attach(page, testInfo, "a bus stop in front of a house");
+});
+
+test("bulldozing a road takes its bus stop, and undoing it brings the stop back", async ({ page }, testInfo) => {
+  await openStops(page);
+  await look(page, 4295, 4680, 150);
+  const tag = page.locator("#bulldoze-tag");
+  await page.keyboard.press("KeyB");
+  await page.keyboard.down("Shift");
+  await moveTo(page, 4295, 4700);
+  await expect(tag).toHaveAttribute("data-kind", "road");
+  await expect(tag).toHaveAttribute("data-stops", "2");
+  await expect(page.locator("#bulldoze-stops")).toHaveText("Takes 2 bus stops");
+  await attach(page, testInfo, "a road's tag counts its bus stops, marked with it");
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await frames(page, 2);
+  await advance(page);
+  await expect.poll(() => liveStops(page)).toEqual([0, 1]);
+  expect(await roadsOn(page, 4700)).toEqual([]);
+  await page.keyboard.press("Control+KeyZ");
+  await frames(page, 2);
+  await advance(page);
+  await expect.poll(() => liveStops(page)).toEqual([0, 1, 2, 3]);
+  expect(await roadsOn(page, 4700)).toHaveLength(1);
+  expect(await page.evaluate(async () => (await window.cityCouncil.view).stopPlace(3)?.pieces.length)).toBe(3);
 });

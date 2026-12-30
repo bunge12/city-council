@@ -275,6 +275,36 @@ export const STREET_PROPS = {
 } as const;
 
 /**
+ * A bus stop as drawn (M6-05, render/bus-stops.ts): a sign and a shelter on
+ * the sidewalk to the right of its road, and on a two-way road a sign
+ * across it. In the street and district bands. Lengths are metres, colours
+ * sRGB hex. The sign and the shelter are a little larger than life, since
+ * the camera is never nearer than 60 m.
+ */
+export const BUS_STOPS = {
+  /** The most metres the pieces slide along the road from the stop's own point to stand clear of drives and street lights. */
+  slide: 12,
+  /** Past a junction's cut, or its crossing where it has one, and past a street light. */
+  clear: 1.5,
+  fromLamp: 1,
+  /** `long` along the road, `deep` across the sidewalk, `backGap` between its back and the lots. */
+  shelter: { long: 4.6, deep: 1.35, high: 2.7 },
+  backGap: 0.12,
+  /** The sign stands `ahead` of the shelter's end toward where the buses go, `inset` onto the sidewalk from the kerb. */
+  sign: { high: 3.4, size: 0.9, ahead: 1.3, inset: 0.6 },
+  /** How far a tool's mark reaches past the pieces along the road, and how wide it is beside a road with no sidewalk. */
+  pad: 1.4,
+  shoulder: 2,
+  /** The pointer picks a piece this share of its distance from the camera past its own size, so one far off can still be pointed at. */
+  pickGrow: 0.004,
+  colours: { sign: 0x1b5fae, white: 0xf4f6f8, pole: 0x6a6e75, frame: 0x33383e, roof: 0x1b5fae, glass: 0xb7ced6, bench: 0x9a6b3f, panel: 0xe9ecef },
+  /** The shelter's thickest part, for the shadow maps: a cascade with wider texels leaves it out. */
+  thickness: 1.35,
+  /** The ghost under the stop tool and those sent, over everything: green where the sim would take it, red where it would not. */
+  ghost: { ok: 0x5be37c, refused: 0xe0533d, opacity: 0.85, pendingOpacity: 0.45, padOpacity: 0.55, padLift: 0.35 },
+} as const;
+
+/**
  * The cars' paint and glass at Balanced and High (`carPaint` in
  * VISUAL_FEATURES, M5.5-10, ported from Slop New York's js/cars.js): a lofted
  * body of `CARS.models`' size with a raked glasshouse, lamps and four wheels,
@@ -1014,6 +1044,10 @@ export const VISUAL_FEATURES = {
    * Decoration: they come from the lots and the roads, not from the traffic.
    */
   parkedCars: "balanced",
+  /** A bus stop's sign, and the one across a two-way road (`BUS_STOPS`, M6-05), in the street and district bands. */
+  busStopSigns: "low",
+  /** A bus stop's shelter beside its sign (`BUS_STOPS`, M6-05). Low draws the sign alone. */
+  busShelters: "balanced",
   /** Street trees closer together and a larger share of the spaces parked (`STREET_PROPS`'s `high` figures, M5.5-10). */
   denseProps: "high",
   /**
