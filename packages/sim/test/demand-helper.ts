@@ -19,8 +19,21 @@ export function setBars(state: SimState, bars: HeldBars): void {
   for (const [bar, value] of Object.entries(bars) as [DemandBar, number][]) {
     if (!(value >= -100 && value <= 100)) throw new RangeError(`a bar runs from -100 to 100, not ${value}`);
     const names = DEMAND_PARTS[bar];
+    if (reads(state.demand[bar], names, value)) continue;
     state.demand[bar] = { value, parts: Object.fromEntries(names.map((name, i) => [name, i === 0 ? value : 0])) };
   }
+}
+
+/**
+ * Whether a bar already reads as held at `value`. The hold sets the bars on
+ * every tick, and the bars are worked out only on a day's first, so on the
+ * other ticks this leaves the bar as it is instead of building it again.
+ * Building it every tick was a seventh of a long scenario test's time (#1083).
+ */
+function reads(held: { value: number; parts: Record<string, number> } | undefined, names: readonly string[], value: number): boolean {
+  if (held?.value !== value) return false;
+  for (let i = 0; i < names.length; i++) if (held.parts[names[i] ?? ""] !== (i === 0 ? value : 0)) return false;
+  return Object.keys(held.parts).length === names.length;
 }
 
 /**

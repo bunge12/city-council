@@ -472,18 +472,22 @@ describe("room for newcomers", () => {
 });
 
 describe("over game decades", () => {
-  it("finds a street of houses filled with families dips as the children leave, then climbs back toward a steady level (PRD, scenario test)", () => {
-    // Four streets, each filled from its own generator, averaged: one street
-    // is a few dozen households, too few to read a shape from. Each street
-    // fills with households of its own sizes too, so the fill is averaged
-    // with the rest (M4-08: one street's fill swung from 150 to 139 with the
-    // generator's draws, and the level it settles to stayed near 137).
-    const runs: number[][] = [];
-    const fills: number[] = [];
-    for (let k = 0; k < 4; k++) {
+  // Four streets, each filled from its own generator, averaged: one street
+  // is a few dozen households, too few to read a shape from. Each street
+  // fills with households of its own sizes too, so the fill is averaged
+  // with the rest (M4-08: one street's fill swung from 150 to 139 with the
+  // generator's draws, and the level it settles to stayed near 137).
+  // Each street is a test of its own, under the usual minute: as one test
+  // the four took about a minute on a development container and past its
+  // three minutes on a slow, busy CI runner (#1083). The test after them
+  // reads the shape from the four; vitest runs a file's tests in order.
+  const runs: number[][] = [];
+  const fills: number[] = [];
+  for (let k = 0; k < 4; k++) {
+    it(`runs street ${k + 1} of four, filled with families, for 36 game years`, () => {
       const copy = housesStreet(1, SEED + 1 + k).state;
-      fills.push(population(copy));
-      expect(fills[k]).toBeGreaterThan(100);
+      const fill = population(copy);
+      expect(fill).toBeGreaterThan(100);
       expect(copy.stats.totals["popsWithChildren"]).toBe(copy.stats.totals["pops"]);
       const years: number[] = [];
       holdDemand({ residential: 30, commercial: 0 }, () => {
@@ -493,8 +497,13 @@ describe("over game decades", () => {
         }
       });
       expectRecount(copy);
-      runs.push(years);
-    }
+      fills[k] = fill;
+      runs[k] = years;
+    });
+  }
+
+  it("finds a street of houses filled with families dips as the children leave, then climbs back toward a steady level (PRD, scenario test)", () => {
+    expect(runs.filter(Boolean), "the four street runs above, which this reads, ran and passed").toHaveLength(4);
     const filled = fills.reduce((sum, f) => sum + f, 0) / fills.length;
     const mean = (runs[0] ?? []).map((_, y) => runs.reduce((sum, r) => sum + (r[y] ?? 0), 0) / runs.length);
     const trough = Math.min(...mean);
@@ -520,7 +529,7 @@ describe("over game decades", () => {
     // review was that street's high fill. The M4 review (#456) held it to
     // 0.985, the build before M4-08, from "below the fill".
     expect(late).toBeLessThan(0.985 * filled);
-  }, 180_000);
+  });
 
   it("finds a city held at steady demand keeps its population for fifty game years, and each year's counts add up to its change (scenario test)", () => {
     const state = credited(createState(SEED));
