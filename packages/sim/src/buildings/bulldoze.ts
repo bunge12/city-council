@@ -21,7 +21,7 @@
 import { chargeCompensation, compensationFor, type Compensation } from "../economy/compensation";
 import { spendingRefusal } from "../economy/spend";
 import { grantFor, payloadTypeLock } from "../progression/milestones";
-import { planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
+import { bulldozeRoad, planBulldoze, planUpgrade, upgradeRoad, type BulldozePlan, type UpgradePlan } from "../roads/edit";
 import { buildRoad, planRoad, type BuildRoadPayload, type RoadPlan } from "../roads/build";
 import { PAIR_SIDES, parallelPair } from "../roads/pair";
 import type { RoadType } from "../roads/balance";
@@ -29,6 +29,7 @@ import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } fro
 import { endJournal, journalMark, journalOpen, journalSince, readSegment, reverseOps, rewindJournal, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
 import { roadTypeOf } from "../roads/types";
 import type { SimState } from "../state";
+import { STOPS_BALANCE, hasStops, stopNear, stopOnAny, stopsLostTo } from "../transit/stops";
 import { terrainOf } from "../terrain/cache";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { newCellsOf, openCellsTakenBy, openCellsUnder, syncCells, type CellIndex, type ReturningSegment } from "../zoning/cell-index";
@@ -227,6 +228,28 @@ export function segmentsAdded(ops: readonly NetworkOp[]): number[] {
     else if (op.op === "removeSeg") added.delete(op.id);
   }
   return [...added].sort((p, q) => p - q);
+}
+
+/** The points a road payload names, its ends and control point, for `stopNear`. */
+function roadPoints(payload: unknown): { x: number; z: number }[] {
+  const p = payload as { from?: unknown; to?: unknown; control?: unknown } | null;
+  const out: { x: number; z: number }[] = [];
+  for (const point of [p?.from, p?.to, p?.control]) {
+    const q = point as { x?: unknown; z?: unknown } | undefined;
+    if (q && typeof q.x === "number" && typeof q.z === "number" && Number.isFinite(q.x) && Number.isFinite(q.z)) out.push({ x: q.x, z: q.z });
+  }
+  return out;
+}
+
+/**
+ * The bus stops a change of roads would remove, ascending (M6-03,
+ * `stopsLostTo`): rehearsed, so only for a tool's tag. None, with no
+ * rehearsal, in a city with no stops, or when `count` is false, as for a
+ * command, whose stops are followed once it applies.
+ */
+function stopsLostBy(state: SimState, count: boolean, build: (net: RoadNetwork) => boolean): number[] {
+  if (!count || !hasStops(state.stops)) return [];
+  return rehearse(state, build, (_index, _added, ops) => stopsLostTo(state, ops), []);
 }
 
 /** The open cells the new segments' surfaces would cover, by key. */
@@ -437,6 +460,12 @@ export interface RoadPreview<P> {
   /** Whole dollars of the plan's `cost` an open cost-sharing program pays (M5-06, `grantFor`). 0 with none. */
   grant: number;
   refusal: Refusal;
+  /**
+   * The bus stops the command would remove, ascending (M6-03), for the
+   * tag. Empty when the preview was asked not to count them, as a command
+   * asks.
+   */
+  stops: number[];
 }
 
 /**
@@ -454,8 +483,8 @@ export function roadPrice(state: SimState, cost: number, clears: Pick<BuildingsI
   return { price, grant, refusal: spendingRefusal(state, price) };
 }
 
-function priced<P extends { cost: number }>(state: SimState, plan: P, clears: BuildingsInTheWay, type = -1): RoadPreview<P> {
-  return { ok: true, plan, clears, ...roadPrice(state, plan.cost, clears, type) };
+function priced<P extends { cost: number }>(state: SimState, plan: P, clears: BuildingsInTheWay, type: number, stops: number[]): RoadPreview<P> {
+  return { ok: true, plan, clears, ...roadPrice(state, plan.cost, clears, type), stops };
 }
 
 /**
@@ -463,12 +492,17 @@ function priced<P extends { cost: number }>(state: SimState, plan: P, clears: Bu
  * compensation, the price, and why the treasury cannot pay it, or null.
  * For the road tool's preview, and what `BuildRoad` checks and charges.
  */
-export function previewBuildRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<RoadPlan> | { ok: false; reason: string } {
+export function previewBuildRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state), countStops = true): RoadPreview<RoadPlan> | { ok: false; reason: string } {
   const lock = payloadTypeLock(state, payload);
   if (lock !== null) return { ok: false, reason: lock };
-  const result = planRoad(state.roads, terrainOf(state.seed), payload);
+  const terrain = terrainOf(state.seed);
+  const result = planRoad(state.roads, terrain, payload);
   if (!result.ok) return result;
-  return priced(state, result.plan, roadClears(state, result.plan, people, filled), result.plan.type.index);
+  const plan = result.plan;
+  // A new road only splits the roads it crosses, and their stops follow the pieces: rehearsed only with a stop near it.
+  const near = countStops && stopNear(state.stops, roadPoints(payload), STOPS_BALANCE.snapMetres);
+  const stops = stopsLostBy(state, near, (net) => (buildRoad(net, terrain, plan), true));
+  return priced(state, plan, roadClears(state, plan, people, filled), plan.type.index, stops);
 }
 
 /**
@@ -509,7 +543,7 @@ export function buildRoadPair(net: RoadNetwork, terrain: ReturnType<typeof terra
  * it, or null. Refused whole when either road is. For the parallel road
  * tool's preview, and what `BuildRoadPair` checks and charges (M5.6-09).
  */
-export function previewBuildRoadPair(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<PairPlan> | { ok: false; reason: string } {
+export function previewBuildRoadPair(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state), countStops = true): RoadPreview<PairPlan> | { ok: false; reason: string } {
   const lock = payloadTypeLock(state, payload);
   if (lock !== null) return { ok: false, reason: lock };
   const pair = parallelPair(state.roads, payload);
@@ -530,7 +564,10 @@ export function previewBuildRoadPair(state: SimState, payload: unknown, people: 
   const found = second as RoadPlan | string;
   if (typeof found === "string") return { ok: false, reason: found };
   const plan: PairPlan = { type: first.plan.type, cost: first.plan.cost + found.cost, first: first.plan, second: left };
-  return priced(state, plan, inTheWay(state, buildingsOnCells(state, keys, CELL_KEY_STRIDE), people, filled), plan.type.index);
+  const gap = (payload as { gap?: unknown }).gap;
+  const near = countStops && stopNear(state.stops, roadPoints(payload), (typeof gap === "number" && Number.isFinite(gap) ? gap : 0) + plan.type.width + STOPS_BALANCE.snapMetres);
+  const stops = stopsLostBy(state, near, (net) => (buildRoadPair(net, terrain, plan), true));
+  return priced(state, plan, inTheWay(state, buildingsOnCells(state, keys, CELL_KEY_STRIDE), people, filled), plan.type.index, stops);
 }
 
 /**
@@ -574,13 +611,18 @@ export function buildGridOnOpenGround(state: SimState, plan: GridPlan): { ok: tr
 }
 
 /** `planBulldoze` on `state`, priced: the road's demolition less its refund, plus the compensation for the buildings on it. For the bulldoze tool's preview. */
-export function previewBulldozeRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<BulldozePlan> | { ok: false; reason: string } {
+export function previewBulldozeRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state), countStops = true): RoadPreview<BulldozePlan> | { ok: false; reason: string } {
   const result = planBulldoze(state.roads, payload);
-  return result.ok ? priced(state, result.plan, bulldozeClears(state, result.plan, people, filled)) : result;
+  if (!result.ok) return result;
+  const plan = result.plan;
+  const terrain = terrainOf(state.seed);
+  // Only a stop on a segment it names can go.
+  const stops = stopsLostBy(state, countStops && stopOnAny(state.stops, plan.segments), (net) => (bulldozeRoad(net, terrain, plan), true));
+  return priced(state, plan, bulldozeClears(state, plan, people, filled), -1, stops);
 }
 
 /** `planUpgrade` on `state`, priced with the buildings a wider road clears. For the upgrade tool's preview. */
-export function previewUpgradeRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state)): RoadPreview<UpgradePlan> | { ok: false; reason: string } {
+export function previewUpgradeRoad(state: SimState, payload: unknown, people: PeopleIn = peopleOf(state), filled: FilledIn = filledOf(state), countStops = true): RoadPreview<UpgradePlan> | { ok: false; reason: string } {
   const lock = payloadTypeLock(state, payload);
   if (lock !== null) return { ok: false, reason: lock };
   const result = planUpgrade(state.roads, terrainOf(state.seed), payload);
@@ -588,5 +630,8 @@ export function previewUpgradeRoad(state: SimState, payload: unknown, people: Pe
   const clears = upgradeClears(state, result.plan, people, filled);
   const cap = upgradeCapReason(clears.ids.length);
   if (cap !== null) return { ok: false, reason: cap };
-  return priced(state, result.plan, clears, result.plan.type.index);
+  const plan = result.plan;
+  const terrain = terrainOf(state.seed);
+  const stops = stopsLostBy(state, countStops && stopOnAny(state.stops, plan.segments), (net) => (upgradeRoad(net, terrain, plan), true));
+  return priced(state, plan, clears, plan.type.index, stops);
 }

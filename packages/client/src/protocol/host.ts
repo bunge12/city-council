@@ -167,6 +167,8 @@ export class SimHost {
   private sentMilestones: Int32Array;
   /** The plans the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M5-01). */
   private sentPlans: SimState["plans"];
+  /** The bus stops the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M6-03). */
+  private sentStops: SimState["stops"];
   /** The custom road types the last delta or snapshot reflected, the network's own: the sim replaces the table on every change (M5.6-06). */
   private sentRoadTypes: RoadTypeTable;
   private stepsSinceDelta = 0;
@@ -269,6 +271,7 @@ export class SimHost {
     this.sentExpropriations = state.expropriations;
     this.sentMilestones = state.milestones.slice();
     this.sentPlans = state.plans;
+    this.sentStops = state.stops;
     this.sentRoadTypes = state.roads.types;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
@@ -784,6 +787,8 @@ export class SimHost {
     const expropriations = this.state.expropriations !== this.sentExpropriations ? expropriationDelta(this.sentExpropriations, this.state.expropriations) : undefined;
     // A copy, so the worker can move its buffers.
     const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
+    // And the stops, which the sim replaces whenever they change (M6-03).
+    const stops = this.state.stops !== this.sentStops ? structuredClone(this.state.stops) : undefined;
     // The same for the custom road types, which the network replaces whenever they change.
     const roadTypes = this.state.roads.types !== this.sentRoadTypes ? structuredClone(this.state.roads.types) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
@@ -797,6 +802,7 @@ export class SimHost {
     const jobWorker = workerChanged || this.jobReportsOwed ? this.jobs.workerStatus : undefined;
     const changed =
       plans !== undefined ||
+      stops !== undefined ||
       roadTypes !== undefined ||
       jobs !== undefined ||
       traffic !== undefined ||
@@ -857,6 +863,7 @@ export class SimHost {
       ...(expropriations ? { expropriations } : {}),
       ...(milestones ? { milestones } : {}),
       ...(plans ? { plans } : {}),
+      ...(stops ? { stops } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       ...(jobs ? { jobs } : {}),
       ...(traffic ? { traffic } : {}),
@@ -880,6 +887,7 @@ export class SimHost {
     this.sentExpropriations = this.state.expropriations;
     if (milestones) this.sentMilestones = milestones.slice();
     this.sentPlans = this.state.plans;
+    this.sentStops = this.state.stops;
     this.sentRoadTypes = this.state.roads.types;
     this.sentJobs = this.state.jobs;
     this.sentTraffic = this.state.traffic;
@@ -892,7 +900,7 @@ export class SimHost {
     // that delivers at once, the client can ask for a snapshot from inside
     // this call, and the snapshot must follow this delta, not repeat it.
     // The rows and the undo delta are fresh arrays, so a worker can move them.
-    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones, plans }));
+    this.transport.send(delta, typedArrayBuffers({ roads, cells, buildings, people, undo, stats, budget, milestones, plans, stops }));
   }
 
   private sendSnapshot(): void {

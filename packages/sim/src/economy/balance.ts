@@ -111,6 +111,33 @@ export interface EconomyBalanceFile {
   creditLimit: { perResident: EconomyPrice; lastYearTaxMultiple: number; largerLoansMultiple: number; source: string; placeholder?: boolean };
   otherSpending: { perResident: EconomyPrice; source: string; placeholder?: boolean; note?: string };
   landmarks: LandmarkFile[];
+  stops: StopsFile;
+}
+
+/** Bus stops as economy.json writes them (M6-03). */
+export interface StopsFile {
+  price: EconomyPrice;
+  upkeepPerYear: EconomyPrice;
+  snapMetres: number;
+  spacingMetres: number;
+  followMetres: number;
+  max: number;
+}
+
+/** Bus stops with their prices in whole 2026 dollars (M6-03). */
+export interface StopsBalance {
+  /** Whole dollars, charged on the construction line when a stop is placed. */
+  price: number;
+  /** Whole dollars a year to keep a stop, charged from M6-12. */
+  upkeepPerYear: number;
+  /** How far from the point asked for the sim looks for a road to stand a stop on, metres. */
+  snapMetres: number;
+  /** How close, in a straight line, another stop may stand, metres. */
+  spacingMetres: number;
+  /** How far a road may lie from a stop's place for the stop to follow it after a change of roads, metres. */
+  followMetres: number;
+  /** The most stops a city may hold. Stop ids run from 0 to one below it. */
+  max: number;
 }
 
 /** One landmark as economy.json writes it (M4-13). */
@@ -185,6 +212,8 @@ export interface Economy {
   otherSpendingPerResident: number;
   /** The landmarks, by their type (M4-13). */
   landmarks: readonly Landmark[];
+  /** Bus stops (M6-03). */
+  stops: StopsBalance;
 }
 
 const WORDS = ["source", "sourceUrl", "note", "placeholder"] as const;
@@ -314,6 +343,17 @@ function landmarkProblems(value: unknown, toYear: number): string[] {
     errors.push(...shareRecordProblems(entry["upkeepShare"], `${at}.upkeepShare`, toYear));
     errors.push(...unknownKeys(entry, LANDMARK_KEYS, at));
   });
+  return errors;
+}
+
+/** Problems with the bus stops' numbers (M6-03): two prices, three distances above zero, and a whole number cap. */
+function stopsProblems(value: unknown, toYear: number): string[] {
+  if (!isRecord(value)) return ["stops is missing"];
+  const errors = [...priceProblems(value["price"], "stops.price", toYear), ...priceProblems(value["upkeepPerYear"], "stops.upkeepPerYear", toYear)];
+  for (const key of ["snapMetres", "spacingMetres", "followMetres"]) if (!isPositive(value[key])) errors.push(`stops.${key} must be a positive number of metres`);
+  const max = value["max"];
+  if (!Number.isSafeInteger(max) || (max as number) < 1 || (max as number) > 65535) errors.push("stops.max must be a whole number from 1 to 65,535");
+  errors.push(...unknownKeys(value, ["price", "upkeepPerYear", "snapMetres", "spacingMetres", "followMetres", "max"], "stops"));
   return errors;
 }
 
@@ -453,7 +493,8 @@ export function checkEconomyBalance(data: unknown): string[] {
     ]),
   );
   errors.push(...landmarkProblems(data["landmarks"], toYear));
-  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks"], "the file"));
+  errors.push(...stopsProblems(data["stops"], toYear));
+  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops"], "the file"));
   return errors;
 }
 
@@ -531,6 +572,14 @@ export function resolveEconomy(data: unknown): Economy {
         upkeepPerYear: Math.round(price * l.upkeepShare.share),
       };
     }),
+    stops: {
+      price: at(file.stops.price),
+      upkeepPerYear: at(file.stops.upkeepPerYear),
+      snapMetres: file.stops.snapMetres,
+      spacingMetres: file.stops.spacingMetres,
+      followMetres: file.stops.followMetres,
+      max: file.stops.max,
+    },
   };
 }
 

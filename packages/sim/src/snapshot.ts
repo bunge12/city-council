@@ -69,6 +69,7 @@ import { SNAPSHOT_VERSION, SPEEDS, type SimState } from "./state";
 import { checkTravelBasis, checkTravelLast, checkTravelRebuild } from "./travel-times";
 import { checkUndoHistory, heldIds, type UndoRecord } from "./undo";
 import { checkCells } from "./zoning/cells";
+import { checkStops, heldStopIds } from "./transit/stops";
 
 /** Newest version of the byte layout above this build reads. Bump on any change to it. */
 export const SNAPSHOT_FORMAT_VERSION = 3;
@@ -794,7 +795,7 @@ function missingRoadType(roads: RoadNetwork, plans: PlanState, undo: readonly Un
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry, stops } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -857,6 +858,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (basisProblem !== null) throw corrupt(`its copy of the congested times is malformed: ${basisProblem}`);
   const rebuildProblem = checkTravelRebuild(travelStart, travelDirty, travelGraph, tick as number, travelReadyAt as number);
   if (rebuildProblem !== null) throw corrupt(`its travel rebuild is malformed: ${rebuildProblem}`);
+  const stopProblem = checkStops(stops, roads as RoadNetwork, heldStopIds({ undo: undo as UndoRecord[] }));
+  if (stopProblem !== null) throw corrupt(`its bus stops are malformed: ${stopProblem}`);
 }
 
 /**

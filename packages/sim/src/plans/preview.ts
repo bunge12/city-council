@@ -75,6 +75,7 @@ import {
 } from "../roads/network";
 import type { SimState } from "../state";
 import { terrainOf } from "../terrain/cache";
+import { stopsLostTo } from "../transit/stops";
 import { mapSize, type Terrain } from "../terrain/terrain";
 import { draftItemRows, readItemInput, type PlanItemInput } from "./commands";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
@@ -178,6 +179,12 @@ export interface PlanRehearsal {
    * rehearsal (`buildingsMatter`).
    */
   boxes: number[];
+  /**
+   * The bus stops the buildable items would remove, ascending (M6-03): each
+   * on a road they remove or change where no road a stop may stand on runs
+   * after them. Empty for a build, which follows its stops once it applies.
+   */
+  stops: number[];
 }
 
 /** A building a plan takes, and what clearing it costs on its own. */
@@ -341,6 +348,8 @@ interface Rehearsed {
   buildings: number[];
   upkeepChange: number;
   chunks: number[];
+  /** The bus stops the items would remove (M6-03), for a preview only. */
+  stops: number[];
 }
 
 const STRETCH = (row: Row) => at(row, 1) === ITEM_UPGRADE || at(row, 1) === ITEM_REMOVE_ROAD;
@@ -439,6 +448,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
   let stopped = -1;
   let covered: number[] = [];
   let upkeepAfter = upkeepBefore;
+  let stops: number[] = [];
   if (!keep) startJournal(net);
   try {
     for (const e of order) {
@@ -535,6 +545,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
         for (const seg of added) addSegment(chunks, net, seg);
         addRemoved(chunks, all);
         upkeepAfter = roadUpkeepPerYear(net);
+        stops = stopsLostTo(state, all);
       }
       // A grid's segments take their strips' tiers from the blocks it makes, as `buildRoadGrid` gives them.
       // Only for a build: nothing a preview gives reads them.
@@ -554,7 +565,7 @@ function rehearseEntries(state: SimState, entries: readonly Entry[], whole: bool
     if (chunk >= 0) chunks.add(chunk);
   }
   const construction = [...lines.values()].sort((p, q) => kindOrder(p.kind) - kindOrder(q.kind) || p.type - q.type || p.level - q.level);
-  return { boxes, checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q) };
+  return { boxes, checks, stopped, construction, buildings, upkeepChange: upkeepAfter - upkeepBefore, chunks: [...chunks].sort((p, q) => p - q), stops };
 }
 
 /**
@@ -848,6 +859,7 @@ function rehearsal(state: SimState, plan: number, items: readonly number[] | und
     upkeepChange: found.upkeepChange,
     chunks: found.chunks,
     boxes: found.boxes,
+    stops: found.stops,
   };
 }
 
@@ -874,6 +886,7 @@ export function rehearseDraft(state: SimState, inputs: readonly unknown[]): Plan
     upkeepChange: found.upkeepChange,
     chunks: found.chunks,
     boxes: found.boxes,
+    stops: found.stops,
   };
 }
 
@@ -1036,5 +1049,6 @@ export function previewBuildRoadGrid(
   // A grid never demolishes, so it is priced with no clears: one that would take a building is refused for that instead.
   const { price, grant, refusal: money } = roadPrice(state, plan.cost, null, plan.type.index);
   const refusal = clears.ids.length > 0 ? gridClearsReason(clears.ids.length) : money;
-  return { ok: true, plan, clears, price, grant, refusal, problem };
+  // A grid only adds roads and splits the ones it crosses, which its stops follow, so it removes none (M6-03).
+  return { ok: true, plan, clears, price, grant, refusal, problem, stops: [] };
 }

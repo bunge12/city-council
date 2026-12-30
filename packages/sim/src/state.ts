@@ -19,12 +19,13 @@ import { terrainOf } from "./terrain/cache";
 import type { TravelGraph, TravelLast } from "./travel-times";
 import type { UndoRecord } from "./undo";
 import { unzonedCells, type CellState } from "./zoning/cells";
+import { createStops, type StopState } from "./transit/stops";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 60;
+export const SNAPSHOT_VERSION = 61;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -229,6 +230,13 @@ export interface SimState {
    * each other. A factory in a new city.
    */
   lastIndustry: IndustryKind;
+  /**
+   * Every bus stop, in flat arrays by stop id (transit/stops.ts, M6-03).
+   * Changed by `PlaceStop` and `RemoveStop`, and after any command that
+   * removed or changed a road under a stop. Replaced, never changed in
+   * place.
+   */
+  stops: StopState;
 }
 
 /**
@@ -307,6 +315,8 @@ export function createBareState(seed: number): SimState {
     travelGraph: null,
     // Last, where the version 54 migration puts it.
     lastIndustry: "factory",
+    // Last, where the version 61 migration puts them.
+    stops: createStops(),
   };
 }
 

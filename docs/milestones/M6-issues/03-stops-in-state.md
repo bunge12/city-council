@@ -43,3 +43,11 @@ A city holds bus stops, placed and removed by commands. A stop stands on a road 
 The project owner decided on 30 December 2026 that removing a road removes its stops. The first draft of this spec kept the stop as a point that outlived its road.
 
 The hook is what keeps this small. No road command learns about stops. Each reports the segments it touched, as it does for the traffic stamps, and the hook reads that list.
+
+## What the build settled
+
+- A click snaps to the nearest road a stop may stand on within reach. It is refused for a highway, a ring, a ramp, a bridge, a tunnel, an elevated road or an outside connection's road only when that road is nearer the click than any street.
+- While an undo record keeps a stop a road command removed, its id is not given to a new stop, so the undo always puts it back under its own id. The network holds removed road ids the same way.
+- The delta carries the whole stop table when it changed, not the rows that changed. It holds at most 1,024 rows and changes only on a stop command or a road change under a stop.
+- An interchange leaves the road it crosses in place: its ramps join the road and split it, and a stop on it follows the piece it stands on. A roundabout cuts its roads back to the ring, so a stop on the part cut away goes, and so does one on a street upgraded to a highway.
+- `followMetres` in `economy.json` is how far a road may lie from a stop's place for the stop to follow it, 0.5 m, which only absorbs rounding where a split piece runs through the same points.

@@ -301,5 +301,26 @@
         "placeholder": true
       }
     }
-  ]
+  ],
+  "stops": {
+    "_about": "Bus stops (M6-03). A stop stands on a ground road of kind road and serves both directions. `price` is charged on the construction line when it is placed and nothing comes back when it is removed. `upkeepPerYear` is charged a day at a time from M6-12. `snapMetres` is how far from the click the sim looks for a road to stand the stop on, `spacingMetres` how close another stop may stand, in a straight line, `followMetres` how far a road may lie from a stop's place for the stop to follow it after the road is split, upgraded or widened (a piece of a split road runs through the same points, so this only absorbs rounding), and `max` the most stops a city may hold. Design figures, not measured ones.",
+    "price": {
+      "amount": 25000,
+      "sourceYear": 2024,
+      "index": "construction",
+      "source": "Placeholder. A kerbside stop with a concrete pad, a shelter and a sign; transit agencies' stop design guides put a shelter and its pad in the tens of thousands of dollars. No single figure read.",
+      "placeholder": true
+    },
+    "upkeepPerYear": {
+      "amount": 1500,
+      "sourceYear": 2024,
+      "index": "general",
+      "source": "Placeholder. Cleaning, litter and repairs to a shelter and sign for a year. No single figure read.",
+      "placeholder": true
+    },
+    "snapMetres": 20,
+    "spacingMetres": 100,
+    "followMetres": 0.5,
+    "max": 1024
+  }
 }

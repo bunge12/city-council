@@ -36,6 +36,7 @@ import { terrainOf } from "./terrain/cache";
 import { applyUndo, hasUndo, planUndo, recordUndo, undoLine, undoReadsCells } from "./undo";
 import { ZONING_BALANCE } from "./zoning/balance";
 import { endTravelWatch, startTravelWatch } from "./travel-times";
+import { followStops, placeStop, planPlaceStop, planRemoveStop, removeStop, startStopWatch, type StopRow } from "./transit/stops";
 import { cellsSettled, stepCells } from "./zoning/cell-index";
 import { checkZoneCells, checkZoneCellsPayload, strokeOf, zoneCellsIfValid } from "./zoning/zone";
 import { NO_JOURNALS, journalLostZones, journalPaint } from "./zoning/zone-undo";
@@ -166,7 +167,7 @@ function undoable(state: SimState, command: Command, price: number, took: number
 }
 
 /** A road command's preview: its plan, what it clears and why the treasury cannot pay, or why it cannot apply at all. */
-type PreviewOf<P> = (state: SimState, payload: unknown) => RoadPreview<P> | { ok: false; reason: string };
+type PreviewOf<P> = (state: SimState, payload: unknown, people?: undefined, filled?: undefined, countStops?: boolean) => RoadPreview<P> | { ok: false; reason: string };
 
 /**
  * A road command checked and applied from one preview, `preview`, whose
@@ -179,7 +180,7 @@ type PreviewOf<P> = (state: SimState, payload: unknown) => RoadPreview<P> | { ok
  */
 function roadCommand<P extends { cost: number }>(preview: PreviewOf<P>, build: (state: SimState, plan: P) => void): CommandDef {
   const applyIfValid = (state: SimState, command: Command): string | null => {
-    const p = preview(state, command.payload);
+    const p = preview(state, command.payload, undefined, undefined, false);
     if (!p.ok) return p.reason;
     if (p.refusal !== null) return p.refusal;
     chargeClears(state, command.playerId, p.clears);
@@ -197,7 +198,7 @@ function roadCommand<P extends { cost: number }>(preview: PreviewOf<P>, build: (
   };
   return {
     validate: (state, command) => {
-      const p = preview(state, command.payload);
+      const p = preview(state, command.payload, undefined, undefined, false);
       return p.ok ? p.refusal : p.reason;
     },
     apply: (state, command) => void applyIfValid(state, command),
@@ -479,6 +480,51 @@ const PlaceLandmark: CommandDef = {
   },
 };
 
+/**
+ * Places a bus stop at the point `payload.x`, `payload.z` (M6-03,
+ * transit/stops.ts): snapped to the nearest ground road of kind road within
+ * `stops.snapMetres`, and refused where there is none, on a ring, a bridge,
+ * a tunnel, a ramp or an outside connection's road, within
+ * `stops.spacingMetres` of another stop, at the cap, and when the treasury
+ * cannot pay its price, which goes on the construction line. No undo
+ * record: a stop is taken away with `RemoveStop`.
+ */
+const PlaceStop: CommandDef = {
+  validate: (state, command) => {
+    const result = planPlaceStop(state, command.payload);
+    return result.ok ? result.plan.refusal : result.reason;
+  },
+  apply: (state, command) => {
+    const result = planPlaceStop(state, command.payload);
+    if (result.ok && result.plan.refusal === null) placeStop(state, result.plan);
+  },
+};
+
+/** Removes the bus stop `payload.stop`, by its id (M6-03). Free, nothing comes back, and no undo record. */
+const RemoveStop: CommandDef = {
+  validate: (state, command) => {
+    const result = planRemoveStop(state, command.payload);
+    return result.ok ? null : result.reason;
+  },
+  apply: (state, command) => {
+    const result = planRemoveStop(state, command.payload);
+    if (result.ok) removeStop(state, result.id);
+  },
+};
+
+/**
+ * Keeps the stops a command's change of roads removed on its undo record,
+ * when the command left one (`followStops`), so its undo puts them back. A
+ * command with no record of its own, an `Undo` itself, keeps nothing.
+ */
+function keepLostStops(state: SimState, command: Command, lost: StopRow[]): void {
+  if (lost.length === 0) return;
+  const last = state.undo.length - 1;
+  const record = state.undo[last];
+  if (!record || record.playerId !== command.playerId || record.entry !== logLength(state) || record.type !== command.type) return;
+  state.undo = [...state.undo.slice(0, last), { ...record, stops: lost }];
+}
+
 /** Every command type the sim accepts, by name. */
 export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   NoOp,
@@ -507,6 +553,8 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   RunTestJob,
   CreateRoadType,
   DeleteRoadType,
+  PlaceStop,
+  RemoveStop,
 });
 
 /** Checks a command against the current state without changing anything. */
@@ -680,6 +728,7 @@ export function applyPending(state: SimState): DroppedCommand[] {
     const treasury = state.budget.treasury;
     startTravelWatch(state);
     startTrafficWatch(state);
+    startStopWatch(state);
     let reason: string | null;
     if (typeof def === "string") reason = def;
     else if (def.applyIfValid) reason = def.applyIfValid(state, command);
@@ -689,6 +738,8 @@ export function applyPending(state: SimState): DroppedCommand[] {
     }
     endTravelWatch(state, reason === null);
     refactorJunctions(state, endTrafficWatch(state, reason === null));
+    // Every stop on a road the command removed or changed follows it, or goes with it (M6-03).
+    keepLostStops(state, command, followStops(state, reason === null));
     if (reason !== null) {
       dropped.push({ seq: command.seq, playerId: command.playerId, type: command.type, reason });
     } else {
