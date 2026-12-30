@@ -2562,6 +2562,50 @@ People on foot appear at street zoom. Like the cars, each stands for a real pop 
 
 The figures are simple generated shapes with varied colours, drawn as instances. Pedestrians are not simulated. They do not queue, crowd a sidewalk or delay cars at a crossing in v1.
 
+#### What the M6 spec decided and proposes
+
+[`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec gives an answer. The project owner settled the first five that day on the spec's pull request. The rest are the spec's proposals, and the close-out writes what M6 built into the sections above.
+
+- **Bike lanes and bus lanes are slots.** Decided. "Cycling" above makes the bike lane an attribute of a segment, and the M6 text calls bus lanes a road type. Both were written before roads had slots. A bus lane is a 3 m slot, drawn red. A painted bike lane is a 1.5 m half and a protected one a whole slot, drawn green. Getting a bike lane is an upgrade to a type that has one, inside the road's width, and three built-in types cover the common cases. Buses and bikes travel on a roundabout's ring as on any road.
+- **The player sets one fare for the city**, in the budget panel. Decided. Fares by line or district wait for M9's policies.
+- **A stop goes with its road.** Decided. Removing a road removes the stops on it, and each line re-routes between the stops it has left at the next landing. The undo of the road puts the stops back, with their places in their lines. A line with fewer than two stops is kept and does not run. That is the rule for a line that loses its stops.
+- **Walking and cycling need nothing built**, so a city saved before M6 moves some short trips off its roads from its first landing. Accepted. The share on foot is not tuned to US travel surveys.
+- **Bus stations.** Added by the project owner. A station is a placed building for 6 lines or for 12, where lines start and end and riders change between them with no walk. A trip on two lines also works with no station, by changing at a stop both lines share or walking between two stops. The spec proposes that a kerb stop takes at most four lines.
+- **A new line gets its colour from the sim**, and the player can rename it and change its colour.
+- **The split is made in the trip table**, once a game day, for each pair of traffic zones, each trip purpose and each wealth band, on the morning peak's times, and serves all four periods. Shares come from multiplications, since rule 6 forbids `Math.exp`.
+- **Walking time is a straight line with a detour factor.** Cycling time and the bus's time come from searches in the assignment job.
+- **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
+- **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
+- **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+
+#### Issues
+
+- [ ] Bus lanes and bike lanes as slot kinds, with their built-in road types
+- [ ] Bus lanes and bike lanes drawn, in the builder and on the road
+- [ ] Bus stops: state, commands and the road a stop serves
+- [ ] Bus lines: state and commands
+- [ ] The stop tool, stops drawn, and stops as a bulldoze target
+- [ ] The line tool and the line panel
+- [ ] Mode choice in the trip table, with walking as the first new mode
+- [ ] A line's path, its ride times and its wait, from the job
+- [ ] The bus in the split: the search over stops, riders by line and by stop
+- [ ] Capacity: a full line adds waiting
+- [ ] Cycling in the split, with riders by segment
+- [ ] Fares, operating cost and the fare control
+- [ ] Land value near a served stop
+- [ ] Buses drawn on their lines
+- [ ] Pedestrians at street zoom
+- [ ] The cycling overlay and cyclists drawn
+- [ ] The transit overlay and the readouts of a stop and a line
+- [ ] Following a rider onto a bus and off
+- [ ] Mode share in the statistics panel
+- [ ] Sound: buses and street life
+- [ ] Balance runs, sources, and M5's traffic checks done again
+- [ ] Walkthrough
+- [ ] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
+- [ ] Bus stations placed, drawn and bulldozed (M6-24)
+
 ### M7 Rail transport
 
 Rail is what lets a city pass a few hundred thousand residents. One subway line moves more people per hour than several avenues, and it does not share their congestion.
