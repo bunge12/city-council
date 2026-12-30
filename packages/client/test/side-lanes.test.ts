@@ -247,6 +247,25 @@ describe("a road with each kind of lane, drawn", () => {
     }
   });
 
+  it("opens a protected lane's kerb where a narrower road leaves across it, and only on that side", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state, 20);
+    send(state, "CreateRoadType", { name: "No sidewalks", class: "medium", slots: ["shoulder", "bikeLane", "lane-backward", "lane-forward", "bikeLane", "shoulder"] });
+    send(state, "BuildRoad", { from: { x: 4150, z: 4650 }, to: { x: 4350, z: 4650 }, type: "custom:1" });
+    send(state, "BuildRoad", { from: { x: 4250, z: 4650 }, to: { x: 4350, z: 4717 }, type: "highwayRamp" });
+    const net = state.roads;
+    const node = net.nodeX.findIndex((x, n) => x === 4250 && net.nodeZ[n] === 4650);
+    const open = junctionAt(net, node)?.gores?.[0]?.open;
+    if (!open) throw new Error("no gore");
+    const mid = 4250 + (Math.max(0, open[0]) + open[1]) / 2;
+    const kerbs = drawn(net, "sidewalks");
+    const over = (side: number, x: number) =>
+      kerbs.some((t) => t.at.every((p) => (p[2] - 4650) * side > 0) && Math.min(...t.at.map((p) => p[0])) < x && Math.max(...t.at.map((p) => p[0])) > x);
+    expect(over(1, mid)).toBe(false);
+    expect(over(-1, mid)).toBe(true);
+    expect(over(1, 4200)).toBe(true);
+  });
+
   it("stop at a junction's edge: the colour at the cut, the marks and the kerb short of the crossing", () => {
     for (const [id, hex] of [["avenueBus", ROADS.strips.busLane], ["avenueBike", ROADS.strips.bikeLane]] as const) {
       const net = road(id, true);

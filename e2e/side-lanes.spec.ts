@@ -29,7 +29,7 @@ declare const document: { body: { dataset: Record<string, string | undefined> } 
 
 test.use({ viewport: { width: 1280, height: 800 } });
 // Stops a hang: a page load with the whole map, on a machine that may have no GPU.
-test.setTimeout(240_000);
+test.setTimeout(300_000);
 
 const terrain = generateTerrain(SEED);
 const X0 = 4100;

@@ -3307,11 +3307,18 @@ export function buildStreetChunk(
         const c = f.frame(t);
         return heightAt(terrain, c.x + c.nx * f.half * side, c.z + c.nz * f.half * side);
       };
+      // None across the mouth of a gore, which traffic crosses to leave. The pieces are cut at its ends.
+      const open = (k: number, side: number): boolean => k >= 0 && k + 1 < body.length && opensAt(openings, side, ((body[k] ?? 0) + (body[k + 1] ?? 0)) / 2);
       for (let k = 0; k + 1 < body.length; k++) {
         const s0 = body[k] ?? 0;
         const s1 = body[k + 1] ?? 0;
         if (!inChunk((s0 + s1) / 2)) continue;
-        bikeKerbPiece(sidewalks, f, { t0: s0, t1: s1, r0: height(s0, -1), l0: height(s0, 1), r1: height(s1, -1), l1: height(s1, 1) }, from, to);
+        const piece = { t0: s0, t1: s1, r0: height(s0, -1), l0: height(s0, 1), r1: height(s1, -1), l1: height(s1, 1) };
+        for (const strip of bikeKerbs(f.type)) {
+          const side = strip.from + strip.to > 0 ? 1 : -1;
+          if (open(k, side)) continue;
+          bikeKerbPiece(sidewalks, f, piece, strip, open(k - 1, side) ? s0 : from, open(k + 1, side) ? s1 : to);
+        }
       }
     }
     // No lights in a tunnel.
@@ -5318,32 +5325,30 @@ function sideLaneMarks(mesh: Mesh, f: SegPath, p: Piece, t0: number, t1: number)
 }
 
 /**
- * The raised kerbs of a road's protected bike lanes on piece `p` (M6-02): a strip `kerbHeight` over the surface with
- * a face each side, between `from` and `to` along the segment, and an end where it stops there.
+ * The raised kerb `strip` of a protected bike lane on piece `p` (M6-02): `kerbHeight` over the surface with a face
+ * each side, between `from` and `to` along the segment, and an end where it stops there.
  */
-function bikeKerbPiece(mesh: Mesh, f: SegPath, p: Piece, from: number, to: number): void {
+function bikeKerbPiece(mesh: Mesh, f: SegPath, p: Piece, strip: { from: number; to: number }, from: number, to: number): void {
   const lo = Math.max(p.t0, from);
   const hi = Math.min(p.t1, to);
   if (hi - lo <= 1e-3) return;
   const { kerb } = walkColours();
   const h = ROADS.sidewalks.kerbHeight;
-  for (const strip of bikeKerbs(f.type)) {
-    const vertex = (t: number, o: number, up: number, n: readonly [number, number, number]) => {
-      const c = f.frame(t);
-      return lit(mesh, c.x + c.nx * o, pieceHeight(f, p, t, o) + up, c.z + c.nz * o, kerb, n);
-    };
-    const c = f.frame((lo + hi) / 2);
-    face(mesh, vertex(lo, strip.from, h, upright3), vertex(hi, strip.from, h, upright3), vertex(hi, strip.to, h, upright3), vertex(lo, strip.to, h, upright3), upright3);
-    for (const [o, side] of [[strip.from, -1], [strip.to, 1]] as const) {
-      const n: [number, number, number] = [c.nx * side, 0, c.nz * side];
-      face(mesh, vertex(lo, o, 0, n), vertex(hi, o, 0, n), vertex(hi, o, h, n), vertex(lo, o, h, n), n);
-    }
-    for (const [t, way, end] of [[lo, -1, lo === from], [hi, 1, hi === to]] as const) {
-      if (!end) continue;
-      const e = f.frame(t);
-      const n: [number, number, number] = [e.dx * way, 0, e.dz * way];
-      face(mesh, vertex(t, strip.from, 0, n), vertex(t, strip.to, 0, n), vertex(t, strip.to, h, n), vertex(t, strip.from, h, n), n);
-    }
+  const vertex = (t: number, o: number, up: number, n: readonly [number, number, number]) => {
+    const c = f.frame(t);
+    return lit(mesh, c.x + c.nx * o, pieceHeight(f, p, t, o) + up, c.z + c.nz * o, kerb, n);
+  };
+  const c = f.frame((lo + hi) / 2);
+  face(mesh, vertex(lo, strip.from, h, upright3), vertex(hi, strip.from, h, upright3), vertex(hi, strip.to, h, upright3), vertex(lo, strip.to, h, upright3), upright3);
+  for (const [o, side] of [[strip.from, -1], [strip.to, 1]] as const) {
+    const n: [number, number, number] = [c.nx * side, 0, c.nz * side];
+    face(mesh, vertex(lo, o, 0, n), vertex(hi, o, 0, n), vertex(hi, o, h, n), vertex(lo, o, h, n), n);
+  }
+  for (const [t, way, end] of [[lo, -1, lo === from], [hi, 1, hi === to]] as const) {
+    if (!end) continue;
+    const e = f.frame(t);
+    const n: [number, number, number] = [e.dx * way, 0, e.dz * way];
+    face(mesh, vertex(t, strip.from, 0, n), vertex(t, strip.to, 0, n), vertex(t, strip.to, h, n), vertex(t, strip.from, h, n), n);
   }
 }
 
