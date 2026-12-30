@@ -26,6 +26,8 @@ import {
   liveRoadSegment,
   roadSegmentsAt,
   roadTypeOf,
+  segPath,
+  trimAt,
   type Junction,
   type RoadNet,
 } from "../src/render/road-geometry";
@@ -131,6 +133,64 @@ describe("every junction (#1100)", () => {
       expect(flawed).toEqual([]);
     });
   }
+
+  it("shares a road with the junction at its other end, neither's cut lying over the other's", () => {
+    const over: string[] = [];
+    let judged = 0;
+    /** Notes every road whose two ends are cut back further than it is long. */
+    const judge = (net: RoadNet, what: string) => {
+      judged++;
+      for (let seg = 0; seg < net.segFlags.length; seg++) {
+        if (!liveRoadSegment(net, seg)) continue;
+        const [a, b] = [net.segA[seg] ?? -1, net.segB[seg] ?? -1].map((n) => trimAt(junctionAt(net, n), seg)) as [number, number];
+        const { length } = segPath(net, seg);
+        if (a + b > length + 0.01) over.push(`${what}: ${roadTypeOf(net, seg).id} of ${length.toFixed(1)} m cut ${a.toFixed(1)} and ${b.toFixed(1)}`);
+      }
+    };
+    for (const types of Object.values(KINDS)) {
+      for (let seed = 1; seed <= 150; seed++) {
+        // Two junctions joined by a road of one to three pieces, each of any type, with two or three more roads at either end.
+        const r = numbers(seed);
+        const pick = <T>(from: readonly T[]): T => from[Math.floor(r() * from.length)] as T;
+        const state = start();
+        let at = CENTRE;
+        let angle = r() * 2 * Math.PI;
+        for (let k = pick([1, 2, 3]); k > 0; k--) {
+          const length = pick([12, 20, 35, 60, 90]);
+          const to: Place = [eighth(at[0] + Math.cos(angle) * length), eighth(at[1] + Math.sin(angle) * length)];
+          build(state, at, to, pick(types), "ground");
+          at = to;
+          angle += pick([0, 0, 0.1, -0.5]);
+        }
+        for (const end of [CENTRE, at]) {
+          for (let k = pick([2, 3]); k > 0; k--) {
+            const away = r() * 2 * Math.PI;
+            build(state, end, [eighth(end[0] + Math.cos(away) * 110), eighth(end[1] + Math.sin(away) * 110)], pick(types), "ground");
+          }
+        }
+        judge(state.roads, `#${seed}`);
+      }
+    }
+    // A run longer than one cut can go, with a road forking back over it at either end.
+    for (const type of ["largeAvenue", "avenue"]) {
+      for (const pieces of [
+        [12, 70, 12],
+        [70, 10, 15],
+      ]) {
+        const state = start();
+        let x = CENTRE[0];
+        const z = CENTRE[1];
+        for (const length of pieces) build(state, [x, z], [(x += length), z], type, "ground");
+        build(state, CENTRE, [CENTRE[0] + 104, z + 60], type, "ground");
+        build(state, CENTRE, [CENTRE[0] - 100, z - 20], type, "ground");
+        build(state, [x, z], [x - 104, z - 60], type, "ground");
+        build(state, [x, z], [x + 100, z + 20], type, "ground");
+        judge(state.roads, `${type} ${pieces.join(", ")}`);
+      }
+    }
+    expect(judged).toBeGreaterThan(400);
+    expect(over).toEqual([]);
+  });
 
   it("of a highway and three ramps stays sound whichever pieces of the middle ramp are upgraded", () => {
     const [x, z] = CENTRE;

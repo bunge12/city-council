@@ -154,6 +154,8 @@ export function auditJunctions(net: RoadNet, terrain: Terrain, nodes: Iterable<n
       const ring = junctions(n)?.ring;
       if (ring && ring.length > 0) rings.push(ring);
     }
+    // Two junctions' surfaces over each other, well inside both.
+    const twice = (x: number, z: number) => rings.filter((r) => depthIn(r, x, z) > 0.5).length > 1;
     const flaws: Flaws = { node, gap: 0, double: 0, wall: 0, at: "" };
     for (const seg of bySeg) {
       const box = boxes.get(seg);
@@ -202,11 +204,11 @@ export function auditJunctions(net: RoadNet, terrain: Terrain, nodes: Iterable<n
             if (step > 0.6 && step < 1.6) {
               flaws.wall++;
               say("wall");
-            } else if (painted || step > 0.1) {
+            } else if (painted || step > 0.1 || twice(x, z)) {
               flaws.double++;
               say("double");
             }
-          } else if (ys.length > flat.length && !net.segLevelA[seg] && painted) {
+          } else if (ys.length > flat.length && !net.segLevelA[seg] && (painted || twice(x, z))) {
             flaws.double++;
             say("double");
           }

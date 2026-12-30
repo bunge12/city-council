@@ -761,7 +761,7 @@ function jointOf(at: number, p: { path: SegPath; fromA: boolean }, q: { path: Se
 /** Furthest the mitre at a joint reaches along the road, in half widths. */
 const JOINT_MITRE = 1.5;
 
-/** Arm `a` with the pieces of road after its own, past nodes where only two roads meet, as far as a junction may cut it back; how long they are in all; and the node they end at. */
+/** Arm `a` with the pieces of road after its own, past nodes where only two roads meet, as far as a junction may cut it back; how far it is along them, and on past them, to the next junction; and the node there. */
 interface Run {
   arm: Arm;
   length: number;
@@ -777,37 +777,52 @@ function runOn(net: RoadNet, node: number, a: Arm): Run | null {
   const joints: Joint[] = [];
   let length = a.length;
   let at = a.far;
+  // Past as far as a cut goes, the road is only measured, for how much of it the junction at its other end may want.
+  const within = () => length < ROADS.maxTrim;
   let prev: { seg: number; path: SegPath; fromA: boolean } = a;
   for (;;) {
     const n = roadSegmentsAt(net, at).find((seg) => seg !== prev.seg);
     if (n === undefined || n === a.seg) return null;
     const path = segPath(net, n);
     const link = { seg: n, fromA: net.segA[n] === at, path, at };
-    joints.push(jointOf(length, prev, link));
-    chain.push(link);
+    if (within()) {
+      joints.push(jointOf(length, prev, link));
+      chain.push(link);
+    }
     length += path.length;
     at = (link.fromA ? net.segB[n] : net.segA[n]) ?? NONE;
     prev = link;
     // A piece that changes level is the last, and keeps the rest of itself to climb in.
-    if (length >= ROADS.maxTrim || net.segLevelA[n] !== net.segLevelB[n] || !carryNode(net, at)) break;
+    if (length >= 2 * ROADS.maxTrim || net.segLevelA[n] !== net.segLevelB[n] || !carryNode(net, at)) break;
   }
   return at === node ? null : { arm: { ...a, chain, joints }, length, end: at, last: prev.seg };
 }
 
-/** How far each of `arms`, in angle order `gaps` apart, must be cut back for its corners with its neighbours, were it long enough. */
-function cornerNeeds(arms: readonly Arm[], gaps: readonly number[]): number[] {
-  const k = arms.length;
+type Meet = ReturnType<typeof cornerMeet>;
+
+/** Where each of `arms`, in angle order `gaps` apart, parts from the next. */
+function cornerMeets(arms: readonly Arm[], gaps: readonly number[]): Meet[] {
+  return arms.map((a, i) => cornerMeet(a, arms[(i + 1) % arms.length] as Arm, gaps[i] ?? 0));
+}
+
+/** How far each of `arms` must be cut back for its corners with its neighbours, which part at `meets`, were it long enough. */
+function cornerNeeds(arms: readonly Arm[], meets: readonly Meet[]): number[] {
   const needs = arms.map(() => 0);
-  for (let i = 0; i < k; i++) {
-    const n = (i + 1) % k;
-    const [a, b] = [arms[i] as Arm, arms[n] as Arm];
-    const meet = cornerMeet(a, b, gaps[i] ?? 0);
+  for (const [i, meet] of meets.entries()) {
+    const n = (i + 1) % arms.length;
     if (!meet || (meet.ti < 0 && meet.tj < 0) || meet.ti > ROADS.maxTrim || meet.tj > ROADS.maxTrim) continue;
-    const cut = meet.ti >= 0 && meet.tj >= 0 ? cornerCut(a, b, meet.gap) : 0;
+    const cut = meet.ti >= 0 && meet.tj >= 0 ? cornerCut(arms[i] as Arm, arms[n] as Arm, meet.gap) : 0;
     needs[i] = Math.max(needs[i] ?? 0, Math.min(ROADS.maxTrim, meet.ti + cut));
     needs[n] = Math.max(needs[n] ?? 0, Math.min(ROADS.maxTrim, meet.tj + cut));
   }
   return needs;
+}
+
+/** How far the corners of `arms`, all the roads at `node`, need road `seg` cut back. */
+function needAt(net: RoadNet, node: number, arms: readonly Arm[], seg: number): number {
+  const run = arms.map((a) => runOn(net, node, a)?.arm ?? a);
+  const gaps = arms.map((a, i) => gapAngle(a, arms[(i + 1) % arms.length] as Arm));
+  return cornerNeeds(run, cornerMeets(run, gaps))[arms.findIndex((a) => a.seg === seg)] ?? 0;
 }
 
 /**
@@ -821,23 +836,15 @@ function fairShare(net: RoadNet, length: number, end: number, last: number): num
   if (arms.length === 2) return Math.max(length / 2, length - ownCut(net, end, last));
   const gored = goreJunction(net, end, net.nodeX[end] ?? 0, net.nodeZ[end] ?? 0, arms);
   if (gored) return Math.max(0, length - cutAlong(net, gored, last));
-  const k = arms.length;
-  const gaps = arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm));
-  const other = cornerNeeds(arms.map((a) => runOn(net, end, a)?.arm ?? a), gaps)[arms.findIndex((a) => a.seg === last)] ?? 0;
-  return Math.max(length / 2, length - other);
+  return Math.max(length / 2, length - needAt(net, end, arms, last));
 }
 
 /** True where the junction at `node` may take a cut of road `seg`, `length` metres long, that depends on the junction at its other end. */
 function leansOn(net: RoadNet, node: number, seg: number, length: number): boolean {
   const arms = armsAt(net, node);
-  const k = arms.length;
-  if (k < 3) return false;
+  if (arms.length < 3) return false;
   if (goreJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms)) return true;
-  const needs = cornerNeeds(
-    arms.map((a) => runOn(net, node, a)?.arm ?? a),
-    arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm)),
-  );
-  return (needs[arms.findIndex((a) => a.seg === seg)] ?? 0) > length / 2;
+  return needAt(net, node, arms, seg) > length / 2;
 }
 
 /**
@@ -850,13 +857,15 @@ function leansOn(net: RoadNet, node: number, seg: number, length: number): boole
  * `shares` gets how much of itself each arm that needs more than half of
  * its own piece may give up (`fairShare`).
  */
-function chainedArms(net: RoadNet, node: number, arms: Arm[], gaps: readonly number[], shares: Map<number, number>): Arm[] {
+function chainedArms(net: RoadNet, node: number, arms: Arm[], gaps: readonly number[], shares: Map<number, number>): { arms: Arm[]; meets?: Meet[]; needs?: number[]; runs?: (Run | null)[] } {
   // While another junction asks whether this one's gores reach it, only gores matter. Nor at a node between two roads:
   // `carriedCut` looks for a cut only where three or more meet.
-  if (asking || arms.length < 3) return arms;
+  if (asking || arms.length < 3) return { arms };
   const runs = arms.map((a) => runOn(net, node, a));
-  const needs = cornerNeeds(arms.map((a, i) => runs[i]?.arm ?? a), gaps);
-  return arms.map((a, i) => {
+  const run = arms.map((a, i) => runs[i]?.arm ?? a);
+  const meets = cornerMeets(run, gaps);
+  const needs = cornerNeeds(run, meets);
+  const out = arms.map((a, i) => {
     const need = needs[i] ?? 0;
     if (need <= a.length / 2) return a;
     const run = runs[i];
@@ -874,6 +883,7 @@ function chainedArms(net: RoadNet, node: number, arms: Arm[], gaps: readonly num
     shares.set(a.seg, Math.min(share, ROADS.maxTrim));
     return run.arm;
   });
+  return { arms: out, needs, runs, ...(out.every((a, i) => a === run[i]) ? { meets } : {}) };
 }
 
 /** How far the node between two roads at `node` cuts back `seg` when no other junction's cut runs past it. */
@@ -918,9 +928,18 @@ function cornerMeet(a: Arm, b: Arm, gap: number): { ti: number; tj: number; gap:
   const p = kerbLine(a, 1);
   const q = kerbLine(b, -1);
   let best: { ti: number; tj: number } | null = null;
+  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const c of q) {
+    x0 = Math.min(x0, c.x);
+    x1 = Math.max(x1, c.x);
+    z0 = Math.min(z0, c.z);
+    z1 = Math.max(z1, c.z);
+  }
   for (let i = p.length - 1; i > 0 && !best; i--) {
     const p0 = p[i - 1] as KerbPoint;
     const p1 = p[i] as KerbPoint;
+    // Most of one kerb lies clear of all of the other.
+    if (Math.max(p0.x, p1.x) < x0 || Math.min(p0.x, p1.x) > x1 || Math.max(p0.z, p1.z) < z0 || Math.min(p0.z, p1.z) > z1) continue;
     const ex = p1.x - p0.x;
     const ez = p1.z - p0.z;
     for (let j = q.length - 1; j > 0; j--) {
@@ -1046,14 +1065,14 @@ function gapAngle(i: Arm, j: Arm): number {
 /** Near 180 degrees, two kerbs are one straight line and need no corner. */
 const STRAIGHT = 1e-4;
 
-/** The junction at `node`, or null if fewer than two roads meet there. */
-export function junctionAt(net: RoadNet, node: number): Junction | null {
+/** The junction at `node`, or null if fewer than two roads meet there. `known` gives the ones already worked out, where the caller keeps them: a node a junction's cut may run past asks for that junction. */
+export function junctionAt(net: RoadNet, node: number, known?: (node: number) => Junction | null): Junction | null {
   const arms = armsAt(net, node);
   if (arms.length < 2) return null;
   const x = net.nodeX[node] ?? 0;
   const z = net.nodeZ[node] ?? 0;
   if (carryNode(net, node) || plainNode(net, node, ROADS.gores.chainBend)) {
-    const carried = carriedCut(net, node, x, z, arms);
+    const carried = carriedCut(net, node, x, z, arms, carrying || asking ? undefined : known);
     if (carried) return carried;
   }
   const stub = arms.length > 2 ? arms.findIndex((a) => arms.some((b) => liesUnder(net, a, b))) : -1;
@@ -1074,8 +1093,18 @@ function liesUnder(net: RoadNet, a: Arm, b: Arm): boolean {
 /** What is drawn at `node`, where two roads meet, when no other junction's cut runs past it. It looks at nothing past the two roads' ends, so a junction there may ask it. */
 function betweenTwo(net: RoadNet, node: number): Junction | null {
   const arms = armsAt(net, node);
-  return arms.length === 2 ? ownJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms) : null;
+  if (arms.length !== 2) return null;
+  const outer = between;
+  between = true;
+  try {
+    return ownJunction(net, node, net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0, arms);
+  } finally {
+    between = outer;
+  }
 }
+
+/** Set while `betweenTwo` works out a node, which asks nothing of the one after it. */
+let between = false;
 
 /** The junction at `node` where `atNode` meet, leaving aside a cut another junction carries past it. */
 function ownJunction(net: RoadNet, node: number, x: number, z: number, atNode: Arm[]): Junction {
@@ -1099,9 +1128,10 @@ function ownJunction(net: RoadNet, node: number, x: number, z: number, atNode: A
   const gored = goreJunction(net, node, x, z, arms);
   if (gored) return gored;
   const shares = new Map<number, number>();
-  arms = chainedArms(net, node, arms, gaps, shares);
+  const chained = chainedArms(net, node, arms, gaps, shares);
+  arms = chained.arms;
   // Only where a road bends or runs on over pieces of itself may kerbs over 180 degrees apart at the node meet past it.
-  const parts = arms.map((a, i) => cornerMeet(a, arms[(i + 1) % k] as Arm, gaps[i] ?? 0));
+  const parts = chained.meets ?? cornerMeets(arms, gaps);
   const meets = arms.map((a, i) => parts[i] ?? ((gaps[i] ?? 0) > Math.PI + STRAIGHT ? kerbMeet({ ...a, chain: undefined }, { ...(arms[(i + 1) % k] as Arm), chain: undefined }) : null));
   for (let i = 0; i < k; i++) {
     const meet = parts[i];
@@ -1139,12 +1169,20 @@ function ownJunction(net: RoadNet, node: number, x: number, z: number, atNode: A
     const farSegs = roadSegmentsAt(net, a.far).length;
     const plain = farSegs > 1 && plainNode(net, a.far);
     const climbs = net.segLevelA[a.seg] !== net.segLevelB[a.seg];
-    const carried = k > 2 && farSegs > 1 && plainNode(net, a.far, ROADS.gores.chainBend) ? plainCut(net, a.far, a.seg) : 0;
+    const beyond = farSegs > 1 && plainNode(net, a.far, ROADS.gores.chainBend);
+    const carried = !beyond ? 0 : k > 2 ? plainCut(net, a.far, a.seg) : between ? 0 : ownCut(net, a.far, a.seg);
     let share = farSegs > 1 ? a.length / 2 : a.length;
     if (carried > 0) share = (a.length - carried) / (climbs ? 2 : 1);
     // With no cut carried there, half the run on to the next junction, which may hold gores of its own.
     else if (plain && !climbs) share = Math.min(a.length, throughRun(net, a.seg, node).share);
     trims[i] = Math.min(trims[i] ?? 0, share);
+    // The junction at the road's other end took this one to need no more than `needs` says (`fairShare`).
+    const need = chained.needs?.[i];
+    if (need === undefined || (trims[i] ?? 0) <= need + 1e-6) continue;
+    const run = chained.runs?.[i];
+    const [length, end, last] = run ? [run.length, run.end, run.last] : [a.length, a.far, a.seg];
+    const other = armsAt(net, end);
+    if (need < length / 2 && other.length > 2 && needAt(net, end, other, last) > length / 2) trims[i] = need;
   }
   // A dropped corner's curved kerbs are not traced back toward the node either.
   const dropped = arms.map(() => false);
@@ -1646,7 +1684,7 @@ let asking = false;
  * runs on: the cut on the piece after it, and nothing drawn of its own.
  * Null when no cut lies past it.
  */
-function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[]): Junction | null {
+function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[], known?: (node: number) => Junction | null): Junction | null {
   for (const a of arms) {
     // Back along the road past plain nodes, as far as a gore's cut may reach, to the junction it starts at. Only a
     // node where three or more roads meet can cut past here; a plain node there would ask back here.
@@ -1661,7 +1699,7 @@ function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: read
       run += segPath(net, n).length;
     }
     if (run >= ROADS.maxTrim || roadSegmentsAt(net, far).length < 3) continue;
-    const g = carriedFrom(junctionAt(net, far), seg);
+    const g = carriedFrom(known ? known(far) : junctionAt(net, far), seg);
     if (!g) continue;
     // The piece on from here: cut back to the cut where it lies on it, all the way where the cut lies past it.
     const onward = arms.find((b) => b.seg !== a.seg);
@@ -5980,7 +6018,7 @@ export class RoadChunks {
    * The junctions a change at `node` may move: along each road from it, the
    * next junction past any nodes where only two roads meet, whose cut may
    * run on over those and shares the road with the one at its other end
-   * (`fairShare`). Along a road with no sidewalks, such as a highway, the
+   * (`fairShare`), as far as two cuts together go. Along a road with no sidewalks, such as a highway, the
    * next junction past plain nodes too, however far, whose gores are judged
    * against those at the run's other end.
    */
@@ -5998,7 +6036,7 @@ export class RoadChunks {
       let on = seg;
       let pieces = 1;
       let far = 0;
-      for (; far < ROADS.maxTrim; pieces++) {
+      for (; far < 2 * ROADS.maxTrim; pieces++) {
         far += segPath(net, on).length;
         at = (net.segA[on] === at ? net.segB[on] : net.segA[on]) ?? NONE;
         const next = carryNode(net, at) || plainNode(net, at, ROADS.gores.chainBend) ? roadSegmentsAt(net, at).find((q) => q !== on) : undefined;
