@@ -142,6 +142,11 @@ describe("a queue the trips given cannot fill (#946)", () => {
     // client reads them as far over capacity, as it would on a jammed street.
     const was = street.capacityPerLane;
     const type = street as { capacityPerLane: number };
+    // Every frame spawns its full count, however fast the machine: under the time budget a slow runner spawned fewer
+    // cars a frame, so the 60 frames left the view at another point in its filling and no queue read short.
+    const spawning = CARS as { spawnBudgetMs: number };
+    const budget = spawning.spawnBudgetMs;
+    spawning.spawnBudgetMs = Infinity;
     try {
       await withAssignment(async () => {
         const state = trafficTown();
@@ -190,6 +195,7 @@ describe("a queue the trips given cannot fill (#946)", () => {
       });
     } finally {
       type.capacityPerLane = was;
+      spawning.spawnBudgetMs = budget;
     }
   });
 });
