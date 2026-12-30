@@ -297,11 +297,38 @@ export const BUS_STOPS = {
   shoulder: 2,
   /** The pointer picks a piece this share of its distance from the camera past its own size, so one far off can still be pointed at. */
   pickGrow: 0.004,
+  /** The top of a building's box a stop is seen past, since the roof slopes away inside it. */
+  roofSlope: 3,
   colours: { sign: 0x1b5fae, white: 0xf4f6f8, pole: 0x6a6e75, frame: 0x33383e, roof: 0x1b5fae, glass: 0xb7ced6, bench: 0x9a6b3f, panel: 0xe9ecef },
   /** The shelter's thickest part, for the shadow maps: a cascade with wider texels leaves it out. */
   thickness: 1.35,
   /** The ghost under the stop tool and those sent, over everything: green where the sim would take it, red where it would not. */
   ghost: { ok: 0x5be37c, refused: 0xe0533d, opacity: 0.85, pendingOpacity: 0.45, padOpacity: 0.55, padLift: 0.35 },
+} as const;
+
+/**
+ * The ground a bus stop serves, shown with the stop tool and for a stop
+ * under the pointer (render/stop-areas.ts). Lengths are metres.
+ */
+export const STOP_AREAS = {
+  /**
+   * How far people walk to a stop, in a straight line. A quarter mile, the
+   * usual planning figure for a bus stop. It is only drawn: nothing in the
+   * sim reads it. When the bus joins the split (M6-09) the sim's own figure,
+   * `modes.bus.accessMetres`, takes its place here.
+   */
+  metres: 400,
+  /** Corners of a circle. */
+  sides: 96,
+  /** The widest ring of triangles, for the tint to follow the hills. */
+  step: 40,
+  lift: 0.35,
+  /** The line round the outside, inward from the rim. */
+  edge: 5,
+  colour: 0x3f97f0,
+  /** Opacities: every stop's ground, and over it the ghost's or the one under the pointer. */
+  all: { fill: 0.13, edge: 0.65 },
+  one: { fill: 0.16, edge: 0.95 },
 } as const;
 
 /**
