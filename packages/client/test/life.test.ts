@@ -3,9 +3,10 @@
 // them, where the industrial models say smoke rises, and how the smoke
 // layer gathers and lays out its puffs.
 import { describe, expect, it } from "vitest";
+import { Scene } from "three/webgpu";
 import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE } from "@city-council/sim";
 import { SMOKE, featureOn } from "../src/render/config";
-import { nearSources, puffGeometry } from "../src/render/smoke";
+import { createSmoke, nearSources, puffGeometry } from "../src/render/smoke";
 import { SMOKE_KIND, SMOKE_SPOT_STRIDE } from "../src/theme/model";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
 
@@ -118,5 +119,36 @@ describe("the smoke layer's puffs", () => {
     expect(starts.size).toBe(SMOKE.puffs);
     // The second source's puffs are steam.
     expect(puff.getZ(SMOKE.puffs * 4)).toBe(SMOKE_KIND.steam);
+  });
+
+  it("draws nothing while the underground view hides it, whatever changes meanwhile, and comes back with the view closed (#1094)", () => {
+    const scene = new Scene();
+    const smoke = createSmoke(scene, spotsIn);
+    const [x, z] = [CHUNK_SIZE * 10, CHUNK_SIZE * 10];
+    const none = { sources: 0, puffs: 0 };
+    const one = { sources: 1, puffs: SMOKE.puffs };
+    smoke.setShown(true);
+    smoke.update(x, z, 0);
+    expect(scene.getObjectByName("smoke")?.visible).toBe(true);
+    expect(smoke.stats()).toEqual(one);
+
+    smoke.setVisible(false);
+    expect(scene.getObjectByName("smoke")?.visible).toBe(false);
+    expect(smoke.drawing()).toBe(false);
+    expect(smoke.stats()).toEqual(none);
+    // The camera moves off and back, finding the stack afresh, and the preset is set again: still hidden.
+    smoke.update(x + SMOKE.range * 3, z, 0);
+    smoke.update(x, z, 0);
+    smoke.setShown(true);
+    expect(smoke.drawing()).toBe(false);
+
+    smoke.setVisible(true);
+    expect(smoke.drawing()).toBe(true);
+    expect(smoke.stats()).toEqual(one);
+    // At a preset without smoke, closing the view does not bring it back.
+    smoke.setShown(false);
+    smoke.setVisible(true);
+    expect(smoke.drawing()).toBe(false);
+    smoke.dispose();
   });
 });

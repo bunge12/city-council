@@ -101,6 +101,20 @@ for (const backend of BACKENDS) {
           const across = await differingPixels(page, still.first, moved.first);
           console.log(`life: ${name} at ${preset} on ${backend.name}, ${across} pixels moved in ${MOVED} seconds of the clock`);
           expect(across, `the ${name} ${MOVED} seconds on are not the ${name} before`).toBeGreaterThan(5 * noise + 500);
+
+          if (name === "factories") {
+            // The underground view hides the factories, and their smoke with them (#1094).
+            const smoke = () => page.evaluate(async () => (await window.cityCouncil.view).smoke());
+            const above = await smoke();
+            await page.keyboard.press("Digit6");
+            await expect.poll(() => page.evaluate(() => document.body.dataset["underground"])).toBe("true");
+            await settle(page);
+            await keep(testInfo, `life-${name}-underground-${preset}-${backend.name}.png`, await canvasShot(page));
+            expect(await smoke(), "no smoke in the underground view").toEqual({ sources: 0, puffs: 0 });
+            await page.keyboard.press("Digit6");
+            await expect.poll(() => page.evaluate(() => document.body.dataset["underground"])).not.toBe("true");
+            expect(await smoke(), "the smoke back with the factories").toEqual(above);
+          }
         });
       }
     }
