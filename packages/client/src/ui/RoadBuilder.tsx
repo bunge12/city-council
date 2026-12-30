@@ -15,7 +15,6 @@ import { useLockNote, useServices, useSim, type MirrorState } from "./hooks";
 import {
   BUILDER_KINDS,
   KIND_LABELS,
-  SPLIT_KINDS,
   clear,
   draftOf,
   figuresOf,
@@ -33,6 +32,7 @@ import {
   spellingsOf,
   split,
   splitProblem,
+  splits,
   zoningText,
   type BuilderKind,
   type SectionPiece,
@@ -102,7 +102,7 @@ function Figures({ n, id }: { n: RoadNumbers; id: string }) {
   );
 }
 
-/** The built-in types the panel lists: the ones the road tool draws. The types with bus and bike lanes join both once they are drawn (#1056). */
+/** The built-in types the panel lists: the ones the road tool draws. */
 const BUILT_IN: readonly RoadType[] = ROAD_TYPES.filter((t) => (TOOL_ROAD_TYPES as readonly string[]).includes(t.id));
 
 /** The city's custom types and the built-in ones, by number, from the copy's table. */
@@ -265,7 +265,7 @@ function Editor() {
       {selected !== null && cell ? (
         <div className="rb-fill" role="group" aria-label={`Fill slot ${selected + 1}`}>
           {BUILDER_KINDS.map((kind) => {
-            const halfOnly = cell.half && !SPLIT_KINDS.includes(kind as never);
+            const halfOnly = cell.half && !splits(kind);
             const why = halfOnly ? `A ${KIND_LABELS[kind].toLowerCase()} is always a whole slot` : kindProblem(draft, kind, highways, selected);
             return (
               <button key={kind} type="button" id={`rb-kind-${kind}`} aria-pressed={cell.kind === kind} disabled={why !== null} title={why ?? `Make it ${KIND_LABELS[kind].toLowerCase()}`} onClick={() => set(fill(draft, selected, kind, highways))}>

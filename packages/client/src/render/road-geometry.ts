@@ -77,7 +77,7 @@ import {
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { ROADS, ROAD_LOOK, STREET_PROPS } from "./config";
-import { allForward, bandHex, drivingOffsets, edgeSidewalk, laneCentres, parkingRows, roadside, slotPaint, stripsOf, surfaceBands, type PaintRole, type SurfaceBand } from "./road-strips";
+import { allForward, bandHex, bikeKerbs, drivingOffsets, edgeSidewalk, isPaved, laneCentres, parkingRows, roadside, sideLanes, slotPaint, stripsOf, surfaceBands, type PaintRole, type SurfaceBand } from "./road-strips";
 import { normalAt } from "./terrain-chunks";
 import { isRingSeg, ringIslandOf, ringSegsFrom, type RingIsland } from "./ring-islands";
 
@@ -2067,6 +2067,8 @@ export interface RoadChunkGeometry {
   surface: MeshArrays;
   /** Lane markings and one-way arrows. */
   markings: MeshArrays;
+  /** The marks in bus and bike lanes and the lines beside them (M6-02), apart from `markings` since Low and the district band leave them out. */
+  laneMarks: MeshArrays;
   /** Avenues and highways as lines, for the city band. */
   lines: MeshArrays;
   /** Tunnel portals (M5-09): above the ground, so drawn with the roads on it even when the tunnel's own road is not. */
@@ -2329,7 +2331,7 @@ function sectionOf(type: RoadType, sign: 1 | -1): Section {
     if (s.direction === "forward") hi = Math.min(hi, s.from);
   }
   const split: [number, number] = sign > 0 ? [lo, hi] : [-hi, -lo];
-  const band = surfaceBands(type).find((b) => b.surface !== "asphalt" && b.from >= lo - 1e-9 && b.to <= hi + 1e-9);
+  const band = surfaceBands(type).find((b) => !isPaved(b.surface) && b.from >= lo - 1e-9 && b.to <= hi + 1e-9);
   const median = band ? (sign > 0 ? band : { surface: band.surface, from: -band.to, to: -band.from }) : null;
   const centre: Paint[] = [];
   const sides: [SectionSide, SectionSide] = [
@@ -2337,6 +2339,8 @@ function sectionOf(type: RoadType, sign: 1 | -1): Section {
     { lanes: [], edge: null },
   ];
   for (const p of paintFor(type)) {
+    // A bus or bike lane stops at the taper, as at any junction, and its line with it (M6-02).
+    if (p.role === "sideLane") continue;
     const offset = p.offset * sign;
     if (p.role === "centre" || (offset > split[0] && offset < split[1])) {
       centre.push({ ...p, offset });
@@ -2631,6 +2635,7 @@ export function buildRoadChunk(
 ): RoadChunkGeometry {
   const surface = new Mesh(true);
   const markings = new Mesh(false, true);
+  const laneMarks = new Mesh(false, true);
   const lines = new Mesh(true);
   const portals = new Mesh();
   const cover = new Mesh();
@@ -2681,17 +2686,18 @@ export function buildRoadChunk(
       const surface = bridge && b.surface === "verge" ? "median" : b.surface;
       return { ...b, rgb: surface === "asphalt" ? rgb : linearRgb(bandHex(surface, asphaltHex)) };
     });
-    // Where a gore opens a side, the bands outside its outermost asphalt, a verge or a median slot of concrete, are
+    // Where a gore opens a side, the bands outside its outermost paving, a verge or a median slot of concrete, are
     // drawn as asphalt there: traffic crosses them to leave or join (#996).
-    const asphaltBands = bands.filter((b) => b.surface === "asphalt");
-    const leftmost = Math.max(...asphaltBands.map((b) => b.to));
-    const rightmost = Math.min(...asphaltBands.map((b) => b.from));
-    const outside = (b: { from: number; to: number; surface: string }, side: number) =>
-      b.surface !== "asphalt" && (side > 0 ? b.from >= leftmost - 1e-6 : b.to <= rightmost + 1e-6);
+    const pavedBands = bands.filter((b) => isPaved(b.surface));
+    const leftmost = Math.max(...pavedBands.map((b) => b.to));
+    const rightmost = Math.min(...pavedBands.map((b) => b.from));
+    const outside = (b: SurfaceBand, side: number) =>
+      !isPaved(b.surface) && (side > 0 ? b.from >= leftmost - 1e-6 : b.to <= rightmost + 1e-6);
     const paints = paintFor(f.type);
     // The edge lines that give way where a road leaves or joins across a gore: the outermost on each side.
     const outerEdge = Math.max(0, ...paints.filter((p) => p.role === "edge").map((p) => Math.abs(p.offset)));
     markings.wear = paintWear(seg * 2, f.type.id);
+    laneMarks.wear = markings.wear;
     // Lane lines and arrows stop short of a crossing.
     const paintFrom = cross.a ? cross.a[1] + m.width + ROADS.crossings.gap : t0;
     const paintTo = cross.b ? cross.b[0] - m.width - ROADS.crossings.gap : t1;
@@ -2783,8 +2789,9 @@ export function buildRoadChunk(
           const hl = bridge ? deckAt(t) : heightAt(terrain, cx + nx * f.half, cz + nz * f.half);
           const v: number[] = [];
           for (const band of bands) {
-            // Only the asphalt takes the segment's traffic colour; a median or a verge keeps its own.
-            surface.seg = band.surface === "asphalt" ? seg : -1;
+            // Only paving takes the segment's traffic colour; a median or a verge keeps its own. A bus lane takes it too:
+            // its red beside the overlay's would read as a jam (M6-02).
+            surface.seg = isPaved(band.surface) ? seg : -1;
             // A band on one side of the centre line, beside a median, lays its wheel tracks out from its inner edge.
             const inner = band.from >= 0 ? band.from : band.to <= 0 ? -band.to : 0;
             const sign = band.from + band.to > 0 ? 1 : -1;
@@ -2792,6 +2799,8 @@ export function buildRoadChunk(
               // The traffic colour reads the sign, and the asphalt's wheel tracks the size; at the inner edge it leans into the band.
               const lateral = Math.abs(o) - inner;
               surface.side = inner > 0 || o === 0 ? sign * Math.max(lateral, 1e-3) : o;
+              // Bicycles wear no wheel tracks: a bike lane is all lane edge, where the asphalt has none.
+              if (band.surface === "bikeLane") surface.side = sign * 0.05;
               const y = hr + ((hl - hr) * (o + f.half)) / (2 * f.half);
               const opened = (open & 1 && outside(band, 1)) || (open & 2 && outside(band, -1));
               v.push(bandVertex(cx + nx * o, y, cz + nz * o, opened ? rgb : band.rgb));
@@ -2815,10 +2824,11 @@ export function buildRoadChunk(
         for (const paint of paints) {
           // Where a ramp leaves or joins across a gore, the edge line on its side is dashed: traffic crosses it.
           const merge = !paint.dashed && paint.role === "edge" && Math.abs(paint.offset) >= outerEdge - 1e-6 && opensAt(openings, paint.offset > 0 ? 1 : -1, mid);
-          paintPiece(markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
+          paintPiece(paint.role === "sideLane" ? laneMarks : markings, f, piece, merge ? { ...paint, dashed: true } : paint, m.width, paintFrom, paintTo);
         }
         if (allForward(f.type)) arrows(markings, f, piece, paintFrom, paintTo);
         bayMarks(markings, f, piece, paintFrom, paintTo);
+        sideLaneMarks(laneMarks, f, piece, paintFrom, paintTo);
         for (const span of [cross.a, cross.b]) if (span) zebra(markings, f, piece, span);
         if (giveWay.a) yieldTeeth(markings, f, piece, paintFrom, false);
         if (giveWay.b) yieldTeeth(markings, f, piece, paintTo, true);
@@ -2884,6 +2894,7 @@ export function buildRoadChunk(
     if (!liveNode(net, node) || chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0) !== chunk) continue;
     const j = junctions(node);
     if (j) markings.wear = paintWear(node * 2 + 1, j.type.id);
+    laneMarks.wear = markings.wear;
     // City line caps: fill the corner where two lines meet.
     const lineArms = roadSegmentsAt(net, node).filter((s) => cityLineColour(roadTypeOf(net, s)) !== undefined);
     if (lineArms.length > 0) {
@@ -2910,7 +2921,7 @@ export function buildRoadChunk(
     if (j?.gores) {
       const before = surface.indices.length;
       for (const g of j.gores) drawGore(surface, markings, net, terrain, j, g, deck, junctions, ground);
-      if (j.bend) drawBend(surface, markings, net, terrain, j, j.bend, ground);
+      if (j.bend) drawBend(surface, markings, laneMarks, net, terrain, j, j.bend, ground);
       if (surface.indices.length > before) junctionCount++;
       continue;
     }
@@ -2944,6 +2955,7 @@ export function buildRoadChunk(
   return {
     surface: surface.done(),
     markings: markings.done(),
+    laneMarks: laneMarks.done(),
     lines: lines.done(),
     portals: portals.done(),
     cover: cover.done(),
@@ -3217,7 +3229,7 @@ function segmentDraw(net: RoadNet, terrain: Terrain, seg: number, deck: number, 
 
 /** A chunk's street furniture: built apart from its roads, and only near the camera. */
 export interface StreetChunkGeometry {
-  /** Sidewalks and their kerbs, over the road surface. */
+  /** Sidewalks and their kerbs, and the kerbs of protected bike lanes (M6-02), over the road surface. */
   sidewalks: MeshArrays;
   /** Street lights: x, y, z and turn about y for each, `PROP_STRIDE` numbers apiece, each turned so its arm reaches over the road. */
   lamps: Float32Array;
@@ -3283,6 +3295,30 @@ export function buildStreetChunk(
         const end = across(s1);
         walkPiece(sidewalks, start, end, f.frame(mid));
         prev = end;
+      }
+    }
+    if (bikeKerbs(f.type).length > 0 && t1 - t0 > 1e-3) {
+      // On the pieces the surface draws, so the kerb stands on its planes, and short of a crossing as the paint is.
+      const body = [t0, ...st.filter((t) => t > t0 + 1e-6 && t < t1 - 1e-6), t1];
+      const from = cross.a ? cross.a[1] + ROADS.crossings.gap : t0;
+      const to = cross.b ? cross.b[0] - ROADS.crossings.gap : t1;
+      const height = (t: number, side: -1 | 1): number => {
+        if (bridge) return deckAt(t);
+        const c = f.frame(t);
+        return heightAt(terrain, c.x + c.nx * f.half * side, c.z + c.nz * f.half * side);
+      };
+      // None across the mouth of a gore, which traffic crosses to leave. The pieces are cut at its ends.
+      const open = (k: number, side: number): boolean => k >= 0 && k + 1 < body.length && opensAt(openings, side, ((body[k] ?? 0) + (body[k + 1] ?? 0)) / 2);
+      for (let k = 0; k + 1 < body.length; k++) {
+        const s0 = body[k] ?? 0;
+        const s1 = body[k + 1] ?? 0;
+        if (!inChunk((s0 + s1) / 2)) continue;
+        const piece = { t0: s0, t1: s1, r0: height(s0, -1), l0: height(s0, 1), r1: height(s1, -1), l1: height(s1, 1) };
+        for (const strip of bikeKerbs(f.type)) {
+          const side = strip.from + strip.to > 0 ? 1 : -1;
+          if (open(k, side)) continue;
+          bikeKerbPiece(sidewalks, f, piece, strip, open(k - 1, side) ? s0 : from, open(k + 1, side) ? s1 : to);
+        }
       }
     }
     // No lights in a tunnel.
@@ -4209,6 +4245,7 @@ export function outsideConvex(poly: readonly XZ[], hole: readonly XZ[]): XZ[][] 
 function drawBend(
   surface: Mesh,
   markings: Mesh,
+  laneMarks: Mesh,
   net: RoadNet,
   terrain: Terrain,
   j: Junction,
@@ -4298,14 +4335,14 @@ function drawBend(
     }
     return { pa, pb, m };
   };
-  // The median and verges run on across the wedge (M5.6-03): each band that is not asphalt, where the other half has
+  // The median, the verges and any bus or bike lane run on across the wedge (M5.6-03, M6-02): each band that is not asphalt, where the other half has
   // the same band, as a mitred strip in the colours the halves draw it in. The wedge's asphalt is cut around them.
   const asphaltHex = surfaceHex(ea.f.type);
   const bandsB = surfaceBands(eb.f.type);
   const patches: { poly: XZ[]; rgb: readonly number[] }[] = [];
-  /** How far out the asphalt reaches on the side `o` is on, as `mitre` counts it. */
+  /** How far out the paving reaches on the side `o` is on, as `mitre` counts it. */
   const paved = (o: number) =>
-    Math.max(...surfaceBands(ea.f.type).filter((q) => q.surface === "asphalt").map((q) => Math.max(q.from * ea.sign * Math.sign(o), q.to * ea.sign * Math.sign(o))));
+    Math.max(...surfaceBands(ea.f.type).filter((q) => isPaved(q.surface)).map((q) => Math.max(q.from * ea.sign * Math.sign(o), q.to * ea.sign * Math.sign(o))));
   for (const band of surfaceBands(ea.f.type)) {
     if (band.surface === "asphalt") continue;
     const o0 = Math.min(band.from * ea.sign, band.to * ea.sign);
@@ -4382,9 +4419,10 @@ function drawBend(
     const edges = paintFor(ea.f.type).filter((q) => q.role === "edge").map((q) => Math.abs(q.offset));
     const kerbward = edges.length > 0 ? Math.max(...edges) - 0.5 : carriageHalf(ea.f.type) / 2;
     if (inGoreOpening(net, j, lo.m.x, lo.m.z, kerbward) || inGoreOpening(net, j, hi.m.x, hi.m.z, kerbward)) continue;
-    const v = (q: { x: number; z: number }) => markings.vertex(q.x, y(q.x, q.z) + markLift, q.z, paint.rgb);
-    markings.quad(v(lo.pa), v(lo.m), v(hi.m), v(hi.pa));
-    markings.quad(v(lo.m), v(lo.pb), v(hi.pb), v(hi.m));
+    const mesh = paint.role === "sideLane" ? laneMarks : markings;
+    const v = (q: { x: number; z: number }) => mesh.vertex(q.x, y(q.x, q.z) + markLift, q.z, paint.rgb);
+    mesh.quad(v(lo.pa), v(lo.m), v(hi.m), v(hi.pa));
+    mesh.quad(v(lo.m), v(lo.pb), v(hi.pb), v(hi.m));
   }
 }
 
@@ -5172,6 +5210,149 @@ function yieldTeeth(mesh: Mesh, f: SegPath, p: Piece, at: number, towardB: boole
 }
 
 /**
+ * Where marks `length` metres long start along a road painted from `t0` to `t1`: `spacing` metres apart at fixed
+ * places along the stretch, centred in it when only one fits, and none on a stretch too short for one.
+ */
+function markPlaces(t0: number, t1: number, length: number, spacing: number): number[] {
+  const usable = t1 - t0 - length;
+  if (usable < 2) return [];
+  const count = Math.max(1, Math.floor(usable / spacing) + 1);
+  const first = t0 + (usable - (count - 1) * spacing) / 2;
+  return Array.from({ length: count }, (_, n) => first + n * spacing);
+}
+
+/** A stroke of a painted mark, metres as its reader sees it from below: across to the right and up the road, from (x0, y0) to (x1, y1). */
+type Stroke = readonly [x0: number, y0: number, x1: number, y1: number];
+
+/**
+ * The strokes of "BUS" along their middles, centred on (0, 0). The B's corners on the right are cut back, so it
+ * does not read as an 8.
+ */
+function busStrokes(): Stroke[] {
+  const { length, letter, gap, stroke } = ROADS.sideLanes.bus;
+  const x = letter / 2 - stroke / 2;
+  const y = length / 2 - stroke / 2;
+  const cut = stroke;
+  const step = letter + gap;
+  const at = (dx: number, s: Stroke): Stroke => [s[0] + dx, s[1], s[2] + dx, s[3]];
+  const h = stroke / 2;
+  const b: Stroke[] = [
+    [-x, -y - h, -x, y + h],
+    ...[-y, 0, y].map((v): Stroke => [-x + h, v, x - cut / 2, v]),
+    [x, h + cut / 2, x, y - cut / 2],
+    [x, -y + cut / 2, x, -h - cut / 2],
+  ];
+  const u: Stroke[] = [
+    [-x, -y - h, -x, y + h],
+    [x, -y - h, x, y + h],
+    [-x + h, -y, x - h, -y],
+  ];
+  const s: Stroke[] = [
+    ...[-y, 0, y].map((v): Stroke => [-x - h, v, x + h, v]),
+    [-x, h, -x, y - h],
+    [x, -y + h, x, -h],
+  ];
+  return [...b.map((k) => at(-step, k)), ...u, ...s.map((k) => at(step, k))];
+}
+
+/** The strokes of a bicycle seen from its side, centred on (0, 0): two wheels, the frame, the bars and the saddle. */
+function bikeStrokes(): Stroke[] {
+  const { length, width } = ROADS.sideLanes.bike;
+  // Drawn 1 wide and 0.75 tall, then stretched to its width and length.
+  const r = 0.21;
+  const hub = 0.29;
+  const out: Stroke[] = [];
+  const sides = 10;
+  for (const cx of [-hub, hub]) {
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * 2 * Math.PI;
+      const b = ((k + 1) / sides) * 2 * Math.PI;
+      out.push([cx + r * Math.cos(a), r + r * Math.sin(a), cx + r * Math.cos(b), r + r * Math.sin(b)]);
+    }
+  }
+  out.push(
+    // The chain stay, the seat tube, the seat stay, the top tube, the down tube and the fork.
+    [-hub, r, -0.03, r],
+    [-0.03, r, -0.14, 0.66],
+    [-hub, r, -0.12, 0.56],
+    [-0.12, 0.56, 0.19, 0.56],
+    [-0.03, r, 0.19, 0.56],
+    [hub, r, 0.17, 0.72],
+    // The saddle and the bars.
+    [-0.23, 0.67, -0.06, 0.67],
+    [0.17, 0.72, 0.29, 0.73],
+  );
+  return out.map(([x0, y0, x1, y1]) => [x0 * width, (y0 / 0.75 - 0.5) * length, x1 * width, (y1 / 0.75 - 0.5) * length]);
+}
+
+/** Both marks' strokes, worked out once. */
+let markStrokes: Record<"bus" | "bike", readonly Stroke[]> | null = null;
+
+/**
+ * The marks in a road's bus and bike lanes (M6-02): "BUS" and a bicycle, at the same places along every such lane,
+ * each the right way up for the traffic in its own. A mark belongs to the piece its middle is on.
+ */
+function sideLaneMarks(mesh: Mesh, f: SegPath, p: Piece, t0: number, t1: number): void {
+  const lanes = sideLanes(f.type);
+  if (lanes.length === 0) return;
+  const S = ROADS.sideLanes;
+  markStrokes ??= { bus: busStrokes(), bike: bikeStrokes() };
+  const white = linearRgb(ROADS.markings.white);
+  const lift = ROADS.markingLift;
+  const length = Math.max(S.bus.length, S.bike.length * S.bike.most);
+  for (const start of markPlaces(t0, t1, length, S.spacing)) {
+    const middle = start + length / 2;
+    if (middle < p.t0 || middle >= p.t1) continue;
+    for (const lane of lanes) {
+      const way = lane.direction === "forward" ? 1 : -1;
+      const size = lane.mark === "bus" ? 1 : Math.min(S.bike.most, lane.width / (ROAD_WIDTH_CLASSES.slotWidth / 2));
+      const half = (lane.mark === "bus" ? S.bus.stroke : S.bike.stroke * size) / 2;
+      const vertex = (x: number, y: number) => {
+        const t = middle + way * y;
+        const o = lane.offset + way * x;
+        const c = f.frame(t);
+        return mesh.vertex(c.x + c.nx * o, pieceHeight(f, p, t, o) + lift, c.z + c.nz * o, white);
+      };
+      for (const [x0, y0, x1, y1] of markStrokes[lane.mark]) {
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        const nx = (-(y1 - y0) / len) * half;
+        const ny = ((x1 - x0) / len) * half;
+        const [ax, ay, bx, by] = [x0 * size, y0 * size, x1 * size, y1 * size];
+        mesh.quad(vertex(ax - nx, ay - ny), vertex(bx - nx, by - ny), vertex(bx + nx, by + ny), vertex(ax + nx, ay + ny));
+      }
+    }
+  }
+}
+
+/**
+ * The raised kerb `strip` of a protected bike lane on piece `p` (M6-02): `kerbHeight` over the surface with a face
+ * each side, between `from` and `to` along the segment, and an end where it stops there.
+ */
+function bikeKerbPiece(mesh: Mesh, f: SegPath, p: Piece, strip: { from: number; to: number }, from: number, to: number): void {
+  const lo = Math.max(p.t0, from);
+  const hi = Math.min(p.t1, to);
+  if (hi - lo <= 1e-3) return;
+  const { kerb } = walkColours();
+  const h = ROADS.sidewalks.kerbHeight;
+  const vertex = (t: number, o: number, up: number, n: readonly [number, number, number]) => {
+    const c = f.frame(t);
+    return lit(mesh, c.x + c.nx * o, pieceHeight(f, p, t, o) + up, c.z + c.nz * o, kerb, n);
+  };
+  const c = f.frame((lo + hi) / 2);
+  face(mesh, vertex(lo, strip.from, h, upright3), vertex(hi, strip.from, h, upright3), vertex(hi, strip.to, h, upright3), vertex(lo, strip.to, h, upright3), upright3);
+  for (const [o, side] of [[strip.from, -1], [strip.to, 1]] as const) {
+    const n: [number, number, number] = [c.nx * side, 0, c.nz * side];
+    face(mesh, vertex(lo, o, 0, n), vertex(hi, o, 0, n), vertex(hi, o, h, n), vertex(lo, o, h, n), n);
+  }
+  for (const [t, way, end] of [[lo, -1, lo === from], [hi, 1, hi === to]] as const) {
+    if (!end) continue;
+    const e = f.frame(t);
+    const n: [number, number, number] = [e.dx * way, 0, e.dz * way];
+    face(mesh, vertex(t, strip.from, 0, n), vertex(t, strip.to, 0, n), vertex(t, strip.to, h, n), vertex(t, strip.from, h, n), n);
+  }
+}
+
+/**
  * One-way arrows in every lane, pointing from node A to node B. An arrow
  * belongs to the piece its tail is on. The sim gives one-ways no direction
  * of their own until issue 12, so A to B is the direction.
@@ -5179,16 +5360,10 @@ function yieldTeeth(mesh: Mesh, f: SegPath, p: Piece, at: number, towardB: boole
 function arrows(mesh: Mesh, f: SegPath, p: Piece, t0: number, t1: number): void {
   const m = ROADS.markings;
   const length = m.arrowShaft.length + m.arrowHead.length;
-  const usable = t1 - t0 - length;
-  if (usable < 2) return;
   const white = linearRgb(m.white);
   const lanes = laneCentres(f.type);
   const lift = ROADS.markingLift;
-  // Arrows sit at fixed places along the usable stretch, centred in it when only one fits.
-  const count = Math.max(1, Math.floor(usable / m.arrowSpacing) + 1);
-  const first = t0 + (usable - (count - 1) * m.arrowSpacing) / 2;
-  for (let n = 0; n < count; n++) {
-    const tail = first + n * m.arrowSpacing;
+  for (const tail of markPlaces(t0, t1, length, m.arrowSpacing)) {
     if (tail < p.t0 || tail >= p.t1) continue;
     for (const { offset: o } of lanes) {
       const neck = tail + m.arrowShaft.length;
