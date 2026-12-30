@@ -2505,7 +2505,7 @@ The tab's memory in the city band after the tour of all three bands, the page's 
 
 The M0 to M5.6 walkthroughs passed on WebGL 2 on the close-out's pull request, and on WebGPU in the nightly run on `main` on 29 December (9916d8b).
 
-The whole look lab was drawn on WebGL 2 at every preset. On software WebGPU every scene was drawn at Low, and the factory yard, the roundabout, the interchange and downtown at Balanced and High. The factory yard shows the trailers, containers and steam of M5.7-16. The pictures are on [look lab, M5.7](https://claude.ai/artifact/PshKTEomsENyF94mEbhhxC), for the project owner to approve.
+The whole look lab was drawn on WebGL 2 at every preset. On software WebGPU every scene was drawn at Low, and the factory yard, the roundabout, the interchange and downtown at Balanced and High. The factory yard shows the trailers, containers and steam of M5.7-16. The project owner approved the pictures on 30 December 2026: [look lab, M5.7](https://claude.ai/artifact/PshKTEomsENyF94mEbhhxC).
 
 ### M6 Public transport: buses
 
