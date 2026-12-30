@@ -98,6 +98,7 @@ import { NETWORKS_ALL, roadIndexOf, segmentsInBox } from "./roads/spatial";
 import { landmarkSlots } from "./buildings/landmarks";
 import { isPlanJournal, planUndoProblem, undoPlanJournal, type PlanJournal } from "./plans/journal";
 import { builtUndoProblem, isPlanBuilt, undoBuilt, type PlanBuilt } from "./plans/build";
+import { checkStopRow, restoreStops, type StopRow } from "./transit/stops";
 
 /** What one applied road command needs to be taken back. Plain data. */
 export interface UndoRecord {
@@ -149,6 +150,12 @@ export interface UndoRecord {
    * items back.
    */
   built?: PlanBuilt;
+  /**
+   * For a road command that removed bus stops (M6-03): each as it stood
+   * before, ascending by id (transit/stops.ts `followStops`). Its undo puts
+   * them back with their ids, which no new stop takes meanwhile.
+   */
+  stops?: StopRow[];
 }
 
 /** The command type whose records hold a plan's built items. */
@@ -376,6 +383,8 @@ export function applyUndo(state: SimState, indices: readonly number[]): void {
       reverseOps(state.roads, record.ops);
       if (zones) restoreZones(state, record.zones);
       if (record.built) state.plans = undoBuilt(state.plans, record.built);
+      // Its road is back, so the stops it took come back with their ids (M6-03).
+      if (record.stops) restoreStops(state, record.stops);
     }
   }
   const gone = new Set(indices);
@@ -864,6 +873,21 @@ export function checkUndoHistory(value: unknown): string | null {
       !isRecordZones(record)
     ) {
       return `record ${i} is malformed`;
+    }
+    const stops = record["stops"];
+    if (stops !== undefined) {
+      if (!Array.isArray(stops) || record["type"] === ZONE_CELLS || PLAN_TYPES.has(record["type"] as string)) return `record ${i} keeps stops it cannot`;
+      for (const row of stops) {
+        const problem = checkStopRow(row);
+        if (problem !== null) return `record ${i}: ${problem}`;
+      }
+    }
+  }
+  const ids = new Set<number>();
+  for (const record of value as UndoRecord[]) {
+    for (const row of record.stops ?? []) {
+      if (ids.has(row.id)) return `two records keep stop ${row.id}`;
+      ids.add(row.id);
     }
   }
   return null;

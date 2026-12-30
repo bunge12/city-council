@@ -52,6 +52,7 @@ function preview(patch: Partial<PlanPreview> = {}): PlanPreview {
     upkeepChange: 4_200,
     chunks: [],
     boxes: [],
+    stops: [],
     ...patch,
   };
 }

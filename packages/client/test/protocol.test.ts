@@ -233,6 +233,22 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(snap?.type === "snapshot" && hashMirrored(snap.state)).toBe(mirrored);
   });
 
+  it("carries the bus stops in a delta when they change, and the mirror stays equal to the host (M6-03)", async () => {
+    const { mirror, run, received } = setup(2026);
+    await mirror.sendCommand("BuildRoad", { from: { x: 4100, z: 4700 }, to: { x: 4700, z: 4700 }, type: "street" });
+    run(300);
+    await expect(mirror.sendCommand("PlaceStop", { x: 4400, z: 4705 })).resolves.toEqual({ ok: true });
+    run(300);
+    const withStops = received.filter((m) => m.type === "delta" && m.stops !== undefined);
+    expect(withStops).toHaveLength(1);
+    expect(mirror.state?.stops.seg.length).toBe(1);
+    expect(mirror.state?.stops.z[0]).toBe(4700);
+    const mirrored = hashMirrored(mirror.state);
+    mirror.requestSnapshot();
+    const snap = received.at(-1);
+    expect(snap?.type === "snapshot" && hashMirrored(snap.state)).toBe(mirrored);
+  });
+
   it("keeps the mirror's statistics and their monthly history equal to the host's across month starts", async () => {
     const { mirror, run, received } = setup();
     await mirror.sendCommand("SetSpeed", { speed: 4 });
@@ -1371,6 +1387,8 @@ describe("snapshot transfer", () => {
       ...Object.values(state.traffic).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
       // The copy of congested times the travel table read (M5-15), when there is one.
       ...(state.travelBasis ? [state.travelBasis.buffer] : []),
+      // The six arrays of the bus stops (M6-03), last in state.
+      ...Object.values(state.stops).map((value) => value.buffer),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);

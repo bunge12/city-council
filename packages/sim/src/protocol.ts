@@ -25,9 +25,10 @@ import type { TrafficDelta } from "./traffic/traffic";
 import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
 import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
+import type { StopState } from "./transit/stops";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 55;
+export const PROTOCOL_VERSION = 56;
 
 // ---- Client to sim ----
 
@@ -311,6 +312,14 @@ export interface DeltaMessage {
    * tells by reference.
    */
   plans?: PlanState;
+  /**
+   * Every bus stop, a copy, when a stop command, or a road command or an
+   * undo that moved or removed a stop, changed them since the last delta
+   * (M6-03, protocol version 56). At most `stops.max` rows, so the whole
+   * table goes rather than the rows that changed. Left out otherwise. The
+   * sim replaces them on every change, so the host tells by reference.
+   */
+  stops?: StopState;
   /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a

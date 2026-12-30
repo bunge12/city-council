@@ -17,6 +17,7 @@ import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
 import { unzonedCells } from "./zoning/cells";
+import { createStops } from "./transit/stops";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -385,6 +386,9 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // held: each kept one is rounded to the new steps. The next landing works
   // them out again.
   59: (old) => ({ ...old, version: 60, traffic: trafficInCoarserSteps(old["traffic"]) }),
+  // Version 61 (M6-03, #1057) adds bus stops, last: a city saved before
+  // holds none, and no undo record keeps any.
+  60: (old) => ({ ...old, version: 61, stops: createStops() }),
 };
 
 /**

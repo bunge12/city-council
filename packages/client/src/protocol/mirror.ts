@@ -88,6 +88,7 @@ import {
   checkBudget,
   checkMilestones,
   checkPlans,
+  checkStops,
   checkTrafficDelta,
   applyTrafficDelta,
   creditLeft,
@@ -1116,6 +1117,11 @@ export class SimMirror {
       this.outOfStep();
       return;
     }
+    // And the bus stops, when they came (M6-03), checked for shape: the roads they stand on come with the same delta.
+    if (delta.stops && checkStops(delta.stops, null, new Set()) !== null) {
+      this.outOfStep();
+      return;
+    }
     // And the traffic, when it changed (M5-13).
     if (delta.traffic && checkTrafficDelta(delta.traffic, delta.tick, state.traffic) !== null) {
       this.outOfStep();
@@ -1199,6 +1205,7 @@ export class SimMirror {
     const grew = delta.milestones !== undefined && delta.milestones.length !== state.milestones.length;
     if (delta.milestones) state.milestones = delta.milestones.slice();
     if (delta.plans) state.plans = delta.plans;
+    if (delta.stops) state.stops = delta.stops;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
     if (delta.traffic) {
       state.traffic = applyTrafficDelta(state.traffic, delta.traffic);
