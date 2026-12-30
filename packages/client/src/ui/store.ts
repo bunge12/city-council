@@ -514,8 +514,8 @@ export interface LineToolHoverReadout {
   y: number;
   preview: LinePreview | null;
   metres: number;
-  /** The first hop no road leads along, or -1. */
-  broken: number;
+  /** The first two stops with no road from the one to the other, the stop a click would add among them, or null. */
+  broken: readonly [number, number] | null;
 }
 
 export const useLineToolHover = create<{ hover: LineToolHoverReadout | null }>(() => ({ hover: null }));
@@ -523,7 +523,7 @@ export const useLineToolHover = create<{ hover: LineToolHoverReadout | null }>((
 export function setLineToolHover(hover: LineToolHoverReadout | null): void {
   const current = useLineToolHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.metres === hover.metres && current.broken === hover.broken && sameLinePreview(current.preview, hover.preview)) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.metres === hover.metres && current.broken?.join() === hover.broken?.join() && sameLinePreview(current.preview, hover.preview)) return;
   useLineToolHover.setState({ hover });
 }
 

@@ -116,7 +116,7 @@ import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
-import { LineRoutes, hopCentreLine, hopsLength, openStops, stopPoint, type LinePoint } from "./tools/line-routes";
+import { LineRoutes, hopCentreLine, openStops, stopPoint, type LineLength, type LinePoint } from "./tools/line-routes";
 import { lineHex } from "./ui/line-rows";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
@@ -2058,8 +2058,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     return draft;
   };
-  /** The metres of `line` one way, or once round a loop, and its first hop with no road, or -1. */
-  const lineLength = (line: DrawnLine | null): { metres: number; broken: number } => (line ? hopsLength(lineRoutes.out(line.points, line.loop)) : { metres: 0, broken: -1 });
+  /** The length of the draft as it stands, and the first two stops with no road between them once the stop under the pointer is added. */
+  const draftLength = (drawn: DrawnLine | null): LineLength => {
+    const ui = useUi.getState();
+    if (!drawn || !ui.lineDraft) return { metres: 0, broken: null };
+    const now = drawnLine(ui.lineDraft.stops, ui.lineDraft.loop, drawn.colour, 0, ui.linePlacing);
+    return { metres: lineRoutes.measure(now.points, now.loop).metres, broken: lineRoutes.measure(drawn.points, drawn.loop).broken };
+  };
   // The bus stop under the pointer with no tool on, looked for again only when the pointer, the camera or the city changes.
   let stopHoverKey = "";
   let stopHovered = -1;
@@ -3047,7 +3052,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     setStopToolHover(stopTool.active() && stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
     // The bus lines: the one being drawn, those sent and the one selected in the panel.
     const lineDrawn = showLines(lineNow);
-    setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...lineLength(lineDrawn) } : null);
+    setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...draftLength(lineDrawn) } : null);
     document.body.dataset["linePreview"] = lineNow?.does ?? "";
     // The interchange tool: the draft open, or the default template's outline under the pointer, and why none fits there.
     const interchangeHover = interchangeTool.active() && cursor ? interchangeTool.hover(cursor.x, cursor.z) : null;

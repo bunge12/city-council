@@ -19,6 +19,12 @@ export interface LinePoint {
 /** One hop of a line, from a stop to the next, or null where no road leads there. */
 export type Hop = PointRoute | null;
 
+/** How long a line is: metres from its first stop to its last, or once round a loop, and the first two stops, counted from 1, with no road from the one to the other, or null. */
+export interface LineLength {
+  metres: number;
+  broken: readonly [number, number] | null;
+}
+
 /** Where stop `id` stands, or null for an id that holds none. */
 export function stopPoint(stops: ReadonlyDeep<StopState>, id: number): LinePoint | null {
   if (!isStop(stops as StopState, id)) return null;
@@ -65,9 +71,21 @@ export class LineRoutes {
     return this.roads();
   }
 
-  /** Whether every hop of `out(points, loop)` is found already, so asking for them costs nothing. */
+  /** Whether every hop `measure(points, loop)` asks for is found already, so it costs nothing. */
   ready(points: readonly LinePoint[], loop: boolean): boolean {
-    return this.roads() === this.keptFor && hopEnds(points, loop).every(([a, b]) => this.kept.has(hopKey(a, b)));
+    if (this.roads() !== this.keptFor) return false;
+    const known = ([a, b]: [LinePoint, LinePoint]) => this.kept.has(hopKey(a, b));
+    return hopEnds(points, loop).every(known) && (loop || hopEnds([...points].reverse(), false).every(known));
+  }
+
+  /** The length of the line through `points`, and its first hop with no road, out before back. */
+  measure(points: readonly LinePoint[], loop: boolean): LineLength {
+    const hops = this.drive(points, loop);
+    const n = points.length;
+    const out = loop ? hops : hops.slice(0, n - 1);
+    const i = hops.indexOf(null);
+    const broken: LineLength["broken"] = i < 0 ? null : i < out.length ? [i + 1, i + 1 === n ? 1 : i + 2] : [2 * n - 1 - i, 2 * n - 2 - i];
+    return { metres: out.reduce((m, h) => m + (h?.distance ?? 0), 0), broken };
   }
 
   /** The quickest way by road from `a` to `b`, or null where there is none. */
@@ -99,11 +117,6 @@ export class LineRoutes {
     const out = this.out(points, loop);
     return loop ? out : [...out, ...this.out([...points].reverse(), false)];
   }
-}
-
-/** The metres of `hops`, and the first of them no road leads along, or -1. */
-export function hopsLength(hops: readonly Hop[]): { metres: number; broken: number } {
-  return { metres: hops.reduce((n, h) => n + (h?.distance ?? 0), 0), broken: hops.indexOf(null) };
 }
 
 /** The points of line `stops`, a list as the sim holds it, with a loop's closing stop left off. Stops that are gone are skipped. */

@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
-import { LINES_BALANCE, LINE_NAME_LENGTH, type CommandResult } from "@city-council/sim";
+import { LINES_BALANCE, LINE_NAME_LENGTH, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
-import { stopPoint } from "../tools/line-routes";
+import { openStops, stopPoint } from "../tools/line-routes";
 import { formatDistance } from "../tools/route-tool";
 import { formatMoneyShort } from "./format";
 import { useServices, useSim } from "./hooks";
@@ -20,7 +20,12 @@ import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 /** Milliseconds a frame the panel gives to routing lines whose lengths are not known. */
 const ROUTING_MS = 6;
 
-type Send = (type: string, payload: unknown) => Promise<CommandResult>;
+/**
+ * Sends a change to the line. `payload` is worked out from the line as the
+ * copy has it once every change sent before has been answered, so two quick
+ * presses are two changes and neither undoes the other.
+ */
+type Send = (type: string, payload: (now: LineRow) => object) => Promise<CommandResult>;
 
 /** A line's name in its opened row, or a field to change it in. */
 function LineName({ line, send }: { line: LineEntry; send: Send }) {
@@ -42,7 +47,7 @@ function LineName({ line, send }: { line: LineEntry; send: Send }) {
   }
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void send("RenameLine", { line: line.id, name: text }).then((r) => {
+    void send("RenameLine", () => ({ name: text })).then((r) => {
       if (r.ok) setEditing(false);
     });
   };
@@ -81,10 +86,15 @@ function LineStops({ line, send }: { line: LineEntry; send: Send }) {
     start.current = null;
   }, [key]);
 
-  const setStops = (open: readonly number[]) => void send("SetLineStops", { line: line.id, stops: stopsToSend(open, line.loop) });
+  const setStops = (change: (open: readonly number[]) => readonly number[]) =>
+    void send("SetLineStops", (now) => {
+      const { stops, loop } = openStops(now.stops);
+      return { stops: stopsToSend(change(stops), loop) };
+    });
   const move = (from: number, to: number) => {
     if (to < 0 || to >= line.open.length || to === from) return;
-    setStops(moved(line.open, from, to));
+    const stop = line.open[from] as number;
+    setStops((open) => (open.includes(stop) ? moved(open, open.indexOf(stop), to) : open));
   };
   const onDown = (e: PointerEvent<HTMLButtonElement>, from: number) => {
     if (e.button !== 0) return;
@@ -157,7 +167,7 @@ function LineStops({ line, send }: { line: LineEntry; send: Send }) {
               aria-label={`Take stop ${i + 1} off the line`}
               title={line.open.length <= 2 ? "A line needs at least two stops" : "Take this stop off the line. The stop stays on its road."}
               disabled={line.open.length <= 2}
-              onClick={() => setStops(line.open.filter((_, k) => k !== i))}
+              onClick={() => setStops((open) => open.filter((s) => s !== stop))}
             >
               ×
             </button>
@@ -171,32 +181,38 @@ function LineStops({ line, send }: { line: LineEntry; send: Send }) {
 
 /** The selected line, opened under its row. */
 function LineDetail({ line }: { line: LineEntry }) {
-  const { sendCommand, lineTool } = useServices();
+  const { mirror, sendCommand, lineTool } = useServices();
   const [note, setNote] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const adding = useUi((s) => s.tool === "line" && s.lineDraft?.line?.id === line.id);
-  const send: Send = async (type, payload) => {
-    const result = await sendCommand(type, payload);
-    setNote(result.ok ? null : result.reason);
-    return result;
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const send: Send = (type, payload) => {
+    const answer = last.current.then(async () => {
+      const lines = mirror.state?.lines as LineState | undefined;
+      const result = await sendCommand(type, { line: line.id, ...(lines ? payload(readLine(lines, line.id)) : {}) });
+      setNote(result.ok ? null : result.reason);
+      return result;
+    });
+    last.current = answer;
+    return answer;
   };
-  const buses = (n: number) => void send("SetLineBuses", { line: line.id, buses: n });
+  const buses = (by: number) => void send("SetLineBuses", (now) => ({ buses: now.buses + by }));
   const most = line.buses >= LINES_BALANCE.mostBuses;
   return (
     <div className="line-detail" id="line-detail">
       <div className="line-buses" role="group" aria-label="Buses">
         <span className="group-label">Buses</span>
-        <button type="button" id="line-bus-less" aria-label="Take a bus off" title={line.buses <= 1 ? "A line runs at least one bus" : "Take a bus off. Nothing is paid back for it."} disabled={line.buses <= 1} onClick={() => buses(line.buses - 1)}>
+        <button type="button" id="line-bus-less" aria-label="Take a bus off" title={line.buses <= 1 ? "A line runs at least one bus" : "Take a bus off. Nothing is paid back for it."} disabled={line.buses <= 1} onClick={() => buses(-1)}>
           −
         </button>
         <output id="line-bus-count">{line.buses}</output>
-        <button type="button" id="line-bus-more" disabled={most} title={most ? `A line runs at most ${LINES_BALANCE.mostBuses} buses` : "Buy a bus for this line"} onClick={() => buses(line.buses + 1)}>
+        <button type="button" id="line-bus-more" disabled={most} title={most ? `A line runs at most ${LINES_BALANCE.mostBuses} buses` : "Buy a bus for this line"} onClick={() => buses(1)}>
           + Add a bus, {formatMoneyShort(LINES_BALANCE.busPrice)}
         </button>
       </div>
       <div className="line-colours" role="group" aria-label="Colour">
         {LINE_COLOURS.map((c, i) => (
-          <button key={c.name} type="button" className="line-colour" data-colour={String(i)} aria-label={c.name} aria-pressed={line.colour === i} title={c.name} style={{ background: lineCss(i) }} onClick={() => line.colour !== i && void send("SetLineColour", { line: line.id, colour: i })} />
+          <button key={c.name} type="button" className="line-colour" data-colour={String(i)} aria-label={c.name} aria-pressed={line.colour === i} title={c.name} style={{ background: lineCss(i) }} onClick={() => line.colour !== i && void send("SetLineColour", () => ({ colour: i }))} />
         ))}
       </div>
       <LineStops line={line} send={send} />
@@ -215,7 +231,7 @@ function LineDetail({ line }: { line: LineEntry }) {
         <div className="line-confirm" role="alertdialog" aria-label={`Delete ${line.name}?`}>
           <p>Delete {line.name}? Its buses are not paid back, and this can’t be undone. Its stops stay.</p>
           <div className="actions">
-            <button type="button" id="line-delete-yes" className="danger" onClick={() => void send("DeleteLine", { line: line.id })}>
+            <button type="button" id="line-delete-yes" className="danger" onClick={() => void send("DeleteLine", () => ({}))}>
               Delete the line
             </button>
             <button type="button" id="line-delete-no" autoFocus onClick={() => setAsking(false)}>
@@ -236,7 +252,7 @@ function LineDetail({ line }: { line: LineEntry }) {
 /** One line in the list. */
 function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
   const why = whyNotRunning(line);
-  const broken = why === null ? brokenText(line) : null;
+  const broken = why === null ? brokenText(line.broken) : null;
   return (
     <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))}>
       <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>

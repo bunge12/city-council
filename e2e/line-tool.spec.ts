@@ -212,6 +212,13 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
     await advance(page);
     await expect(page.locator("#line-bus-count")).toHaveText("2");
     await expect(row(0)).toHaveAttribute("data-buses", "2");
+    // Two presses before the sim answers are two buses.
+    await page.locator("#line-bus-more").click();
+    await page.locator("#line-bus-more").click();
+    await expect.poll(async () => (await advance(page), (await lines(page))[0]?.buses)).toBe(4);
+    await page.locator("#line-bus-less").click();
+    await page.locator("#line-bus-less").click();
+    await expect.poll(async () => (await advance(page), (await lines(page))[0]?.buses)).toBe(2);
     await page.locator("#line-bus-less").click();
     await advance(page);
     await expect(page.locator("#line-bus-count")).toHaveText("1");

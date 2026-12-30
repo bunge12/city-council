@@ -15,7 +15,7 @@ import {
   type SimState,
 } from "@city-council/sim";
 import { segPath, type RoadNet } from "../src/render/road-geometry";
-import { LineRoutes, hopCentreLine, hopsLength, linePoints, openStops } from "../src/tools/line-routes";
+import { LineRoutes, hopCentreLine, linePoints, openStops } from "../src/tools/line-routes";
 import { INITIAL_LINE_TOOL, LineToolController, TOO_FEW_STOPS, clickOnStop, draftColour, nearestStop, type LineHover, type LineToolState } from "../src/tools/line-tool";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
 import { LINE_COLOURS, brokenText, dropIndex, lineEntries, lineFigures, lineToolLines, moved, stopsToSend, whyNotRunning } from "../src/ui/line-rows";
@@ -98,7 +98,7 @@ describe("the way a line runs", () => {
     const routes = routesOf(state);
     const at = (...stops: number[]) => linePoints(state, stops);
     // North to east: half of one side and half of the next.
-    expect(hopsLength(routes.out(at(0, 1).points, false)).metres).toBeCloseTo(120 + 100, 0);
+    expect(routes.measure(at(0, 1).points, false).metres).toBeCloseTo(120 + 100, 0);
     // East to south with the one-way, and back the long way round.
     const [there, back] = routes.drive(at(1, 2).points, false);
     expect(there?.distance).toBeCloseTo(100 + 120, 0);
@@ -107,7 +107,7 @@ describe("the way a line runs", () => {
     const loop = at(0, 1, 2, 3, 0);
     expect(loop).toMatchObject({ loop: true });
     expect(loop.points).toHaveLength(4);
-    expect(hopsLength(routes.out(loop.points, true)).metres).toBeCloseTo(2 * 240 + 2 * 200, 0);
+    expect(routes.measure(loop.points, true).metres).toBeCloseTo(2 * 240 + 2 * 200, 0);
     expect(routes.drive(loop.points, true)).toHaveLength(4);
   });
 
@@ -139,11 +139,11 @@ describe("the way a line runs", () => {
     let version = 0;
     const routes = routesOf(state, () => version);
     const { points } = linePoints(state, [0, 1, 4]);
-    expect(hopsLength(routes.out(points, false))).toMatchObject({ broken: 1 });
+    expect(routes.measure(points, false).broken).toEqual([2, 3]);
     must(state, "BuildRoad", { from: { x: 4440, z: 4500 }, to: { x: 4560, z: 4500 }, type: "street" });
-    expect(hopsLength(routes.out(points, false)).broken).toBe(1);
+    expect(routes.measure(points, false).broken).toEqual([2, 3]);
     version++;
-    expect(hopsLength(routes.out(points, false)).broken).toBe(-1);
+    expect(routes.measure(points, false).broken).toBeNull();
   });
 });
 
@@ -290,6 +290,47 @@ describe("the line tool", () => {
     expect(t.ui()).toMatchObject({ tool: null, lineDraft: null });
   });
 
+  it("takes in a change made to the line while stops are being added, keeping the ones added", async () => {
+    const state = block();
+    must(state, "CreateLine", { stops: [0, 1, 2] });
+    const t = toolOn(state);
+    t.tool.edit(0);
+    t.tool.click(over(3));
+    // In the panel: stop 1 taken off and the rest turned round.
+    must(state, "SetLineStops", { line: 0, stops: [2, 0] });
+    t.tool.refresh();
+    expect(t.ui().lineDraft?.stops).toEqual([2, 0, 3]);
+    t.tool.finish();
+    await t.flush();
+    expect(lineRows(state.lines)[0]?.stops).toEqual([2, 0, 3]);
+  });
+
+  it("gives a refused draft back without a stop that went while it was out", async () => {
+    const state = block();
+    const t = toolOn(state);
+    t.tool.toggle();
+    for (const id of [0, 1, 2]) t.tool.click(over(id));
+    t.tool.finish();
+    must(state, "RemoveStop", { stop: 1 });
+    await t.flush();
+    expect(t.ui().lineDraft?.stops).toEqual([0, 2]);
+    expect(t.ui().lineNote).toBe("A stop on the line was removed");
+  });
+
+  it("waits for another Enter when a stop is clicked after one", async () => {
+    const state = block();
+    must(state, "RemoveStop", { stop: 1 });
+    const t = toolOn(state);
+    t.tool.toggle();
+    t.tool.click(over(0));
+    t.tool.click(on(4440, 4600));
+    t.tool.finish();
+    t.tool.click(over(2));
+    await t.flush();
+    expect(t.sent).toEqual(["PlaceStop"]);
+    expect(t.ui().lineDraft?.stops).toEqual([0, 1, 2]);
+  });
+
   it("takes a stop that is removed out of the draft", () => {
     const state = block();
     const t = toolOn(state);
@@ -317,7 +358,7 @@ describe("the line tool", () => {
     must(state, "SetLineColour", { line: 0, colour: 5 });
     const draft = { stops: [1, 2], loop: false, line: null, finishing: false };
     expect(draftColour(state.lines, draft)).toBe(leastUsedColour(state.lines));
-    expect(draftColour(state.lines, { ...draft, line: { id: 0, made: state.lines.made[0] ?? 0 } })).toBe(5);
+    expect(draftColour(state.lines, { ...draft, line: { id: 0, made: state.lines.made[0] ?? 0, base: [0, 1] } })).toBe(5);
   });
 
   it("finds the nearest stop within reach", () => {
@@ -378,10 +419,19 @@ describe("the line panel", () => {
     expect([metres(third), third.whole]).toEqual([[220, 220], false]);
   });
 
-  it("names the hop with no road, a loop's last back to its first", () => {
-    expect(brokenText({ open: [4, 5, 6], broken: 1 })).toBe("No road leads from stop 2 to stop 3");
-    expect(brokenText({ open: [4, 5, 6], broken: 2 })).toBe("No road leads from stop 3 to stop 1");
-    expect(brokenText({ open: [4, 5, 6], broken: -1 })).toBeNull();
+  it("names the two stops with no road between them, a loop's last back to its first, and one way only", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state);
+    fundCity(state, 1_000_000_000);
+    must(state, "BuildRoad", { from: { x: 4200, z: 4500 }, to: { x: 4600, z: 4500 }, type: "oneWay" });
+    for (const x of [4240, 4400, 4560]) must(state, "PlaceStop", { x, z: 4500 });
+    const routes = routesOf(state);
+    const broken = (points: ReturnType<typeof linePoints>) => brokenText(routes.measure(points.points, points.loop).broken);
+    // Out along the one-way, and no way back from the last stop.
+    expect(broken(linePoints(state, [0, 1, 2]))).toBe("No road leads from stop 3 to stop 2");
+    expect(broken(linePoints(state, [0, 1, 2, 0]))).toBe("No road leads from stop 3 to stop 1");
+    expect(broken(linePoints(state, [1, 0]))).toBe("No road leads from stop 1 to stop 2");
+    expect(broken(linePoints(state, [0]))).toBeNull();
   });
 
   it("moves a stop where it is dropped, and closes a loop on the stop that is first then", () => {
@@ -396,11 +446,11 @@ describe("the line panel", () => {
 
   it("says in the tool's readout what a click does and what is drawn", () => {
     const draft = { stops: [1, 2], loop: false, line: null, finishing: false };
-    expect(lineToolLines(null, 0, -1, { does: "add", stop: 3, place: null, reason: null })).toMatchObject({ title: "Start a bus line here", detail: "" });
-    expect(lineToolLines(draft, 1234, -1, { does: "close", stop: 1, place: null, reason: null })).toMatchObject({ title: "Close the loop", reason: null });
-    const lines = lineToolLines(draft, 1234, -1, { does: "add", stop: 3, place: null, reason: null });
+    expect(lineToolLines(null, 0, null, { does: "add", stop: 3, place: null, reason: null })).toMatchObject({ title: "Start a bus line here", detail: "" });
+    expect(lineToolLines(draft, 1234, null, { does: "close", stop: 1, place: null, reason: null })).toMatchObject({ title: "Close the loop", reason: null });
+    const lines = lineToolLines(draft, 1234, null, { does: "add", stop: 3, place: null, reason: null });
     expect(lines.title).toBe("Add stop 3");
     expect(lines.detail).toMatch(/^2 stops · 1\.23 km · Enter makes the line, first bus \$/);
-    expect(lineToolLines(draft, 500, 0, null).reason).toBe("No road leads from stop 1 to stop 2");
+    expect(lineToolLines(draft, 500, [1, 2], null).reason).toBe("No road leads from stop 1 to stop 2");
   });
 });

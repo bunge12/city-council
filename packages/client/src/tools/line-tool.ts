@@ -30,8 +30,8 @@ export interface LineDraft {
   /** Its stops in order, a loop's first given once: a stop's id, or `-id` of the one being placed. */
   stops: readonly number[];
   loop: boolean;
-  /** The line it changes and the log entry that made it, or null for a new one. */
-  line: { id: number; made: number } | null;
+  /** The line it changes, the log entry that made it, and the line's list as the draft last took it in, or null for a new one. */
+  line: { id: number; made: number; base: readonly number[] } | null;
   /** Enter was pressed while a stop was still being placed: it is sent once that one stands. */
   finishing: boolean;
 }
@@ -166,7 +166,7 @@ export class LineToolController {
     const lines = this.host.city()?.lines as LineState | undefined;
     if (!lines || !isLine(lines, id)) return;
     const row = readLine(lines, id);
-    this.start({ ...EMPTY, ...openStops(row.stops), line: { id, made: row.made } });
+    this.start({ ...EMPTY, ...openStops(row.stops), line: { id, made: row.made, base: row.stops } });
     this.host.started();
   }
 
@@ -224,7 +224,8 @@ export class LineToolController {
       return;
     }
     const s = this.host.get();
-    const draft = s.lineDraft ?? EMPTY;
+    // A click after Enter goes on with the line, so it waits for another Enter.
+    const draft = { ...(s.lineDraft ?? EMPTY), finishing: false };
     if (s.lineDraft === null) this.host.started();
     if (p.does === "close") this.host.set({ lineNote: null, lineDraft: { ...draft, loop: true } });
     else if (p.does === "add") this.host.set({ lineNote: null, lineDraft: { ...draft, stops: [...draft.stops, p.stop] } });
@@ -261,11 +262,20 @@ export class LineToolController {
         return;
       }
       // What was drawn comes back with the reason, unless the player has gone on to something else.
-      if (now.lineDraft === null && (now.tool === "line" || (line && now.tool === null))) this.host.set({ tool: "line", lineDraft: sent.draft, lineNote: result.reason });
+      if (now.lineDraft === null && (now.tool === "line" || (line && now.tool === null))) {
+        this.host.set({ tool: "line", lineDraft: sent.draft, lineNote: result.reason });
+        // The copy may have lost a stop, or the line, while it was out.
+        this.refresh();
+      }
     });
   }
 
-  /** The copy changed: takes stops that are gone out of the draft, and puts away the draft of a line that is. */
+  /**
+   * The copy changed: takes stops that are gone out of the draft, and puts
+   * away the draft of a line that is. A line changed under its own draft, in
+   * the panel or by an undo, is taken in as it stands now, with what the
+   * draft added and without what it took off.
+   */
   refresh(): void {
     const city = this.host.city();
     const draft = this.host.get().lineDraft;
@@ -275,9 +285,18 @@ export class LineToolController {
       this.leave();
       return;
     }
+    const list = draft.line ? readLine(lines, draft.line.id).stops : null;
+    if (draft.line && list && list.join() !== draft.line.base.join()) {
+      const now = openStops(list);
+      const was = openStops(draft.line.base);
+      const kept = now.stops.filter((id) => draft.stops.includes(id) || !was.stops.includes(id));
+      const added = draft.stops.filter((id) => !was.stops.includes(id) && !kept.includes(id) && (id < 0 || isStop(city.stops as StopState, id)));
+      this.host.set({ lineDraft: { stops: [...kept, ...added], loop: now.loop === was.loop ? draft.loop : now.loop, line: { ...draft.line, base: list }, finishing: false } });
+      return;
+    }
     const stops = draft.stops.filter((id) => id < 0 || isStop(city.stops as StopState, id));
     if (stops.length === draft.stops.length) return;
-    this.host.set({ lineNote: "A stop on the line was removed", lineDraft: stops.length === 0 && !draft.line ? null : { ...draft, stops, loop: draft.loop && stops.length > 1 } });
+    this.host.set({ lineNote: "A stop on the line was removed", lineDraft: stops.length === 0 && !draft.line ? null : { ...draft, stops, loop: draft.loop && stops.length > 1, finishing: false } });
   }
 
   private start(draft: LineDraft | null): void {

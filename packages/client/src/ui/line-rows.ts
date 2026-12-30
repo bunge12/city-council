@@ -4,7 +4,7 @@
 // economy.json) and the client holds what each looks like.
 
 import { LINES_BALANCE, lineRows, lineRunning, type LineRow, type LineState } from "@city-council/sim";
-import { closedStops, hopsLength, linePoints, openStops, type LineRoutes } from "../tools/line-routes";
+import { closedStops, linePoints, openStops, type LineLength, type LineRoutes } from "../tools/line-routes";
 import { formatDistance } from "../tools/route-tool";
 import type { LineDraft, LinePreview } from "../tools/line-tool";
 import { formatMoneyShort } from "./format";
@@ -56,19 +56,15 @@ export function inkOn(index: number): string {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** A line as the panel lists it. */
-export interface LineEntry extends LineRow {
+export interface LineEntry extends LineRow, LineLength {
   /** Its stops with a loop's closing one left off. */
   open: number[];
   loop: boolean;
   running: boolean;
-  /** Metres by road from its first stop to its last, or once round a loop, on the client's own route. */
-  metres: number;
-  /** The first hop no road leads along, counted from 0, or -1. */
-  broken: number;
 }
 
 /** A line's length as last worked out, by the log entry that made the line. */
-export type LineLengths = Map<number, { metres: number; broken: number }>;
+export type LineLengths = Map<number, LineLength>;
 
 /**
  * Every line of the city for the panel, by id. The most lines of the most
@@ -83,9 +79,9 @@ export function lineEntries(state: Pick<NonNullable<MirrorState>, "lines" | "sto
   const entries = lineRows(lines).map((row) => {
     const { stops: open, loop } = openStops(row.stops);
     const { points } = linePoints(state, row.stops);
-    if (routes.ready(points, loop) || more()) lengths.set(row.made, hopsLength(routes.out(points, loop)));
+    if (routes.ready(points, loop) || more()) lengths.set(row.made, routes.measure(points, loop));
     else whole = false;
-    return { ...row, open, loop, running: lineRunning(lines, row.id), ...(lengths.get(row.made) ?? { metres: 0, broken: -1 }) };
+    return { ...row, open, loop, running: lineRunning(lines, row.id), ...(lengths.get(row.made) ?? { metres: 0, broken: null }) };
   });
   return { entries, whole };
 }
@@ -96,10 +92,9 @@ export function whyNotRunning(line: Pick<LineEntry, "open" | "running">): string
   return line.open.length === 0 ? "Not running: it has no stops left" : "Not running: it has one stop left";
 }
 
-/** The hop of `line` no road leads along, in words, or null. */
-export function brokenText(line: Pick<LineEntry, "open" | "broken">): string | null {
-  if (line.broken < 0) return null;
-  return `No road leads from stop ${line.broken + 1} to stop ${line.broken + 1 >= line.open.length ? 1 : line.broken + 2}`;
+/** The two stops no road joins, in words, or null. */
+export function brokenText(broken: LineLength["broken"]): string | null {
+  return broken === null ? null : `No road leads from stop ${broken[0]} to stop ${broken[1]}`;
 }
 
 /** A line's figures on one row: its stops, length, buses and wait. The wait is a dash until the sim works one out (M6-08). */
@@ -130,7 +125,7 @@ export function dropIndex(middles: readonly number[], from: number, y: number): 
 }
 
 /** The line tool's readout: what a click does, what is drawn so far, and why not. */
-export function lineToolLines(draft: LineDraft | null, metres: number, broken: number, p: LinePreview | null): { title: string; detail: string; reason: string | null } {
+export function lineToolLines(draft: LineDraft | null, metres: number, broken: LineLength["broken"], p: LinePreview | null): { title: string; detail: string; reason: string | null } {
   const count = draft?.stops.length ?? 0;
   const enter = draft?.line ? "Enter saves it" : `Enter makes the line, first bus ${formatMoneyShort(LINES_BALANCE.busPrice)}`;
   const drawn = count === 0 ? "" : `${plural(count, "stop", "stops")}${draft?.loop ? ", loop" : ""} · ${formatDistance(metres)}${count > 1 ? ` · ${enter}` : ""}`;
@@ -139,7 +134,7 @@ export function lineToolLines(draft: LineDraft | null, metres: number, broken: n
   if (p?.does === "add") title = count === 0 ? "Start a bus line here" : `Add stop ${next}`;
   else if (p?.does === "close") title = "Close the loop";
   else if (p?.does === "place") title = `${count === 0 ? "Place the first stop" : `Place stop ${next}`} · ${formatMoneyShort(p.place?.price ?? 0)}`;
-  const reason = p?.reason ?? (broken >= 0 && draft ? brokenText({ open: [...draft.stops], broken }) : null);
+  const reason = p?.reason ?? brokenText(broken);
   if (title === "" && reason !== null) title = "New bus line";
   return { title, detail: drawn, reason };
 }
