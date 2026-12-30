@@ -4,6 +4,7 @@
 // UI store. Also the ray pick that finds a building by the box it is drawn
 // as.
 import { describe, expect, it } from "vitest";
+import { stopLinesText } from "../src/ui/StopReadout";
 import { Scene } from "three/webgpu";
 import {
   BUILDINGS_BALANCE,
@@ -19,6 +20,8 @@ import {
   generateTerrain,
   heightAt,
   isBuilding,
+  isStop,
+  stopCount,
   segmentEnds,
   segmentTypeId,
   step,
@@ -35,9 +38,11 @@ import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
 import { createBuildingLayer } from "../src/render/building-meshes";
 import { rayBoxDistance } from "../src/render/building-pick";
-import { BULLDOZE_TARGETS, BulldozeToolController, PICK_ORDER, INITIAL_BULLDOZE_TOOL, type BulldozeKind, type BulldozeToolState } from "../src/tools/bulldoze-tool";
+import { BULLDOZE_TARGETS, BulldozeToolController, STOP_IN_PLAN, PICK_ORDER, INITIAL_BULLDOZE_TOOL, type BulldozeKind, type BulldozeToolState } from "../src/tools/bulldoze-tool";
+import type { PlanSink } from "../src/tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
 import { NORTH_AMERICAN } from "../src/theme/north-american";
+import { bulldozeTitle } from "../src/ui/BulldozeTag";
 import { bulldozeLines } from "../src/ui/price-lines";
 
 const SEED = 2026;
@@ -69,7 +74,7 @@ function houseCity(): SimState {
   return state;
 }
 
-function setup(state: SimState) {
+function setup(state: SimState, plan?: PlanSink) {
   const { client, host: hostEnd } = memoryTransportPair();
   let now = 0;
   const host = new SimHost(state, hostEnd, () => now);
@@ -86,6 +91,7 @@ function setup(state: SimState) {
       sent.push({ type, payload });
       return mirror.sendCommandSettled(type, payload);
     },
+    ...(plan ? { plan } : {}),
   });
   const tick = () => {
     for (let t = 0; t < 100; t += PUMP_INTERVAL_MS) {
@@ -147,10 +153,11 @@ const pickerOf =
     decks ? (kind === "road" ? (under.deck ?? NONE) : NONE) : kind === "road" ? (under.road ?? under.deck ?? NONE) : (under[kind] ?? NONE);
 
 describe("the target kinds", () => {
-  it("pick a raised road's deck, then buildings, then roads", () => {
-    expect(BULLDOZE_TARGETS.map((t) => t.id)).toEqual(["building", "road"]);
+  it("pick a raised road's deck, then bus stops, then buildings, then roads", () => {
+    expect(BULLDOZE_TARGETS.map((t) => t.id)).toEqual(["building", "road", "stop"]);
     expect(PICK_ORDER).toEqual([
       { kind: "road", decks: true },
+      { kind: "stop", decks: false },
       { kind: "building", decks: false },
       { kind: "road", decks: false },
     ]);
@@ -525,6 +532,117 @@ describe("BulldozeToolController", () => {
     expect(tool.escape()).toBe(true);
     expect(ui().tool).toBeNull();
     expect(tool.escape()).toBe(false);
+  });
+});
+
+describe("bus stops (M6-05)", () => {
+  /** The street of houses with a stop near each end of it, ids 0 and 1. */
+  const stopCity = () => {
+    const state = houseCity();
+    const seq = { n: 100 };
+    fundCity(state, 1_000_000_000);
+    run(state, "PlaceStop", { x: 4230, z: 4600 }, seq);
+    run(state, "PlaceStop", { x: 4350, z: 4600 }, seq);
+    return state;
+  };
+
+  it("wins over the house behind it and the street under it, but not over a deck", () => {
+    const { tool, copy } = setup(stopCity());
+    tool.toggle();
+    const house = housesWestToEast(copy())[0] ?? NONE;
+    const road = street(copy());
+    expect(tool.pick(pickerOf({ stop: 0, building: house, road }))).toEqual({ kind: "stop", id: 0 });
+    expect(tool.pick(pickerOf({ stop: 0, deck: road }))).toEqual({ kind: "road", id: road });
+  });
+
+  it("goes with a click, for nothing and with no undo", async () => {
+    const { tool, apply, sent, copy, sim } = setup(stopCity());
+    tool.toggle();
+    expect(tool.preview({ kind: "stop", id: 1 })).toMatchObject({ kind: "stop", ok: true, cost: 0, undoable: false, stops: [1], buildings: [], segments: [] });
+    const records = sim.undo.length;
+    tool.click({ kind: "stop", id: 1 });
+    // Until the sim answers, the stop is spoken for.
+    expect(tool.pick(pickerOf({ stop: 1 }))).toBeNull();
+    await apply();
+    expect(sent).toEqual([{ type: "RemoveStop", payload: { stop: 1 } }]);
+    expect([isStop(copy().stops, 0), isStop(copy().stops, 1)]).toEqual([true, false]);
+    expect(sim.logSpent.at(-1)).toBe(0);
+    expect(sim.undo).toHaveLength(records);
+    expect(tool.preview({ kind: "stop", id: 1 })).toBeNull();
+  });
+
+  it("collects stops alone in a drag that starts on one", async () => {
+    const { tool, apply, sent, copy } = setup(stopCity());
+    tool.toggle();
+    tool.dragStart();
+    tool.dragOver({ kind: "stop", id: 0 });
+    tool.dragOver({ kind: "building", id: housesWestToEast(copy())[1] ?? NONE });
+    tool.dragOver({ kind: "stop", id: 1 });
+    tool.dragOver({ kind: "stop", id: 0 });
+    expect(tool.preview(null)).toMatchObject({ kind: "stop", ids: [0, 1], stops: [0, 1], split: false });
+    tool.dragEnd();
+    await apply();
+    expect(sent).toEqual([
+      { type: "RemoveStop", payload: { stop: 0 } },
+      { type: "RemoveStop", payload: { stop: 1 } },
+    ]);
+    expect(stopCount(copy().stops)).toBe(0);
+  });
+
+  it("is counted with the road it stands on, and spoken for once the road is sent", async () => {
+    const { tool, apply, copy } = setup(stopCity());
+    tool.toggle();
+    const road = copy().stops.seg[0] ?? NONE;
+    const on = [0, 1].filter((id) => copy().stops.seg[id] === road);
+    expect(tool.preview({ kind: "road", id: road })).toMatchObject({ kind: "road", ok: true, undoable: true, stops: on });
+    tool.click({ kind: "road", id: road });
+    expect(tool.pick(pickerOf({ stop: 0 }))).toBeNull();
+    await apply();
+    expect(isStop(copy().stops, 0)).toBe(false);
+  });
+
+  it("is refused with the Plan switch on, since a plan cannot hold one, while a road still goes to the plan", () => {
+    const drafted: unknown[] = [];
+    const { tool, sent, copy, ui } = setup(stopCity(), {
+      planning: () => true,
+      draft: (items) => {
+        drafted.push(...items);
+        return Promise.resolve({ ok: true });
+      },
+    } as PlanSink);
+    tool.toggle();
+    expect(tool.preview({ kind: "stop", id: 0 })).toMatchObject({ ok: false, reason: STOP_IN_PLAN, stops: [] });
+    tool.click({ kind: "stop", id: 0 });
+    expect(ui().bulldozeNote).toBe(STOP_IN_PLAN);
+    tool.dragStart();
+    tool.dragOver({ kind: "stop", id: 0 });
+    tool.dragEnd();
+    expect([sent, drafted]).toEqual([[], []]);
+    tool.click({ kind: "road", id: street(copy()) });
+    expect(sent).toEqual([]);
+    expect(drafted).toHaveLength(1);
+  });
+
+  it("names the lines that call at a stop", () => {
+    const state = stopCity();
+    run(state, "CreateLine", { stops: [0, 1], name: "Mill Road" }, { n: 200 });
+    const { tool } = setup(state);
+    tool.toggle();
+    const p = tool.preview({ kind: "stop", id: 0 });
+    expect(p?.stopLines).toEqual(["Mill Road"]);
+    expect(stopLinesText(p?.stopLines ?? [])).toBe("Lines: Mill Road");
+    expect(stopLinesText([])).toBe("No bus line stops here yet");
+    expect(tool.preview({ kind: "building", id: housesWestToEast(state)[0] ?? NONE })?.stopLines).toEqual([]);
+  });
+
+  it("reads as a stop on the tag, with no price", () => {
+    const { tool } = setup(stopCity());
+    tool.toggle();
+    const p = tool.preview({ kind: "stop", id: 0 });
+    if (!p) throw new Error("no preview");
+    expect(bulldozeTitle(p)).toBe("Bulldoze this bus stop");
+    expect(bulldozeLines(p)).toEqual([]);
+    expect(bulldozeTitle({ ...p, ids: [0, 1, 2] })).toBe("Bulldoze 3 bus stops");
   });
 });
 

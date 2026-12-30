@@ -12,9 +12,11 @@ export const CUE_FOR_COMMAND: Readonly<Record<string, Cue>> = {
   UpgradeRoad: "road",
   BuildPlan: "road",
   SetJunction: "road",
+  PlaceStop: "road",
   ZoneCells: "zone",
   BulldozeRoad: "bulldoze",
   BulldozeBuilding: "bulldoze",
+  RemoveStop: "bulldoze",
   Undo: "undo",
 };
 

@@ -19,6 +19,7 @@ import type { InterchangeToolController } from "../tools/interchange-tool";
 import type { RoundaboutToolController } from "../tools/roundabout-tool";
 import type { JunctionToolController } from "../tools/junction-tool";
 import type { LandmarkToolController } from "../tools/landmark-tool";
+import type { StopToolController } from "../tools/stop-tool";
 import type { PlanDrafter } from "../tools/plan-mode";
 
 /** What a download wrote, for the page and Playwright. */
@@ -61,6 +62,8 @@ export interface AppServices {
   zoneTool: ZoneToolController;
   /** The landmark tool's input handling (M4-17). Its state is in the UI store too. */
   landmarkTool: LandmarkToolController;
+  /** The bus stop tool's input handling (M6-05). Its state is in the UI store too. */
+  stopTool: StopToolController;
   /** The interchange tool's input handling (M5.6-13). Its state is in the UI store too. */
   interchangeTool: InterchangeToolController;
   /** The roundabout tool's input handling (M5.6-16). Its state is in the UI store too. */

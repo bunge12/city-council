@@ -23,10 +23,10 @@ The player places a stop with a click and removes it with the bulldozer. See "Re
 
 ## Done when
 
-- [ ] `bulldozer.spec.ts` gains a test that removes a stop by click and three by drag, one that a stop in front of a house is picked first, and one that bulldozes a road with a stop on it and undoes it
-- [ ] An e2e test places stops on a street, an avenue and a one-way, and is refused on a highway, a ring and a bridge
-- [ ] Stops on the scale town at each preset stay inside the frame budgets
-- [ ] Browser evidence: pictures of a stop at each preset, the ghost, the readout and the bulldozer's tag, on an artifact linked from the pull request
+- [x] `bulldozer.spec.ts` gains a test that removes a stop by click and three by drag, one that a stop in front of a house is picked first, and one that bulldozes a road with a stop on it and undoes it
+- [x] An e2e test places stops on a street, an avenue and a one-way, and is refused on a highway, a ring and a bridge
+- [x] Stops on the scale town at each preset stay inside the frame budgets
+- [x] Browser evidence: pictures of a stop at each preset, the ghost, the readout and the bulldozer's tag, on an artifact linked from the pull request
 
 ## Notes
 

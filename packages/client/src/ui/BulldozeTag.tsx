@@ -2,6 +2,7 @@ import type { BulldozePreview } from "../tools/bulldoze-tool";
 import { buildingLines, useName } from "./BuildingReadout";
 import { formatClears, formatMoneyShort } from "./format";
 import { bulldozeLines, type PriceLine } from "./price-lines";
+import { stopLinesText } from "./StopReadout";
 import { useBulldozeHover } from "./store";
 
 /** Gap between the tag and the point it stands over, CSS pixels. */
@@ -20,6 +21,7 @@ export function bulldozeTitle(p: BulldozePreview): string {
     if (n === 1) return part ? "Bulldoze this stretch of road" : "Bulldoze this road";
     return `Bulldoze ${plural(n, "road", "road segments")}`;
   }
+  if (p.kind === "stop") return n === 1 ? "Bulldoze this bus stop" : `Bulldoze ${plural(n, "bus stop", "bus stops")}`;
   if (n === 1 && p.building) return buildingLines(p.building, { people: p.residents }).title;
   return `Bulldoze ${plural(n, "building", "buildings")}`;
 }
@@ -27,7 +29,8 @@ export function bulldozeTitle(p: BulldozePreview): string {
 /**
  * The bulldozer's price tag (issue 116), above whatever the pointer picked:
  * what a click removes, what it costs, and for a building that it cannot be
- * undone. A road lists the buildings that go with it. The price comes from
+ * undone. A road lists the buildings and the bus stops that go with it, and
+ * a bus stop its lines (M6-05). The price comes from
  * the target's plan, never from arithmetic here, part by part, then the
  * total (M4-16, price-lines.ts). When the treasury cannot pay, the price
  * stays, in the warning colour, with the sim's reason. The numbers are on
@@ -62,6 +65,7 @@ export function BulldozeTag() {
       data-refund={String(p.refund)}
       data-split={String(p.split)}
       data-buildings={String(p.buildings.length)}
+      data-stops={String(p.stops.length)}
       data-residents={String(p.residents)}
       data-undoable={String(p.undoable)}
       data-use={p.kind === "building" && p.ids.length === 1 && p.building ? useName(p.building) : ""}
@@ -72,6 +76,11 @@ export function BulldozeTag() {
         {residents}
       </div>
       {one && <div className="detail">{one.detail}</div>}
+      {p.kind === "stop" && p.ids.length === 1 && (
+        <div className="detail" id="bulldoze-stop-lines">
+          {stopLinesText(p.stopLines)}
+        </div>
+      )}
       {/* An abandoned or vacant building says so (issue M3-17). */}
       {one?.state && (
         <div className="state" id="bulldoze-state">
@@ -90,6 +99,11 @@ export function BulldozeTag() {
       {clears && (
         <div className="clears" id="bulldoze-clears">
           {clears}
+        </div>
+      )}
+      {p.kind === "road" && p.stops.length > 0 && (
+        <div className="clears" id="bulldoze-stops">
+          Takes {plural(p.stops.length, "bus stop", "bus stops")}
         </div>
       )}
       {/* Each part is charged its own plan, and pops the first part moves can land in the next (M4-09). */}

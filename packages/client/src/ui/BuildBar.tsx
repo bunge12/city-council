@@ -47,7 +47,7 @@ function MenuGroup({
  * 116, #332). Undo has no button: it is Ctrl+Z or Cmd+Z.
  */
 export function BuildBar() {
-  const { roadTool, bulldozeTool, zoneTool, landmarkTool, planMode } =
+  const { roadTool, bulldozeTool, zoneTool, landmarkTool, stopTool, planMode } =
     useServices();
   const planOn = useUi((s) => s.planOn);
   const planNote = useUi((s) => s.planNote);
@@ -76,6 +76,9 @@ export function BuildBar() {
   const landmarkPending = useUi((s) => s.landmarkPending.length);
   const landmark = LANDMARKS.find((l) => l.id === landmarkPick);
   const placing = tool === "landmark";
+  const stopNote = useUi((s) => s.stopNote);
+  const stopPending = useUi((s) => s.stopPending.length);
+  const stopping = tool === "stop";
   const zoning = tool === "zone";
   // A density the city has not opened yet cannot stay picked: a new or loaded city goes back to density 1 (M4-12).
   const pickedLocked = useLockNote(DENSITY_UNLOCKS[zoneDensity]) !== null;
@@ -92,12 +95,14 @@ export function BuildBar() {
   const roadMenu = active || editing || gridding || interchanging || ringing || switching;
 
   const anyPending =
-    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + drafting > 0;
+    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + stopPending + drafting > 0;
   const interchangeNote = useUi((s) => s.interchangeNote);
   const roundaboutNote = useUi((s) => s.roundaboutNote);
   const junctionNote = useUi((s) => s.junctionNote);
   const shownNote = placing
     ? landmarkNote
+    : stopping
+    ? stopNote
     : interchanging
     ? interchangeNote
     : ringing
@@ -229,6 +234,19 @@ export function BuildBar() {
           <button
             type="button"
             className="tile"
+            id="stop-tool"
+            aria-pressed={stopping}
+            disabled={!ready}
+            title="Bus stop (period key): point at a road to see the stop and its price, and click to place it, for both directions. The bulldozer removes stops."
+            onClick={() => stopTool.toggle()}
+          >
+            <IconLabel icon={ICONS.stop} label="Bus stop" />
+          </button>
+        </div>
+        <div className="dock-slot">
+          <button
+            type="button"
+            className="tile"
             id="bulldoze-tool"
             aria-pressed={bulldozing}
             disabled={!ready}
@@ -306,6 +324,12 @@ export function BuildBar() {
             <span id="landmark-pending">
               {" "}
               Building {landmark?.name ?? "the landmark"}…
+            </span>
+          )}
+          {stopPending > 0 && (
+            <span id="stop-pending">
+              {" "}
+              Building {stopPending === 1 ? "1 bus stop" : `${stopPending} bus stops`}…
             </span>
           )}
           {zonePending > 0 && (

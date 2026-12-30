@@ -20,6 +20,7 @@ import { INITIAL_INTERCHANGE_TOOL, type InterchangeHover, type InterchangeToolSt
 import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState } from "../tools/roundabout-tool";
 import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionToolState } from "../tools/junction-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
+import { INITIAL_STOP_TOOL, type StopPreview, type StopToolState } from "../tools/stop-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadPreview, type RoadToolState } from "../tools/road-tool";
 import { INITIAL_ROUTE_TOOL, type RouteToolState } from "../tools/route-tool";
@@ -32,7 +33,7 @@ import type { TrafficWay } from "../protocol/traffic-load";
 import type { Bottleneck } from "../protocol/bottlenecks";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, StopToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -127,6 +128,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_BLOCK_OVERLAY,
   ...INITIAL_ZONE_TOOL,
   ...INITIAL_LANDMARK_TOOL,
+  ...INITIAL_STOP_TOOL,
   ...INITIAL_INTERCHANGE_TOOL,
   ...INITIAL_ROUNDABOUT_TOOL,
   ...INITIAL_JUNCTION_TOOL,
@@ -459,6 +461,49 @@ export function setLandmarkHover(hover: LandmarkHoverReadout | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview) return;
   useLandmarkHover.setState({ hover });
+}
+
+/** The road a stop stands on, for its readouts: its type and whether it runs one way. */
+export interface StopRoad {
+  type: number;
+  oneWay: boolean;
+}
+
+/** What the bus stop tool would do with the pointer where it is (M6-05): the pointer in CSS pixels, the plan, and the road, or null where none is known. */
+export interface StopToolHoverReadout {
+  x: number;
+  y: number;
+  preview: StopPreview;
+  road: StopRoad | null;
+}
+
+export const useStopToolHover = create<{ hover: StopToolHoverReadout | null }>(() => ({ hover: null }));
+
+export function setStopToolHover(hover: StopToolHoverReadout | null): void {
+  const current = useStopToolHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview) return;
+  useStopToolHover.setState({ hover });
+}
+
+/** The bus stop under the pointer while no tool is on (M6-05): its id, the segment it stands on and that road. */
+export interface StopHoverReadout {
+  x: number;
+  y: number;
+  stop: number;
+  segment: number;
+  road: StopRoad;
+  /** The names of the lines that call at it. */
+  lines: readonly string[];
+}
+
+export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ hover: null }));
+
+export function setStopHover(hover: StopHoverReadout | null): void {
+  const current = useStopHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.lines.join() === hover.lines.join()) return;
+  useStopHover.setState({ hover });
 }
 
 /**

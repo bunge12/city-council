@@ -364,7 +364,7 @@ type PropFinish = keyof typeof STREET_PROPS.finishes;
  * Paints every vertex of `g` one colour, as a `color` attribute, with its part's finish, roughness and metalness, as
  * a `propFinish` attribute the prop material reads above Low (M5.5-10), and drops its uvs.
  */
-function paint(g: BufferGeometry, hex: number, finish: PropFinish = "pole"): BufferGeometry {
+export function paint(g: BufferGeometry, hex: number, finish: PropFinish = "pole"): BufferGeometry {
   const flat = g.index ? g.toNonIndexed() : g;
   if (flat !== g) g.dispose();
   flat.deleteAttribute("uv");
@@ -394,7 +394,7 @@ export function createPropMaterial(): LitMaterial {
   return m;
 }
 
-function merged(parts: BufferGeometry[]): BufferGeometry {
+export function merged(parts: BufferGeometry[]): BufferGeometry {
   const g = mergeGeometries(parts);
   if (!g) throw new Error("prop geometry parts do not match");
   for (const p of parts) p.dispose();

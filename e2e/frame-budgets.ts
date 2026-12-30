@@ -1,5 +1,5 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { attachCanvas, openTown, poseAndSettle, scaleCity, writeReport } from "./building-lod-helpers";
+import { attachCanvas, openTown, poseAndSettle, scaleCity, townWithStops, writeReport } from "./building-lod-helpers";
 import { frames, settle } from "./helpers";
 import { perfFigures } from "./measure";
 import budgets from "../packages/client/src/render/frame-budgets.json" with { type: "json" };
@@ -36,7 +36,7 @@ type GpuTime = { state: "off"; reason: string } | { state: "timing"; frameMs: nu
 
 declare const window: {
   cityCouncil: {
-    view: Promise<{ setPreset(preset: string): Promise<void>; frameFigures(): Promise<Figures>; pipeline(): { on: boolean } }>;
+    view: Promise<{ setPreset(preset: string): Promise<void>; frameFigures(): Promise<Figures>; pipeline(): { on: boolean }; stopCounts(): { signs: number; shelters: number } }>;
     gpuTime(): GpuTime | null;
   };
 };
@@ -67,8 +67,11 @@ async function figuresAt1080p(page: Page): Promise<Figures> {
 /** Opens the scale town and holds `preset`'s passes, full-screen passes and render target memory, and each band's draw calls and triangles, to the frame budgets. */
 export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Preset): Promise<void> {
   const { bands } = scaleCity();
-  await openTown(page);
+  // With the most bus stops a city holds, nearest the poses first (M6-05).
+  const { bytes, stops } = townWithStops();
+  await openTown(page, bytes);
   const measured = {} as Record<Band, Figures>;
+  const drawnStops = {} as Record<Band, { signs: number; shelters: number }>;
   await page.evaluate(async (p) => (await window.cityCouncil.view).setPreset(p), preset);
   await settle(page, { timeout: 300_000 });
   expect(await page.evaluate(async () => (await window.cityCouncil.view).pipeline().on)).toBe(preset !== "low");
@@ -79,13 +82,14 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
     measured[band] = await figuresAt1080p(page);
+    drawnStops[band] = await page.evaluate(async () => (await window.cityCouncil.view).stopCounts());
     if (band === "district") {
       // The mean of the last 3 s of frames: on a slow software adapter some were drawn before the 1080p resize.
       gpu = await page.evaluate(() => window.cityCouncil.gpuTime());
       await attachCanvas(page, testInfo, `scale town, district band, ${preset}, 1080p`);
     }
   }
-  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, figures: measured, gpuTime: gpu });
+  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, figures: measured, gpuTime: gpu });
 
   const district = measured.district;
   const figures: Record<string, number | null> = {
@@ -102,6 +106,13 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     figures[`${preset}: GPU time in full-screen passes over the last 3 s, not held (ms)`] = gpu.pipelineMs;
   }
   perfFigures(`frame-budgets-${preset}`, `scale town at 1080p, ${preset}, WebGL 2`, figures);
+
+  // Every stop is drawn in the two near bands, its shelter above Low.
+  for (const band of ["street", "district"] as const) {
+    expect(drawnStops[band].signs).toBeGreaterThanOrEqual(stops);
+    expect(drawnStops[band].shelters).toBe(preset === "low" ? 0 : stops);
+  }
+  expect(drawnStops.city).toEqual({ signs: 0, shelters: 0 });
 
   // The budgets, after the report is written. Passes and memory are the same in every band; each is held in all three.
   const budget = presetBudgets[preset];

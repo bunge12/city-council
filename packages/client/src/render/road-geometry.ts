@@ -3443,19 +3443,14 @@ export function holdsProps(type: RoadType, side: -1 | 1): boolean {
  * (street-props.ts).
  */
 export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>, junctions: (node: number) => Junction | null = (node) => junctionAt(net, node)): KerbRun[] {
-  const deck = bridgeDeckLevel(terrain.waterLevel);
   const out: KerbRun[] = [];
   for (const seg of [...segs].sort((a, b) => a - b)) {
-    if (!liveRoadSegment(net, seg)) continue;
-    if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) continue;
-    const { f, t0, t1, bridge, cross, openings } = segmentDraw(net, terrain, seg, deck, junctions);
-    const sides = ([1, -1] as const).filter((side) => holdsProps(f.type, side));
-    if (bridge || sides.length === 0 || t1 - t0 <= 1e-3) continue;
-    const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
-    const from = (cross.a ? cross.a[1] : t0) + mouthClear(net.segA[seg] ?? NONE);
-    const to = (cross.b ? cross.b[0] : t1) - mouthClear(net.segB[seg] ?? NONE);
-    const lamps = lampStations(f, from + ROADS.lamps.clear, to - ROADS.lamps.clear);
-    for (const side of sides) {
+    const span = roadsideSpan(net, terrain, seg, junctions);
+    if (!span) continue;
+    const { f, from, to, openings, lamps, clear } = span;
+    if (!clear) continue;
+    for (const side of [1, -1] as const) {
+      if (!holdsProps(f.type, side)) continue;
       out.push({
         seg,
         f,
@@ -3468,6 +3463,29 @@ export function kerbRuns(net: RoadNet, terrain: Terrain, segs: Iterable<number>,
     }
   }
   return out;
+}
+
+/** The stretch of a road on the ground where things may stand beside it, metres along it from node A, clear of its junctions, their crossings and any tunnel's mouth, and its street lights. */
+export interface RoadsideSpan {
+  f: SegPath;
+  from: number;
+  to: number;
+  openings: readonly Opening[];
+  lamps: readonly { t: number; side: -1 | 1 }[];
+  /** False for a road so short that the cuts of its two junctions leave nothing of it. */
+  clear: boolean;
+}
+
+/** Segment `seg`'s roadsides, or null for a bridge, a raised road, a tunnel or a dead segment. */
+export function roadsideSpan(net: RoadNet, terrain: Terrain, seg: number, junctions: (node: number) => Junction | null = (node) => junctionAt(net, node)): RoadsideSpan | null {
+  if (!liveRoadSegment(net, seg)) return null;
+  if (net.segLevelA[seg] === LEVEL_TUNNEL || net.segLevelB[seg] === LEVEL_TUNNEL) return null;
+  const { f, t0, t1, bridge, cross, openings } = segmentDraw(net, terrain, seg, bridgeDeckLevel(terrain.waterLevel), junctions);
+  if (bridge) return null;
+  const mouthClear = (node: number): number => (roadSegmentsAt(net, node).some((s) => s !== seg && isBelow(net, s)) ? ROADS.portals.lampClear : 0);
+  const from = (cross.a ? cross.a[1] : t0) + mouthClear(net.segA[seg] ?? NONE);
+  const to = (cross.b ? cross.b[0] : t1) - mouthClear(net.segB[seg] ?? NONE);
+  return { f, from, to, openings, lamps: lampStations(f, from + ROADS.lamps.clear, to - ROADS.lamps.clear), clear: t1 - t0 > 1e-3 };
 }
 
 /** A bridge's or a raised road's deck as a line along its middle, x and z in turn, and its half width (M5.5-10). */

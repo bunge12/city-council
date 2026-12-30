@@ -3,10 +3,10 @@
 // in the bulldoze orange, a price tag says what a click removes and what it
 // costs, and the click removes it.
 //
-// Each kind of thing it removes is a target kind in `BULLDOZE_TARGETS`. M2
-// has two, buildings and roads. Where two are under the pointer at once,
-// the one earlier in `PICK_ORDER` wins: a raised road's deck, then a
-// building, then any other road (M5-09). A kind supplies how the
+// Each kind of thing it removes is a target kind in `BULLDOZE_TARGETS`:
+// buildings and roads (M2), and bus stops (M6-05). Where two are under the
+// pointer at once, the one earlier in `PICK_ORDER` wins: a raised road's
+// deck, then a bus stop, then a building, then any other road (M5-09). A kind supplies how the
 // player saw a target when they picked it, so the command can name what
 // they saw (`see`), and the plan for a list of targets: what the price tag
 // shows and the command a click sends (`plan`). The plan runs the sim's own
@@ -24,16 +24,19 @@
 // them one a step (issue #353); each is refused on its own if a building in
 // it changed. A drag that starts on a
 // building passes over roads, and one that starts on a road removes the
-// buildings on it, as a road bulldoze does. The bulldozer has no menu: it
-// takes roads and buildings alike (#669).
+// buildings on it, as a road bulldoze does. One that starts on
+// a bus stop collects bus stops, and sends a `RemoveStop` for each. The
+// bulldozer has no menu: it takes roads, buildings and stops alike (#669).
 //
 // A road is taken a short stretch at a time around the pointer, or whole
 // with Shift held (issue 86, edit-section.ts): the road target carries the
 // stretch, and a drag that passes over more of a road it has already taken
 // grows that road's stretch.
 //
-// Removing a road can be undone. Removing a building cannot, and asks for no
-// confirmation: the price tag is the warning. Tool state lives in the UI
+// Removing a road can be undone, and brings back the bus stops that went with
+// it. Removing a building or a stop cannot, and asks for no confirmation: the
+// tag is the warning. A plan cannot hold a bus stop (M6 spec), so with the
+// Plan switch on one is refused. Tool state lives in the UI
 // store; nothing here writes sim state.
 
 import {
@@ -42,7 +45,9 @@ import {
   NONE,
   buildingInfo,
   isBuilding,
+  isStop,
   planBulldozeBuildings,
+  planRemoveStop,
   spendingRefusal,
   previewBulldozeRoad,
   seeBuilding,
@@ -63,9 +68,13 @@ import { liveRoadSegment } from "../render/road-geometry";
 import { previewEdit, seeMore, seeSegment, type EditPreview, type SeenSegment } from "./edit-tool";
 import { buildingItems, roadEditItems, type NamedBuilding, type PlanSink, type RoadEditPayload } from "./plan-mode";
 import type { RoadToolState } from "./road-tool";
+import { linesAt } from "./stop-tool";
 
-/** The kinds of thing the bulldozer removes in M2. Later milestones add theirs. */
-export type BulldozeKind = "building" | "road";
+/** The kinds of thing the bulldozer removes. Later milestones add theirs. */
+export type BulldozeKind = "building" | "road" | "stop";
+
+/** Why a bus stop is refused with the Plan switch on. */
+export const STOP_IN_PLAN = "A plan can't hold bus stops. Turn the Plan switch off to remove one";
 
 /** The world a plan reads: the mirror's copy of state, the map, and the people living in each building. Read only. */
 export interface BulldozeWorld {
@@ -89,7 +98,7 @@ function asState(world: BulldozeWorld): SimState {
 /** What removing some targets would do, or why the sim would refuse it. */
 export interface BulldozePreview {
   kind: BulldozeKind;
-  /** The targets, in the order they were picked: segment ids or building ids. */
+  /** The targets, in the order they were picked: segment ids, building ids or bus stop ids. */
   ids: readonly number[];
   ok: boolean;
   /** Why the sim would refuse it, or null. */
@@ -122,13 +131,17 @@ export interface BulldozePreview {
   segments: readonly number[];
   /** Every building that goes: the targets themselves, or those standing on the roads' cells. Ascending ids. */
   buildings: readonly number[];
+  /** Every bus stop that goes (M6-05): the targets themselves, or those standing on the roads. */
+  stops: readonly number[];
+  /** The names of the bus lines that call at the stops picked, for the tag. Empty for the other kinds. */
+  stopLines: readonly string[];
   /** The people living in those buildings, who would be displaced (M3-12). Not the room they hold. */
   residents: number;
   /** One building picked alone, for the readout in the tag. Null otherwise. */
   building: BuildingInfo | null;
   /** Whether Undo can take it back. */
   undoable: boolean;
-  /** The commands a click sends, in order: one, except for a drag over more than `bulldozeMaxBuildings` buildings, which sends one for each that many. */
+  /** The commands a click sends, in order: one, except for a drag over more than `bulldozeMaxBuildings` buildings, which sends one for each that many, and a drag over bus stops, which sends one each. */
   commands: readonly BulldozeCommand[];
   /** For roads, the edit preview the strips are drawn from. */
   road: EditPreview | null;
@@ -136,7 +149,7 @@ export interface BulldozePreview {
 
 /** One command the bulldozer sends. */
 export interface BulldozeCommand {
-  type: "BulldozeRoad" | "BulldozeBuilding";
+  type: "BulldozeRoad" | "BulldozeBuilding" | "RemoveStop";
   payload: unknown;
 }
 
@@ -182,6 +195,8 @@ function roadPlan(world: BulldozeWorld, ids: readonly number[], seen: readonly u
     length: edit.length,
     segments: [...ids],
     buildings: clears.ids,
+    stops: planned?.ok ? planned.stops : [],
+    stopLines: [],
     residents: clears.residents,
     building: null,
     undoable: true,
@@ -232,8 +247,47 @@ function buildingPlan(world: BulldozeWorld, ids: readonly number[], seen: readon
     length: 0,
     segments: [],
     buildings: ok ? cleared.sort((p, q) => p - q) : [],
+    stops: [],
+    stopLines: [],
     residents: ok ? residents : 0,
     building: ids.length === 1 && ok ? buildingInfo(state, ids[0] ?? NONE) : null,
+    undoable: false,
+    commands,
+    road: null,
+  };
+}
+
+/** Bus stops, one `RemoveStop` each: free, with nothing given back, and never undone (M6-03). */
+function stopPlan(world: BulldozeWorld, ids: readonly number[]): BulldozePreview {
+  const state = asState(world);
+  let reason: string | null = null;
+  const commands: BulldozeCommand[] = [];
+  for (const stop of ids) {
+    const payload = { stop };
+    commands.push({ type: "RemoveStop", payload });
+    const result = planRemoveStop(state, payload);
+    if (!result.ok) reason ??= result.reason;
+  }
+  return {
+    kind: "stop",
+    ids: [...ids],
+    ok: reason === null,
+    reason,
+    fixed: false,
+    cost: 0,
+    compensation: { ...NO_COMPENSATION },
+    demolition: 0,
+    refund: 0,
+    refusal: null,
+    // Each is free and stands alone, so nothing in one command moves another's price.
+    split: false,
+    length: 0,
+    segments: [],
+    buildings: [],
+    stops: reason === null ? [...ids] : [],
+    stopLines: linesAt(state.lines, ids),
+    residents: 0,
+    building: null,
     undoable: false,
     commands,
     road: null,
@@ -256,6 +310,12 @@ export const BULLDOZE_TARGETS: readonly BulldozeTargetKind[] = [
     // A fixed segment would refuse the whole drag, so a drag leaves it out. The road's own plan says so; the buildings on it do not matter.
     takes: (world, id) => liveRoadSegment(world.state.roads, id) && previewEdit(world.state.roads, world.terrain, "bulldoze", [id], "street").ok,
     plan: roadPlan,
+  },
+  {
+    id: "stop",
+    see: (world, target) => (isStop(asState(world).stops, target.id) ? target.id : null),
+    takes: (world, id) => isStop(asState(world).stops, id),
+    plan: stopPlan,
   },
 ];
 
@@ -321,20 +381,23 @@ export interface BulldozeToolHost {
  * segment's stretch as a road removal, each building as a building
  * removal with where its lot's segment's ends are now. All in one list, so
  * a drag over more buildings than one command may name is one plan command.
+ * A bus stop has none: the tool refuses it before it comes to this.
  */
 export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): PlanItemInput[] {
   const items: PlanItemInput[] = [];
   for (const { type, payload } of preview.commands) {
     if (type === "BulldozeRoad") items.push(...roadEditItems(type, payload as RoadEditPayload));
-    else items.push(...buildingItems(world.state.roads, (payload as { buildings: NamedBuilding[] }).buildings));
+    else if (type === "BulldozeBuilding") items.push(...buildingItems(world.state.roads, (payload as { buildings: NamedBuilding[] }).buildings));
   }
   return items;
 }
 
 /**
  * Where each kind is looked for under the pointer, in pick order: where two
- * are there at once, the earlier wins. A raised road's deck comes before the
- * buildings, since it is drawn above those under and beside it (M5-09); a
+ * are there at once, the earlier wins. A raised road's deck comes first,
+ * since it is drawn above the stops and the buildings under and beside it
+ * (M5-09); a bus stop, whose sign and shelter are small and stand in front
+ * of a house and on a road's edge, before both (M6-05); a
  * building before a road on the ground, since near a building's front the
  * pointer is on the building and inside the road's few pixels of grace, and
  * at a tilt a tall building covers the road behind it (M2). Elevated roads,
@@ -342,6 +405,7 @@ export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): P
  */
 export const PICK_ORDER: readonly { kind: BulldozeKind; decks: boolean }[] = [
   { kind: "road", decks: true },
+  { kind: "stop", decks: false },
   { kind: "building", decks: false },
   { kind: "road", decks: false },
 ];
@@ -398,7 +462,7 @@ export class BulldozeToolController {
    * click on it would only be refused.
    */
   private going(target: BulldozeTarget): boolean {
-    return this.host.get().bulldozePending.some(({ preview: p }) => (p.kind === target.kind && p.ids.includes(target.id)) || (target.kind === "building" && p.buildings.includes(target.id)));
+    return this.host.get().bulldozePending.some(({ preview: p }) => (p.kind === target.kind && p.ids.includes(target.id)) || (target.kind === "building" && p.buildings.includes(target.id)) || (target.kind === "stop" && p.stops.includes(target.id)));
   }
 
   /**
@@ -434,12 +498,18 @@ export class BulldozeToolController {
     const world = this.host.world();
     if (!this.active() || !world) return null;
     const drag = this.host.get().bulldozeDrag;
-    if (drag) return drag.kind && drag.ids.length > 0 ? targetKind(drag.kind).plan(world, drag.ids, this.dragSeen) : null;
+    if (drag) return drag.kind && drag.ids.length > 0 ? this.planned(world, drag.kind, drag.ids, this.dragSeen) : null;
     if (!target) return null;
     if (this.going(target)) return null;
     const kind = targetKind(target.kind);
     const seen = kind.see(world, target);
-    return seen === null ? null : kind.plan(world, [target.id], [seen]);
+    return seen === null ? null : this.planned(world, target.kind, [target.id], [seen]);
+  }
+
+  /** The plan of kind `kind` for `ids`, refused where the Plan switch is on and a plan cannot hold them. */
+  private planned(world: BulldozeWorld, kind: BulldozeKind, ids: readonly number[], seen: readonly unknown[]): BulldozePreview {
+    const plan = targetKind(kind).plan(world, ids, seen);
+    return kind === "stop" && plan.ok && this.host.plan?.planning() ? { ...plan, ok: false, reason: STOP_IN_PLAN, stops: [] } : plan;
   }
 
   /** A key that changes whenever how the drag saw its targets does, for telling when its preview needs working out again. */
@@ -498,7 +568,7 @@ export class BulldozeToolController {
     this.host.set({ bulldozeDrag: null });
     if (!this.active() || !world || !drag?.kind || drag.ids.length === 0) return;
     // As each target was when the pointer passed over it: one changed since refuses the drag.
-    this.sendIfOk(targetKind(drag.kind).plan(world, drag.ids, this.dragSeen));
+    this.sendIfOk(this.planned(world, drag.kind, drag.ids, this.dragSeen));
   }
 
   /** The drag was cut off: drops it. */
