@@ -20,12 +20,13 @@ import type { TravelGraph, TravelLast } from "./travel-times";
 import type { UndoRecord } from "./undo";
 import { unzonedCells, type CellState } from "./zoning/cells";
 import { createStops, type StopState } from "./transit/stops";
+import { createLines, type LineState } from "./transit/lines";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 61;
+export const SNAPSHOT_VERSION = 62;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -237,6 +238,12 @@ export interface SimState {
    * place.
    */
   stops: StopState;
+  /**
+   * Every bus line, in flat arrays by line id (transit/lines.ts, M6-04).
+   * Changed by the line commands, and when a stop a line runs through goes
+   * or an undo puts it back. Replaced, never changed in place.
+   */
+  lines: LineState;
 }
 
 /**
@@ -317,6 +324,8 @@ export function createBareState(seed: number): SimState {
     lastIndustry: "factory",
     // Last, where the version 61 migration puts them.
     stops: createStops(),
+    // Last, where the version 62 migration puts them.
+    lines: createLines(),
   };
 }
 

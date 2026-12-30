@@ -469,6 +469,27 @@ export {
   type StopSpot,
   type StopState,
 } from "./transit/stops";
+export {
+  LINE_IN_USE,
+  LINE_NAME_LENGTH,
+  LINES_BALANCE,
+  checkLineRow,
+  checkLines,
+  createLines,
+  isLine,
+  leastUsedColour,
+  lineCount,
+  lineDelta,
+  lineIsLoop,
+  lineRows,
+  lineRunning,
+  lineStops,
+  readLine,
+  withLines,
+  type LinePlace,
+  type LineRow,
+  type LineState,
+} from "./transit/lines";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";

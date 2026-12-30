@@ -1,0 +1,185 @@
+{
+  "description": "Bus lines on seed 2026 (M6-04, #1058). p1 builds two crossing streets and places three stops, makes a line through all three and a loop, renames the first, gives it three buses, recolours the loop and changes its stops, bulldozes the stretch of the cross street under the third stop, which leaves both lines, undoes the bulldoze, which puts it back in each, and deletes the loop.",
+  "seed": 2026,
+  "untilTick": 35,
+  "log": [
+    {
+      "tick": 0,
+      "seq": 1,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4100,
+          "z": 4700
+        },
+        "to": {
+          "x": 4700,
+          "z": 4700
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 1,
+      "seq": 2,
+      "playerId": "p1",
+      "type": "BuildRoad",
+      "payload": {
+        "from": {
+          "x": 4400,
+          "z": 4400
+        },
+        "to": {
+          "x": 4400,
+          "z": 5000
+        },
+        "type": "street"
+      }
+    },
+    {
+      "tick": 5,
+      "seq": 3,
+      "playerId": "p1",
+      "type": "PlaceStop",
+      "payload": {
+        "x": 4250,
+        "z": 4700
+      }
+    },
+    {
+      "tick": 6,
+      "seq": 4,
+      "playerId": "p1",
+      "type": "PlaceStop",
+      "payload": {
+        "x": 4550,
+        "z": 4700
+      }
+    },
+    {
+      "tick": 7,
+      "seq": 5,
+      "playerId": "p1",
+      "type": "PlaceStop",
+      "payload": {
+        "x": 4400,
+        "z": 4850
+      }
+    },
+    {
+      "tick": 10,
+      "seq": 6,
+      "playerId": "p1",
+      "type": "CreateLine",
+      "payload": {
+        "stops": [
+          0,
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "tick": 11,
+      "seq": 7,
+      "playerId": "p1",
+      "type": "CreateLine",
+      "payload": {
+        "stops": [
+          2,
+          0,
+          1,
+          2
+        ],
+        "name": "Loop"
+      }
+    },
+    {
+      "tick": 15,
+      "seq": 8,
+      "playerId": "p1",
+      "type": "RenameLine",
+      "payload": {
+        "line": 0,
+        "name": "Crosstown"
+      }
+    },
+    {
+      "tick": 16,
+      "seq": 9,
+      "playerId": "p1",
+      "type": "SetLineBuses",
+      "payload": {
+        "line": 0,
+        "buses": 3
+      }
+    },
+    {
+      "tick": 17,
+      "seq": 10,
+      "playerId": "p1",
+      "type": "SetLineColour",
+      "payload": {
+        "line": 1,
+        "colour": 7
+      }
+    },
+    {
+      "tick": 18,
+      "seq": 11,
+      "playerId": "p1",
+      "type": "SetLineStops",
+      "payload": {
+        "line": 1,
+        "stops": [
+          0,
+          1,
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "seq": 12,
+      "playerId": "p1",
+      "type": "BulldozeRoad",
+      "payload": {
+        "segments": [
+          5
+        ],
+        "ends": [
+          [
+            4400,
+            4700,
+            4400,
+            5000
+          ]
+        ],
+        "types": [
+          "street"
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "seq": 13,
+      "playerId": "p1",
+      "type": "Undo",
+      "payload": {}
+    },
+    {
+      "tick": 30,
+      "seq": 14,
+      "playerId": "p1",
+      "type": "DeleteLine",
+      "payload": {
+        "line": 1
+      }
+    }
+  ],
+  "balance": "605191091773ee63",
+  "hash": "0a401b4eae3e1910",
+  "treasury": 50000000
+}

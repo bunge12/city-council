@@ -112,6 +112,30 @@ export interface EconomyBalanceFile {
   otherSpending: { perResident: EconomyPrice; source: string; placeholder?: boolean; note?: string };
   landmarks: LandmarkFile[];
   stops: StopsFile;
+  lines: LinesFile;
+}
+
+/** Bus lines as economy.json writes them (M6-04). */
+export interface LinesFile {
+  busPrice: EconomyPrice;
+  mostBuses: number;
+  max: number;
+  maxStops: number;
+  colours: number;
+}
+
+/** Bus lines with the price of a bus in whole 2026 dollars (M6-04). */
+export interface LinesBalance {
+  /** Whole dollars for each bus added to a line, on the construction line. */
+  busPrice: number;
+  /** The most buses one line may run. */
+  mostBuses: number;
+  /** The most lines a city may hold. Line ids run from 0 to one below it. */
+  max: number;
+  /** The most entries in one line's list of stops, a loop's first stop counted twice. */
+  maxStops: number;
+  /** How many fixed colours a line may take, 0 to one below it. */
+  colours: number;
 }
 
 /** Bus stops as economy.json writes them (M6-03). */
@@ -214,6 +238,8 @@ export interface Economy {
   landmarks: readonly Landmark[];
   /** Bus stops (M6-03). */
   stops: StopsBalance;
+  /** Bus lines (M6-04). */
+  lines: LinesBalance;
 }
 
 const WORDS = ["source", "sourceUrl", "note", "placeholder"] as const;
@@ -357,6 +383,25 @@ function stopsProblems(value: unknown, toYear: number): string[] {
   return errors;
 }
 
+/** Problems with the bus lines' numbers (M6-04): a bus's price and four whole number caps. */
+function linesProblems(value: unknown, toYear: number): string[] {
+  if (!isRecord(value)) return ["lines is missing"];
+  const errors = priceProblems(value["busPrice"], "lines.busPrice", toYear);
+  const caps: [string, number][] = [
+    ["mostBuses", 65535],
+    ["max", 255],
+    ["maxStops", 255],
+    ["colours", 255],
+  ];
+  for (const [key, top] of caps) {
+    const n = value[key];
+    if (!Number.isSafeInteger(n) || (n as number) < 1 || (n as number) > top) errors.push(`lines.${key} must be a whole number from 1 to ${top}`);
+  }
+  if (Number.isSafeInteger(value["maxStops"]) && (value["maxStops"] as number) < 2) errors.push("lines.maxStops must be at least 2");
+  errors.push(...unknownKeys(value, ["busPrice", "mostBuses", "max", "maxStops", "colours"], "lines"));
+  return errors;
+}
+
 /**
  * Every problem with an economy balance file, or none. A missing field, a
  * price with no source or source year, and a default outside its range are
@@ -494,7 +539,8 @@ export function checkEconomyBalance(data: unknown): string[] {
   );
   errors.push(...landmarkProblems(data["landmarks"], toYear));
   errors.push(...stopsProblems(data["stops"], toYear));
-  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops"], "the file"));
+  errors.push(...linesProblems(data["lines"], toYear));
+  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops", "lines"], "the file"));
   return errors;
 }
 
@@ -579,6 +625,13 @@ export function resolveEconomy(data: unknown): Economy {
       spacingMetres: file.stops.spacingMetres,
       followMetres: file.stops.followMetres,
       max: file.stops.max,
+    },
+    lines: {
+      busPrice: at(file.lines.busPrice),
+      mostBuses: file.lines.mostBuses,
+      max: file.lines.max,
+      maxStops: file.lines.maxStops,
+      colours: file.lines.colours,
     },
   };
 }

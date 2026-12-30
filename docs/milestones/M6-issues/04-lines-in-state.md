@@ -42,3 +42,11 @@ A city holds bus lines. Each is an ordered list of stops with a count of buses.
 The first bus is charged by `CreateLine`. A new line starts with one.
 
 Names follow `CreateRoadType`'s rules: trimmed, at most 40 characters, no two the same in any case.
+
+## What the build settled
+
+- A line may hold a stop twice only as its first and last entry, with at least one other stop between, which makes it a loop. `[A, A]` is refused. A line that stops left behind may be `[A]`, `[A, A]` or empty: it stays in state, keeps its buses and does not run until `SetLineStops` gives it two different stops.
+- Each line keeps the tick it was made on. A road command's undo record keeps each removed stop's line, index and that tick, and the undo puts a stop back only into the same line. A line deleted and made again under the same id gets nothing back. A place goes back at its old index, or the end of a shorter list, and is skipped where the line is full or the list would repeat a stop.
+- `RemoveStop` keeps no undo record, so the lines it shortens stay short.
+- The delta carries each line that changed, whole, and the ids deleted. The host compares the lines line by line only when the table was replaced.
+- `lines.mostBuses` is 40, a design figure. The caps and the 12 colours are in `economy.json` with it.
