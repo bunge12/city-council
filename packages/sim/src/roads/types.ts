@@ -61,6 +61,10 @@ export const SLOT_CODES: readonly string[] = Object.freeze([
   "parking",
   "verge",
   "verge-half",
+  "busLane-forward",
+  "busLane-backward",
+  "bikeLane",
+  "bikeLane-half",
 ]);
 
 /** Codes a row holds room for: the widest class's slots, all halves. */
@@ -197,18 +201,24 @@ export function roadTypeById(net: HasRoadTypes, id: string): RoadType | undefine
 }
 
 /**
- * The built-in type a custom one takes the numbers of that roads.json
- * keeps by type id, such as land value's road access and noise: the first
+ * The built-in type a type takes the numbers of that the balance keeps by
+ * type id, land value's road access and noise. For a custom type, and for a
+ * built-in one with a bus lane or a bike lane (M6-01), it is the first
  * built-in type of its kind and class, else of its kind, else the first.
- * A built-in type is its own.
+ * Any other built-in type is its own.
  */
 export function builtInLike(type: RoadType): RoadType {
-  if (type.index < CUSTOM_TYPE_BASE) return type;
+  if (type.index < CUSTOM_TYPE_BASE && !hasSideLanes(type)) return type;
   return (
     ROAD_TYPES.find((t) => t.kind === type.kind && t.class === type.class) ??
     ROAD_TYPES.find((t) => t.kind === type.kind) ??
     (ROAD_TYPES[0] as RoadType)
   );
+}
+
+/** Whether a type has a bus lane or a bike lane, either way. */
+function hasSideLanes(t: RoadType): boolean {
+  return t.busLaneForward || t.busLaneBackward || t.bikeLaneForward !== "none" || t.bikeLaneBackward !== "none";
 }
 
 /** The id land value and noise read type number `index` by in `net` (`builtInLike`), or undefined when there is no such type. */

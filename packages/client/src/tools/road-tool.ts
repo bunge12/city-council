@@ -62,6 +62,7 @@ import {
   ROAD_WIDTH_CLASSES,
   curveLength,
   heightAt,
+  isLane,
   pairEndNear,
   parallelPair,
   planRoad,
@@ -478,7 +479,7 @@ export function laneLines(type: Pick<RoadType, "slots" | "width">): number[] {
   let x = 0;
   let lane = false;
   for (const slot of type.slots) {
-    const isLaneSlot = "direction" in slot;
+    const isLaneSlot = isLane(slot);
     if (isLaneSlot && lane) lines.push(type.width / 2 - x);
     lane = isLaneSlot;
     x += slot.half ? ROAD_WIDTH_CLASSES.slotWidth / 2 : ROAD_WIDTH_CLASSES.slotWidth;

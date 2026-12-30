@@ -26,7 +26,7 @@ describe("width classes", () => {
 
   it("put each built-in type in the class the PRD gives it", () => {
     const classOf = Object.fromEntries(ROAD_TYPES.map((t) => [t.id, t.class]));
-    expect(classOf).toEqual({ street: "small", avenue: "medium", oneWay: "small", highway: "large", highwayRamp: "small", largeAvenue: "large", oneWay3: "small", highwayOneWay: "small", roundabout1: "small", roundabout2: "small", roundabout3: "small" });
+    expect(classOf).toEqual({ street: "small", avenue: "medium", oneWay: "small", highway: "large", highwayRamp: "small", largeAvenue: "large", oneWay3: "small", highwayOneWay: "small", roundabout1: "small", roundabout2: "small", roundabout3: "small", streetBike: "small", avenueBus: "medium", avenueBike: "medium" });
   });
 });
 
@@ -40,7 +40,7 @@ describe("parseSlot", () => {
   });
 
   it("names no slot for a half lane or parking lane, a lane with no direction, or an unknown kind", () => {
-    for (const spelling of ["lane-half", "parking-half", "lane", "highwayLane-left", "sidewalk-forward", "bikeLane", "", "sidewalk-half-half"]) {
+    for (const spelling of ["lane-half", "parking-half", "lane", "highwayLane-left", "sidewalk-forward", "tramTrack", "", "sidewalk-half-half"]) {
       expect(parseSlot(spelling), spelling).toBeUndefined();
     }
   });
