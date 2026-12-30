@@ -64,6 +64,7 @@ import {
   directionLanes,
   findRouteBetween,
   junctionTypeOf,
+  mainRoadAt,
   roadTypeOf,
   routingGraphOf,
   trafficCapacity,
@@ -224,11 +225,13 @@ export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleare
  * junction. Signals give each phase its green in turn; the cycle starts at
  * `offset` seconds so neighbouring junctions are not in step. Yield signs
  * let the car that came first go first, and a car from the road across
- * from it goes with it.
+ * from it goes with it. Where a junction has a main road (M6-25), its two
+ * roads are the first phase, and a car on them waits for nobody but a car
+ * still in the box; the others go once no car is coming along it.
  */
 export interface JunctionControl {
-  kind: "signals" | "priority";
-  /** The phase of each road at the junction. */
+  kind: "signals" | "priority" | "mainRoad";
+  /** The phase of each road at the junction: 0 for the main road where it has one. */
   phase: Map<number, number>;
   phases: number;
   offset: number;
@@ -250,13 +253,14 @@ export function lightAt(control: JunctionControl, seg: number, clock: number): "
 
 /**
  * How the cars take turns at `node`, from the type the sim gives it: lights
- * at signals, first come first served at yield signs, and nothing at a
+ * at signals, first come first served at yield signs, the main road first where there is one, and nothing at a
  * merge or where the roads do not make a junction. `segs` are the roads at
  * the node.
  */
 export function junctionControl(net: RoadNet, node: number, segs: readonly number[]): JunctionControl | null {
   const type = junctionTypeOf(net as unknown as RoadNetwork, node);
-  if (type !== "signals" && type !== "priority") return null;
+  if (type !== "signals" && type !== "priority" && type !== "mainRoad") return null;
+  const main: readonly number[] = mainRoadAt(net as unknown as RoadNetwork, node) ?? [];
   // Each road's way out of the node.
   const away = segs.map((seg) => {
     const f = segPath(net, seg);
@@ -277,6 +281,7 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
   pairs.sort((p, q) => p.cos - q.cos || (segs[p.i] ?? 0) - (segs[q.i] ?? 0) || (segs[p.j] ?? 0) - (segs[q.j] ?? 0));
   const partner = new Int32Array(segs.length).fill(-1);
   for (const { i, j } of pairs) {
+    if (main.includes(segs[i] ?? -1) || main.includes(segs[j] ?? -1)) continue;
     if (partner[i] !== -1 || partner[j] !== -1) continue;
     partner[i] = j;
     partner[j] = i;
@@ -284,7 +289,8 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
   // Phases numbered in the order of each one's lowest road, so a junction's phases do not depend on the order `segs` came in.
   const phase = new Map<number, number>();
   const order = segs.map((_, i) => i).sort((a, b) => (segs[a] ?? 0) - (segs[b] ?? 0));
-  let phases = 0;
+  for (const seg of main) phase.set(seg, 0);
+  let phases = main.length > 0 ? 1 : 0;
   for (const i of order) {
     const seg = segs[i] ?? 0;
     if (phase.has(seg)) continue;
@@ -312,7 +318,10 @@ export function junctionControl(net: RoadNet, node: number, segs: readonly numbe
  *   but not while a car let through from another phase is still in the box;
  * - at yield signs it goes once no car from a road of another phase is in the
  *   box or let through, and none came up before it. A car from the road
- *   across from it is of its phase and goes with it.
+ *   across from it is of its phase and goes with it;
+ * - at a main road a car on it goes unless a car from another road is in the
+ *   box, and a car from another road goes as at yield signs, once no car on
+ *   the main road is coming either.
  *
  * A car short of the line behind a car that stands, queued on its own road
  * or with no room past the junction, waits at the line and is not let
@@ -420,11 +429,18 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
         const go = light === "green" ? !otherPhase : !canStop;
         if (go && !canStop) c.cleared = true;
         if (go) continue;
+      } else if (control.kind === "mainRoad" && phaseOf(road) === 0) {
+        if (!order.some((m) => m !== k && inBox(m) && phaseOf(from(m)) !== 0)) {
+          c.cleared = true;
+          continue;
+        }
       } else {
+        // A car coming along the main road, whenever it came up.
+        const first = (m: number) => control.kind === "mainRoad" && phaseOf(from(m)) === 0;
         // Or a car of another phase at the front of its road that came up first: it waits its turn.
         const earlier = order.some((m) => {
           const o = list[m] as Car;
-          return m !== k && phaseOf(from(m)) !== phaseOf(road) && !blocked(m) && (o.queued < c.queued || (o.queued === c.queued && o.id < c.id));
+          return m !== k && phaseOf(from(m)) !== phaseOf(road) && !blocked(m) && (first(m) || o.queued < c.queued || (o.queued === c.queued && o.id < c.id));
         });
         if (!otherPhase && !earlier) {
           c.cleared = true;

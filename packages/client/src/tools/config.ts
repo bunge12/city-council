@@ -197,8 +197,14 @@ export const INTERCHANGE_TOOL = {
   handlePx: 18,
 } as const;
 
-/** The traffic light tool (M5.7-20). */
+/** The road signs tool (M5.7-20, M6-25). */
 export const JUNCTION_TOOL = {
   /** The pointer picks the nearest junction no further than this, in metres: about across the largest one. */
   reachMetres: 30,
+  /** How far along each road from the junction the main road is marked, in metres. */
+  mainMetres: 45,
+  /** How wide that mark is, in metres: a ribbon down the middle, so the road, its cars and the signs show beside it. */
+  mainWidth: 4,
+  /** The card beside a clicked junction, CSS pixels: its size with a main road, its largest, how far from the junction it stands, and what it keeps clear of the page's edge and of the dock below with the road tray open on it. */
+  card: { width: 250, height: 260, gap: 70, margin: 12, dock: 280 },
 };

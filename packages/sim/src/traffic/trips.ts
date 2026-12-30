@@ -120,7 +120,7 @@ if (LOAD_UNITS !== CAR_UNITS) throw new RangeError("trips: a load and a car must
 export interface TripsInput extends JobData {
   nodeX: Float64Array;
   nodeZ: Float64Array;
-  nodeFlags: Uint8Array;
+  nodeFlags: Int32Array;
   segA: Int32Array;
   segB: Int32Array;
   segType: Uint8Array;

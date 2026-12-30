@@ -18,6 +18,12 @@
 // and a priority junction's or a merge's main road, which carries most of
 // the capacity, sets most of it.
 //
+// At a junction with a main road (M6-25, roads/main-road.ts) the main road's
+// cars pay nothing and the delay is what a car from one of the other roads
+// waits. It waits for gaps in the main road's traffic, so the load there is
+// the main road's cars an hour, however wide it is, with the yielding roads'
+// own (`mainRoadLoad`).
+//
 // The assignment job works the factor out for each node and period it
 // routes, from the blended volumes it leaves (assign.ts), and it lands with
 // the job's last part in `TrafficState.junctionFactor`. The next job routes
@@ -33,11 +39,12 @@
 // Only add, subtract, multiply, divide and compare (CLAUDE.md rule 6), in
 // segment id order, so every machine gets the same factor to the bit.
 
-import { NETWORK_ROAD, NONE, SEG_ALIVE, isNode, nextSegmentAt, nodeIdLimit } from "../roads/network";
-import { roadTypesOf, type HasRoadTypes } from "../roads/types";
+import { NETWORK_ROAD, NODE_MAIN_ROAD, NONE, SEG_ALIVE, isNode, nextSegmentAt, nodeIdLimit } from "../roads/network";
+import { roadTypeOf, roadTypesOf, type HasRoadTypes } from "../roads/types";
 import { JUNCTION_TYPES, PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { BACKWARD, FORWARD, TRAFFIC_PERIODS, directionLanes, trafficCapacity, trafficHolds, trafficVolume, type TrafficState } from "./traffic";
-import { junctionDelaySeconds, junctionTypeOf, type JunctionChoice } from "../roads/junctions";
+import { canSwitch, junctionDelaySeconds, junctionTypeOf, mainRoadAt, type JunctionChoice } from "../roads/junctions";
+import { mainRoadsAt, type MainRoad } from "../roads/main-road";
 import type { SimState } from "../state";
 import type { RoadNetwork } from "../roads/network";
 import type { JunctionType } from "./balance";
@@ -118,11 +125,50 @@ export function junctionLoads(roads: JunctionRoads, period: number, volumeOf: (s
 /**
  * Writes the factor at each node of `roads` in period `period` into
  * `into`, at `node * stride + offset`: `loadFactor` of `junctionLoads`, by
- * the node's type in `types`, its place in JUNCTION_TYPES.
+ * the node's type in `types`, its place in JUNCTION_TYPES. A main road's
+ * junctions take `mainRoadLoad` instead (M6-25); `roads` holds the node lists
+ * it walks, as the network and the job's copy both do.
  */
 export function writeJunctionFactors(roads: JunctionRoads, types: Uint8Array, period: number, volumeOf: (seg: number, dir: number) => number, into: Float64Array, stride: number, offset: number): void {
   const load = junctionLoads(roads, period, volumeOf);
-  for (let node = 0; node < load.length; node++) into[node * stride + offset] = loadFactor(JUNCTION_TYPES[types[node] ?? 0] ?? "none", load[node] as number);
+  for (let node = 0; node < load.length; node++) {
+    const type = JUNCTION_TYPES[types[node] ?? 0] ?? "none";
+    const net = roads as unknown as RoadNetwork;
+    const at = type === "mainRoad" ? mainRoadLoad(net, node, mainRoadAt(net, node) ?? NO_MAIN, period, volumeOf) : (load[node] as number);
+    into[node * stride + offset] = loadFactor(type, at);
+  }
+}
+
+/** Stands for no main road. */
+const NO_MAIN: MainRoad = [NONE, NONE];
+
+/**
+ * The load on the junction at `node` with the main road `main` (M6-25), as
+ * its yielding roads feel it: the main road's cars an hour into it, plus
+ * `sideWeight` times the cars an hour in each lane the others drive in on,
+ * over `carsPerHour`. `volumeOf` gives a segment's cars' worth in the period
+ * each way, null for one with no figures, which counts for nothing.
+ */
+export function mainRoadLoad(net: RoadNetwork, node: number, main: MainRoad, period: number, volumeOf: (seg: number, dir: number) => number | null): number {
+  const { carsPerHour, sideWeight } = TRAFFIC_BALANCE.junctions.mainRoad;
+  const hours = TRAFFIC_BALANCE.periods.hours[PERIODS[period] ?? "morningPeak"];
+  let onMain = 0;
+  let onSide = 0;
+  let sideLanes = 0;
+  for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+    if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+    const dir = net.segB[seg] === node ? FORWARD : BACKWARD;
+    const type = roadTypeOf(net, net.segType[seg] ?? 0);
+    const lanes = type ? directionLanes(type, dir) : 0;
+    const cars = lanes > 0 ? volumeOf(seg, dir) : null;
+    if (cars === null) continue;
+    if (main.includes(seg)) onMain += cars;
+    else {
+      onSide += cars;
+      sideLanes += lanes;
+    }
+  }
+  return (onMain + (sideLanes > 0 ? (sideWeight.value * onSide) / sideLanes : 0)) / (hours * carsPerHour.value);
 }
 
 /**
@@ -159,7 +205,8 @@ export function factorAt(factors: Uint16Array, node: number, stride: number, off
  * Adds to each edge of `basis`, by edge `2 * seg + dir` as the travel table
  * reads it (travel-times.ts), the seconds the load adds to the junction it
  * enters: its no-load `delay` times the factor less one. Live road segments
- * only. A copy of the morning's times plus this is what the table's edges
+ * only. A main road's junction has a `delay` of 0 here: `addMainRoads` adds
+ * its delay to the roads that yield. A copy of the morning's times plus this is what the table's edges
  * cost: the congested time, plus the delay at no load the table adds itself,
  * plus this.
  */
@@ -205,7 +252,32 @@ export function addJunctionLoad(
   }
 }
 
-/** A junction's delay in a period, as the next day's routing prices it (M5.7-11): its type's flat seconds, the factor its load gives, and the two multiplied. */
+/**
+ * Adds to each edge of `basis` into a junction with a main road (M6-25) from
+ * a road that yields the whole delay there, no-load seconds and all, at the
+ * node's factor in `factors`; the main road's edges take nothing. The travel
+ * table reads every other junction's no-load delay by node, one figure for
+ * every way in (travel-times.ts), so these stand at 0 there and come in here.
+ * The nodes whose flags name a main road are few, and only they are walked.
+ */
+export function addMainRoads(basis: Float32Array, net: RoadNetwork, factors: Uint16Array, stride: number, offset: number): void {
+  const flat = junctionDelaySeconds("mainRoad");
+  const { nodeFlags } = net;
+  const mainRoad = NODE_MAIN_ROAD;
+  for (let node = 0; node < nodeFlags.length; node++) {
+    if (((nodeFlags[node] as number) & mainRoad) === 0) continue;
+    const main = mainRoadAt(net, node);
+    if (main === null) continue;
+    const seconds = flat * factorAt(factors, node, stride, offset);
+    for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+      if (net.segNetwork[seg] !== NETWORK_ROAD || main.includes(seg)) continue;
+      const edge = 2 * seg + (net.segB[seg] === node ? 0 : 1);
+      if (edge < basis.length) basis[edge] = (basis[edge] as number) + seconds;
+    }
+  }
+}
+
+/** A junction's delay in a period, as the next day's routing prices it (M5.7-11): its type's flat seconds, the factor its load gives, and the two multiplied. With a main road, a car from a road that yields pays it and the main road's do not (M6-25). */
 export interface JunctionDelay {
   type: Exclude<JunctionType, "none">;
   flat: number;
@@ -232,7 +304,22 @@ export function junctionDelayAt(state: { roads: RoadNetwork; traffic: Pick<Traff
  * changed since they were worked out, counts for nothing on either side.
  */
 export function junctionLoadAt(state: Readonly<Pick<SimState, "roads" | "traffic">>, node: number, period: number): number {
-  return junctionLoadOf(state.roads, node, period, (seg, dir) => (trafficHolds(state.traffic, seg) ? trafficVolume(state as SimState, seg, period, dir) : null));
+  return junctionLoadOf(state.roads, node, period, volumesIn(state, period));
+}
+
+/** The volumes in state in `period`, by segment and direction, null for a segment with no figures. */
+function volumesIn(state: Readonly<Pick<SimState, "roads" | "traffic">>, period: number): (seg: number, dir: number) => number | null {
+  return (seg, dir) => (trafficHolds(state.traffic, seg) ? trafficVolume(state as SimState, seg, period, dir) : null);
+}
+
+/**
+ * The factor on the delay of the junction at `node` in `period`, by the type
+ * it has now, over the volumes `volumeOf` gives a segment each way.
+ */
+export function junctionFactorOf(net: RoadNetwork, node: number, period: number, volumeOf: (seg: number, dir: number) => number | null): number {
+  const type = junctionTypeOf(net, node);
+  const main = type === "mainRoad" ? mainRoadAt(net, node) : null;
+  return loadFactor(type, main ? mainRoadLoad(net, node, main, period, volumeOf) : junctionLoadOf(net, node, period, volumeOf));
 }
 
 /** `junctionLoadAt` over the volumes `volumeOf` gives a segment each way, null for one with no figures. */
@@ -268,27 +355,70 @@ export function refactorJunctions(state: SimState, nodes: readonly number[], rou
   junctionFactor.set(traffic.junctionFactor);
   routedFactor.set(traffic.routedFactor);
   for (const node of nodes) {
-    const type = junctionTypeOf(state.roads, node);
     for (let p = 0; p < TRAFFIC_PERIODS; p++) {
       const i = node * TRAFFIC_PERIODS + p;
-      junctionFactor[i] = packFactor(loadFactor(type, junctionLoadAt(state, node, p)));
+      junctionFactor[i] = packFactor(junctionFactorOf(state.roads, node, p, volumesIn(state, p)));
       if (routed) routedFactor[i] = junctionFactor[i] as number;
     }
   }
   state.traffic = { ...traffic, junctionFactor, routedFactor };
 }
 
-/** What a junction the player can switch has now, and the seconds each choice costs a car there. */
+/** What a main road costs at a junction (M6-25), at the traffic it carries now. */
+export interface MainRoadCost {
+  /** The two segments it runs along. */
+  road: MainRoad;
+  /** Seconds a car from a road that yields waits. The main road's cars wait for nothing. */
+  side: number;
+  /** Seconds a car, over every car that drives in; over the roads that bring traffic in, each alike, where no car has. */
+  average: number;
+}
+
+/** What a junction the player can switch has now, and the seconds each choice costs a car there: with a main road, the average car. */
 export interface JunctionSwitch {
   type: JunctionChoice;
   seconds: Record<JunctionChoice, number>;
+  /** The main road it has, or null. */
+  main: MainRoad | null;
+  /** Every main road it could have, the one to offer first at the front (`mainRoadsAt`). Empty where traffic cannot run through. */
+  mains: MainRoadCost[];
 }
 
-/** Both choices at the junction at `node` in `period`, at the traffic it carries now, or null where the player cannot switch it. */
+/** Every choice at the junction at `node` in `period`, at the traffic it carries now, or null where the player cannot switch it. */
 export function junctionSwitchAt(state: Readonly<Pick<SimState, "roads" | "traffic">>, node: number, period: number): JunctionSwitch | null {
-  const type = junctionTypeOf(state.roads, node);
-  if (type !== "signals" && type !== "priority") return null;
-  const load = junctionLoadAt(state, node, period);
+  const net = state.roads;
+  const type = junctionTypeOf(net, node);
+  if (!canSwitch(type)) return null;
+  const volumeOf = volumesIn(state, period);
+  const load = junctionLoadOf(net, node, period, volumeOf);
   const at = (choice: JunctionChoice): number => junctionDelaySeconds(choice) * loadFactor(choice, load);
-  return { type, seconds: { signals: at("signals"), priority: at("priority") } };
+  const into = (seg: number, p: number): number => (trafficHolds(state.traffic, seg) ? trafficVolume(state as SimState, seg, p, net.segB[seg] === node ? FORWARD : BACKWARD) : 0);
+  // The busier road is offered first by its whole day, so the offer does not move with the period shown.
+  const day = (seg: number): number => {
+    let cars = 0;
+    for (let p = 0; p < TRAFFIC_PERIODS; p++) cars += into(seg, p);
+    return cars;
+  };
+  const mains = mainRoadsAt(net, node, day).map((road): MainRoadCost => {
+    const side = junctionDelaySeconds("mainRoad") * loadFactor("mainRoad", mainRoadLoad(net, node, road, period, volumeOf));
+    let all = 0;
+    let yielding = 0;
+    let ways = 0;
+    let yieldingWays = 0;
+    for (let seg = net.nodeFirstSeg[node] ?? NONE; seg !== NONE; seg = nextSegmentAt(net, seg, node)) {
+      if (net.segNetwork[seg] !== NETWORK_ROAD) continue;
+      const type = roadTypeOf(net, net.segType[seg] ?? 0);
+      if (!type || directionLanes(type, net.segB[seg] === node ? FORWARD : BACKWARD) === 0) continue;
+      const cars = into(seg, period);
+      all += cars;
+      ways++;
+      if (road.includes(seg)) continue;
+      yielding += cars;
+      yieldingWays++;
+    }
+    return { road, side, average: all > 0 ? (side * yielding) / all : ways > 0 ? (side * yieldingWays) / ways : 0 };
+  });
+  const main = mainRoadAt(net, node);
+  const shown = main ? mains.find((m) => m.road[0] === main[0] && m.road[1] === main[1]) : mains[0];
+  return { type, seconds: { signals: at("signals"), priority: at("priority"), mainRoad: shown?.average ?? 0 }, main, mains };
 }

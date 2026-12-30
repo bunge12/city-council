@@ -29,7 +29,7 @@ import type { StopState } from "./transit/stops";
 import type { LineRow } from "./transit/lines";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 58;
+export const PROTOCOL_VERSION = 59;
 
 // ---- Client to sim ----
 

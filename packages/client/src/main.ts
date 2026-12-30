@@ -109,7 +109,7 @@ import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zo
 import { InterchangeToolController } from "./tools/interchange-tool";
 import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
-import { JunctionToolController } from "./tools/junction-tool";
+import { JunctionToolController, junctionCardPlace, mainRoadShapes } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
@@ -130,6 +130,7 @@ import {
   setLandValueHover,
   setInterchangeHover,
   setRoundaboutHover,
+  setJunctionCard,
   setJunctionHover,
   setLandmarkHover,
   setStopHover,
@@ -778,7 +779,7 @@ const roundaboutTool = new RoundaboutToolController({
   player: () => mirror.playerId,
   send: (type, payload) => sendCommand(type, payload),
 });
-// The traffic light tool (M5.7-20). Its figures move with the traffic as well as the roads.
+// The road signs tool (M5.7-20, M6-25). Its figures move with the traffic as well as the roads.
 const junctionTool = new JunctionToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -2898,9 +2899,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["roundaboutHover"] = roundaboutHover?.kind ?? "";
     const roundaboutHandle = roundaboutTool.handle();
     document.body.dataset["roundaboutHandle"] = roundaboutHandle ? JSON.stringify({ x: roundaboutHandle.x, z: roundaboutHandle.z, value: roundaboutHandle.value, dx: roundaboutHandle.dx, dz: roundaboutHandle.dz }) : "";
-    // The traffic light tool: the junction under the pointer, and what each choice costs there.
+    // The road signs tool: the junction under the pointer and what it costs there, and the card of the one clicked, held beside it as the camera moves.
     const junctionHover = junctionTool.active() && cursor ? junctionTool.hover(cursor.x, cursor.z) : null;
     setJunctionHover(junctionHover && pointerNow ? { x: pointerNow.x, y: pointerNow.y, hover: junctionHover } : null);
+    const junctionOffer = junctionTool.card();
+    const junctionAt = junctionOffer ? hooks.project(junctionOffer.x, net?.nodeHeight[junctionOffer.node] ?? 0, junctionOffer.z) : null;
+    setJunctionCard(junctionOffer && junctionAt ? { ...junctionCardPlace(junctionAt, window.innerWidth, window.innerHeight), offer: junctionOffer } : null);
+    const mainShown = junctionOffer ?? (junctionHover?.kind === "switch" ? junctionHover : null);
+    if (net && mainShown?.now.main) shapes.push(...mainRoadShapes(net, mainShown.node, mainShown.now.main));
     // The road and grid tools: the cells the roads in flight would open, then those of the road drawn.
     const opening = [...(live?.ok ? [live] : []), ...(gridNow?.ok ? [gridNow] : [])];
     // What a click with the Plan switch on sent builds nothing, so it opens no cells and clears no lots.
@@ -3017,7 +3023,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     previews.show(shapes);
     planLayer.show(drawnOutlines());
     document.body.dataset["planDashes"] = String(planLayer.dashes());
-    const scale = cursor ? metresPerPixel(cursor) : 1;
+    // With the pointer over a junction's card there is no point on the ground, but its ring still shows.
+    const scale = cursor ? metresPerPixel(cursor) : junctionOffer ? scaleAt(junctionOffer.x, junctionOffer.z) : 1;
     const ui = useUi.getState();
     const shown = snap && !routeTool.active() ? snapMarks(snap, gridTool.active() ? gridTool.anchor() : roadTool.anchor(), scale) : [];
     if (gridPayload) shown.push(...gridMarks(gridPayload, gridNow?.cuts ?? []));
@@ -3037,7 +3044,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     // The interchange draft's handles, which a drag moves along their roads.
     for (const h of interchangeHandles) shown.push({ shape: "ring", x: h.x, z: h.z, look: "node" });
-    if (junctionHover) shown.push({ shape: "ring", x: junctionHover.x, z: junctionHover.z, look: "node" });
+    if (junctionOffer) shown.push({ shape: "ring", x: junctionOffer.x, z: junctionOffer.z, look: "node" });
+    if (junctionHover && junctionHover.node !== junctionOffer?.node) shown.push({ shape: "ring", x: junctionHover.x, z: junctionHover.z, look: "node" });
     if (roundaboutHandle) shown.push({ shape: "ring", x: roundaboutHandle.x, z: roundaboutHandle.z, look: "node" });
     marks.show(shown, scale);
     // The outside connections, marked at every zoom.

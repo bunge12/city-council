@@ -290,8 +290,9 @@ const UpgradeRoad = roadCommand(previewUpgradeRoad, (state, plan) => upgradeRoad
 /**
  * Switches the junction at node `payload.node`, which stands at `payload.x`
  * and `payload.z`, to `payload.type`: "signals"
- * for traffic lights or "priority" for yield signs (M5.7-20,
- * roads/junctions.ts). Refused where the roads make no junction that can
+ * for traffic lights, "priority" for yield signs on every road (M5.7-20,
+ * roads/junctions.ts), or "mainRoad" for a main road along the two segments
+ * `payload.main`, which the others yield to (M6-25, roads/main-road.ts). Refused where the roads make no junction that can
  * have either. Free, with an undo record like a road command's, so Undo
  * after it does not take back the road built before it.
  */
@@ -302,7 +303,7 @@ const SetJunction: CommandDef = {
   },
   apply: (state, command) => {
     const plan = planSetJunction(state.roads, command.payload);
-    if (plan.ok) undoable(state, command, 0, 0, () => setJunction(state.roads, plan.node, plan.type));
+    if (plan.ok) undoable(state, command, 0, 0, () => setJunction(state.roads, plan.node, plan.choice));
   },
 };
 

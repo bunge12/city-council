@@ -15,6 +15,7 @@ import { junctionAt, liveRoadSegment, segPath, type RoadNet } from "../src/rende
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
+import { giveMainRoad } from "./main-road-net";
 import { trafficTown } from "./traffic-town";
 
 /** A built-in road type by id. */
@@ -629,6 +630,32 @@ describe("cars take turns at a junction", () => {
     });
     expect(entered).toEqual([1, 2, 3, 4, 5, 6]);
     expect(cars.every((c) => distanceAt(c.path, c.seconds) > (c.path.crossings[0]?.exit ?? 0))).toBe(true);
+  });
+
+  it("lets the main road straight through, and holds the roads that give way until nothing is coming along it", () => {
+    const { net, node, path } = crossroads("street");
+    const down = path(north, south);
+    const across = path(west, east);
+    const x = down.crossings[0];
+    giveMainRoad(net, node, x?.from ?? -1, x?.to ?? -1);
+    const control = junctionControl(net, node, junctionAt(net, node)?.segs ?? []);
+    expect(control?.kind).toBe("mainRoad");
+    expect(control?.phase.get(x?.from ?? -1)).toBe(0);
+    expect(control?.phase.get(x?.to ?? -1)).toBe(0);
+    expect(control?.phase.get(across.crossings[0]?.from ?? -1)).toBe(1);
+    // The car on the other road comes up first, and three on the main road after it.
+    const side = carAt(1, across, 8);
+    const mains = [carAt(2, down, 14), carAt(3, down, 36), carAt(4, down, 58)];
+    const entered: number[] = [];
+    let slowest = 1;
+    run([side, ...mains], control, 0, 60, () => {
+      const inside = [side, ...mains].filter(inBox);
+      expect(new Set(inside.map((c) => c.path)).size).toBeLessThanOrEqual(1);
+      for (const c of inside) if (!entered.includes(c.id)) entered.push(c.id);
+      for (const c of mains) if (distanceAt(c.path, c.seconds) < (x?.exit ?? 0)) slowest = Math.min(slowest, c.rate);
+    });
+    expect(entered).toEqual([2, 3, 4, 1]);
+    expect(slowest, "no car on the main road slows down").toBeGreaterThan(0.95);
   });
 
   it("at lights stops on red short of the line, goes on green, and keeps the queue behind from driving through", () => {

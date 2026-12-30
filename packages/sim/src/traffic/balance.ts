@@ -28,14 +28,14 @@ export type WealthLevel = (typeof WEALTH_LEVELS)[number];
 
 /**
  * What kind of junction a node is (#488): traffic lights, yield signs, a
- * highway merge, or none. A node's type is worked out by `junctionTypeOf`
+ * highway merge, a roundabout, a main road the others yield to (M6-25), or none. A node's type is worked out by `junctionTypeOf`
  * (roads/junctions.ts) from the lists under `junctions` in traffic.json.
  */
-export const JUNCTION_TYPES = ["none", "signals", "priority", "merge", "roundabout"] as const;
+export const JUNCTION_TYPES = ["none", "signals", "priority", "merge", "roundabout", "mainRoad"] as const;
 export type JunctionType = (typeof JUNCTION_TYPES)[number];
 
 /** The junction types that cost a delay. A junction of none costs nothing. */
-export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout"] as const;
+export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout", "mainRoad"] as const;
 export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
 /** The kinds of turn that take a factor (M5.7-13): the way back, at a dead end, takes none. */
@@ -147,6 +147,15 @@ export interface TrafficBalance {
      * already pays. At least 1, so no turn costs less than nothing.
      */
     turnFactor: Record<DelayedJunction, SourcedValues<TurnFactorKind>>;
+    /** What a junction with a main road (M6-25) has besides: how its load is worked out, and what a left off the main road costs. */
+    mainRoad: {
+      /** Cars an hour crossing a yielding road's way that make a load of 1. */
+      carsPerHour: SourcedValue;
+      /** How many of those one car an hour in a lane of the yielding roads counts as. */
+      sideWeight: SourcedValue;
+      /** The share of the yielding roads' delay a left off the main road costs. */
+      leftOff: SourcedValue;
+    };
   };
   /** How a trip is split between the ways it can be made (M6-07, modes.ts). */
   modes: {
@@ -441,7 +450,15 @@ function junctionProblems(j: Record<string, unknown>): string[] {
     for (const type of DELAYED_JUNCTIONS) errors.push(...valuesProblems(turns[type], TURN_FACTOR_KINDS, { min: 1 }, `junctions.turnFactor.${type}`));
     errors.push(...unknownKeys(turns, DELAYED_JUNCTIONS, "junctions.turnFactor"));
   }
-  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor", "turnFactor"], "junctions"));
+  const main = j["mainRoad"];
+  if (!isRecord(main)) errors.push("junctions.mainRoad is missing");
+  else {
+    errors.push(...valueProblems(main["carsPerHour"], { min: 0, aboveMin: true }, "junctions.mainRoad.carsPerHour"));
+    errors.push(...valueProblems(main["sideWeight"], RATE, "junctions.mainRoad.sideWeight"));
+    errors.push(...valueProblems(main["leftOff"], { min: 0, max: 1 }, "junctions.mainRoad.leftOff"));
+    errors.push(...unknownKeys(main, ["_about", "carsPerHour", "sideWeight", "leftOff"], "junctions.mainRoad"));
+  }
+  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor", "turnFactor", "mainRoad"], "junctions"));
   return errors;
 }
 

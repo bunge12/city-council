@@ -2945,3 +2945,37 @@ kbd {
 .trade-trend .hint {
   margin: 0;
 }
+
+/* The road signs tool's card (M6-25), beside the junction it is for. */
+.junction-card {
+  position: absolute;
+  width: 250px;
+  box-sizing: border-box;
+}
+
+.junction-card .detail {
+  color: var(--ink-soft);
+}
+
+.junction-choices {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.junction-choices button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.junction-choices .seconds {
+  font-variant-numeric: tabular-nums;
+}
+
+.junction-main {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 8px;
+}

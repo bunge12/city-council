@@ -3,7 +3,7 @@ import { shownRoadType } from "../protocol/road-types-shown";
 import { TRAFFIC_SCALE, type TrafficStep } from "../render/config";
 import { PERIOD_LABELS, trafficRatio, trafficStep } from "../render/traffic-colours";
 import { formatDuration } from "../tools/route-tool";
-import { CHOICE_NAMES } from "./JunctionToolReadout";
+import { CHOICE_NAMES, mainRoadLine } from "./JunctionToolReadout";
 import { useServices, useSim } from "./hooks";
 import { setTrafficPeriod, setTrafficSegment, useTrafficHover, useTrafficRoutes, useTrafficTrips, useUi, type TrafficRoutes } from "./store";
 import type { TrafficWay } from "../protocol/traffic-load";
@@ -211,6 +211,7 @@ const JUNCTION_NAMES: Record<JunctionDelay["type"], string> = { merge: "Merge", 
 
 /** A junction's delay as the readout gives it (M5.7-11), in plain words (Artur on PR 1000). */
 export function junctionLine(delay: JunctionDelay): string {
+  if (delay.type === "mainRoad") return mainRoadLine(delay.seconds);
   return `Adds ${Math.round(delay.seconds)} seconds to each trip through it`;
 }
 

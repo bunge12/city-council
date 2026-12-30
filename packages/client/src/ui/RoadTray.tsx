@@ -43,7 +43,7 @@ const GRID_TITLE = "Grid (G): drag along one side of the grid, move to set how f
 const ROUNDABOUT_TITLE =
   "Roundabout (Shift U): point at a ground junction of three to five roads to see the ring that fits and the corner lots it takes. Click to draft it, drag its handle to change its size, pick its lanes, then build it or keep it as a plan.";
 const JUNCTION_TITLE =
-  "Traffic lights (Shift T): point at a junction to see how long its lights or yield signs hold a car up, and click to switch between them. Free, and Undo takes it back.";
+  "Road signs (Shift T): point at a junction to see how long it holds a car up, and click it to choose traffic lights, yield signs or a main road the others yield to. Free, and Undo takes it back.";
 const INTERCHANGE_TITLE =
   "Interchange (Shift I): point at a highway crossing a road on another level, or ending on another highway, to see the interchange that fits. Click to draft it, drag its handles, then build it or keep it as a plan.";
 const UPGRADE_TITLE =
@@ -308,7 +308,7 @@ export function RoadTray() {
             </>
           )}
           <button type="button" id="junction-tool" aria-pressed={switching} disabled={!ready} title={JUNCTION_TITLE} onClick={junction}>
-            Traffic lights <kbd>⇧T</kbd>
+            Road signs <kbd>⇧T</kbd>
           </button>
         </OptionRow>
         <OptionRow label="Snapping" id="guides">

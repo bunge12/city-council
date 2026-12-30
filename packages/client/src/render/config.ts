@@ -661,7 +661,7 @@ export const ROADS = {
    * only. The sim's `junctionTypeOf` says which junctions get them (#488,
    * from `junctions` in the sim's traffic.json): a traffic light on each
    * road that brings traffic in at signals, and a yield sign on each at
-   * priority. They stand `kerbGap` metres outside the kerb on the right of
+   * priority, or on each but the main road's two where there is one (M6-25). They stand `kerbGap` metres outside the kerb on the right of
    * the incoming traffic, `setback` metres back from the crossing.
    */
   props: {
