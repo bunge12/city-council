@@ -108,9 +108,10 @@ function footprint(): Footprint {
 /**
  * Asphalt round the road's own colour `base`, as colour and roughness: grit and mottling, worn stretches, dark
  * wheel tracks and an oil stain down each lane `lateral` metres from the centre line, utility-cut patches with
- * tar-sealed edges, and transverse and longitudinal cracks and tar snakes near the camera.
+ * tar-sealed edges, and transverse and longitudinal cracks and tar snakes near the camera. `tint` is how much of
+ * `own`'s colour it keeps, from none to all.
  */
-function asphalt(own: V3, lateral: F, fp: Footprint): V4 {
+function asphalt(own: V3, lateral: F, fp: Footprint, tint: F): V4 {
   const wxz = positionWorld.xz;
   const { foot, pixel } = fp;
   const grit = tableNoise(vec2(wxz.x.mul(0.8).sub(wxz.y.mul(0.6)), wxz.x.mul(0.6).add(wxz.y.mul(0.8))).mul(14)).x;
@@ -121,7 +122,7 @@ function asphalt(own: V3, lateral: F, fp: Footprint): V4 {
   const wear = tableNoise(wxz.mul(0.045).add(71));
   const worn = smoothstep(0.5, 0.78, wear.x);
   const g = own.r.mul(0.2126).add(own.g.mul(0.7152)).add(own.b.mul(0.0722));
-  const base = mix(vec3(g, g, g), own, ROAD_LOOK.tint);
+  const base = mix(vec3(g, g, g), own, tint);
   // Wheel tracks: lanes from the centre line out; each lane's two tracks, and an oil stain between them.
   const w = ROAD_LOOK.wheels;
   const across = abs(lateral);
@@ -226,6 +227,9 @@ export function roadSurfaceLook(own: V3, lateral: F): RoadLook {
   // A median a whole slot wide is concrete, like the structures (M5.6-03).
   const structure = max(max(max(railing, isColour(own, b.underside)), isColour(own, b.pier)), isColour(own, ROADS.strips.median));
   const verge = isColour(own, ROADS.strips.verge);
+  // A bus lane's red and a bike lane's green are the colour of the asphalt itself, so they keep most of it (M6-02).
+  const coloured = max(isColour(own, ROADS.strips.busLane), isColour(own, ROADS.strips.bikeLane));
+  const tint = mix(float(ROAD_LOOK.tint), float(ROAD_LOOK.sideLaneTint), coloured);
   const rail = railing.mul(step(0.5, normalWorld.y));
   const look = Fn(() => {
     const fp = footprint();
@@ -235,7 +239,7 @@ export function roadSurfaceLook(own: V3, lateral: F): RoadLook {
         out.assign(grassVerge(own));
       })
         .ElseIf(structure.lessThan(0.5), () => {
-          out.assign(asphalt(own, lateral, fp));
+          out.assign(asphalt(own, lateral, fp, tint));
         })
         .Else(() => {
           const c = concrete(own, fp);

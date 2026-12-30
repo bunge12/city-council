@@ -90,7 +90,7 @@ import { roadItem, type PlanSink } from "./plan-mode";
 import { roadEnd, snapPoint, startSource, type Snap, type SnapSource, type StartSource } from "./snap";
 
 /** The road types the tool offers, in toolbar order. The highways and the ramp open at a milestone (M5-06, M5-26, M5.6-04). */
-export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "oneWay3", "largeAvenue", "highway", "highwayOneWay", "highwayRamp", "roundabout1", "roundabout2", "roundabout3"] as const;
+export const TOOL_ROAD_TYPES = ["street", "avenue", "oneWay", "oneWay3", "largeAvenue", "streetBike", "avenueBus", "avenueBike", "highway", "highwayOneWay", "highwayRamp", "roundabout1", "roundabout2", "roundabout3"] as const;
 export type ToolRoadType = (typeof TOOL_ROAD_TYPES)[number];
 
 /** The drawing modes, in toolbar order. */

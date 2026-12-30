@@ -66,7 +66,7 @@ export interface RoadPictureShape {
   /** The type's own width, kerb to kerb. */
   width: number;
   stripes: PictureStripe[];
-  /** Painted lines between two lanes side by side, at metres from the left edge: a dashed lane line between lanes going the same way, a centre line between lanes going opposite ways. */
+  /** Painted lines between two car lanes side by side, at metres from the left edge: a dashed lane line between lanes going the same way, a centre line between lanes going opposite ways. */
   lines: { x: number; kind: "lane" | "centre" }[];
 }
 
@@ -87,7 +87,7 @@ export function roadPicture(type: Pick<RoadType, "class" | "slots">): RoadPictur
   const lines: RoadPictureShape["lines"] = [];
   stripes.forEach((a, i) => {
     const b = stripes[i + 1];
-    if (!b || a.direction === null || b.direction === null) return;
+    if (!b || a.direction === null || b.direction === null || a.kind === "busLane" || b.kind === "busLane") return;
     lines.push({ x: b.x, kind: a.direction === b.direction ? "lane" : "centre" });
   });
   return { frame: FRAME, width, stripes, lines };

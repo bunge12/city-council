@@ -274,7 +274,8 @@ test("two custom types that differ by one slot are told apart in the road picker
   // The tabs are the three width classes, with no Custom tab (M5.6-08).
   await page.keyboard.press("KeyR");
   await expect(page.locator("#road-size-small")).toBeVisible();
-  await expect(page.locator("#road-size-medium .count")).toHaveText("1");
+  // The avenue, and the two with bus lanes and bike lanes (M6-02).
+  await expect(page.locator("#road-size-medium .count")).toHaveText("3");
   await expect(page.locator("#road-size-custom")).toHaveCount(0);
 
   const VERGED = ["sidewalk", "verge", "lane", "lane", "parking", "sidewalk"];
@@ -293,7 +294,7 @@ test("two custom types that differ by one slot are told apart in the road picker
   // Both under the Medium tab, their width class, after the avenue, with their own names, pictures and prices.
   const tab = page.locator("#road-size-medium");
   await expect(tab).toContainText("Medium");
-  await expect(tab.locator(".count")).toHaveText("3");
+  await expect(tab.locator(".count")).toHaveText("5");
   await expect(page.locator("#road-size-custom")).toHaveCount(0);
   await tab.click();
   const parked = page.locator("#road-type-custom-1");
@@ -345,4 +346,69 @@ test("two custom types that differ by one slot are told apart in the road picker
   await expect(readout).toHaveAttribute("data-type", "street");
   await expect(readout).toHaveAttribute("data-lane-lines", "0");
   await attach(page, testInfo, "a street's preview with its centre line");
+});
+
+test("a type with a bus lane and one with a bike lane are filled, saved and built, and a slot a rule forbids says why (M6-02)", async ({ page }, testInfo) => {
+  await openCity(page, serialize(city()), { name: "Builder side lanes" });
+  expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });
+  await page.keyboard.press("Shift+KeyR");
+  const section = page.locator(".road-builder .rb-section").first();
+
+  await test.step("on a highway each is disabled with the sim's reason", async () => {
+    await fillRow(page, "medium", ["shoulder", "highwayLane", "highwayLane", "highwayLane", "highwayLane", "shoulder"]);
+    await page.locator("#rb-slot-0").click();
+    await expect(page.locator("#rb-kind-busLane")).toBeDisabled();
+    await expect(page.locator("#rb-kind-busLane")).toHaveAttribute("title", "A bus lane goes on a road only, not on a highway, a ramp or a roundabout");
+    await expect(page.locator("#rb-kind-bikeLane")).toBeDisabled();
+    await expect(page.locator("#rb-kind-bikeLane")).toHaveAttribute("title", "A bike lane goes on a road only, not on a highway, a ramp or a roundabout");
+    await attach(page, testInfo, "both kinds disabled on a highway");
+    // Emptied for the next row: while a lane is in this one, no other kind of lane goes in.
+    for (let slot = 0; slot < 6; slot++) {
+      await page.locator(`#rb-slot-${slot}`).click();
+      await page.locator("#rb-clear").click();
+    }
+  });
+
+  await test.step("a bus lane one way only, which runs the way of the lanes beside it", async () => {
+    await fillRow(page, "medium", ["sidewalk", "parking", "lane", "lane", "busLane", "sidewalk"]);
+    await expect(section).toHaveAttribute("data-slots", "sidewalk,parking,lane-backward,lane-forward,busLane-forward,sidewalk");
+    await expect(page.locator("#rb-figures")).toHaveAttribute("data-lanes", "2");
+    await page.locator("#rb-slot-4").click();
+    await expect(page.locator("#rb-split")).toBeDisabled();
+    await expect(page.locator("#rb-split")).toHaveAttribute("title", "A bus lane is always a whole slot");
+    await attach(page, testInfo, "a row with a bus lane");
+    await page.locator("#rb-name").fill("Bus avenue");
+    await save(page).click();
+    await expect(page.locator('#rb-custom li[data-type="custom:1"]')).toContainText("Bus avenue");
+  });
+
+  await test.step("bike lanes as halves", async () => {
+    await fillRow(page, "small", ["sidewalk", "lane", "lane", "sidewalk"]);
+    for (const slot of [3, 0]) {
+      await page.locator(`#rb-slot-${slot}`).click();
+      await page.locator("#rb-split").click();
+    }
+    await page.locator("#rb-slot-1").click();
+    // A half has no room for a bus lane.
+    await expect(page.locator("#rb-kind-busLane")).toBeDisabled();
+    await page.locator("#rb-kind-bikeLane").click();
+    await page.locator("#rb-slot-4").click();
+    await page.locator("#rb-kind-bikeLane").click();
+    await expect(section).toHaveAttribute("data-slots", "sidewalk-half,bikeLane-half,lane-backward,lane-forward,bikeLane-half,sidewalk-half");
+    await attach(page, testInfo, "a row with bike lanes");
+    await page.locator("#rb-name").fill("Bike street");
+    await save(page).click();
+    await expect(page.locator('#rb-custom li[data-type="custom:2"]')).toContainText("Bike street");
+  });
+
+  await test.step("a road of each is built", async () => {
+    for (const [type, z] of [["custom:1", 4680], ["custom:2", 4720]] as const) {
+      expect(await page.evaluate(([t, z]) => window.cityCouncil.sendCommand("BuildRoad", { from: { x: 4250, z }, to: { x: 4450, z }, type: t }), [type, z] as const)).toMatchObject({ ok: true });
+    }
+    for (const n of [0, 1]) await expect.poll(async () => (await segmentsOf(page, CUSTOM_TYPE_BASE + n)).length).toBeGreaterThan(0);
+    await page.keyboard.press("Shift+KeyR");
+    await expect(panel(page)).toBeHidden();
+    await look(page, 4350, 4700, 60, 0.8);
+    await attach(page, testInfo, "a road of each custom type", true);
+  });
 });

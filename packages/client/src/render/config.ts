@@ -392,9 +392,29 @@ export const ROADS = {
   /**
    * Surfaces drawn from a road's slots that are not asphalt (road-strips.ts,
    * M5.6-03): a median a whole slot wide in concrete, and a verge in grass.
+   * A bus lane is red asphalt and a bike lane green (M6-02, the project
+   * owner's colours), both dull so they sit beside the grey.
    * The road surfaces at Balanced and High know them by these colours.
    */
-  strips: { median: 0xa9a59b, verge: 0x5f7a3e },
+  strips: { median: 0xa9a59b, verge: 0x5f7a3e, busLane: 0x8c4238, bikeLane: 0x3f7a58 },
+  /**
+   * What marks a bus lane and a bike lane beside its colour (M6-02,
+   * `sideLanes` in road-strips.ts). "BUS" and a bicycle are painted along
+   * the lane every `spacing` metres, to be read by the traffic in it, with
+   * the lane's side lines: at Balanced and High, in the street band
+   * (`laneMarks` in VISUAL_FEATURES). Lengths run along the road, stretched
+   * as painted words are, and widths across it. The bicycle's figures are
+   * for a painted lane 1.5 m wide, and it grows with the lane up to `most`
+   * times. A protected bike lane has a raised kerb `kerbWidth` wide on its
+   * cars' side, as high as a sidewalk's, drawn with the sidewalks at every
+   * preset.
+   */
+  sideLanes: {
+    kerbWidth: 0.4,
+    spacing: 36,
+    bus: { length: 3.6, letter: 0.7, gap: 0.18, stroke: 0.2 },
+    bike: { length: 1.9, width: 1.1, stroke: 0.09, most: 1.6 },
+  },
   /**
    * The island in a closed ring of roundabout road (ring-islands.ts, M5.6-17): grass, in the verge's colour, behind a
    * kerb `sidewalks.kerbHeight` high, over any verge on the ring's inner side. The outline is the inner edge of the
@@ -604,7 +624,7 @@ export const ROADS = {
     bar: 0.5,
     space: 0.55,
     margin: 0.5,
-    types: ["street", "avenue", "oneWay", "largeAvenue", "oneWay3"] as readonly string[],
+    types: ["street", "avenue", "oneWay", "largeAvenue", "oneWay3", "streetBike", "avenueBus", "avenueBike"] as readonly string[],
   },
   /**
    * Signals and signs at junctions (issue 87). Drawn in the street band
@@ -705,6 +725,8 @@ export const ROAD_LOOK = {
   wheels: { lane: 3, track: 0.9, trackWidth: 0.55, trackDarken: 0.1, trackRoughness: 0.5, oilWidth: 0.7, oilDarken: 0.12 },
   /** How much of the road type's own tint the asphalt keeps: asphalt is a neutral grey whatever tint the flat look gave it. */
   tint: 0.3,
+  /** How much of its red or green a bus or bike lane keeps (M6-02): most of it, dulled a little, since the light above Low brings colours out. */
+  sideLaneTint: 0.7,
   /** Peak-to-peak variation in linear asphalt brightness over the wear grid (about 22 m). */
   asphaltToneRange: 0.32,
   /** Roughness of open asphalt, and of the tar in sealed cracks and round patches. */
@@ -1005,6 +1027,8 @@ export const VISUAL_FEATURES = {
    * Slop New York). Low keeps the roads' flat colours.
    */
   roadSurfaces: "balanced",
+  /** "BUS" in the bus lanes, a bicycle in the bike lanes and the lines beside both, in the street band (`ROADS.sideLanes`, M6-02). Low draws the lanes' colours alone. */
+  laneMarks: "balanced",
   /** Decorative trees near the camera, and the canopy colour further out. */
   trees: "low",
   /** Grass tufts near the camera. */

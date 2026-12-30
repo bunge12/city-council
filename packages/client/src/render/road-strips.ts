@@ -14,12 +14,19 @@ export interface Strip {
   kind: SlotKind;
   from: number;
   to: number;
-  /** A lane's direction: forward runs A to B. */
+  /** A lane's direction: forward runs A to B. Undefined for a bus lane, which no car drives in: its own is `bus`. */
   direction?: LaneDirection;
+  /** A bus lane's direction (M6-02). */
+  bus?: LaneDirection;
 }
 
-/** What a stretch of the road surface is drawn as: asphalt under lanes, shoulders, parking and sidewalks (the sidewalk stands on it), concrete for a median a whole slot wide, grass for a verge. */
-export type StripSurface = "asphalt" | "median" | "verge";
+/** What a stretch of the road surface is drawn as: asphalt under lanes, shoulders, parking and sidewalks (the sidewalk stands on it), concrete for a median a whole slot wide, grass for a verge, and coloured asphalt for a bus lane and a bike lane (M6-02). */
+export type StripSurface = "asphalt" | "median" | "verge" | "busLane" | "bikeLane";
+
+/** Whether `surface` is something to drive or ride on, coloured or not: anything but a median or a verge. */
+export function isPaved(surface: StripSurface): boolean {
+  return surface !== "median" && surface !== "verge";
+}
 
 /** A stretch of surface across the road, neighbouring strips of one surface merged. */
 export interface SurfaceBand {
@@ -28,8 +35,8 @@ export interface SurfaceBand {
   to: number;
 }
 
-/** What a painted line marks: where the two directions meet, between lanes of one direction, or the edge of the lanes. */
-export type PaintRole = "centre" | "lane" | "edge";
+/** What a painted line marks: where the two directions meet, between lanes of one direction, the edge of the lanes, or the side of a bus or bike lane (M6-02). */
+export type PaintRole = "centre" | "lane" | "edge" | "sideLane";
 
 /** A painted line along a road: offset from the centre along the frame normal, which is to the right of A to B, paint, dashed or solid. */
 export interface SlotPaint {
@@ -53,6 +60,7 @@ export function stripsOf(type: RoadType): readonly Strip[] {
     const w = s.half ? slot / 2 : slot;
     const last = out[out.length - 1];
     if (isLane(s)) out.push({ kind: s.kind, from: at, to: at + w, direction: s.direction });
+    else if (s.kind === "busLane") out.push({ kind: s.kind, from: at, to: at + w, bus: s.direction });
     else if (last && last.kind === s.kind && last.direction === undefined) last.to = at + w;
     else out.push({ kind: s.kind, from: at, to: at + w });
     at += w;
@@ -65,9 +73,75 @@ function isLaneStrip(s: Strip | undefined): s is Strip & { direction: LaneDirect
   return s?.direction !== undefined;
 }
 
+/** Whether a strip is a bus lane or a bike lane (M6-02). */
+function isSideLane(s: Strip): boolean {
+  return s.kind === "busLane" || s.kind === "bikeLane";
+}
+
+/** Whether a line is painted where a bus or bike lane meets strip `s`: on anything paved, but not at a sidewalk's kerb. */
+function paintedBeside(s: Strip): boolean {
+  return s.kind !== "sidewalk" && isPaved(stripSurface(s));
+}
+
+/** Which side of every lane strip `at` of `strips` is on: -1 left of them, 1 right. A bus or bike lane is never among them (the sim's `checkSlotRow`). */
+function outerSide(strips: readonly Strip[], at: number): -1 | 1 {
+  return at < strips.findIndex(isLaneStrip) ? -1 : 1;
+}
+
+/** The raised kerb strips along a road of `type` (M6-02), as the offsets of their two edges: on the cars' side of each protected bike lane, inside it, where what is beside it is paved. */
+export function bikeKerbs(type: RoadType): readonly { from: number; to: number }[] {
+  const hit = kerbsCache.get(type);
+  if (hit) return hit;
+  const strips = stripsOf(type);
+  const w = ROADS.sideLanes.kerbWidth;
+  const out: { from: number; to: number }[] = [];
+  strips.forEach((s, k) => {
+    if (s.kind !== "bikeLane" || s.to - s.from < ROAD_WIDTH_CLASSES.slotWidth - 1e-9) return;
+    const side = outerSide(strips, k);
+    const beside = strips[k - side];
+    if (!beside || !paintedBeside(beside)) return;
+    out.push(side > 0 ? { from: s.from, to: s.from + w } : { from: s.to - w, to: s.to });
+  });
+  kerbsCache.set(type, out);
+  return out;
+}
+
+const kerbsCache = new WeakMap<RoadType, readonly { from: number; to: number }[]>();
+
+/** A bus lane or a bike lane as its marks are painted in it (M6-02): the middle and the width of what its kerb leaves, and the way its traffic runs. */
+export interface SideLane {
+  mark: "bus" | "bike";
+  offset: number;
+  width: number;
+  direction: LaneDirection;
+}
+
+/** The bus and bike lanes across a road of `type`, left to right. A bike lane runs the way of the car lane nearest it, as the sim's `rowSideLanes` has it. */
+export function sideLanes(type: RoadType): readonly SideLane[] {
+  const hit = sideLanesCache.get(type);
+  if (hit) return hit;
+  const strips = stripsOf(type);
+  const lanes = strips.filter(isLaneStrip);
+  const kerbs = bikeKerbs(type);
+  const out: SideLane[] = [];
+  strips.forEach((s, k) => {
+    if (!isSideLane(s)) return;
+    const nearest = outerSide(strips, k) < 0 ? lanes[0] : lanes[lanes.length - 1];
+    const direction = s.bus ?? nearest?.direction ?? "forward";
+    const kerb = kerbs.find((e) => e.from >= s.from - 1e-9 && e.to <= s.to + 1e-9);
+    const from = kerb && kerb.from === s.from ? kerb.to : s.from;
+    const to = kerb && kerb.to === s.to ? kerb.from : s.to;
+    out.push({ mark: s.kind === "busLane" ? "bus" : "bike", offset: (from + to) / 2, width: to - from, direction });
+  });
+  sideLanesCache.set(type, out);
+  return out;
+}
+
+const sideLanesCache = new WeakMap<RoadType, readonly SideLane[]>();
+
 /** What a strip's surface is drawn as. A median as wide as a whole slot is a kerbed strip of concrete; a half median is painted asphalt. */
 export function stripSurface(s: Strip): StripSurface {
-  if (s.kind === "verge") return "verge";
+  if (s.kind === "verge" || s.kind === "busLane" || s.kind === "bikeLane") return s.kind;
   if (s.kind === "median" && s.to - s.from >= ROAD_WIDTH_CLASSES.slotWidth - 1e-9) return "median";
   return "asphalt";
 }
@@ -86,9 +160,8 @@ export function surfaceBands(type: RoadType): SurfaceBand[] {
 
 /** The colour, as hex, a band of `surface` takes on a road whose asphalt is `asphalt`. */
 export function bandHex(surface: StripSurface, asphalt: number): number {
-  if (surface === "verge") return ROADS.strips.verge;
-  if (surface === "median") return ROADS.strips.median;
-  return asphalt;
+  if (surface === "asphalt") return asphalt;
+  return ROADS.strips[surface];
 }
 
 /** Metres of sidewalk at the left (-1) or right (+1) edge of a road of `type`: its outermost strip when that is a sidewalk, 0 otherwise. */
@@ -131,7 +204,9 @@ export function allForward(type: RoadType): boolean {
  *   a dashed white one on a narrower road;
  * - beside a shoulder or a median, an edge line on that side of the lanes, yellow where it is on the traffic's left
  *   and white on its right (MUTCD 3B.06), on the shoulder or median just outside the lane;
- * - beside a parking lane, a solid white line on the parking lane's edge.
+ * - beside a parking lane, a solid white line on the parking lane's edge;
+ * - between a bus lane or a bike lane and anything else paved, a solid white line on the bus or bike lane's edge
+ *   (M6-02), dashed between two bus lanes. A protected bike lane has a kerb on its cars' side instead (`bikeKerbs`).
  * A lane against a sidewalk's kerb or a verge gets no line there.
  */
 export function slotPaint(type: RoadType): SlotPaint[] {
@@ -140,6 +215,7 @@ export function slotPaint(type: RoadType): SlotPaint[] {
   const lanes = strips.filter(isLaneStrip).length;
   const out: SlotPaint[] = [];
   const w = m.width / 2;
+  const kerbs = bikeKerbs(type);
   for (let k = 0; k + 1 < strips.length; k++) {
     const a = strips[k] as Strip;
     const b = strips[k + 1] as Strip;
@@ -150,6 +226,13 @@ export function slotPaint(type: RoadType): SlotPaint[] {
         const o = m.doubleGap / 2 + w;
         out.push({ offset: x - o, colour: "yellow", dashed: false, role: "centre" }, { offset: x + o, colour: "yellow", dashed: false, role: "centre" });
       } else out.push({ offset: x, colour: "white", dashed: true, role: "centre" });
+      continue;
+    }
+    if (isSideLane(a) || isSideLane(b)) {
+      if (a.kind === "busLane" && b.kind === "busLane") out.push({ offset: x, colour: "white", dashed: true, role: "sideLane" });
+      else if (paintedBeside(a) && paintedBeside(b) && !kerbs.some((e) => e.from === x || e.to === x)) {
+        out.push({ offset: x + (isSideLane(b) ? w : -w), colour: "white", dashed: false, role: "sideLane" });
+      }
       continue;
     }
     const lane = isLaneStrip(a) ? a : isLaneStrip(b) ? b : null;

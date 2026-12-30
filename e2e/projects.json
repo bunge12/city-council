@@ -4,7 +4,8 @@
   "roads": [
     "roads.spec.ts",
     "cells.spec.ts",
-    "buildings.spec.ts"
+    "buildings.spec.ts",
+    "side-lanes.spec.ts"
   ],
   "perf": [
     "scale.spec.ts",
@@ -241,7 +242,14 @@
     "roads.spec.ts › the curved fixture city draws curves and curved junctions (?webgl)": 9,
     "roads.spec.ts › the curved fixture city draws curves and curved junctions (default backend)": 22,
     "roads.spec.ts › the fixture city draws the same in every zoom band (?webgl)": 12,
-    "roads.spec.ts › the fixture city draws the same in every zoom band (default backend)": 28
+    "roads.spec.ts › the fixture city draws the same in every zoom band (default backend)": 28,
+    "side-lanes.spec.ts › each type is built and drawn at balanced (?webgl)": 45,
+    "side-lanes.spec.ts › each type is built and drawn at balanced (default backend)": 150,
+    "side-lanes.spec.ts › each type is built and drawn at high (?webgl)": 45,
+    "side-lanes.spec.ts › each type is built and drawn at high (default backend)": 170,
+    "side-lanes.spec.ts › each type is built and drawn at low (?webgl)": 18,
+    "side-lanes.spec.ts › each type is built and drawn at low (default backend)": 40,
+    "side-lanes.spec.ts › the three types with bus and bike lanes are picked on their cards and drawn": 28
   },
   "_timings": "Written by scripts/e2e-timings.mjs from 690 e2e jobs of 55 CI runs on main, runs 49330656029 to 50627620565: the 75th percentile of each file's or test's first attempts, each CPU model weighted the same. The files issue #804 split from building-lod-scale-balanced.spec.ts, building-use-scale-balanced.spec.ts, the six Balanced and High scale-checkpoints files, district-band.spec.ts and frame-budgets.spec.ts, which took 1026 to 1548 seconds in the weekly run of 28 December 2026, are estimates: that run's figure for the file each came from, times the share of that file's time the piece took in the development container (29 December 2026)."
 }

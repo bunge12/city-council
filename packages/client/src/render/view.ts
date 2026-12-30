@@ -492,6 +492,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     if (traffic) roads.setTraffic(traffic.colours, traffic.segments);
     roads.setBand(band, height);
     roads.setWakes(featureOn("waterMaterial", shownPreset, backend));
+    roads.setLaneMarks(featureOn("laneMarks", shownPreset, backend));
     // Trees and grass keep off roads and off the lots of buildings drawn.
     let buildingsLayer: BuildingLayer | null = null;
     // Hydrants and parked cars along the sidewalks and on the lots; the street trees it places go to the decoration.
@@ -931,6 +932,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         if (renderer.getPixelRatio() !== pixelRatio()) resize();
         terrainRoot?.water.show(preset);
         terrainRoot?.roads.setWakes(featureOn("waterMaterial", preset, backend));
+        terrainRoot?.roads.setLaneMarks(featureOn("laneMarks", preset, backend));
         // The ground's cover is a uniform; the decoration builds each chunk again in the new look.
         setGroundCover(featureOn("groundCover", preset, backend));
         // So are the road surfaces (M5.5-07).

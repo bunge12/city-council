@@ -462,7 +462,7 @@ export { CUSTOM_TYPE_BASE, CUSTOM_TYPE_MAX, CUSTOM_TYPE_PREFIX, ROW_SLOTS, SLOT_
 export type { HasRoadTypes, RoadTypeFlags, RoadTypeRows, RoadTypeTable } from "./roads/types";
 export { RING_NOT_CUSTOM, roadTypeUses } from "./roads/type-commands";
 export { ROAD_KIND_UNLOCKS } from "./progression/balance";
-export { EDGE_KINDS, LANE_KINDS, SIDE_LANE_KINDS, SLOT_KINDS, checkSlotRow, isLane, parseSlot, rowSideLanes, slotRowLanes, slotSpelling } from "./roads/slots";
+export { EDGE_KINDS, HALF_KINDS, LANE_KINDS, SIDE_LANE_KINDS, SLOT_KINDS, checkSlotRow, isLane, parseSlot, rowSideLanes, slotRowLanes, slotSpelling } from "./roads/slots";
 export type { BikeLane, EdgeKind, LaneDirection, LaneKind, RowSideLanes, SideLaneKind, Slot, SlotKind, SlotRowLanes, WidthClass, WidthClassBalance } from "./roads/slots";
 export type { BalancePrice, BridgesBalance, KindNumbers, RoadBalance, RoadBridge, RoadBuildBalance, RoadKind, RoadNumbers, RoadType, RoadTypeBalance } from "./roads/balance";
 export { AUTO_LEVEL, HIGHWAY_SIDE, ONE_WAY_HIGHWAY_ACROSS, RAMP_ACROSS, RING_GROUND, SAME_LEVEL_HIGHWAYS, isRingType, planRoad, snapToGrid } from "./roads/build";
