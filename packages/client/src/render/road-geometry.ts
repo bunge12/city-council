@@ -482,6 +482,23 @@ export interface Junction {
   bend?: Bend;
   /** Set with `gores`: the two halves of the road that runs on through the node, as indices in `segs`. */
   pair?: [number, number];
+  /**
+   * Where the usual junction cuts a road back past a plain node, as where a
+   * ramp starts on a short piece: per road in `segs`, the cut on the pieces
+   * after it. The road's own piece is then cut back all the way.
+   */
+  carried?: (Carried | undefined)[];
+}
+
+/** A cut that lies past a plain node, on the piece after a road's own. */
+interface Carried {
+  /** The piece the cut lies on, and how far past its start. */
+  next: number;
+  beyond: number;
+  /** The plain node `next` starts at, the end of it nearer the junction. */
+  plain: number;
+  /** The pieces between the road's own and `next`, past plain nodes, cut all the way back. */
+  over?: number[];
 }
 
 /** The mitred joint of a through road bent at a junction's node. */
@@ -559,6 +576,13 @@ interface Arm {
   /** The road's path, and whether it leaves this node from its node A. */
   path: SegPath;
   fromA: boolean;
+  /** Set where the junction may cut the road back past plain nodes: the pieces after its own, in order. */
+  chain?: Link[];
+}
+
+/** Whether arm `a`'s kerbs may leave the straight line it leaves the node on. */
+function armBends(a: Arm): boolean {
+  return a.path.curved || a.chain !== undefined;
 }
 
 function armsAt(net: RoadNet, node: number): Arm[] {
@@ -587,7 +611,7 @@ function kerbMeet(i: Arm, j: Arm): { ti: number; tj: number } | null {
   if (Math.abs(det) < 1e-9) return null;
   let ti = (-rx * j.dz + j.dx * rz) / det;
   let tj = (i.dx * rz - i.dz * rx) / det;
-  if (!i.path.curved && !j.path.curved) return { ti, tj };
+  if (!armBends(i) && !armBends(j)) return { ti, tj };
   // A curved kerb bends away from its tangent. Meet the kerbs' tangent
   // lines where they are now, step to that meeting, and repeat.
   for (let k = 0; k < KERB_STEPS; k++) {
@@ -612,16 +636,129 @@ const KERB_STEPS = 12;
 /**
  * A kerb of arm `a` at distance `t` from the node: left with `side` 1,
  * right with -1. The point, and the direction away from the node. Before
- * the node and on a straight road, along the line the road leaves on.
+ * the node and on a straight road, along the line the road leaves on; past
+ * its end, along the pieces in its `chain` if it has one, then straight on.
  */
 function armKerb(a: Arm, t: number, side: number): { x: number; z: number; dx: number; dz: number } {
   const node = a.path.frame(a.fromA ? 0 : a.path.length);
-  if (!a.path.curved || t <= 0) {
+  if (!armBends(a) || t <= 0) {
     return { x: node.x + a.dx * t + a.nx * a.half * side, z: node.z + a.dz * t + a.nz * a.half * side, dx: a.dx, dz: a.dz };
   }
-  const f = a.path.frame(a.fromA ? Math.min(t, a.path.length) : Math.max(0, a.path.length - t));
-  const s = a.fromA ? side : -side;
-  return { x: f.x + f.nx * a.half * s, z: f.z + f.nz * a.half * s, dx: a.fromA ? f.dx : -f.dx, dz: a.fromA ? f.dz : -f.dz };
+  let path = a.path;
+  let fromA = a.fromA;
+  let u = t;
+  for (const c of a.chain ?? []) {
+    if (u <= path.length) break;
+    u -= path.length;
+    path = c.path;
+    fromA = c.fromA;
+  }
+  const on = Math.min(u, path.length);
+  const f = path.frame(fromA ? on : path.length - on);
+  const s = (fromA ? side : -side) * path.half;
+  const dx = fromA ? f.dx : -f.dx;
+  const dz = fromA ? f.dz : -f.dz;
+  // Past the end of a chain, straight on, so a meeting that lies there is found and not taken for one at the end.
+  const over = a.chain ? u - on : 0;
+  return { x: f.x + f.nx * s + dx * over, z: f.z + f.nz * s + dz * over, dx, dz };
+}
+
+/** How far a rounded corner between two arms `gap` radians apart cuts each back past where their kerbs meet, metres. */
+function cornerCut(a: Arm, b: Arm, gap: number): number {
+  return Math.min(ROADS.corners.maxCut, Math.min(cornerRadius(a.type), cornerRadius(b.type)) / Math.tan(gap / 2));
+}
+
+/**
+ * The arms of the usual junction at a node, those that end at a plain node
+ * short of the cut their corners need given the pieces after it (`chain`),
+ * so the cut is carried on there. Without it a ramp that starts on a short
+ * piece runs on through the corners to the node, its railings across the
+ * lanes of the roads beside it. `shares` gets how much of itself each such
+ * arm may give up: half the way to the next junction, less any cut that
+ * junction's own gore makes there.
+ */
+function chainedArms(net: RoadNet, node: number, arms: Arm[], gaps: readonly number[], shares: Map<number, number>): Arm[] {
+  // While another junction asks whether this one's gores reach it, only gores matter. Nor at a bend between two roads:
+  // `carriedCut` looks for a cut only where three or more meet, and gores ask a bend for its cuts, which would loop.
+  if (asking || arms.length < 3) return arms;
+  const k = arms.length;
+  const chained = arms.map((a): Arm => {
+    if (a.length >= ROADS.maxTrim || net.segLevelA[a.seg] !== net.segLevelB[a.seg] || !plainNode(net, a.far, ROADS.gores.chainBend)) return a;
+    const chain: Link[] = [];
+    let run = a.length;
+    let at = a.far;
+    let prev = a.seg;
+    for (;;) {
+      const n = roadSegmentsAt(net, at).find((seg) => seg !== prev);
+      if (n === undefined || n === a.seg) return a;
+      const path = segPath(net, n);
+      const fromA = net.segA[n] === at;
+      chain.push({ seg: n, fromA, path, at });
+      run += path.length;
+      at = (fromA ? net.segB[n] : net.segA[n]) ?? NONE;
+      prev = n;
+      // A piece that changes level is the last, and keeps the rest of itself to climb in.
+      if (run >= ROADS.maxTrim || net.segLevelA[n] !== net.segLevelB[n] || !plainNode(net, at, ROADS.gores.chainBend)) break;
+    }
+    if (at === node) return a;
+    const onward = roadSegmentsAt(net, at).length;
+    let share = onward > 1 ? run / 2 : run;
+    if (onward > 2) {
+      const j = goreJunction(net, at, net.nodeX[at] ?? 0, net.nodeZ[at] ?? 0, armsAt(net, at));
+      if (j) share = Math.min(share, run - cutAlong(net, j, prev));
+    }
+    if (share <= a.length) return a;
+    shares.set(a.seg, share);
+    return { ...a, chain };
+  });
+  if (shares.size === 0) return arms;
+  // Only where a corner needs it: every other arm stays as it was.
+  return chained.map((a, i) => {
+    if (!a.chain) return a;
+    let need = 0;
+    for (const [p, q, left] of [
+      [i, (i + 1) % k, true],
+      [(i + k - 1) % k, i, false],
+    ] as const) {
+      const gap = gaps[p] ?? 0;
+      const meet = gap < Math.PI - STRAIGHT ? kerbMeet(chained[p] as Arm, chained[q] as Arm) : null;
+      if (!meet || meet.ti < 0 || meet.tj < 0 || meet.ti > ROADS.maxTrim || meet.tj > ROADS.maxTrim) continue;
+      need = Math.max(need, (left ? meet.ti : meet.tj) + cornerCut(chained[p] as Arm, chained[q] as Arm, gap));
+    }
+    if (need > a.length) return a;
+    shares.delete(a.seg);
+    return arms[i] as Arm;
+  });
+}
+
+/** Where a cut `into` metres past the end of an arm's own piece lies on the pieces in its `chain`. */
+function carriedOn(chain: readonly Link[], into: number): Carried | undefined {
+  let left = into;
+  for (const [k, c] of chain.entries()) {
+    if (left <= 0) return undefined;
+    if (left <= c.path.length || k === chain.length - 1) {
+      return { next: c.seg, beyond: Math.min(left, c.path.length), plain: c.at, ...(k > 0 ? { over: chain.slice(0, k).map((q) => q.seg) } : {}) };
+    }
+    left -= c.path.length;
+  }
+  return undefined;
+}
+
+/** The cut junction `j` carries past the plain node at the end of road `seg`, whether a gore's or a corner's. */
+function carriedFrom(j: Junction | null, seg: number): Carried | undefined {
+  if (!j) return undefined;
+  const own = j.carried?.[j.segs.indexOf(seg)];
+  if (own) return own;
+  const g = j.gores?.find((q) => q.next !== undefined && j.segs[q.branch] === seg);
+  return g?.next === undefined ? undefined : { next: g.next, beyond: g.beyond ?? 0, plain: g.plain ?? NONE, ...(g.over ? { over: g.over } : {}) };
+}
+
+/** How much of road `seg` and the pieces after it junction `j` takes in all. */
+function cutAlong(net: RoadNet, j: Junction, seg: number): number {
+  const c = carriedFrom(j, seg);
+  let cut = trimAt(j, seg) + (c?.beyond ?? 0);
+  for (const q of c?.over ?? []) cut += segPath(net, q).length;
+  return cut;
 }
 
 /** Angle from arm `i` round to arm `j`, in (0, 2pi]. */
@@ -636,16 +773,15 @@ const STRAIGHT = 1e-4;
 
 /** The junction at `node`, or null if fewer than two roads meet there. */
 export function junctionAt(net: RoadNet, node: number): Junction | null {
-  const arms = armsAt(net, node);
+  let arms = armsAt(net, node);
   if (arms.length < 2) return null;
   const x = net.nodeX[node] ?? 0;
   const z = net.nodeZ[node] ?? 0;
   const k = arms.length;
   const trims = arms.map(() => 0);
   const gaps = arms.map((a, i) => gapAngle(a, arms[(i + 1) % k] as Arm));
-  const meets = arms.map((a, i) => kerbMeet(a, arms[(i + 1) % k] as Arm));
   const at = (a: Arm, t: number) =>
-    a.path.curved ? armKerb(a, t, 1) : { x: x + a.dx * t + a.nx * a.half, z: z + a.dz * t + a.nz * a.half };
+    armBends(a) ? armKerb(a, t, 1) : { x: x + a.dx * t + a.nx * a.half, z: z + a.dz * t + a.nz * a.half };
 
   // First the corners under 180 degrees, which set how far each road is cut back.
   const corners: ({ x: number; z: number } | "bevel" | null)[] = arms.map(() => null);
@@ -663,6 +799,9 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
   }
   const gored = goreJunction(net, node, x, z, arms);
   if (gored) return gored;
+  const shares = new Map<number, number>();
+  arms = chainedArms(net, node, arms, gaps, shares);
+  const meets = arms.map((a, i) => kerbMeet(a, arms[(i + 1) % k] as Arm));
   for (let i = 0; i < k; i++) {
     const meet = meets[i];
     const gap = gaps[i] ?? 0;
@@ -673,8 +812,7 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
     // Room for the arc: each kerb gives up the arc's tangent length past the sharp corner.
     let cut = 0;
     if (meet.ti >= 0 && meet.tj >= 0) {
-      const radius = Math.min(cornerRadius(a.type), cornerRadius(b.type));
-      cut = Math.min(ROADS.corners.maxCut, radius / Math.tan(gap / 2));
+      cut = cornerCut(a, b, gap);
       rounded[i] = cut > 1e-3;
       arcFrom[i] = meet.ti + cut;
       arcTo[i] = meet.tj + cut;
@@ -692,6 +830,11 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
   // kerbs join straight across.
   for (let i = 0; i < k; i++) {
     const a = arms[i] as Arm;
+    const past = shares.get(a.seg);
+    if (past !== undefined) {
+      trims[i] = Math.min(trims[i] ?? 0, past);
+      continue;
+    }
     const farSegs = roadSegmentsAt(net, a.far).length;
     const plain = farSegs > 1 && plainNode(net, a.far);
     const climbs = net.segLevelA[a.seg] !== net.segLevelB[a.seg];
@@ -767,18 +910,18 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
     for (let i = 0; i < k; i++) {
       const a = arms[i] as Arm;
       const t = trims[i] ?? 0;
-      if (a.path.curved) {
+      if (armBends(a)) {
         // A curved kerb bends away from the straight line between the corner
         // and the cut, so the polygon follows it there.
         const before = (i + k - 1) % k;
         if (!dropped[before]) kerbRun(ring, a, kerbStart(corners[before], rounded[before] ? Math.min(arcTo[before] ?? 0, t) : undefined, meets[before]?.tj), t, -1);
         // The strip's cut edge, on the curve: the same points the strip ends on.
-        const f = a.path.frame(a.fromA ? t : a.path.length - t);
-        const side = a.fromA ? 1 : -1;
+        const right = armKerb(a, t, -1);
+        const left = armKerb(a, t, 1);
         rightCut[i] = ring.length / 2;
-        ring.push(f.x - f.nx * a.half * side, f.z - f.nz * a.half * side);
+        ring.push(right.x, right.z);
         leftCut[i] = ring.length / 2;
-        ring.push(f.x + f.nx * a.half * side, f.z + f.nz * a.half * side);
+        ring.push(left.x, left.z);
         if (!dropped[i]) kerbRun(ring, a, t, kerbStart(corners[i], rounded[i] ? Math.min(arcFrom[i] ?? 0, t) : undefined, meets[i]?.ti), 1);
       } else {
         rightCut[i] = ring.length / 2;
@@ -799,7 +942,7 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
         const from = kerbAt(a, ta, 1, x, z);
         const to = kerbAt(b, tc, -1, x, z);
         // On a curved kerb the arc leaves along the kerb, so it bends toward where the kerbs' tangents there meet.
-        const control = a.path.curved || b.path.curved ? (tangentMeet(armKerb(a, ta, 1), armKerb(b, tc, -1)) ?? c) : c;
+        const control = armBends(a) || armBends(b) ? (tangentMeet(armKerb(a, ta, 1), armKerb(b, tc, -1)) ?? c) : c;
         if (ta < t - 1e-6) ring.push(from.x, from.z);
         roundCorner(ring, from, to, control);
         if (tc < tb - 1e-6) ring.push(to.x, to.z);
@@ -831,7 +974,10 @@ export function junctionAt(net: RoadNet, node: number): Junction | null {
   for (const [px, pz] of kerbCorners) widen(ring, px, pz, x, z);
   let widest = arms[0] as Arm;
   for (const a of arms) if (a.half > widest.half) widest = a;
-  return { node, x, z, segs: arms.map((a) => a.seg), trims, ring, type: widest.type, kerbs };
+  // A cut past a road's own piece takes all of it, and the rest off the pieces after.
+  const carried = arms.map((a, i) => (a.chain ? carriedOn(a.chain, (trims[i] ?? 0) - a.length) : undefined));
+  const own = arms.map((a, i) => (a.chain ? Math.min(trims[i] ?? 0, a.length) : (trims[i] ?? 0)));
+  return { node, x, z, segs: arms.map((a) => a.seg), trims: own, ring, type: widest.type, kerbs, ...(carried.some((c) => c) ? { carried } : {}) };
 }
 
 /** Vertices `from` to `to` of `ring`, both included, wrapping past its end, as x and z pairs. */
@@ -848,7 +994,7 @@ function ringSlice(ring: readonly number[], from: number, to: number): number[] 
 
 /** A kerb of arm `a` at distance `t` from the node at (x, z): left with `side` 1, right with -1. */
 function kerbAt(a: Arm, t: number, side: number, x: number, z: number): { x: number; z: number } {
-  if (a.path.curved) return armKerb(a, t, side);
+  if (armBends(a)) return armKerb(a, t, side);
   return { x: x + a.dx * t + a.nx * a.half * side, z: z + a.dz * t + a.nz * a.half * side };
 }
 
@@ -1138,14 +1284,14 @@ function carriesOnto(net: RoadNet, node: number, seg: number): boolean {
 let asking = false;
 
 /**
- * At plain node `node`, where a narrow road that a gore cuts back past it
+ * At plain node `node`, where a road that a gore or a corner cuts back past it
  * runs on: the cut on the piece after it, and nothing drawn of its own.
- * Null when no gore's cut lies past it.
+ * Null when no cut lies past it.
  */
 function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: readonly Arm[]): Junction | null {
   for (const a of arms) {
     // Back along the road past plain nodes, as far as a gore's cut may reach, to the junction it starts at. Only a
-    // node where three or more roads meet can hold gores; a plain node there would ask back here.
+    // node where three or more roads meet can cut past here; a plain node there would ask back here.
     let seg = a.seg;
     let far = a.far;
     let run = a.length;
@@ -1157,14 +1303,13 @@ function carriedCut(net: RoadNet, node: number, x: number, z: number, arms: read
       run += segPath(net, n).length;
     }
     if (roadSegmentsAt(net, far).length < 3) continue;
-    const j = junctionAt(net, far);
-    const g = j?.gores?.find((q) => q.next !== undefined && j.segs[q.branch] === seg);
-    if (!g || g.next === undefined) continue;
+    const g = carriedFrom(junctionAt(net, far), seg);
+    if (!g) continue;
     // The piece on from here: cut back to the cut where it lies on it, all the way where the cut lies past it.
     const onward = arms.find((b) => b.seg !== a.seg);
     if (!onward) continue;
     let cut = 0;
-    if (onward.seg === g.next && (g.plain === undefined || g.plain === node)) cut = g.beyond ?? 0;
+    if (onward.seg === g.next && g.plain === node) cut = g.beyond;
     else if (g.over?.includes(onward.seg)) cut = onward.length;
     else continue;
     const trims = arms.map((b) => (b.seg === onward.seg ? cut : 0));
@@ -1431,17 +1576,8 @@ function goreJunction(net: RoadNet, node: number, x: number, z: number, arms: re
       }
     }
     // Where the cut lies past the narrow road's far end, the piece it lies on, and those before it, cut all the way back.
-    let carried: Pick<Gore, "next" | "beyond" | "plain" | "over"> = {};
-    let into = clear - b.length;
-    for (const [k, c] of chain.entries()) {
-      if (into <= 0) break;
-      if (into <= c.path.length || k === chain.length - 1) {
-        carried = { next: c.seg, beyond: Math.min(into, c.path.length), plain: c.at, ...(k > 0 ? { over: chain.slice(0, k).map((q) => q.seg) } : {}) };
-        break;
-      }
-      into -= c.path.length;
-    }
-    gores.push({ branch: i, through, side, points, kerb, open: [a0, a1], back, ...carried });
+    const carried = carriedOn(chain, clear - b.length);
+    gores.push({ branch: i, through, side, points, kerb, open: [a0, a1], back, ...(carried ?? {}) });
     // The gore's outer edge is the narrow road's kerb run on to the through road's: from its left edge at the cut, or to its right.
     const edge = points.slice(0, -2);
     const slot = lead === 1 ? i : (i + k - 1) % k;
@@ -1617,10 +1753,10 @@ function runEnd(net: RoadNet, run: ThroughRun, depth: number): RunEnd | null {
   }
   // A gore that cuts the last piece all the way back and runs on onto those before it cuts them too.
   const onRun = new Set(run.legs.map((l) => l.path.seg));
-  const g = j.gores.find((q) => q.branch === at && q.next !== undefined);
+  const c = carriedFrom(j, via);
   let carried = 0;
-  for (const seg of g?.over ?? []) if (onRun.has(seg)) carried += segPath(net, seg).length;
-  if (g?.next !== undefined && onRun.has(g.next)) carried += g.beyond ?? 0;
+  for (const seg of c?.over ?? []) if (onRun.has(seg)) carried += segPath(net, seg).length;
+  if (c && onRun.has(c.next)) carried += c.beyond;
   return { cut: length - (j.trims[at] ?? 0) - carried, pass, gores };
 }
 
@@ -3156,6 +3292,8 @@ export function buildStreetChunk(
     const from = (cross.a ? cross.a[1] : t0) + ROADS.lamps.clear + mouthClear(net.segA[seg] ?? NONE);
     const to = (cross.b ? cross.b[0] : t1) - ROADS.lamps.clear - mouthClear(net.segB[seg] ?? NONE);
     for (const lamp of lampStations(f, from, to)) {
+      // A cut past the road's middle, as one carried onto the next piece, takes the lights on the far half too.
+      if (lamp.t < t0 || lamp.t > t1) continue;
       const c = f.frame(lamp.t);
       if (chunkAt(c.x, c.z) !== chunk) continue;
       // None in the mouth of a gore, where a ramp leaves.
@@ -3676,7 +3814,18 @@ export function junctionDeck(net: RoadNet, terrain: Terrain, j: Junction, lift: 
   const arms = j.segs.map((seg, i) => {
     const f = segPath(net, seg);
     const fromA = net.segA[seg] === j.node;
-    return { f, fromA, ...f.leaving(fromA), trim: j.trims[i] ?? 0 };
+    const trim = j.trims[i] ?? 0;
+    // Where the cut lies past the road's own piece, the pieces on to it, each from its end nearer the node.
+    const c = j.carried?.[i];
+    const pieces = [{ f, fromA, length: trim }];
+    let at = (fromA ? net.segB[seg] : net.segA[seg]) ?? NONE;
+    for (const n of c ? [...(c.over ?? []), c.next] : []) {
+      const path = segPath(net, n);
+      const from = net.segA[n] === at;
+      pieces.push({ f: path, fromA: from, length: n === c?.next ? c.beyond : path.length });
+      at = (from ? net.segB[n] : net.segA[n]) ?? NONE;
+    }
+    return { f, ...f.leaving(fromA), pieces, trim: pieces.reduce((sum, q) => sum + q.length, 0) };
   });
   const atNode = heightAt(terrain, j.x, j.z) + lift;
   return (x, z) => {
@@ -3701,8 +3850,15 @@ export function junctionDeck(net: RoadNet, terrain: Terrain, j: Junction, lift: 
       }
     }
     if (!best) return atNode;
-    const t = Math.max(0, Math.min(best.trim, bestAlong));
-    const p = best.f.point(best.fromA ? t : best.f.length - t);
+    let t = Math.max(0, Math.min(best.trim, bestAlong));
+    let on = best.pieces[0];
+    for (const q of best.pieces.slice(1)) {
+      if (!on || t <= on.length) break;
+      t -= on.length;
+      on = q;
+    }
+    if (!on) return atNode;
+    const p = on.f.point(on.fromA ? t : on.f.length - t);
     return heightAt(terrain, p.x, p.z) + lift;
   };
 }

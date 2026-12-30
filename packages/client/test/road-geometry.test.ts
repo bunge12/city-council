@@ -1542,6 +1542,98 @@ describe("a ramp off a junction", () => {
   });
 });
 
+describe("a highway ending in three ramps, the middle one starting on a short piece (#1050)", () => {
+  const x = 4400;
+  const z = 4600;
+  const at = (net: RoadNet, px: number, pz: number) => [...Array(net.nodeX.length).keys()].find((n) => net.nodeX[n] === px && net.nodeZ[n] === pz) ?? -1;
+  /** A highway from the west ending at (x, z), a ramp off either side of its end, the south one with a 40 m first piece if `split`, and one straight on through `stops`. */
+  function fan(level: string, stops: [number, number][], split = false): RoadNetwork {
+    const state = createBareState(SEED);
+    creditMilestones(state, unlockMilestone("highways") + 1);
+    fundCity(state, 1_000_000_000);
+    build(state, [x - 150, z], [x, z], "highway", undefined, level);
+    build(state, [x + 100, z - 60], [x, z], "highwayRamp", undefined, level);
+    if (split) build(state, [x, z], [x + 35, z + 21], "highwayRamp", undefined, level);
+    build(state, split ? [x + 35, z + 21] : [x, z], [x + 100, z + 60], "highwayRamp", undefined, level);
+    let from: [number, number] = [x, z];
+    for (const to of stops) {
+      build(state, to, from, "highwayRamp", undefined, level);
+      from = to;
+    }
+    return state.roads;
+  }
+
+  it("carries the middle ramp's cut on past the short piece, clear of the ramps beside it", () => {
+    const net = fan("elevated1", [[x + 12, z], [x + 90, z]]);
+    const j = junctionAt(net, at(net, x, z));
+    const plain = at(net, x + 12, z);
+    const [short, on] = [0, 1].map((k) => roadSegmentsAt(net, plain).sort((p, q) => segPath(net, p).length - segPath(net, q).length)[k] ?? -1) as [number, number];
+    // The short piece goes altogether, and the next is cut to where the ramps have parted.
+    expect(trimAt(j, short)).toBeCloseTo(12, 6);
+    const beyond = trimAt(junctionAt(net, plain), on);
+    // As one unbroken ramp there is cut.
+    const whole = fan("elevated1", [[x + 90, z]]);
+    const straight = junctionAt(whole, at(whole, x, z));
+    const middle = roadSegmentsAt(whole, at(whole, x + 90, z))[0] ?? -1;
+    expect(12 + beyond).toBeCloseTo(trimAt(straight, middle), 3);
+    expect(beyond).toBeGreaterThan(5);
+    // No railing stands inside the junction, across any road's lanes.
+    const railTop = ROAD_LEVELS.elevated1 + ROADS.bridges.railingHeight;
+    for (const chunk of allChunks(net).values()) {
+      const p = chunk.surface.positions;
+      for (let i = 0; i < p.length; i += 3) {
+        const [px, y, pz] = [p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0];
+        if (px < x || px > x + 18 || Math.abs(pz - z) > 9) continue;
+        expect(y - heightAt(terrain, px, pz), `railing at ${px}, ${pz}`).toBeLessThan(railTop - 0.5);
+      }
+    }
+  });
+
+  it("covers the ground once, whatever the short pieces' lengths and slight kinks", () => {
+    for (const stops of [
+      [[x + 12, z], [x + 90, z]],
+      [[x + 20, z], [x + 90, z + 3]],
+      [[x + 12, z], [x + 24, z + 1], [x + 90, z + 5]],
+      [[x + 12, z], [x + 40, z]],
+    ] as [number, number][][]) {
+      expectTiled(fan("ground", stops), x - 15, z - 45, x + 75, z + 45, 0.6);
+    }
+  });
+
+  it("leaves a bend between two roads as it was, and settles where a ramp loops back to its own highway", () => {
+    const start = () => {
+      const state = createBareState(SEED);
+      creditMilestones(state, unlockMilestone("highways") + 1);
+      fundCity(state, 1_000_000_000);
+      return state;
+    };
+    const bend = start();
+    build(bend, [x - 120, z], [x - 12, z], "highway");
+    build(bend, [x - 12, z], [x, z], "highway");
+    build(bend, [x, z], [x, z + 100], "highway");
+    expectTiled(bend.roads, x - 40, z - 15, x + 15, z + 40, 0.6);
+    // Each junction round the loop asks about the next, which once never ended.
+    const loop = start();
+    build(loop, [x - 150, z], [x, z], "highway");
+    build(loop, [x, z], [x + 200, z], "highway");
+    build(loop, [x, z], [x + 60, z + 60], "highwayRamp");
+    build(loop, [x + 60, z + 60], [x + 46, z + 60], "highwayRamp");
+    build(loop, [x + 46, z + 60], [x, z], "highwayRamp", [x + 20, z + 60]);
+    expect(junctionAt(loop.roads, at(loop.roads, x, z))?.segs).toHaveLength(4);
+  });
+
+  it("stands no street light where the cut has taken the ramp", () => {
+    const net = fan("elevated1", [[x + 12, z], [x + 90, z]], true);
+    const ring = junctionAt(net, at(net, x, z))?.ring ?? [];
+    expect(ring.length).toBeGreaterThan(6);
+    for (const chunk of allStreet(net).values()) {
+      for (let i = 0; i < chunk.lamps.length; i += PROP_STRIDE) {
+        expect(ringDistance(ring, chunk.lamps[i] ?? 0, chunk.lamps[i + 2] ?? 0)).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
 describe("a ramp leaving a highway along its length", () => {
   const x = 4300;
   const z = 4500;

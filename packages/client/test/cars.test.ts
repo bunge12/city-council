@@ -323,6 +323,45 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(roadType("avenue"), true, 0), 6);
   });
 
+  it("crosses a junction whose cut runs on past a ramp's short first piece in one curve, off the highway's median (#1050)", () => {
+    const [x, z] = [4400, 4600];
+    const node = { x, z };
+    const far = { x: x - 150, z };
+    const kink = { x: x + 12, z };
+    const out = { x: x + 100, z };
+    const [up, down] = [{ x: x + 100, z: z - 60 }, { x: x + 100, z: z + 60 }];
+    // A highway ending in three ramps, the middle one, which starts on 12 m of road, bringing cars in or taking them out.
+    for (const joins of [true, false]) {
+      const { net, piece } = roadsFrom([
+        { from: far, to: node, type: "highway" },
+        { from: up, to: node, type: "highwayRamp" },
+        { from: node, to: down, type: "highwayRamp" },
+        joins ? { from: kink, to: node, type: "highwayRamp" } : { from: node, to: kink, type: "highwayRamp" },
+        joins ? { from: out, to: kink, type: "highwayRamp" } : { from: kink, to: out, type: "highwayRamp" },
+      ]);
+      const pieces = joins ? [piece(out, kink, 14), piece(kink, node, 14), piece(node, far, 14)] : [piece(far, node, 14), piece(node, kink, 14), piece(kink, out, 14)];
+      const short = pieces[1]?.seg ?? -1;
+      const highway = pieces[joins ? 2 : 0]?.seg ?? -1;
+      for (const lane of [0, 0.5, 0.9]) {
+        const path = carPath(net, pieces, flat, lane, { junction: (n) => junctionAt(net, n) });
+        const offset = laneOffset(roadType("highway"), !joins, Math.floor(lane * 3));
+        const [a, b] = joins ? [node, far] : [far, node];
+        let on = 0;
+        for (let i = 0; i < path.x.length; i++) {
+          if ((path.x[i] ?? 0) > x) continue;
+          on++;
+          // On the highway it is in its lane from end to end, not easing over from the median.
+          expect(rightOf(a.x, a.z, b.x, b.z, path.x[i] ?? 0, path.z[i] ?? 0)).toBeCloseTo(offset, 3);
+        }
+        expect(on).toBeGreaterThan(5);
+        expect(sharpestTurn(path)).toBeLessThan(0.15);
+        // It crosses one junction, by the roads that meet there.
+        expect(path.crossings).toHaveLength(1);
+        expect(path.crossings[0]).toMatchObject(joins ? { from: short, to: highway } : { from: highway, to: short });
+      }
+    }
+  });
+
   it("keeps to its lane over a taper bent at the node, either way (#1007)", () => {
     for (const degrees of [15, 30, 45, -30, -45]) {
       const turn = (degrees * Math.PI) / 180;
