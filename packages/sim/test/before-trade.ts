@@ -11,11 +11,13 @@ type Loose = Record<string, unknown>;
  * `state` with the delay spilled back, which version 59 (M5.7-12, #954)
  * added to the traffic and to an assignment's output in flight, taken out,
  * at `version`. Leaves a state that has none as it is. The bus stops,
- * which version 61 (M6-03, #1057) added last, go too.
+ * which version 61 (M6-03, #1057) added, and the bus lines version 62
+ * (M6-04, #1058) added last, go too.
  */
 export function withoutSpill<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(state as Loose) };
   delete out["stops"];
+  delete out["lines"];
   if (version !== undefined) out["version"] = version;
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {

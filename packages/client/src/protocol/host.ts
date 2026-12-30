@@ -64,6 +64,7 @@ import {
   type JobsState,
   type JobWorkerStatus,
   type RoadTypeTable,
+  lineDelta,
 } from "@city-council/sim";
 import { HostJobs } from "./jobs";
 import type { HostTransport } from "./transport";
@@ -169,6 +170,8 @@ export class SimHost {
   private sentPlans: SimState["plans"];
   /** The bus stops the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M6-03). */
   private sentStops: SimState["stops"];
+  /** The bus lines the last delta or snapshot reflected, the state's own: the sim replaces them on every change (M6-04). */
+  private sentLines: SimState["lines"];
   /** The custom road types the last delta or snapshot reflected, the network's own: the sim replaces the table on every change (M5.6-06). */
   private sentRoadTypes: RoadTypeTable;
   private stepsSinceDelta = 0;
@@ -272,6 +275,7 @@ export class SimHost {
     this.sentMilestones = state.milestones.slice();
     this.sentPlans = state.plans;
     this.sentStops = state.stops;
+    this.sentLines = state.lines;
     this.sentRoadTypes = state.roads.types;
     this.sentLogFrom = this.logCursor;
     this.lastPump = now();
@@ -789,6 +793,9 @@ export class SimHost {
     const plans = this.state.plans !== this.sentPlans ? structuredClone(this.state.plans) : undefined;
     // And the stops, which the sim replaces whenever they change (M6-03).
     const stops = this.state.stops !== this.sentStops ? structuredClone(this.state.stops) : undefined;
+    // And the lines that changed, each whole (M6-04): the rows are fresh plain data.
+    const lineChange = this.state.lines !== this.sentLines ? lineDelta(this.sentLines, this.state.lines) : undefined;
+    const lines = lineChange && (lineChange.rows.length > 0 || lineChange.freed.length > 0) ? lineChange : undefined;
     // The same for the custom road types, which the network replaces whenever they change.
     const roadTypes = this.state.roads.types !== this.sentRoadTypes ? structuredClone(this.state.roads.types) : undefined;
     // The jobs are replaced whenever they change. No output goes: the client never reads one.
@@ -803,6 +810,7 @@ export class SimHost {
     const changed =
       plans !== undefined ||
       stops !== undefined ||
+      lines !== undefined ||
       roadTypes !== undefined ||
       jobs !== undefined ||
       traffic !== undefined ||
@@ -864,6 +872,7 @@ export class SimHost {
       ...(milestones ? { milestones } : {}),
       ...(plans ? { plans } : {}),
       ...(stops ? { stops } : {}),
+      ...(lines ? { lines } : {}),
       ...(queue !== this.sentQueue ? { pending: this.state.pending.map((c) => ({ ...c })) } : {}),
       ...(jobs ? { jobs } : {}),
       ...(traffic ? { traffic } : {}),
@@ -888,6 +897,7 @@ export class SimHost {
     if (milestones) this.sentMilestones = milestones.slice();
     this.sentPlans = this.state.plans;
     this.sentStops = this.state.stops;
+    this.sentLines = this.state.lines;
     this.sentRoadTypes = this.state.roads.types;
     this.sentJobs = this.state.jobs;
     this.sentTraffic = this.state.traffic;

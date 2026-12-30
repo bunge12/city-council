@@ -3,7 +3,7 @@ import { withoutTrade } from "./before-trade";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
-import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
+import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, createLines, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
@@ -166,6 +166,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   }
   // Before version 61 no city had bus stops (#1057), and its migration gives none.
   if (version < 61) gone.push("stops");
+  // Before version 62 no city had bus lines (#1058), and its migration gives none.
+  if (version < 62) gone.push("lines");
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
   // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
   if (version < 45) kept = withoutFreightDelay(kept);
@@ -416,7 +418,7 @@ describe("the version 58 migration (#1001)", () => {
     const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
     void [routedEarlier, routedEarliest, passWeight];
     const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
-    expect(state.version).toBe(61);
+    expect(state.version).toBe(62);
     expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
     expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
     expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
@@ -443,7 +445,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(61);
+    expect(SNAPSHOT_VERSION).toBe(62);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -478,6 +480,7 @@ describe("migrateState", () => {
       travelGraph: null,
       lastIndustry: "factory",
       stops: createStops(),
+      lines: createLines(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -517,6 +520,7 @@ describe("migrateState", () => {
       travelGraph: null,
       lastIndustry: "factory",
       stops: createStops(),
+      lines: createLines(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -926,7 +930,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops() });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops(), lines: createLines() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 

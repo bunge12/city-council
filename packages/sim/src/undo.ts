@@ -99,6 +99,7 @@ import { landmarkSlots } from "./buildings/landmarks";
 import { isPlanJournal, planUndoProblem, undoPlanJournal, type PlanJournal } from "./plans/journal";
 import { builtUndoProblem, isPlanBuilt, undoBuilt, type PlanBuilt } from "./plans/build";
 import { checkStopRow, restoreStops, type StopRow } from "./transit/stops";
+import { checkLinePlace, restoreLinePlaces, type LinePlace } from "./transit/lines";
 
 /** What one applied road command needs to be taken back. Plain data. */
 export interface UndoRecord {
@@ -156,6 +157,13 @@ export interface UndoRecord {
    * them back with their ids, which no new stop takes meanwhile.
    */
   stops?: StopRow[];
+  /**
+   * For a road command that removed stops some bus lines ran through
+   * (M6-04): each place one had in a line, ascending by line and index
+   * (transit/lines.ts `dropStopsFromLines`). Its undo puts each stop back
+   * at its place where the line has room.
+   */
+  lines?: LinePlace[];
 }
 
 /** The command type whose records hold a plan's built items. */
@@ -385,6 +393,8 @@ export function applyUndo(state: SimState, indices: readonly number[]): void {
       if (record.built) state.plans = undoBuilt(state.plans, record.built);
       // Its road is back, so the stops it took come back with their ids (M6-03).
       if (record.stops) restoreStops(state, record.stops);
+      // And into the lines they were taken out of (M6-04).
+      if (record.lines) restoreLinePlaces(state, record.lines);
     }
   }
   const gone = new Set(indices);
@@ -880,6 +890,16 @@ export function checkUndoHistory(value: unknown): string | null {
       for (const row of stops) {
         const problem = checkStopRow(row);
         if (problem !== null) return `record ${i}: ${problem}`;
+      }
+    }
+    const places = record["lines"];
+    if (places !== undefined) {
+      if (!Array.isArray(places) || !Array.isArray(stops)) return `record ${i} keeps line places it cannot`;
+      const kept = new Set((stops as StopRow[]).map((row) => row.id));
+      for (const place of places) {
+        const problem = checkLinePlace(place);
+        if (problem !== null) return `record ${i}: ${problem}`;
+        if (!kept.has((place as LinePlace).stop)) return `record ${i} keeps a line place for a stop it does not keep`;
       }
     }
   }

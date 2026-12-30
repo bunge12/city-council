@@ -37,6 +37,7 @@ import { applyUndo, hasUndo, planUndo, recordUndo, undoLine, undoReadsCells } fr
 import { ZONING_BALANCE } from "./zoning/balance";
 import { endTravelWatch, startTravelWatch } from "./travel-times";
 import { followStops, placeStop, planPlaceStop, planRemoveStop, removeStop, startStopWatch, type StopRow } from "./transit/stops";
+import { createLine, deleteLine, dropStopsFromLines, editLine, planCreateLine, planDeleteLine, planLineEdit } from "./transit/lines";
 import { cellsSettled, stepCells } from "./zoning/cell-index";
 import { checkZoneCells, checkZoneCellsPayload, strokeOf, zoneCellsIfValid } from "./zoning/zone";
 import { NO_JOURNALS, journalLostZones, journalPaint } from "./zoning/zone-undo";
@@ -500,7 +501,7 @@ const PlaceStop: CommandDef = {
   },
 };
 
-/** Removes the bus stop `payload.stop`, by its id (M6-03). Free, nothing comes back, and no undo record. */
+/** Removes the bus stop `payload.stop`, by its id (M6-03), and takes it out of every line that has it (M6-04). Free, nothing comes back, and no undo record. */
 const RemoveStop: CommandDef = {
   validate: (state, command) => {
     const result = planRemoveStop(state, command.payload);
@@ -508,21 +509,80 @@ const RemoveStop: CommandDef = {
   },
   apply: (state, command) => {
     const result = planRemoveStop(state, command.payload);
-    if (result.ok) removeStop(state, result.id);
+    if (!result.ok) return;
+    removeStop(state, result.id);
+    dropStopsFromLines(state, [result.id]);
+  },
+};
+
+/**
+ * Makes a bus line (M6-04, transit/lines.ts) through `payload.stops`, 2 to
+ * `lines.maxStops` stop ids, none twice but the first as the last, which
+ * makes a loop, named `payload.name` or "Line N". It takes the first of the
+ * fixed colours the fewest lines use and starts with one bus, charged on
+ * the construction line. Refused at `lines.max` lines and when the
+ * treasury cannot pay for the bus. No undo record.
+ */
+const CreateLine: CommandDef = {
+  validate: (state, command) => {
+    const result = planCreateLine(state, command.payload);
+    return result.ok ? null : result.reason;
+  },
+  apply: (state, command) => {
+    const result = planCreateLine(state, command.payload);
+    if (result.ok) createLine(state, result.plan);
+  },
+};
+
+/** One of the line edits (M6-04): checked and applied by `planLineEdit` under the command's own type. No undo record. */
+function lineEdit(type: string): CommandDef {
+  return {
+    validate: (state, command) => {
+      const result = planLineEdit(state, type, command.payload);
+      return result.ok ? null : result.reason;
+    },
+    apply: (state, command) => {
+      const result = planLineEdit(state, type, command.payload);
+      if (result.ok) editLine(state, result.edit);
+    },
+  };
+}
+
+/** Replaces line `payload.line`'s stops with `payload.stops`, under `CreateLine`'s rules (M6-04). */
+const SetLineStops = lineEdit("SetLineStops");
+/** Sets how many buses line `payload.line` runs, 1 to `lines.mostBuses`: each added costs `lines.busPrice`, and one taken away gives nothing back (M6-04). */
+const SetLineBuses = lineEdit("SetLineBuses");
+/** Renames line `payload.line` to `payload.name`, under a road type's rules for names (M6-04). */
+const RenameLine = lineEdit("RenameLine");
+/** Sets line `payload.line`'s colour to `payload.colour`, 0 to `lines.colours` - 1 (M6-04). */
+const SetLineColour = lineEdit("SetLineColour");
+
+/** Deletes line `payload.line` (M6-04). Its buses give nothing back. */
+const DeleteLine: CommandDef = {
+  validate: (state, command) => {
+    const result = planDeleteLine(state, command.payload);
+    return result.ok ? null : result.reason;
+  },
+  apply: (state, command) => {
+    const result = planDeleteLine(state, command.payload);
+    if (result.ok) deleteLine(state, result.id);
   },
 };
 
 /**
  * Keeps the stops a command's change of roads removed on its undo record,
  * when the command left one (`followStops`), so its undo puts them back. A
- * command with no record of its own, an `Undo` itself, keeps nothing.
+ * command with no record of its own, an `Undo` itself, keeps nothing. Every
+ * line that ran through them loses them either way, and the record keeps
+ * the places they had in the lines (M6-04).
  */
 function keepLostStops(state: SimState, command: Command, lost: StopRow[]): void {
   if (lost.length === 0) return;
+  const places = dropStopsFromLines(state, lost.map((row) => row.id));
   const last = state.undo.length - 1;
   const record = state.undo[last];
   if (!record || record.playerId !== command.playerId || record.entry !== logLength(state) || record.type !== command.type) return;
-  state.undo = [...state.undo.slice(0, last), { ...record, stops: lost }];
+  state.undo = [...state.undo.slice(0, last), { ...record, stops: lost, ...(places.length > 0 ? { lines: places } : {}) }];
 }
 
 /** Every command type the sim accepts, by name. */
@@ -555,6 +615,12 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   DeleteRoadType,
   PlaceStop,
   RemoveStop,
+  CreateLine,
+  SetLineStops,
+  SetLineBuses,
+  RenameLine,
+  SetLineColour,
+  DeleteLine,
 });
 
 /** Checks a command against the current state without changing anything. */
