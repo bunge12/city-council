@@ -355,7 +355,7 @@
     "sharpness": {
       "value": 4,
       "sourceYear": 2026,
-      "source": "Placeholder: how fast a mode's share falls as its cost rises past the cheapest. At 3 a mode at twice the cheapest cost takes about a tenth of what it would at the same cost.",
+      "source": "Placeholder: how fast a mode's share falls as its cost rises past the cheapest. At 4 a mode at twice the cheapest cost takes about a seventeenth of what it would at the same cost.",
       "placeholder": true
     }
   }

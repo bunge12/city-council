@@ -39,7 +39,8 @@ const ROWS = 4;
 const X0 = GATE.x - (COLS / 2) * SPACING;
 /**
  * The gap between the offices' district and the towers'. Past the longest
- * walk from one to the other (M6-07), so the towers' commutes drive: at
+ * walk from one to the other (M6-07): the nearest zones are more than
+ * `longestWalkMetres` / `detourFactor` apart (2000 / 1.3, about 1540 m), so the towers' commutes drive: at
  * 300 m most of them walked, and the avenue between was nearly empty.
  */
 export const GAP = 1600;

@@ -37,8 +37,8 @@
 //
 // The split: a mode's weight is 1 over (1 plus (its cost over the cheapest,
 // less 1, times `sharpness`) squared), so two modes at the same cost take
-// half each and one at twice the cheapest about a tenth of what it would
-// take at the same cost. Its share is its weight over the sum, in whole
+// half each and one at twice the cheapest, at a sharpness of 4, about a
+// seventeenth of what it would take at the same cost. Its share is its weight over the sum, in whole
 // thousandths, each rounded down and the largest share, the lower mode on a
 // tie, taking what is left, so they add up to 1,000 exactly.
 //
@@ -66,7 +66,7 @@ export const SHARE_UNITS = 1000;
 export const NOT_OFFERED = Infinity;
 
 // The rules are read from the balance on each call, not once at load, so a
-// balance run's `--set` or a test can change one (`withModes` in the tests).
+// balance run's `--set` or a test can change one (`withoutWalking` and `withLongestWalk` in test/modes-helper.ts).
 const M = TRAFFIC_BALANCE.modes;
 const NO_ROUTE = NO_ROUTE_SECONDS;
 const NO_NODE = NONE;
@@ -253,7 +253,9 @@ const SCALE = new Float64Array(MODE_COUNT);
 /**
  * Fills `out` with the shares by mode, in thousandths, of a trip from zone
  * `o` to zone `d` by a pop of wealth band `band`. Commutes and shopping read
- * the same costs today; the purpose is kept so they can part.
+ * the same costs today; the purpose is kept so they can part. Walking is
+ * offered by distance alone: the caller asks only for pairs the travel table
+ * joins (a commute's `joined`, shopping's nearest destinations).
  */
 export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array): void {
   const W = M.perceivedWeight.values;
