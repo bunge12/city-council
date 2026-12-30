@@ -20,7 +20,7 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type StopState, type Terrain } from "@city-council/sim";
-import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, BUS_STOPS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
@@ -865,8 +865,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     stopPlaceAt: (net, seg, along) => terrainRoot?.stops.placeAt(net, seg, along) ?? null,
     pickStop(ray, limit) {
       const hit = terrainRoot?.stops.pick(ray, limit) ?? null;
-      // One behind a building is out of sight, and the pointer is on the building.
-      return !hit || (terrainRoot?.buildings?.pick(ray, hit.distance) ?? -1) >= 0 ? -1 : hit.stop;
+      // One behind a building is out of sight, and the pointer is on the building. A building is a box here and most
+      // roofs slope, so a ray that only clips the box's top is taken to pass over the roof, where the stop can be seen.
+      return !hit || (terrainRoot?.buildings?.pick({ ...ray, oy: ray.oy + BUS_STOPS.roofSlope }, hit.distance) ?? -1) >= 0 ? -1 : hit.stop;
     },
     stopCounts: () => terrainRoot?.stops.counts() ?? { signs: 0, shelters: 0 },
     stopShelters: () => terrainRoot?.stops.shelters() ?? false,

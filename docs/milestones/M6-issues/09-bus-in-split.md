@@ -19,6 +19,7 @@ People take the bus when it beats their other modes, and the roads beside a good
 - The city's and each zone's trips by mode, and the statistics series, count the bus
 - `generateScaleCity` draws a bus network along the avenues of each scale city, a line for each few kilometres of avenue with stops about 400 m apart, and the three cities are recorded again once, here
 - `SNAPSHOT_VERSION` and the protocol version go up, with a migration and a test
+- The circle the client draws round a stop reads `modes.bus.accessMetres`, and `STOP_AREAS.metres` in the client's `render/config.ts` goes
 
 ## Out of scope
 

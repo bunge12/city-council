@@ -27,7 +27,7 @@ declare const window: {
     advance(steps: number): Promise<number>;
     mirror: { state: { stops: { flags: ArrayLike<number>; x: ArrayLike<number>; z: ArrayLike<number> }; log: { type: string }[]; logSpent: number[] } | null };
     view: Promise<{ stopCounts(): { signs: number; shelters: number }; stopPlace(id: number): { pieces: Piece[] } | null }>;
-    camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void }; project(x: number, y: number, z: number): { x: number; y: number } }>;
+    camera: Promise<{ stopAreas(): { all: number; one: boolean }; rig: { setPose(position: Vec3, target: Vec3): void }; project(x: number, y: number, z: number): { x: number; y: number } }>;
   };
 };
 declare const document: { body: { dataset: Record<string, string | undefined> } };
@@ -103,6 +103,9 @@ async function moveTo(page: Page, x: number, z: number, y = Math.max(heightAt(te
   await frames(page, 3);
 }
 
+/** The stops whose ground is tinted, and whether the ghost's or the pointed at one's is over it. */
+const areas = (page: Page) => page.evaluate(async () => (await window.cityCouncil.camera).stopAreas());
+
 const stops = (page: Page) =>
   page.evaluate(() => {
     const s = window.cityCouncil.mirror.state?.stops;
@@ -132,6 +135,8 @@ test("places stops on a street, an avenue and a one-way, and is refused on a hig
       await expect(readout).toHaveAttribute("data-ok", "true");
       await expect(readout.locator(".detail")).toHaveText(`${name} · ${more === 2 ? "both directions" : "one direction"}`);
       expect(await preview()).toBe("ok");
+      // The ground the stops standing serve, and the ghost's.
+      expect(await areas(page)).toEqual({ all: n, one: true });
       await attach(page, testInfo, `a ghost on the ${name.toLowerCase()}`);
       const price = Number(await readout.getAttribute("data-price"));
       const log = await page.evaluate(() => window.cityCouncil.mirror.state?.log.length ?? 0);
@@ -166,6 +171,7 @@ test("places stops on a street, an avenue and a one-way, and is refused on a hig
       await expect(readout).toHaveAttribute("data-ok", "false");
       await expect(page.locator("#stop-reason")).toHaveText(reason);
       expect(await preview()).toBe("refused");
+      expect(await areas(page)).toEqual({ all: TAKEN.length, one: false });
       await attach(page, testInfo, `refused on ${name}`);
       await page.mouse.down();
       await page.mouse.up();
@@ -179,6 +185,7 @@ test("places stops on a street, an avenue and a one-way, and is refused on a hig
   await test.step("Escape leaves the tool, and a stop under the pointer says its road and its lines", async () => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#stop-tool")).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => areas(page)).toEqual({ all: 0, one: false });
     await look(page, X, 4550, 70);
     const sign = await page.evaluate(async () => (await window.cityCouncil.view).stopPlace(1)?.pieces.find((p) => p.kind === "sign") ?? null);
     if (!sign) throw new Error("the avenue's stop is not drawn");
@@ -186,6 +193,10 @@ test("places stops on a street, an avenue and a one-way, and is refused on a hig
     await expect(page.locator("#stop-readout")).toHaveAttribute("data-stop", "1");
     await expect(page.locator("#stop-readout .detail")).toHaveText("Avenue · both directions");
     await expect(page.locator("#stop-lines")).toHaveText("No bus line stops here yet");
+    expect(await areas(page)).toEqual({ all: 0, one: true });
     await attach(page, testInfo, "a stop's readout");
+    // Off it, the ground is as it was.
+    await moveTo(page, X, 4600);
+    await expect.poll(() => areas(page)).toEqual({ all: 0, one: false });
   });
 });

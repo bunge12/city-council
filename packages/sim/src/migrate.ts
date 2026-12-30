@@ -1,7 +1,7 @@
 import { createBuildings } from "./buildings/buildings";
 import { TIME_BALANCE } from "./calendar";
 import { NO_LEAVING, createPops } from "./pops/pops";
-import { STAT_TOTALS, emptyMoney, emptyTrade, recountTotals, statsFor } from "./stats/stats";
+import { STAT_TOTALS, emptyModes, emptyMoney, emptyTrade, recountTotals, statsFor } from "./stats/stats";
 import { ECONOMY, ECONOMY_SLIDERS } from "./economy/balance";
 import { chargesAtDefaults, noLoans } from "./economy/budget";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "./demand/demand";
@@ -12,7 +12,7 @@ import { placeConnections } from "./roads/connections";
 import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
-import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, earlierPasses, noBlendAge, noJunctionFactors, noSpill, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
+import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, earlierPasses, noBlendAge, noJunctionFactors, noModeTrips, noSpill, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
 import { ROAD_TYPES } from "./roads/balance";
 import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
@@ -393,7 +393,40 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 62 (M6-04, #1058) adds bus lines, last: a city saved before
   // holds none, and no undo record keeps a stop's place in one.
   61: (old) => ({ ...old, version: 62, lines: createLines() }),
+  // Version 63 (M6-07, #1061) keeps each traffic zone's trips a day by mode
+  // and a statistics series of each mode's share. A city saved before has
+  // no trips by mode until its first landing, which walks; its history's
+  // months before read 0 for every mode. An assignment in flight, whose
+  // output a save stores, counted none and lands none. Migrations before it
+  // ran today's `createTraffic` and `createStats`, which hold them already:
+  // taken out, they go back at the end.
+  62: (old) => ({
+    ...old,
+    version: 63,
+    traffic: { ...withoutKeys(old["traffic"], ["modeTrips"]), ...noModeTrips() },
+    stats: statsWithModes(old["stats"]),
+    jobs: jobsWithModeTrips(old["jobs"]),
+  }),
 };
+
+/** Version 62 statistics with a mode history of 0s as long as the rest (M6-07). */
+function statsWithModes(value: unknown): unknown {
+  const stats = withoutKeys(value, ["modes"]);
+  const population = (stats["history"] as Record<string, Int32Array> | undefined)?.["population"];
+  return { ...stats, modes: emptyModes(population?.length ?? 0) };
+}
+
+/** Version 62 jobs with each assignment in flight's output given no trips by mode (M6-07): empty, which lands none. */
+export function jobsWithModeTrips(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, ["modeTrips"]), modeTrips: new Float64Array(0) } };
+  });
+  return { ...jobs, flight };
+}
 
 /**
  * The snapshot version from which imports cost a share of what factories and
