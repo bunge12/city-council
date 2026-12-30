@@ -863,7 +863,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     stopPlace: (id) => terrainRoot?.stops.place(id) ?? null,
     stopPlaceAt: (net, seg, along) => terrainRoot?.stops.placeAt(net, seg, along) ?? null,
-    pickStop: (ray, limit) => terrainRoot?.stops.pick(ray, limit) ?? -1,
+    pickStop(ray, limit) {
+      const hit = terrainRoot?.stops.pick(ray, limit) ?? null;
+      // One behind a building is out of sight, and the pointer is on the building.
+      return !hit || (terrainRoot?.buildings?.pick(ray, hit.distance) ?? -1) >= 0 ? -1 : hit.stop;
+    },
     stopCounts: () => terrainRoot?.stops.counts() ?? { signs: 0, shelters: 0 },
     stopShelters: () => terrainRoot?.stops.shelters() ?? false,
     setCars(list) {

@@ -211,7 +211,6 @@ describe("the layer", () => {
     expect(layer.counts()).toEqual({ signs: 0, shelters: 0 });
     expect(featureOn("busShelters", "low", "webgpu")).toBe(false);
     expect(featureOn("busShelters", "balanced", "webgl2")).toBe(true);
-    expect(featureOn("busStopSigns", "low", "webgl2")).toBe(true);
     layer.dispose();
     expect(meshes(scene)).toHaveLength(0);
   });
@@ -256,17 +255,17 @@ describe("the layer", () => {
     shown(layer);
     layer.show(state.roads, state.stops);
     layer.flush();
-    for (const id of [a, b]) for (const k of [0, 1, 2]) expect(layer.pick(downOn(layer.place(id), k)), `stop ${id}, piece ${k}`).toBe(id);
+    for (const id of [a, b]) for (const k of [0, 1, 2]) expect(layer.pick(downOn(layer.place(id), k))?.stop, `stop ${id}, piece ${k}`).toBe(id);
     const g = heightAt(terrain, 4200, 4600);
-    expect(layer.pick({ ox: 4200, oy: g + 200, oz: 4600, dx: 0, dy: -1, dz: 0 })).toBe(-1);
+    expect(layer.pick({ ox: 4200, oy: g + 200, oz: 4600, dx: 0, dy: -1, dz: 0 })).toBeNull();
     // Stopped short, as by a hill in front of it.
-    expect(layer.pick(downOn(layer.place(a), 0), 100)).toBe(-1);
+    expect(layer.pick(downOn(layer.place(a), 0), 100)).toBeNull();
     // At Low there is no shelter to point at.
     layer.setShelters(false);
-    expect(layer.pick(downOn(layer.place(a), 0))).toBe(-1);
-    expect(layer.pick(downOn(layer.place(a), 1))).toBe(a);
+    expect(layer.pick(downOn(layer.place(a), 0))).toBeNull();
+    expect(layer.pick(downOn(layer.place(a), 1))?.stop).toBe(a);
     layer.setVisible(false);
-    expect(layer.pick(downOn(layer.place(a), 1))).toBe(-1);
+    expect(layer.pick(downOn(layer.place(a), 1))).toBeNull();
   });
 });
 
@@ -339,6 +338,22 @@ describe("the stop tool", () => {
     expect(tool.preview(over(4300, 4700))).toBeNull();
     tool.click(over(4300, 4700));
     expect(ui().stopNote).toMatch(/There is none in reach here/);
+    expect(sent).toEqual([]);
+  });
+
+  it("is refused on a raised deck, though the ground behind it is by a street", () => {
+    const state = city([
+      ["street", [4150, 4600], [4450, 4600]],
+      ["highway", [4150, 4640], [4650, 4640]],
+    ]);
+    const { tool, sent, ui } = setup(state);
+    tool.toggle();
+    const highway = Array.from(state.roads.segType.keys()).find((s) => state.roads.segType[s] === roadTypeIndex("highway")) ?? NONE;
+    expect(tool.preview(over(4300, 4604))).toMatchObject({ ok: true });
+    const onDeck = { ...over(4300, 4604, highway), deck: highway };
+    expect(tool.preview(onDeck)).toMatchObject({ ok: false, reason: "A stop can't stand on a highway", seg: highway });
+    tool.click(onDeck);
+    expect(ui().stopNote).toBe("A stop can't stand on a highway");
     expect(sent).toEqual([]);
   });
 

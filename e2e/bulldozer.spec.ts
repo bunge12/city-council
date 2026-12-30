@@ -448,8 +448,12 @@ test("a bus stop in front of a house is picked before the house and the road", a
   const over = await page.evaluate(async () => {
     const cam = await window.cityCouncil.camera;
     const out = { house: null as { x: number; y: number; stop: number } | null, road: null as { x: number; y: number; stop: number } | null };
-    for (let y = 60; y < 740; y += 2) {
-      for (let x = 60; x < 1220; x += 2) {
+    // Round the sign across the road, whose box is a few dozen pixels tall here.
+    const sign = (await window.cityCouncil.view).stopPlace(0)?.pieces.filter((p) => p.kind === "sign")[1];
+    if (!sign) return out;
+    const c = cam.project(sign.x, sign.y + 1.7, sign.z);
+    for (let y = Math.round(c.y) - 50; y < c.y + 50 && !(out.house && out.road); y++) {
+      for (let x = Math.round(c.x) - 24; x < c.x + 24; x++) {
         const stop = cam.pickStopAt(x, y);
         if (stop < 0) continue;
         if (!out.house && cam.pickBuildingAt(x, y) >= 0) out.house = { x, y, stop };
@@ -465,6 +469,23 @@ test("a bus stop in front of a house is picked before the house and the road", a
     expect(await target(page), `over a ${what}`).toBe(`stop:${at.stop}`);
   }
   await attach(page, testInfo, "a bus stop in front of a house");
+
+  // From the north the house hides the sign, and the pointer there is on the house.
+  await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[4230, g + 24, 4540], [4230, g, 4600]] as const);
+  await frames(page, 4);
+  const hidden = await page.evaluate(async () => {
+    const cam = await window.cityCouncil.camera;
+    const sign = (await window.cityCouncil.view).stopPlace(0)?.pieces.filter((p) => p.kind === "sign")[1];
+    if (!sign) return null;
+    const p = cam.project(sign.x, sign.y + 1.7, sign.z);
+    return { ...p, house: cam.pickBuildingAt(p.x, p.y), stop: cam.pickStopAt(p.x, p.y) };
+  });
+  if (!hidden) throw new Error("the sign is not drawn");
+  expect(hidden.house).toBeGreaterThanOrEqual(0);
+  expect(hidden.stop).toBe(-1);
+  await page.mouse.move(hidden.x, hidden.y, { steps: 4 });
+  await frames(page, 3);
+  expect(await target(page)).toBe(`building:${hidden.house}`);
 });
 
 test("bulldozing a road takes its bus stop, and undoing it brings the stop back", async ({ page }, testInfo) => {

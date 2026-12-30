@@ -1044,9 +1044,7 @@ export const VISUAL_FEATURES = {
    * Decoration: they come from the lots and the roads, not from the traffic.
    */
   parkedCars: "balanced",
-  /** A bus stop's sign, and the one across a two-way road (`BUS_STOPS`, M6-05), in the street and district bands. */
-  busStopSigns: "low",
-  /** A bus stop's shelter beside its sign (`BUS_STOPS`, M6-05). Low draws the sign alone. */
+  /** A bus stop's shelter beside its sign (`BUS_STOPS`, M6-05). Low draws the sign alone, which every preset has. */
   busShelters: "balanced",
   /** Street trees closer together and a larger share of the spaces parked (`STREET_PROPS`'s `high` figures, M5.5-10). */
   denseProps: "high",

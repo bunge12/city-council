@@ -10,13 +10,13 @@
 // sent, so the sim refuses it and the page plays its "rejected" cue, as the
 // landmark tool's is; one the sim would refuse whatever the treasury holds
 // sends nothing. The tool has no remove mode: the bulldozer removes stops
-// (bulldoze-tool.ts). A plan cannot hold a stop (M6 spec), so the Plan
-// switch does not hold it back, as it does not a zone or a landmark.
+// (bulldoze-tool.ts). A plan cannot hold a stop (M6 spec), so with the Plan
+// switch on it places one at once, as a zone or a landmark is.
 //
 // Tool state lives in the UI store (ui/store.ts); nothing here writes sim
 // state.
 
-import { NONE, STOPS_BALANCE, nearestStopRoad, type CommandResult, type RoadNetwork, type SimState, type StopPlan } from "@city-council/sim";
+import { NONE, STOPS_BALANCE, nearestStopRoad, stopRoadProblem, type CommandResult, type RoadNetwork, type SimState, type StopPlan } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { liveRoadSegment, segPath } from "../render/road-geometry";
 import { alongSegment } from "./edit-section";
@@ -58,6 +58,8 @@ export interface StopHover {
   ground: { x: number; z: number } | null;
   /** The road segment under the pointer, as the bulldozer picks it, or NONE. */
   segment: number;
+  /** The raised road whose deck is drawn under the pointer, or NONE. The ground behind it may be near another road. */
+  deck?: number;
 }
 
 type City = ReadonlyDeep<SimState>;
@@ -89,12 +91,15 @@ function alongNear(net: RoadNetwork, seg: number, x: number, z: number): number 
 export function previewStop(city: City, hover: StopHover, plan: (payload: { x: number; z: number }) => StopPlanResult): StopPreview | null {
   if (!hover.ground) return null;
   const payload = { x: hover.ground.x, z: hover.ground.z };
+  const net = city.roads as unknown as RoadNetwork;
+  const deck = hover.deck ?? NONE;
+  const above = deck === NONE ? null : stopRoadProblem(net, deck);
+  if (above !== null) return { payload, ok: false, price: STOPS_BALANCE.price, refusal: null, reason: above, seg: deck, along: alongNear(net, deck, payload.x, payload.z) };
   const result = plan(payload);
   if (result.ok) {
     const p = result.plan;
     return { payload, ok: true, price: p.price, refusal: p.refusal, reason: null, seg: p.seg, along: p.along };
   }
-  const net = city.roads as unknown as RoadNetwork;
   const near = nearestStopRoad(net, payload.x, payload.z, STOPS_BALANCE.snapMetres);
   const on = hover.segment !== NONE && liveRoadSegment(net, hover.segment) ? hover.segment : NONE;
   // On open ground there is nothing to say until a click asks.
@@ -142,7 +147,7 @@ export class StopToolController {
   preview(hover: StopHover, money = 0): StopPreview | null {
     const city = this.host.city();
     if (!this.active() || !city || !hover.ground) return null;
-    const key = `${this.host.version()},${money},${hover.ground.x},${hover.ground.z},${hover.segment}`;
+    const key = `${this.host.version()},${money},${hover.ground.x},${hover.ground.z},${hover.segment},${hover.deck ?? NONE}`;
     if (key !== this.memo.key) this.memo = { key, preview: previewStop(city, hover, (p) => this.host.plan(p)) };
     return this.memo.preview;
   }

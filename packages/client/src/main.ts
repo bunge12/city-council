@@ -110,7 +110,7 @@ import { InterchangeToolController } from "./tools/interchange-tool";
 import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController } from "./tools/junction-tool";
-import { StopToolController, type StopPreview } from "./tools/stop-tool";
+import { StopToolController, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
@@ -1594,6 +1594,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const ground = rig.pickGround(p.x, p.y);
     return view.pickStop(rig.ray(p.x, p.y), ground ? ground.distance + 1 : Infinity);
   }
+  /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
+  const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
   /** How the bulldozer finds each kind at screen point `p`: a building and a bus stop by their boxes under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
@@ -1641,7 +1643,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     if (stopTool.active()) {
       const pointer = controls.pointer();
-      stopTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
+      stopTool.click(stopHoverAt(hit, pointer), mirror.state?.budget.treasury ?? 0);
       return;
     }
     // Picking the plan's items for a build of part of it (M5-05): a click picks the item under it, or lets it go.
@@ -1899,7 +1901,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const stopUnder = (pointer: { x: number; y: number } | null): number => {
     const ui = useUi.getState();
     const c = view.camera.position;
-    const key = ui.tool === null && pointer ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${worldVersion},${view.stopShelters()},${ui.underground}` : "";
+    const key = ui.tool === null && pointer ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${worldVersion},${view.buildingFormVersion()},${view.stopShelters()},${ui.underground}` : "";
     if (key !== stopHoverKey) {
       stopHoverKey = key;
       stopHovered = key === "" || !pointer ? -1 : stopAtPointer(pointer);
@@ -2861,7 +2863,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
     // The bus stop tool: the stops sent, then the one a click would place.
-    const stopNow = stopTool.active() ? stopTool.preview({ ground: cursor, segment: pointerNow ? segmentAt(pointerNow) : -1 }, mirror.state?.budget.treasury ?? 0) : null;
+    const stopNow = stopTool.active() ? stopTool.preview(stopHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : null;
     const stopsSent = useUi.getState().stopPending;
     const stopPlaceNow = stopNow ? ghostAt(stopNow.seg, stopNow.along) : null;
     const stopLook = stopNow && stopNow.reason === null && stopNow.refusal === null ? "ok" : "refused";

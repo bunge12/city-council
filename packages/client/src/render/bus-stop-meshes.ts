@@ -172,7 +172,7 @@ export interface BusStopLayer {
   /** Where a stop at `along` on segment `seg` would be drawn, for the tool's ghost. */
   placeAt(net: RoadNet, seg: number, along: number): StopPlace | null;
   /** The stop whose sign or shelter `ray` meets first, no further than `limit`, or -1. None while they are hidden. */
-  pick(ray: Ray, limit?: number): number;
+  pick(ray: Ray, limit?: number): { stop: number; distance: number } | null;
   /** Whether the shelters are drawn: not at Low. */
   setShelters(on: boolean): void;
   shelters(): boolean;
@@ -303,7 +303,7 @@ export function createBusStopLayer(terrain: Terrain, parent: Object3D, mouths: (
       return first ? placeStopPieces(roads, terrain, seg, along, nearMouths(chunkAt(first.x, first.z))) : null;
     },
     pick(ray, limit = Infinity) {
-      if (!on()) return -1;
+      if (!on()) return null;
       let best = -1;
       let nearest = limit;
       for (const [id, { place }] of placed) {
@@ -318,7 +318,7 @@ export function createBusStopLayer(terrain: Terrain, parent: Object3D, mouths: (
           nearest = d;
         }
       }
-      return best;
+      return best < 0 ? null : { stop: best, distance: nearest };
     },
     setShelters(next) {
       sheltersOn = next;
