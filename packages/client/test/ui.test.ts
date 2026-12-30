@@ -107,7 +107,9 @@ describe("shortcuts", () => {
   it("maps B to the road tool, Z X C J to the road types and Escape to cancel", () => {
     expect(shortcutFor(press("KeyR"))).toEqual({ kind: "roadTool" });
     expect(shortcutFor(press("KeyB"))).toEqual({ kind: "bulldozeTool" });
-    expect(shortcutFor({ ...press("KeyB"), shiftKey: true })).toEqual({ kind: "stopTool" });
+    // Shift is held to take whole roads, so B with it is still the bulldozer (M6-05).
+    expect(shortcutFor({ ...press("KeyB"), shiftKey: true })).toEqual({ kind: "bulldozeTool" });
+    expect(shortcutFor(press("Period"))).toEqual({ kind: "stopTool" });
     expect(shortcutFor(press("KeyN"))).toEqual({ kind: "overlay", id: "budget" });
     expect(shortcutFor(press("KeyZ"))).toEqual({ kind: "roadType", type: "street" });
     expect(shortcutFor(press("KeyX"))).toEqual({ kind: "roadType", type: "avenue" });

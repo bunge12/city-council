@@ -237,7 +237,7 @@ export function BuildBar() {
             id="stop-tool"
             aria-pressed={stopping}
             disabled={!ready}
-            title="Bus stop (Shift B): point at a road to see the stop and its price, and click to place it, for both directions. The bulldozer removes stops."
+            title="Bus stop (period key): point at a road to see the stop and its price, and click to place it, for both directions. The bulldozer removes stops."
             onClick={() => stopTool.toggle()}
           >
             <IconLabel icon={ICONS.stop} label="Bus stop" />

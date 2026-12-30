@@ -4,7 +4,7 @@ import { createState, creditMilestones, draftRoundabout, fundCity, generateTerra
 import { SEED, groundAt } from "./road-fixtures";
 import { frames, openCity, settle } from "./helpers";
 
-// Issue M6-05 (#1059): the bus stop tool. Shift B turns it on, a ghost of
+// Issue M6-05 (#1059): the bus stop tool. The period key turns it on, a ghost of
 // the stop follows the pointer along the roads with the road's name and the
 // price beside it, and a click places the stop. It places one on a street,
 // an avenue and a one-way, and is refused, with the sim's reason, on a
@@ -115,9 +115,9 @@ test("places stops on a street, an avenue and a one-way, and is refused on a hig
   const preview = () => page.evaluate(() => document.body.dataset["stopPreview"]);
   const counts = () => page.evaluate(async () => (await window.cityCouncil.view).stopCounts());
 
-  await test.step("Shift B turns the tool on, and open ground shows nothing", async () => {
+  await test.step("the period key turns the tool on, and open ground shows nothing", async () => {
     await look(page, X, 4500, 90);
-    await page.keyboard.press("Shift+KeyB");
+    await page.keyboard.press("Period");
     await expect(page.locator("#stop-tool")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#bulldoze-tool")).toHaveAttribute("aria-pressed", "false");
     await moveTo(page, X, 4500);

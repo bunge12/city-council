@@ -60,7 +60,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyR"], shift: true, label: "Shift R", description: "open or close the road builder: make a road type of your own from a row of slots", action: { kind: "toggleBuilder" } },
   { codes: ["KeyR"], label: "R", description: "road tool on or off", action: { kind: "roadTool" } },
   { codes: ["KeyB"], label: "B", description: "bulldozer on or off: remove roads, buildings and bus stops", action: { kind: "bulldozeTool" } },
-  { codes: ["KeyB"], shift: true, label: "Shift B", description: "bus stop tool on or off: place stops along the roads", action: { kind: "stopTool" } },
+  // Not Shift B: Shift is held to bulldoze whole roads, and B pressed with it must still be the bulldozer.
+  { codes: ["Period"], label: ".", description: "bus stop tool on or off: place stops along the roads", action: { kind: "stopTool" } },
   { codes: ["KeyG"], label: "G", description: "grid tool on or off", action: { kind: "gridTool" } },
   { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool", action: { kind: "confirm" } },
   { codes: ["KeyV"], label: "V", description: "upgrade tool on or off", action: { kind: "upgradeTool" } },
