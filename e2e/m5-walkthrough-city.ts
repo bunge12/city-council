@@ -138,7 +138,8 @@ export function walkthroughCity(): SimState {
     send(state, "BuildRoad", { from: HIGHWAY_END, to: GATE, type: "avenue" });
     grid(state, OFFICES_Z);
     grid(state, TOWERS_Z);
-    send(state, "BuildRoad", { from: LINK.from, to: LINK.to, type: "avenue" });
+    // In pieces of 400 m, as traffic-town.ts builds it: each piece about as long as the whole avenue was before M6-07.
+    for (let z = LINK.from.z; z < LINK.to.z; z += 400) send(state, "BuildRoad", { from: { x: LINK.from.x, z }, to: { x: LINK.from.x, z: Math.min(z + 400, LINK.to.z) }, type: "avenue" });
     send(state, "BuildRoad", { from: { x: HOUSE_STREET.x0, z: HOUSE_STREET.z }, to: { x: HOUSE_STREET.x1, z: HOUSE_STREET.z }, type: "street" });
     for (const x of [OVER_X, FAR_X]) send(state, "BuildRoad", { from: { x, z: CROSS_STREET.north }, to: { x, z: CROSS_STREET.south }, type: "street" });
     zoneDistrict(state, OFFICES_Z, "office");

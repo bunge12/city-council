@@ -125,20 +125,6 @@ export function northboundOf(state: SimState, seg: number): number {
 }
 
 
-/**
- * The point `back` metres short of where direction `dir` of segment `seg`
- * leaves it: near the head of a queue on that way, which builds back from
- * there. On the 1.6 km avenue a queue does not reach the middle.
- */
-export function nearHeadOf(state: SimState, seg: number, dir: number, back = 100): { x: number; z: number } {
-  const r = state.roads;
-  const [from, to] = dir === FORWARD ? [r.segA[seg] ?? 0, r.segB[seg] ?? 0] : [r.segB[seg] ?? 0, r.segA[seg] ?? 0];
-  const dx = (r.nodeX[from] ?? 0) - (r.nodeX[to] ?? 0);
-  const dz = (r.nodeZ[from] ?? 0) - (r.nodeZ[to] ?? 0);
-  const length = Math.hypot(dx, dz) || 1;
-  return { x: (r.nodeX[to] ?? 0) + (dx * back) / length, z: (r.nodeZ[to] ?? 0) + (dz * back) / length };
-}
-
 /** A fixture's money, not a player's: two districts of towers and offices are dear, and the test is about traffic. */
 function fund(state: SimState): void {
   state.budget = { ...state.budget, treasury: Math.max(state.budget.treasury, 1e9) };
@@ -152,7 +138,9 @@ export function trafficTown(): SimState {
   send(state, "BuildRoad", { from: STUB, to: GATE, type: "avenue" });
   grid(state, OFFICES_Z);
   grid(state, TOWERS_Z);
-  send(state, "BuildRoad", { from: LINK.from, to: LINK.to, type: "avenue" });
+  // In pieces of 400 m, about as long as the whole avenue was before M6-07: a queue builds back from the head of
+  // its piece and fills the one the specs read, and every travel zone it crosses has a node to measure from.
+  for (let z = LINK.from.z; z < LINK.to.z; z += 400) send(state, "BuildRoad", { from: { x: LINK.from.x, z }, to: { x: LINK.from.x, z: Math.min(z + 400, LINK.to.z) }, type: "avenue" });
   zone(state, OFFICES_Z, "office");
   zone(state, TOWERS_Z, "residential");
   holdDemand(FULL_DEMAND, () => {
@@ -174,7 +162,20 @@ const MIN_RATIO = 0.002;
  */
 export function trafficTownFile(): { bytes: Buffer; state: SimState; avenue: number; street: number; streetDir: number } {
   const state = trafficTown();
-  const avenue = segmentNear(state, (LINK.from.x + LINK.to.x) / 2, (LINK.from.z + LINK.to.z) / 2);
+  // Of the avenue's pieces, the one over capacity the most in the morning, the lower id on a tie: the client fills
+  // the queues in view in that order (`fillQueues`), so the piece a spec looks at gets its whole queue first.
+  let avenue = segmentNear(state, (LINK.from.x + LINK.to.x) / 2, (LINK.from.z + LINK.to.z) / 2);
+  let fullest = ratioOf(state, avenue, 0) ?? 0;
+  for (let seg = 0; seg < state.roads.segFlags.length; seg++) {
+    if (!isRoadSegment(state.roads, seg)) continue;
+    const m = middleOf(state, seg);
+    if (Math.abs(m.x - LINK.from.x) > 1 || m.z < LINK.from.z || m.z > LINK.to.z) continue;
+    const load = ratioOf(state, seg, 0) ?? 0;
+    if (load > fullest || (load === fullest && seg < avenue)) {
+      avenue = seg;
+      fullest = load;
+    }
+  }
   let street = -1;
   let streetDir = FORWARD;
   let quietest = Infinity;
