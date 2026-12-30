@@ -35,7 +35,7 @@
 import routingBalance from "../../balance/routing.json" with { type: "json" };
 import { roadTypeFlags, roadTypeOf, type RoadTypeFlags } from "./types";
 import { carriagewaysAt, type NodeCarriageways } from "./carriageways";
-import { quadPoint, segmentQuad, subControl } from "./curve";
+import { nearestOnQuad, quadPoint, segmentQuad, subControl } from "./curve";
 import {
   NETWORK_PATH,
   NETWORK_RAIL,
@@ -548,6 +548,13 @@ function attach(graph: RoutingGraph, x: number, z: number, radius: number, netwo
   return { segment: near.segment, t: near.t, x: near.x, z: near.z, offset: near.distance, along: lengthTo(graph.net, near.segment, near.t) };
 }
 
+/** Joins (x, z) to segment `seg`, whatever else is near. */
+function attachTo(graph: RoutingGraph, x: number, z: number, seg: number): Attach | null {
+  if (!isSegment(graph.net, seg)) return null;
+  const near = nearestOnQuad(segmentQuad(graph.net, seg), x, z);
+  return { segment: seg, t: near.t, x: near.x, z: near.z, offset: Math.sqrt(near.d2), along: lengthTo(graph.net, seg, near.t) };
+}
+
 /** Seconds to travel `metres` of segment `seg` in the given direction, at the edge's rate. */
 function partTime(graph: RoutingGraph, seg: number, forward: boolean, metres: number): number {
   const full = graph.net.segLength[seg] ?? 0;
@@ -562,6 +569,13 @@ export interface PointRouteOptions {
   networks?: number;
   /** How far, in metres, a point may be from the network it joins. No limit by default. */
   radius?: number;
+  /**
+   * The segment the start, or the end, stands on, where the caller knows it,
+   * as a bus stop does: the point joins there, though a road over or under
+   * it is as near.
+   */
+  fromSegment?: number;
+  toSegment?: number;
 }
 
 /**
@@ -583,9 +597,9 @@ export function findRouteBetween(
   const networks = options.networks ?? NETWORKS_ROAD;
   const radius = options.radius ?? Infinity;
   checkNetworks(networks);
-  const start = attach(graph, fromX, fromZ, radius, networks);
+  const start = options.fromSegment === undefined ? attach(graph, fromX, fromZ, radius, networks) : attachTo(graph, fromX, fromZ, options.fromSegment);
   if (!start) return { ok: false, reason: "no road near the start" };
-  const end = attach(graph, toX, toZ, radius, networks);
+  const end = options.toSegment === undefined ? attach(graph, toX, toZ, radius, networks) : attachTo(graph, toX, toZ, options.toSegment);
   if (!end) return { ok: false, reason: "no road near the end" };
   const sLen = net.segLength[start.segment] ?? 0;
   const eLen = net.segLength[end.segment] ?? 0;

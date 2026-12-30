@@ -21,6 +21,7 @@ import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState
 import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionToolState } from "../tools/junction-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
 import { INITIAL_STOP_TOOL, type StopPreview, type StopToolState } from "../tools/stop-tool";
+import { INITIAL_LINE_TOOL, type LinePreview, type LineToolState } from "../tools/line-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
 import { INITIAL_ROAD_TOOL, type RoadPreview, type RoadToolState } from "../tools/road-tool";
 import { INITIAL_ROUTE_TOOL, type RouteToolState } from "../tools/route-tool";
@@ -33,7 +34,7 @@ import type { TrafficWay } from "../protocol/traffic-load";
 import type { Bottleneck } from "../protocol/bottlenecks";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, StopToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, StopToolState, LineToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -47,6 +48,9 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   statsRange: StatRange;
   /** The trade panel (M5.7-17). */
   tradeOpen: boolean;
+  /** The bus line panel (M6-06), and the line opened in it, which the map draws while the panel is open. */
+  linesOpen: boolean;
+  lineSelected: number | null;
   /** The budget panel (issue M4-15). */
   budgetOpen: boolean;
   /** The road builder (M5.6-07), and the row the player is filling, kept while the panel is closed. */
@@ -103,6 +107,8 @@ export const useUi = create<UiState>(() => ({
   statsSeries: "population",
   statsRange: 10,
   tradeOpen: false,
+  linesOpen: false,
+  lineSelected: null,
   budgetOpen: false,
   builderOpen: false,
   builderDraft: emptyDraft(),
@@ -129,6 +135,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_ZONE_TOOL,
   ...INITIAL_LANDMARK_TOOL,
   ...INITIAL_STOP_TOOL,
+  ...INITIAL_LINE_TOOL,
   ...INITIAL_INTERCHANGE_TOOL,
   ...INITIAL_ROUNDABOUT_TOOL,
   ...INITIAL_JUNCTION_TOOL,
@@ -141,6 +148,7 @@ const OPEN_FLAG = {
   city: "menuOpen",
   stats: "statsOpen",
   trade: "tradeOpen",
+  lines: "linesOpen",
   budget: "budgetOpen",
   builder: "builderOpen",
   log: "logOpen",
@@ -167,6 +175,9 @@ export const toggleMenu = (): void => togglePanel("city");
 export const toggleStats = (): void => togglePanel("stats");
 export const toggleBudget = (): void => togglePanel("budget");
 export const toggleTrade = (): void => togglePanel("trade");
+export const toggleLines = (): void => togglePanel("lines");
+/** Opens line `id` in the bus line panel, or none. */
+export const selectLine = (id: number | null): void => useUi.setState({ lineSelected: id });
 export const toggleBuilder = (): void => togglePanel("builder");
 /** Replaces the road builder's draft. */
 export const setBuilderDraft = (draft: BuilderDraft): void => useUi.setState({ builderDraft: draft });
@@ -221,6 +232,17 @@ useUi.subscribe((s, prev) => {
   const windows = stackedForTool(s.windows, s.tool, prev.tool);
   if (windows !== s.windows) useUi.setState({ windows });
 });
+
+// A line being drawn goes with its tool, however the tool was left.
+useUi.subscribe((s, prev) => {
+  if (prev.tool !== "line" || s.tool === "line") return;
+  if (s.lineDraft !== null || s.linePlacing.length > 0 || s.lineNote !== null) useUi.setState({ lineDraft: null, linePlacing: [], lineNote: null });
+});
+
+/** Puts the tool on top of the windows, so Escape reaches it before a panel opened after it: a line just started is what Escape drops (M6-06). */
+export function raiseTool(): void {
+  useUi.setState((s) => (s.tool === null || s.windows.at(-1) === "tool" ? {} : { windows: stacked(s.windows, "tool", true) }));
+}
 
 // So is an overlay the player turned on, however it came on or went away.
 useUi.subscribe((s, prev) => {
@@ -484,6 +506,52 @@ export function setStopToolHover(hover: StopToolHoverReadout | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview) return;
   useStopToolHover.setState({ hover });
+}
+
+/** What the bus line tool shows by the pointer (M6-06): what a click would do there, and the line drawn so far, by the client's own routes. */
+export interface LineToolHoverReadout {
+  x: number;
+  y: number;
+  preview: LinePreview | null;
+  metres: number;
+  /** The first two stops with no road from the one to the other, the stop a click would add among them, or null. */
+  broken: readonly [number, number] | null;
+}
+
+export const useLineToolHover = create<{ hover: LineToolHoverReadout | null }>(() => ({ hover: null }));
+
+export function setLineToolHover(hover: LineToolHoverReadout | null): void {
+  const current = useLineToolHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.metres === hover.metres && current.broken?.join() === hover.broken?.join() && sameLinePreview(current.preview, hover.preview)) return;
+  useLineToolHover.setState({ hover });
+}
+
+function sameLinePreview(a: LinePreview | null, b: LinePreview | null): boolean {
+  if (!a || !b) return a === b;
+  return a.does === b.does && a.stop === b.stop && a.place === b.place && a.reason === b.reason;
+}
+
+/** A stop of the line drawn, on screen: its place in the line's order, counted from 1. CSS pixels over the canvas. */
+export interface LineMark {
+  number: number;
+  /** Its stop, or below 0 for one being placed. */
+  stop: number;
+  colour: number;
+  x: number;
+  y: number;
+}
+
+export const useLineMarks = create<{ marks: readonly LineMark[] }>(() => ({ marks: [] }));
+
+export function setLineMarks(marks: readonly LineMark[]): void {
+  const current = useLineMarks.getState().marks;
+  if (current.length === marks.length && current.every((m, i) => sameLineMark(m, marks[i]))) return;
+  useLineMarks.setState({ marks });
+}
+
+function sameLineMark(a: LineMark, b: LineMark | undefined): boolean {
+  return !!b && a.number === b.number && a.stop === b.stop && a.colour === b.colour && Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y);
 }
 
 /** The bus stop under the pointer while no tool is on (M6-05): its id, the segment it stands on and that road. */

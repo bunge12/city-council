@@ -366,6 +366,24 @@ function sprinkleOneWays(net: RoadNetwork, seed: number): void {
   }
 }
 
+describe("findRouteBetween from a known segment (M6-06)", () => {
+  it("joins the segment named, where another crosses over the same point", () => {
+    // Two roads that cross at (100, 0) without meeting, as a street under an elevated road does, joined only far to the east.
+    const { net, seg } = network({ a: [0, 0], b: [200, 0], c: [100, -100], d: [100, 100], e: [400, 0] }, [["c", "d"], ["a", "b"], ["b", "e"]]);
+    const graph = routingGraphOf(net);
+    const over = seg[0] ?? NONE;
+    const street = seg[1] ?? NONE;
+    // Both roads are as near, so the point alone takes the lower id, which reaches nothing.
+    expect(findRouteBetween(graph, 100, 0, 300, 0)).toEqual({ ok: false, reason: NO_ROUTE });
+    const found = findRouteBetween(graph, 100, 0, 300, 0, { fromSegment: street });
+    if (!found.ok) throw new Error(found.reason);
+    expect(found.route.segments).toEqual([street, seg[2]]);
+    expect(found.route.distance).toBeCloseTo(200);
+    expect(findRouteBetween(graph, 300, 0, 100, 0, { toSegment: over })).toEqual({ ok: false, reason: NO_ROUTE });
+    expect(findRouteBetween(graph, 100, 0, 300, 0, { fromSegment: 99 }).ok).toBe(false);
+  });
+});
+
 describe("findRoute on a random network", () => {
   const net = createRoadNetwork();
   growNetwork(net, 15, 3000);

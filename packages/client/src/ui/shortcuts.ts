@@ -21,6 +21,7 @@ export type ShortcutAction =
   | { kind: "zoneTool" }
   | { kind: "landmarkTool" }
   | { kind: "stopTool" }
+  | { kind: "lineTool" }
   | { kind: "interchangeTool" }
   | { kind: "roundaboutTool" }
   | { kind: "junctionTool" }
@@ -62,8 +63,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyB"], label: "B", description: "bulldozer on or off: remove roads, buildings and bus stops", action: { kind: "bulldozeTool" } },
   // Not Shift B: Shift is held to bulldoze whole roads, and B pressed with it must still be the bulldozer.
   { codes: ["Period"], label: ".", description: "bus stop tool on or off: place stops along the roads", action: { kind: "stopTool" } },
+  // Beside the period: a line is drawn through stops.
+  { codes: ["Comma"], label: ",", description: "bus line tool on or off: click stops in order, then Enter or a double click makes the line", action: { kind: "lineTool" } },
   { codes: ["KeyG"], label: "G", description: "grid tool on or off", action: { kind: "gridTool" } },
-  { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool", action: { kind: "confirm" } },
+  { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool, or make the bus line drawn", action: { kind: "confirm" } },
   { codes: ["KeyV"], label: "V", description: "upgrade tool on or off", action: { kind: "upgradeTool" } },
   { codes: ["KeyK"], label: "K", description: "zone tool, with the zoning overlay, on or off", action: { kind: "zoneTool" } },
   { codes: ["KeyF"], label: "F", description: "Plan switch on or off: the road, grid, upgrade and bulldoze tools draft into a plan instead of building", action: { kind: "planMode" } },

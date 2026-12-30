@@ -1,5 +1,9 @@
 import {
   AssignedRoutes,
+  LINE_IN_USE,
+  isLine,
+  readLine,
+  type LineState,
   ROAD_LEVELS,
   bridgeDeckLevel,
   evenGradeHeight,
@@ -92,11 +96,11 @@ import { crossingDirection, routeCentreLine, type RouteLine } from "./render/rou
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { junctionUnder } from "./protocol/junction-hover";
-import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
-import { snapMarks } from "./render/snap-marks-geometry";
+import { snapMarks, type SnapMark } from "./render/snap-marks-geometry";
 import { zonedCellLookup } from "./tools/cell-snap";
 import { BlockOverlayController, blockLabelPoint, blockShapes } from "./tools/block-overlay";
 import { BulldozeToolController, type BulldozeKind, type BulldozePreview, type BulldozeTarget } from "./tools/bulldoze-tool";
@@ -113,6 +117,9 @@ import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
+import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
+import { LineRoutes, hopCentreLine, openStops, stopPoint, type LineLength, type LinePoint } from "./tools/line-routes";
+import { lineHex } from "./ui/line-rows";
 import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
@@ -137,6 +144,10 @@ import {
   setLandmarkHover,
   setStopHover,
   setStopToolHover,
+  setLineMarks,
+  setLineToolHover,
+  raiseTool,
+  selectLine,
   setPanel,
   setPlanItemHover,
   setRoadHover,
@@ -156,6 +167,7 @@ import {
   useTrafficTrips,
   useUi,
   type BlockLabel,
+  type LineMark,
   type CarCard,
   type StopRoad,
 } from "./ui/store";
@@ -763,6 +775,42 @@ const stopTool = new StopToolController({
   plan: (payload) => mirror.planStop(payload),
   send: (payload) => sendCommand("PlaceStop", payload),
 });
+// The way each bus line runs on the copy's roads (M6-06), found again only when the roads change.
+let lineRoads = 0;
+mirror.subscribe((u) => {
+  if (u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0) lineRoads++;
+});
+const lineRoutes = new LineRoutes(
+  () => (mirror.state?.roads as RoadNet | undefined) ?? null,
+  () => lineRoads,
+);
+const lineTool = new LineToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  version: () => cityVersion,
+  plan: (payload) => mirror.planStop(payload),
+  send: (type, payload) => sendCommand(type, payload),
+  started: raiseTool,
+  // The line just made opens in the panel, which draws it. Under the tool, so Escape still reaches the next draft first.
+  done: (id) => {
+    selectLine(id);
+    setPanel("lines", true);
+    raiseTool();
+  },
+});
+// A stop or a line that goes takes its place in the draft and in the panel with it.
+let lineCityLines: unknown = null;
+let lineCityStops: unknown = null;
+mirror.subscribe(() => {
+  const state = mirror.state;
+  if (!state || (state.lines === lineCityLines && state.stops === lineCityStops)) return;
+  lineCityLines = state.lines;
+  lineCityStops = state.stops;
+  lineTool.refresh();
+  const selected = useUi.getState().lineSelected;
+  if (selected !== null && ((state.lines.flags[selected] ?? 0) & LINE_IN_USE) === 0) selectLine(null);
+});
 // The interchange tool (M5.6-13): its draft is priced through the mirror and stored as one CreatePlan.
 const interchangeTool = new InterchangeToolController({
   get: () => useUi.getState(),
@@ -879,6 +927,8 @@ const services: AppServices = {
   zoneTool,
   landmarkTool,
   stopTool,
+  lineTool,
+  lineRoutes,
   junctionTool,
   interchangeTool,
   roundaboutTool,
@@ -1601,6 +1651,18 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   }
   /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
   const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
+  /**
+   * What the line tool is over: the stop whose sign or shelter is under the pointer, or else the one nearest it on the
+   * ground within a few pixels, since from high up a sign is too small to point at. Not with the pointer on a raised deck,
+   * where the ground behind it is another place.
+   */
+  const lineHoverAt = (ground: { x: number; y: number; z: number; distance: number } | null, p: { x: number; y: number } | null): LineHover => {
+    const over = stopHoverAt(ground, p);
+    const drawn = p ? stopAtPointer(p) : -1;
+    const stops = mirror.state?.stops;
+    if (drawn >= 0 || !ground || !stops || (over.deck ?? -1) >= 0) return { ...over, stop: drawn };
+    return { ...over, stop: nearestStop(stops, ground.x, ground.z, Math.max(LINE_LOOK.catchMetres, LINE_LOOK.catchPx * metresPerPixel(ground))) };
+  };
   /** How the bulldozer finds each kind at screen point `p`: a building and a bus stop by their boxes under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
@@ -1649,6 +1711,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (stopTool.active()) {
       const pointer = controls.pointer();
       stopTool.click(stopHoverAt(hit, pointer), mirror.state?.budget.treasury ?? 0);
+      return;
+    }
+    if (lineTool.active()) {
+      lineTool.click(lineHoverAt(hit, controls.pointer()), mirror.state?.budget.treasury ?? 0);
       return;
     }
     // Picking the plan's items for a build of part of it (M5-05): a click picks the item under it, or lets it go.
@@ -1704,6 +1770,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const pointer = controls.pointer();
     if (editTool.active() && pointer && editTool.rightClick(segmentAt(pointer))) return;
     if (zoneTool.cancel()) return;
+    if (lineTool.active()) {
+      lineTool.back();
+      return;
+    }
     if (gridTool.active()) {
       gridTool.cancel();
       return;
@@ -1858,7 +1928,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       else editTool.dragCancel();
     },
   });
-  controls.onDoubleClick(() => roadTool.finish());
+  controls.onDoubleClick(() => (lineTool.active() ? lineTool.finish() : roadTool.finish()));
   const previews = createRoadPreviewLayer(view.scene, () => hooks.terrain);
   const marks = createSnapMarkLayer(view.scene, () => hooks.terrain);
   const connectionLayer = createConnectionMarkLayer(view.scene, () => hooks.terrain);
@@ -1906,6 +1976,106 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const roads = mirror.state?.roads;
     if (!roads || seg < 0 || !isRoadSegment(roads, seg)) return null;
     return { type: roads.segType[seg] ?? 0, oneWay: allForward(roadTypeOf(roads, seg)) };
+  };
+  // The bus lines drawn (M6-06): the one being drawn, those sent, and the one selected in the open panel, each a ribbon on its
+  // side of the road along the client's own routes, and its stops' numbers. Built again when the line, the roads or the scale change.
+  const lineLayer = createRouteLineLayer(view.scene, { name: "bus lines", opacity: LINE_LOOK.opacity, gapPx: LINE_LOOK.gapPx, lift: LINE_LOOK.lift });
+  // Every stop, ringed while the line tool is on: from the city band the signs are not drawn, and lower down they are small.
+  const lineStopMarks = createSnapMarkLayer(view.scene, () => hooks.terrain);
+  /** One line to draw: where its stops stand, with each one's id, or below 0 for one being placed. */
+  interface DrawnLine {
+    points: LinePoint[];
+    ids: number[];
+    loop: boolean;
+    colour: number;
+    widthPx: number;
+  }
+  /** Where stop `id` of a draft stands: a stop of the city, or one being placed, on the road its preview gave. */
+  const draftPoint = (id: number, placing: readonly PlacingStop[]): LinePoint | null => {
+    const state = mirror.state;
+    if (!state) return null;
+    if (id >= 0) return stopPoint(state.stops, id);
+    const p = placing.find((q) => q.id === -id)?.preview;
+    const net = state.roads as RoadNet;
+    if (!p || !liveRoadSegment(net, p.seg)) return null;
+    const at = segPath(net, p.seg).point(p.along / 8);
+    return { seg: p.seg, x: at.x, z: at.z };
+  };
+  const drawnLine = (stops: readonly number[], loop: boolean, colour: number, widthPx: number, placing: readonly PlacingStop[]): DrawnLine => {
+    const at = stops.flatMap((id) => {
+      const point = draftPoint(id, placing);
+      return point ? [{ id, point }] : [];
+    });
+    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx };
+  };
+  let lineKey = "";
+  let lineRibbons: RouteLine[] = [];
+  let ringedStops: unknown = null;
+  let ringedStep = 0;
+  /** Draws the lines and numbers the stops of the one in hand, and gives that one: the draft, with the stop under the pointer a click would add, or null. */
+  const showLines = (over: LinePreview | null): DrawnLine | null => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const lines: DrawnLine[] = [];
+    let draft: DrawnLine | null = null;
+    if (state) {
+      const editing = ui.lineDraft?.line?.id ?? -1;
+      if (ui.linesOpen && ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected)) {
+        const row = readLine(state.lines as LineState, ui.lineSelected);
+        const { stops, loop } = openStops(row.stops);
+        lines.push(drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []));
+      }
+      for (const sent of ui.lineSent) lines.push(drawnLine(sent.draft.stops, sent.draft.loop, sent.colour, LINE_LOOK.draftPx, []));
+      if (ui.lineDraft) {
+        const next = over?.does === "add" ? [...ui.lineDraft.stops, over.stop] : ui.lineDraft.stops;
+        draft = drawnLine(next, ui.lineDraft.loop || over?.does === "close", draftColour(state.lines, ui.lineDraft), LINE_LOOK.draftPx, ui.linePlacing);
+        lines.push(draft);
+      }
+    }
+    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
+    if (key !== lineKey) {
+      lineKey = key;
+      lineRibbons = [];
+      const net = state?.roads as RoadNet | undefined;
+      if (net) {
+        const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
+        for (const l of lines) {
+          for (const hop of lineRoutes.drive(l.points, l.loop)) {
+            if (hop) lineRibbons.push({ points: hopCentreLine(net, hop, (f) => roadHeightAlong(net, hooks.terrain, f, deck), LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
+          }
+        }
+      }
+    }
+    const target = rig.pose.target;
+    lineLayer.show(lineRibbons, lineRibbons.length > 0 ? scaleAt(target.x, target.z) : 1, key);
+    document.body.dataset["lineRibbons"] = String(lineRibbons.length);
+    // The numbers of the line in hand: the draft's, or else the selected line's. The first of `lines` is the selected one.
+    const numbered = draft ?? (ui.tool === "line" ? null : (lines[0] ?? null));
+    const marks: LineMark[] = [];
+    numbered?.points.forEach((p, i) => {
+      v.set(p.x, heightAt(hooks.terrain, p.x, p.z), p.z).project(view.camera);
+      if (v.z > 1 || v.x < -1 || v.x > 1 || v.y < -1 || v.y > 1) return;
+      marks.push({ number: i + 1, stop: numbered.ids[i] ?? -1, colour: numbered.colour, x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight });
+    });
+    setLineMarks(marks);
+    // The rings' scale moves in steps of about 10%, so a zoom builds them again only now and then.
+    const stops = ui.tool === "line" ? (state?.stops ?? null) : null;
+    const ringStep = stops ? Math.round(Math.log(scaleAt(target.x, target.z)) * 10) : 0;
+    if (stops !== ringedStops || ringStep !== ringedStep) {
+      ringedStops = stops;
+      ringedStep = ringStep;
+      const rings: SnapMark[] = [];
+      for (let id = 0; stops && id < stops.flags.length; id++) if (stopPoint(stops, id)) rings.push({ shape: "ring", x: stops.x[id] ?? 0, z: stops.z[id] ?? 0, look: "node" });
+      lineStopMarks.show(rings, Math.exp(ringStep / 10));
+    }
+    return draft;
+  };
+  /** The length of the draft as it stands, and the first two stops with no road between them once the stop under the pointer is added. */
+  const draftLength = (drawn: DrawnLine | null): LineLength => {
+    const ui = useUi.getState();
+    if (!drawn || !ui.lineDraft) return { metres: 0, broken: null };
+    const now = drawnLine(ui.lineDraft.stops, ui.lineDraft.loop, drawn.colour, 0, ui.linePlacing);
+    return { metres: lineRoutes.measure(now.points, now.loop).metres, broken: lineRoutes.measure(drawn.points, drawn.loop).broken };
   };
   // The bus stop under the pointer with no tool on, looked for again only when the pointer, the camera or the city changes.
   let stopHoverKey = "";
@@ -2879,8 +3049,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
     // The bus stop tool: the stops sent, then the one a click would place.
-    const stopNow = stopTool.active() ? stopTool.preview(stopHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : null;
-    const stopsSent = useUi.getState().stopPending;
+    // The line tool's too, where a click with it would place one on the way (M6-06).
+    const lineNow = lineTool.active() ? lineTool.preview(lineHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : null;
+    const stopNow = stopTool.active() ? stopTool.preview(stopHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : (lineNow?.place ?? null);
+    const placingNow = useUi.getState().linePlacing;
+    const stopsSent = placingNow.length > 0 ? [...useUi.getState().stopPending, ...placingNow] : useUi.getState().stopPending;
     const stopPlaceNow = stopNow ? ghostAt(stopNow.seg, stopNow.along) : null;
     const stopLook = stopNow && stopNow.reason === null && stopNow.refusal === null ? "ok" : "refused";
     const ghosts: StopGhost[] = stopsSent.flatMap((p) => {
@@ -2890,7 +3063,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (stopPlaceNow) ghosts.push({ place: stopPlaceNow, look: stopLook });
     stopGhosts.show(ghosts, view.stopShelters(), `${stopPlaceNow ? `${previewId(stopPlaceNow)}:${stopLook}` : "-"}|${stopsSent.map((p) => p.id).join(",")}|${view.stopShelters()}`);
     document.body.dataset["stopPreview"] = stopNow ? stopLook : "";
-    setStopToolHover(stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
+    setStopToolHover(stopTool.active() && stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
+    // The bus lines: the one being drawn, those sent and the one selected in the panel.
+    const lineDrawn = showLines(lineNow);
+    setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...draftLength(lineDrawn) } : null);
+    document.body.dataset["linePreview"] = lineNow?.does ?? "";
     // The interchange tool: the draft open, or the default template's outline under the pointer, and why none fits there.
     const interchangeHover = interchangeTool.active() && cursor ? interchangeTool.hover(cursor.x, cursor.z) : null;
     const interchangeDraft = interchangeTool.current();
