@@ -409,8 +409,13 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   }),
   // Version 64 (M6-25, #1098) keeps a junction's main road in its node's
   // flags, which take 32 bits for it. No junction saved before has one.
-  63: (old) => ({ ...old, version: 64, roads: { ...(old["roads"] as RoadNetwork), nodeFlags: Int32Array.from((old["roads"] as RoadNetwork).nodeFlags) } }),
+  63: (old) => ({ ...old, version: 64, ...withWideNodeFlags(old["roads"] as RoadNetwork | undefined) }),
 };
+
+/** Version 63 roads with their node flags in 32 bits (M6-25). */
+function withWideNodeFlags(roads: RoadNetwork | undefined): { roads?: RoadNetwork } {
+  return roads ? { roads: { ...roads, nodeFlags: Int32Array.from(roads.nodeFlags) } } : {};
+}
 
 /** Version 62 statistics with a mode history of 0s as long as the rest (M6-07). */
 function statsWithModes(value: unknown): unknown {
