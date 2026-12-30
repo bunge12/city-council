@@ -9,8 +9,8 @@ Cycling is the fourth mode. Bike lanes make it cheaper, and short trips move fro
 ## Scope
 
 - `modes.cycling` in `traffic.json`: speed, the perceived weight, the comfort penalty for each bike lane (none, painted, protected) by the road's speed class, the hill penalty by grade, and the longest ride. All placeholders until issue 21 finds sources
-- One search for each origin zone with commutes or shopping, once a job, on the ground roads of kind road, in both directions whatever the road's own. A segment costs its length over the speed, times 1 plus its penalties. The search stops at the longest ride
-- No cycling on a highway, a ramp or a tunnel. A bridge is a road
+- One search for each origin zone with commutes or shopping, once a job, on the ground roads of kind road and on rings. A cyclist rides both ways on a two-way road and with the traffic on a one-way and a ring. A segment costs its length over the speed, times 1 plus its penalties. The search stops at the longest ride
+- No cycling on a highway, a ramp or a tunnel. A bridge is a road, and a ring is ridden as a street with no bike lane
 - The split offers cycling to every pair the search reaches
 - Each pair's cyclists go on every segment of their route, by direction, for the day as one figure. The landing writes it for each segment and direction
 - Bike trips are kept by pair, sparse, in people, for the client's questions and issue 16

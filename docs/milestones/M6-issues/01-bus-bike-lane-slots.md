@@ -9,7 +9,7 @@ A road type can hold a bus lane and a bike lane, and the sim knows which of its 
 ## Scope
 
 - Two slot kinds in `roads.json` and `roads/slots.ts`. A bus lane is 3 m and runs one way, `busLane-forward` or `busLane-backward`. A bike lane is a 1.5 m half, which is a painted lane, or a whole 3 m slot, which is a protected one
-- Row rules. A bus lane sits on the kerb side of its direction's lanes. A bike lane sits between the lanes and the sidewalk and serves the direction of the lanes it is beside. A road still needs at least one lane, so no road is buses only. Neither kind is allowed on a highway, a ramp or a ring
+- Row rules. A bus lane sits on the kerb side of its direction's lanes. A bike lane sits between the lanes and the sidewalk and serves the direction of the lanes it is beside. A road still needs at least one lane, so no road is buses only. Neither kind goes on a highway or a ramp. A ring keeps its three built-in types, and buses and bikes travel on it as on any road
 - `deriveRoadType` gives, for each direction, whether it has a bus lane and its bike lane: none, painted or protected. A bus lane does not count toward a direction's lanes or its capacity
 - `slotPrices` for both kinds, whole and half, each with a source year or a placeholder flag
 - Three built-in types, appended so no saved city changes: a street with bike lanes (half sidewalk, half bike lane, lane, lane, half bike lane, half sidewalk), an avenue with bus lanes (sidewalk, bus lane, lane, lane, bus lane, sidewalk) and an avenue with bike lanes (sidewalk, protected bike lane, lane, lane, protected bike lane, sidewalk)

@@ -8,7 +8,7 @@ The player sees a bus lane and a bike lane on the road, in the tray and in the r
 
 ## Scope
 
-- Road surfaces from slots draw a bus lane in its own colour with a "BUS" marking and a solid line beside it, and a bike lane in its own colour with a bike mark. A protected lane has a raised kerb strip between it and the cars
+- Road surfaces from slots draw a bus lane in red with a "BUS" marking and a solid line beside it, and a bike lane in green with a bike mark. A protected lane has a raised kerb strip between it and the cars
 - At a junction the lanes stop at the junction's edge, as car lanes do
 - The road builder lists both kinds, with halves for the bike lane, and disables each with the sim's reason where a rule forbids it
 - The tray's cards draw the new slots as stripes in the builder's colours, and the three new types sit under their width class
@@ -31,4 +31,4 @@ The player sees a bus lane and a bike lane on the road, in the tray and in the r
 
 ## Notes
 
-The colours are the art direction's call. Start from a dark red for buses and a green for bikes, both dull enough to sit beside the asphalt, and put them in `render/config.ts`.
+The project owner chose red for bus lanes and green for bike lanes on 30 December 2026. Pick shades dull enough to sit beside the asphalt, and put them in `render/config.ts`.

@@ -8,10 +8,10 @@ The exit test in M6.md passes in CI, the numbers are measured on the scale citie
 
 ## Scope
 
-- `e2e/m6-walkthrough.spec.ts` runs steps 1 to 13 of the exit test on the production build, on WebGPU where the browser has an adapter and on WebGL 2, with a screenshot of each step. It becomes the newest milestone's walkthrough in CI and in the deploy run, and `NEWEST_MILESTONE` in `scripts/ci-plan.mjs` moves to 6
+- `e2e/m6-walkthrough.spec.ts` runs steps 1 to 14 of the exit test on the production build, on WebGPU where the browser has an adapter and on WebGL 2, with a screenshot of each step. It becomes the newest milestone's walkthrough in CI and in the deploy run, and `NEWEST_MILESTONE` in `scripts/ci-plan.mjs` moves to 6
 - The walkthrough town, built in Node from commands: homes, offices and shops, and one avenue between them over capacity in the morning peak. Steps that compare figures hold the clock and wait for a landing whose job started after the change
-- Steps 14 to 16 hold in CI: the log's replay in Node, a version 60 save that opens, the scenario tests and the three ways to run the job
-- Replay fixtures: a town with a line beside a jammed road, the same line with too few buses, a town with bike lanes, and one where a stop's road is bulldozed and put back
+- Steps 15 to 17 hold in CI: the log's replay in Node, a version 60 save that opens, the scenario tests and the three ways to run the job
+- Replay fixtures: a town with a line beside a jammed road, the same line with too few buses, a town with bike lanes, one where a stop's road is bulldozed and put back, and one with a station where riders change lines
 - Measured on the three scale cities with their bus networks and recorded under "M6 exit numbers" in the PRD:
   - the assignment's work in the job worker against its window at 4x, the first land tick's wait, and the worst land tick
   - the same work on one thread, and its CPU over a game hour

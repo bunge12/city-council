@@ -35,6 +35,7 @@ The trip table splits each pair's trips between modes by what each costs, and wa
 - [ ] Unit tests of the split: two modes at equal cost take half each, a mode at twice the cheapest cost takes a small share, shares add up to 1,000, and the result is the same on a second run
 - [ ] A test that a high wealth pair drives more than a low wealth pair on the same trip
 - [ ] A test that a destination zone full of jobs walks more and drives less than an empty one the same distance away
+- [ ] A test that a dense mixed district makes several times the share of its trips on foot that a district of houses does
 - [ ] A test that the share on foot falls with distance without a jump where a pair crosses from one travel zone to the next
 - [ ] On the three scale cities: the share of trips on foot, the change in total car trips, and the worst and mean change in a segment's morning load, in the pull request
 - [ ] The job's longest path on the 500,000 city against `assignment.job`, in the pull request
@@ -46,7 +47,7 @@ The trip table splits each pair's trips between modes by what each costs, and wa
 
 This is the issue that moves every city. Read "Saved cities change on their first landing" and "Coarse times for short trips" in M6.md first.
 
-The US share of trips on foot is about a tenth (2017 NHTS). The scale cities should land in sight of that with no lines built. If they read a third, the sharpness or the parking curve is wrong, not the cities.
+No national figure is the target for the share on foot. The project owner asked on 30 December 2026 that walking not be tuned to US travel surveys. Judge the shape here: the share falls smoothly with distance, nearly every trip under a few hundred metres is on foot, almost none past the longest walk, and a dense mixed district walks several times more than a district of houses. Report the scale cities' shares and leave the level to issue 21.
 
 If this grows past one session, land the split and the walking table first with shop sales, and the zone figures, the statistics series and the new question in a second pull request under the same issue.
 
