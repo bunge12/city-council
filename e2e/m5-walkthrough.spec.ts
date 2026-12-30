@@ -198,8 +198,16 @@ async function screenAt(page: Page, x: number, z: number, lift = 0): Promise<{ x
   return page.evaluate(async ([x, y, z]) => (await window.cityCouncil.camera).project(x, y, z), [x, groundAt(x, z) + lift, z] as const);
 }
 
+/**
+ * Moves the pointer over (x, z), first looking at it from 400 m up if it is off the work area. The lines across the gap
+ * run 1.6 km since walking (M6-07), longer than one view shows: the camera follows a drawing tool from point to point.
+ */
 async function hover(page: Page, [x, z]: readonly [number, number], lift = 0): Promise<{ x: number; y: number }> {
-  const p = await screenAt(page, x, z, lift);
+  let p = await screenAt(page, x, z, lift);
+  if (p.x < 20 || p.x > VIEWPORT.width - 20 || p.y < 60 || p.y > 590) {
+    await look(page, x, z, 400);
+    p = await screenAt(page, x, z, lift);
+  }
   await page.mouse.move(p.x, p.y, { steps: 6 });
   await frames(page, 3);
   return p;
@@ -642,7 +650,7 @@ for (const variant of [
       await expect(page.locator("#overlay-traffic")).toHaveAttribute("aria-pressed", "false");
       await (await overlayButton(page, "landValue")).click();
       await expect(page.locator("#overlay-landValue")).toHaveAttribute("aria-pressed", "true");
-      await look(page, LINK.from.x, GAP_MIDDLE, 260);
+      await look(page, LINK.from.x, OFFICES_SOUTH + 76, 260);
       const beside = await landValueAt(page, LINK.from.x + 14, OFFICES_SOUTH + 76);
       expect(beside.congestion).toBeGreaterThan(0);
       expect(beside.noise).toBeGreaterThan(0);
@@ -747,13 +755,8 @@ for (const variant of [
 
     await test.step("7. an elevated road over the houses, whose tag gives the compensation for the houses under it; a tunnel under them, with none; the underground view shows the tunnel and hides the houses, and the bulldozer picks the tunnel only there", async () => {
       const readout = page.locator("#road-readout");
-      // Steeply down on the gap from due south, so both lines are on screen from end to end and the towers south of it hide none of it.
-      await look(page, (ELEVATED_X + TUNNEL_X) / 2, GAP_MIDDLE - 40, 640, 0.3);
-      for (const p of [ELEVATED, TUNNEL].flatMap((l) => [l.start, l.ramped, l.over, l.end])) {
-        const at = await screenAt(page, p[0], p[1]);
-        expect(at.y, `(${p[0]}, ${p[1]}) on screen above the tool menus`).toBeGreaterThan(60);
-        expect(at.y, `(${p[0]}, ${p[1]}) on screen above the tool menus`).toBeLessThan(590);
-      }
+      // Steeply down on the offices' end of the lines: the camera follows the tool to the points past the view (see `hover`).
+      await look(page, (ELEVATED_X + TUNNEL_X) / 2, OFFICES_SOUTH + 100, 640, 0.3);
       await page.keyboard.press("KeyR");
       await page.keyboard.press("KeyX");
       await page.keyboard.press("KeyU");
@@ -795,6 +798,7 @@ for (const variant of [
       if (!deck) throw new Error(`no tunnel under the houses: ${JSON.stringify(tunnel)}`);
       // Both ends of each line on the ground, joined to the districts' streets.
       for (const line of [elevated, tunnel]) expect([line[0]?.levels[0], line[line.length - 1]?.levels[1]]).toEqual([LEVEL_GROUND, LEVEL_GROUND]);
+      await look(page, (ELEVATED_X + TUNNEL_X) / 2, GAP_MIDDLE, 1800, 0.3);
       await away(page);
       await shot(page, info, dir, "7-elevated-road-and-tunnel-built");
       // Over a house above the tunnel: in the normal view the bulldozer picks the house. The houses stand where they grew,
