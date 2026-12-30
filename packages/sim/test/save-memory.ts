@@ -41,7 +41,11 @@ export function checkSaveMemory(state: SimState, residents: ScaleCityResidents |
   // #1001 keeps two earlier passes' routing times in the traffic, two more
   // per-period arrays: measured again with them plus 5% (main f2c52c2 peaked
   // at 39 KiB, 89, 96 and 104 MiB; with them 40 KiB, 101, 108 and 116 MiB).
-  const limit = residents === 0 ? 43 * 1024 : { 50000: 107, 200000: 114, 500000: 122 }[residents] * 1024 ** 2;
+  // The empty city again for the trips by mode (#1061): the traffic, the
+  // statistics and a job's output gain arrays, empty in a new city, whose
+  // entries the save writes anyway. Measured at 45,084 bytes with them,
+  // past the 43 KiB, plus 5%.
+  const limit = residents === 0 ? 47 * 1024 : { 50000: 107, 200000: 114, 500000: 122 }[residents] * 1024 ** 2;
   const report = JSON.stringify({ residents, samples, peak, growth, limit, growthLimit: 0 });
   mkdirSync("test-results", { recursive: true });
   writeFileSync(`test-results/save-memory-${residents}.json`, report);

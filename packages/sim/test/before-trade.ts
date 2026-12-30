@@ -11,11 +11,12 @@ type Loose = Record<string, unknown>;
  * `state` with the delay spilled back, which version 59 (M5.7-12, #954)
  * added to the traffic and to an assignment's output in flight, taken out,
  * at `version`. Leaves a state that has none as it is. The bus stops,
- * which version 61 (M6-03, #1057) added, and the bus lines version 62
- * (M6-04, #1058) added last, go too.
+ * which version 61 (M6-03, #1057) added, the bus lines version 62
+ * (M6-04, #1058) added, and the trips by mode version 63 (M6-07, #1061)
+ * added last, go too.
  */
 export function withoutSpill<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...withoutModeTrips(state as Loose) };
   delete out["stops"];
   delete out["lines"];
   if (version !== undefined) out["version"] = version;
@@ -162,6 +163,41 @@ export function withoutTrade<T extends object>(state: T, version?: number): T {
       delete output["trade"];
       delete output["tradeTotals"];
       return { ...j, output };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with the trips by mode, which version 63 (M6-07, #1061) added to
+ * the traffic, to an assignment's output in flight and, as a history, to
+ * the statistics, taken out, at `version`. Leaves a state that has none as
+ * it is.
+ */
+export function withoutModeTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const traffic = out["traffic"];
+  if (traffic && typeof traffic === "object") {
+    const t: Loose = { ...(traffic as Loose) };
+    delete t["modeTrips"];
+    out["traffic"] = t;
+  }
+  const stats = out["stats"];
+  if (stats && typeof stats === "object") {
+    const s: Loose = { ...(stats as Loose) };
+    delete s["modes"];
+    out["stats"] = s;
+  }
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = { ...(j.output as Loose) };
+      delete o["modeTrips"];
+      return { ...j, output: o };
     });
     out["jobs"] = { ...jobs, flight };
   }

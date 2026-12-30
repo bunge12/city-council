@@ -57,6 +57,7 @@ import type { JobsState } from "../jobs/jobs";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
 import { TRADE_FIGURES, wholeFigures } from "./trade-figures";
+import { MODES } from "./mode-list";
 import { DerivedCache } from "../derived-cache";
 
 /**
@@ -204,6 +205,15 @@ export interface TrafficState {
    */
   shopTripsMade: number;
   /**
+   * By traffic zone and mode, `zone * MODES.length + mode` (M6-07): the
+   * trips a day out of the zone, commutes both ways and shopping, made by
+   * each mode, in thousandths of a person, from the last job's trip table.
+   * The city's trips by mode are every zone's added up (`modeSample`). Empty
+   * before any job landed, and in a city saved before version 63 until its
+   * first landing.
+   */
+  modeTrips: Float64Array;
+  /**
    * By traffic zone and period, `zone * TRAFFIC_PERIODS + period`: the
    * freight from the zone's workplaces, in vehicle-seconds, on its routes at
    * the congested times the period's last pass routed on, and on the same
@@ -281,6 +291,7 @@ export function createTraffic(segments: number): TrafficState {
     ...noJunctionFactors(),
     ...earlierPasses(new Float64Array(0)),
     ...noSpill(),
+    ...noModeTrips(),
   };
 }
 
@@ -331,8 +342,13 @@ export function blendShareOf(age: number): number {
 }
 
 /** The per-zone figures before any job landed (#480). */
-export function noZoneFigures(): Pick<TrafficState, Exclude<ZoneFigure, "trade"> | "shopTripsMade"> {
+export function noZoneFigures(): Pick<TrafficState, Exclude<ZoneFigure, "trade" | "modeTrips"> | "shopTripsMade"> {
   return { shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), shopTripsMade: 0, freightCongested: new Float64Array(0), freightFree: new Float64Array(0) };
+}
+
+/** No trips by mode (M6-07): a city's before its first landing, and a save's from before version 63. */
+export function noModeTrips(): Pick<TrafficState, "modeTrips"> {
+  return { modeTrips: new Float64Array(0) };
 }
 
 /** The daily balance's figures before any job landed one (M5.7-06). */
@@ -663,7 +679,7 @@ function factorsReset(traffic: Readonly<TrafficState>, nodes: ReadonlySet<number
 
 const PER_PERIOD = ["volume", "freight", "time", "routed", "routedEarlier", "routedEarliest", "spill"] as const;
 /** The per-zone figures (#480), and how many each holds a zone. */
-const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
+const ZONE_FIGURES = { shopTrips: 1, shopWorkers: 1, modeTrips: MODES.length, freightCongested: TRAFFIC_PERIODS, freightFree: TRAFFIC_PERIODS } as const;
 /** The figures by zone that land with a job's last part: those above, and the daily balance's (M5.7-06), checked apart. */
 type ZoneFigure = keyof typeof ZONE_FIGURES | "trade";
 /** The factors on the junctions' delays by node and period (M5.7-11), which land with a job's last part. */
@@ -903,6 +919,7 @@ export function trafficDelta(sent: Readonly<TrafficState>, now: Readonly<Traffic
       shopTrips: now.shopTrips,
       shopWorkers: now.shopWorkers,
       shopTripsMade: now.shopTripsMade,
+      modeTrips: now.modeTrips,
       freightCongested: now.freightCongested,
       freightFree: now.freightFree,
       trade: now.trade,
@@ -952,6 +969,7 @@ function partsDelta(now: Readonly<TrafficState>, landedParts: { parts: number; l
         shopTrips: now.shopTrips,
         shopWorkers: now.shopWorkers,
         shopTripsMade: now.shopTripsMade,
+        modeTrips: now.modeTrips,
         freightCongested: now.freightCongested,
         freightFree: now.freightFree,
         trade: now.trade,

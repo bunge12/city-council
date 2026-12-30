@@ -410,8 +410,13 @@ describe("the traffic in state (#477)", () => {
       trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES),
       tradeTotals: new Float64Array(TRADE_FIGURES),
       junctionFactor: new Float64Array(0),
+      modeTrips: new Float64Array(TRAFFIC_ZONES * 4),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
+    // The trips by mode (M6-07): one a zone and mode, or none, as a job saved before version 63 gives.
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(0) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/modeTrips/);
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(TRAFFIC_ZONES * 4).fill(-1) }, 5)).toMatch(/modeTrips/);
     // The delay spilled back (#954): whole hundredths in 16 bits, one a figure, or none, as a job saved before version 58 gives.
     expect(checkAssignmentOutput({ ...output, spill: new Uint16Array(0) }, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...output, spill: Uint16Array.of(0, 1500, 0, 0) }, 5)).toBeNull();

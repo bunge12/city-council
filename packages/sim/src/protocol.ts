@@ -22,14 +22,14 @@ import type { RoadTypeTable } from "./roads/types";
 import type { SimState, Speed } from "./state";
 import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
-import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
+import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
 import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 import type { StopState } from "./transit/stops";
 import type { LineRow } from "./transit/lines";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 57;
+export const PROTOCOL_VERSION = 58;
 
 // ---- Client to sim ----
 
@@ -128,7 +128,19 @@ export interface AskHomeCommuteMessage {
   building: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage;
+/**
+ * Asks the trips made on foot out of traffic zone `zone`, the sim's
+ * `zoneWalking` (M6-07, protocol version 58): they load no road, so no
+ * other question lists them. `id` is the client's own, echoed in the answer.
+ */
+export interface AskZoneWalkingMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askZoneWalking";
+  id: number;
+  zone: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage | AskZoneWalkingMessage;
 
 // ---- Sim to client ----
 
@@ -443,7 +455,19 @@ export interface HomeCommuteMessage {
   result: HomeCommute | { ok: false; reason: string };
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage;
+/**
+ * The answer to an `AskZoneWalkingMessage`: `zoneWalking` on the sim's
+ * state at `tick`, between two steps, or why it could not be asked.
+ */
+export interface ZoneWalkingMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "zoneWalking";
+  id: number;
+  tick: number;
+  result: ZoneWalking | TripQueryRefusal;
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage | ZoneWalkingMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -527,6 +551,12 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askHomeCommute must carry its id";
       if (typeof raw.building !== "number") return "askHomeCommute must carry a building id";
       return { v: PROTOCOL_VERSION, type: "askHomeCommute", id: raw.id as number, building: raw.building };
+    }
+    case "askZoneWalking": {
+      // Whether it names a traffic zone is the sim's to say, in its answer.
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askZoneWalking must carry its id";
+      if (typeof raw.zone !== "number") return "askZoneWalking must carry a traffic zone";
+      return { v: PROTOCOL_VERSION, type: "askZoneWalking", id: raw.id as number, zone: raw.zone };
     }
     case "command": {
       const command = raw.command;

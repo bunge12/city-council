@@ -76,8 +76,10 @@ export type { TradeFlow, TradeGood, TradeSample, TradeSeries } from "./traffic/t
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriods, assignmentRoutes, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
-export { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany } from "./traffic/routes";
-export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
+export { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany, zoneWalking } from "./traffic/routes";
+export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
+export { MODES, MODE_SERIES, modeSample } from "./traffic/modes";
+export type { Mode, ModeSample, ModeSeries } from "./traffic/modes";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
@@ -129,6 +131,8 @@ export type {
   AskTripPopsMessage,
   AskHomeCommuteMessage,
   HomeCommuteMessage,
+  AskZoneWalkingMessage,
+  ZoneWalkingMessage,
   PlanRehearsalMessage,
   RehearsePlanMessage,
   SegmentTripsMessage,

@@ -89,6 +89,7 @@ import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, factorAt, junctionLoadOf, loadFactor, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
+import { MODES, MODE_DRIVING, MODE_WALKING } from "./modes";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -203,6 +204,12 @@ export interface AssignmentOutput extends JobData {
   shopTrips: Float64Array;
   /** The city's shopping cars a day, in thousandths: bound for a shop, with none in reach, or with no road. One figure. */
   shopTripsMade: Float64Array;
+  /**
+   * By traffic zone and mode (M6-07, `TrafficState.modeTrips`): the trips a
+   * day out of the zone by each mode, in thousandths of a person. Empty in
+   * the output of a job saved before version 63, which lands none.
+   */
+  modeTrips: Float64Array;
   /** By traffic zone and period routed, `zone * n + k`: its freight's vehicle-seconds on its routes at the times routed on, and on the same routes at free-flow times (#480). */
   freightCongested: Float64Array;
   freightFree: Float64Array;
@@ -505,6 +512,7 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     tradeTotals: new Float64Array(0),
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
     spill: new Uint16Array(input.volume.length),
+    modeTrips: new Float64Array(TRAFFIC_ZONES * MODES.length),
   };
   return {
     ...routerOf(input, zones, delay, types),
@@ -846,6 +854,34 @@ export function countShopping(work: AssignmentWork): void {
   output.shopTripsMade[0] = received + (table.unservedCars[1] ?? 0) + (table.droppedCars[1] ?? 0);
 }
 
+/**
+ * Each zone's trips a day out of it by mode, into `work.output` (M6-07):
+ * commutes both ways and shopping, in thousandths of a person. A row's cars
+ * carry `peoplePerCar` people each; the walking table holds people.
+ * Freight is no one's trip, and the trips with no shop in reach or no road
+ * are left out: no mode made them.
+ */
+export function countModes(work: AssignmentWork): void {
+  const { table, output } = work;
+  const out = output.modeTrips;
+  out.fill(0);
+  const M = MODES.length;
+  const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values;
+  for (const [trips, mode, people] of [
+    [table.commute, MODE_DRIVING, perCar.commute],
+    [table.shopping, MODE_DRIVING, perCar.shopping],
+    [table.walking.commute, MODE_WALKING, 1],
+    [table.walking.shopping, MODE_WALKING, 1],
+  ] as const) {
+    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+      let day = 0;
+      const end = trips.first[o + 1] ?? 0;
+      for (let k = trips.first[o] ?? 0; k < end; k++) for (let p = 0; p < P; p++) day += trips.cars[k * P + p] ?? 0;
+      if (day > 0) out[o * M + mode] = (out[o * M + mode] ?? 0) + day * people;
+    }
+  }
+}
+
 /** What `routePairs` tells a walker, pair by pair. */
 export interface PairWalker {
   /** A search has just run; its routes hold until it runs again. */
@@ -1171,6 +1207,7 @@ export function countTrade(work: AssignmentWork): void {
 export function runAssignment(input: AssignmentInput): AssignmentOutput {
   const work = prepareAssignment(input);
   countShopping(work);
+  countModes(work);
   countTrade(work);
   for (let k = 0; k < input.periods.length; k++) assignPeriod(work, k);
   return work.output;
@@ -1229,6 +1266,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
   prepare: (input) => {
     const work = prepareAssignment(input as AssignmentInput);
     countShopping(work);
+    countModes(work);
     countTrade(work);
     return work;
   },
@@ -1365,6 +1403,8 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     blendFrom: old.blendFrom,
     ...factorsLanded(old, output, changedNodes(state.roads, old.stamp, start)),
     spill,
+    // Last, where version 63 put it. A job saved before counted none: the last figures stay until the next landing.
+    modeTrips: output.modeTrips.length > 0 ? output.modeTrips : old.modeTrips,
   };
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
@@ -1646,7 +1686,7 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   return { volume, freight, time, routed, routedEarlier, routedEarliest, spill };
 }
 
-const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
+const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "modeTrips", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
@@ -1677,6 +1717,9 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
     if (array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure a traffic zone${per > 1 ? " and period" : ""}`;
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
+  const modeTrips = o["modeTrips"] as Float64Array;
+  if (modeTrips.length !== 0 && modeTrips.length !== TRAFFIC_ZONES * MODES.length) return "its modeTrips is not one figure a traffic zone and mode";
+  if (!finiteFigures(modeTrips)) return "its modeTrips holds a figure that is not a finite number of at least 0";
   const made = o["shopTripsMade"] as Float64Array;
   if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
   const factors = o["junctionFactor"] as Float64Array;

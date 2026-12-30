@@ -226,7 +226,7 @@ describe("assignment in a town (#477)", () => {
     step(base);
     const job = base.jobs.flight.find((j) => j.kind === "assignment") as NonNullable<(typeof base.jobs.flight)[number]>;
     // As a city's first landing leaves it part way: the parts in the arrays, no job's start in `from` yet, no zones' figures.
-    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, periodFrom: new Float64Array(P).fill(-1), shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0), trade: new Float64Array(0), tradeTotals: new Float64Array(0) } });
+    const noJob = (state: SimState): SimState => ({ ...state, traffic: { ...state.traffic, from: -1, periodFrom: new Float64Array(P).fill(-1), shopTrips: new Float64Array(0), shopWorkers: new Float64Array(0), freightCongested: new Float64Array(0), freightFree: new Float64Array(0), trade: new Float64Array(0), tradeTotals: new Float64Array(0), modeTrips: new Float64Array(0) } });
     while (base.tick < job.land + 1) step(base);
     expect(() => deserialize(serialize(noJob(base)))).not.toThrow();
     // Before the land tick's step, or with no job, figures from no job are damage.
