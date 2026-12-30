@@ -353,9 +353,9 @@
       "name": "the assignment job's work on the scale city of 500,000 residents on one thread, as a server runs it inline: a game day's periods",
       "unit": "ms",
       "statistic": "mean",
-      "budget": 2475,
+      "budget": 3000,
       "mode": "reports",
-      "source": "issue #569: what a server pays a game day to run the job inline on the start tick, as Node, a replay and the first server do. The budget is the 2.475 s from start to last landing part at 4x, which a server running the city at 4x cannot spend in one step either; it reports, as the multiplayer spike decides how a server runs the job. On the development container: 1.85 to 2.27 s, 2.0 mean, with another agent's runs on it, and about 1.3 s for it on a quiet one, from the 1.7 s four periods took in a job worker of its own. About 0.26 to 0.40 s on the 50,000 city and 0.78 to 1.0 s on the 200,000"
+      "source": "issue #569, moved by #1048: what a server pays a game day to run the job inline on the start tick, as Node, a replay and the first server do. The budget was the 2.475 s from start to last landing part at 4x, which a server running the city at 4x cannot spend in one step either; it reports, as the multiplayer spike decides how a server runs the job. On the development container: 1.85 to 2.27 s, 2.0 mean, with another agent's runs on it, and about 1.3 s for it on a quiet one, from the 1.7 s four periods took in a job worker of its own. About 0.26 to 0.40 s on the 50,000 city and 0.78 to 1.0 s on the 200,000. #1048: delay by turn (#955, #1030) adds work, about a third of the inline day in a CPU profile of the route search, with 1.4% more settled nodes; #1052 took back a few percent. On main after #1052: 2440 ms on an EPYC 7763, 1897 on a 9V45; 2900 on a 9V74 before it. Moved to 3000 because pricing turns is the design (M5.7-13), not because a runner was slow; `assignment.job` stays at 1200"
     },
     "assignment.landPart": {
       "name": "one part of a morning peak's landing in the step, its apply and the road noise's catch-up, timed as the parts of a whole landing",
