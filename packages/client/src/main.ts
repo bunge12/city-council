@@ -41,6 +41,8 @@ import {
   ZONING_BALANCE,
   trafficLoad,
   type Block,
+  isStop,
+  type StopState,
   type BuildingGround,
   type BuildingInfo,
   type HomeCommute,
@@ -111,6 +113,7 @@ import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
+import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
@@ -1051,6 +1054,8 @@ interface CameraHooks {
   pickBuildingAt(sx: number, sy: number): number;
   /** The bus stop whose sign or shelter is under screen point (sx, sy), or -1 (M6-05). */
   pickStopAt(sx: number, sy: number): number;
+  /** The bus stops whose ground is tinted now, and whether one's own is, for tests. */
+  stopAreas?(): { all: number; one: boolean };
   /** What the bulldozer would pick at screen point (sx, sy), with its filters, or null. */
   bulldozeTargetAt(sx: number, sy: number): BulldozeTarget | null;
 }
@@ -1866,6 +1871,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   // The bus stop tool's ghost, green or red, and the stops sent and not yet placed (M6-05).
   const stopGhosts = createStopGhostLayer(view.scene, (x, z) => heightAt(hooks.terrain, x, z));
+  // The ground the stops serve, under them.
+  const stopAreaLayer = createStopAreaLayer(view.scene, (x, z) => Math.max(heightAt(hooks.terrain, x, z), hooks.terrain.waterLevel));
+  hooks.stopAreas = () => stopAreaLayer.counts();
+  const allStops = (): StopPoint[] => {
+    const s = mirror.state?.stops;
+    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s as StopState, id)).map((id) => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0 })) : [];
+  };
   /** The ghost of a stop at `along` on segment `seg`, worked out again only when the place or the city does. */
   let ghostKey = "";
   let ghostPlace: StopPlace | null = null;
@@ -1940,8 +1952,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   // The bus stops and lines too: they are replaced whole when one changes, so a new object says so (M6-05).
   let worldVersion = 0;
   let stopsSeen: unknown = null;
+  let stopsVersion = 0;
   let linesSeen: unknown = null;
   mirror.subscribe((u) => {
+    if (mirror.state?.stops !== stopsSeen) stopsVersion++;
     const stopsMoved = mirror.state?.stops !== stopsSeen || mirror.state?.lines !== linesSeen;
     linesSeen = mirror.state?.lines;
     stopsSeen = mirror.state?.stops;
@@ -2994,6 +3008,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const stopOverRoad = stopRoad(stopSeg);
     setStopHover(stopOverRoad && pointerNow ? { x: pointerNow.x, y: pointerNow.y, stop: stopOver, segment: stopSeg, road: stopOverRoad, lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [] } : null);
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
+    const stops = mirror.state?.stops;
+    const servedFrom = stopOverRoad && stops ? { x: stops.x[stopOver] ?? 0, z: stops.z[stopOver] ?? 0 } : stopNow && stopLook === "ok" ? stopNow.spot : null;
+    stopAreaLayer.show(allStops, stopTool.active() ? `${stopsVersion}` : "", servedFrom);
     const underShown = planShown || stopOverRoad ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
