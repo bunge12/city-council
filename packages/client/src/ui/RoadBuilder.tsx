@@ -325,6 +325,9 @@ function Editor() {
         <button type="button" id="rb-save" disabled={saveBlocked !== null} title={saveBlocked ?? "Save the type for this city"} onClick={save}>
           Save
         </button>
+        <button type="button" id="rb-cancel" title="Drop this type and close the road builder" onClick={toggleBuilder}>
+          Cancel
+        </button>
       </div>
       <p className="hint" id="rb-save-note">A type cannot be changed once it is saved: to change a road, make a new type and upgrade to it.</p>
       {reason && (
