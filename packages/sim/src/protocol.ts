@@ -26,9 +26,10 @@ import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./t
 import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 import type { StopState } from "./transit/stops";
+import type { LineRow } from "./transit/lines";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 56;
+export const PROTOCOL_VERSION = 57;
 
 // ---- Client to sim ----
 
@@ -320,6 +321,13 @@ export interface DeltaMessage {
    * sim replaces them on every change, so the host tells by reference.
    */
   stops?: StopState;
+  /**
+   * The bus lines that changed since the last delta, each whole, ascending
+   * by id, and the ids of the lines deleted (M6-04, protocol version 57).
+   * Left out when no line changed. The sim replaces the lines on every
+   * change, so the host tells by reference and then compares line by line.
+   */
+  lines?: { rows: LineRow[]; freed: number[] };
   /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a

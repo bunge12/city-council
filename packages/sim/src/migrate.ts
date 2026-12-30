@@ -18,6 +18,7 @@ import { createRoadTypeTable } from "./roads/types";
 import { freeFlowTime } from "./roads/routing";
 import { unzonedCells } from "./zoning/cells";
 import { createStops } from "./transit/stops";
+import { createLines } from "./transit/lines";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -389,6 +390,9 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 61 (M6-03, #1057) adds bus stops, last: a city saved before
   // holds none, and no undo record keeps any.
   60: (old) => ({ ...old, version: 61, stops: createStops() }),
+  // Version 62 (M6-04, #1058) adds bus lines, last: a city saved before
+  // holds none, and no undo record keeps a stop's place in one.
+  61: (old) => ({ ...old, version: 62, lines: createLines() }),
 };
 
 /**

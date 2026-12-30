@@ -249,6 +249,33 @@ describe("SimMirror and SimHost over an in-memory transport", () => {
     expect(snap?.type === "snapshot" && hashMirrored(snap.state)).toBe(mirrored);
   });
 
+  it("carries a bus line that changed in a delta, whole, and a deleted one by id, and the mirror stays equal to the host (M6-04)", async () => {
+    const { mirror, run, received } = setup(2026);
+    await mirror.sendCommand("BuildRoad", { from: { x: 4100, z: 4700 }, to: { x: 4700, z: 4700 }, type: "street" });
+    run(300);
+    await mirror.sendCommand("PlaceStop", { x: 4200, z: 4700 });
+    await mirror.sendCommand("PlaceStop", { x: 4400, z: 4700 });
+    await mirror.sendCommand("PlaceStop", { x: 4600, z: 4700 });
+    run(300);
+    await expect(mirror.sendCommand("CreateLine", { stops: [0, 1] })).resolves.toEqual({ ok: true });
+    await expect(mirror.sendCommand("CreateLine", { stops: [1, 2], name: "Second" })).resolves.toEqual({ ok: true });
+    run(300);
+    await expect(mirror.sendCommand("SetLineStops", { line: 0, stops: [0, 1, 2] })).resolves.toEqual({ ok: true });
+    run(300);
+    const edit = received.filter((m) => m.type === "delta" && m.lines !== undefined).at(-1);
+    // Only the line that changed comes, whole.
+    expect(edit?.type === "delta" && edit.lines).toEqual({ rows: [expect.objectContaining({ id: 0, name: "Line 1", stops: [0, 1, 2] })], freed: [] });
+    await expect(mirror.sendCommand("DeleteLine", { line: 1 })).resolves.toEqual({ ok: true });
+    run(300);
+    const gone = received.filter((m) => m.type === "delta" && m.lines !== undefined).at(-1);
+    expect(gone?.type === "delta" && gone.lines).toEqual({ rows: [], freed: [1] });
+    expect(mirror.state?.lines.names).toEqual(["Line 1"]);
+    const mirrored = hashMirrored(mirror.state);
+    mirror.requestSnapshot();
+    const snap = received.at(-1);
+    expect(snap?.type === "snapshot" && hashMirrored(snap.state)).toBe(mirrored);
+  });
+
   it("keeps the mirror's statistics and their monthly history equal to the host's across month starts", async () => {
     const { mirror, run, received } = setup();
     await mirror.sendCommand("SetSpeed", { speed: 4 });
@@ -1387,8 +1414,10 @@ describe("snapshot transfer", () => {
       ...Object.values(state.traffic).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
       // The copy of congested times the travel table read (M5-15), when there is one.
       ...(state.travelBasis ? [state.travelBasis.buffer] : []),
-      // The six arrays of the bus stops (M6-03), last in state.
+      // The six arrays of the bus stops (M6-03).
       ...Object.values(state.stops).map((value) => value.buffer),
+      // The seven typed arrays of the bus lines (M6-04), last in state, and not their names.
+      ...Object.values(state.lines).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);
