@@ -29,7 +29,7 @@ import { buildRoadGrid, gridProblemReason, type GridPlan, type GridProblem } fro
 import { endJournal, journalMark, journalOpen, journalSince, readSegment, reverseOps, rewindJournal, startJournal, type NetworkOp, type RoadNetwork } from "../roads/network";
 import { roadTypeOf } from "../roads/types";
 import type { SimState } from "../state";
-import { hasStops, stopsLostTo } from "../transit/stops";
+import { STOPS_BALANCE, hasStops, stopNear, stopOnAny, stopsLostTo } from "../transit/stops";
 import { terrainOf } from "../terrain/cache";
 import { CELL_KEY_STRIDE } from "../zoning/cell-changes";
 import { newCellsOf, openCellsTakenBy, openCellsUnder, syncCells, type CellIndex, type ReturningSegment } from "../zoning/cell-index";
@@ -228,6 +228,17 @@ export function segmentsAdded(ops: readonly NetworkOp[]): number[] {
     else if (op.op === "removeSeg") added.delete(op.id);
   }
   return [...added].sort((p, q) => p - q);
+}
+
+/** The points a road payload names, its ends and control point, for `stopNear`. */
+function roadPoints(payload: unknown): { x: number; z: number }[] {
+  const p = payload as { from?: unknown; to?: unknown; control?: unknown } | null;
+  const out: { x: number; z: number }[] = [];
+  for (const point of [p?.from, p?.to, p?.control]) {
+    const q = point as { x?: unknown; z?: unknown } | undefined;
+    if (q && typeof q.x === "number" && typeof q.z === "number" && Number.isFinite(q.x) && Number.isFinite(q.z)) out.push({ x: q.x, z: q.z });
+  }
+  return out;
 }
 
 /**
@@ -488,7 +499,9 @@ export function previewBuildRoad(state: SimState, payload: unknown, people: Peop
   const result = planRoad(state.roads, terrain, payload);
   if (!result.ok) return result;
   const plan = result.plan;
-  const stops = stopsLostBy(state, countStops, (net) => (buildRoad(net, terrain, plan), true));
+  // A new road only splits the roads it crosses, and their stops follow the pieces: rehearsed only with a stop near it.
+  const near = countStops && stopNear(state.stops, roadPoints(payload), STOPS_BALANCE.snapMetres);
+  const stops = stopsLostBy(state, near, (net) => (buildRoad(net, terrain, plan), true));
   return priced(state, plan, roadClears(state, plan, people, filled), plan.type.index, stops);
 }
 
@@ -551,7 +564,9 @@ export function previewBuildRoadPair(state: SimState, payload: unknown, people: 
   const found = second as RoadPlan | string;
   if (typeof found === "string") return { ok: false, reason: found };
   const plan: PairPlan = { type: first.plan.type, cost: first.plan.cost + found.cost, first: first.plan, second: left };
-  const stops = stopsLostBy(state, countStops, (net) => (buildRoadPair(net, terrain, plan), true));
+  const gap = (payload as { gap?: unknown }).gap;
+  const near = countStops && stopNear(state.stops, roadPoints(payload), (typeof gap === "number" && Number.isFinite(gap) ? gap : 0) + plan.type.width + STOPS_BALANCE.snapMetres);
+  const stops = stopsLostBy(state, near, (net) => (buildRoadPair(net, terrain, plan), true));
   return priced(state, plan, inTheWay(state, buildingsOnCells(state, keys, CELL_KEY_STRIDE), people, filled), plan.type.index, stops);
 }
 
@@ -601,7 +616,8 @@ export function previewBulldozeRoad(state: SimState, payload: unknown, people: P
   if (!result.ok) return result;
   const plan = result.plan;
   const terrain = terrainOf(state.seed);
-  const stops = stopsLostBy(state, countStops, (net) => (bulldozeRoad(net, terrain, plan), true));
+  // Only a stop on a segment it names can go.
+  const stops = stopsLostBy(state, countStops && stopOnAny(state.stops, plan.segments), (net) => (bulldozeRoad(net, terrain, plan), true));
   return priced(state, plan, bulldozeClears(state, plan, people, filled), -1, stops);
 }
 
@@ -616,6 +632,6 @@ export function previewUpgradeRoad(state: SimState, payload: unknown, people: Pe
   if (cap !== null) return { ok: false, reason: cap };
   const plan = result.plan;
   const terrain = terrainOf(state.seed);
-  const stops = stopsLostBy(state, countStops, (net) => (upgradeRoad(net, terrain, plan), true));
+  const stops = stopsLostBy(state, countStops && stopOnAny(state.stops, plan.segments), (net) => (upgradeRoad(net, terrain, plan), true));
   return priced(state, plan, clears, plan.type.index, stops);
 }

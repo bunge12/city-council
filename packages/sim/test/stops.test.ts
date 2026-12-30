@@ -313,6 +313,45 @@ describe("a stop follows its road (#1057)", () => {
   });
 });
 
+describe("what the review asked for (#1057)", () => {
+  it("goes with a bulldozed street it stood at the end of, and does not move onto another arm of the junction", () => {
+    const state = city();
+    street(state, X, Z, X + 300, Z);
+    street(state, X, Z, X, Z + 300);
+    // Past the east street's end: it snaps onto the junction node itself.
+    const id = place(state, X - 5, Z - 5);
+    expect([state.stops.x[id], state.stops.z[id]]).toEqual([X, Z]);
+    const seg = state.stops.seg[id] ?? -1;
+    ok(state, command("BulldozeRoad", { segments: [seg] }));
+    expect(isStop(state.stops, id)).toBe(false);
+  });
+
+  it("keeps the ground of a stop an undo would put back: no new stop within the spacing", () => {
+    const state = city();
+    street(state, X - 300, Z, X + 300, Z);
+    street(state, X - 300, Z + 60, X + 300, Z + 60);
+    const id = place(state, X, Z);
+    ok(state, command("BulldozeRoad", { segments: [state.stops.seg[id] ?? -1] }));
+    expect(refused(state, command("PlaceStop", { x: X, z: Z + 60 }))).toMatch(/Another stop/);
+    ok(state, command("Undo", {}));
+    expect(isStop(state.stops, id)).toBe(true);
+  });
+
+  it("refuses a save whose stop stands on a highway, or whose undo keeps a stop on no segment", () => {
+    const state = city();
+    street(state, 5500 - 900, 1500, 5500 + 900, 1500, "highway");
+    const highway = [...Array(segmentIdLimit(state.roads)).keys()].find((s) => isSegment(state.roads, s)) ?? -1;
+    state.stops = { seg: Int32Array.from([highway]), along: Int32Array.from([0]), x: Float64Array.from([5500]), z: Float64Array.from([1500]), flags: Uint8Array.from([1]), placed: new Float64Array(1) };
+    expect(() => deserialize(serialize(state))).toThrow(/bus stops/);
+    const other = city();
+    street(other, X - 300, Z, X + 300, Z);
+    const record = other.undo.at(-1);
+    if (!record) expect.fail("no record");
+    other.undo = [{ ...record, stops: [{ id: 0, seg: -1, along: 0, x: X, z: Z, placed: 0 }] }];
+    expect(() => deserialize(serialize(other))).toThrow(/undo/);
+  });
+});
+
 describe("stops in a save (#1057)", () => {
   it("round-trips and hashes the stops", () => {
     const state = city();
