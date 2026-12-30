@@ -100,7 +100,7 @@ import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-t
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { LOAD_UNITS, TRADE_GOODS, tradeIndex } from "./trade-figures";
 import { tradeOf, type TradeBalance } from "./trade";
-import { MODES, MODE_DRIVING, MODE_WALKING, SHARE_UNITS, WEALTH_BANDS, modeSplitterOf, splitPair, type ModeSplitter } from "./modes";
+import { SHARE_UNITS, WEALTH_BANDS, modeSplitterOf, splitPairBands, type ModeSplitter } from "./modes";
 import { NO_ZONE, STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, buildTrafficZonesFrom, zoneLotsOf, type TrafficZones } from "./zones";
 
 /** The classes of trip, each a table of its own. */
@@ -641,6 +641,7 @@ function addSplit(
   dest: readonly number[],
   weight: readonly number[],
   bandTrips: readonly number[],
+  /** Scratch for `splitPairBands`. */
   shares: Uint16Array,
   share: readonly number[],
 ): void {
@@ -651,13 +652,13 @@ function addSplit(
     const d = dest[i] ?? 0;
     let drive = 0;
     let walk = 0;
+    splitPairBands(splitter, o, d, shares);
     for (let band = 0; band < WEALTH_BANDS; band++) {
       const trips = bandTrips[band] ?? 0;
       if (trips <= 0) continue;
       const day = (trips * (weight[i] ?? 0)) / total;
-      splitPair(splitter, o, d, band, shares);
-      drive += day * (shares[MODE_DRIVING] ?? 0);
-      walk += day * (shares[MODE_WALKING] ?? 0);
+      drive += day * (shares[2 * band] ?? 0);
+      walk += day * (shares[2 * band + 1] ?? 0);
     }
     const cars = drive / SHARE_UNITS / perCar;
     const walkers = walk / SHARE_UNITS;
@@ -835,7 +836,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   // --- The split between modes (M6-07, modes.ts).
   const travelOf = travelZonesOf(zones, input.nodeX, input.nodeZ);
   const splitter = modeSplitterFor(input, zones, working, travelOf);
-  const modeShares = new Uint16Array(MODES.length);
+  // By band, driving's share and walking's (`splitPairBands`).
+  const bandShares = new Uint16Array(2 * WEALTH_BANDS);
 
   // By work zone and wealth band, `zone * WEALTH_BANDS + band`: the workers on day hours and the workers on shifts, kept apart so each sum is taken in pop order alone.
   const sum = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
@@ -872,14 +874,14 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       let driveShift = 0;
       let walk = 0;
       let walkShifts = 0;
+      splitPairBands(splitter, a, b, bandShares);
       for (let band = 0; band < WEALTH_BANDS; band++) {
         const at = b * WEALTH_BANDS + band;
         const day = sum[at] ?? 0;
         const shift = sumShift[at] ?? 0;
         if (day === 0 && shift === 0) continue;
-        splitPair(splitter, a, b, band, modeShares);
-        const byCar = modeShares[MODE_DRIVING] ?? 0;
-        const onFoot = modeShares[MODE_WALKING] ?? 0;
+        const byCar = bandShares[2 * band] ?? 0;
+        const onFoot = bandShares[2 * band + 1] ?? 0;
         drive += day * byCar;
         driveShift += shift * byCar;
         walk += day * onFoot;
@@ -972,7 +974,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (trips > 0) {
       const cars = trips / B.trips.peoplePerCar.values.shopping;
       const { dest, weight } = weighed(shopNear, shopWorkers);
-      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, modeShares, shoppingShare);
+      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare);
       else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
       for (const { dest: d, cars: c, walkers: w } of row) {

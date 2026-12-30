@@ -275,5 +275,62 @@ export function splitPair(s: ModeSplitter, o: number, d: number, band: number, o
   splitShares(COST, out, SCALE);
 }
 
+/**
+ * `splitPair` for every wealth band at once, driving and walking alone, as
+ * the trip table asks it: into `out`, by band, `2 * band` driving's share
+ * and `2 * band + 1` walking's, in thousandths. The same shares as
+ * `splitPair` gives each band, the same arithmetic in the same order, with
+ * the distance, the drive and the walk worked out once for the three.
+ */
+export function splitPairBands(s: ModeSplitter, o: number, d: number, out: Uint16Array): void {
+  const W = M.perceivedWeight.values;
+  const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
+  const drive = splitDriveSeconds(s, o, d, metres);
+  const money = (metres * M.drivingCostPerKm.value) / 1000 + (s.parkPrice[d] ?? 0);
+  const timeCost = W.drivingCongested * drive + W.parking * (s.parkSeconds[d] ?? 0);
+  const longest = M.longestWalkMetres.value;
+  const fade = M.walkFadeMetres.value;
+  const walk = metres < longest ? (W.walking / M.walkingSpeed.value) * metres : NOT_OFFERED;
+  const scale = metres < longest && fade > 0 && metres > longest - fade ? (longest - metres) / fade : 1;
+  const sharpness = M.sharpness.value;
+  const v = M.valueOfTime.values;
+  for (let band = 0; band < WEALTH_BANDS; band++) {
+    const car = timeCost + money * (3600 / (band === 2 ? v.high : band === 1 ? v.medium : v.low));
+    let byCar = SHARE_UNITS;
+    let onFoot = 0;
+    if (walk !== NOT_OFFERED) {
+      // As splitShares weighs two modes, driving's first.
+      const cheapest = walk < car ? walk : car;
+      let wd: number;
+      let ww: number;
+      if (cheapest <= 0) {
+        wd = car <= 0 ? 1 : 0;
+        ww = walk <= 0 ? 1 : 0;
+      } else {
+        const xd = (car / cheapest - 1) * sharpness;
+        const xw = (walk / cheapest - 1) * sharpness;
+        wd = 1 / (1 + xd * xd);
+        ww = 1 / (1 + xw * xw);
+      }
+      ww *= scale;
+      const total = 0 + wd + ww;
+      if (ww > 0) {
+        const sd = wd > 0 ? Math.floor((SHARE_UNITS * wd) / total) : 0;
+        const sw = Math.floor((SHARE_UNITS * ww) / total);
+        // The remainder to the larger, driving on a tie; to walking alone where driving weighs nothing.
+        if (wd > 0 && sd >= sw) {
+          byCar = SHARE_UNITS - sw;
+          onFoot = sw;
+        } else {
+          byCar = sd;
+          onFoot = SHARE_UNITS - sd;
+        }
+      }
+    }
+    out[2 * band] = byCar;
+    out[2 * band + 1] = onFoot;
+  }
+}
+
 /** The bands a pop's wealth can be in (pops.wealth). */
 export const WEALTH_BANDS = 3;

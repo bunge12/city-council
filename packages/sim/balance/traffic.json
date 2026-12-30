@@ -336,9 +336,9 @@
       "placeholder": true
     },
     "longestWalkMetres": {
-      "value": 3000,
+      "value": 2000,
       "sourceYear": 2026,
-      "source": "Placeholder: past this a walk is not offered. The split already gives a walk of this length a small share beside a drive, and `walkFadeMetres` takes it to nothing by here.",
+      "source": "Placeholder: past this a walk along the streets is not offered, about 25 minutes at walking speed. A dense district's dear parking otherwise sends poorer people on foot for 2.5 km, and `walkFadeMetres` takes the share to nothing by here.",
       "placeholder": true
     },
     "walkFadeMetres": {

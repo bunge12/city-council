@@ -37,9 +37,15 @@ const SPACING = 96;
 const COLS = 10;
 const ROWS = 4;
 const X0 = GATE.x - (COLS / 2) * SPACING;
-/** The offices' district's north edge, and the towers' district's, 300 m south of the offices'. */
+/**
+ * The gap between the offices' district and the towers'. Past the longest
+ * walk from one to the other (M6-07), so the towers' commutes drive: at
+ * 300 m most of them walked, and the avenue between was nearly empty.
+ */
+export const GAP = 1600;
+/** The offices' district's north edge, and the towers' district's, `GAP` south of the offices'. */
 export const OFFICES_Z = GATE.z;
-export const TOWERS_Z = GATE.z + ROWS * SPACING + 300;
+export const TOWERS_Z = GATE.z + ROWS * SPACING + GAP;
 /** The avenue between the two districts: its ends. */
 export const LINK = { from: { x: GATE.x, z: OFFICES_Z + ROWS * SPACING }, to: { x: GATE.x, z: TOWERS_Z } };
 
@@ -118,6 +124,20 @@ export function northboundOf(state: SimState, seg: number): number {
   return (r.nodeZ[r.segB[seg] ?? 0] ?? 0) < (r.nodeZ[r.segA[seg] ?? 0] ?? 0) ? FORWARD : BACKWARD;
 }
 
+
+/**
+ * The point `back` metres short of where direction `dir` of segment `seg`
+ * leaves it: near the head of a queue on that way, which builds back from
+ * there. On the 1.6 km avenue a queue does not reach the middle.
+ */
+export function nearHeadOf(state: SimState, seg: number, dir: number, back = 100): { x: number; z: number } {
+  const r = state.roads;
+  const [from, to] = dir === FORWARD ? [r.segA[seg] ?? 0, r.segB[seg] ?? 0] : [r.segB[seg] ?? 0, r.segA[seg] ?? 0];
+  const dx = (r.nodeX[from] ?? 0) - (r.nodeX[to] ?? 0);
+  const dz = (r.nodeZ[from] ?? 0) - (r.nodeZ[to] ?? 0);
+  const length = Math.hypot(dx, dz) || 1;
+  return { x: (r.nodeX[to] ?? 0) + (dx * back) / length, z: (r.nodeZ[to] ?? 0) + (dz * back) / length };
+}
 
 /** A fixture's money, not a player's: two districts of towers and offices are dear, and the test is about traffic. */
 function fund(state: SimState): void {

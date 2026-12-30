@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { clickCar, lookAt } from "./cars-steps";
 import { openCity } from "./helpers";
-import { middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town";
+import { nearHeadOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town";
 
 // Issue M5.7-04 (#946): a road over capacity is drawn as a queue. The
 // traffic town (traffic-town.ts) is grown in Node until the avenue every
@@ -70,7 +70,8 @@ test("an avenue far over capacity is drawn as a queue of cars that each stand fo
   expect(ratioOf(state, avenue, 0, north)).toBeGreaterThan(1.05);
   expect(ratioOf(state, avenue, EVENING, north)).toBeLessThan(1);
   await openCity(page, bytes, { query: "webgl&heldclock&preset=low", name: "Queues", timeout: 120_000 });
-  const mid = middleOf(state, avenue);
+  // Near the head of the northbound queue, which builds back from the avenue's north end.
+  const mid = nearHeadOf(state, avenue, north);
   await lookAt(page, mid.x, mid.z, 220);
   await page.evaluate(() => window.cityCouncil.freezeClock());
 

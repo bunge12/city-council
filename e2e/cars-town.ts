@@ -1,8 +1,8 @@
 // The cars town (M5-19, #483): a small town on seed 2026 south of its north
 // outside connection, grown in Node with the daily assignment on until a
 // morning peak has landed. A street comes in from the connection's stub to
-// an avenue running east to west. Homes line the avenue's west half and
-// offices its east half, so the morning's commutes all drive along the
+// an avenue running east to west. Homes line the avenue's west end and
+// offices its east end, 1.6 km apart, so the morning's commutes all drive along the
 // avenue. A quiet street runs south off the avenue's west end with a few
 // homes on it, and carries only their trips.
 //
@@ -14,8 +14,14 @@ import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 
 export const STUB = { x: 5592, z: 200 };
 export const GATE = { x: 5592, z: 960 };
+/**
+ * How far east of the homes the offices start: past the longest walk
+ * (M6-07), so the commutes drive. At 50 m most of them walked, and the
+ * avenue was nearly empty.
+ */
+export const OFFICES_EAST = 1600;
 /** The avenue, west to east. */
-export const AVENUE = { from: { x: 5150, z: 960 }, to: { x: 6150, z: 960 } };
+export const AVENUE = { from: { x: 5150, z: 960 }, to: { x: 6150 + OFFICES_EAST, z: 960 } };
 /** The quiet street, south off the avenue near its west end. */
 export const QUIET = { from: { x: 5250, z: 960 }, to: { x: 5250, z: 1250 } };
 const DAY = 100;
@@ -60,14 +66,17 @@ export function carsTown(options: { industry?: boolean } = {}): SimState {
     creditMilestones(state);
     fundCity(state, 50_000_000);
     send(state, "BuildRoad", { from: STUB, to: GATE, type: "street" });
-    send(state, "BuildRoad", { from: AVENUE.from, to: AVENUE.to, type: "avenue" });
+    // In pieces of 400 m east of the old end, so each 500 m travel zone the offices stand in has a node, and with it a
+    // source the travel table measures from: a zone with none has no route, and no one would take a job there.
+    send(state, "BuildRoad", { from: AVENUE.from, to: { x: 6150, z: AVENUE.from.z }, type: "avenue" });
+    for (let x = 6150; x < AVENUE.to.x; x += 400) send(state, "BuildRoad", { from: { x, z: AVENUE.from.z }, to: { x: Math.min(x + 400, AVENUE.to.x), z: AVENUE.from.z }, type: "avenue" });
     send(state, "BuildRoad", { from: QUIET.from, to: QUIET.to, type: "street" });
-    // Homes along the avenue's west half and offices along its east half, both sides.
+    // Homes along the avenue's west end and offices along its east end, both sides.
     for (const side of [-1, 1]) {
       const z = AVENUE.from.z + side * 35;
       send(state, "ZoneCells", { zone: "residential", density: 3, rects: [{ from: { x: 5280, z }, to: { x: 5420, z }, width: 44 }, { from: { x: 5430, z }, to: { x: 5570, z }, width: 44 }] });
-      send(state, "ZoneCells", { zone: "office", density: 3, rects: [{ from: { x: 5620, z }, to: { x: 5870, z }, width: 44 }] });
-      send(state, "ZoneCells", { zone: "office", density: 3, rects: [{ from: { x: 5890, z }, to: { x: 6140, z }, width: 44 }] });
+      send(state, "ZoneCells", { zone: "office", density: 3, rects: [{ from: { x: 5620 + OFFICES_EAST, z }, to: { x: 5870 + OFFICES_EAST, z }, width: 44 }] });
+      send(state, "ZoneCells", { zone: "office", density: 3, rects: [{ from: { x: 5890 + OFFICES_EAST, z }, to: { x: 6140 + OFFICES_EAST, z }, width: 44 }] });
     }
     // A few houses on the quiet street's east side.
     send(state, "ZoneCells", { zone: "residential", density: 1, rects: [{ from: { x: 5277, z: 1000 }, to: { x: 5277, z: 1240 }, width: 44 }] });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TRAFFIC_BALANCE, checkTrafficBalance } from "../src/traffic/balance";
-import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING, NOT_OFFERED, SHARE_UNITS, modeSplitterOf, parkingAt, splitPair, splitShares, type ModeSplitter } from "../src/traffic/modes";
+import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING, NOT_OFFERED, SHARE_UNITS, modeSplitterOf, parkingAt, splitPair, splitPairBands, splitShares, type ModeSplitter } from "../src/traffic/modes";
 import { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type TrafficZones } from "../src/traffic/zones";
 import trafficJson from "../balance/traffic.json";
 
@@ -153,6 +153,21 @@ describe("the split of a pair of zones (M6-07)", () => {
     // The empty zone is as far as the busy one, three zones north.
     const emptyZone = ORIGIN - 3 * TRAFFIC_ZONES_PER_SIDE;
     for (let band = 0; band < 3; band++) expect(walkShare(s, ORIGIN, busy, band)).toBeGreaterThan(walkShare(s, ORIGIN, emptyZone, band));
+  });
+
+  it("gives every band at once the shares splitPair gives each", () => {
+    const s = splitter((z) => (z % 7) * 1500);
+    const one = new Uint16Array(MODES.length);
+    const all = new Uint16Array(6);
+    for (let steps = 0; steps <= 14; steps++) {
+      for (const d of [east(ORIGIN, steps), ORIGIN - steps * TRAFFIC_ZONES_PER_SIDE + steps]) {
+        splitPairBands(s, ORIGIN, d, all);
+        for (let band = 0; band < 3; band++) {
+          splitPair(s, ORIGIN, d, band, one);
+          expect([all[2 * band], all[2 * band + 1]], `${steps} zones, band ${band}`).toEqual([one[MODE_DRIVING], one[MODE_WALKING]]);
+        }
+      }
+    }
   });
 
   it("falls with distance", () => {
