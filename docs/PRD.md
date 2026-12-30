@@ -2562,6 +2562,46 @@ People on foot appear at street zoom. Like the cars, each stands for a real pop 
 
 The figures are simple generated shapes with varied colours, drawn as instances. Pedestrians are not simulated. They do not queue, crowd a sidewalk or delay cars at a crossing in v1.
 
+#### What the M6 spec proposes
+
+[`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec proposes an answer, and the project owner approves or changes each with the spec. They are proposals until then, and the close-out writes what M6 built into the sections above.
+
+- **Bike lanes and bus lanes are slots.** "Cycling" above makes the bike lane an attribute of a segment, and the M6 text calls bus lanes a road type. "Road widths and the road builder" under M5.6, decided later, says both join the list of slot kinds in M6. The spec takes the slots: a bus lane is a 3 m slot, a painted bike lane a 1.5 m half and a protected one a whole slot. Getting a bike lane is then an upgrade to a type that has one, inside the road's width, and three built-in types cover the common cases.
+- **The player sets one fare for the city**, in the budget panel. Fares by line or district wait for M9's policies.
+- **A stop is a point on the ground.** The road it serves is worked out from the roads as they are, so no road command has to move it. A stop whose road is bulldozed stays, serves nobody, and its lines run past it until a road comes back. A line with fewer than two served stops is kept and does not run. That is the rule for a line that loses its stops.
+- **Walking and cycling need nothing built**, so a city saved before M6 moves some short trips off its roads from its first landing.
+- **The split is made in the trip table**, once a game day, for each pair of traffic zones, each trip purpose and each wealth band, on the morning peak's times, and serves all four periods. Shares come from multiplications, since rule 6 forbids `Math.exp`.
+- **Walking time is a straight line with a detour factor.** Cycling time and the bus's time come from searches in the assignment job.
+- **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
+- **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
+- **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+
+#### Issues
+
+- [ ] Bus lanes and bike lanes as slot kinds, with their built-in road types
+- [ ] Bus lanes and bike lanes drawn, in the builder and on the road
+- [ ] Bus stops: state, commands and the road a stop serves
+- [ ] Bus lines: state and commands
+- [ ] The stop tool, stops drawn, and stops as a bulldoze target
+- [ ] The line tool and the line panel
+- [ ] Mode choice in the trip table, with walking as the first new mode
+- [ ] A line's path, its ride times and its wait, from the job
+- [ ] The bus in the split: the search over stops, riders by line and by stop
+- [ ] Capacity: a full line adds waiting
+- [ ] Cycling in the split, with riders by segment
+- [ ] Fares, operating cost and the fare control
+- [ ] Land value near a served stop
+- [ ] Buses drawn on their lines
+- [ ] Pedestrians at street zoom
+- [ ] The cycling overlay and cyclists drawn
+- [ ] The transit overlay and the readouts of a stop and a line
+- [ ] Following a rider onto a bus and off
+- [ ] Mode share in the statistics panel
+- [ ] Sound: buses and street life
+- [ ] Balance runs, sources, and M5's traffic checks done again
+- [ ] Walkthrough
+
 ### M7 Rail transport
 
 Rail is what lets a city pass a few hundred thousand residents. One subway line moves more people per hour than several avenues, and it does not share their congestion.
