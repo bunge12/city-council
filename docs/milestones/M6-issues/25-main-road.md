@@ -15,7 +15,7 @@ It isn't a bus issue. It follows M5.7-20, the switch between lights and yield si
 - The sim offers the bigger road first, then a pair that runs straight on, then the busier one. The player can pick any other pair traffic can drive through
 - The choice is kept as two directions, so it holds when a road there is upgraded or split. If one of the two roads goes, the main road is the first pair the sim would offer with no traffic counted, until a road leaves that way again
 - The wait on the yielding roads grows with the main road's cars an hour, however wide it is, and with their own. A left off the main road costs a little, since it crosses the oncoming side
-- Everything that reads a junction's delay follows it: the assignment job, the turn costs, the travel table, bus hop times, the drawn signs and how the drawn cars take turns
+- Everything that reads a junction's delay follows it: the assignment job, the turn costs, the travel table, the drawn signs and how the drawn cars take turns
 - The tool shows all three choices with what each costs there, and marks the main road on the map
 
 ## Out of scope

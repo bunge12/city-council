@@ -420,7 +420,7 @@ describe("the version 58 migration (#1001)", () => {
     const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
     void [routedEarlier, routedEarliest, passWeight];
     const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
-    expect(state.version).toBe(63);
+    expect(state.version).toBe(64);
     expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
     expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
     expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
@@ -447,7 +447,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(63);
+    expect(SNAPSHOT_VERSION).toBe(64);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,

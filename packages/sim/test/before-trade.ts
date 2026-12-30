@@ -173,10 +173,10 @@ export function withoutTrade<T extends object>(state: T, version?: number): T {
  * `state` with the trips by mode, which version 63 (M6-07, #1061) added to
  * the traffic, to an assignment's output in flight and, as a history, to
  * the statistics, taken out, at `version`. Leaves a state that has none as
- * it is.
+ * it is. The node flags version 64 widened go back to bytes too.
  */
 export function withoutModeTrips<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withByteNodeFlags(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {
@@ -201,5 +201,14 @@ export function withoutModeTrips<T extends object>(state: T, version?: number): 
     });
     out["jobs"] = { ...jobs, flight };
   }
+  return out as T;
+}
+
+/** `state` with its node flags in bytes, as they were before version 64 (M6-25, #1098) gave them 32 bits for the main road, at `version`. */
+export function withByteNodeFlags<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const roads = out["roads"] as { nodeFlags?: ArrayLike<number> } | undefined;
+  if (roads?.nodeFlags) out["roads"] = { ...roads, nodeFlags: Uint8Array.from(roads.nodeFlags) };
   return out as T;
 }
