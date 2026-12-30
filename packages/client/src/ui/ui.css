@@ -1487,6 +1487,14 @@ kbd {
   fill: #50596a;
 }
 
+.road-card .road-picture .slot-busLane {
+  fill: #a94a3d;
+}
+
+.road-card .road-picture .slot-bikeLane {
+  fill: #2f8f68;
+}
+
 .road-card .road-picture .slot-parking {
   fill: #66707b;
 }
@@ -2645,6 +2653,14 @@ kbd {
 
 .road-builder .rb-rampLane rect {
   fill: #50596a;
+}
+
+.road-builder .rb-busLane rect {
+  fill: #a94a3d;
+}
+
+.road-builder .rb-bikeLane rect {
+  fill: #2f8f68;
 }
 
 .road-builder .rb-parking rect {

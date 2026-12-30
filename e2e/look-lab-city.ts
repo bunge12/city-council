@@ -21,6 +21,9 @@
 // - South-east, `INTERCHANGE`: a highway on its own, west to east, and a
 //   trumpet from the interchange generator where another ends on it from
 //   the south (M5.6-17).
+// - West of that, `SIDE_LANES`: a street with bike lanes, an avenue with
+//   bus lanes and one with bike lanes, side by side, with a street across
+//   all three (M6-02).
 //
 // The bars are held full while the city grows, with the daily assignment
 // on, so every period has traffic. The last few days run on held bars too,
@@ -81,6 +84,18 @@ export const BRIDGE = { x0: 3400, x1: 3700, z: 6600 };
 export const ROUNDABOUT = { x: 4400, z: 4700, arm: 200, radius: 24 };
 /** Dry ground south of downtown: a highway `reach` metres each way from (x, z), west to east, and a trumpet where another, from `ending` metres south, ends on it. */
 export const INTERCHANGE = { x: 6000, z: 2400, reach: 1500, ending: 1200 };
+
+/** Seed 2026's gentle ground west of the interchange: the three road types with bus and bike lanes from `x0` to `x1`, each at its own z, and a street across them at `cross`. */
+export const SIDE_LANES = {
+  x0: 4040,
+  x1: 4360,
+  cross: 4260,
+  roads: [
+    { type: "streetBike", z: 2620 },
+    { type: "avenueBus", z: 2660 },
+    { type: "avenueBike", z: 2700 },
+  ],
+} as const;
 
 let seq = 0;
 function send(state: SimState, type: string, payload: unknown): void {
@@ -171,6 +186,13 @@ function interchange(state: SimState): void {
   send(state, "BuildPlan", { plan, items: planItems(state.plans, plan) });
 }
 
+/** The roads of `SIDE_LANES`, and the street across them. */
+function sideLanes(state: SimState): void {
+  const s = SIDE_LANES;
+  for (const { type, z } of s.roads) road(state, { x: s.x0, z }, { x: s.x1, z }, type);
+  road(state, { x: s.cross, z: s.roads[0].z - 40 }, { x: s.cross, z: s.roads[2].z + 40 }, "street");
+}
+
 /**
  * The state the lab city's commands start from: seed 2026, its milestones credited and its funds put in, which are
  * not commands. The M5.5 walkthrough replays the city's whole log from it (step 14).
@@ -219,6 +241,7 @@ export function labCity(): SimState {
     // Built once the city has grown (M5.6-17), so the rest of it grows as it did before then (the kind drawn for industry since M5.7-05 moves every draw after it).
     roundabout(state);
     interchange(state);
+    sideLanes(state);
     // The building site: a street zoned last, stepped until its first building is a third of the way up.
     road(state, { x: SITE_STREET.x, z: SITE_STREET.z0 }, { x: SITE_STREET.x, z: SITE_STREET.z1 }, "street");
     const zonedAt = state.tick;
