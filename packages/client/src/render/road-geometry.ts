@@ -810,6 +810,8 @@ function cornerNeeds(arms: readonly Arm[], meets: readonly Meet[]): number[] {
   const needs = arms.map(() => 0);
   for (const [i, meet] of meets.entries()) {
     const n = (i + 1) % arms.length;
+    const eased = flareRoom(arms, i, meet);
+    if (eased) needs[eased.arm] = Math.max(needs[eased.arm] ?? 0, eased.room);
     if (!meet || (meet.ti < 0 && meet.tj < 0) || meet.ti > ROADS.maxTrim || meet.tj > ROADS.maxTrim) continue;
     const cut = meet.ti >= 0 && meet.tj >= 0 ? cornerCut(arms[i] as Arm, arms[n] as Arm, meet.gap) : 0;
     needs[i] = Math.max(needs[i] ?? 0, Math.min(ROADS.maxTrim, meet.ti + cut));
@@ -817,6 +819,18 @@ function cornerNeeds(arms: readonly Arm[], meets: readonly Meet[]): number[] {
   }
   return needs;
 }
+
+/** Of arm `i` and the next, which part at `meet`, the narrower where it runs on past the outside of the wider one's corner, and how far it must be cut back for its kerb to ease out to there (`flareOf`). */
+function flareRoom(arms: readonly Arm[], i: number, meet: Meet | undefined): { arm: number; room: number } | null {
+  if (meet || arms.length < 3) return null;
+  const n = (i + 1) % arms.length;
+  const [a, b] = [arms[i] as Arm, arms[n] as Arm];
+  const f = a.half > b.half ? flareOf(b, -1, a, 1, ROADS.maxTrim) : flareOf(a, 1, b, -1, ROADS.maxTrim);
+  return f ? { arm: f.arm === a ? i : n, room: Math.min(ROADS.maxTrim, f.from + f.out * FLARE_ROOM) } : null;
+}
+
+/** Metres of a narrow road for each metre its kerb eases out, at the least, where it has them. */
+const FLARE_ROOM = 2.5;
 
 /** How far the corners of `arms`, all the roads at `node`, need road `seg` cut back. */
 function needAt(net: RoadNet, node: number, arms: readonly Arm[], seg: number): number {
@@ -1135,6 +1149,8 @@ function ownJunction(net: RoadNet, node: number, x: number, z: number, atNode: A
   const meets = arms.map((a, i) => parts[i] ?? ((gaps[i] ?? 0) > Math.PI + STRAIGHT ? kerbMeet({ ...a, chain: undefined }, { ...(arms[(i + 1) % k] as Arm), chain: undefined }) : null));
   for (let i = 0; i < k; i++) {
     const meet = parts[i];
+    const eased = flareRoom(arms, i, parts[i]);
+    if (eased) trims[eased.arm] = Math.max(trims[eased.arm] ?? 0, eased.room);
     if (!meet) continue;
     const gap = meet.gap;
     if ((meet.ti < 0 && meet.tj < 0) || meet.ti > ROADS.maxTrim || meet.tj > ROADS.maxTrim) continue;
@@ -1412,7 +1428,7 @@ function flareOf(a: Arm, side: number, w: Arm, wSide: number, trim: number): Fla
   const out = (px * a.nx + pz * a.nz) * side - a.half;
   const from = Math.max(0, px * a.dx + pz * a.dz);
   const to = Math.min(trim, from + out * ROADS.taper.ratio);
-  return out > 0.1 && to - from > out ? { arm: a, out, from, to } : undefined;
+  return out > 0.1 && to - from > out / 2 ? { arm: a, out, from, to } : undefined;
 }
 
 /** Points along a flared kerb on `side`, from the cut toward the node with `inward`, else away from it. */
