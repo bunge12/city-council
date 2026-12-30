@@ -11,7 +11,7 @@ import { TRADE_FIGURES } from "../src/traffic/trade-figures";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
 import { segmentIdLimit } from "../src/roads/network";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 
 // M5-13 (#477): assignment on hand-built networks. Each test builds roads
@@ -49,17 +49,17 @@ function emptyClass(): ClassTrips {
 
 /** A trip table of commutes alone. */
 function commutes(c: ClassTrips): TripTable {
-  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** A trip table of freight alone. */
 function freightOnly(c: ClassTrips): TripTable {
-  return { commute: emptyClass(), shopping: emptyClass(), freight: c, freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: emptyClass(), shopping: emptyClass(), freight: c, freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** A trip table of shopping alone, with `unserved` cars a day in thousandths that found no shop. */
 function shoppingOnly(c: ClassTrips, unserved = 0): TripTable {
-  return { commute: emptyClass(), shopping: c, freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: Float64Array.of(0, unserved, 0) };
+  return { commute: emptyClass(), shopping: c, freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: Float64Array.of(0, unserved, 0), walking: noWalking() };
 }
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */

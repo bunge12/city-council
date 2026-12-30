@@ -4,7 +4,7 @@
 // the share of the vehicles drawn that are trucks, the preset's cap, and a
 // truck's path at a connection.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, createState, isRoadSegment, roadTypeOf, step, submit, terrainOf, type RoadNetwork, type SimState } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, TRAFFIC_BALANCE, createState, isRoadSegment, roadTypeOf, step, submit, terrainOf, type RoadNetwork, type SimState } from "@city-council/sim";
 import { createTrafficCars, halfLength, isTruck, keepGaps, vehicleParts, type Car, type CarsView } from "../src/cars/traffic-cars";
 import { DRAWN_MODELS, type CarDraw } from "../src/render/car-meshes";
 import { carPath, placeAt, secondsAt, type CarPath, type CarPlace } from "../src/render/car-path";
@@ -45,9 +45,25 @@ function carsOver(mirror: SimMirror, seed?: number) {
   );
 }
 
+/**
+ * Runs `body` with every trip driving, as before walking (M6-07), until its promise settles. The town's districts are
+ * a few hundred metres apart, so most of its commutes walk and trucks would be most of the vehicles left; the test is
+ * about trucks among cars.
+ */
+async function withoutWalking<T>(body: () => Promise<T>): Promise<T> {
+  const walk = TRAFFIC_BALANCE.modes.longestWalkMetres;
+  const was = walk.value;
+  walk.value = 0;
+  try {
+    return await body();
+  } finally {
+    walk.value = was;
+  }
+}
+
 describe("trucks drawn on freight routes (M5.7-15)", () => {
   it("are drawn by the freight share of the vehicles in view, within the preset's cap", async () => {
-    await withAssignment(async () => {
+    await withAssignment(() => withoutWalking(async () => {
       const mirror = mirrorOf(trafficTown());
       // Over the street in from the connection and the shops at its end, filled from many seeds: the town is small,
       // so each view draws only a vehicle or two.
@@ -99,7 +115,7 @@ describe("trucks drawn on freight routes (M5.7-15)", () => {
       } finally {
         counts.most = was;
       }
-    });
+    }));
   }, 120_000);
 
   it("come on at the stub's end of an outside connection and drive in, and drive out to it and are taken off there", async () => {

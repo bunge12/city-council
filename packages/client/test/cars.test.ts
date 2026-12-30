@@ -1038,6 +1038,8 @@ async function townCars(): Promise<void> {
   expect(shown.length).toBeLessThanOrEqual(CAR_COUNTS.balanced.most);
   const perPop = new Map<number, number>();
   for (const car of shown) {
+    // A truck stands for freight, not a pop (M5.7-15). Since walking (M6-07) the town's cars are fewer and a truck can be in view.
+    if (car.truck) continue;
     const given = answers.get(car.pop);
     expect(given, `pop ${car.pop} came from tripPopsMany`).toBeDefined();
     expect(car.home).toBe(given?.home);

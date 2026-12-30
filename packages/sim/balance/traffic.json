@@ -285,5 +285,78 @@
       "source": "Placeholder (M5.7-12), tuned in issue 18 (#960). The most delay one direction of a segment can gain in a period, however many bottlenecks feed back onto it: three minutes, so a segment between several jams is not priced out of every route.",
       "placeholder": true
     }
+  },
+  "modes": {
+    "_about": "How a trip is split between the ways it can be made (M6-07, PRD \"M6 Public transport: buses\"). For each pair of traffic zones, each of commutes and shopping, and each wealth band, every mode offered gets a cost in perceived seconds: its time in each activity times that activity's `perceivedWeight`, plus its money turned into seconds by the band's `valueOfTime`. Driving is the travel table's morning drive at the congested weight, plus the destination's parking search at the parking weight, plus `drivingCostPerKm` over the trip's distance and the parking price. Walking is the straight line between the zones' centres times `detourFactor`, over `walkingSpeed`, at the walking weight, offered up to `longestWalkMetres`, its weight fading to nothing over the last `walkFadeMetres`; a trip inside one zone walks `sameZoneWalkMetres`. Parking at a destination rises with the people living and working in its traffic zone, by `parking`'s points, read in straight lines between them and flat past the last. A mode's weight is 1 over (1 plus (its cost over the cheapest cost, less 1, times `sharpness`) squared), and its share is its weight over the sum. The bus and the bike join in issues 09 and 11. No national survey sets the share on foot: the project owner asked on 30 December 2026 that walking not be tuned to US travel figures, and issue 21 sets the level.",
+    "perceivedWeight": {
+      "values": {
+        "riding": 1.0,
+        "walking": 1.39,
+        "waiting": 1.37,
+        "drivingCongested": 1.33,
+        "parking": 1.6
+      },
+      "sourceYear": 2025,
+      "source": "The PRD's table under \"M6 Public transport: buses\", from Subway Builder's published perceived-time weights, each relative to a minute riding transit. Waiting and riding are read from issue 09 on."
+    },
+    "valueOfTime": {
+      "values": {
+        "low": 8,
+        "medium": 18,
+        "high": 40
+      },
+      "sourceYear": 2026,
+      "source": "Placeholder, in in-game dollars an hour of perceived time. A spread of five times from the poorest band to the richest, so wealthy pops need a much quicker way before they leave the car (PRD). Issue 21 tunes the level.",
+      "placeholder": true
+    },
+    "drivingCostPerKm": {
+      "value": 0.15,
+      "sourceYear": 2026,
+      "source": "Placeholder: fuel and wear a kilometre, in in-game dollars, the cost a driver notices for one trip. Owning the car is not counted, since the trip does not change it.",
+      "placeholder": true
+    },
+    "parking": {
+      "people": [0, 500, 1500, 4000, 10000],
+      "searchSeconds": [240, 240, 420, 660, 900],
+      "price": [0, 0, 0.5, 2, 5],
+      "sourceYear": 2026,
+      "source": "Placeholder. By the people living and working in a destination's 250 m traffic zone: the seconds a car trip spends on either side of the drive, getting the car out, finding a space and walking from it, and the space's price in in-game dollars. A zone of houses has a drive and a kerb, about four minutes in all; a centre of towers has a garage and a queue for it. The four minutes are what makes a walk of two or three hundred metres quicker in the mind than the drive. Issue 21 tunes the points.",
+      "placeholder": true
+    },
+    "walkingSpeed": {
+      "value": 1.3,
+      "sourceYear": 2026,
+      "source": "Placeholder, metres a second: an unhurried adult's pace on a pavement, crossings included.",
+      "placeholder": true
+    },
+    "detourFactor": {
+      "value": 1.3,
+      "sourceYear": 2026,
+      "source": "Placeholder: how much longer the way along the streets is than the straight line between two zones' centres, for walking and for driving's distance.",
+      "placeholder": true
+    },
+    "longestWalkMetres": {
+      "value": 2000,
+      "sourceYear": 2026,
+      "source": "Placeholder: past this a walk along the streets is not offered, about 25 minutes at walking speed. A dense district's dear parking otherwise sends poorer people on foot for 2.5 km, and `walkFadeMetres` takes the share to nothing by here.",
+      "placeholder": true
+    },
+    "walkFadeMetres": {
+      "value": 1000,
+      "sourceYear": 2026,
+      "source": "Placeholder: over the last this many metres before the longest walk, walking's weight in the split falls in a straight line to nothing, so the share on foot never steps where a walk stops being offered.",
+      "placeholder": true
+    },
+    "sameZoneWalkMetres": {
+      "value": 130,
+      "sourceYear": 2026,
+      "source": "The mean straight distance between two points picked at random in a 250 m square, 0.5214 times its side, for a trip that stays inside one traffic zone."
+    },
+    "sharpness": {
+      "value": 4,
+      "sourceYear": 2026,
+      "source": "Placeholder: how fast a mode's share falls as its cost rises past the cheapest. At 4 a mode at twice the cheapest cost takes about a seventeenth of what it would at the same cost.",
+      "placeholder": true
+    }
   }
 }

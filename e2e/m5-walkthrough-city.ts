@@ -6,7 +6,7 @@
 // - A highway on from the north outside connection's stub, then an avenue
 //   south into a district of offices, 10 by 4 street blocks at density 3,
 //   and one avenue on south of it, `LINK`, the only road into a district of towers, the
-//   same size at density 3, 300 m south. Every commute crosses it, and it is
+//   same size at density 3, 1.6 km south. Every commute crosses it, and it is
 //   over capacity in the morning peak.
 // - In the gap between the two districts, a street west from `LINK`, with
 //   houses along both its sides: the block the elevated road passes over
@@ -58,10 +58,17 @@ export const SPACING = 96;
 const COLS = 10;
 const ROWS = 4;
 export const X0 = GATE.x - (COLS / 2) * SPACING;
-/** The offices' district's north edge, and the towers' district's, 300 m south of the offices' south edge. */
+/**
+ * The gap between the offices' district and the towers'. Past the longest
+ * walk from one to the other (M6-07): the nearest zones are more than
+ * `longestWalkMetres` / `detourFactor` apart (2000 / 1.3, about 1540 m), so the towers' commutes drive `LINK`:
+ * at 300 m most of them walked, and it was nearly empty.
+ */
+export const GAP = 1600;
+/** The offices' district's north edge, and the towers' district's, `GAP` south of the offices' south edge. */
 export const OFFICES_Z = GATE.z;
 export const OFFICES_SOUTH = OFFICES_Z + ROWS * SPACING;
-export const TOWERS_Z = OFFICES_SOUTH + 300;
+export const TOWERS_Z = OFFICES_SOUTH + GAP;
 export const TOWERS_SOUTH = TOWERS_Z + ROWS * SPACING;
 /** The avenue between the two districts. */
 export const LINK = { from: { x: GATE.x, z: OFFICES_SOUTH }, to: { x: GATE.x, z: TOWERS_Z } };
@@ -132,7 +139,8 @@ export function walkthroughCity(): SimState {
     send(state, "BuildRoad", { from: HIGHWAY_END, to: GATE, type: "avenue" });
     grid(state, OFFICES_Z);
     grid(state, TOWERS_Z);
-    send(state, "BuildRoad", { from: LINK.from, to: LINK.to, type: "avenue" });
+    // In pieces of 400 m, as traffic-town.ts builds it: each piece about as long as the whole avenue was before M6-07.
+    for (let z = LINK.from.z; z < LINK.to.z; z += 400) send(state, "BuildRoad", { from: { x: LINK.from.x, z }, to: { x: LINK.from.x, z: Math.min(z + 400, LINK.to.z) }, type: "avenue" });
     send(state, "BuildRoad", { from: { x: HOUSE_STREET.x0, z: HOUSE_STREET.z }, to: { x: HOUSE_STREET.x1, z: HOUSE_STREET.z }, type: "street" });
     for (const x of [OVER_X, FAR_X]) send(state, "BuildRoad", { from: { x, z: CROSS_STREET.north }, to: { x, z: CROSS_STREET.south }, type: "street" });
     zoneDistrict(state, OFFICES_Z, "office");

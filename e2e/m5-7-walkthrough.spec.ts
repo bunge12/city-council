@@ -25,7 +25,7 @@ import { M5_7_STATE } from "./browser-state";
 import { clickCar, setSpeed } from "./cars-steps";
 import { cityReady, frames, hideNotes, openCity, settingsButton, settle } from "./helpers";
 import { INDUSTRY_ROW, NORTH_EDGE_Z, SEED, SOUTH_EDGE_Z, SPACING, STUB, VERSION_52_FREE_COLS, X0, Z0, blockZone, industryTownFile, townBase, tradeTownFile, versionFiftyTwoFile } from "./m5-7-walkthrough-city";
-import { middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town";
+import { TOWERS_Z, middleOf, northboundOf, ratioOf, trafficTownFile } from "./traffic-town";
 
 // The M5.7 exit test from docs/milestones/M5_7.md (issue M5.7-19, #961), as
 // one walkthrough a player could do by hand, run once on WebGPU (when the
@@ -685,7 +685,8 @@ async function jamSteps(page: Page, info: TestInfo, variant: Variant, dir: strin
   });
 
   await test.step("10. a car followed from its lot never drives a stretch of road twice in opposite directions", async () => {
-    await look(page, mid.x, mid.z + 300, 260, 0.9);
+    // The towers' district, where the commutes start: the avenue runs 1.6 km to it since walking (M6-07).
+    await look(page, mid.x, TOWERS_Z + 190, 260, 0.9);
     let seen = 0;
     const starting = await vehiclesIn(
       page,

@@ -3,7 +3,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { generateTerrain, heightAt } from "../packages/sim/src/index";
 import { canvasShot, frames, openCity, openSettings, overlayButton } from "./helpers";
 import { decodePng, type Image } from "./png";
-import { OFFICES_Z, SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
+import { SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
 
 // Issue M5.5-04 (#657): at Balanced the frame goes through ambient
 // occlusion, a colour grade and tone mapping, and the overlays are drawn
@@ -140,7 +140,9 @@ const OVERLAYS = [
  */
 async function countAll(page: Page, testInfo: TestInfo, preset: string, results: string[]): Promise<Map<string, number>> {
   const x = 5592;
-  const z = (OFFICES_Z + TOWERS_Z) / 2;
+  // Over the towers' district's north edge, the avenue from the offices coming in: the gap between the districts is
+  // 1.6 km of open ground since M6-07, and its middle shows no zoning.
+  const z = TOWERS_Z;
   const counts = new Map<string, number>();
   for (const height of HEIGHTS) {
     await look(page, x, z, height);

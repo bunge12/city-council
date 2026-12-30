@@ -2273,8 +2273,8 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(beforeLines))).toBe("30088:f7ce2bfea0eb5df9");
     expect(digest(serializeDetached(beforeLines))).toBe("30064:d21e1384d6fdf3af");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("30920:a987bbbce2a530f9");
-    expect(digest(serializeDetached(withTypes))).toBe("30896:cc3a479035fcd9d3");
+    expect(digest(serialize(withTypes))).toBe("30920:92d6eb3017bcb9d1");
+    expect(digest(serializeDetached(withTypes))).toBe("30896:82b6f1f198fe35a4");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

@@ -14,7 +14,7 @@ import { TRAFFIC_BALANCE, checkTrafficBalance } from "../src/traffic/balance";
 import { applyAssignment, applyAssignmentPart, assignPeriod, assignmentInput, checkAssignmentOutput, countShopping, passCosts, prepareAssignment, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { spillBack } from "../src/traffic/spill-back";
 import { BACKWARD, FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_PERIODS, applyTrafficDelta, checkTraffic, trafficCapacity, trafficDelta, trafficIndex, trafficLoad, trafficSpill, trafficTime } from "../src/traffic/traffic";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 import { congestedBasis } from "../src/travel-times";
 import TRAFFIC_JSON from "../balance/traffic.json" with { type: "json" };
@@ -181,7 +181,7 @@ function emptyClass(): ClassTrips {
 }
 
 function commutes(c: ClassTrips): TripTable {
-  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */

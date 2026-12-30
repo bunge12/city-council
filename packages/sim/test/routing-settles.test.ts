@@ -10,6 +10,7 @@
 // every game day, without end.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { withoutWalking } from "./modes-helper";
 import { cloneState } from "../src/state";
 import { hashState, step, submit, type SimState } from "../src/index";
 import { roadTypeIndex } from "../src/roads/balance";
@@ -217,7 +218,9 @@ describe("the routes the cars drive on a road the blend keeps busy (#1001)", () 
     return { ...state, traffic: { ...state.traffic, passWeight } };
   };
 
-  it("gives each road the pairs of the last three passes, near its blended volume, where the last pass alone left one nearly empty", () => {
+  // Every commute driving, as the town was built to have it: with some on foot the two routes no longer take turns
+  // carrying the whole morning (M6-07), and the case this test holds the answers to does not come up.
+  it("gives each road the pairs of the last three passes, near its blended volume, where the last pass alone left one nearly empty", () => withoutWalking(() => {
     const state = cloneState(town);
     send(state, "BuildRoad", { from: BYPASS_NORTH, to: BYPASS_SOUTH, type: "avenue" });
     const roads = [straight(state, AVENUE_NORTH.x)[0] as number, straight(state, BYPASS_NORTH.x)[0] as number];
@@ -249,7 +252,7 @@ describe("the routes the cars drive on a road the blend keeps busy (#1001)", () 
       expect(mean, `segment ${seg}, on average`).toBeLessThan(1.25);
     }
     expect(emptied, "a day the last pass put almost nobody on one of the two roads").toBeGreaterThan(0);
-  }, 300_000);
+  }), 300_000);
 
   it("routes a pair on the pass a segment's answer names, and that route crosses the segment", () => {
     const state = cloneState(town);

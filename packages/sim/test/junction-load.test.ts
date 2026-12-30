@@ -17,7 +17,7 @@ import { checkTrafficBalance } from "../src/traffic/balance";
 import { FACTOR_STEPS, factorAt, junctionLoads, loadFactor, packFactor } from "../src/traffic/junction-load";
 import { FORWARD, MORNING_PEAK, TRAFFIC_PERIODS, applyTrafficDelta, checkTrafficDelta, endTrafficWatch, startTrafficWatch, trafficCapacity, trafficDelta, trafficVolume } from "../src/traffic/traffic";
 import { assignedRoute } from "../src/traffic/routes";
-import { CAR_UNITS, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { CAR_UNITS, type ClassTrips, type TripTable, noWalking } from "../src/traffic/trips";
 import { TRAFFIC_ZONES, trafficZoneAt } from "../src/traffic/zones";
 import { congestedBasis } from "../src/travel-times";
 import TRAFFIC_JSON from "../balance/traffic.json" with { type: "json" };
@@ -112,7 +112,7 @@ function emptyClass(): ClassTrips {
 }
 
 function commutes(c: ClassTrips): TripTable {
-  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3) };
+  return { commute: c, shopping: emptyClass(), freight: emptyClass(), freightMaterials: new Uint32Array(0), droppedCars: new Float64Array(3), unservedCars: new Float64Array(3), walking: noWalking() };
 }
 
 /** The work of a job started now on `state` to route the morning peak, its trips replaced by `table`. */
