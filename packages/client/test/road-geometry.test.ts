@@ -2046,7 +2046,7 @@ describe("a ramp leaving a highway along its length", () => {
   });
 
   it("joins the cuts straight across where a curved road meets a short one too sharply for its corner, without tracing its kerb back to the node", () => {
-    // An avenue north and south, with a street off its west side 18.4 m south, and a curved ramp down from an elevated road coming in from the south-east.
+    // An avenue north and south, with a street off its west side 18.4 m south, where it bends, and a curved ramp down from an elevated road coming in from the south-east.
     const state = createBareState(SEED);
     creditMilestones(state, unlockMilestone("highways") + 1);
     fundCity(state, 1_000_000_000);
@@ -2054,15 +2054,17 @@ describe("a ramp leaving a highway along its length", () => {
     build(state, [x + 11.125, z - 71.5], [x, z], "avenue");
     build(state, [x, z], [sx, sz], "avenue");
     build(state, [sx, sz], [sx - 100, sz]);
+    build(state, [sx, sz], [sx - 15.5, sz + 98], "avenue");
     build(state, [x + 30.5, z + 41.5], [x, z], "highwayRamp", [x + 17.75, z + 21.875], "elevated1", "ground");
     const net = state.roads;
     const node = nodeAt(net, x, z);
     const j = junctionAt(net, node);
     const south = roadSegmentsAt(net, node).find((seg) => net.segA[seg] === nodeAt(net, sx, sz) || net.segB[seg] === nodeAt(net, sx, sz)) ?? -1;
-    // The short avenue gives half its length, short of where its kerb meets the ramp's.
+    // The short avenue is shared with the junction at its other end, neither cut lying over the other.
     const length = Math.hypot(2.875, 18.125);
     const cut = trimAt(j, south);
-    expect(cut).toBeCloseTo(length / 2, 6);
+    expect(cut).toBeGreaterThan(length / 2 - 1e-6);
+    expect(cut + trimAt(junctionAt(net, nodeAt(net, sx, sz)), south)).toBeLessThan(length + 1e-6);
     // No point of the ring lies inside the avenue's end, between its cut and the node.
     const [dx, dz] = [-2.875 / length, 18.125 / length];
     const half = roadType("avenue").width / 2;

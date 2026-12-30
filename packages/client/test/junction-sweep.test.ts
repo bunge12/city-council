@@ -1,0 +1,221 @@
+// Random junctions of every kind of road, judged from the triangles drawn (junction-audit.ts), so a new way for roads to
+// meet is caught here rather than in someone's city.
+import { describe, expect, it } from "vitest";
+import {
+  CHUNKS_PER_SIDE,
+  applyRoadDelta,
+  createBareState,
+  creditMilestones,
+  drainRoadChanges,
+  encodeRoadDelta,
+  fundCity,
+  generateTerrain,
+  recordRoadChanges,
+  roadTypeIndex,
+  step,
+  submit,
+  unlockMilestone,
+  type SimState,
+} from "@city-council/sim";
+import {
+  RoadChunks,
+  buildRoadChunk,
+  buildStreetChunk,
+  junctionAt,
+  liveNode,
+  liveRoadSegment,
+  roadSegmentsAt,
+  roadTypeOf,
+  type Junction,
+  type RoadNet,
+} from "../src/render/road-geometry";
+import { auditJunctions } from "./junction-audit";
+
+const SEED = 2026;
+const terrain = generateTerrain(SEED);
+
+type Place = [x: number, z: number];
+
+const HIGHWAYS = ["highway", "highwayRamp", "highwayOneWay"];
+const STREETS = ["street", "avenue", "oneWay", "largeAvenue", "oneWay3"];
+const KINDS = { highways: HIGHWAYS, streets: STREETS, both: [...HIGHWAYS, ...STREETS] };
+
+/** Repeatable numbers in [0, 1), the same on every machine. */
+function numbers(seed: number): () => number {
+  let a = Math.imul(seed, 0x9e3779b1) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Eighths of a metre, which the sim keeps exactly. */
+const eighth = (v: number) => Math.round(v * 8) / 8;
+
+function start(): SimState {
+  const state = createBareState(SEED);
+  creditMilestones(state, unlockMilestone("highways") + 1);
+  fundCity(state, 1_000_000_000);
+  return state;
+}
+
+let seq = 0;
+
+/** Sends one command; false where the sim refuses it. */
+function send(state: SimState, type: string, payload: Record<string, unknown>): boolean {
+  if (!submit(state, { seq: ++seq, playerId: "p1", type, payload } as Parameters<typeof submit>[1]).ok) return false;
+  step(state);
+  return true;
+}
+
+const build = (state: SimState, from: Place, to: Place, type: string, level: string, toLevel = level) =>
+  send(state, "BuildRoad", { from: { x: from[0], z: from[1] }, to: { x: to[0], z: to[1] }, type, level, toLevel });
+
+const nodeAt = (net: RoadNet, x: number, z: number) => [...Array(net.nodeX.length).keys()].find((n) => liveNode(net, n) && net.nodeX[n] === x && net.nodeZ[n] === z) ?? -1;
+
+const CENTRE: Place = [4400, 4600];
+
+/**
+ * Two to five roads meeting at `CENTRE` at random angles, half of them
+ * starting on one or two short pieces that may bend off or be of another
+ * type, and what they are. Null where the sim refuses one.
+ */
+function randomJunction(seed: number, types: readonly string[]): { net: RoadNet; roads: string[] } | null {
+  const r = numbers(seed);
+  const pick = <T>(from: readonly T[]): T => from[Math.floor(r() * from.length)] as T;
+  const state = start();
+  const level = types === STREETS ? "ground" : pick(["ground", "elevated1"]);
+  const count = 2 + Math.floor(r() * 3.3);
+  const first = r() * 2 * Math.PI;
+  const roads: string[] = [];
+  for (let i = 0; i < count; i++) {
+    let angle = first + (i === 0 ? 0 : Math.PI + (i === 1 && r() < 0.6 ? 0 : (r() - 0.5) * (r() < 0.6 ? 2.6 : 5)));
+    const inward = r() < 0.5;
+    const pieces = r() < 0.5 ? 1 : pick([2, 3]);
+    const type = pick(types);
+    let at = CENTRE;
+    for (let k = 0; k < pieces; k++) {
+      const last = k === pieces - 1;
+      const length = last ? 70 + r() * 60 : pick([11, 14, 20, 30, 45]);
+      const to: Place = [eighth(at[0] + Math.cos(angle) * length), eighth(at[1] + Math.sin(angle) * length)];
+      const kind = k > 0 && r() < 0.4 ? pick(types) : type;
+      const down = last && level !== "ground" && r() < 0.4 ? "ground" : level;
+      roads.push(`${kind} ${inward ? "from" : "to"} ${to.join(",")}${down === level ? "" : " down"}`);
+      if (!(inward ? build(state, to, at, kind, down, level) : build(state, at, to, kind, level, down))) return null;
+      at = to;
+      angle += pick([0, 0, 0.05, -0.09, 0.3, -0.4]);
+    }
+  }
+  return { net: state.roads, roads };
+}
+
+/** Samples, a metre apart, that may be off: a few at a sharp tip, or where a sidewalk narrows away into a highway's shoulder. A junction that looks wrong has dozens. */
+const TRACE = 15;
+
+describe("every junction (#1100)", () => {
+  for (const [kind, types] of Object.entries(KINDS)) {
+    it(`of ${kind} at random angles, on short pieces or not, has one surface under every lane and nothing standing on it`, () => {
+      const flawed: string[] = [];
+      let judged = 0;
+      for (let seed = 1; seed <= 120; seed++) {
+        const made = randomJunction(seed, types);
+        if (!made) continue;
+        judged++;
+        for (const f of auditJunctions(made.net, terrain, [nodeAt(made.net, ...CENTRE)], 60)) {
+          if (f.gap + f.double + f.wall > TRACE) flawed.push(`#${seed} gap ${f.gap} double ${f.double} wall ${f.wall}, ${f.at}: ${made.roads.join("; ")}`);
+        }
+      }
+      expect(judged).toBeGreaterThan(50);
+      expect(flawed).toEqual([]);
+    });
+  }
+
+  it("of a highway and three ramps stays sound whichever pieces of the middle ramp are upgraded", () => {
+    const [x, z] = CENTRE;
+    for (const level of ["ground", "elevated1"]) {
+      for (const kinds of [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => [0, 1, 2].map((k) => (bits & (1 << k) ? "highwayOneWay" : "highwayRamp")))) {
+        const state = start();
+        const stops: Place[] = [CENTRE, [x + 11.875, z + 1], [x + 58.5, z - 2], [x + 170, z - 10]];
+        const built = [
+          build(state, [x - 150, z], CENTRE, "highway", level),
+          build(state, [x + 100, z - 60], CENTRE, "highwayRamp", level),
+          build(state, CENTRE, [x + 100, z + 60], "highwayRamp", level),
+          ...kinds.map(() => true),
+        ];
+        kinds.forEach((_, k) => (built[3 + k] = build(state, stops[k + 1] as Place, stops[k] as Place, "highwayRamp", level)));
+        expect(built).not.toContain(false);
+        // Upgraded after it was built, as a player does it.
+        const net = state.roads;
+        kinds.forEach((type, k) => {
+          const [a, b] = [nodeAt(net, ...(stops[k] as Place)), nodeAt(net, ...(stops[k + 1] as Place))];
+          const seg = roadSegmentsAt(net, a).find((s) => net.segA[s] === b || net.segB[s] === b) ?? -1;
+          net.segType[seg] = roadTypeIndex(type);
+        });
+        const flaws = auditJunctions(net, terrain, [nodeAt(net, x, z)], 60).filter((f) => f.gap + f.double + f.wall > TRACE);
+        expect(flaws, `${level} ${kinds.join(", ")}`).toEqual([]);
+      }
+    }
+  });
+
+  it("is drawn again wherever an edit near it moves it", () => {
+    // Towns grown road by road across the corner of four chunks, with upgrades and bulldozing between.
+    const missed: string[] = [];
+    let edits = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = numbers(seed);
+      const pick = <T>(from: readonly T[]): T => from[Math.floor(r() * from.length)] as T;
+      const state = start();
+      recordRoadChanges(state.roads);
+      const copy = structuredClone(state.roads);
+      const index = new RoadChunks();
+      index.reset(copy);
+      const types = pick(Object.values(KINDS));
+      const level = types === STREETS ? "ground" : pick(["ground", "elevated1"]);
+      const drawn = new Map<number, string>();
+      const draw = (from: RoadChunks, c: number, junctions: (n: number) => Junction | null) => {
+        const [segs, nodes] = [from.chunkSegs[c] ?? [], from.chunkNodes[c] ?? []];
+        const g = buildRoadChunk(copy, terrain, c, segs, nodes, junctions);
+        const w = buildStreetChunk(copy, terrain, c, segs, nodes, junctions);
+        return JSON.stringify([g.surface.positions, g.markings.positions, g.lines.positions, g.signals, g.yields, w.sidewalks.positions, w.lamps].map((p) => Array.from(p)));
+      };
+      const place = (n: number): Place => [copy.nodeX[n] ?? 0, copy.nodeZ[n] ?? 0];
+      for (let i = 0; i < 14; i++) {
+        const nodes = [...Array(copy.nodeX.length).keys()].filter((n) => liveNode(copy, n));
+        const segs = [...Array(copy.segFlags.length).keys()].filter((s) => liveRoadSegment(copy, s));
+        const kind = r();
+        let sent: boolean;
+        if (segs.length > 3 && kind < 0.3) {
+          const seg = pick(segs);
+          const named = { segments: [seg], ends: [[...place(copy.segA[seg] ?? -1), ...place(copy.segB[seg] ?? -1)]], types: [roadTypeOf(copy, seg).id] };
+          sent = kind < 0.2 ? send(state, "UpgradeRoad", { ...named, type: pick(types) }) : send(state, "BulldozeRoad", named);
+        } else {
+          const from: Place = nodes.length === 0 || r() < 0.1 ? [Math.round(4480 + r() * 40), Math.round(4480 + r() * 40)] : place(pick(nodes));
+          const [angle, length] = [r() * 2 * Math.PI, pick([12, 16, 25, 40, 70, 110])];
+          const to: Place = nodes.length > 1 && r() < 0.25 ? place(pick(nodes)) : [eighth(from[0] + Math.cos(angle) * length), eighth(from[1] + Math.sin(angle) * length)];
+          sent = r() < 0.4 ? build(state, to, from, pick(types), level) : build(state, from, to, pick(types), level);
+        }
+        const changes = sent ? drainRoadChanges(state.roads) : null;
+        if (!changes) continue;
+        edits++;
+        const delta = encodeRoadDelta(state.roads, changes);
+        expect(applyRoadDelta(copy, delta)).not.toBeTypeOf("string");
+        const cache = new Map<number, Junction | null>();
+        const junctions = (n: number) => {
+          let j = cache.get(n);
+          if (j === undefined) cache.set(n, (j = junctionAt(copy, n)));
+          return j;
+        };
+        for (const c of index.apply(copy, delta.nodeIds, delta.segIds)) drawn.set(c, draw(index, c, junctions));
+        const fresh = new RoadChunks();
+        fresh.reset(copy);
+        for (let c = 0; c < CHUNKS_PER_SIDE * CHUNKS_PER_SIDE; c++) {
+          if ((fresh.chunkSegs[c]?.size ?? 0) + (fresh.chunkNodes[c]?.size ?? 0) > 0 && drawn.get(c) !== draw(fresh, c, junctions)) missed.push(`#${seed} edit ${i} chunk ${c}`);
+        }
+      }
+    }
+    expect(edits).toBeGreaterThan(200);
+    expect(missed).toEqual([]);
+  });
+});
