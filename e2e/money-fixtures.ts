@@ -145,7 +145,7 @@ export function budgetCity(): BudgetCity {
     if (isMonthStart(state.tick)) {
       closes++;
       lastMonthOpening = before;
-      // The bus runs through the whole of the last month and this one's few days.
+      // The bus runs through the last month, from its first day, and this one's few days.
       if (closes === BUDGET_MONTHS - 1) busLine(state);
     }
   }

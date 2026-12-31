@@ -317,8 +317,8 @@ function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
         <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
         <span className="line-name">{line.name}</span>
         {money && anyMoney(money) && (
-          <span className="line-net" title="This line’s fares less what its buses cost">
-            {month} <Dollars value={money.now.net} signed />
+          <span className="line-net" title={`Fares less what its buses cost: ${formatMoneyFull(money.now.net)}`}>
+            {month}: net {money.now.net > 0 ? "+" : ""}{formatMoneyShort(money.now.net)}
           </span>
         )}
         <span className="line-figures">{lineFigures(line)}</span>
