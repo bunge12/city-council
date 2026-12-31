@@ -1014,9 +1014,9 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       if (bus && !kept) bus.from(o);
       if (kept) for (let i = 0; i < kept.length; i += 2) keptSeconds[kept[i] ?? 0] = kept[i + 1] ?? Infinity;
       if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare, kept ? keptCosts : bus);
-      if (kept) for (let i = 0; i < kept.length; i += 2) keptSeconds[kept[i] ?? 0] = Infinity;
       else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
+      if (kept) for (let i = 0; i < kept.length; i += 2) keptSeconds[kept[i] ?? 0] = Infinity;
       for (const { dest: d, cars: c, walkers: w, riders: r } of row) {
         shopping.add(o, d, c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0);
         walkingShopping.add(o, d, w[0] ?? 0, w[1] ?? 0, w[2] ?? 0, w[3] ?? 0);
