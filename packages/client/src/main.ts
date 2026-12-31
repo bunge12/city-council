@@ -1747,7 +1747,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const pointer = controls.pointer();
       const id = pointer ? buildingAtPointer(pointer) : -1;
       const picked = id >= 0 ? mirror.building(id) : hit ? mirror.buildingAt(hit.x, hit.z) : null;
-      if (picked?.landmark) {
+      if (picked?.landmark && !picked.station) {
         setPanel("budget", true);
         return;
       }
@@ -2298,7 +2298,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // Whether it stands as a permitted existing use, and what its ground would rebuild as (M3-14).
       hoverGround = hoverBuilding ? mirror.buildingGround(hoverBuilding.id) : null;
       // A landmark's stage, from the milestones reached (M4-17). A milestone that grows it counts as a change to it.
-      hoverStage = hoverBuilding?.landmark ? mirror.landmarkLook(hoverBuilding.type, hoverBuilding.builtAt) : null;
+      hoverStage = hoverBuilding?.landmark && !hoverBuilding.station ? mirror.landmarkLook(hoverBuilding.type, hoverBuilding.builtAt) : null;
     }
     return hoverBuilding;
   };

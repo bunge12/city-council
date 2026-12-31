@@ -257,9 +257,26 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
 
 /** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. Leaves a state that has none as it is. */
 export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutStations(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["lineCrowds"];
+  return out as T;
+}
+
+/**
+ * `state` with what version 68 (M6-23, #1079) added taken out, at
+ * `version`: each stop's station building. Leaves a state that has none as
+ * it is.
+ */
+export function withoutStations<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const stops = out["stops"];
+  if (stops && typeof stops === "object") {
+    const s: Loose = { ...(stops as Loose) };
+    delete s["building"];
+    out["stops"] = s;
+  }
   return out as T;
 }
 

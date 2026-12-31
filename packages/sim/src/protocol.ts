@@ -32,7 +32,7 @@ import type { BusTripState } from "./transit/bus-trips";
 import type { LineCrowdState } from "./transit/crowding";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 62;
+export const PROTOCOL_VERSION = 63;
 
 // ---- Client to sim ----
 

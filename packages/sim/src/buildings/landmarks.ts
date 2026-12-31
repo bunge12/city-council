@@ -39,7 +39,7 @@ import { noteCellsPainted } from "../zoning/cell-changes";
 import { syncCells, type CellIndex } from "../zoning/cell-index";
 import { CELL_LEFT, CELL_RIGHT, DENSITY_NONE, ZONE_NONE, localIndex, placesAlong } from "../zoning/cells";
 import { noteFrontCells } from "./candidates";
-import { BUILDING_LANDMARK, addLandmarkRow, type BuildingState, type LandmarkLot } from "./buildings";
+import { BUILDING_LANDMARK, BUILDING_STATION, addLandmarkRow, cityKindOf, type BuildingState, type LandmarkLot } from "./buildings";
 import { lotColumns, lotProblem, lotShapeOf, lotSlots, type LotShape } from "./where";
 
 /** The landmark kinds, by their type. */
@@ -85,11 +85,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** The id of the standing landmark of kind `type`, or -1. One pass over the flags. */
 export function findLandmark(b: Pick<BuildingState, "flags" | "type">, type: number): number {
   const { flags } = b;
-  for (let id = 0; id < flags.length; id++) if (((flags[id] as number) & BUILDING_LANDMARK) !== 0 && b.type[id] === type) return id;
+  for (let id = 0; id < flags.length; id++) if (((flags[id] as number) & (BUILDING_LANDMARK | BUILDING_STATION)) === BUILDING_LANDMARK && b.type[id] === type) return id;
   return -1;
 }
 
-/** The ids of every standing landmark, ascending. One pass over the flags. */
+/** The ids of every standing landmark, bus stations among them (M6-23), ascending. One pass over the flags. */
 export function landmarkIds(b: Pick<BuildingState, "flags">): number[] {
   const out: number[] = [];
   const { flags } = b;
@@ -135,9 +135,17 @@ export function planPlaceLandmark(state: SimState, payload: unknown): LandmarkPl
  * on the state it was made from.
  */
 export function placeLandmark(state: SimState, plan: LandmarkPlan): number {
+  unzoneLot(state, plan.slots);
+  const id = addLandmarkRow(state, plan.landmark.index, plan.lot);
+  if (plan.price !== 0) moveMoney(state, "construction", plan.price);
+  return id;
+}
+
+/** Takes the cells at `slots` out of the zoning, for a city-owned building's lot: a landmark's, or a bus station's (M6-23). */
+export function unzoneLot(state: SimState, slots: readonly number[]): void {
   const cells = state.cells;
   const changed: number[] = [];
-  for (const slot of plan.slots) {
+  for (const slot of slots) {
     if (cells.zone[slot] === ZONE_NONE && cells.density[slot] === DENSITY_NONE) continue;
     cells.zone[slot] = ZONE_NONE;
     cells.density[slot] = DENSITY_NONE;
@@ -148,9 +156,6 @@ export function placeLandmark(state: SimState, plan: LandmarkPlan): number {
     noteCellsPainted(state.roads, cells, slots);
     noteFrontCells(state, slots);
   }
-  const id = addLandmarkRow(state, plan.landmark.index, plan.lot);
-  if (plan.price !== 0) moveMoney(state, "construction", plan.price);
-  return id;
 }
 
 /**
@@ -174,16 +179,16 @@ export function landmarkStages(type: number): number {
   return 1 + MILESTONES.filter((m) => m.grows.includes(kind.id)).length;
 }
 
-/** What the city's landmarks cost a year to keep, in whole dollars: each standing one's upkeep. One pass over the flags. */
+/** What the city's landmarks and bus stations cost a year to keep, in whole dollars: each standing one's upkeep. One pass over the flags. */
 export function landmarkUpkeepPerYear(b: Pick<BuildingState, "flags" | "type">): number {
   let total = 0;
-  for (const id of landmarkIds(b)) total += LANDMARKS[b.type[id] ?? 0]?.upkeepPerYear ?? 0;
+  for (const id of landmarkIds(b)) total += cityKindOf(b, id)?.upkeepPerYear ?? 0;
   return total;
 }
 
 /** What clearing landmark `id` costs, in whole dollars: its demolition and the refund share of its price, which comes off it. */
-export function landmarkClearing(b: Pick<BuildingState, "type">, id: number): { demolition: number; refund: number } {
-  const kind = LANDMARKS[b.type[id] ?? 0];
+export function landmarkClearing(b: Pick<BuildingState, "flags" | "type">, id: number): { demolition: number; refund: number } {
+  const kind = cityKindOf(b, id);
   if (!kind) return { demolition: 0, refund: 0 };
   return {
     demolition: Math.floor(kind.floorSpace * ECONOMY.eminentDomain.demolitionPerSquareMetre),

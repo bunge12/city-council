@@ -6,7 +6,8 @@
 // The towns are the commute town with stops down its avenue (bus-town.ts).
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { INLINE_JOBS, hashState, step, type SimState } from "../src/index";
+import { INLINE_JOBS, hashState, planPlaceBusStation, step, type SimState } from "../src/index";
+import { placesAlong } from "../src/zoning/cells";
 import { MODE_BUS } from "../src/traffic/modes";
 import { MORNING_PEAK } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
@@ -21,6 +22,31 @@ import { GATE } from "./commute-town";
 import { DAY, P, STOP_Z, avenue, avenueMorning, busShare, busTown, daily, days, line, place, send, sum, trips, tripsByMode, type Town } from "./bus-town";
 
 const BUS = TRAFFIC_BALANCE.modes.bus;
+
+/** Places a bus station for six lines on the avenue's lot whose stop stands nearest z = `z`, and returns its stop. */
+function stationBeside(state: SimState, z: number): number {
+  let best: { station: string; segment: number; side: number; place: number } | null = null;
+  let bestD = Infinity;
+  for (const segment of avenue(state)) {
+    for (const side of [0, 1]) {
+      for (let p = 0; p < placesAlong(state.roads, segment); p++) {
+        const payload = { station: "busStation6", segment, side, place: p };
+        const plan = planPlaceBusStation(state, payload);
+        if (!plan.ok || plan.plan.refusal !== null) continue;
+        const d = Math.abs(plan.plan.stop.z - z);
+        if (d < bestD) {
+          best = payload;
+          bestD = d;
+        }
+      }
+    }
+  }
+  if (best === null || bestD > 60) return expect.fail(`no lot for a station near z = ${z}`);
+  const plan = planPlaceBusStation(state, best);
+  if (!plan.ok) return expect.fail(plan.reason);
+  send(state, "PlaceBusStation", best);
+  return plan.plan.stop.id;
+}
 
 let jammed: Town;
 let sparse: Town;
@@ -108,6 +134,32 @@ describe("the bus in the split (M6-09)", () => {
     expect(daily(changes, near)).toBeGreaterThan(0);
     expect(daily(changes, s[3] ?? -1)).toBeGreaterThan(0);
     expect(sum(changes)).toBe(daily(changes, near) + daily(changes, s[3] ?? -1));
+  });
+
+  it("carries more riders from one line to another where they meet at a bus station than where they meet at two kerb stops 100 m apart (#1079)", () => {
+    const s = jammed.stops;
+    // People who board on the north line in the homes and leave the south line in the workplaces.
+    const through = (state: SimState): number => {
+      const t = state.busTrips;
+      let n = 0;
+      for (let k = 0; k < t.to.length; k++) if (s.slice(0, 3).includes(t.board[k] ?? -1) && s.slice(4).includes(t.leave[k] ?? -1)) n += t.people[k] ?? 0;
+      return n;
+    };
+    const kerbs = cloneState(jammed.state);
+    const near = place(kerbs, GATE.x, (STOP_Z[3] ?? 0) + 100);
+    line(kerbs, s.slice(0, 4));
+    line(kerbs, [near, ...s.slice(4)]);
+    days(kerbs, 3);
+    const station = cloneState(jammed.state);
+    const stop = stationBeside(station, STOP_Z[3] ?? 0);
+    line(station, [...s.slice(0, 3), stop]);
+    line(station, [stop, ...s.slice(4)]);
+    days(station, 3);
+    expect(through(kerbs)).toBeGreaterThan(0);
+    expect(through(station)).toBeGreaterThan(through(kerbs));
+    // They change inside the station, with no walk.
+    expect(daily(station.busTrips.stopChange, stop)).toBeGreaterThan(0);
+    expect(sum(station.busTrips.stopChange)).toBe(daily(station.busTrips.stopChange, stop));
   });
 
   it("takes a trip that needs a change less than a direct one of the same ride, and changes no more than mostChanges times", () => {
