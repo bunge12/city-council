@@ -86,7 +86,7 @@
 // (rule 6).
 
 import { TIME_BALANCE, yearDays } from "../calendar";
-import { BUILDING_TYPES, type BuildingType } from "../buildings/balance";
+import { BUILDINGS_BALANCE, BUILDING_TYPES, type BuildingType } from "../buildings/balance";
 import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
 import { jobsByKind, lotJobs, type JobsByKind } from "../buildings/jobs";
 import { DEMAND_BALANCE } from "../demand/balance";
@@ -189,6 +189,19 @@ export function shopSalesPerJob(traffic: Readonly<TrafficState>, zone: number, s
   return perJob < most ? perJob : most;
 }
 
+/** By building type: 1 where its job mix gives shops a share, so some of its jobs are shops' (`jobsByKind`). */
+let shopTypes = new Uint8Array(0);
+let shopTypesMix: unknown = null;
+
+function typesWithShops(): Uint8Array {
+  // Made again when the job mix is replaced whole, as `kindsOf` does.
+  if (shopTypesMix !== BUILDINGS_BALANCE.jobMix) {
+    shopTypes = Uint8Array.from(BUILDING_TYPES, (t) => ((BUILDINGS_BALANCE.jobMix[t.zone]?.[t.density - 1]?.commercial ?? 0) > 0 ? 1 : 0));
+    shopTypesMix = BUILDINGS_BALANCE.jobMix;
+  }
+  return shopTypes;
+}
+
 /**
  * By traffic zone: the shop jobs filled in it now, the commercial part of
  * each live building's jobs filled, as the tax visit multiplies its sales
@@ -200,9 +213,11 @@ export function shopJobsByZone(state: SimState): Float64Array {
   const b = state.buildings;
   const { filled } = popIndexOf(state);
   const where = lotsWhere(state);
+  const shops = typesWithShops();
   for (let id = 0; id < b.flags.length; id++) {
     const people = filled[id] ?? 0;
-    if (people <= 0 || !mayPay(b.flags[id] ?? 0)) continue;
+    // A type whose job mix has no shops has none however many jobs it fills: this runs on the landing's last tick (#1049).
+    if (people <= 0 || shops[b.type[id] ?? 0] !== 1 || !mayPay(b.flags[id] ?? 0)) continue;
     const shop = kindsOf(b.type[id] ?? 0, people)?.commercial ?? 0;
     if (shop <= 0) continue;
     const zone = zoneOfLot(where, id);
