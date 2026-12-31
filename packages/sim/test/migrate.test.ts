@@ -480,6 +480,13 @@ describe("the version 68 migration (M6-12, #1066)", () => {
     expect(state.budget.treasury).toBe(budget.treasury);
     expect(hashState(withoutFares(state, 67))).toBe(hashState({ ...withoutFares(fresh, 67), budget } as never));
   });
+
+  it("leaves a budget that already has a fare as it is, so a new state stamped with an old version keeps 21 lines", () => {
+    const fresh = createState(3);
+    const state = migrateState({ ...fresh, version: 67 } as never);
+    expect(state.budget.month.length).toBe(21);
+    expect(state.budget.fare).toBe(fresh.budget.fare);
+  });
 });
 
 describe("migrateState", () => {

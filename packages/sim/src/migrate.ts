@@ -453,6 +453,8 @@ function budgetWithTransit(value: unknown): unknown {
   // Left as it is when it is no budget: the load's check refuses it.
   if (typeof value !== "object" || value === null || !((value as { month?: unknown }).month instanceof Float64Array) || !((value as { lastMonth?: unknown }).lastMonth instanceof Float64Array)) return value;
   const budget = value as Record<string, unknown> & { month: Float64Array; lastMonth: Float64Array };
+  // A budget that already has a fare is in version 68's shape (a test's save of a new state stamped with an old version): its ledger has the transit lines.
+  if (typeof budget["fare"] === "number") return value;
   return { ...budget, month: withTransitLines(budget.month), lastMonth: withTransitLines(budget.lastMonth), ...fareAtDefault() };
 }
 
