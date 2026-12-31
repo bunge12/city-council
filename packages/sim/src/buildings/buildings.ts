@@ -39,10 +39,11 @@ import { noteAddedColumns } from "./candidates";
 import { noteBuildingChanged, noteBuildingsChanged } from "./changes";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { DENSITY_NONE, ZONE_NONE } from "../zoning/cells";
-import { ECONOMY } from "../economy/balance";
+import { ECONOMY, type Landmark } from "../economy/balance";
 import { displaceBuildingPops } from "../pops/pops";
 import { noteOpening } from "../pops/opening-changes";
 import { countBuilding, countBuildings } from "../stats/stats";
+import { removeStationStops } from "../transit/stations";
 import { fileBuilding, lotColumns, lotProblem, lotShapeOf, unfileBuildings } from "./where";
 
 /** Set in `flags` for a live building. */
@@ -66,8 +67,15 @@ export const BUILDING_UNZONED = 8;
  * landmarks.ts.
  */
 export const BUILDING_LANDMARK = 16;
+/**
+ * Set in `flags` beside `BUILDING_ALIVE | BUILDING_LANDMARK` for a bus
+ * station (M6-23, transit/stations.ts): city-owned and passed over as a
+ * landmark is, but its `type` is its place in `ECONOMY.busStations`, there
+ * may be any number of each kind, and it has a stop of its own.
+ */
+export const BUILDING_STATION = 32;
 
-/** Every value `flags` may hold: free, in use, vacant, abandoned, abandoned on ground zoned for something else, and a landmark. */
+/** Every value `flags` may hold: free, in use, vacant, abandoned, abandoned on ground zoned for something else, a landmark, and a bus station. */
 export const BUILDING_FLAG_VALUES: readonly number[] = [
   0,
   BUILDING_ALIVE,
@@ -75,6 +83,7 @@ export const BUILDING_FLAG_VALUES: readonly number[] = [
   BUILDING_ALIVE | BUILDING_ABANDONED,
   BUILDING_ALIVE | BUILDING_ABANDONED | BUILDING_UNZONED,
   BUILDING_ALIVE | BUILDING_LANDMARK,
+  BUILDING_ALIVE | BUILDING_LANDMARK | BUILDING_STATION,
 ];
 
 /** Every building. Plain typed arrays only (CLAUDE.md rule 7). */
@@ -253,6 +262,22 @@ export function isLandmark(b: Pick<BuildingState, "flags">, id: number): boolean
   return ((b.flags[id] ?? 0) & BUILDING_LANDMARK) !== 0;
 }
 
+/** Whether building `id` is a bus station (M6-23). False for a free id. */
+export function isStation(b: Pick<BuildingState, "flags">, id: number): boolean {
+  return ((b.flags[id] ?? 0) & BUILDING_STATION) !== 0;
+}
+
+/**
+ * The kind of city-owned building `id` is: its landmark, or its kind of bus
+ * station (M6-23), which carries a landmark's fields. Undefined for a
+ * building the grower owns and for a free id.
+ */
+export function cityKindOf(b: Pick<BuildingState, "flags" | "type">, id: number): Landmark | undefined {
+  const flags = b.flags[id] ?? 0;
+  if ((flags & BUILDING_LANDMARK) === 0) return undefined;
+  return (flags & BUILDING_STATION) !== 0 ? ECONOMY.busStations[b.type[id] ?? 0] : ECONOMY.landmarks[b.type[id] ?? 0];
+}
+
 /** The people building `id` holds room for: its `residents`, or none while it is abandoned (M3-24) or for a free id. */
 export function homeRoom(b: Pick<BuildingState, "flags" | "residents">, id: number): number {
   const flags = b.flags[id] ?? 0;
@@ -299,8 +324,10 @@ export interface BuildingRow extends NewBuilding {
   statusSince: number;
   /** Whether the city has paid to clear it (M4-09). */
   paid: number;
-  /** Whether it is a landmark, whose `type` is its place in `ECONOMY.landmarks` (M4-13). */
+  /** Whether it is a landmark, whose `type` is its place in `ECONOMY.landmarks` (M4-13), or a bus station. */
   landmark: boolean;
+  /** Whether it is a bus station, beside `landmark`, whose `type` is its place in `ECONOMY.busStations` (M6-23). */
+  station: boolean;
 }
 
 /** The row of building `id`. Throws if there is no such building. */
@@ -330,6 +357,7 @@ export function readBuilding(b: BuildingState, id: number): BuildingRow {
     statusSince: b.statusSince[id] ?? 0,
     paid: b.paid[id] ?? 0,
     landmark: isLandmark(b, id),
+    station: isStation(b, id),
   };
 }
 
@@ -419,9 +447,9 @@ export interface LandmarkLot {
  * free. It is not counted in the running totals and offers no room or
  * jobs, so nothing that looks for either finds it. Not undoable.
  */
-export function addLandmarkRow(state: SimState, landmark: number, lot: LandmarkLot): number {
-  const kind = ECONOMY.landmarks[landmark];
-  if (!kind) throw new RangeError(`no landmark ${landmark}`);
+export function addLandmarkRow(state: SimState, landmark: number, lot: LandmarkLot, station = false): number {
+  const kind = station ? ECONOMY.busStations[landmark] : ECONOMY.landmarks[landmark];
+  if (!kind) throw new RangeError(`no ${station ? "bus station" : "landmark"} ${landmark}`);
   const spec: NewBuilding = { ...lot, width: kind.width, depth: kind.depth, backSeg: 0, backSide: 0, backPlace: 0, backDir: 0, backDepth: 0, type: landmark, residents: 0, variant: 0 };
   if (!isSegment(state.roads, spec.firstSeg) || spec.firstPlace < 0 || spec.firstPlace >= placesAlong(state.roads, spec.firstSeg)) {
     throw new RangeError(`segment ${spec.firstSeg} has no place ${spec.firstPlace}`);
@@ -432,7 +460,7 @@ export function addLandmarkRow(state: SimState, landmark: number, lot: LandmarkL
   if (problem) throw new RangeError(`no ${kind.name} can stand there: ${problem}`);
   const b = state.buildings;
   const id = takeId(b);
-  b.flags[id] = BUILDING_ALIVE | BUILDING_LANDMARK;
+  b.flags[id] = station ? BUILDING_ALIVE | BUILDING_LANDMARK | BUILDING_STATION : BUILDING_ALIVE | BUILDING_LANDMARK;
   b.firstSeg[id] = spec.firstSeg;
   b.firstSide[id] = spec.firstSide;
   b.firstPlace[id] = spec.firstPlace;
@@ -520,10 +548,14 @@ export function removeBuildings(state: SimState, ids: readonly number[], byOwner
   // Only a workplace was ever among the openings (pops/openings.ts), so
   // only one needs looking at again there: a bulldoze is mostly homes.
   const p = state.pops;
+  let stations: number[] | null = null;
   for (const id of ids) {
+    if (isStation(b, id)) (stations ??= []).push(id);
     if (!isLandmark(b, id) && (OFFERS_JOBS[b.type[id] as number] as number) === 1) noteOpening(p, id);
     clearRow(b, id);
   }
+  // A bus station's stop goes with it, and out of every line through it (M6-23).
+  if (stations !== null) removeStationStops(state, stations);
   const free = resized(b.free, b.free.length + ids.length);
   free.set(ids, b.free.length);
   b.free = free;
@@ -637,9 +669,11 @@ export function checkBuildings(value: unknown, net: RoadNetwork, tick: number): 
  */
 function landmarkRowProblem(b: BuildingState, id: number, segs: number, net: RoadNetwork, tick: number): string | null {
   const type = b.type[id] ?? 0;
-  const kind = ECONOMY.landmarks[type];
-  if (!kind) return `building ${id} is a landmark of an unknown kind`;
-  for (let other = 0; other < id; other++) if (isLandmark(b, other) && b.type[other] === type) return `buildings ${other} and ${id} are both a ${kind.name}`;
+  const station = isStation(b, id);
+  const kind = cityKindOf(b, id);
+  if (!kind) return `building ${id} is a ${station ? "bus station" : "landmark"} of an unknown kind`;
+  // Only a landmark is one of its kind: a city may hold any number of bus stations (M6-23).
+  if (!station) for (let other = 0; other < id; other++) if (isLandmark(b, other) && !isStation(b, other) && b.type[other] === type) return `buildings ${other} and ${id} are both a ${kind.name}`;
   if (b.width[id] !== kind.width || b.depth[id] !== kind.depth) return `building ${id}'s lot is not a ${kind.name}'s`;
   if (b.zone[id] !== ZONE_NONE || b.density[id] !== DENSITY_NONE || b.residents[id] !== 0 || b.variant[id] !== 0) return `landmark ${id} has a zone, density, room or variant`;
   if (b.backSeg[id] !== 0 || b.backSide[id] !== 0 || b.backPlace[id] !== 0 || b.backDir[id] !== 0 || b.backDepth[id] !== 0) return `landmark ${id} has a back lot`;

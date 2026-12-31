@@ -12,10 +12,12 @@
 // - Boarding a line costs half its wait at the waiting weight, the first
 //   time. Changing onto another costs the next line's whole wait, at a stop
 //   both lines call at, or after a walk at the walking weight to a stop
-//   within `modes.bus.transferMetres`. No station is needed. A trip rides
+//   within `modes.bus.transferMetres`. No station is needed; a bus station
+//   (M6-23) is one stop, so changing inside it costs no walk. A trip rides
 //   at most `mostChanges` + 1 lines.
 // - A traffic zone reaches the stops within `modes.bus.accessMetres` of its
-//   centre, on foot, in a straight line times the detour factor at walking
+//   centre, and the bus stations within `modes.bus.stationAccessMetres`
+//   (M6-23), on foot, in a straight line times the detour factor at walking
 //   speed and weight, at either end of the trip.
 //
 // The search (`BusSearch`) runs from one origin zone at a time, in rounds,
@@ -49,7 +51,7 @@ import { MORNING_PEAK, TRAFFIC_PERIODS } from "../traffic/traffic";
 import { TRAFFIC_ZONES, type TrafficZones } from "../traffic/zones";
 import type { JobData } from "../jobs/jobs";
 import type { LinePathState, LinesInput } from "./line-paths";
-import { STOP_IN_USE } from "./stops";
+import { STOP_IN_USE, STOP_STATION } from "./stops";
 
 const P = TRAFFIC_PERIODS;
 const ZONES = TRAFFIC_ZONES;
@@ -179,7 +181,8 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
   const served: number[] = [];
   for (let s = 0; s < stops; s++) if (linesAt[s] !== undefined) served.push(s);
   const transferMetres = M.bus.transferMetres.value;
-  const accessMetres = M.bus.accessMetres.value;
+  const kerbMetres = M.bus.accessMetres.value;
+  const stationMetres = M.bus.stationAccessMetres.value;
   const walks: [number, number][][] = [];
   for (const a of served) {
     for (const b of served) {
@@ -198,6 +201,8 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
     const cx = zones.centreX[z] ?? 0;
     const cz = zones.centreZ[z] ?? 0;
     for (const s of served) {
+      // People walk further to a bus station than to a kerb stop (M6-23).
+      const accessMetres = ((input.stopFlags[s] ?? 0) & STOP_STATION) !== 0 ? stationMetres : kerbMetres;
       const dx = (input.stopX[s] ?? 0) - cx;
       const dz = (input.stopZ[s] ?? 0) - cz;
       if (dx > accessMetres || dx < -accessMetres || dz > accessMetres || dz < -accessMetres) continue;

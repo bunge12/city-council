@@ -2652,6 +2652,17 @@ The bus joined the split in #1063.
 - **The scale cities' network.** `generateScaleCity` places a stop about every 400 m along each avenue line at least 3 km long, one in every 700 m each way, and cuts them into lines of nine stops with six buses, each sharing its first stop with the line before. The three cities share their roads, so each gets the same 406 stops and 56 lines. After two landings 2.6% of the 50,000 city's trips go by bus, 1.7% of the 200,000's and 3.2% of the 500,000's.
 - **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
 
+#### Bus stations as built
+
+Bus stations came in #1079. Placing and drawing them is M6-24.
+
+- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 6 by 6 lot, each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
+- **Its stop.** `PlaceBusStation` puts it on a free lot beside a ground road of kind road, as a landmark is placed, with a stop of its own on that road at the middle of the lot's front. The stop is a row in the stops table, flagged as a station's and naming the building, so every line command and the job treat it as a stop. It may stand within 100 m of a kerb stop. `RemoveStop` refuses it; `BulldozeBusStation` or the bulldozer clears the station and its stop together, out of every line through it.
+- **It goes with its road, and does not come back.** Removing the road under a station removes the building with its lot, and its stop with it, as any building goes. Buildings never come back, so that change cannot be undone, which is not what the M6-23 issue asked: it asked for an undo that put the station back. Taken on 31 December 2026 to keep the rule; an undo for stations can be added later.
+- **The cap.** A kerb stop takes at most `stops.mostLines`, four, and a station its kind's lines. `CreateLine` and `SetLineStops` refuse a stop that has them all. A line keeps a stop it has, so a city saved with more lines at a stop keeps them.
+- **In the job.** A station is one stop, so changing lines inside one costs the next line's wait and no walk. People walk to a station from `modes.bus.stationAccessMetres`, 600 m, where a kerb stop draws from 400 m. A bus dwells and turns at a station's stop as at a kerb stop: the line paths already leave a terminus either way.
+- **In state.** The stops gain the building of each station's stop (snapshot version 67, protocol version 62).
+
 #### What the M6 spec decided and proposes
 
 [`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec gives an answer. The project owner settled the first five that day on the spec's pull request. The rest are the spec's proposals, and the close-out writes what M6 built into the sections above.
@@ -2694,7 +2705,7 @@ The bus joined the split in #1063.
 - [ ] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
-- [ ] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
+- [x] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
 - [ ] Bus stations placed, drawn and bulldozed (M6-24)
 - [x] A main road at a junction, which the other roads yield to (M6-25, added on 30 December 2026)
 

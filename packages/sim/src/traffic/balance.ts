@@ -186,6 +186,7 @@ export interface TrafficBalance {
      * centre may be from a stop to walk to it, how far apart two stops may
      * be to walk between them to change lines, the most changes a trip
      * makes, and the fare, a constant until issue 12 puts it in state.
+     * And how far a zone's centre may be from a bus station (M6-23).
      */
     bus: {
       dwellSeconds: SourcedValue;
@@ -193,6 +194,7 @@ export interface TrafficBalance {
       rerouteMetres: SourcedValue;
       longestHopSeconds: SourcedValue;
       accessMetres: SourcedValue;
+      stationAccessMetres: SourcedValue;
       transferMetres: SourcedValue;
       mostChanges: SourcedValue;
       fare: SourcedValue;
@@ -442,10 +444,11 @@ function busProblems(value: unknown): string[] {
     ...valueProblems(value["longestHopSeconds"], { min: 0, aboveMin: true, max: 7200 }, "modes.bus.longestHopSeconds"),
     // A walk to a stop is a short one: past a traffic zone's neighbours the search would file each stop under too many zones.
     ...valueProblems(value["accessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.accessMetres"),
+    ...valueProblems(value["stationAccessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.stationAccessMetres"),
     ...valueProblems(value["transferMetres"], { min: 0, max: 1000 }, "modes.bus.transferMetres"),
     ...valueProblems(value["mostChanges"], { min: 0, max: 4, whole: true }, "modes.bus.mostChanges"),
     ...valueProblems(value["fare"], { min: 0 }, "modes.bus.fare"),
-    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "transferMetres", "mostChanges", "fare"], "modes.bus"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "stationAccessMetres", "transferMetres", "mostChanges", "fare"], "modes.bus"),
   ];
 }
 

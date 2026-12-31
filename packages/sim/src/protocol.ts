@@ -31,7 +31,7 @@ import type { LinePathState } from "./transit/line-paths";
 import type { BusTripState } from "./transit/bus-trips";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 61;
+export const PROTOCOL_VERSION = 62;
 
 // ---- Client to sim ----
 

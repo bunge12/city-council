@@ -36,6 +36,7 @@ import { terrainOf } from "./terrain/cache";
 import { applyUndo, hasUndo, planUndo, recordUndo, undoLine, undoReadsCells } from "./undo";
 import { ZONING_BALANCE } from "./zoning/balance";
 import { endTravelWatch, startTravelWatch } from "./travel-times";
+import { placeBusStation, planBulldozeBusStation, planPlaceBusStation, removeStrandedStations } from "./transit/stations";
 import { followStops, placeStop, planPlaceStop, planRemoveStop, removeStop, startStopWatch, type StopRow } from "./transit/stops";
 import { createLine, deleteLine, dropStopsFromLines, editLine, planCreateLine, planDeleteLine, planLineEdit } from "./transit/lines";
 import { cellsSettled, stepCells } from "./zoning/cell-index";
@@ -502,7 +503,51 @@ const PlaceStop: CommandDef = {
   },
 };
 
-/** Removes the bus stop `payload.stop`, by its id (M6-03), and takes it out of every line that has it (M6-04). Free, nothing comes back, and no undo record. */
+/**
+ * Places a bus station (M6-23, transit/stations.ts), `payload.station` a
+ * kind from economy.json's `busStations`, on the lot that starts at the
+ * cell `payload.segment`, `payload.side` and `payload.place` name, as a
+ * landmark is placed, with its stop on the road the lot fronts. Refused off
+ * a road a stop may stand on, where a cell of its lot is not free, with
+ * every stop id taken, and when the treasury cannot pay its price, which
+ * goes on the construction line. No undo record: it is cleared with
+ * `BulldozeBusStation` or the bulldozer.
+ */
+const PlaceBusStation: CommandDef = {
+  validate: (state, command) => {
+    const result = planPlaceBusStation(state, command.payload);
+    return result.ok ? result.plan.refusal : result.reason;
+  },
+  apply: (state, command) => {
+    const result = planPlaceBusStation(state, command.payload);
+    if (result.ok && result.plan.refusal === null) placeBusStation(state, result.plan);
+  },
+};
+
+/** The `BulldozeBuilding` that clears the bus station a `BulldozeBusStation` names, or why there is none. */
+function stationClear(state: SimState, command: Command): Command | string {
+  const result = planBulldozeBusStation(state, command.payload);
+  return result.ok ? { ...command, type: "BulldozeBuilding", payload: { buildings: [result.seen] } } : result.reason;
+}
+
+/**
+ * Clears the bus station `payload.building`, by its building id (M6-23), as
+ * `BulldozeBuilding` clears a landmark: its demolition less the refund
+ * share of its price, on the compensation line. Its stop goes with it, out
+ * of every line through it. No undo record.
+ */
+const BulldozeBusStation: CommandDef = {
+  validate: (state, command) => {
+    const clear = stationClear(state, command);
+    return typeof clear === "string" ? clear : (BulldozeBuilding.validate(state, clear) as string | null);
+  },
+  apply: (state, command) => {
+    const clear = stationClear(state, command);
+    if (typeof clear !== "string") clearBuildings(state, clear);
+  },
+};
+
+/** Removes the bus stop `payload.stop`, by its id (M6-03), and takes it out of every line that has it (M6-04). Refused for a bus station's stop (M6-23). Free, nothing comes back, and no undo record. */
 const RemoveStop: CommandDef = {
   validate: (state, command) => {
     const result = planRemoveStop(state, command.payload);
@@ -616,6 +661,8 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   DeleteRoadType,
   PlaceStop,
   RemoveStop,
+  PlaceBusStation,
+  BulldozeBusStation,
   CreateLine,
   SetLineStops,
   SetLineBuses,
@@ -681,7 +728,7 @@ function copyPayload(payload: unknown): unknown {
  * reads what ground they would take, and waits too; any other undo does
  * not.
  */
-const CELL_READERS: ReadonlySet<string> = new Set(["ZoneCells", "BulldozeBuilding", "PlaceLandmark"]);
+const CELL_READERS: ReadonlySet<string> = new Set(["ZoneCells", "BulldozeBuilding", "PlaceLandmark", "PlaceBusStation", "BulldozeBusStation"]);
 
 /**
  * Commands that wait behind their sender's waiting command, so they keep
@@ -694,7 +741,7 @@ const CELL_READERS: ReadonlySet<string> = new Set(["ZoneCells", "BulldozeBuildin
  * at most `cellCommandsPerTick` a tick, and not road commands piled up
  * behind them, which would all apply in one step (M2 review, #147).
  */
-const WAIT_BEHIND: ReadonlySet<string> = new Set(["ZoneCells", "BulldozeBuilding", "PlaceLandmark", "Undo"]);
+const WAIT_BEHIND: ReadonlySet<string> = new Set(["ZoneCells", "BulldozeBuilding", "PlaceLandmark", "PlaceBusStation", "BulldozeBusStation", "Undo"]);
 
 /**
  * Whether the step holds `command` until the cells settle on
@@ -807,6 +854,8 @@ export function applyPending(state: SimState): DroppedCommand[] {
     refactorJunctions(state, endTrafficWatch(state, reason === null));
     // Every stop on a road the command removed or changed follows it, or goes with it (M6-03).
     keepLostStops(state, command, followStops(state, reason === null));
+    // A station whose stop went with its road goes too (M6-23).
+    if (reason === null) removeStrandedStations(state);
     if (reason !== null) {
       dropped.push({ seq: command.seq, playerId: command.playerId, type: command.type, reason });
     } else {

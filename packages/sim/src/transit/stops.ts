@@ -46,6 +46,13 @@ export const STOPS_BALANCE = ECONOMY.stops;
 
 /** A stop's flag: the id holds a stop. A free id has no flags. */
 export const STOP_IN_USE = 1;
+/**
+ * Set beside `STOP_IN_USE` for a bus station's stop (M6-23,
+ * stations.ts): it stands on the road its station's lot fronts, takes the
+ * lines its kind names, and goes with the station. Its `building` is the
+ * station's building id.
+ */
+export const STOP_STATION = 2;
 
 /** Every stop of a city, in flat arrays by stop id. Replaced, never changed in place. */
 export interface StopState {
@@ -57,10 +64,12 @@ export interface StopState {
   x: Float64Array;
   /** Where it stands, metres south. */
   z: Float64Array;
-  /** STOP_IN_USE, or 0 for a free id. */
+  /** STOP_IN_USE, with STOP_STATION beside it for a station's stop, or 0 for a free id. */
   flags: Uint8Array;
   /** The tick it was placed on. */
   placed: Float64Array;
+  /** For a station's stop, its station's building id; NONE for a kerb stop and a free id (M6-23). */
+  building: Int32Array;
 }
 
 /** One stop as a road command's undo record keeps it, to put back with its id. Plain data. */
@@ -71,11 +80,24 @@ export interface StopRow {
   x: number;
   z: number;
   placed: number;
+  /** A station's stop's building id (M6-23). Left out for a kerb stop, and in a record from before version 67. */
+  building?: number;
 }
 
 /** A city with no stops. */
 export function createStops(): StopState {
-  return { seg: new Int32Array(0), along: new Int32Array(0), x: new Float64Array(0), z: new Float64Array(0), flags: new Uint8Array(0), placed: new Float64Array(0) };
+  return { seg: new Int32Array(0), along: new Int32Array(0), x: new Float64Array(0), z: new Float64Array(0), flags: new Uint8Array(0), placed: new Float64Array(0), building: new Int32Array(0) };
+}
+
+/** Whether stop `id` is a bus station's (M6-23). */
+export function isStationStop(stops: StopState, id: number): boolean {
+  return isStop(stops, id) && ((stops.flags[id] ?? 0) & STOP_STATION) !== 0;
+}
+
+/** The id of the stop of the station with building id `building`, or -1. */
+export function stationStopOf(stops: StopState, building: number): number {
+  for (let id = 0; id < stops.flags.length; id++) if (((stops.flags[id] ?? 0) & STOP_STATION) !== 0 && stops.building[id] === building) return id;
+  return -1;
 }
 
 /** Whether `id` holds a stop. */
@@ -92,38 +114,42 @@ export function stopCount(stops: StopState): number {
 
 /** Stop `id` as a row, for an undo record. */
 export function readStop(stops: StopState, id: number): StopRow {
-  return { id, seg: stops.seg[id] ?? NONE, along: stops.along[id] ?? 0, x: stops.x[id] ?? 0, z: stops.z[id] ?? 0, placed: stops.placed[id] ?? 0 };
+  const row: StopRow = { id, seg: stops.seg[id] ?? NONE, along: stops.along[id] ?? 0, x: stops.x[id] ?? 0, z: stops.z[id] ?? 0, placed: stops.placed[id] ?? 0 };
+  if (((stops.flags[id] ?? 0) & STOP_STATION) !== 0) row.building = stops.building[id] ?? NONE;
+  return row;
 }
 
 /** A copy of `stops` with room for ids below `length`, the new ids free. */
-function copyStops(stops: StopState, length = stops.flags.length): StopState {
+export function copyStops(stops: StopState, length = stops.flags.length): StopState {
   const grow = <T extends Int32Array | Float64Array | Uint8Array>(a: T, fill = 0): T => {
     const out = new (a.constructor as new (n: number) => T)(length);
     out.set(a.subarray(0, Math.min(a.length, length)) as unknown as ArrayLike<number>);
     if (length > a.length) out.fill(fill, a.length);
     return out;
   };
-  return { seg: grow(stops.seg, NONE), along: grow(stops.along), x: grow(stops.x), z: grow(stops.z), flags: grow(stops.flags), placed: grow(stops.placed) };
+  return { seg: grow(stops.seg, NONE), along: grow(stops.along), x: grow(stops.x), z: grow(stops.z), flags: grow(stops.flags), placed: grow(stops.placed), building: grow(stops.building, NONE) };
 }
 
 /** Writes `row` into `stops`, which has room for it, as a stop in use. */
-function writeStop(stops: StopState, row: StopRow): void {
+export function writeStop(stops: StopState, row: StopRow): void {
   stops.seg[row.id] = row.seg;
   stops.along[row.id] = row.along;
   stops.x[row.id] = row.x;
   stops.z[row.id] = row.z;
-  stops.flags[row.id] = STOP_IN_USE;
+  stops.flags[row.id] = row.building === undefined ? STOP_IN_USE : STOP_IN_USE | STOP_STATION;
   stops.placed[row.id] = row.placed;
+  stops.building[row.id] = row.building ?? NONE;
 }
 
 /** Frees id `id` in `stops`. */
-function clearStop(stops: StopState, id: number): void {
+export function clearStop(stops: StopState, id: number): void {
   stops.seg[id] = NONE;
   stops.along[id] = 0;
   stops.x[id] = 0;
   stops.z[id] = 0;
   stops.flags[id] = 0;
   stops.placed[id] = 0;
+  stops.building[id] = NONE;
 }
 
 // ---- Where a stop may stand ----
@@ -258,7 +284,7 @@ export function stopNear(stops: StopState, points: readonly { x: number; z: numb
 }
 
 /** The id a new stop takes: the lowest free one no undo record keeps, or -1 at the cap. */
-function freeStopId(state: SimState): number {
+export function freeStopId(state: SimState): number {
   const held = heldStopIds(state);
   const flags = state.stops.flags;
   for (let id = 0; id < STOPS_BALANCE.max; id++) {
@@ -314,6 +340,7 @@ export function planRemoveStop(state: SimState, payload: unknown): { ok: true; i
   const id = typeof payload === "object" && payload !== null ? (payload as { stop?: unknown }).stop : undefined;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) return { ok: false, reason: "RemoveStop payload.stop must be a stop id" };
   if (!isStop(state.stops, id)) return { ok: false, reason: "That stop is gone" };
+  if (isStationStop(state.stops, id)) return { ok: false, reason: "That stop is a bus station's. Bulldoze the station to take it away" };
   return { ok: true, id };
 }
 
@@ -440,7 +467,8 @@ export function restoreStops(state: SimState, rows: readonly StopRow[]): void {
   if (rows.length === 0) return;
   const top = Math.max(state.stops.flags.length, ...rows.map((r) => r.id + 1));
   const stops = copyStops(state.stops, top);
-  for (const row of rows) if (!isStop(stops, row.id)) writeStop(stops, row);
+  // A station's stop never comes back: its station is a building, and buildings never do (M6-23).
+  for (const row of rows) if (row.building === undefined && !isStop(stops, row.id)) writeStop(stops, row);
   state.stops = stops;
 }
 
@@ -457,6 +485,7 @@ export function checkStopRow(value: unknown): string | null {
   if (!isId(row["id"], STOPS_BALANCE.max)) return "a stop it keeps has no id";
   if (!Number.isSafeInteger(row["seg"]) || (row["seg"] as number) < 0 || !Number.isSafeInteger(row["along"]) || (row["along"] as number) < 0) return "a stop it keeps has no segment";
   for (const key of ["x", "z", "placed"]) if (typeof row[key] !== "number" || !Number.isFinite(row[key])) return "a stop it keeps has no place";
+  if (row["building"] !== undefined && (!Number.isSafeInteger(row["building"]) || (row["building"] as number) < 0)) return "a station's stop it keeps has no building";
   return null;
 }
 
@@ -470,15 +499,19 @@ export function checkStopRow(value: unknown): string | null {
 export function checkStops(value: unknown, net: RoadNetwork | null, held: ReadonlySet<number>): string | null {
   if (typeof value !== "object" || value === null) return "they are not an object";
   const s = value as Record<string, unknown>;
-  const { seg, along, x, z, flags, placed } = s;
-  if (!(seg instanceof Int32Array) || !(along instanceof Int32Array) || !(x instanceof Float64Array) || !(z instanceof Float64Array) || !(flags instanceof Uint8Array) || !(placed instanceof Float64Array)) return "their arrays are not typed arrays of the right kind";
+  const { seg, along, x, z, flags, placed, building } = s;
+  if (!(seg instanceof Int32Array) || !(along instanceof Int32Array) || !(x instanceof Float64Array) || !(z instanceof Float64Array) || !(flags instanceof Uint8Array) || !(placed instanceof Float64Array) || !(building instanceof Int32Array))
+    return "their arrays are not typed arrays of the right kind";
   const n = flags.length;
   if (n > STOPS_BALANCE.max) return `they hold ${n} ids, more than ${STOPS_BALANCE.max}`;
-  if (seg.length !== n || along.length !== n || x.length !== n || z.length !== n || placed.length !== n) return "their arrays differ in length";
+  if (seg.length !== n || along.length !== n || x.length !== n || z.length !== n || placed.length !== n || building.length !== n) return "their arrays differ in length";
   for (let id = 0; id < n; id++) {
     const f = flags[id] ?? 0;
+    const station = f === (STOP_IN_USE | STOP_STATION);
+    if ((building[id] ?? NONE) !== NONE && !station) return `stop ${id} names a building but is no station's`;
+    if (station && (building[id] ?? NONE) < 0) return `station stop ${id} names no building`;
     if (f === 0) continue;
-    if (f !== STOP_IN_USE) return `stop ${id} has flags ${f}`;
+    if (f !== STOP_IN_USE && !station) return `stop ${id} has flags ${f}`;
     if (held.has(id)) return `stop ${id} is in use and kept by an undo record`;
     if (net !== null && !isSegment(net, seg[id] ?? NONE)) return `stop ${id} stands on no segment`;
     if (net !== null && stopRoadProblem(net, seg[id] ?? NONE) !== null) return `stop ${id} stands on a road a stop cannot stand on`;

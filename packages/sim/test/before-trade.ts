@@ -232,7 +232,7 @@ export function withoutLinePaths<T extends object>(state: T, version?: number): 
  * output in flight. Leaves a state that has none as it is.
  */
 export function withoutBusTrips<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutStations(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["busTrips"];
   const paths = out["linePaths"];
@@ -251,6 +251,23 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
       return { ...j, output: o };
     });
     out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with what version 67 (M6-23, #1079) added taken out, at
+ * `version`: each stop's station building. Leaves a state that has none as
+ * it is.
+ */
+export function withoutStations<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const stops = out["stops"];
+  if (stops && typeof stops === "object") {
+    const s: Loose = { ...(stops as Loose) };
+    delete s["building"];
+    out["stops"] = s;
   }
   return out as T;
 }

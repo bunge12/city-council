@@ -323,6 +323,7 @@ describe("the building layer draws City Hall at its stage (M4-17)", () => {
       vacant: false,
       abandoned: false,
       landmark: true,
+      station: false,
     };
     const chunk = Math.floor(3990 / CHUNK_SIZE) * CHUNKS_PER_SIDE + Math.floor((4000 + w / 2) / CHUNK_SIZE);
     row.chunk = chunk;

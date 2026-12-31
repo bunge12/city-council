@@ -423,7 +423,20 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // in flight, whose output a save stores, found none: its lines land with
   // no riders and its trips by bus are none.
   65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
+  // Version 67 (M6-23, #1079) adds bus stations: each stop names the
+  // building of the station it belongs to, NONE for a kerb stop. A city
+  // saved before holds none, so every stop it has is a kerb stop. A building
+  // row may now be a bus station, which no saved city holds.
+  66: (old) => ({ ...old, version: 67, stops: stopsWithBuildings(old["stops"]) }),
 };
+
+/** Version 66 stops, each a kerb stop with no building (M6-23). */
+function stopsWithBuildings(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const stops = value as { flags?: unknown };
+  const n = stops.flags instanceof Uint8Array ? stops.flags.length : 0;
+  return { ...withoutKeys(value, ["building"]), building: new Int32Array(n).fill(-1) };
+}
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */
 function linePathsWithRiders(value: unknown): unknown {
