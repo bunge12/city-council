@@ -56,8 +56,7 @@ describe("the budget table", () => {
 
   it("holds every ledger line once, with last month's figure and this month's so far", () => {
     const rows = rowsOf(table);
-    // The buses' lines wait for the fare control (M6-12's second pull request).
-    expect(rows.map((r) => r.line).sort()).toEqual(LEDGER_LINES.filter((l) => l !== "transitFares" && l !== "transitOperating").sort());
+    expect(rows.map((r) => r.line).sort()).toEqual([...LEDGER_LINES].sort());
     for (const row of rows) {
       expect(row.last, row.line).toBe(LAST[LINE[row.line]]);
       expect(row.now, row.line).toBe(NOW[LINE[row.line]]);
@@ -69,7 +68,7 @@ describe("the budget table", () => {
     expect(table.income[0]?.rows.map((r) => r.line)).toEqual(TAX_LINES);
     expect(table.income[1]?.rows.map((r) => r.line)).toEqual(CHARGE_LINES);
     expect(table.income[1]?.rows.map((r) => r.label)).toEqual(["Residential", "Commercial", "Office", "Industrial", "Mixed"]);
-    expect(table.income[2]?.rows.map((r) => r.line)).toEqual(["grants", "loansTaken"]);
+    expect(table.income[2]?.rows.map((r) => r.line)).toEqual(["grants", "loansTaken", "transitFares"]);
     expect(table.expenses.flatMap((g) => g.rows).every((r) => LINE[r.line] >= LINE.construction)).toBe(true);
   });
 
